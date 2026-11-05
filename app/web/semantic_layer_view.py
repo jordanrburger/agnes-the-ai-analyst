@@ -115,6 +115,13 @@ def agnes_extension_payload(obj: dict) -> dict:
     return merged
 
 
+def document_models(row: dict) -> list[dict]:
+    doc = row.get("document_json") or {}
+    if not isinstance(doc, dict):
+        return []
+    return [m for m in (doc.get("semantic_model") or []) if isinstance(m, dict)]
+
+
 def model_of(row: dict) -> dict:
     """The stored row's ``document_json`` unwrapped into one browsable model —
     ``{}`` when the row has no parsed document.
@@ -129,10 +136,7 @@ def model_of(row: dict) -> dict:
     same row. ``name``/``description`` come from the first model for display;
     the browse UI keys rows by the stored row's own ``slug``/``name`` anyway.
     """
-    doc = row.get("document_json") or {}
-    if not isinstance(doc, dict):
-        return {}
-    models = [m for m in (doc.get("semantic_model") or []) if isinstance(m, dict)]
+    models = document_models(row)
     if not models:
         return {}
     if len(models) == 1:
@@ -235,22 +239,41 @@ def model_glossary(model: dict) -> list[dict]:
     return entries
 
 
-def warehouse_only_metric_count(model: dict) -> int:
-    """How many of the model's metrics project into ``metric_definitions``
-    with only a warehouse-specific dialect (SNOWFLAKE-only, DATABRICKS-only,
-    etc.) rather than DUCKDB/ANSI_SQL — the same check
-    ``src/semantic/projection.py`` makes at write time, recomputed here since
-    a stored ``semantic_models`` row carries no column of its own to persist
-    it in.
+def _projected_server_side(model: dict, source: str | None, source_ref: str | None) -> dict[str, bool]:
+    from src.repositories import metric_repo
+    from src.semantic.projection import projected_metric_id, runs_server_side, unknown_dialect_metrics
 
-    These metrics ARE in the catalog (unlike a genuinely skipped metric —
-    e.g. one with no expression at all); they just cannot run through a
-    local DuckDB query and need server-side (remote/materialized) execution
-    instead.
-    """
+    if not source:
+        return {}
+    names = [
+        m.get("name") for m in (model.get("metrics") or []) + unknown_dialect_metrics(model) if isinstance(m, dict)
+    ]
+    repo = metric_repo()
+    verdicts: dict[str, bool] = {}
+    for name in names:
+        if not isinstance(name, str) or not name:
+            continue
+        row = repo.get(projected_metric_id(source, source_ref, model, name))
+        if row is not None:
+            verdicts[name] = runs_server_side(row)
+    return verdicts
+
+
+def _model_warehouse_only_count(model: dict, source: str | None, source_ref: str | None) -> int:
     from src.semantic.dialect import count_warehouse_only_metrics
+    from src.semantic.projection import unknown_dialect_metrics
 
-    return count_warehouse_only_metrics(model.get("metrics") or [])
+    return count_warehouse_only_metrics(
+        model.get("metrics") or [],
+        unknown_dialect_metrics(model),
+        _projected_server_side(model, source, source_ref),
+    )
+
+
+def warehouse_only_metric_count(row: dict) -> int:
+    return sum(
+        _model_warehouse_only_count(model, row.get("source"), row.get("source_ref")) for model in document_models(row)
+    )
 
 
 def object_counts(model: dict) -> dict[str, int]:
@@ -534,6 +557,7 @@ __all__ = [
     "ai_groups",
     "ai_instructions_and_examples",
     "dataset_field_rows",
+    "document_models",
     "find_object",
     "is_imported",
     "metric_expressions",

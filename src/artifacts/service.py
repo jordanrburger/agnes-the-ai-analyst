@@ -1945,9 +1945,9 @@ class ArtifactsService:
             return
         user_id = self._user_id(actor, required=False)
         if user_id and not self._restricted(actor):
-            from app.auth.access import is_user_admin
+            from app.auth.elevation import admin_reach
 
-            if is_user_admin(user_id):
+            if admin_reach({**actor, "id": user_id} if isinstance(actor, dict) else user_id, rolling_out=True):
                 return
         if level is None:
             raise NotFound("no such artifact")
@@ -2244,6 +2244,9 @@ class ArtifactsService:
             return None
         version = self.repo.get_version(artifact["id"], int(head))
         return self._inherited_queries(version) if version else None
+
+    def head_dependencies(self, artifact: dict) -> dict[str, list[str]]:
+        return self.live_data.dependencies_of(self._head_manifest(artifact))
 
     def tables_unreadable_by(self, artifact: dict, identity_user_id: str) -> list[str]:
         manifest = self._head_manifest(artifact)
@@ -2578,6 +2581,9 @@ class ArtifactsService:
         _resolve_expiry_notices(artifact_id, "Deleted")
         _resolve_code_review_notices(artifact_id, "Deleted")
         _resolve_access_request_notices(artifact_id, ARTIFACT_DELETED, request_ids)
+        from src.record_route import forget_source_record
+
+        forget_source_record("artifact", artifact_id)
 
     def _derived_cover_keys(self, artifact_id: str) -> list[str]:
         try:

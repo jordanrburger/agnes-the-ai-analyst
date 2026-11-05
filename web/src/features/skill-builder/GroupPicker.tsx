@@ -28,6 +28,7 @@ export function GroupPicker({ builder }: { builder: SkillBuilder }) {
         },
       ]}
       unavailable={(item) => (picked.has(item.id) ? 'Already added' : null)}
+      held={(item) => picked.has(item.id)}
       empty={
         targets.isError
           ? 'Could not load your groups.'

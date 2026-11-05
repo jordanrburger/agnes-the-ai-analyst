@@ -2155,6 +2155,10 @@ def _run_sharepoint_facts_extraction(payload: dict) -> dict:
         .enqueue_facts_extraction_passes``); absent (every job enqueued
         before this feature existed, or a fan-out that resolved to a
         single partition) runs exactly today's whole-connection pass.
+      - ``reread`` (optional bool) — an admin-started re-read of documents
+        extracted under an older model or prompt.
+      - ``max_documents`` (optional int) — this pass's document limit, in
+        place of ``extraction.facts.max_documents_per_pass``.
 
     Returns the pass report (see
     ``connectors.sharepoint.facts_extraction._Report.render``). When this
@@ -2188,7 +2192,14 @@ def _run_sharepoint_facts_extraction(payload: dict) -> dict:
         if partition_field.get("count")
         else None
     )
-    return run_standalone_facts_extraction(connection_id, doc_ids=doc_ids, timeout_s=timeout_s, partition=partition)
+    return run_standalone_facts_extraction(
+        connection_id,
+        doc_ids=doc_ids,
+        timeout_s=timeout_s,
+        partition=partition,
+        reread=bool(payload.get("reread")),
+        max_documents=payload.get("max_documents"),
+    )
 
 
 def _run_conversation_export(payload: dict) -> dict:
@@ -2282,6 +2293,12 @@ def _run_corpus_chunks_embed(payload: dict) -> dict:
     from src.ingest.embedding_backfill import backfill_missing_embeddings
 
     return backfill_missing_embeddings()
+
+
+def _run_graph_record_reconcile(payload: dict) -> dict:
+    from src.record_route import run_reconcile_job
+
+    return run_reconcile_job(payload)
 
 
 def _run_session_topics_fit(payload: dict) -> dict:
@@ -3657,6 +3674,16 @@ def register_all_kinds() -> None:
         JobKind(
             name="corpus-chunks-embed",
             handler=_run_corpus_chunks_embed,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+
+    register_kind(
+        JobKind(
+            name="graph-record-reconcile",
+            handler=_run_graph_record_reconcile,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
             retry_in_seconds=None,

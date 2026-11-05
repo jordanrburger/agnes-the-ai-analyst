@@ -649,7 +649,7 @@ def list_artifacts(
     view: str = typer.Option(
         "all",
         "--view",
-        help="mine | shared | all | instance (instance = every artifact; admins, or super admins when super admin mode is on)",
+        help="mine | shared | all | instance (instance = every artifact; admins on a full-surface token, or super admins when super admin mode is on)",
     ),
     tag: str | None = typer.Option(None, "--tag", help="Only artifacts carrying this one of your private labels"),
     keyword: str | None = typer.Option(
@@ -793,7 +793,7 @@ def facets(
     view: str = typer.Option(
         "all",
         "--view",
-        help="mine | shared | all | instance (instance = admins, or super admins when super admin mode is on)",
+        help="mine | shared | all | instance (instance = admins on a full-surface token, or super admins when super admin mode is on)",
     ),
     tag: str | None = typer.Option(None, "--tag", help="Only artifacts carrying this one of your private labels"),
     keyword: str | None = typer.Option(
@@ -1464,6 +1464,9 @@ def query(
     error = body.get("error")
     if error:
         typer.echo(f"Error: {error}", err=True)
+    connection = body.get("error_connection")
+    if connection:
+        typer.echo(f"Connect {connection['label']}: agnes sources connect {connection['key']}", err=True)
     columns = body.get("columns") or []
     rows = body.get("rows") or []
     if columns:

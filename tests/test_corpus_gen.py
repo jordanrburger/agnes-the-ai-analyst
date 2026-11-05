@@ -25,6 +25,7 @@ import shutil
 from pathlib import Path
 
 import pytest
+import yaml
 
 from scripts.eval import corpus_gen
 from scripts.eval.corpus_helpers import writers
@@ -357,6 +358,27 @@ def test_outfitters_fixture_regenerates_from_its_seed(tmp_path):
     shutil.copytree(OUTFITTERS_DIR / "saved_build", tmp_path / "saved_build")
     build_fixture(committed.raw["seed"], tmp_path)
     assert load_lock(tmp_path / "protocol.lock").raw["files"] == committed.raw["files"]
+
+
+def test_outfitters_store_crossings_follow_their_selection_rule():
+    from scripts.eval.cases_gen import build_store_crossings
+
+    facts = corpus_gen.load_facts(OUTFITTERS_DIR / "facts.jsonl")
+    held = set(json.loads((OUTFITTERS_DIR / "split.json").read_text())["heldout"]["facts"])
+    crossings = build_store_crossings(facts, held, OUTFITTERS_DIR, corpus_gen.OUTFITTERS_SEED)
+    assert crossings
+    assert len({tuple(c["subjects"][:2]) for c in crossings}) == len({c["subjects"][0] for c in crossings})
+    stockists = {}
+    for fact in facts:
+        if fact["relation"] == "stocks":
+            stockists.setdefault(fact["object"], set()).add(fact["subject"])
+    held_docs = {f["doc"] for f in facts if f["id"] in held}
+    regression = yaml.safe_load((OUTFITTERS_DIR / "heldout" / "regression.yaml").read_text())
+    for case in crossings:
+        store, product = case["subjects"][:2]
+        assert stockists[product] == {store}
+        assert len(case["source_docs"]) == 2 and set(case["source_docs"]) <= held_docs
+    assert not {c["id"] for c in crossings} & {c["id"] for c in regression}
 
 
 def test_outfitters_case_refused_when_answer_missing_from_source(tmp_path):

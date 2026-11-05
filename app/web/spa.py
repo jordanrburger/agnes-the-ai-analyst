@@ -81,10 +81,12 @@ from app.instance_config import (
     get_store_moderation_enabled,
     get_studio_enabled,
     get_unsaved_changes_guard_enabled,
+    get_mutation_success_toast_enabled,
 )
 from app.library_page import data_apps_nav_enabled
 from app.observability.metrics import PAGE_TEMPLATE_SCOPE_KEY
 from app.web.admin_nav import resolve_section_tabs
+from app.web.chrome_state import agent_panel_nav_enabled
 from app.web.csrf import get_or_mint_web_csrf, set_web_csrf_cookie
 from app.web.feature_off import FEATURES, PATH_NAMES, feature_off, off_payload
 from app.web.look import look_next
@@ -255,6 +257,12 @@ def _debug_enabled() -> bool:
     return _is_debug()
 
 
+def _app_opens_telemetry_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("app_opens_telemetry")) and data_apps_nav_enabled()
+
+
 def _telemetry_health_enabled() -> bool:
     from src.session_telemetry.health import enabled
 
@@ -272,6 +280,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "studio": get_studio_enabled,
     "issue_reports": issue_reporting_available,
     "agent_profiles": get_agent_profiles_enabled,
+    "agent_panel": agent_panel_nav_enabled,
     "artifacts": _artifacts_available,
     "artifact_web_editor": _artifact_web_editor_available,
     "store_moderation": get_store_moderation_enabled,
@@ -294,6 +303,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "chat_channels": _chat_channels_available,
     "agent_workflows": workflows_available,
     "telemetry_health": _telemetry_health_enabled,
+    "app_opens_telemetry": _app_opens_telemetry_enabled,
     "issue_triage": _issue_triage_enabled,
     "debug": _debug_enabled,
 }
@@ -312,6 +322,7 @@ NOT_FOUND_GUARDS: Final = frozenset(
         "data_apps",
         "agent_workflows",
         "telemetry_health",
+        "app_opens_telemetry",
         "debug",
         "password_provider",
         "password_change",
@@ -1992,6 +2003,7 @@ def build_bootstrap(
         "data_app_discuss_chat": get_data_app_discuss_chat_enabled(),
         "named_browse_destinations": get_named_browse_destinations_enabled(),
         "unsaved_changes_guard": get_unsaved_changes_guard_enabled(),
+        "mutation_success_toast": get_mutation_success_toast_enabled(),
     }
     if any(switches.values()):
         bootstrap["switches"] = switches
@@ -2154,7 +2166,7 @@ def _artifact_settings() -> dict[str, Any]:
         "default_visibility": "public" if cfg.get("default_visibility") == "public" else "instance",
         "host": cfg.get("host") or None,
         "origin": artifacts_origin(str(cfg.get("host") or "")) or None,
-        "apps": get_artifacts_apps_merged_enabled(),
+        "apps": get_artifacts_apps_merged_enabled() and data_apps_nav_enabled(),
         "metric_governance": get_metric_governance_enabled(),
     }
 

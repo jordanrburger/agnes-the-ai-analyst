@@ -18,6 +18,11 @@ import {
   SCHEDULES_CHANGED_MESSAGE,
   LOOK_MESSAGE,
   SESSION_MESSAGE,
+  ARTIFACTS_MESSAGE,
+  FILE_ACTION_MESSAGE,
+  panelConversationOf,
+  type PanelConversation,
+  type PanelFileAction,
   SHARE_MESSAGE,
   SHOW_RUN_MESSAGE,
 } from '../agent-conversation/model'
@@ -51,6 +56,8 @@ export function ConversationPane({
   show = null,
   onRunDetails,
   onSession,
+  onArtifacts,
+  fileAction = null,
   onSaveTemplate,
   onChangeLook,
   onShare,
@@ -75,6 +82,8 @@ export function ConversationPane({
   show?: { id: string; n: number } | null
   onRunDetails?: (runId: string, inChat: boolean) => void
   onSession?: (sessionId: string | null, pinned: boolean) => void
+  onArtifacts?: (conversation: PanelConversation) => void
+  fileAction?: { n: number; request: PanelFileAction } | null
   onSaveTemplate?: () => void
   onChangeLook?: () => void
   onShare?: () => void
@@ -193,6 +202,12 @@ export function ConversationPane({
     frame?.postMessage({ type: SHOW_RUN_MESSAGE, runId: id }, window.location.origin)
   }, [])
   useEffect(() => {
+    if (!fileAction) return
+    const frame =
+      (frameWindow.current as Window | null) ?? root.current?.querySelector('iframe')?.contentWindow
+    frame?.postMessage({ type: FILE_ACTION_MESSAGE, ...fileAction.request }, window.location.origin)
+  }, [fileAction])
+  useEffect(() => {
     showRef.current = show
     if (show) showRun(frameWindow.current, show.id)
   }, [show, showRun])
@@ -218,6 +233,8 @@ export function ConversationPane({
           if (onSession) onSession(reported, pinned)
           else missedSession.current = { sessionId: reported, pinned }
         }
+      } else if (message.type === ARTIFACTS_MESSAGE) {
+        if (message.agentId === agentId) onArtifacts?.(panelConversationOf(message))
       } else if (message.type === SAVE_TEMPLATE_MESSAGE) {
         if (message.agentId === agentId) onSaveTemplate?.()
       } else if (message.type === LOOK_MESSAGE) {
@@ -245,6 +262,7 @@ export function ConversationPane({
       onSaveTemplate,
       onChangeLook,
       onSession,
+      onArtifacts,
       onShare,
       panelOpen,
       sendContext,

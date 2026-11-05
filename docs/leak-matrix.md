@@ -50,6 +50,34 @@ catalog *response*, so they are quoted through the repo's `quote_ident` like
 any other untrusted identifier — run the script from the checkout (it needs
 no venv, only `src/sql_ident.py`).
 
+## Source parity for anchored claims
+
+A graph claim can cite a Source Record (an artifact, a table or a metric) instead
+of a Document. On every read the source's own access rule decides, so a persona who
+cannot read the source must not reach a subject evidenced only by it. Declare the
+source on the subject:
+
+```yaml
+fact_subjects:
+  - id: <a subject evidenced only by one source object>
+    source: {kind: artifact, id: <artifact id>}
+    visible_to: [analyst-with-package]
+  - id: <another>
+    source: {kind: table, id: <table id>, name: <its query name>}
+  - id: <another>
+    source: {kind: metric, id: <metric id>}
+```
+
+For each persona the sweep reads the source directly (`GET /api/artifacts/{id}`,
+`GET /api/metrics/{id}`, or a `SELECT … LIMIT 1` through `POST /api/query`) and compares the answer with
+`GET /api/graph/{id}/claims`. A source refused with anything but a 404 on the
+subject is a `LEAK`; a readable source whose subject 404s is `WRONGLY_DENIED`.
+
+Run it **before and after an unshare**. The sweep only reads, so it cannot
+perform the unshare itself: run it, remove the share, run it again, and swap the
+persona in the declaration. The second run proves the claim went dark with the
+source and not at some later sweep.
+
 ## Knowledge graph probes
 
 On the fact graph the sweep reports **existence** and **findings**

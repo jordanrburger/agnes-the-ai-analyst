@@ -59,7 +59,8 @@ def test_execution_profile_refuses_a_sandbox_token(pg):  # noqa: F811
     assert c.get(f"/api/v1/agents/{agent_id}/execution-profile", headers=_auth(pg["owner"])).status_code == 200
 
 
-def test_triggers_refuse_a_sandbox_token(pg):  # noqa: F811
+def test_triggers_refuse_a_sandbox_token(pg, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("AGNES_AGENT_INBOUND_TRIGGERS_ENABLED", "1")
     c = pg["client"]
     agent_id = _create_agent(c, pg["owner"])
     slug = _slug(c, pg["owner"], agent_id)

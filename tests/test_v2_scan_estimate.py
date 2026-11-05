@@ -304,6 +304,25 @@ class TestBqAccessErrors:
         assert "Syntax error" in detail["message"]
 
 
+class TestMalformedRequest:
+    def test_estimate_without_table_id_names_the_field_not_pydantic(self, db_at_tmp, bq_access):
+        from app.api import v2_scan
+
+        conn = db_at_tmp.get_system_db()
+        try:
+            with pytest.raises(HTTPException) as exc_info:
+                v2_scan.scan_estimate_endpoint(
+                    raw={"select": ["x"]}, user={"id": "admin1", "email": "a@x.com"}, conn=conn, bq=bq_access(client=MagicMock())
+                )
+        finally:
+            conn.close()
+
+        assert exc_info.value.status_code == 400
+        detail = str(exc_info.value.detail)
+        assert "table_id" in detail
+        assert "pydantic" not in detail
+
+
 class TestMaterializedEstimate:
     def test_materialized_estimate_zero_cost_without_bq_dry_run(self, db_at_tmp, monkeypatch):
         """A `query_mode='materialized'` BQ row is served from the server-side

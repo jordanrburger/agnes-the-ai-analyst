@@ -1,7 +1,7 @@
 import type { components } from '../../api/schema'
 import type { MetricChange, MetricTileState } from '../../patterns/MetricTile'
 import { pluralize } from '../../patterns/pluralize'
-import { formatNumber, formatPercent } from '../../patterns/numberFormat'
+import { formatMoney, formatNumber, formatPercent } from '../../patterns/numberFormat'
 
 export type QueryResult = components['schemas']['ArtifactQueryResult']
 
@@ -62,19 +62,17 @@ function valueOf(row: Row): number | null {
 
 export function formatValue(value: number, unit: string | null): string {
   const upper = unit?.toUpperCase() ?? ''
-  if (CURRENCIES.has(upper))
-    return new Intl.NumberFormat('en', {
-      style: 'currency',
-      currency: upper,
-      notation: Math.abs(value) >= 10_000 ? 'compact' : 'standard',
-      maximumFractionDigits: Math.abs(value) >= 10_000 ? 2 : 0,
-    }).format(value)
+  if (CURRENCIES.has(upper)) {
+    const large = Math.abs(value) >= 10_000
+    return formatMoney(value, upper, { digits: large ? 2 : 0, minDigits: 0, compact: large })
+  }
   if (unit === '%')
     return formatPercent(value / 100, { digits: Number.isInteger(value) ? 0 : 1, fixed: true })
-  return new Intl.NumberFormat('en', {
-    notation: Math.abs(value) >= 100_000 ? 'compact' : 'standard',
-    maximumFractionDigits: Math.abs(value) >= 100_000 ? 2 : Number.isInteger(value) ? 0 : 1,
-  }).format(value)
+  const large = Math.abs(value) >= 100_000
+  return formatNumber(value, {
+    digits: large ? 2 : Number.isInteger(value) ? 0 : 1,
+    compact: large,
+  })
 }
 
 const percentSize = (value: number, base: number) => ({
@@ -162,7 +160,7 @@ export interface TileView {
   previous?: number | null
 }
 
-export function tileView(result: QueryResult): TileView {
+export function tileView(result: QueryResult, dataMode?: 'shared' | 'viewer'): TileView {
   const stale = (result.stale_seconds ?? 0) > STALE_AFTER_SECONDS
   if (result.error)
     return {
@@ -170,7 +168,7 @@ export function tileView(result: QueryResult): TileView {
       state: {
         kind: 'unavailable',
         title: 'This number couldn’t be loaded',
-        message: humanFailure({ text: result.error }),
+        message: humanFailure({ text: result.error, dataMode }),
         detail: result.error,
       },
     }
@@ -289,16 +287,20 @@ const NO_ANSWER =
   /time(d)? ?out|timeout|did ?n[o’']t answer|unavailable|connection (refused|reset|error)|could not (connect|reach)|failed to fetch|network ?error|bad gateway|gateway/i
 const NO_ACCESS = /permission|access denied|forbidden|not allowed|no_access|not authori[sz]ed/i
 
-export type FailureCause = 'not_a_number' | 'no_access' | 'no_answer' | 'unknown'
+const NO_CREDENTIAL = /^\s*credential_(missing|expired)\b/
+
+export type FailureCause = 'not_a_number' | 'no_credential' | 'no_access' | 'no_answer' | 'unknown'
 
 interface FailureInput {
   code?: string
   status?: number
   text?: string
+  dataMode?: 'shared' | 'viewer'
 }
 
 export function failureCause({ code, status, text }: FailureInput): FailureCause {
   const said = `${code ?? ''} ${text ?? ''}`
+  if (NO_CREDENTIAL.test(code ?? '') || NO_CREDENTIAL.test(text ?? '')) return 'no_credential'
   if (NOT_A_NUMBER.test(said)) return 'not_a_number'
   if (status === 403 || status === 404 || NO_ACCESS.test(said)) return 'no_access'
   if (
@@ -312,16 +314,21 @@ export function failureCause({ code, status, text }: FailureInput): FailureCause
 
 const FAILURE_TEXT: Record<FailureCause, string> = {
   not_a_number: 'The query returned text where a number was expected',
+  no_credential: 'Your account isn’t connected to its data source',
   no_access: 'You no longer have access to this artifact',
   no_answer: 'The data source didn’t answer',
   unknown: 'Something went wrong running this number',
 }
 
+const DATA_ACCOUNT_NOT_CONNECTED = 'The account that fetches its data isn’t connected to the source'
+
 export function humanFailure(input: FailureInput): string {
-  return FAILURE_TEXT[failureCause(input)]
+  const cause = failureCause(input)
+  if (cause === 'no_credential' && input.dataMode === 'shared') return DATA_ACCOUNT_NOT_CONNECTED
+  return FAILURE_TEXT[cause]
 }
 
-export type FailureFix = 'retry' | 'fix_query' | 'open' | 'none'
+export type FailureFix = 'retry' | 'fix_query' | 'open' | 'connect' | 'data_account' | 'none'
 
 const OPENS_ARTIFACT = new Set(['audience_exceeded'])
 
@@ -329,6 +336,7 @@ export function failureFix(input: FailureInput): FailureFix {
   if (input.code && OPENS_ARTIFACT.has(input.code)) return 'open'
   if (input.code && BLOCKED[input.code]) return 'none'
   const cause = failureCause(input)
+  if (cause === 'no_credential') return input.dataMode === 'shared' ? 'data_account' : 'connect'
   if (cause === 'no_answer' || (cause === 'unknown' && (input.status ?? 0) >= 500)) return 'retry'
   return cause === 'no_access' ? 'none' : 'fix_query'
 }

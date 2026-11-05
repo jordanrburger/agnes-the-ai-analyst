@@ -409,6 +409,11 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "graph.merge": AuditEvent("graph.merge", "mutation", "Two graph nodes were merged."),
     "graph.split": AuditEvent("graph.split", "mutation", "A graph node was split."),
+    "graph.records.reconcile": AuditEvent(
+        "graph.records.reconcile",
+        "mutation",
+        "The record route's sweep was run by hand, with its counts per source kind and whether a large delete was allowed.",
+    ),
     "graph.stats.rebuild": AuditEvent(
         "graph.stats.rebuild", "mutation", "The node-graph collection-stats summary was rebuilt."
     ),
@@ -3368,15 +3373,12 @@ CATALOG: dict[str, AuditEvent] = {
         "request is refused: 409 subtree_sweep_retired, or earlier 404 for an unknown connection or 409 "
         "feature_disabled when SharePoint is off. No sweep runs in any case.",
     ),
-    # Standalone fact-graph trigger — build the graph over an already-indexed
-    # corpus, no crawl required. Mirrors sweep_triggered's own "handler
-    # writes nothing itself; fallback middleware emits this" posture
-    # (src/audit_posture.py).
     "sharepoint_facts.extraction_triggered": AuditEvent(
         "sharepoint_facts.extraction_triggered",
         "mutation",
         "An admin manually triggered a standalone SharePoint fact-extraction pass for one connection "
-        "(POST .../facts-extract).",
+        "(POST .../facts-extract). A re-read or a trial on named documents also records mode, documents, "
+        "estimated_cost_usd and cost_basis in params.",
     ),
     # -- read-only view-as (app/auth/view_as.py) ---------------------------
     # Both rows are attributed to the VIEWER and name the target in

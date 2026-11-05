@@ -12,9 +12,9 @@
 
 **Enforcement:**
 
-- spa: `StatusMark` with the words in `web/src/patterns/statusWords.ts` implements the rule for the states it names (decision D32 in `.claude/rules/frontend-decisions.md`). The guard `web/src/patterns/status-glyph-guard.test.ts` fails a route or feature that imports a status glyph itself. Everything else (a state outside the vocabulary shown with two different words, a coloured status word) is review only (`agnes-reviewer-ui`); adding a word to the vocabulary needs the person's approval.
+- spa: `StatusMark` with the words in `web/src/patterns/statusWords.ts` implements the rule for the states it names (decision D32 in `.claude/rules/frontend-decisions.md`). The guard `web/src/patterns/status-glyph-guard.test.ts` fails a route or feature that imports a status glyph itself, and `web/src/patterns/status-badge-guard.test.ts` fails a `Badge` whose label is a word of the shared vocabulary (a state shown as a category), unless its file is in `web/ux-exemptions.json`. Everything else (a state outside the vocabulary shown with two different words, a coloured status word) is review only (`agnes-reviewer-ui`); adding a word to the vocabulary needs the person's approval.
 - jinja: review only. A Jinja page keeps its current status markup until it is ported to React.
 
 **Known gaps:**
 
-- No guard recognises a status word written as plain text, a colour picked for a state, or a `Badge` used for a state instead of a category; review catches them.
+- The Badge guard reads a literal label only: a `Badge` whose text comes from a variable (`{row.state}`) is review only, as are a status word written as plain text and a colour picked for a state.

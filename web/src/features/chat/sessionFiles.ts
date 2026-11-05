@@ -179,3 +179,18 @@ export const asPreviewTarget = (chatId: string | null, detail: unknown): Preview
     downloadName: typeof downloadName === 'string' ? downloadName : undefined,
   }
 }
+
+export const sessionFileOf = (value: unknown): SessionFile | null => {
+  if (typeof value !== 'object' || value === null) return null
+  const path = Reflect.get(value, 'path')
+  const name = Reflect.get(value, 'name')
+  const size = Reflect.get(value, 'size_bytes')
+  if (typeof path !== 'string' || typeof name !== 'string' || typeof size !== 'number') return null
+  const modified = Reflect.get(value, 'modified_at')
+  return {
+    path,
+    name,
+    size_bytes: size,
+    modified_at: typeof modified === 'string' ? modified : null,
+  }
+}

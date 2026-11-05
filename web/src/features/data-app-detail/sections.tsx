@@ -43,6 +43,7 @@ import {
 } from '../../patterns'
 import { chatHref } from '../../patterns/PromptList'
 import { toast } from '../../patterns/toast'
+import { LeaveGuard } from '../../patterns/leaveGuard'
 import type { FormSections, SelectOption } from '../../patterns/FormPage'
 import { humanError } from '../../api/errorMessages'
 import { asBroadShareConfirmation, dataAppDetailApi } from './api'
@@ -58,11 +59,11 @@ import {
   filesCacheSecondsToSave,
 } from './cacheTtl'
 import { FilesUnavailableNotice } from './FilesUnavailableNotice'
+import { LabelsSection } from './LabelsSection'
 import { useFilesQuery } from './useFilesQuery'
 import { QueryCostSection } from './queryCost'
 import { UsageSection } from './usage'
 import { IDENTITY_COPY, OWNER_SHARED_WARNING } from './identityCopy'
-import { ownerOf } from '../data-apps-index/types'
 import { collaboratorLabel, useCollaborators } from './collaborators'
 import {
   DETAIL_QUERY_KEY,
@@ -764,6 +765,7 @@ function EnvironmentSection({ api, app }: { api: ApiClient; app: DataAppDetail }
           save.mutate()
         }}
       >
+        <LeaveGuard dirty={name.trim() !== '' || value !== ''} />
         <div className="tw:flex tw:min-w-48 tw:flex-1 tw:flex-col tw:gap-1">
           <Label htmlFor="dda-env-name">Name</Label>
           <TextInput id="dda-env-name" value={name} onValueChange={setName} placeholder="API_KEY" />
@@ -1001,6 +1003,7 @@ export function FilesSection({
             if (picked && path) upload.mutate({ path, file: picked })
           }}
         >
+          <LeaveGuard dirty={picked !== null} />
           <div className="tw:flex tw:min-w-64 tw:flex-col tw:gap-1">
             <Label htmlFor="dda-file-picker">Upload a file</Label>
             <FileUpload
@@ -1139,7 +1142,6 @@ function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
       value: <code>{(app.deployed_sha || '—').slice(0, 7)}</code>,
     })
   }
-  const owner = ownerOf(app)
   facts.push(
     { label: 'Your role', value: role },
     { label: 'Updated', value: <Timestamp value={app.updated_at} /> },
@@ -1148,7 +1150,6 @@ function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <Block title="Who can open it" icon={<Users aria-hidden size={14} />}>
         <strong style={{ fontSize: 14 }}>{reachText(app, ctx.instanceName)}</strong>
-        {owner && <span style={{ fontSize: 14 }}>{owner} owns it.</span>}
         {ctx.canManage && ctx.openShare && (
           <span>
             <ButtonInline type="button" onClick={ctx.openShare}>
@@ -1237,6 +1238,15 @@ export function asideSections(app: DataAppDetail, ctx: AsideContext): DetailSect
 
 export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSection[] {
   const sections: DetailSection[] = []
+  if (app.my_labels != null) {
+    sections.push({
+      id: 'labels',
+      title: 'My labels',
+      meta: pluralize(app.my_labels.length, 'label'),
+      collapsible: 'open',
+      body: <LabelsSection api={ctx.api} app={app} />,
+    })
+  }
   if (app.kind === 'hosted' && ctx.canManage) {
     sections.push({
       id: 'access',

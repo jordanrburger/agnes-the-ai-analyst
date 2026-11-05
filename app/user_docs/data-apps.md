@@ -143,6 +143,22 @@ viewers. {{ brand }} therefore asks the owner to confirm before adding a
 collaborator to such an app. Switch the app to viewer identity first if you
 do not want that. Removing a collaborator takes effect immediately.
 
+## Your labels on apps
+
+**My labels** work on apps the way they do on [artifacts](/documentation/artifacts): a
+private word you put on an app to keep your own list in order. Nobody else
+sees your labels, the app's owner included, and anyone who can open the app
+can label it. A label is trimmed and lower-cased, 1 to 40 characters, and an
+app takes at most 20 of yours.
+
+In the Artifacts list, tick apps and use **Add my label** on the bar, just as
+for pages. A label on an app and the same label on a page are the same label: the
+**My labels** filter and its counts include both. From a terminal use
+`agnes app label`, and from an agent the `data_app_label` tool.
+
+While your administrator has this switched off, apps cannot be labelled and
+the filter lists only pages.
+
 ## Managing an app from its page
 
 Everything above can also be done from the app's own page, so
@@ -206,7 +222,7 @@ groups like any other table. It is a server-only table: people who receive the
 package query it on the server, and `agnes pull` does not copy it to laptops.
 The app writes the table, so its columns can change under the package.
 
-Deleting an app also deletes the code {{ brand }} hosts for it with the whole git history, who it
+Deleting an app {{ brand }} hosts also deletes its code with the whole git history, who it
 is shared with, the tables it collected, and the files the app cached under `~/.cache`, so you can later create an app with the same name and start fresh. Whoever
 creates an app with that name later gets an empty repository. If a table cannot be removed because it is in a data package, it stays until
 you remove it from the package.
@@ -354,6 +370,12 @@ everyone who can see an app sees its number of opens and of different people in
 names are kept: **Who opened it** lists only opens counted while tracking was on,
 so nobody is named for opening an app whose tracking was off.
 
+When your administrator has turned on **Show app usage in the Activity center**,
+they see opens, different people and last opened for every app on the Apps page
+of the Activity center, for the window chosen at the top of it. They can search
+that page, filter it by owner or by opened and not opened, and order it. It shows
+counts, not the names of the people.
+
 Separately from usage tracking, every signed-in visit to an app is written to the
 audit log, at most once per person per 15 minutes, whether the app is opened on
 its own address or under `/apps/<slug>/`.
@@ -404,6 +426,12 @@ static site, an existing internal tool — so it appears in the Library with a
 description and the same sharing controls. {{ brand }} hosts nothing for a
 linked app; it only records where it lives and who may find it.
 
+Deleting a linked app removes it from the Library and removes its
+collaborators, but keeps the groups that can open it. Those groups get it
+back only when an MCP server lists the app again under the same name; an app
+you link again by hand under that name starts shared with nobody. To stop
+sharing it, remove those groups before you delete it.
+
 When a connected MCP server lists apps of its own, an admin can catalog all
 of them at once on [Linked apps](/admin/linked-apps): choose the server, read
 its app list (and, if {{ brand }} guessed the wrong columns, name which ones
@@ -438,6 +466,9 @@ source's own page shows **Apps this server lists** when the server lists apps;
 ```bash
 agnes app list                                  # apps you can see
 agnes app list sales dashboard                  # find apps by name or description
+agnes app list --label q3                       # apps you labelled "q3"
+agnes app label <slug> --add q3 --remove old    # your private labels on an app (--clear empties them)
+agnes app labels                                # every label you use, with how many apps carry it
 agnes app show <slug>                           # state, address, what it is built on
 agnes app open <slug>                           # print the app's address
 agnes app create <slug> "Regional dashboard"    # create a hosted app (needs authoring access)
@@ -487,6 +518,10 @@ credential instead. Git asks for credentials: the username can be anything,
 and the password is your Agnes personal access token, optionally stored in
 your git credential helper. You can also run `agnes app git-credential <slug>`
 in a terminal. Never paste your token into chat.
+
+An admin who does not own an app cannot get its push credential through a
+connector or the {{ brand }} chat engine, even if they are also a collaborator on
+it. Use `agnes app git-credential <slug>` or the browser instead.
 
 ## When the host is full
 

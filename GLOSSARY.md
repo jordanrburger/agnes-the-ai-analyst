@@ -44,12 +44,24 @@ Claims a caller may read, dated the same and most recent, that give different va
 _Avoid_: Contradiction, conflict (unqualified)
 
 **Claim**:
-One Document asserting one thing about one Entity or Relationship, carried with the Quote that says it and the Document's date. The unit of evidence everything else in the graph is derived from.
+One Document or Source Record asserting one thing about one Entity or Relationship, carried with the Quote that says it and the date. The unit of evidence everything else in the graph is derived from.
 _Avoid_: Statement, fact, evidence
+
+**Source Record**:
+A table, metric, artifact, skill, plugin, agent, memory item or entity-list row that a Claim cites instead of a Document. On every read, that object's own access rule decides whether the caller may use the Claim. A Claim that cites one links to that object's own page.
+_Avoid_: Anchor, source document, record (unqualified)
+
+**Record Route**:
+How Claims get into the graph from Source Records with no LLM call: a sweep compares each object with what the graph holds, writes what changed and removes what is gone. It records that an artifact uses a table or a metric, and that a metric is computed from a table.
+_Avoid_: Record sync, graph import
 
 **Quote**:
 The verbatim text of a Document that a Claim cites as its support.
 _Avoid_: Passage, snippet, excerpt
+
+**Re-read**:
+A run an admin starts that sends Documents already through Claim Extraction back to the model because they were read under an older model, prompt or Ontology. Shows the document count and estimated cost first; an edit never starts one.
+_Avoid_: Re-extraction, backfill
 
 **Fact**:
 Something the Knowledge Graph asserts to a given caller because at least one Claim they may read supports it; many Claims can support one Fact. Never stored on its own, so two callers can see different Facts.
@@ -457,7 +469,7 @@ A public word on an Artifact that everyone who can read it sees and can filter t
 _Avoid_: Topic (the earlier name), Label or My label (private to one person), keyword (as the name shown to users), Conversation Topic (what a conversation is about, found by session analysis)
 
 **My label**:
-A private word a person puts on an Artifact they can read, to keep their own list in order. Nobody else sees it, the owner included, and it is separate from the Artifact's Tags.
+A private word a person puts on an Artifact or an App they can open, to keep their own list in order. The same word on a page and on an App is the same My label. Nobody else sees it, the owner included, and it is separate from the Artifact's Tags.
 _Avoid_: Tag (public), private tag, folder
 
 **Made by my agents**:
@@ -887,6 +899,10 @@ _Avoid_: mandatory telemetry, forced telemetry, telemetry enforcement
 **Quiet Telemetry**:
 A person who holds a telemetry token and had a Claude Code or Codex session uploaded within the quiet window, but from whom no telemetry arrived in it. Shown to admins as "Telemetry gone quiet" and to the person in `agnes telemetry status`.
 _Avoid_: stale telemetry (that is a Required Telemetry member with no session in N days), silent telemetry, dead telemetry
+
+**Uploads Only**:
+A person who holds no telemetry token and none of whose sessions received telemetry in the period shown, so their activity counts only the Claude Code sessions `agnes push` uploaded from their Agnes workspace; their Codex sessions and sessions in other folders never arrive. Marked "Uploads only" on Adoption and told on their own Activity center.
+_Avoid_: partial usage, incomplete data, no telemetry (that is a machine setting, not the person's totals)
 
 **Telemetry Health**:
 The admin view of whether session telemetry reaches the instance for one period: what the receiver refused, how close it is to its limit, how far the usage reports are behind and who is covered. Its verdict is Refusing, Missing Events, Close to the limit or Nothing refused, and it says whether missing events are measured, so a good verdict never claims nothing was lost.
@@ -1607,7 +1623,7 @@ One of three named steps, light, standard and heavy, that an admin points at a m
 _Avoid_: model policy, model mapping, tier policy
 
 **Model Route**:
-The choice of model for one kind of server-side AI call, named by its workload and optionally its purpose, and given as a Model Tier or a model id. It may carry a second, stronger model that a failed structured answer is rerun on once.
+The choice of model for one kind of server-side AI call, named by its workload and optionally its purpose, and given as a Model Tier or a model id. It may carry a second, stronger model that a failed structured answer is rerun on once (its cascade), and fallbacks: models, tried in order, that a call moves to when the route's own model is unreachable, rate-limited, out of quota or failing at the provider.
 _Avoid_: model policy, model mapping, tier policy
 
 **Admin-set Price**:
@@ -1617,6 +1633,10 @@ _Avoid_: custom price, price override, price mapping
 **Cost Preview**:
 An estimate of what one kind of AI work would have cost on another model, from the tokens it actually used recently, each kind of token at the other model's rate. It is labelled an estimate, never a measurement.
 _Avoid_: cost forecast, cost simulation, projection
+
+**Named Provider**:
+An AI provider an admin adds by name next to the instance's own, listing the models it serves; a Model Route or Model Tier that names one of those models runs there, with that provider's own key. Saving one whose company or endpoint the instance does not already use is acknowledged as a new subprocessor for customer data.
+_Avoid_: secondary provider, extra provider, provider profile
 
 ## CLI
 

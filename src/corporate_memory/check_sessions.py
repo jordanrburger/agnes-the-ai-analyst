@@ -7,7 +7,8 @@ from collections.abc import Iterable, Mapping
 from app.auth.system_users import MEMORY_CHECK_RUNNER_USER_EMAIL, is_check_runner
 from src.corporate_memory.delivery import AUDIENCE_ALL, DeliveryAudience, delivery_enabled, memory_items_rows_for
 from src.corporate_memory.overlay import CheckDelivery, OverlayError, build_overlay
-from src.corporate_memory.scope import MemoryReader
+from src.corporate_memory.knowledge_scope import knowledge_groups_on
+from src.corporate_memory.scope import KIND_GROUP, MemoryReader, Scope
 
 logger = logging.getLogger(__name__)
 EVALUATING = "evaluating"
@@ -43,18 +44,36 @@ def live_domain_ids(domain_ids: Iterable[str]) -> frozenset[str]:
     return frozenset(d for d in wanted if domains.get(d) is not None)
 
 
+def _check_reader(subject: Mapping) -> MemoryReader | None:
+    scope = str(subject.get("scope") or AUDIENCE_ALL)
+    if scope == AUDIENCE_ALL:
+        return MemoryReader.member(())
+    if not knowledge_groups_on():
+        return None
+    try:
+        parsed = Scope.parse(scope)
+    except ValueError:
+        return None
+    from src.repositories import user_groups_repo
+
+    if parsed.kind != KIND_GROUP or user_groups_repo().get(parsed.group_id) is None:
+        return None
+    return MemoryReader.member((parsed.group_id,))
+
+
 def check_audience(payload: Mapping, *, domain_ids: frozenset[str]) -> DeliveryAudience | None:
-    if str(payload.get("scope") or AUDIENCE_ALL) != AUDIENCE_ALL:
+    reader = _check_reader(payload)
+    if reader is None:
         return None
     named = frozenset(str(d) for d in payload.get("domain_ids") or ())
     readers = (named & domain_ids) | live_domain_ids(named - domain_ids)
     if named and not readers:
         return None
-    return DeliveryAudience(reader=MemoryReader.member(()), domain_ids=frozenset(domain_ids) | readers)
+    return DeliveryAudience(reader=reader, domain_ids=frozenset(domain_ids) | readers)
 
 
 def not_checkable_reason(subject: Mapping) -> str:
-    if str(subject.get("scope") or AUDIENCE_ALL) != AUDIENCE_ALL:
+    if _check_reader(subject) is None:
         return AUDIENCE_NOT_CHECKABLE
     return DOMAINS_DELETED if subject.get("domain_ids") else NO_DOMAIN
 

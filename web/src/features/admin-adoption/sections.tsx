@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import {
   IndexBody,
+  InfoTip,
   KpiTiles,
   ListSearch,
   StateView,
@@ -159,7 +160,21 @@ function SkillsTable({
   )
 }
 
-function Person({ row }: { row: AdoptionUserRow }) {
+const UPLOAD_ONLY_LABEL = 'Uploads only'
+export const UPLOAD_ONLY_TIP = 'Why uploads only'
+export const UPLOAD_ONLY_HINT =
+  'This person has no session telemetry, so only the sessions they uploaded from their workspace count here. Their Codex sessions and sessions in other folders are missing.'
+
+function UploadOnlyMark() {
+  return (
+    <span className="tw:inline-flex tw:items-center tw:text-sm tw:text-muted-foreground">
+      {UPLOAD_ONLY_LABEL}
+      <InfoTip label={UPLOAD_ONLY_TIP}>{UPLOAD_ONLY_HINT}</InfoTip>
+    </span>
+  )
+}
+
+function PersonName({ row }: { row: AdoptionUserRow }) {
   if (!row.registered) {
     return <span className="tw:text-muted-foreground">{row.username || row.user_id || '—'}</span>
   }
@@ -177,7 +192,17 @@ function Person({ row }: { row: AdoptionUserRow }) {
   return row.user_id ? <a href={`/admin/adoption/users/${row.user_id}`}>{label}</a> : label
 }
 
-function userColumns(rows: AdoptionUserRow[]): Column<AdoptionUserRow>[] {
+function Person({ row }: { row: AdoptionUserRow }) {
+  if (!row.upload_only) return <PersonName row={row} />
+  return (
+    <span className="tw:flex tw:items-center tw:gap-2">
+      <PersonName row={row} />
+      <UploadOnlyMark />
+    </span>
+  )
+}
+
+export function userColumns(rows: AdoptionUserRow[]): Column<AdoptionUserRow>[] {
   return [
     { id: 'rank', header: '#', cell: (row) => rows.indexOf(row) + 1 },
     { id: 'person', header: 'User', cell: (row) => <Person row={row} /> },

@@ -1006,6 +1006,13 @@ only a super admin can open it). Each starts from its own,
 empty set of filters. **Sent to me** leaves out what everyone on {{ brand }}
 can open; those are in **All I can see**.
 
+An admin's extra reach over other people's artifacts belongs to the browser and
+to a full-surface personal token. A chat agent, an MCP connector and the token
+`agnes auth login` stores see artifacts as any other person would, so someone
+else's private artifact is not found there and **All on instance** is refused. A
+chat cannot be opened about an artifact that is not shared with you, even from
+the browser, because its agent could not read it.
+
 At the end of the tabs, **Design systems** lists the design systems your
 artifacts can use, with a link to each one's style guide; **New design system**
 creates one there, and admins can add the starter set that ships with
@@ -1056,7 +1063,8 @@ documents; the list updates as you type. When a search matches inside a
 document, the matching passage is shown under the title.
 
 **Filter** (or press F) works like the filter on the [Library](/library). It
-lists the things you can filter by: **My labels** (your own, private),
+lists the things you can filter by: **My labels** (your own, private; they
+can be put on apps too, see [data apps](/documentation/data-apps)),
 **Kind** (page, report or app; report only when your instance has metric
 governance on), **Status** (draft or final), **Data** (live or static), **Owner**, **Agent**,
 **Tags** (the public tags an artifact carries, the same for everyone, unlike

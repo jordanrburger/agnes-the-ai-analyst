@@ -635,6 +635,72 @@ routes are unaffected, because the stamping middleware is
 connections read the contextvar default (elevated). Each case fails toward
 the historical behavior and none can grant a non-admin anything.
 
+Artifacts follow the same rule. On a `surface='stack'` credential an admin has
+no Admin level on an artifact (`app/artifacts/access.py::admin_sees_every_artifact`,
+which `effective_level`, the list and the facets all ask): they reach what they
+own, what is shared with them or their groups, and what is open to everyone. Someone
+else's private artifact answers `404` on the API, the CLI and every MCP tool, and
+`view=instance` answers `403 admin_required`. The same credential cannot share
+that artifact, answer its access requests, list everyone's watches on it, or
+change its reach. A chat about an artifact is refused at the door by the same
+test even from a browser session (`sandbox_read_level`), because the chat's agent
+reads under the sandbox's stack credential and could not open it. `require_admin`
+routes stay available to a stack credential as everywhere else: this keeps agents
+and tools from reaching private content on an admin's behalf, it does not contain
+the admin. A browser session, a regular PAT and `agnes init --as-admin` keep the
+Admin level.
+
+The admin access-management lists narrow the same way, in collection mode and
+in SharePoint document mode alike. On a `surface='stack'` credential
+`GET /api/admin/access/resources/{resource_type}/search` (the grant picker) and
+the `collection` and `corpus_file` blocks of `GET /api/admin/access-overview`
+list only the collections and files the credential reaches;
+`GET /api/graph/corrections` and `GET /api/graph/ingest-runs` withhold
+subjects and run details from collections it cannot read, and
+`PUT /api/graph/corrections/{subject_kind}/{subject_id}` answers
+`404 subject_not_found` for such a subject;
+`GET /api/admin/sharepoint/connections/{connection_id}/facts-graph-counts`
+answers `graph_counts_kind: "unavailable"`; and
+`GET /api/v1/agents/{agent_id}/reach` and `GET /api/v1/agents/{agent_id}/panel`
+name only the agent's items the credential reaches and count the rest. A
+narrowed admin's lists are therefore partial: the grants themselves
+(`grants` in the overview, `GET /api/admin/grants`) stay listed, and the grant
+write routes are unchanged, but an item it cannot reach does not appear in the
+picker, and `GET /api/admin/users/{user_id}/effective-access` and the
+overview's `grant_names` show such an item by its id instead of its name.
+In collection mode `GET /api/me/effective-access` still names a file shared
+with the caller on its own, outside any collection they can open. Complete grant management needs
+a full-surface credential: a browser session (the `/admin/access` page), a
+regular PAT or `agnes init --as-admin`. A full-surface admin whose collection
+reach is narrowed anyway (a paused admin while `admin_pause_covers_reads` is
+on, or an admin who is not a super admin while super-admin mode is on) gets
+the same partial lists.
+
+Sharing someone else's item follows too (`app/api/sharing.py::_admin_shares_for_others`,
+every shareable type): on a stack credential an admin shares only what they own,
+or what no person owns and the credential can read through that type's own read
+check, such as a linked data app. A stack credential never shares what it cannot
+read, so sharing cannot become a way to read. Owners keep sharing their own items
+from any credential.
+
+Writing access with admin authority is for a person. A chat or agent sandbox token
+and an MCP connector token (`scope=chat` or `mcp-oauth`) get `403
+sandbox_credential_not_allowed` on the routes that write a grant or a group
+membership, delete a group, change super admins, decide a share request or
+transfer ownership (`refuse_agent_surface_credential`). A stack PAT keeps them
+for `agnes admin grant` and `agnes admin group`. The three ownership-transfer MCP
+tools therefore work only over a person's own token, not from a chat agent or a
+connector. The other `require_admin` routes are not covered by this refusal.
+
+The same refusal covers one route that is not admin-gated:
+`POST /api/data-apps/{slug}/git-credential`, when the token belongs to an admin
+who does not own the app, even if that admin is also a collaborator. The
+credential it issues carries the app owner's identity for 24 hours, so an agent
+token must not obtain it. `POST /api/data-apps/{slug}/drafts` still creates the
+draft on such a token but returns a URL with no credential. The app's owner and a
+collaborator who is not an admin keep both routes on their own connector and Kai
+tokens, and a browser session and a stack PAT are unchanged.
+
 The pause belongs to the admin who set it. `can_access` is also asked about
 OTHER users (co-drive invites check the invitee), so the request also carries
 whose pause it is — a paused admin's own checks fall through to their grants

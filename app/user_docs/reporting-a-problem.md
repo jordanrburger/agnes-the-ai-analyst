@@ -75,6 +75,9 @@ Coordinators answer the reports no other team takes. If your admin has turned
 on withdrawing reports from support, they can withdraw one by reassigning it
 to a team. Sending it to support again afterwards is a separate setting.
 
+For admins, which of these settings to turn on is in
+[Admin guide: setting up issue reporting](/documentation/admin-issue-reporting).
+
 ## From the command line
 
 ```bash

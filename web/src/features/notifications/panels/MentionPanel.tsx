@@ -5,6 +5,7 @@ import { useId, useMemo, useState } from 'react'
 import type { ApiClient } from '../../../api/client'
 import { ApiError } from '../../../api/errors'
 import { StateView, Timestamp } from '../../../patterns'
+import { LeaveGuard } from '../../../patterns/leaveGuard'
 import type { NotificationItem } from '../api'
 import { artifactPanelApi, type CommentReply, type CommentThread } from './api'
 import { bodyParts } from './panelFor'
@@ -81,6 +82,7 @@ function ReplyBox({
           .catch(() => undefined)
       }}
     >
+      <LeaveGuard dirty={body !== ''} />
       <label htmlFor={id} className="tw:sr-only">
         Reply
       </label>

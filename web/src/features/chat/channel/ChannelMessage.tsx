@@ -33,7 +33,7 @@ export const ChannelMessage = ({
         author={message.agent_name || agentName}
         avatar={<AgentAvatar seed={message.agent_id || agentId} size={24} />}
       >
-        <AnswerMarkdown text={message.body} streaming={false} />
+        <AnswerMarkdown text={message.body} streaming={false} rawSvg />
       </MessageBubble>
     )
   }

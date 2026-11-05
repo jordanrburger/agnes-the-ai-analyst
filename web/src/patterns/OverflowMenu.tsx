@@ -9,6 +9,7 @@ export interface OverflowMenuItem {
   onSelect?: () => void
   danger?: boolean
   disabled?: boolean
+  disabledReason?: string
   external?: boolean
   separator?: boolean
   keepFocus?: boolean
@@ -39,13 +40,21 @@ function Item({ item, onKeepFocus }: { item: OverflowMenuItem; onKeepFocus: () =
     <DropdownMenu.Item
       className={className}
       disabled={item.disabled}
+      title={item.disabled ? item.disabledReason : undefined}
       onSelect={() => {
         if (item.keepFocus) onKeepFocus()
         item.onSelect?.()
       }}
       asModalTrigger
     >
-      {item.label}
+      {item.disabled && item.disabledReason ? (
+        <span className="pattern-menu__labelled">
+          {item.label}
+          <span className="pattern-menu__reason">{item.disabledReason}</span>
+        </span>
+      ) : (
+        item.label
+      )}
     </DropdownMenu.Item>
   )
 }

@@ -429,6 +429,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         model_id = body.get("id")
         slug = body.get("slug")
         print(f"Imported semantic model id={model_id} slug={slug}")
+        notice = body.get("reread_notice") or dict()
+        if notice.get("message"):
+            print(notice["message"])
 
     if args.out:
         args.out.write_text(document_text)

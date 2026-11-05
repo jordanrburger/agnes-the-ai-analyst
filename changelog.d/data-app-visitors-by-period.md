@@ -1,0 +1,3 @@
+### Added
+
+- **Admins can see how often each app is opened in the Activity center.** With the new `app_opens_telemetry` switch on (off by default, in Server config), an Apps tab at `/admin/app-usage` shows, for the window chosen at the top, how many times each app was opened, by how many different people, and when it was last opened. It has search, an Owner and an Opened filter, and ordering by opens, people, last opened or name. It shows counts, not the names of the people. `GET /api/admin/data-apps/usage`, `agnes admin apps usage --days N` and the MCP tool `admin_data_apps_usage` take an optional `days` only while the switch is on; with it off the counts stay all-time. The counts follow the `open_counts` switch as before.

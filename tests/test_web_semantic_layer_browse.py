@@ -473,6 +473,8 @@ class TestModelOverviewTabs:
         row = _seed_model(id="manual/_/imp2", slug="imp_retail2", source="keboola_metastore")
         conn = get_system_db()
         monkeypatch.setattr(route_helpers, "readable_model_for_link", lambda slug, model_id, user, conn: row)
+        duckdb_metrics = repos.metric_repo()
+        monkeypatch.setattr(repos, "metric_repo", lambda: duckdb_metrics)
         monkeypatch.setattr(repos, "use_pg", lambda: True)
         try:
             overview = build_semantic_model_overview(

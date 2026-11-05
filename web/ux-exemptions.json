@@ -114,17 +114,37 @@
       "kind": "reversible",
       "reason": "Remove cover inside the cover dialog the person opened to change it; a cover can be uploaded again."
     },
+    "features/marketplace-detail/page.tsx": {
+      "kind": "reversible",
+      "reason": "Remove from my agents is undone by Add to my agents on the same page."
+    },
     "features/metrics/OwnerAdmin.tsx": {
       "kind": "reversible",
       "reason": "Removes the owner assignment of a metric; the owner can be assigned again in the same panel."
+    },
+    "features/notifications/InboxPage.tsx": {
+      "kind": "undo",
+      "reason": "Removing an inbox item hides it with an Undo toast and deletes it only once the toast is gone."
     },
     "features/notifications/RowMenu.tsx": {
       "kind": "undo",
       "reason": "Delete removes a notification and InboxPage shows a toast with Undo."
     },
+    "features/personal-agent/StandingInstructions.tsx": {
+      "kind": "undo",
+      "reason": "Remove shows an Undo toast that restores the instruction; Unshare is an on/off toggle."
+    },
     "routes/admin/apps.tsx": {
       "kind": "delegated",
       "reason": "Delete opens DeleteAppDialog (features/admin-apps), which is a ConfirmAction naming the app and what is deleted."
+    },
+    "routes/admin/improvement/questions.tsx": {
+      "kind": "reversible",
+      "reason": "Reopen and Unsplit undo a resolve or a split; the admin resolves or splits the question again in the same list."
+    },
+    "routes/admin/mcp-sources_.$source_id.tsx": {
+      "kind": "reversible",
+      "reason": "Stop delivering withdraws the approved instructions; Approve on the same section delivers them again."
     },
     "routes/admin/semantic-layer.tsx": {
       "kind": "reversible",
@@ -145,21 +165,9 @@
     "routes/memory/items.tsx": {
       "kind": "reversible",
       "reason": "The DELETE restores a dismissed item (it removes the dismissal); dismissing again is one click."
-    },
-    "routes/workflows/$artifact_id.tsx": {
-      "kind": "delegated",
-      "reason": "Deactivate… calls useControls (features/workflows/useControls.tsx), which asks through ConfirmAction before the DELETE."
     }
   },
   "unsaved-changes": {
-    "features/agents-list/AgentsWelcome.tsx": {
-      "kind": "debt",
-      "reason": "The Describe a job brief is a multi-line draft; a guard must let the submit hand-off to the builder through."
-    },
-    "features/artifacts-filters/Views.tsx": {
-      "kind": "debt",
-      "reason": "The saved-view name and description form in the toolbar closes on Escape without asking."
-    },
     "features/channels/MembersSection.tsx": {
       "kind": "not-a-draft",
       "reason": "One email field that adds a member; nothing is lost that cannot be retyped in a second."
@@ -176,21 +184,9 @@
       "kind": "not-a-draft",
       "reason": "One email field that adds a collaborator; nothing to lose but the address."
     },
-    "features/data-app-detail/sections.tsx": {
-      "kind": "debt",
-      "reason": "The variable or secret form and the file upload form on the data app page have no leave guard."
-    },
     "features/documentation/SearchForm.tsx": {
       "kind": "not-a-draft",
       "reason": "A search box (role=search); a query is not a draft."
-    },
-    "features/first-time-setup/FirstTimeSetupWizard.tsx": {
-      "kind": "debt",
-      "reason": "The first-time setup wizard steps keep typed values without a leave guard."
-    },
-    "features/issues/IssueDetailSheet.tsx": {
-      "kind": "hosted",
-      "reason": "The reply form renders inside the SidePanel of routes/admin/issues.tsx and routes/me/issues.tsx."
     },
     "features/library-collection/FilesBody.tsx": {
       "kind": "not-a-draft",
@@ -199,14 +195,6 @@
     "features/login/LogoutPage.tsx": {
       "kind": "not-a-draft",
       "reason": "A single Log out button posting to the server; nothing is typed."
-    },
-    "features/mcp-sources/ConnectSteps.tsx": {
-      "kind": "hosted",
-      "reason": "Both forms render inside the SidePanel of features/mcp-sources/CatalogPanel.tsx."
-    },
-    "features/notifications/panels/MentionPanel.tsx": {
-      "kind": "debt",
-      "reason": "The reply box in the Inbox pane keeps its draft only in component state, with no leave guard."
     },
     "features/slack-bind/SlackBindPage.tsx": {
       "kind": "not-a-draft",
@@ -217,10 +205,1140 @@
       "reason": "A custom date range filter for the report; a filter is not a draft."
     }
   },
-  "numbers": {
-    "features/dashboard/tileView.ts": {
+  "numbers": {},
+  "mutation-feedback": {
+    "features/admin-apps/CleanupDialog.tsx": {
       "kind": "debt",
-      "reason": "A tile value carries any ISO currency and switches to compact notation above a threshold; formatUsd covers US dollars only, so the tile keeps its own Intl.NumberFormat until numberFormat takes a currency."
+      "count": 2,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/admin-apps/TransferDialog.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/admin-tables/PolicyPreview.tsx": {
+      "kind": "debt",
+      "count": 2,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/agents-list/AgentDetail.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/agents-list/AgentLookDialog.tsx": {
+      "kind": "debt",
+      "count": 2,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/artifact-detail/CodeReviewPanel.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/artifact-detail/DecisionsSection.tsx": {
+      "kind": "debt",
+      "count": 2,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/artifact-detail/SpaceCuration.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/artifact-detail/WebhooksSection.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/artifact-detail/useArtifactDetailPage.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/artifact-editor/LiveEditor.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/artifact-editor/PublishDialog.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/artifact-editor/RebaseDialog.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/artifact-editor/WorkingCopiesSection.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/artifacts-filters/NewArtifactDialog.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/artifacts-filters/NewSpaceDialog.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/chat/ChatPage.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/chat/NotifyOfferCard.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/chat/channel/NewTopicForm.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/chat/channel/useReadMarker.ts": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/chat/channel/useThreadActions.ts": {
+      "kind": "debt",
+      "count": 4,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/dashboard/Tiles.tsx": {
+      "kind": "debt",
+      "count": 7,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/data-apps-index/NewAppDialog.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/me-profile/phone.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/me-profile/sections.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/notifications/InboxPage.tsx": {
+      "kind": "debt",
+      "count": 2,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/notifications/panels/DeclinesPanel.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/notifications/panels/MentionPanel.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/notifications/panels/SharingDecisionPanel.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/personal-agent/StandingInstructions.tsx": {
+      "kind": "debt",
+      "count": 2,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/report-action/ReportActionPage.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/wallet/access/ConfirmAccessAction.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/wallet/access/RevokeAccess.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/wallet/detail/merchant.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/wallet/detail/person.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/wallet/mandates/MandatesPanel.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/wallet/merchants/MerchantsPanel.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/wallet/notices/NoticeWorkflow.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/wallet/overview/AttentionQueue.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/wallet/purchase-detail/PurchaseContainment.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/wallet/settings/NotificationSettings.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/wallet/settings/ReconciliationSettings.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/wallet/shell/WalletHeaderActions.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/workflows/DefinitionTab.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/workflows/EventWebhookSection.tsx": {
+      "kind": "debt",
+      "count": 2,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/workflows/RunsTab.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "features/workflows/WebhookTriggerSection.tsx": {
+      "kind": "debt",
+      "count": 2,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "routes/admin/chat.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "routes/admin/mcp-sources_.$source_id.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "routes/admin/users.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "routes/admin/users_.$user_id.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "routes/library/$slug/f/$file_id.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "routes/library/$slug/index.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "routes/mcp-connect.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "routes/me/personal-agent.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    },
+    "routes/settings/memory.tsx": {
+      "kind": "debt",
+      "count": 3,
+      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
+    }
+  },
+  "exceptions-carry-marks": {
+    "features/admin-extraction/columns.tsx": {
+      "kind": "debt",
+      "reason": "A StatusMark in a table cell can draw a settled state on every row; decide quiet or status-board per list."
+    },
+    "features/admin-news/columns.tsx": {
+      "kind": "debt",
+      "reason": "A StatusMark in a table cell can draw a settled state on every row; decide quiet or status-board per list."
+    },
+    "features/admin-semantic-layer/columns.tsx": {
+      "kind": "debt",
+      "reason": "A StatusMark in a table cell can draw a settled state on every row; decide quiet or status-board per list."
+    },
+    "features/admin-user-detail/sections.tsx": {
+      "kind": "debt",
+      "reason": "A StatusMark in a table cell can draw a settled state on every row; decide quiet or status-board per list."
+    },
+    "features/artifact-detail/VersionsSection.tsx": {
+      "kind": "debt",
+      "reason": "A StatusMark in a table cell can draw a settled state on every row; decide quiet or status-board per list."
+    },
+    "features/improvement/evidence.tsx": {
+      "kind": "debt",
+      "reason": "A StatusMark in a table cell can draw a settled state on every row; decide quiet or status-board per list."
+    },
+    "features/improvement/loop-columns.tsx": {
+      "kind": "debt",
+      "reason": "A StatusMark in a table cell can draw a settled state on every row; decide quiet or status-board per list."
+    },
+    "features/library/columns.tsx": {
+      "kind": "debt",
+      "reason": "A StatusMark in a table cell can draw a settled state on every row; decide quiet or status-board per list."
+    },
+    "features/library-classic/columns.tsx": {
+      "kind": "debt",
+      "reason": "A StatusMark in a table cell can draw a settled state on every row; decide quiet or status-board per list."
+    },
+    "features/mcp-source-detail/sections.tsx": {
+      "kind": "debt",
+      "reason": "A StatusMark in a table cell can draw a settled state on every row; decide quiet or status-board per list."
+    },
+    "features/mcp-sources/columns.tsx": {
+      "kind": "debt",
+      "reason": "A StatusMark in a table cell can draw a settled state on every row; decide quiet or status-board per list."
+    },
+    "features/semantic-sources/columns.tsx": {
+      "kind": "debt",
+      "reason": "A StatusMark in a table cell can draw a settled state on every row; decide quiet or status-board per list."
+    },
+    "features/store-submissions/columns.tsx": {
+      "kind": "debt",
+      "reason": "A StatusMark in a table cell can draw a settled state on every row; decide quiet or status-board per list."
+    },
+    "features/sync/columns.tsx": {
+      "kind": "debt",
+      "reason": "A StatusMark in a table cell can draw a settled state on every row; decide quiet or status-board per list."
+    },
+    "features/workflows/ConsentsSection.tsx": {
+      "kind": "debt",
+      "reason": "A StatusMark in a table cell can draw a settled state on every row; decide quiet or status-board per list."
+    },
+    "features/workflows/ReadinessTab.tsx": {
+      "kind": "debt",
+      "reason": "A StatusMark in a table cell can draw a settled state on every row; decide quiet or status-board per list."
+    }
+  },
+  "loading-and-error-states": {
+    "features/admin-access/AccessByPerson.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/admin-access/GroupList.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/admin-access/GroupMembers.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/admin-access/SuperAdmins.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/admin-activity/sections.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/admin-adoption-user/sections.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/admin-adoption/sections.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/admin-agents/AgentPanel.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/admin-dashboard/sections.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/admin-data-sources/AddSourcePanel.tsx": {
+      "kind": "debt",
+      "count": 2,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/admin-data-sources/SharePointOps.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/admin-data-sources/SharePointPanel.tsx": {
+      "kind": "debt",
+      "count": 4,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/admin-database/JobPanel.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/admin-issue-triage/history.tsx": {
+      "kind": "debt",
+      "count": 2,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/admin-news/DraftPanel.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/admin-prompts/repository.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/admin-session-analysis/detail.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/admin-session-analysis/overview.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/admin-session-analysis/prompt.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/admin-session-analysis/sections.tsx": {
+      "kind": "debt",
+      "count": 3,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/admin-session-analysis/taxonomy.tsx": {
+      "kind": "debt",
+      "count": 4,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/admin-session-analysis/topics.tsx": {
+      "kind": "debt",
+      "count": 2,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/admin-sessions/intro.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/admin-tables/EditPanel.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/admin-tables/GroupByBucketDialog.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/admin-tables/PolicyHistory.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/admin-tables/PolicyRules.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/admin-tables/RegisterPanel.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/admin-telemetry/sections.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/admin-users/dialogs.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/admin-users/InvitePanel.tsx": {
+      "kind": "debt",
+      "count": 3,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/agent-builder/IngredientRow.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/agent-builder/useAboutPage.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/agent-conversation/RunsIndex.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/agent-conversation/RunsTab.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/agent-panel/SchedulesTab.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/agent-sharing/ShareRequestDecisions.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/agents-list/ConversationPane.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/agents-list/NewAgentGallery.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/artifact-access/AccessRequestPage.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/artifact-detail/VersionsSection.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/artifact-editor/PreviewDialog.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/artifacts-filters/ContentSystems.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/artifacts-filters/DesignSystems.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/artifacts-filters/Systems.tsx": {
+      "kind": "debt",
+      "count": 3,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/catalog-recipe-detail/sections.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/catalog-table-detail/SamplePreviewModal.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/chat/AppPreviewPane.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/chat/ArtifactPreviewFrame.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/chat/FilePreviewDialog.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/chat/SessionFilesPanel.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/dashboard/DayPanel.tsx": {
+      "kind": "debt",
+      "count": 2,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/dashboard/IssueDetails.tsx": {
+      "kind": "debt",
+      "count": 3,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/dashboard/Tiles.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/dashboard/YourDay.tsx": {
+      "kind": "debt",
+      "count": 2,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/data-app-detail/deployments.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/data-app-detail/queryCost.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/data-app-detail/usage.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/home/CliSetup.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/home/HomePage.tsx": {
+      "kind": "debt",
+      "count": 2,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/home/StatusFrame.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/improvement/checks.tsx": {
+      "kind": "debt",
+      "count": 2,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/improvement/data-request-columns.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/improvement/item-sections.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/issues/IssueDetailSheet.tsx": {
+      "kind": "debt",
+      "count": 2,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/library-classic/ConnectionSignInSection.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/library-collection/ContentSearch.tsx": {
+      "kind": "debt",
+      "count": 2,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/library/ConnectionSignInSection.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/library/KnowledgeMapCard.tsx": {
+      "kind": "debt",
+      "count": 3,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/marketplace-detail/page.tsx": {
+      "kind": "debt",
+      "count": 2,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/marketplaces/DetailsSheet.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/mcp-sources/ConnectSteps.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/me-activity/sections.tsx": {
+      "kind": "debt",
+      "count": 3,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/me-profile/access.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/me-profile/phone.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/notifications/panels/MentionPanel.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/notifications/panels/ReviewQueuePanel.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/notifications/panels/SharePanel.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/notifications/skeletons.tsx": {
+      "kind": "debt",
+      "count": 3,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/report-action/ReportActionPage.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/store-submission-detail/notes.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/store-submission-detail/sections.tsx": {
+      "kind": "debt",
+      "count": 2,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/wallet/overview/OverviewPanel.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/wallet/reconciliation/ReconciliationPanel.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/workflows/ApprovalsTab.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/workflows/DefinitionTab.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/workflows/DesignerChat.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/workflows/DiagramTab.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/workflows/EventWebhookSection.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/workflows/RunsTab.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/workflows/TasksSection.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "features/workflows/WebhookTriggerSection.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/admin/activity.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/admin/adoption_.users.$user_id.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/admin/adoption.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/admin/contribute-skill.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/admin/data-packages/$package_id.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/admin/database.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/admin/datasource-credentials.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/admin/improvement/items/$item_id.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/admin/improvement/proposals/$proposal_id.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/admin/index.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/admin/issues_.triage.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/admin/mcp-sources_.$source_id.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/admin/prompts.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/admin/recipes/$recipe_id.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/admin/server-config/$area.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/admin/server-config/history.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/admin/server-config/index.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/admin/session-analysis.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/admin/sessions/$username/$session_file.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/admin/sso/test-result.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/admin/store/submissions/$submission_id.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/admin/telemetry_.health.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/admin/telemetry.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/admin/users_.$user_id.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/agents/schedule-proposals/$proposal_id.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/apps/detail.$slug.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/catalog/p/$slug.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/catalog/r/$slug.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/catalog/t/$table_id.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/certified-queries/$.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/channels/$channel_id/settings.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/channels/new.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/cli/auth/start.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/connections/$source_id.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/decisions/$.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/decisions/new.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/decisions/requests/$request_id/decide.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/decisions/requests/$request_id/index.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/decisions/requests/new.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/documentation/$slug.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/documentation/api.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/features/$slug.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/library/$slug/f/$file_id.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/library/$slug/index.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/marketplace/flea/$entity_id/edit.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/marketplace/format-guide.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/mcp-connect.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/me/activity.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/memory/d/$slug.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/metric-catalog/$.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/news.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/semantic-layer/$slug/$.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/settings/memory.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/setup-advanced.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/setup.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/store/examples.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/wallet/allowances/$user_id.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/wallet/mandates/$mandate_id.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/wallet/merchants/$merchant_id.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/wallet/purchases/$purchase_id.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/whats-new.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/workflow-approvals/$approval_id.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/workflow-tasks/$task_id.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/workflows/$artifact_id_.form.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
+    },
+    "routes/workflows/$artifact_id.tsx": {
+      "kind": "debt",
+      "count": 1,
+      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
     }
   }
 }
