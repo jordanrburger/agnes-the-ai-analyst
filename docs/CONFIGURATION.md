@@ -962,6 +962,36 @@ changes, who can do what and the checklist to follow before enabling it are in
 [`RBAC.md`](RBAC.md#super-admin-mode); the switch row is in
 [`feature-flags.md`](feature-flags.md).
 
+### Collaborative Sessions guard rails
+
+In a Collaborative Session (switch `channel_shared_context`, see
+[`feature-flags.md`](feature-flags.md)) every use of a member's lent harness
+is decided against that member's guard rails before it runs: allow, refuse,
+or ask the member. The decision is made by the instance's own configured
+model through `connectors/llm`; no other decision service is called. The key
+below is in the AI group of `/admin/server-config` and is read on every call,
+so a save applies to the next use without a restart. User guide:
+`app/user_docs/collaborative-sessions.md`.
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| The model the decision function calls on the instance's provider: a tier (`haiku`, `sonnet`, `opus`) or a model id; unset means the instance's configured model | `chat_channels.guard_rail_classifier_model` | unset | `src.chat_channels.config.guard_rail_classifier_model()` |
+
+Fixed rules run first: a lent harness only reads, and a call that would
+change something, or a tool named for deleting, granting, sending or
+administering, is refused before the model is asked. When the model is not
+configured, errors, times out (10 seconds) or gives an answer that cannot be
+read, the use is refused with `403 guard_rail_classifier_unavailable` and a
+`reason`: `llm_not_configured`, `llm_failed` or `unparseable`. With no model
+configured, nothing lent can be used by other members;
+`GET /api/v1/me/harness-options` reports it as `decision_function_ready: false`
+and the lending form says so.
+
+`python scripts/dev/guard_rail_eval.py`, run in the app container, sends a
+fixed set of cases through the decision function and reports its answers, so
+a model can be checked before members rely on it. It calls the configured
+model, so it costs model tokens.
+
 ## Annotated `instance.yaml` examples
 
 The main configuration file lives at `config/instance.yaml`. See

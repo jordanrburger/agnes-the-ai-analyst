@@ -653,6 +653,16 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/{artifact_id}/watches/{watch_id}": ("artifact watch remove", "artifact_watch_remove"),
     "/api/me/artifact-follows": ("artifact follow add", "artifact_follow_add"),
     "/api/me/artifact-follows/{artifact_id}": ("artifact follow remove", "artifact_follow_remove"),
+    "/api/v1/collaborative-sessions": ("collab list", "collaborative_sessions_list"),
+    "/api/v1/collaborative-sessions/{session_id}": ("collab show", "collaborative_session_get"),
+    "/api/v1/collaborative-sessions/{session_id}/guard-rails/me": (
+        "collab guard-rails",
+        "collaborative_session_guard_rails_get",
+    ),
+    "/api/v1/collaborative-sessions/{session_id}/guard-rail-questions": (
+        "collab questions",
+        "collaborative_session_questions",
+    ),
     "/api/me/artifact-events": ("artifact events", "artifact_events"),
     "/api/me/personal-agent/settings": ("artifact follow settings", "personal_agent_settings"),
     "/api/me/personal-agent": ("personal-agent runs", "personal_agent_status"),
@@ -1444,6 +1454,31 @@ _EXCHANGE_POLICY_REASON = (
     "No MCP tool: the agent's side is `/api/v1/own-sharing-rules`, set only from a chat the owner types"
 )
 
+_CHANNEL_CONTEXT_REASON = (
+    "contributed channel context: what a person lends into a channel, the guard rails on it, and the owner's "
+    "approvals and blocks. Listing, reading, adding and withdrawing one's own contributions and reading the "
+    "guard-rail library are `agnes channel context …`; the owner's policy, blocks and approvals, batch and copy, "
+    "and the guard-rail library writes have no CLI in this first release and are reached through the API and "
+    "the web channel view. No MCP tool by design, the reads included: sharing one's own data into a channel, "
+    "approving it and reviewing what one shares are a person's acts, never an agent's"
+)
+_CHANNEL_SEAT_REASON = (
+    "for the agent of a channel or Collaborative Session only, with the per-turn seat token: reached from "
+    "inside its sandbox through `agnes channel context …` / `agnes channel collab …`. No MCP tool: the seat "
+    "token exists only inside that sandbox"
+)
+_HARNESS_LENDER_REASON = (
+    "a lender's own view of their harness: what they could lend (to pick their scope) and every use the session "
+    "made of it, on the session page and `agnes collab options|uses`. No MCP tool: choosing what to lend and "
+    "checking its uses are the lender's own acts"
+)
+_COLLAB_SESSIONS_REASON = (
+    "Collaborative Sessions: invite, cancel an invitation, accept or decline, and the lender's answers to "
+    "guard-rail questions, with `agnes collab …` (promote and the guard-rails write share their paths with the "
+    "list and guard-rails reads in _COHORT). The reads (list, show, your guard rails, the questions) are MCP "
+    "tools; the approvals are not, by design: accepting an invitation and its guard rails, or answering a "
+    "guard-rail question, is the lender's approval, which an agent must never give for its person"
+)
 _EXEMPT: dict[str, str] = {
     "/api/admin/semantic-coverage/drafter-access": (
         "grants the semantic-drafter system group Data Packages; the CLI is `agnes admin semantic coverage "
@@ -3307,6 +3342,38 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/chat-channel-threads/{thread_id}/read": _CHAT_CHANNEL_REASON,
     "/api/v1/chat-channel-threads/{thread_id}/state": _CHAT_CHANNEL_REASON,
     "/api/v1/chat-channels/{channel_id}": _CHAT_CHANNEL_REASON,
+    "/api/v1/channel-seat/collab/artifact": _CHANNEL_SEAT_REASON,
+    "/api/v1/channel-seat/collab/changes": _CHANNEL_SEAT_REASON,
+    "/api/v1/channel-seat/collab/events": _CHANNEL_SEAT_REASON,
+    "/api/v1/channel-seat/collab/message-session": _CHANNEL_SEAT_REASON,
+    "/api/v1/channel-seat/collab/post-to-main": _CHANNEL_SEAT_REASON,
+    "/api/v1/channel-seat/collab/requests": _CHANNEL_SEAT_REASON,
+    "/api/v1/channel-seat/collab/requests/{request_id}/done": _CHANNEL_SEAT_REASON,
+    "/api/v1/channel-seat/context": _CHANNEL_SEAT_REASON,
+    "/api/v1/channel-seat/context/{contribution_id}": _CHANNEL_SEAT_REASON,
+    "/api/v1/channel-seat/context/{contribution_id}/call": _CHANNEL_SEAT_REASON,
+    "/api/v1/chat-channels/{channel_id}/context": _CHANNEL_CONTEXT_REASON,
+    "/api/v1/chat-channels/{channel_id}/context-blocks": _CHANNEL_CONTEXT_REASON,
+    "/api/v1/chat-channels/{channel_id}/context-blocks/{kind}/{ref_id}": _CHANNEL_CONTEXT_REASON,
+    "/api/v1/chat-channels/{channel_id}/context-policy": _CHANNEL_CONTEXT_REASON,
+    "/api/v1/chat-channels/{channel_id}/contribution-options": _CHANNEL_CONTEXT_REASON,
+    "/api/v1/chat-channels/{channel_id}/contributions": _CHANNEL_CONTEXT_REASON,
+    "/api/v1/chat-channels/{channel_id}/contributions/batch": _CHANNEL_CONTEXT_REASON,
+    "/api/v1/chat-channels/{channel_id}/contributions/copy": _CHANNEL_CONTEXT_REASON,
+    "/api/v1/chat-channels/{channel_id}/contributions/{contribution_id}": _CHANNEL_CONTEXT_REASON,
+    "/api/v1/chat-channels/{channel_id}/contributions/{contribution_id}/approve": _CHANNEL_CONTEXT_REASON,
+    "/api/v1/chat-channels/{channel_id}/contributions/{contribution_id}/guard-rails": _CHANNEL_CONTEXT_REASON,
+    "/api/v1/chat-channels/{channel_id}/contributions/{contribution_id}/reject": _CHANNEL_CONTEXT_REASON,
+    "/api/v1/me/guard-rails": _CHANNEL_CONTEXT_REASON,
+    "/api/v1/me/guard-rails/suggest": _CHANNEL_CONTEXT_REASON,
+    "/api/v1/me/guard-rails/{rail_id}": _CHANNEL_CONTEXT_REASON,
+    "/api/v1/collaborative-sessions/{session_id}/guard-rail-questions/{question_id}/answer": _COLLAB_SESSIONS_REASON,
+    "/api/v1/collaborative-sessions/{session_id}/invitations": _COLLAB_SESSIONS_REASON,
+    "/api/v1/collaborative-sessions/{session_id}/invitations/{invitation_id}": _COLLAB_SESSIONS_REASON,
+    "/api/v1/collaborative-sessions/{session_id}/invitations/{invitation_id}/accept": _COLLAB_SESSIONS_REASON,
+    "/api/v1/collaborative-sessions/{session_id}/invitations/{invitation_id}/decline": _COLLAB_SESSIONS_REASON,
+    "/api/v1/collaborative-sessions/{session_id}/harness-uses": _HARNESS_LENDER_REASON,
+    "/api/v1/me/harness-options": _HARNESS_LENDER_REASON,
     "/api/v1/chat-channels/{channel_id}/members": _CHAT_CHANNEL_REASON,
     "/api/v1/chat-channels/{channel_id}/members/{member_user_id}": _CHAT_CHANNEL_REASON,
     "/api/v1/chat-channels/{channel_id}/scope": _CHAT_CHANNEL_REASON,

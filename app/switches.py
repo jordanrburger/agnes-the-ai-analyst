@@ -2906,6 +2906,33 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="channel_shared_context",
+        purpose="rollout",
+        issue=5151,
+        introduced="2026-10-27",
+        config_keys=("features", "channel_shared_context_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Contributed channels and Collaborative Sessions. A chat channel created with `context_mode: "
+            "contributed` lets every member bring their own things for the channel's agent (tables, data packages, "
+            "collections, read-only tools of an MCP connection they are signed in to, Store skills and plugins, "
+            "uploads, memory notes and written instructions; `POST /api/v1/chat-channels/{id}/contributions`). A "
+            "Collaborative Session is such a channel made by promoting a conversation "
+            "(`POST /api/v1/collaborative-sessions`): invited people accept, lend the read-only part of their harness they pick under their own guard "
+            "rails and get a member session. Every contribution runs as the member who contributed it and every use "
+            "is checked again; every use of a lent harness is decided against the lender's guard rails first "
+            "(allow, refuse, or ask the lender). Needs `chat_channels`. Off: the routes answer "
+            "`404 channel_shared_context_disabled` or `404 collaborative_sessions_disabled`, contributed channels "
+            "and sessions refuse new turns, the session MCP tools are hidden and nothing is deleted; Team channels "
+            "are unaffected. Postgres only."
+        ),
+    ),
+    Switch(
         name="agent_exchanges",
         purpose="rollout",
         issue=5721,

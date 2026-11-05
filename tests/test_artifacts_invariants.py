@@ -134,6 +134,7 @@ ACTOR_SITES: dict[str, frozenset[tuple[str, str]]] = {
     "create": frozenset(
         {
             ("app/api/artifacts.py", "create_artifact"),
+            ("app/api/collaborative_artifact.py", "seat_session_artifact_create"),
             ("app/api/collections.py", "publish_collection_file"),
             ("app/api/chat_session_files.py", "publish_session_file._publish"),
             ("app/api/content_system_examples.py", "_publish"),

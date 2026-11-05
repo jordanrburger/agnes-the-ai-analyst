@@ -5032,6 +5032,20 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A team keeps one conversation with one agent that uses only data every member may read. Needs agent conversations. Off by default.",
     },
+    "chat_channels.guard_rail_classifier_model": {
+        "label": "Model that checks guard rails in Collaborative Sessions",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "The model the instance's provider uses to decide each use of a lent harness against its lender's guard rails: a tier (haiku, sonnet, opus) or a model id. Empty means the instance's configured model.",
+    },
+    "features.channel_shared_context_enabled": {
+        "label": "Let people share their own context in channels and sessions",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Members bring their own items to a channel, and a chat can become a Collaborative Session where invited people lend a read-only part of their harness under their own guard rails. Needs Chat Channels. Off by default.",
+    },
     "features.agent_glass_avatars_enabled": {
         "label": "Show glass-bot avatars for agents",
         "area": "server",
@@ -5150,6 +5164,27 @@ FIELDS: dict[str, _Field] = {
         "group": "AI",
         "tier": "advanced",
         "help": "Most tables and collections one channel scope may hold.",
+    },
+    "chat_channels.max_contributions": {
+        "label": "Contributions per channel",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Most live contributions one contributed channel may hold.",
+    },
+    "chat_channels.contribution_text_max_chars": {
+        "label": "Longest contributed instructions",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Most characters of instructions a member can contribute to a channel.",
+    },
+    "chat_channels.contribution_kinds": {
+        "label": "Kinds members may contribute",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Which kinds of things members may contribute to contributed channels. Empty means every kind.",
     },
     "features.autonomous_agent_enabled": {
         "label": "Let agents work on their own",
