@@ -316,6 +316,7 @@ class ReadScope:
         subject_kind: str,
         membership_where: str,
         claim_where: str,
+        one_collection: bool,
         arm_columns: str,
     ) -> EvidenceSplit:
         opened = self._open_evidence("corpus_id")
@@ -334,12 +335,18 @@ class ReadScope:
             f" WHERE co.subject_kind = '{subject_kind}' AND co.subject_id = i.subject_id"
             " AND co.verdict IN ('wrong', 'restricted'))"
         )
+        has_open_evidence = (
+            f"EXISTS (SELECT 1 FROM {membership} o WHERE o.{id_col} = i.subject_id"
+            f" AND {self._open_evidence('o.corpus_id').text})"
+            f" OR EXISTS (SELECT 1 FROM claims oc WHERE oc.{id_col} = i.subject_id"
+            f" AND {self._open_evidence('oc.corpus_id').text} AND NOT EXISTS (SELECT 1 FROM graph_collection_stats))"
+        )
+        not_open = "" if one_collection else f" AND NOT ({has_open_evidence})"
         cte = (
-            f", {prefix}open_ids AS ({ids(opened.text, opened_claim.text)})"
-            f", {prefix}open_candidates AS (SELECT i.subject_id FROM {prefix}open_ids i WHERE {kept})"
+            f", {prefix}open_candidates AS (SELECT i.subject_id FROM ({ids(opened.text, opened_claim.text)}) i"
+            f" WHERE {kept})"
             f", {prefix}checked_candidates AS (SELECT i.subject_id FROM"
-            f" ({ids(f'NOT {opened.text}', f'NOT {opened_claim.text}')}) i"
-            f" WHERE {kept} AND NOT EXISTS (SELECT 1 FROM {prefix}open_ids o WHERE o.subject_id = i.subject_id))"
+            f" ({ids(f'NOT {opened.text}', f'NOT {opened_claim.text}')}) i WHERE {kept}{not_open})"
         )
         return EvidenceSplit(
             checked=f"{prefix}checked_candidates",
@@ -348,7 +355,9 @@ class ReadScope:
             params=opened.params,
         )
 
-    def node_evidence_split(self, membership_where: str, claim_where: str, *, file_scoped: bool) -> EvidenceSplit:
+    def node_evidence_split(
+        self, membership_where: str, claim_where: str, file_scoped: bool, one_collection: bool
+    ) -> EvidenceSplit:
         if file_scoped or not self.partly_open:
             return EvidenceSplit(checked="candidates")
         return self._evidence_split(
@@ -358,11 +367,14 @@ class ReadScope:
             subject_kind="fact",
             membership_where=membership_where,
             claim_where=claim_where,
+            one_collection=one_collection,
             arm_columns="o.subject_id, (o.subject_id IN (SELECT subject_id FROM revealed_ids)) AS is_revealed",
         )
 
-    def edge_evidence_split(self, membership_where: str, claim_where: str) -> EvidenceSplit:
-        if not self.partly_open:
+    def edge_evidence_split(
+        self, membership_where: str, claim_where: str, *, paged: bool, one_collection: bool
+    ) -> EvidenceSplit:
+        if paged or not self.partly_open:
             return EvidenceSplit(checked="edge_candidates")
         return self._evidence_split(
             prefix="edge_",
@@ -371,6 +383,7 @@ class ReadScope:
             subject_kind="edge",
             membership_where=membership_where,
             claim_where=claim_where,
+            one_collection=one_collection,
             arm_columns="o.subject_id",
         )
 

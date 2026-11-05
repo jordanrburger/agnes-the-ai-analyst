@@ -3327,7 +3327,7 @@ class GraphPgRepository:
             "c.fact_id IS NOT NULL" if all_collections else "c.corpus_id = :corpus_id AND c.fact_id IS NOT NULL"
         )
         membership_where = "TRUE" if all_collections else "corpus_id = :corpus_id"
-        split = scope.node_evidence_split(membership_where, candidate_where, file_scoped=file_scoped)
+        split = scope.node_evidence_split(membership_where, candidate_where, file_scoped, not all_collections)
         endpoints = scope.edge_endpoint_evidence(
             "endpoint_claims",
             all_evidence=all_evidence,
@@ -3884,10 +3884,9 @@ class GraphPgRepository:
         unchanged.
 
         **Admin fast path (TCRD-296 gap #70).** When `scope.unrestricted` is True,
-        `edge_visible` collapses to `edge_candidates` verbatim instead of
-        re-verifying every candidate against `vis` via `EXISTS` — the same
-        specialisation :meth:`_visible_nodes_for_corpus_cte` documents in full,
-        with no `all_evidence` fork because edges have only the one rule."""
+        `edge_visible` collapses to `edge_candidates` verbatim, the same
+        specialisation :meth:`_visible_nodes_for_corpus_cte` documents, with
+        no `all_evidence` fork: edges have only the one rule."""
         vis = scope.claim_visible("c2")
         revealed_visible = scope.revealed_with_evidence(
             "cand.subject_id IN (SELECT subject_id FROM edge_revealed_ids)", "rv.edge_id = cand.subject_id"
@@ -3900,7 +3899,8 @@ class GraphPgRepository:
             candidate_where += f" AND c.edge_id IN ({pin})"
             membership_where += f" AND edge_id IN ({pin})"
         pin_params = pin.params if pin is not None else {}
-        split = scope.edge_evidence_split(membership_where, candidate_where)
+        paged = all_collections and not materialized
+        split = scope.edge_evidence_split(membership_where, candidate_where, paged=paged, one_collection=not all_collections)
         candidates_sql = f"""
             edge_candidate_ids AS (
                 SELECT edge_id AS subject_id FROM edge_collection_membership
