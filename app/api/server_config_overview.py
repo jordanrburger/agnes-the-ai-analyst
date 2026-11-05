@@ -471,11 +471,11 @@ def _provider_attention(merged: dict) -> list[AttentionItem]:
                 AttentionItem(
                     id=f"ai_provider_key_missing:{name}",
                     severity="bad",
-                    text=f"Named provider {name} has no key, so calls routed to it fail. "
-                    f"Set it with agnes admin ai-key set --provider {name}.",
-                    action="See named providers",
+                    text=f"Named provider {name} has no key, so calls routed to it fail. Set it on its card under "
+                    f"Connections, or with agnes admin ai-key set --provider {name}.",
+                    action="Add its key",
                     area="ai",
-                    target="ai.providers",
+                    target=f"card:ai-provider-{name}",
                 )
             )
         if status["host_allowed"] is False:
@@ -484,8 +484,8 @@ def _provider_attention(merged: dict) -> list[AttentionItem]:
                 AttentionItem(
                     id=f"ai_provider_host_not_allowed:{name}",
                     severity="bad",
-                    text=f"Named provider {name} points at {host}, which the server does not allow, so calls routed to "
-                    "it fail. Whoever runs the server adds the host to AGNES_LLM_BASE_URL_HOST_ALLOWLIST.",
+                    text=f"Named provider {name} points at {host}, which the server refuses, so calls routed to it "
+                    "fail. Whoever runs the server adds the host to AGNES_LLM_BASE_URL_HOST_ALLOWLIST.",
                     action="See named providers",
                     area="ai",
                     target="ai.providers",

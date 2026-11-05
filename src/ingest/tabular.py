@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 import re
 import zipfile
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -247,6 +248,7 @@ def ingest_tabular(
     # written; a rebuild hiccup must not fail ingestion.
     if rebuild:
         _rebuild_source(source_name)
+        _invalidate_catalog([table_id])
 
     ingested = IngestedTable(table_id)
     ingested.columns_read_as_text = columns_read_as_text
@@ -269,6 +271,16 @@ def _rebuild_source(source_name: str) -> None:
         SyncOrchestrator().rebuild_source(source_name)
     except Exception as exc:  # pragma: no cover - rebuild env-dependent
         logger.warning("rebuild_source(%s) after tabular ingest failed: %s", source_name, exc)
+
+
+def _invalidate_catalog(table_ids: Sequence[str]) -> None:
+    from app.api.v2_catalog import invalidate_for_table
+
+    for table_id in table_ids:
+        try:
+            invalidate_for_table(table_id)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("catalog cache invalidation for %s failed: %s", table_id, exc)
 
 
 def _sheet_suffixes(sheets: list[str]) -> list[str]:
@@ -377,6 +389,7 @@ def ingest_tabular_detailed(
             raise unreadable_error
         raise EmptyExtraction(f"every sheet of {filename!r} is empty")
     _rebuild_source(f"collection_{corpus_id}")
+    _invalidate_catalog(table_ids)
     return TabularIngest(
         table_ids=table_ids,
         skipped=skipped,

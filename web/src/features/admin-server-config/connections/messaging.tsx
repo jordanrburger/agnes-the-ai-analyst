@@ -128,7 +128,14 @@ function ServiceCards({ service }: { service: ServiceSpec }) {
         {service.what} are available on servers that use the Postgres database.
       </p>
     )
-  if (!state.data) return <Loading failed={state.isError} what={service.what.toLowerCase()} />
+  if (!state.data)
+    return (
+      <Loading
+        failed={state.isError}
+        what={service.what.toLowerCase()}
+        onRetry={() => void state.refetch()}
+      />
+    )
   const { secrets, minLength, settings, manifests } = state.data
   const refresh = () => queryClient.invalidateQueries({ queryKey })
   const rowOf = (spec: SecretSpec): SecretRow =>
