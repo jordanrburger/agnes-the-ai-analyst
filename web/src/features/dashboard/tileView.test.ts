@@ -7,6 +7,7 @@ import {
   reviewHref,
   tileBlocked,
   tileLabel,
+  givesOneNumber,
   tileView,
   waitingTitle,
   waitsForApproval,
@@ -239,5 +240,34 @@ describe('what a failing number offers', () => {
     expect(tileBlocked('refresh_quota_exhausted').message).toBe(
       'This artifact used up today’s refreshes; it works again tomorrow.',
     )
+  })
+})
+
+describe('givesOneNumber', () => {
+  it('accepts one row or a period series and refuses a list of lines', () => {
+    expect(givesOneNumber(result({ columns: ['value'], rows: [[3]] }))).toBe(true)
+    expect(
+      givesOneNumber(
+        result({
+          columns: ['period', 'value'],
+          rows: [
+            ['q1', 1],
+            ['q2', 2],
+          ],
+        }),
+      ),
+    ).toBe(true)
+    expect(
+      givesOneNumber(
+        result({
+          columns: ['bucket', 'value'],
+          rows: [
+            ['a', 1],
+            ['b', 2],
+          ],
+        }),
+      ),
+    ).toBe(false)
+    expect(tileLabel('kpi_summary', null)).toBe('KPI summary')
   })
 })
