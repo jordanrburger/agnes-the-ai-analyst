@@ -1436,3 +1436,6 @@ def test_a_participant_who_leaves_a_waiting_report_loses_its_waiting_item(env):
     left = env["client"].delete(f"/api/issues/{row['id']}/participants/me", headers=auth(people["dup0"]))
     assert left.status_code == 204, left.text
     assert (_open_awaiting("analyst1"), _open_awaiting("dup0")) == (1, 0)
+
+    _invite(env, row["id"], env["analyst_token"], "dup0@test.com")
+    assert (_open_awaiting("analyst1"), _open_awaiting("dup0")) == (1, 1)

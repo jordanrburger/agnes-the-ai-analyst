@@ -62,6 +62,9 @@ def notify_participant_added(report: dict, user_id: str) -> None:
     try:
         payload = _payload(report, ADDED_EVENT, f"issue_participant:{report['id']}:{user_id}:{uuid4().hex[:8]}")
         publish_notification(user_id, _for_participant(payload, report))
+        if report.get("status") == "awaiting_customer":
+            waiting = _transition_payload(report, "awaiting_customer", report["updated_at"])
+            publish_notification(user_id, _for_participant(waiting, report), reopen=True)
     except Exception:
         logger.warning("participant notification dropped for issue %s", report.get("id"), exc_info=True)
 
