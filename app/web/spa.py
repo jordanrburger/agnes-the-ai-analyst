@@ -82,6 +82,7 @@ from app.instance_config import (
     get_studio_enabled,
     get_unsaved_changes_guard_enabled,
     get_mutation_success_toast_enabled,
+    get_admin_apps_status_marks_enabled,
 )
 from app.library_page import data_apps_nav_enabled
 from app.observability.metrics import PAGE_TEMPLATE_SCOPE_KEY
@@ -2004,6 +2005,7 @@ def build_bootstrap(
         "named_browse_destinations": get_named_browse_destinations_enabled(),
         "unsaved_changes_guard": get_unsaved_changes_guard_enabled(),
         "mutation_success_toast": get_mutation_success_toast_enabled(),
+        "admin_apps_status_marks": get_admin_apps_status_marks_enabled(),
     }
     if any(switches.values()):
         bootstrap["switches"] = switches

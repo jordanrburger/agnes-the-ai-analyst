@@ -2525,6 +2525,15 @@ FIELDS: dict[str, _Field] = {
         "its close button discards it, and before the browser tab closes. Off by default.",
         "control": "toggle",
     },
+    "features.admin_apps_status_marks": {
+        "label": "Show app states as status marks",
+        "area": "look",
+        "group": "Navigation & home",
+        "tier": "advanced",
+        "help": "Admin -> Apps shows an app's state with the shared status marks; a running app stays "
+        "unmarked so the ones that need attention stand out. Off by default.",
+        "control": "toggle",
+    },
     "features.mutation_success_toast": {
         "label": "Confirm actions with a success message",
         "area": "look",
