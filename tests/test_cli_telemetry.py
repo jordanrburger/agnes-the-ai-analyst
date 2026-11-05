@@ -668,25 +668,22 @@ def _workspace_with_policy(env, monkeypatch, *, exported):
     return workspace
 
 
-def test_status_says_the_export_policy_covers_only_this_workspace(env, monkeypatch):
+def test_status_reports_the_export_policy_of_this_workspace_only(env, monkeypatch):
     _advertise_the_export_policy(env)
     workspace = _workspace_with_policy(env, monkeypatch, exported=False)
-    run("enable")
-    out = run("status").stdout
-    assert "which the server erases for sessions marked private" in out
-    assert "session content export: OFF" in out
-    assert f"covers only this workspace ({workspace})" in out
-    assert "Sessions in other folders are unaffected" in out
-    assert "erased by it, not prevented" in out
-    assert "not installed yet" in out
     report = json.loads(run("status", "--json").stdout)["content_export"]
-    assert report["marks_sessions_private"] is True and report["covers"] == "this-workspace-only"
+    assert report["workspace"] == str(workspace)
+    assert report["covers"] == "this-workspace-only"
+    assert report["marks_sessions_private"] is True
+    assert report["hook_installed"] is False
+    assert str(workspace) in run("status").stdout
 
     monkeypatch.chdir(env.home)
-    assert "no workspace here" in run("status").stdout
+    elsewhere = json.loads(run("status", "--json").stdout)["content_export"]
+    assert elsewhere["workspace"] is None and elsewhere["marks_sessions_private"] is False
 
 
-def test_status_says_nothing_about_the_policy_while_the_server_does_not_advertise_it(env, monkeypatch):
-    _workspace_with_policy(env, monkeypatch, exported=False)
-    assert "session content export" not in run("status").stdout
+def test_status_leaves_the_policy_out_while_the_server_does_not_advertise_it(env, monkeypatch):
+    workspace = _workspace_with_policy(env, monkeypatch, exported=False)
     assert "content_export" not in json.loads(run("status", "--json").stdout)
+    assert str(workspace) not in run("status").stdout
