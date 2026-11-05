@@ -23,12 +23,6 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
-import sqlglot
-from sqlglot.errors import ErrorLevel, SqlglotError
-
-from src.sql_gate.functions import function_allowed
-from src.sql_gate.parse import Refusal, parse_sql
-
 _PREFERRED = ("DUCKDB", "ANSI_SQL")  # DUCKDB is dormant — see module docstring
 
 
@@ -99,6 +93,8 @@ class LocalExpression:
 
 
 def passes_local_gate(fragment: str) -> bool:
+    from src.sql_gate.functions import function_allowed
+    from src.sql_gate.parse import Refusal, parse_sql
     from src.sql_length import max_inspected_sql_bytes
 
     parsed = parse_sql(f"SELECT {fragment}", max_bytes=max_inspected_sql_bytes())
@@ -111,6 +107,9 @@ def translate_to_duckdb(fragment: str, dialect: str | None) -> str | None:
     reader = _SQLGLOT_READERS.get(dialect or "")
     if reader is None:
         return None
+    import sqlglot
+    from sqlglot.errors import ErrorLevel, SqlglotError
+
     try:
         statements = sqlglot.parse(fragment, read=reader, error_level=ErrorLevel.RAISE)
         if len(statements) != 1 or statements[0] is None:
