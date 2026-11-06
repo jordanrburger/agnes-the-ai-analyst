@@ -14,13 +14,14 @@ EVERYTHING = "everything"
 LEVELS = (ASK, EXCEPT_CRITICAL, EVERYTHING)
 EVERYONE_GROUP = "Everyone"
 COMMAND_DISPLAY_LIMIT = 1990
+FILE_SCAN_LIMIT = 256_000
 FIRST_PARTY_SERVERS = frozenset({"agnes", "agnes-foundation", "host"})
 
 _CRITICAL_TOOLS = frozenset({"agent_delete", "delete_agent", "agents_delete", "ExitPlanMode"})
 _FILE_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
 _SENSITIVE_TEXT = re.compile(
     r"share|sharing|visibility|everyone|\bpublic\b|--group|--audience|--access"
-    r"|agents?\b[^\n|;&]*\b(delete|rm|remove)\b|-X\s*DELETE|--request[=\s]+DELETE|/api/(v1/)?agents/",
+    r"|agents?\b[^\n|;&]{0,200}\b(delete|rm|remove)\b|-X\s*DELETE|--request[=\s]+DELETE|/api/(v1/)?agents/",
     re.IGNORECASE,
 )
 _INDIRECTION = re.compile(
@@ -140,7 +141,8 @@ def is_critical(tool: Any, arguments: dict | None, command: Any = None) -> bool:
         text = args.get("command") if args and isinstance(args.get("command"), str) else command
         return not isinstance(text, str) or _text_is_critical(text)
     if tool in _FILE_TOOLS:
-        return args is None or _mentions_critical(_file_text(args))
+        text = _file_text(args) if args is not None else None
+        return text is None or len(text) > FILE_SCAN_LIMIT or _mentions_critical(text)
     sharing = bool(_SHARE_TOOL.search(name))
     if args is None:
         return sharing
@@ -239,6 +241,7 @@ __all__ = [
     "EVERYONE_GROUP",
     "EVERYTHING",
     "EXCEPT_CRITICAL",
+    "FILE_SCAN_LIMIT",
     "FIRST_PARTY_SERVERS",
     "LEVELS",
     "SWITCH",
