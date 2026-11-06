@@ -4513,7 +4513,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "chat": "restart",  # app.state.chat_config is built once in create_app() (matches both switches under it)
     "auth": "restart",  # OAuth provider client objects (app/auth/providers/*) are constructed once at startup and never rebuilt — a minority of this section's keys (the two Keboola switches) ARE read live, but most (client_id/client_secret/allowed_domain/...) are not
     "server": "restart",  # partial and conservative: get_public_url() is read fresh at most call sites, but app.state.public_url is snapshotted ONCE at startup for the Slack Socket-Mode dispatcher (app/main.py — it has no inbound request to derive a host from); no live per-request reader was found for server.host/server.hostname
-    "email": "restart",  # conservative: the actual SMTP send path (app/auth/providers/email.py, password.py) reads SMTP_HOST/SMTP_USER/SMTP_PASSWORD straight from os.environ, never from get_value("email", ...) — a save here was not observed to change behavior at all, live or restart; "restart" is the non-overclaiming answer
+    "email": "live",
     "telegram": "restart",  # services/telegram_bot/bot.py reads instance.yaml ONCE at module import, in a separate process — restarting the API alone does not refresh it
     "data_source": "restart",  # cross-process: THIS process reads it live (resolved per call; reset_cache() explicitly clears connectors.bigquery.access.get_bq_access's cache), but reset_cache() drops only the in-process overlay — under a role-split deployment (api/gateway/worker as separate processes, a documented mode) the scheduler and workers keep extracting against the pre-save coordinates until they are bounced, so a connection-settings save must not be reported as fully live; same reasoning as telegram above. NARROWED scope since D2.2/D2.3: this classification covers writes to THIS yaml overlay only — the Add-data wizard's Snowflake/Databricks panes (and every Keboola/BigQuery connection edit) now write the `source_connections` ROW instead (PUT/POST /api/admin/source-connections*), which every process reads live straight off the DB with no cache to bounce, so those saves carry no restart notice at all. A hand-edited `data_source.snowflake.*`/`data_source.databricks.*` yaml block is IGNORED (not merely stale) once a row of that type exists — connections_seed.py's own deprecation-warning pattern, not this restart flag — but still reachable (and still genuinely restart-classified) on an un-migrated instance with no row yet, or for a source this section still owns end-to-end (keboola's stack_url predates the registry too, though its own CRUD long since moved to source_connections as well).
     "issue_triage": "live",
@@ -4544,24 +4544,12 @@ _KEY_EFFECT: dict[tuple[str, ...], str] = {
 #: as less disruptive than the truth.
 _EFFECT_RANK: dict[str, int] = {"live": 0, "restart": 1, "deploy": 2}
 
-#: Which of Agnes's own processes a `restart`-effect section needs bounced
-#: before a save applies — the targets POST /api/admin/processes/restart
-#: accepts (spec 2026-09-29). The save response lists them as
-#: `restart_targets` so /admin/server-config can offer "Restart scheduler
-#: now" instead of sending the admin to someone with VM access. A section
-#: whose stale reader is not a process that feature can restart (`telegram`:
-#: the bot container; `email`: nothing reads it, see above) maps to none and
-#: gets no button. Covers every section that can report `restart` — by its
-#: baseline or through a restart-effect switch (guarded by
-#: tests/test_process_restart.py). Evidence per entry is the matching comment
-#: in `_SECTION_BASELINE_EFFECT` above.
 _SECTION_RESTART_TARGETS: dict[str, tuple[str, ...]] = {
     "chat": ("api", "gateway"),
     "auth": ("api",),
     "server": ("api", "gateway"),
     "data_source": ("scheduler", "worker"),
     "features": ("api",),
-    "email": (),
     "telegram": (),
 }
 
@@ -8704,6 +8692,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "rejects such a PDF as a scan."
             ),
         },
+        "everyone_plugins_automatic": {
+            "kind": "bool",
+            "default": _flag_default("features", "everyone_plugins_automatic", False),
+            "hint": (
+                "A marketplace plugin granted to Everyone is in every account's stack and reaches their agents "
+                "without Agents use it in the Library. OFF keeps the opt-in for an Optional grant to Everyone."
+            ),
+        },
         "open_counts": {
             "kind": "bool",
             "default": _flag_default("features", "open_counts", False),
@@ -9253,6 +9249,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "X-Agnes-Accepts header on its next agnes update."
             ),
         },
+        "grok_bot_skills": {
+            "kind": "bool",
+            "default": _flag_default("features", "grok_bot_skills", False),
+            "hint": (
+                "Rollout gate for Grok Bot: shows its tile and setup prompt on Home. A Bot copies "
+                "skills only when set up with the Copy my skills into the Bot option. "
+                "OFF by default: no tile and nothing is written. The CLI learns the value from the "
+                "X-Agnes-Accepts header on its next agnes update."
+            ),
+        },
         "telemetry_honours_content_export": {
             "kind": "bool",
             "default": _flag_default("features", "telemetry_honours_content_export", False),
@@ -9364,6 +9370,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "tools. OFF by default. Takes effect on the next request."
             ),
         },
+        "short_answers": {
+            "kind": "bool",
+            "default": _flag_default("features", "short_answers", False),
+            "hint": (
+                "Shorter chat answers: the shipped workspace prompt tells the default agent to lead with the answer "
+                "and stay under about 120 words unless asked for detail. OFF by default. Takes effect on the next "
+                "chat session."
+            ),
+        },
         "semantic_drafter_access": {
             "kind": "bool",
             "default": _flag_default("features", "semantic_drafter_access", False),
@@ -9451,6 +9466,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "A reply on an issue report whose support ticket was closed opens a follow-up ticket "
                 "instead of being refused. OFF by default. Turn it on only once the support intake "
                 "answers op rebind. Takes effect on the next reply."
+            ),
+        },
+        "memory_defined_term_guard": {
+            "kind": "bool",
+            "default": _flag_default("features", "memory_defined_term_guard", False),
+            "hint": (
+                "Knowledge naming an agreed metric or glossary term waits for a person, is not proposed to everyone, "
+                "and is offered to the metric's owner as a suggested change. OFF by default. Takes effect on the "
+                "next run of the improvement agent."
             ),
         },
         "memory_group_scoped_knowledge": {
@@ -22333,6 +22357,7 @@ def _rescan_under_claim(
         plugin_dir,
         type_=sub["type"],
         description=description,
+        new_bundle=False,
     )
     from app.api.store import _current_access
 

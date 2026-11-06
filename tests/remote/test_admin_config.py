@@ -251,10 +251,12 @@ SWEEP: dict[str, SweptFlag] = {
     "claude_http_mcp": SweptFlag(("features", "claude_http_mcp")),
     "mcp_fast_start_windows": SweptFlag(("features", "mcp_fast_start_windows")),
     "agnes_private_everywhere": SweptFlag(("features", "agnes_private_everywhere")),
+    "grok_bot_skills": SweptFlag(("features", "grok_bot_skills")),
     "telemetry_honours_content_export": SweptFlag(("features", "telemetry_honours_content_export")),
     "improvement_five_tabs": SweptFlag(("features", "improvement_five_tabs"), inert_while_off=("corporate_memory_v2",)),
     "chat_tool_search": SweptFlag(("features", "chat_tool_search")),
     "activity_skills": SweptFlag(("features", "activity_skills")),
+    "everyone_plugins_automatic": SweptFlag(("features", "everyone_plugins_automatic")),
     "agent_memory_capture": SweptFlag(("features", "agent_memory_capture"), inert_while_off=("corporate_memory_v2",)),
     "agent_panel": SweptFlag(
         ("features", "agent_panel_enabled"),
@@ -422,6 +424,9 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "memory_promotion": SweptFlag(("memory", "promotion_enabled"), inert_while_off=("corporate_memory_v2",)),
     "memory_decision_effects": SweptFlag(("features", "memory_decision_effects")),
+    "memory_defined_term_guard": SweptFlag(
+        ("features", "memory_defined_term_guard"), inert_while_off=("corporate_memory_v2",)
+    ),
     "memory_group_scoped_knowledge": SweptFlag(
         ("features", "memory_group_scoped_knowledge"), inert_while_off=("corporate_memory_v2",)
     ),
@@ -449,6 +454,7 @@ SWEEP: dict[str, SweptFlag] = {
         (StatusProbe("admin", "/api/admin/data-requests", (404,), (200,)),),
     ),
     "table_retirement": SweptFlag(("features", "table_retirement")),
+    "short_answers": SweptFlag(("features", "short_answers")),
     "quiet_telemetry": SweptFlag(
         ("features", "quiet_telemetry"),
         (

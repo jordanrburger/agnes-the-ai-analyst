@@ -241,6 +241,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="short_answers",
+        purpose="rollout",
+        issue=6725,
+        introduced="2026-11-06",
+        config_keys=("features", "short_answers"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The shipped workspace prompt gains a \"How to answer\" section: the default chat agent leads with the "
+            "answer, stays under about 120 words unless asked for detail, and drops process narration, repeated "
+            "table contents and closing summaries. Off: the section is not rendered."
+        ),
+    ),
+    Switch(
         name="semantic_drafter_access",
         purpose="rollout",
         issue=6583,
@@ -828,7 +846,7 @@ SWITCHES: tuple[Switch, ...] = (
         name="knowledge",
         purpose="rollout",
         introduced="2026-10-29",
-        issue=5316,
+        issue=6717,
         config_keys=("features", "knowledge_enabled"),
         env_var="",
         kind="bool",
@@ -839,8 +857,12 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Adds Brain to the menu: definitions, decisions and what Agnes learned in one place, grouped "
             "into topics, in place of Library and Decisions. Old Decisions, Memory and Semantic layer links "
-            "open the matching Brain page. Off: /knowledge is not reachable and Library and Decisions stay; "
-            "a few plainer Decisions pages and centred side-menu pages ship for everyone."
+            "open the matching Brain page. Off: /knowledge is not reachable and Library and Decisions stay. "
+            "Shipped for everyone either way: plainer Decisions pages with a Decided by people picker, decision "
+            "requests that name who asked and who decides (new `domain_name`, `requested_by_name`, "
+            "`decider_names` and `decider_ids` fields), Inbox notices in plain words that say area instead of "
+            "domain, centred side-menu pages, and map legends where Shift+Enter, a double-click or press and "
+            "hold shows only one type."
         ),
     ),
     Switch(
@@ -1571,6 +1593,26 @@ SWITCHES: tuple[Switch, ...] = (
             "author in none stays organization-wide, and admins are told on the proposal and in Loop health. Off, or "
             "with no groups listed: proposals reach everyone their domains allow, as before. Needs "
             "`corporate_memory_v2` on. Read when a batch of signals starts."
+        ),
+    ),
+    Switch(
+        name="memory_defined_term_guard",
+        purpose="rollout",
+        issue=3839,
+        introduced="2026-11-04",
+        config_keys=("features", "memory_defined_term_guard"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Knowledge that names an agreed metric or glossary term waits for a person even under automatic approval, "
+            "is not proposed to a domain shared with everyone, and also reaches Source gaps as a suggested change, "
+            "routed to the metric's owner when there is one. Delivered memory tells the agent that definitions come "
+            "first and to say when a team's rule differs. Off: it takes the normal memory path. Needs "
+            "`corporate_memory_v2` on. Read when a batch of signals starts and when memory is delivered."
         ),
     ),
     Switch(
@@ -3956,6 +3998,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="grok_bot_skills",
+        purpose="rollout",
+        issue=6598,
+        introduced="2026-11-05",
+        config_keys=("features", "grok_bot_skills"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Rollout gate for Grok Bot. Shows the Grok Bot tile and its setup prompt under *Which agent are you using?* "
+            "on Home and advertises the `grok-bot-skills` token of the `X-Agnes-Accepts` header. A Bot copies skills only "
+            "when it was set up with the *Copy my skills into the Bot* option, which makes it opt itself in with "
+            "`~/.agnes/grok-bot-skills`; for such a Bot `agnes update` copies the skills of the person's marketplace "
+            "plugins into its skill folder (`~/agent-data/workflows/`), refreshes them on every run and removes the ones "
+            "it wrote that the person no longer has. Any other Bot's skill folder is left alone. Off: no tile and "
+            "nothing is written there."
+        ),
+    ),
+    Switch(
         name="telemetry_honours_content_export",
         purpose="rollout",
         issue=4330,
@@ -4650,6 +4714,25 @@ SWITCHES: tuple[Switch, ...] = (
             "graph can pass the time limit), and corrections and ingest reports narrow to what the admin can read. "
             "Turning it off does not undo that "
             "until `agnes admin graph records remove` has run for both kinds."
+        ),
+    ),
+    Switch(
+        name="everyone_plugins_automatic",
+        purpose="rollout",
+        issue=6669,
+        introduced="2026-11-05",
+        config_keys=("features", "everyone_plugins_automatic"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A marketplace plugin granted to Everyone is in every account's stack, so the agents of every account "
+            "(a Grok Bot, Claude Code) get it without the person turning on Agents use it in the Library. A grant to "
+            "any narrower group keeps the opt-in. Off: a plugin granted to Everyone at the Optional tier waits for "
+            "each person to add it, as before. Read on every request."
         ),
     ),
 )

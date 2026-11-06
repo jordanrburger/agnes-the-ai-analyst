@@ -171,6 +171,11 @@
   list-style: none;
 }
 
+.knowledge-map__legend button {
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+
 .knowledge-map__key {
   display: inline-flex;
   align-items: center;

@@ -20,7 +20,13 @@ from src.corporate_memory.checks import request_item_rechecks, request_memory_ch
 from src.corporate_memory.conflict_owner import decision_owner, is_conflict
 from src.corporate_memory.payload import edited_fields, merged_payload
 from src.corporate_memory.proposal_combine import COMBINABLE_ACTION, kept_reach, same_reach
-from src.corporate_memory.policy import SCOPE_HELD_KEY, already_known, may_auto_apply, widened_scope
+from src.corporate_memory.policy import (
+    DEFINED_TERMS_KEY,
+    SCOPE_HELD_KEY,
+    already_known,
+    may_auto_apply,
+    widened_scope,
+)
 from src.corporate_memory.policy import policy_decision as decide_policy
 from src.corporate_memory.scope import KIND_GROUP, Scope
 from src.corporate_memory.proposal_dependencies import manifest_blocks_auto, proposal_files
@@ -581,6 +587,9 @@ def merge_proposals(
             "reason": " ".join(part for part in (kept.get("reason"), merged.get("reason")) if part),
             **kept_reach(kept, merged),
         }
+        defined_terms = sorted({*(kept.get(DEFINED_TERMS_KEY) or []), *(merged.get(DEFINED_TERMS_KEY) or [])})
+        if defined_terms:
+            extra[DEFINED_TERMS_KEY] = defined_terms
         if kept.get(SCOPE_HELD_KEY) or merged.get(SCOPE_HELD_KEY):
             extra[SCOPE_HELD_KEY] = True
         _rewrite(conn, keep, statement=statement, title=title, extra=extra, keep_original=True)

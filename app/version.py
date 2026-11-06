@@ -45,6 +45,7 @@ CAPABILITY_SWITCHES = (
     ("claude_http_mcp", "claude-http-mcp"),
     ("mcp_fast_start_windows", "mcp-fast-start-windows"),
     ("agnes_private_everywhere", "agnes-private-everywhere"),
+    ("grok_bot_skills", "grok-bot-skills"),
     ("telemetry_honours_content_export", "telemetry-honours-content-export"),
 )
 
