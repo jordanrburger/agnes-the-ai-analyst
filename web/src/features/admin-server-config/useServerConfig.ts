@@ -10,8 +10,7 @@ import {
   SETTINGS_QUERY_KEY,
   type SettingsResponse,
 } from './api'
-import { locator, pendingChanges, toItems } from './model'
-import { pluralWord, pluralize } from '../../patterns/pluralize'
+import { locator, pendingChanges, savedMessage, toItems } from './model'
 
 export function useServerConfig(api: ApiClient) {
   const client = useMemo(() => serverConfigApi(api), [api])
@@ -27,11 +26,7 @@ export function useServerConfig(api: ApiClient) {
     if (!data) throw new Error('Settings are still loading.')
     const result = await client.save(patchFor(changes, locator(data)), confirmations)
     await refresh()
-    const restart = Object.values(result.sections_effect ?? {}).some((e) => e !== 'live')
-    const saved = !restart
-      ? `Saved ${pluralize(changes.length, 'change')}.`
-      : `Saved ${pluralize(changes.length, 'change')}. ${pluralWord(changes.length, 'It applies', 'Some apply')} after Agnes restarts.`
-    return [saved, ...(result.warnings ?? [])].join(' ')
+    return [savedMessage(changes.length, result), ...(result.warnings ?? [])].join(' ')
   }
 
   const importValues = async (
