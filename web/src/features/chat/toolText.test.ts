@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { MASKED } from './secretMask'
 import { argsText, errorLine, isFailedResult, notConnectedTarget, resultView } from './toolText'
 import type { ToolPart } from './model'
-import { runLabel } from './steps'
+import { progressLine, runLabel } from './steps'
 import { stripTrailerFences } from './trailerFences'
 
 describe('tool step text', () => {
@@ -62,6 +62,40 @@ describe('tool step text', () => {
     }
     expect(runLabel([fail('a'), fail('b'), ok], false, 0, true)).toBe(
       '3 steps · 1 retried · 1 failed',
+    )
+  })
+
+  it('keeps progress to one line that names the step and never says Ran a command', () => {
+    const step = (id: string, tool: string, args: ToolPart['args'], done = true): ToolPart => ({
+      type: 'tool',
+      tool,
+      tool_use_id: id,
+      state: done ? 'output-available' : 'input-available',
+      args,
+    })
+    const finished = [
+      step('a', 'query', {}),
+      step('b', 'query', {}),
+      step('c', 'Bash', { command: 'ls && cat x' }),
+      step('d', 'catalog', {}),
+      step('e', 'WebSearch', { query: 'x' }),
+    ]
+    expect(progressLine(finished, false, 0, true)).toBe(
+      'Queried data 2 times, Read the data catalog · 2 more steps',
+    )
+    expect(progressLine([step('c', 'Bash', { command: 'ls && cat x' })], false, 0, true)).toBe(
+      'Worked through 1 step',
+    )
+    expect(
+      progressLine(
+        [...finished, step('f', 'query', { sql: 'select 1 from sales' }, false)],
+        true,
+        0,
+        true,
+      ),
+    ).toBe('Querying sales…')
+    expect(progressLine([step('g', 'Bash', { command: 'ls | wc' }, false)], true, 0, true)).toBe(
+      'Working…',
     )
   })
 

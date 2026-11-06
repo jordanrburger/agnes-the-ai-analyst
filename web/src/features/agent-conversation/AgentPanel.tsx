@@ -32,6 +32,8 @@ export function AgentPanel({
   onClearRun,
   onDuplicate,
   duplicating = false,
+  runsTab = true,
+  onManageSchedules,
 }: {
   agent: AgentIndexRow
   brand: string
@@ -53,10 +55,12 @@ export function AgentPanel({
   onClearRun?: () => void
   onDuplicate?: () => void
   duplicating?: boolean
+  runsTab?: boolean
+  onManageSchedules?: () => void
 }) {
   const recipient = isRecipient(agent)
   const ownRuns = useRunHistory(client, agent.slug ?? '', recipient)
-  const [picked, setTab] = useState<PanelTab | null>(recipient ? null : 'runs')
+  const [picked, setTab] = useState<PanelTab | null>(!runsTab ? 'about' : recipient ? null : 'runs')
   const asideWidth = useAsideWidth()
   const tab: PanelTab =
     picked ??
@@ -74,8 +78,8 @@ export function AgentPanel({
     if (body.current) body.current.scrollTop = scrolls.current[view] ?? 0
   }, [view])
   useEffect(() => {
-    if (detailRunId) setTab('runs')
-  }, [detailRunId])
+    if (detailRunId && runsTab) setTab('runs')
+  }, [detailRunId, runsTab])
   const name = agentDisplayName(agent, brand)
   return (
     <SidePanel
@@ -97,32 +101,34 @@ export function AgentPanel({
           setTab(next as PanelTab)
         },
         items: [
-          { value: 'runs', label: 'Runs' },
+          ...(runsTab ? [{ value: 'runs', label: 'Runs' }] : []),
           { value: 'files', label: 'Files' },
           { value: 'about', label: 'About' },
         ],
       }}
     >
       <div className="agent-panel">
-        <div hidden={tab !== 'runs'}>
-          <RunsTab
-            agent={agent}
-            slug={agent.slug ?? ''}
-            schedules={schedules}
-            schedulesLoading={schedulesLoading}
-            client={client}
-            runStop={runStopping}
-            scheduleClient={scheduleClient}
-            onSchedulesChanged={onSchedulesChanged}
-            selectedId={selectedRunId}
-            onSelect={onSelectRun}
-            detailId={detailRunId}
-            onDetail={onDetailRun}
-            onClearSelected={onClearRun}
-            onDuplicate={onDuplicate}
-            duplicating={duplicating}
-          />
-        </div>
+        {runsTab ? (
+          <div hidden={tab !== 'runs'}>
+            <RunsTab
+              agent={agent}
+              slug={agent.slug ?? ''}
+              schedules={schedules}
+              schedulesLoading={schedulesLoading}
+              client={client}
+              runStop={runStopping}
+              scheduleClient={scheduleClient}
+              onSchedulesChanged={onSchedulesChanged}
+              selectedId={selectedRunId}
+              onSelect={onSelectRun}
+              detailId={detailRunId}
+              onDetail={onDetailRun}
+              onClearSelected={onClearRun}
+              onDuplicate={onDuplicate}
+              duplicating={duplicating}
+            />
+          </div>
+        ) : null}
         {tab === 'files' ? (
           <FilesTab agent={agent} sessionId={sessionId} conversation={conversation} />
         ) : tab === 'about' ? (
@@ -130,7 +136,7 @@ export function AgentPanel({
             agent={agent}
             client={client}
             schedules={schedules}
-            onManageSchedules={() => setTab('runs')}
+            onManageSchedules={runsTab ? () => setTab('runs') : onManageSchedules}
           />
         ) : null}
       </div>

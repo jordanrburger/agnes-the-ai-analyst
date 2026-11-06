@@ -674,7 +674,8 @@ function AgentsRoute() {
     }, 0)
   }
 
-  const agentPanel = useAgentPanel()
+  const inlineOutput = bootstrap.switches?.inline_agent_output ?? false
+  const agentPanel = useAgentPanel(!inlineOutput)
   const [reported, setReported] = useState<{ agentId: string; sessionId: string | null } | null>(
     null,
   )
@@ -708,7 +709,7 @@ function AgentsRoute() {
   }
   const openRunDetails = (runId: string, inChat = false) => {
     if (!openAgent) return
-    if (inChat && runReadingOn() && !isRecipient(openAgent)) {
+    if (inlineOutput || (inChat && runReadingOn() && !isRecipient(openAgent))) {
       setDetail(null)
       setShownRun((current) => ({ id: runId, n: current?.n ?? 0 }))
       setSearch({ run: runId })
@@ -716,7 +717,7 @@ function AgentsRoute() {
       if (search.run === runId) setSearch({ run: undefined })
       setDetail({ agentId: openAgent.id, runId })
     }
-    agentPanel.set(true)
+    if (!inlineOutput) agentPanel.set(true)
   }
   useRailHold(openAgent !== null && !nextLook)
   useRailAgentCount(agents ? agents.length : null)
@@ -1305,6 +1306,10 @@ function AgentsRoute() {
         onClearRun={() => setSearch({ run: undefined })}
         onDuplicate={() => duplicate.mutate(openAgent)}
         duplicating={duplicate.isPending}
+        runsTab={!inlineOutput}
+        onManageSchedules={() =>
+          window.location.assign(`${builderHref(openAgent)}&section=schedules`)
+        }
       />
     ) : null
 
