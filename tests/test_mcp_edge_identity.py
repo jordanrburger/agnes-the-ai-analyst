@@ -203,3 +203,59 @@ def test_minted_token_is_reused_until_near_expiry(seeded_app_fresh, edge_on):
     assert edge.mint_edge_token(user) == first
     edge._token_cache["analyst1"] = (first, int(time.time()) + 10)
     assert edge.mint_edge_token(user) != first
+
+
+def _rpc(client, token, payload, request_id):
+    headers = {
+        "Accept": "application/json, text/event-stream",
+        edge.DEFAULT_HEADER: token,
+        edge.DEFAULT_REQUEST_ID_HEADER: request_id,
+    }
+    r = client.post(MCP_MOUNT, json=payload, headers=headers, follow_redirects=True)
+    assert r.status_code == 200, r.text
+    if r.headers.get("content-type", "").startswith("text/event-stream"):
+        data = [line[5:].strip() for line in r.text.splitlines() if line.startswith("data:")]
+        import json
+
+        return json.loads(data[-1])
+    return r.json()
+
+
+def test_edge_caller_sees_and_calls_only_allowlisted_read_only_tools(
+    seeded_app_fresh, edge_on, signing_key, monkeypatch
+):
+    import dataclasses
+    import json
+
+    cfg = dataclasses.replace(edge_on, tool_allowlist=("catalog", "whoami", "artifact_share"))
+    monkeypatch.setattr(edge, "load", lambda: cfg)
+    token = _sign(signing_key)
+    with seeded_app_fresh["client"] as client:
+        listed = _rpc(client, token, {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}, "ray-list")
+        names = {tool["name"] for tool in listed["result"]["tools"]}
+        refused = _rpc(
+            client,
+            token,
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {"name": "artifact_share", "arguments": {"artifact_id": "a1"}},
+            },
+            "ray-refused",
+        )
+    assert names == {"catalog", "whoami"}
+    assert refused["result"]["isError"] is True
+    assert "not available to this client" in json.dumps(refused["result"]["content"])
+    conn = get_system_db()
+    rows = conn.execute(
+        "SELECT user_id, result, params FROM audit_log WHERE action = 'mcp.tool_call' AND resource = ?",
+        ["mcp_tool:artifact_share"],
+    ).fetchall()
+    conn.close()
+    assert len(rows) == 1
+    user_id, result, params = rows[0]
+    params = json.loads(params) if isinstance(params, str) else params
+    assert (user_id, result) == ("analyst1", "error:tool_not_allowed")
+    assert params["edge_subject"] == "edge-subject-1"
+    assert params["edge_request_id"] == "ray-refused"
