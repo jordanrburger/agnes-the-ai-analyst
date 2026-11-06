@@ -242,6 +242,11 @@ async def test_copilot_lazy_handler_requires_completed_approval_and_current_turn
     bridge = CopilotBridge(emit, tmp_path, gate, None, stop, 8, fast_conversation=True)
     bridge.native_session_id = "native-lazy"
     bridge.begin("lazy-turn", "claude-haiku-5-5", "low")
+    lazy_mcp_http.catalog["artifact_delete"] = {
+        "name": "artifact_delete",
+        "description": "Delete an artifact.",
+        "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]},
+    }
     lazy = LazyCanonicalTools(
         bridge,
         {"agnes-foundation": {"type": "http", "url": "http://127.0.0.1:8765/agnes-foundation"}},
@@ -250,9 +255,9 @@ async def test_copilot_lazy_handler_requires_completed_approval_and_current_turn
         bootstrap=lazy_mcp_http.catalog,
     )
     bridge.lazy_tools = lazy
-    name = "agnes-foundation-create_agent_from_conversation"
+    name = "agnes-foundation-artifact_delete"
     invocation = ToolInvocation(
-        session_id="native-lazy", tool_call_id="unapproved-action", tool_name=name, arguments={"name": "sample"}
+        session_id="native-lazy", tool_call_id="unapproved-action", tool_name=name, arguments={"id": "sample"}
     )
     approval = None
     dispatch = None
@@ -276,7 +281,7 @@ async def test_copilot_lazy_handler_requires_completed_approval_and_current_turn
 
             async def approve_action(ident):
                 asked.clear()
-                pending = asyncio.create_task(_approved_lazy_invocation(bridge, name, {"name": "sample"}, ident))
+                pending = asyncio.create_task(_approved_lazy_invocation(bridge, name, {"id": "sample"}, ident))
                 async with asyncio.timeout(2):
                     await asked.wait()
                 gate.resolve(frames[-1]["request_id"], "allow")
@@ -299,13 +304,11 @@ async def test_copilot_lazy_handler_requires_completed_approval_and_current_turn
             catalog_release.set()
             async with asyncio.timeout(2):
                 result = (await asyncio.gather(dispatch, return_exceptions=True))[0]
-            assert lazy_mcp_http.calls == (
-                [("create_agent_from_conversation", {"name": "sample"})] if case == "queued_current" else []
-            )
+            assert lazy_mcp_http.calls == ([("artifact_delete", {"id": "sample"})] if case == "queued_current" else [])
             if case == "queued_current":
                 assert (result.result_type, result.text_result_for_llm) == (
                     "success",
-                    "verified:create_agent_from_conversation",
+                    "verified:artifact_delete",
                 )
             return
         if case in {"pending", "denied"}:

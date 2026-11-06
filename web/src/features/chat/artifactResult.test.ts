@@ -18,7 +18,7 @@ const part = (
 })
 
 describe('createdAgentOf', () => {
-  it('links the saved conversation and refuses untrusted destinations or failed results', () => {
+  it('links the canonical agent page and refuses untrusted destinations or failed results', () => {
     const saved = {
       agent_id: 'agent-42',
       name: 'Invoice reviewer',
@@ -34,10 +34,10 @@ describe('createdAgentOf', () => {
       agentId: 'agent-42',
       name: 'Invoice reviewer',
       conversationId: 'chat-7',
-      href: '/chat?session=chat-7',
+      href: '/agents?open=agent-42',
     })
     expect(createdAgentOf(part(tool, { ...saved, created: false }))).toMatchObject({
-      href: saved.url,
+      href: '/agents?open=agent-42',
     })
     expect(
       createdAgentOf(part(tool, { ...saved, url: 'https://evil.test/chat?session=chat-7' })),
