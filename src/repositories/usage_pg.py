@@ -2511,15 +2511,18 @@ class UsagePgRepository:
             sa.text(
                 """
                 SELECT
-                    CAST((occurred_at AT TIME ZONE 'UTC') AS DATE) AS day,
+                    CAST(NULL AS DATE) AS day,
                     user_id,
-                    is_error,
                     skill_name,
                     subagent_type,
                     command_name,
-                    event_type
+                    event_type,
+                    COUNT(*) AS invocations,
+                    SUM(CASE WHEN is_error THEN 1 ELSE 0 END) AS errors
                 FROM usage_events
                 WHERE CAST((occurred_at AT TIME ZONE 'UTC') AS DATE) >= :cutoff
+                  AND (skill_name IS NOT NULL OR subagent_type IS NOT NULL OR command_name IS NOT NULL)
+                GROUP BY 1, user_id, skill_name, subagent_type, command_name, event_type
                 """
             ),
             {"cutoff": cutoff_day},
@@ -2616,13 +2619,16 @@ class UsagePgRepository:
                     SELECT
                         CAST((occurred_at AT TIME ZONE 'UTC') AS DATE) AS day,
                         user_id,
-                        is_error,
                         skill_name,
                         subagent_type,
                         command_name,
-                        event_type
+                        event_type,
+                        COUNT(*) AS invocations,
+                        SUM(CASE WHEN is_error THEN 1 ELSE 0 END) AS errors
                     FROM usage_events
                     WHERE CAST((occurred_at AT TIME ZONE 'UTC') AS DATE) >= :since
+                      AND (skill_name IS NOT NULL OR subagent_type IS NOT NULL OR command_name IS NOT NULL)
+                    GROUP BY 1, user_id, skill_name, subagent_type, command_name, event_type
                     """
                 ),
                 {"since": since_day},
