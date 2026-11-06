@@ -14,6 +14,7 @@ from app.auth.dependencies import _get_db, get_current_user, get_optional_user
 from app.auth.read_scope import get_read_scope
 from app.auth.super_admin import guard_protected_account, require_transcript_access
 from app.instance_config import (
+    get_knowledge_enabled,
     get_mcp_connector_ui_enabled,
     get_named_browse_destinations_enabled,
     get_plugins_destination_enabled,
@@ -256,9 +257,13 @@ async def catalog_semantics(request: Request, user: dict = Depends(get_current_u
 
 
 @router.get("/corporate-memory", response_class=HTMLResponse)
-async def corporate_memory(user: dict = Depends(get_current_user)):
+async def corporate_memory(request: Request, user: dict = Depends(get_current_user)):
     """Retired per-domain Memory browse: 302 to `/memory` when named browse
     destinations are on, else to the Library's Memory section."""
+    if get_knowledge_enabled():
+        from app.web.spa import knowledge_tab_target
+
+        return RedirectResponse(url=knowledge_tab_target("memory", request.query_params), status_code=302)
     if get_named_browse_destinations_enabled():
         return RedirectResponse(url="/memory", status_code=302)
     return RedirectResponse(url="/library?section=memory_domain", status_code=302)

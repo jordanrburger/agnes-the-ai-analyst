@@ -171,6 +171,11 @@
   list-style: none;
 }
 
+.knowledge-map__legend button {
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+
 .knowledge-map__key {
   display: inline-flex;
   align-items: center;
@@ -608,14 +613,6 @@
 .knowledge-map__legend li {
   display: inline-flex;
   align-items: center;
-}
-
-.knowledge-map__only {
-  display: none;
-}
-
-.knowledge-map__legend li:is(:hover, :focus-within) .knowledge-map__only {
-  display: inline-flex;
 }
 
 .knowledge-map__hidden {

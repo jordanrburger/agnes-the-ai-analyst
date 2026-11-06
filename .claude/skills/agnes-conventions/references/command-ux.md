@@ -38,7 +38,7 @@ work — that is worse than not having the flag.
 
 | command | why no `--scope` |
 |---|---|
-| `agnes artifact page list\|show\|read\|versions` | Pages and version history live on the server; output labels server origin. |
+| `agnes artifact page list\|show\|read\|versions\|links\|outline\|section\|section-update` | Pages, version history and stored page links live on the server; output labels server origin. |
 | `agnes artifact space members\|parents` | Space membership is server app-state, never pulled locally; output labels server origin. |
 | `agnes artifact space map` | Space membership, Pages and effective reader roles live on the server and are never pulled locally; output labels server origin. |
 | `agnes artifact agent-access list` | Agent content grants are server app-state; output labels server origin. |
@@ -47,6 +47,7 @@ work — that is worse than not having the flag.
 | `agnes app labels` | the caller's private labels on apps are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes artifact list` | artifacts, their readership and the caller's tags are server app-state, never pulled locally; output ends with `source: server`. |
 | `agnes artifact knowledge` | the bundle is assembled on the server from an artifact's versions, decisions, comments and links, all server app-state never pulled locally; text output ends with `source: server`. |
+| `agnes artifact import` and `agnes artifact import-status` | the import runs on the server and its operation record, progress and report are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes artifact export` | the archive is assembled on the server from an artifact's versions, Pages, comments and decisions, all server app-state never pulled locally; text output ends with `source: server`. |
 | `agnes artifact follow list\|settings` and `agnes artifact events` | follows, the personal agent settings and the event feed are per-user server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes docs list` | the user documentation ships inside the server image (`app/user_docs/`) and is filtered by which features that instance has on; there is no local copy. Output ends with `source: server`. |
@@ -61,7 +62,9 @@ work — that is worse than not having the flag.
 | `agnes admin product-events status\|export` | the product-event outbox, its delivery state and the presence of the receiver's credentials are server app-state, never pulled locally; `status` output ends with `source: server`. |
 | `agnes agent revisions list\|show` | an agent's Instruction Revisions are server app-state, written in the same transaction as the agent's instructions and never pulled locally; `list` text output ends with `source: server`. |
 | `agnes knowledge-repo search\|read\|links` | the index of a person's Personal Knowledge Repository is owner-only server app-state; the laptop vault is the person's own and is not Agnes's to search. Every hit is labelled "your repository"; text output ends with `source: server`. |
+| `agnes knowledge-repo shared [search\|read]` | notes other people share with you live only in their owners' repositories in Agnes, never on your computer; every hit is labelled with its owner's repository and who else it is shared with; text output ends with `source: server`. |
 | `agnes admin wallet overview\|purchases\|purchase\|reconciliation\|ledger\|exposure\|mandates\|mandate show\|funding-users\|people\|agents\|allowance list\|merchants\|trend\|top\|notice show\|notice-settings` | Agent Wallet records, ledger and controls are server app-state, never pulled locally; text output ends with `source: server`. |
+| `agnes admin graph merges` | past Knowledge Graph merges are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes admin telemetry shadow-runs` | shadow runs and their judge verdicts are recorded by the server's own background runs as server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes admin telemetry llm-route-preview` | the LLM call ledger it prices is server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes admin telemetry route-compare` | the stored answers it replays, the LLM call ledger it prices and the run results are server app-state, never pulled locally; text output ends with `source: server`. |

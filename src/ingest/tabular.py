@@ -106,12 +106,12 @@ def _sanitize(filename: str) -> str:
     return _sanitize_identifier(base)
 
 
-def _file_id_suffix(file_id: str) -> str:
+def file_id_suffix(file_id: str) -> str:
     return (file_id or "").replace("cf_", "")[:8]
 
 
 def _table_name_room(corpus_id: str, file_id: str) -> int:
-    fid_suffix = _file_id_suffix(file_id)
+    fid_suffix = file_id_suffix(file_id)
     tail = len(fid_suffix) + 1 if fid_suffix else 0
     return MAX_IDENTIFIER_CHARS - len(f"collection_{corpus_id}_") - tail
 
@@ -176,7 +176,7 @@ def ingest_tabular(
     # the same base (e.g. sales.csv + sales.xlsx, or two data.csv) don't collide
     # on the derived table — parquet path, _meta row, view, and table_registry id
     # all key off table_id, so a collision would silently overwrite the first.
-    fid_suffix = _file_id_suffix(file_id)
+    fid_suffix = file_id_suffix(file_id)
     table_id = f"{source_name}_{base}_{fid_suffix}" if fid_suffix else f"{source_name}_{base}"
     if not is_safe_identifier(table_id):
         raise UnsupportedTabular(f"table_id_unavailable: {table_id!r} is not a valid table name")

@@ -33,6 +33,22 @@ def test_map_bundle_serves_only_transitive_reader_assets(tmp_path, monkeypatch):
     assert "assets/main-a.js" not in assets
 
 
+def test_map_bundle_accepts_the_math_fonts_the_map_imports(tmp_path, monkeypatch):
+    manifest = {
+        space_map_reader.ENTRY: {
+            "file": "assets/map-a.js",
+            "assets": ["assets/KaTeX_Main-Regular-a.woff2", "assets/KaTeX_Main-Regular-a.woff", "assets/KaTeX_Main-Regular-a.ttf"],
+        },
+    }
+    root = tmp_path / "spa" / ".vite"
+    root.mkdir(parents=True)
+    (root / "manifest.json").write_text(json.dumps(manifest))
+    monkeypatch.setattr(space_map_reader, "STATIC", tmp_path)
+    tags, assets = space_map_reader.bundle()
+    assert "unavailable" not in tags
+    assert {"assets/KaTeX_Main-Regular-a.woff", "assets/KaTeX_Main-Regular-a.ttf"} <= assets
+
+
 @pytest.mark.parametrize("asset", ["../secret.js", "assets/map.js.map", "/assets/map.js", 'assets/x.js" onload="x'])
 def test_map_bundle_rejects_unsafe_asset_names(tmp_path, monkeypatch, asset):
     root = tmp_path / "spa" / ".vite"

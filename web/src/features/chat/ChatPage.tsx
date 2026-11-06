@@ -171,6 +171,7 @@ export interface ChatPageProps {
   userMemory: UserMemory | undefined
   mediaUpload: MediaUpload | undefined
   pinToHome: boolean
+  sendWhileAnswering?: boolean
   voice: Bootstrap['voice']
   agentPanel: boolean
   onCreated: (chatId: string) => void
@@ -207,6 +208,7 @@ export const ChatPage = ({
   userMemory,
   mediaUpload,
   pinToHome,
+  sendWhileAnswering = false,
   voice,
   agentPanel,
   onCreated,
@@ -1066,6 +1068,22 @@ export const ChatPage = ({
     (card) => card.decision === null,
   )
 
+  const discussing = discuss.subject !== null || discuss.dataAppSubject !== null
+  const subjectStarters =
+    discuss.subject && starterQuestions.length > 0 && !hasTurns ? (
+      <div className="tw:w-full tw:text-left">
+        <StarterQuestions
+          questions={starterQuestions}
+          onPick={(text) => {
+            touched.current += 1
+            seedRef.current = null
+            draft.setValue(text)
+            textareaRef.current?.focus()
+          }}
+        />
+      </div>
+    ) : null
+
   const composer = (
     <Composer
       value={draft.value}
@@ -1077,6 +1095,7 @@ export const ChatPage = ({
       textareaRef={textareaRef}
       streaming={session.state.turnInFlight}
       busy={busy}
+      sendWhileAnswering={sendWhileAnswering}
       readOnly={readOnly}
       paused={paused}
       waitingOn={waitingOn(session.state)}
@@ -1100,7 +1119,11 @@ export const ChatPage = ({
           : mode === 'designer'
             ? 'Describe the change you want…'
             : showLanding
-              ? landing.view.placeholder
+              ? discuss.subject
+                ? 'Ask about this artifact…'
+                : discuss.dataAppSubject
+                  ? 'Ask about this app…'
+                  : landing.view.placeholder
               : null
       }
       dialog={tool === 'artifact' && canArtifacts.data !== true ? null : tool}
@@ -1334,17 +1357,7 @@ export const ChatPage = ({
                   onContinue={() => start.continueLegacy(chatId)}
                 />
               )}
-              {discuss.subject && starterQuestions.length > 0 && !hasTurns && (
-                <StarterQuestions
-                  questions={starterQuestions}
-                  onPick={(text) => {
-                    touched.current += 1
-                    seedRef.current = null
-                    draft.setValue(text)
-                    textareaRef.current?.focus()
-                  }}
-                />
-              )}
+              {!showLanding && subjectStarters}
               {!lookNext && session.state.artifacts.length > 0 && (
                 <ArtifactsStrip items={session.state.artifacts} dock={artifactDock} />
               )}
@@ -1422,6 +1435,7 @@ export const ChatPage = ({
             <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-y-auto">
               <ChatLanding
                 view={landing.view}
+                bare={discussing}
                 brand={brand}
                 branded={branded}
                 brandMark={brandMark}
@@ -1451,14 +1465,19 @@ export const ChatPage = ({
                   </>
                 }
                 starters={
-                  <StarterList
-                    row={landing.view.starters}
-                    loading={landing.view.loading}
-                    failure={landing.view.failed ? "Couldn't load the suggested questions." : null}
-                    disabled={readOnly || paused}
-                    onPick={pickStarter}
-                    onRetry={landing.retry}
-                  />
+                  subjectStarters ??
+                  (discussing ? null : (
+                    <StarterList
+                      row={landing.view.starters}
+                      loading={landing.view.loading}
+                      failure={
+                        landing.view.failed ? "Couldn't load the suggested questions." : null
+                      }
+                      disabled={readOnly || paused}
+                      onPick={pickStarter}
+                      onRetry={landing.retry}
+                    />
+                  ))
                 }
               />
             </div>

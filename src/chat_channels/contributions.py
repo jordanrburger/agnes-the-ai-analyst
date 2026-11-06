@@ -315,6 +315,7 @@ def never_lent_tool_names() -> frozenset[str]:
         CHAT_SESSION_TOOL_NAMES,
         KNOWLEDGE_REPOSITORY_TOOL_NAMES,
         PERSONAL_HISTORY_TOOL_NAMES,
+        SHARED_KNOWLEDGE_TOOL_NAMES,
     )
 
     personal = {
@@ -325,6 +326,7 @@ def never_lent_tool_names() -> frozenset[str]:
     }
     return (
         KNOWLEDGE_REPOSITORY_TOOL_NAMES
+        | SHARED_KNOWLEDGE_TOOL_NAMES
         | PERSONAL_HISTORY_TOOL_NAMES
         | CHAT_SESSION_TOOL_NAMES
         | AGENT_EXCHANGE_TOOL_NAMES

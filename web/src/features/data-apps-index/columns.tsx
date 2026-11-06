@@ -69,8 +69,8 @@ export const dataAppColumns: Column<DataAppRow>[] = [
     header: 'Open',
     cell: (r) =>
       r.reachable ? (
-        <AppLink href={r.url} target="_blank" rel="noopener">
-          Open ↗
+        <AppLink href={r.url} external>
+          Open
         </AppLink>
       ) : (
         <Muted>not running</Muted>

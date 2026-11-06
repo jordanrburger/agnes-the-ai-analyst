@@ -1467,10 +1467,20 @@ def _run_artifact_webhook_deliver(payload: dict) -> None:
             )
             return
 
+    engagement_body = None
+    visit_id = payload.get("engagement_visit_id")
+    if visit_id:
+        from src.artifacts.engagement import delivery_body
+
+        engagement_body = delivery_body(str(visit_id), str(payload.get("artifact_id")))
+        if engagement_body is None:
+            logger.info("artifact-webhook-deliver %s: engagement delivery cancelled", webhook_id)
+            return
+
     from app.chat.webhook_delivery import _post_to_pinned_ip, validate_and_resolve, webhook_max_failures
     from src.artifacts import auth_header
 
-    body = payload.get("body") or {}
+    body = engagement_body or payload.get("body") or {}
     ok = False
     try:
         headers = auth_header.headers_for_send(auth_header.PURPOSE_WEBHOOK, webhook)
@@ -1527,6 +1537,32 @@ def _run_artifacts_summarize(payload: dict) -> dict:
     return run_summarize_job(payload)
 
 
+def _run_artifacts_import(payload: dict) -> dict:
+    from src.artifacts.transfer_import import run_import
+
+    artifact_id = payload.get("artifact_id")
+    if not isinstance(artifact_id, str) or not artifact_id:
+        raise RuntimeError("artifacts-import: payload needs an artifact_id")
+    result = run_import(artifact_id)
+    if result.get("status") == "busy":
+        from datetime import UTC, datetime, timedelta
+
+        from app.worker.registry import Deferred
+        from src.artifacts.transfer_import import BUSY_RETRY_SECONDS
+
+        return Deferred(run_after=datetime.now(UTC) + timedelta(seconds=BUSY_RETRY_SECONDS))  # type: ignore[return-value]
+    return result
+
+
+def _run_artifacts_import_finalize(payload: dict) -> dict:
+    from src.artifacts.transfer_import import run_finalize
+
+    artifact_id = payload.get("artifact_id")
+    if not isinstance(artifact_id, str) or not artifact_id:
+        raise RuntimeError("artifacts-import-finalize: payload needs an artifact_id")
+    return run_finalize(artifact_id)
+
+
 def _run_knowledge_repository_capture(payload: dict) -> dict:
     from src.knowledge_repository.capture import run
 
@@ -1537,6 +1573,12 @@ def _run_knowledge_repository_index(payload: dict) -> dict:
     from src.knowledge_repository.indexer import run
 
     return run(payload)
+
+
+def _run_knowledge_repository_relabel_sweep(payload: dict) -> dict:
+    from src.knowledge_repository.indexer import run_relabel_sweep
+
+    return run_relabel_sweep(payload)
 
 
 def _run_artifacts_index(payload: dict) -> dict:
@@ -1630,6 +1672,18 @@ def _run_artifact_follow_maintenance(payload: dict) -> dict:
     return run_maintenance_job(payload)
 
 
+def _run_artifact_visits_close(payload: dict) -> dict:
+    """``artifact-visits-close`` — see ``src.artifacts.engagement.run_close_tick``."""
+    from app.artifacts.access import artifacts_enabled
+
+    if not artifacts_enabled():
+        return {"closed": 0, "dispatched": 0}
+    from src.artifacts.engagement import run_close_tick
+    from src.artifacts.service import service
+
+    return run_close_tick(service())
+
+
 def _run_artifact_event_sequence(payload: dict) -> dict:
     from src.artifacts.events import run_sequence_job
 
@@ -1699,6 +1753,29 @@ def _run_artifacts_reserved_expire(payload: dict) -> dict:
     except Exception:
         logger.warning("artifacts-reserved-expire: counter prune failed; retrying on the next run", exc_info=True)
         result["counters_error"] = True
+    try:
+        from app.instance_config import artifacts_limits
+        from src.artifacts.gc import gc_assets
+        from src.repositories import artifact_assets_repo
+
+        result.update(
+            gc_assets(
+                assets=artifact_assets_repo(),
+                store=artifacts_object_store(),
+                grace_days=int(artifacts_limits()["asset_delete_grace_days"]),
+            )
+        )
+    except Exception:
+        logger.warning("artifacts-reserved-expire: asset cleanup failed; retrying on the next run", exc_info=True)
+        result["assets_error"] = True
+    try:
+        from src.artifacts.service import service
+        from src.artifacts.transfer_import import sweep_imports
+
+        result.update(sweep_imports(service()))
+    except Exception:
+        logger.warning("artifacts-reserved-expire: import recovery failed; retrying on the next run", exc_info=True)
+        result["imports_error"] = True
     log_safe(
         user_id=None,
         action="artifact.gc",
@@ -3028,6 +3105,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="knowledge-repository-relabel-sweep",
+            handler=_run_knowledge_repository_relabel_sweep,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
             name="agent-task-sweep",
             handler=_run_agent_task_sweep,
             lane=LIGHT_LANE,
@@ -3058,6 +3144,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="artifact-follow-maintenance",
             handler=_run_artifact_follow_maintenance,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="artifact-visits-close",
+            handler=_run_artifact_visits_close,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
@@ -3103,6 +3198,24 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=600,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="artifacts-import",
+            handler=_run_artifacts_import,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S * 2,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="artifacts-import-finalize",
+            handler=_run_artifacts_import_finalize,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=300,
         )
     )
     register_kind(

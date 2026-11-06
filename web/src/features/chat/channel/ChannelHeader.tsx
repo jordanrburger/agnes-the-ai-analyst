@@ -40,7 +40,9 @@ export const ChannelHeader = ({
             <span title="Agent in this channel">{agentNameOf(channel)}</span>
           )}
         </p>
-        <h2 className="tw:m-0 tw:truncate tw:text-xl tw:font-semibold">{channel.name}</h2>
+        <h2 className="tw:m-0 tw:truncate tw:text-xl tw:font-semibold" title={channel.name}>
+          {channel.name}
+        </h2>
         <MembersPopover
           members={members}
           viewerId={viewerId}

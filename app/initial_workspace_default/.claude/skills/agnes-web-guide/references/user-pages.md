@@ -84,6 +84,19 @@ user sees there, and when to send them.
   that reach the user (title, text, revision) — read-only, no vote or
   dismiss. With corporate memory off (`corporate_memory_v2`, the default)
   every domain is empty and no memory reaches the agent.
+- `/knowledge` — (only when the `knowledge` switch is on, off by default;
+  otherwise it does not exist and answers 404) what the company knows, in one
+  place with three tabs: `/knowledge/definitions` (metrics, glossary terms,
+  ready answers and semantic models), `/knowledge/decisions` (the company decision log, needs
+  company decisions on) and `/knowledge/memory` (the memory domains). The
+  rail gets a Knowledge row after Library and the Decisions row goes away; the
+  Library keeps data and files. With the switch on, the old index addresses
+  forward: `/memory` (also with named browse destinations on) to
+  `/knowledge/memory`, `/semantic-layer` without a `tab` to
+  `/knowledge/definitions`, and `/decisions` to `/knowledge/decisions`, each
+  keeping `?q=`, `?sel=`, `?entity=` and `?from_chat=`. Detail pages stay where they were: `/decisions/{id}`,
+  `/decisions/new`, `/decisions/requests…`, `/semantic-layer/{slug}`,
+  `/memory/d/{slug}`.
 - `/agents` — the user's agents as a list; picking one opens the
   conversation with it beside the list. The *Needs you* view lists agents
   with a scheduled run that failed, asked a question or is stuck; the
@@ -145,6 +158,13 @@ user sees there, and when to send them.
   default (`artifacts.enabled`); the rail entry is hidden and these pages
   redirect home when the feature is off. A `.html` or `.md` chat file or
   Library file also has its own *Publish* action that lands here.
+  A Page of a Space has its own review screen on the reader host
+  (`/p/{share_id}/pages/{page_id}/review`, or `/v/{n}/review` for one version),
+  opened from *Comment* in the Page's reader menu: select a passage to comment,
+  reply and change a comment's status, with each comment kept on that Page and
+  version and its original quote shown as present, repeated or gone in the
+  version being viewed. It exists only while the `artifact_knowledge_spaces`
+  and `artifact_space_reader` switches are on.
 - `/artifacts/{id}/ask` — "Ask Agnes" for one artifact: the document
   framed on the left, a companion chat grounded in it on the right. Opened
   from the artifact's *Ask* button or the reader menu's *Ask Agnes*; only

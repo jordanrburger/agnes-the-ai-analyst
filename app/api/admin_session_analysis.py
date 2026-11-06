@@ -48,6 +48,7 @@ from app.instance_config import (
     get_session_analysis_clustering_config,
     get_session_analysis_config,
 )
+from app.switches import switch_value
 from app.worker.kinds_session_topics import FIT_IDEMPOTENCY_KEY, last_degradation_from_jobs
 from src.ingest.embeddings import embedding_capability, embedding_model_name
 from src.llm_pricing import call_cost_usd
@@ -253,6 +254,7 @@ class SessionAnalysisStatus(BaseModel):
     enabled: bool
     clustering: ClusteringAvailability
     corpora: list[str]
+    telemetry_sessions: bool
     interval_minutes: int | None
     interval_label: str | None
     max_conversations_per_run: int | None
@@ -773,6 +775,7 @@ def status(_user: dict = Depends(require_transcript_access)) -> dict:
         "enabled": cfg is not None,
         "clustering": {"available": clustering_cfg is not None, "reason": clustering_reason},
         "corpora": list((cfg or {}).get("corpora") or []),
+        "telemetry_sessions": bool(switch_value("session_analysis_telemetry_sessions")),
         "interval_minutes": interval_minutes,
         # The same words the operator typed into `session_analysis.interval`,
         # formatted here rather than in the page's JS so the duration
@@ -995,18 +998,27 @@ def _facet_row(source: str, thread_id: str) -> dict | None:
     return None
 
 
-def _store_record(thread_id: str) -> ConversationRecord | None:
+def _telemetry_session(thread_id: str) -> dict | None:
     if not _use_pg():
         return None
-    from services.session_processors.facets_store import record_from_store
     from src.repositories import client_sessions_repo
 
     store = client_sessions_repo()
     for client in ("claude_code", "codex"):
         session = store.find(client, thread_id)
         if session and session["has_telemetry"]:
-            return record_from_store(session, store.events(session["id"]))
+            return session
     return None
+
+
+def _store_record(thread_id: str) -> ConversationRecord | None:
+    session = _telemetry_session(thread_id)
+    if session is None:
+        return None
+    from services.session_processors.facets_store import record_from_store
+    from src.repositories import client_sessions_repo
+
+    return record_from_store(session, client_sessions_repo().events(session["id"]))
 
 
 def _locate_analyst_record(thread_id: str) -> ConversationRecord | None:
@@ -1194,6 +1206,12 @@ def reextract(
             status_code=409,
             detail=f"the {source} corpus is not enabled for session_analysis",
         )
+    if (
+        source == "analyst"
+        and not switch_value("session_analysis_telemetry_sessions")
+        and _telemetry_session(thread_id) is not None
+    ):
+        raise HTTPException(status_code=409, detail="analysis of telemetry sessions is off for session_analysis")
 
     record = _locate_record(source, thread_id)
     if record is None:

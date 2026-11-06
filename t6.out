@@ -1,0 +1,12 @@
+== project: agnes
+== ref:    claude/rnd-main-port
+== commit: a3199b46cd Lower the truncated-text debt ceiling to 7
+== box:    64 CPUs, 223 GB RAM
+== args:   tests/db_pg/test_alembic_roundtrip.py tests/db_pg/test_schema_replay.py tests/db_pg/test_startup_revision_check.py tests/db_pg/test_telemetry_pg.py tests/db_pg/test_artifact_visits_pg.py tests/test_alembic_revision_ratchet.py tests/test_openapi_snapshot.py tests/test_switches.py tests/test_backend_split_guard.py tests/test_test_value_ratchet.py tests/test_changelog_integrity.py tests/test_api_response_typing_ratchet.py --broad-local
+== log:    /home/keboola-user/agnes-petr/agnes-runs/20261105-175234-claude_rnd-main-port.log
+== workers: 32 on CPUs 0-31
+== pytest exit code: 1 after 224s
+=========================== short test summary info ============================
+FAILED tests/db_pg/test_alembic_roundtrip.py::test_no_model_migration_drift
+1 failed, 270 passed, 17 warnings in 221.15s (0:03:41)
+1 failed, 270 passed, 17 warnings in 221.15s (0:03:41)

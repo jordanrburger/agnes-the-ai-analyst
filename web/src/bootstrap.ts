@@ -181,6 +181,7 @@ export const BootstrapSchema = z.object({
     .object({
       web_editor: z.boolean().optional(),
       space_reader_enabled: z.boolean().optional(),
+      confluence_import_enabled: z.boolean().optional(),
       editor_assistant: z
         .object({
           enabled: z.boolean(),
@@ -199,7 +200,9 @@ export const BootstrapSchema = z.object({
     })
     .optional(),
   password: z.object({ has_password: z.boolean() }).optional(),
-  home: z.object({ artifacts: z.boolean(), agents: z.boolean() }).optional(),
+  home: z
+    .object({ artifacts: z.boolean(), agents: z.boolean(), guided_add: z.boolean().optional() })
+    .optional(),
   settings: z
     .object({
       memory: z.boolean(),
@@ -239,6 +242,9 @@ export const BootstrapSchema = z.object({
   switches: z
     .object({
       plugins_destination: z.boolean(),
+      knowledge: z.boolean().optional(),
+      company_decisions: z.boolean().optional(),
+      metric_governance: z.boolean().optional(),
       agents_inbox_next: z.boolean(),
       data_app_discuss_chat: z.boolean().optional(),
       named_browse_destinations: z.boolean().optional(),
@@ -251,6 +257,7 @@ export const BootstrapSchema = z.object({
   chat_pin_to_home: z.boolean().optional(),
   chat_media_upload: z.object({ accept: z.string(), hint: z.string() }).optional(),
   chat_stream_block_sealing: z.boolean().optional(),
+  chat_merge_follow_ups: z.boolean().optional(),
   voice: z.object({ available: z.boolean(), ready: z.boolean() }).optional(),
   user_memory: z
     .object({

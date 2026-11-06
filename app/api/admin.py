@@ -61,6 +61,7 @@ from connectors.snowflake.settings import (
     SF_TOKEN_ENV,
 )
 from src.audit_helpers import client_kind_from_user, log_safe
+from src.sharepoint_access.graph_aggregate import MAX_CONCURRENT_DEFAULT
 from src.graph_read_bounds import (
     LIBRARY_READ_TIMEOUT_S_DEFAULT,
     LibraryReadTimeoutMisconfigured,
@@ -1659,6 +1660,37 @@ def _validate_graph_section(sections: dict[str, dict[str, Any]]) -> None:
         raise HTTPException(status_code=422, detail=str(exc)) from None
 
 
+def _validate_search_section(sections: dict[str, dict[str, Any]]) -> None:
+    section = sections.get("search")
+    if not isinstance(section, dict):
+        return
+    from src.orchestrator_security import is_llm_base_url_host_allowed
+
+    for part in ("embeddings", "reranker"):
+        node = section.get(part)
+        if not isinstance(node, dict):
+            continue
+        url = node.get("url")
+        if isinstance(url, str) and url.strip() and not is_llm_base_url_host_allowed(url):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error": "llm_base_url_host_not_allowed",
+                    "field": f"search.{part}.url",
+                    "env_var": "AGNES_LLM_BASE_URL_HOST_ALLOWLIST",
+                    "message": (
+                        f"search.{part}.url names a host that is not allowlisted. The search API key is sent "
+                        "there as a bearer token, so the host must be listed in "
+                        "AGNES_LLM_BASE_URL_HOST_ALLOWLIST (comma-separated host[:port]) on the deployment."
+                    ),
+                },
+            )
+    reranker = section.get("reranker")
+    template = reranker.get("prompt_template") if isinstance(reranker, dict) else None
+    if template is not None and str(template).strip().lower() not in ("", "none", "qwen3"):
+        raise HTTPException(status_code=422, detail="search.reranker.prompt_template must be none or qwen3")
+
+
 def _validate_certified_queries_section(sections: dict[str, dict[str, Any]]) -> None:
     section = sections.get("certified_queries")
     if not isinstance(section, dict) or section.get("check_time") is None:
@@ -2053,6 +2085,18 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "max_working_copy_bytes",
         "max_transfer_bytes",
         "max_transfer_manifest_bytes",
+        "max_link_rewrite_bytes",
+        "max_concurrent_imports",
+        "max_pages_per_new_document",
+        "max_links_per_revision",
+        "max_asset_bytes",
+        "max_asset_bytes_per_artifact",
+        "max_assets_per_artifact",
+        "max_concurrent_asset_uploads",
+        "asset_delete_grace_days",
+        "max_sections_per_revision",
+        "max_media_conversions_per_call",
+        "max_concurrent_media_conversions",
     }
 )
 
@@ -2066,6 +2110,18 @@ _ARTIFACTS_WORKING_COPY_LIMIT_RANGES: dict[str, tuple[int, int]] = {
     "max_working_copy_bytes": (1024, 104857600),
     "max_transfer_bytes": (1048576, 4294967296),
     "max_transfer_manifest_bytes": (1048576, 1073741824),
+    "max_link_rewrite_bytes": (65536, 33554432),
+    "max_concurrent_imports": (1, 100),
+    "max_pages_per_new_document": (1, 200),
+    "max_links_per_revision": (1, 5000),
+    "max_asset_bytes": (1048576, 2147483648),
+    "max_asset_bytes_per_artifact": (1048576, 1099511627776),
+    "max_assets_per_artifact": (1, 100000),
+    "max_concurrent_asset_uploads": (1, 64),
+    "asset_delete_grace_days": (1, 365),
+    "max_sections_per_revision": (1, 20000),
+    "max_media_conversions_per_call": (1, 200),
+    "max_concurrent_media_conversions": (1, 16),
 }
 
 _ARTIFACTS_VIEWER_QUERY_CONCURRENCY_RANGES: dict[str, tuple[int, int]] = {
@@ -2090,6 +2146,7 @@ _ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
         "limits",
         "reports",
         "follows",
+        "engagement",
     }
 )
 
@@ -2101,6 +2158,14 @@ _ARTIFACTS_EDITABLE_FOLLOWS_KEYS: dict[str, tuple[int, int]] = {
     "backfill_days": (1, 3650),
     "events_retention_days": (1, 3650),
     "feed_scan_limit": (1, 100000),
+}
+
+_ARTIFACTS_EDITABLE_ENGAGEMENT_KEYS: dict[str, tuple[int, int]] = {
+    "idle_seconds": (5, 3600),
+    "report_seconds": (5, 300),
+    "close_minutes": (1, 1440),
+    "min_active_seconds": (1, 3600),
+    "max_new_visits_per_hour": (1, 1000000),
 }
 
 _ARTIFACTS_EDITABLE_REPORTS_KEYS: frozenset[str] = frozenset(
@@ -2135,7 +2200,7 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
                 f"artifacts.{unknown[0]} cannot be changed here; only artifacts.code_review.model, "
                 "artifacts.editor_assistant.*, artifacts.status_bars.*, artifacts.expiry_reminders.*, artifacts.usage_telemetry.* and "
                 "artifacts.chat.enabled, artifacts.chat.selection_images, the live-data and form artifacts.limits.*, "
-                "artifacts.external_access, artifacts.reports.* "
+                "artifacts.external_access, artifacts.reports.*, artifacts.engagement.* "
                 "and artifacts.object_store.endpoint_url and region are editable at runtime. The rest of artifacts is set in "
                 "instance.yaml or by the deployment."
             ),
@@ -2363,6 +2428,8 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
                 status_code=422,
                 detail=f"artifacts.limits.form_response_max_bytes must be an integer from 1024 to {MAX_DOCUMENT_COMMENT_BYTES}",
             )
+    if "engagement" in patch:
+        _validate_artifacts_engagement(patch["engagement"])
     if "reports" in patch:
         _validate_artifacts_reports(patch["reports"])
     if "follows" in patch:
@@ -2413,6 +2480,25 @@ def _validate_artifacts_follows(follows: Any) -> None:
         if value is not None and (isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high):
             raise HTTPException(
                 status_code=422, detail=f"artifacts.follows.{key} must be an integer from {low} to {high}"
+            )
+
+
+def _validate_artifacts_engagement(engagement: Any) -> None:
+    if not isinstance(engagement, dict):
+        raise HTTPException(status_code=422, detail="artifacts.engagement must be an object")
+    for key, value in engagement.items():
+        if key not in _ARTIFACTS_EDITABLE_ENGAGEMENT_KEYS:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"artifacts.engagement.{key} cannot be changed here; only "
+                    f"{', '.join(_ARTIFACTS_EDITABLE_ENGAGEMENT_KEYS)} are."
+                ),
+            )
+        low, high = _ARTIFACTS_EDITABLE_ENGAGEMENT_KEYS[key]
+        if value is not None and (isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high):
+            raise HTTPException(
+                status_code=422, detail=f"artifacts.engagement.{key} must be an integer from {low} to {high}"
             )
 
 
@@ -4024,6 +4110,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "agent_exchanges",
     "agent_handoffs",
     "standing_instructions",
+    "search",
 )
 
 #: Sections that are editable here although their registry switch is locked
@@ -4056,7 +4143,12 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.limits.viewer_results_per_query, artifacts.limits.max_rows_per_query "
         "and artifacts.limits.max_result_bytes (live-data query caps) and "
         "artifacts.limits.max_working_copies_per_user and artifacts.limits.max_working_copy_bytes "
-        "(web editor working-copy caps) and artifacts.limits.max_transfer_bytes and artifacts.limits.max_transfer_manifest_bytes (the size caps of an artifact ZIP export) and "
+        "(web editor working-copy caps) and artifacts.limits.max_transfer_bytes and artifacts.limits.max_transfer_manifest_bytes (the size caps of an artifact ZIP export) and artifacts.limits.max_concurrent_imports (how many artifact ZIP imports run at once) and "
+        "artifacts.limits.max_pages_per_new_document (the page cap of a new document) and "
+        "artifacts.limits.max_links_per_revision (the page link cap of one revision) and "
+        "artifacts.limits.max_asset_bytes, max_asset_bytes_per_artifact, max_assets_per_artifact, max_concurrent_asset_uploads and asset_delete_grace_days (artifact asset uploads and cleanup) and "
+        "artifacts.limits.max_sections_per_revision (the section cap of one Markdown revision) and "
+        "artifacts.limits.max_media_conversions_per_call and max_concurrent_media_conversions (inline media conversion) and "
         "artifacts.reports.* (the recommended report design and content system); the artifacts switch "
         "stays locked, artifacts.limits.viewer_query_concurrency_* (parallel reader-refresh queries) are "
         "editable too, and _validate_artifacts_section refuses everything else"
@@ -4122,6 +4214,18 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "max_working_copy_bytes"),
         ("limits", "max_transfer_bytes"),
         ("limits", "max_transfer_manifest_bytes"),
+        ("limits", "max_link_rewrite_bytes"),
+        ("limits", "max_concurrent_imports"),
+        ("limits", "max_pages_per_new_document"),
+        ("limits", "max_links_per_revision"),
+        ("limits", "max_asset_bytes"),
+        ("limits", "max_asset_bytes_per_artifact"),
+        ("limits", "max_assets_per_artifact"),
+        ("limits", "max_concurrent_asset_uploads"),
+        ("limits", "asset_delete_grace_days"),
+        ("limits", "max_sections_per_revision"),
+        ("limits", "max_media_conversions_per_call"),
+        ("limits", "max_concurrent_media_conversions"),
         ("editor_assistant", "model"),
         ("editor_assistant", "daily_limit_usd"),
         ("reports", "recommended_design_system"),
@@ -4131,6 +4235,11 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("follows", "backfill_days"),
         ("follows", "events_retention_days"),
         ("follows", "feed_scan_limit"),
+        ("engagement", "idle_seconds"),
+        ("engagement", "report_seconds"),
+        ("engagement", "close_minutes"),
+        ("engagement", "min_active_seconds"),
+        ("engagement", "max_new_visits_per_hour"),
     ),
     "observability": (("otlp", "endpoint"),),
     "agents": (
@@ -4300,6 +4409,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "agent_exchanges": "live",
     "agent_handoffs": "live",
     "standing_instructions": "live",
+    "search": "live",
     "graph": "live",  # both switches (enabled/visibility_mode) are read per-call — feature_enabled()/switch_value(), no cached object
     "sharepoint": "live",
     "acl_sync": "live",  # matches both switches under it (guarantee_mode/max_stale_hours)
@@ -4327,7 +4437,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "chat": "restart",  # app.state.chat_config is built once in create_app() (matches both switches under it)
     "auth": "restart",  # OAuth provider client objects (app/auth/providers/*) are constructed once at startup and never rebuilt — a minority of this section's keys (the two Keboola switches) ARE read live, but most (client_id/client_secret/allowed_domain/...) are not
     "server": "restart",  # partial and conservative: get_public_url() is read fresh at most call sites, but app.state.public_url is snapshotted ONCE at startup for the Slack Socket-Mode dispatcher (app/main.py — it has no inbound request to derive a host from); no live per-request reader was found for server.host/server.hostname
-    "email": "restart",  # conservative: the actual SMTP send path (app/auth/providers/email.py, password.py) reads SMTP_HOST/SMTP_USER/SMTP_PASSWORD straight from os.environ, never from get_value("email", ...) — a save here was not observed to change behavior at all, live or restart; "restart" is the non-overclaiming answer
+    "email": "live",
     "telegram": "restart",  # services/telegram_bot/bot.py reads instance.yaml ONCE at module import, in a separate process — restarting the API alone does not refresh it
     "data_source": "restart",  # cross-process: THIS process reads it live (resolved per call; reset_cache() explicitly clears connectors.bigquery.access.get_bq_access's cache), but reset_cache() drops only the in-process overlay — under a role-split deployment (api/gateway/worker as separate processes, a documented mode) the scheduler and workers keep extracting against the pre-save coordinates until they are bounced, so a connection-settings save must not be reported as fully live; same reasoning as telegram above. NARROWED scope since D2.2/D2.3: this classification covers writes to THIS yaml overlay only — the Add-data wizard's Snowflake/Databricks panes (and every Keboola/BigQuery connection edit) now write the `source_connections` ROW instead (PUT/POST /api/admin/source-connections*), which every process reads live straight off the DB with no cache to bounce, so those saves carry no restart notice at all. A hand-edited `data_source.snowflake.*`/`data_source.databricks.*` yaml block is IGNORED (not merely stale) once a row of that type exists — connections_seed.py's own deprecation-warning pattern, not this restart flag — but still reachable (and still genuinely restart-classified) on an un-migrated instance with no row yet, or for a source this section still owns end-to-end (keboola's stack_url predates the registry too, though its own CRUD long since moved to source_connections as well).
     "issue_triage": "live",
@@ -4347,6 +4457,7 @@ _KEY_EFFECT: dict[tuple[str, ...], str] = {
     ("chat", "sidecar_continuation_streak_cap"): "live",
     ("chat", "sidecar_progress_ttl_hours"): "live",
     ("chat", "replay_stream_ttl_hours"): "live",
+    ("chat", "tool_search_always_load"): "live",
     ("auth", "sso", "group_sync_enabled"): "live",
     ("auth", "max_rescope_ancestors"): "live",
 }
@@ -4357,24 +4468,12 @@ _KEY_EFFECT: dict[tuple[str, ...], str] = {
 #: as less disruptive than the truth.
 _EFFECT_RANK: dict[str, int] = {"live": 0, "restart": 1, "deploy": 2}
 
-#: Which of Agnes's own processes a `restart`-effect section needs bounced
-#: before a save applies — the targets POST /api/admin/processes/restart
-#: accepts (spec 2026-09-29). The save response lists them as
-#: `restart_targets` so /admin/server-config can offer "Restart scheduler
-#: now" instead of sending the admin to someone with VM access. A section
-#: whose stale reader is not a process that feature can restart (`telegram`:
-#: the bot container; `email`: nothing reads it, see above) maps to none and
-#: gets no button. Covers every section that can report `restart` — by its
-#: baseline or through a restart-effect switch (guarded by
-#: tests/test_process_restart.py). Evidence per entry is the matching comment
-#: in `_SECTION_BASELINE_EFFECT` above.
 _SECTION_RESTART_TARGETS: dict[str, tuple[str, ...]] = {
     "chat": ("api", "gateway"),
     "auth": ("api",),
     "server": ("api", "gateway"),
     "data_source": ("scheduler", "worker"),
     "features": ("api",),
-    "email": (),
     "telegram": (),
 }
 
@@ -4792,6 +4891,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "sessions from getting the server or its ticket and makes the "
                 "broker route answer 404 for running ones. Read live; no restart "
                 "needed."
+            ),
+        },
+        "tool_search_always_load": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "Extra foundation MCP tool names (for example `artifact_create`) that stay loaded for "
+                "the chat sandbox agent when tool search is on, on top of the built-in everyday set. "
+                "Read on every tool listing."
             ),
         },
         # The three per-sender limits `enforce_sender_limits`
@@ -5551,6 +5660,113 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": "Minutes after a question until the asking agent first tells its owner how it stands in their conversation; each later note waits twice as long, at most 8 hours, until the reply lands or wait_days pass. Read on every call.",
         },
     },
+    "search": {
+        "embeddings": {
+            "kind": "object",
+            "hint": "The embedding model that lets artifact search rank by meaning. Used only while better_search is on.",
+            "fields": {
+                "url": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": (
+                        "Address of an OpenAI-compatible embeddings endpoint, for example "
+                        "http://models.internal:8000/v1/embeddings. Its host must be in the deployment's "
+                        "AGNES_LLM_BASE_URL_HOST_ALLOWLIST. Empty turns semantic artifact search off. Read on every call."
+                    ),
+                },
+                "model": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "Model name the endpoint serves, for example BAAI/bge-m3. Changing it re-indexes every artifact. Read on every call.",
+                },
+                "model_revision": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": (
+                        "Optional label of the model's weights, for example a release tag. Changing it re-indexes "
+                        "every artifact, for a new model served under the same name. Read on every call."
+                    ),
+                },
+                "dimensions": {
+                    "kind": "int",
+                    "default": 1024,
+                    "hint": "Length of the vectors the model returns (1024 for BAAI/bge-m3). Read on every call.",
+                },
+                "timeout_ms": {
+                    "kind": "int",
+                    "default": 300,
+                    "hint": "How long a search waits for the query's embedding, in milliseconds. Read on every call.",
+                },
+                "batch": {
+                    "kind": "int",
+                    "default": 32,
+                    "hint": "Sections sent to the model in one request while indexing. Read on every call.",
+                },
+            },
+        },
+        "reranker": {
+            "kind": "object",
+            "hint": "An optional re-ranking model that reorders the best artifact search results. Used only while better_search is on.",
+            "fields": {
+                "url": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": (
+                        "Address of a rerank endpoint taking {model, query, documents} (the vLLM and Jina shape), "
+                        "for example http://models.internal:8000/v1/rerank. Its host must be in the deployment's "
+                        "AGNES_LLM_BASE_URL_HOST_ALLOWLIST. Empty skips re-ranking. Read on every call."
+                    ),
+                },
+                "model": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "Model name the endpoint serves, for example BAAI/bge-reranker-v2-m3 or Qwen/Qwen3-Reranker-4B. Read on every call.",
+                },
+                "prompt_template": {
+                    "kind": "select",
+                    "options": ["none", "qwen3"],
+                    "default": "none",
+                    "hint": "qwen3 wraps the query and passages in the prompt Qwen3 rerankers expect; none sends them as they are. Read on every call.",
+                },
+                "timeout_ms": {
+                    "kind": "int",
+                    "default": 800,
+                    "hint": "How long a search waits for the re-ranking, in milliseconds. Read on every call.",
+                },
+                "top_n": {
+                    "kind": "int",
+                    "default": 20,
+                    "hint": "How many of the best results are re-ranked. Read on every call.",
+                },
+                "passage_chars": {
+                    "kind": "int",
+                    "default": 1200,
+                    "hint": (
+                        "Longest passage of an artifact sent to the re-ranking model, in characters. Each "
+                        "result sends its title and best section, plus its second-best section when both fit "
+                        "together in this length. Smaller is faster. Read on every call."
+                    ),
+                },
+            },
+        },
+        "deadline_ms": {
+            "kind": "int",
+            "default": 1500,
+            "hint": (
+                "Total time a semantic artifact search may take, in milliseconds. Past it the search answers "
+                "with word matching only. Read on every call."
+            ),
+        },
+        "memory_max_sections": {
+            "kind": "int",
+            "default": 200000,
+            "hint": (
+                "Most artifact sections the app keeps in memory for meaning-based search on a database without "
+                "the pgvector extension (about 4 KB per section at 1,024 dimensions). Above it the search answers "
+                "with word matching only. Read on every call."
+            ),
+        },
+    },
     "agent_handoffs": {
         "max_open": {
             "kind": "int",
@@ -6195,6 +6411,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "retention": {
+        "artifact_visits_days": {
+            "kind": "int",
+            "default": 365,
+            "hint": (
+                "How many days to keep artifact visits (time and scroll per public-link "
+                "load) before the daily retention-prune sweep deletes them. 0 = keep forever. "
+                "Open records are not affected. Read fresh by the sweep, so a save applies at "
+                "the next run without a restart."
+            ),
+        },
         "web_journeys_days": {
             "kind": "int",
             "default": 90,
@@ -6491,6 +6717,40 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "engagement": {
+            "kind": "object",
+            "hint": (
+                "Time and scroll measuring on public links of artifacts with Access analytics on. "
+                "Read per call, so a save applies to the next document load and report."
+            ),
+            "fields": {
+                "idle_seconds": {
+                    "kind": "int",
+                    "default": 60,
+                    "hint": "Seconds without input after which active time stops counting.",
+                },
+                "report_seconds": {
+                    "kind": "int",
+                    "default": 15,
+                    "hint": "Seconds between the reader script's reports.",
+                },
+                "close_minutes": {
+                    "kind": "int",
+                    "default": 15,
+                    "hint": "Minutes without an accepted report after which a visit closes.",
+                },
+                "min_active_seconds": {
+                    "kind": "int",
+                    "default": 10,
+                    "hint": "Active seconds a visit needs, with a trusted input, to send the engagement webhook.",
+                },
+                "max_new_visits_per_hour": {
+                    "kind": "int",
+                    "default": 500,
+                    "hint": "New visits accepted per artifact per hour; above it measuring is skipped.",
+                },
+            },
+        },
         "object_store": {
             "kind": "object",
             "hint": (
@@ -6570,6 +6830,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "would exceed it is refused. Read per call."
                     ),
                 },
+                "max_concurrent_imports": {
+                    "kind": "int",
+                    "default": 4,
+                    "hint": (
+                        "How many artifact ZIP imports may run at once on this instance, 1 to 100. A person can "
+                        "always run one at a time. Read per call."
+                    ),
+                },
                 "max_transfer_manifest_bytes": {
                     "kind": "int",
                     "default": 134217728,
@@ -6579,12 +6847,94 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "Read per call."
                     ),
                 },
+                "max_link_rewrite_bytes": {
+                    "kind": "int",
+                    "default": 2097152,
+                    "hint": (
+                        "Largest Markdown text whose page links are rewritten in exports and listed for agents, in "
+                        "bytes (65536 to 33554432). A larger text is left as written. Read per call."
+                    ),
+                },
                 "max_working_copy_bytes": {
                     "kind": "int",
                     "default": 31457280,
                     "hint": (
                         "Largest Markdown text of one working copy, in bytes (1024 to 104857600). A save over it "
                         "is refused; the built page is still held to max_html_bytes. Read per call."
+                    ),
+                },
+                "max_pages_per_new_document": {
+                    "kind": "int",
+                    "default": 30,
+                    "hint": (
+                        "Most draft pages one new document may hold before its first publish (1 to 200). Read per call."
+                    ),
+                },
+                "max_links_per_revision": {
+                    "kind": "int",
+                    "default": 500,
+                    "hint": (
+                        "Most page links recorded for one page revision (1 to 5000). Links past the cap are "
+                        "not tracked for backlinks. Read per call."
+                    ),
+                },
+                "max_asset_bytes": {
+                    "kind": "int",
+                    "default": 209715200,
+                    "hint": (
+                        "Largest asset (image, video, audio or file) one upload may hold, in bytes (1048576 to 2147483648). An upload over it is refused. Read per call."
+                    ),
+                },
+                "max_asset_bytes_per_artifact": {
+                    "kind": "int",
+                    "default": 5368709120,
+                    "hint": (
+                        "Most bytes the assets of one artifact may hold together, in bytes (1048576 to 1099511627776). An upload that would pass it is refused. Read per call."
+                    ),
+                },
+                "max_assets_per_artifact": {
+                    "kind": "int",
+                    "default": 5000,
+                    "hint": (
+                        "Most assets one artifact may hold (1 to 100000). An upload that would pass it is refused. Read per call."
+                    ),
+                },
+                "max_concurrent_asset_uploads": {
+                    "kind": "int",
+                    "default": 8,
+                    "hint": (
+                        "How many asset uploads one server process accepts at once (1 to 64). More answer 429. Read per call."
+                    ),
+                },
+                "asset_delete_grace_days": {
+                    "kind": "int",
+                    "default": 7,
+                    "hint": (
+                        "Days an asset nobody uses stays before it is deleted (1 to 365). Read per call."
+                    ),
+                },
+                "max_sections_per_revision": {
+                    "kind": "int",
+                    "default": 2000,
+                    "hint": (
+                        "Most sections (headings) one Markdown page revision is outlined with (1 to 20000). A "
+                        "page over it cannot be edited by section. Read per call."
+                    ),
+                },
+                "max_media_conversions_per_call": {
+                    "kind": "int",
+                    "default": 200,
+                    "hint": (
+                        "Most inline images or media one page conversion replaces in a single call (1 to 200). A "
+                        "page with more is refused before anything is uploaded. Read per call."
+                    ),
+                },
+                "max_concurrent_media_conversions": {
+                    "kind": "int",
+                    "default": 2,
+                    "hint": (
+                        "How many inline media conversions one server process runs at once (1 to 16). More answer "
+                        "429. Read per call."
                     ),
                 },
                 "max_rows_per_query": {
@@ -6732,6 +7082,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "one LLM call. Clamped 1-10000. The platform-wide "
                 "SESSION_PROCESSOR_MAX_PER_RUN still applies to the analyst "
                 "corpus; the tighter of the two wins."
+            ),
+        },
+        "telemetry_sessions_enabled": {
+            "kind": "bool",
+            "default": _flag_default("session_analysis", "telemetry_sessions_enabled", True),
+            "hint": (
+                "Analyse telemetry sessions. Off: they cost no AI call and give no facets or memory signals, while "
+                "uploaded sessions and chat conversations are still analysed. Existing facets and signals stay."
             ),
         },
         "quiet_window_enabled": {
@@ -7607,9 +7965,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("graph", "source_anchors", False),
             "hint": (
-                "Graph claims evidenced by a Source Record (an artifact, a table or a metric): on every read the source's "
-                "own access rule decides. OFF, or while sharepoint.read_model is document: none can be written "
-                "and any already written are hidden from everyone, admins included."
+                "Graph claims evidenced by a Source Record (such as an artifact, a table or a metric): on every read the source's "
+                "own access rule decides. OFF, or while sharepoint.read_model is document and "
+                "graph.source_anchors_document_mode is off: none can be written and any already written are "
+                "hidden from everyone, admins included."
             ),
         },
         "record_route": {
@@ -7618,6 +7977,53 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "An hourly sweep writes tables, metrics and artifacts into the graph as claims, with no LLM call. "
                 "Needs graph.source_anchors on too. OFF: the sweep does nothing and what it wrote stays."
+            ),
+        },
+        "source_anchors_document_mode": {
+            "kind": "bool",
+            "default": _flag_default("graph", "source_anchors_document_mode", False),
+            "hint": (
+                "Lets graph.source_anchors work while sharepoint.read_model is document, with each source asking its "
+                "own access rule on every read. Needs graph.source_anchors on too. Leave it off until the faster "
+                "document-mode facets and type map are released, or the Knowledge Map can fail for people who can "
+                "open most documents. OFF: in document mode anchored claims are hidden from everyone."
+            ),
+        },
+        "type_first_edges": {
+            "kind": "bool",
+            "default": _flag_default("graph", "type_first_edges", False),
+            "hint": (
+                "While sharepoint.read_model is document, a read of one relationship type that names no node starts "
+                "from that type's own edges. Same answers; fits the time limit when a reader sees few edges of a "
+                "large type, a few seconds slower when they see most of one. OFF: reads run as before."
+            ),
+        },
+        "exact_answers": {
+            "kind": "bool",
+            "default": _flag_default("graph", "exact_answers", False),
+            "hint": (
+                "Exact counts, sums, averages and medians over what each caller can read, through REST, the CLI and the "
+                "graph_aggregate tool. OFF: all three answer as if they don't exist. Refused while "
+                "sharepoint.read_model is document."
+            ),
+        },
+        "aggregate_max_concurrent": {
+            "kind": "int",
+            "default": MAX_CONCURRENT_DEFAULT,
+            "hint": (
+                "How many exact-answer reads one server process runs at once. Past this a caller gets a busy answer "
+                "at once, with no queue. Each read holds one database connection for up to 20 seconds."
+            ),
+        },
+        "record_skills_memory": {
+            "kind": "bool",
+            "default": _flag_default("graph", "record_skills_memory", False),
+            "hint": (
+                "The sweep also writes skills and organisational memory items as claims, with which tables and metrics "
+                "each one mentions. Needs graph.record_route and graph.source_anchors on too. OFF: the sweep skips them "
+                "and what it wrote is hidden from everyone. Once any such record exists, every graph read an admin "
+                "makes loses its fast path, which can pass the time limit on a large graph; turning it off does not "
+                "undo that until `agnes admin graph records remove` has run for skill and for memory."
             ),
         },
         "library_read_timeout_s": {
@@ -8101,6 +8507,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "does the session work in the request, as before. Needs the ingest worker lane and Postgres."
             ),
         },
+        "otlp_grouped_drain": {
+            "kind": "bool",
+            "default": _flag_default("features", "otlp_grouped_drain", False),
+            "hint": (
+                "Grouped telemetry inbox processing: each ingest worker slot stores up to 32 waiting batches in one "
+                "transaction with a fixed number of statements, with the same sessions, events and owners as one "
+                "by one. A group that fails is tried again or processed one by one. OFF processes one batch per "
+                "transaction, as before. Needs otlp_store_first and Postgres."
+            ),
+        },
         "quiet_telemetry": {
             "kind": "bool",
             "default": _flag_default("features", "quiet_telemetry", False),
@@ -8159,14 +8575,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Read a PDF uploaded to a collection that has no text layer with scan OCR, with the same "
                 "settings, triage and cost gate as a SharePoint crawl. Needs extraction.scan_ocr.enabled. OFF "
                 "rejects such a PDF as a scan."
-            ),
-        },
-        "chat_user_message_echo": {
-            "kind": "bool",
-            "default": _flag_default("features", "chat_user_message_echo", False),
-            "hint": (
-                "Show a question typed in one browser tab of a web chat to every other tab attached to the "
-                "same conversation. OFF shows it only in the tab that sent it until the conversation is reloaded."
             ),
         },
         "open_counts": {
@@ -8329,6 +8737,33 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "agent's post_to_conversation tool. Needs agent conversations. OFF hides existing topics, "
                 "refuses writes to them and the topic routes answer 409 agent_topics_disabled. Turn on only "
                 "once every gateway, API process and worker runs a release that carries it."
+            ),
+        },
+        "chat_clear_command_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_clear_command_enabled", False),
+            "hint": (
+                "Clear context in chat: a message that is exactly /clear starts the conversation's sandbox "
+                "afresh and the agent sees only the messages after the divider it leaves; web chat hides the earlier "
+                "messages behind Show earlier messages; nothing is deleted. OFF sends /clear to the agent as "
+                "ordinary text."
+            ),
+        },
+        "channel_answer_scratch_filter_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "channel_answer_scratch_filter_enabled", False),
+            "hint": (
+                "Leave the agent's lead-in note (a short line such as Let me check, written right before a tool "
+                "call) out of the answer posted to a team channel. OFF posts the whole answer."
+            ),
+        },
+        "chat_merge_follow_ups_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_merge_follow_ups_enabled", False),
+            "hint": (
+                "Answer follow-up messages together: a web chat message sent while the agent is answering stops "
+                "that answer at the next safe point, and the agent answers the earlier and the new messages "
+                "in one reply. OFF: every message gets its own answer, one after another."
             ),
         },
         "autonomous_agent_enabled": {
@@ -8618,6 +9053,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "agnes update."
             ),
         },
+        "chat_tool_search": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_tool_search", False),
+            "hint": (
+                "Chat sandbox agents load most MCP tool definitions on demand through tool search, "
+                "so each model call carries fewer input tokens; the data tools and everyday tools "
+                "stay loaded. OFF by default: every tool definition is sent on every call. New "
+                "sessions pick it up; running ones keep their mode."
+            ),
+        },
         "facts_exclude_paths": {
             "kind": "bool",
             "default": _flag_default("features", "facts_exclude_paths", False),
@@ -8642,6 +9087,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Tell an admin, in the Library and on a connection's page, which tools their agents can use: "
                 "agents run under their owner's group grants, so a tool granted to none of the admin's groups "
                 "never reaches their chats. OFF by default: an admin sees every tool as usable by their agents."
+            ),
+        },
+        "knowledge_repository_sharing": {
+            "kind": "bool",
+            "default": _flag_default("features", "knowledge_repository_sharing", False),
+            "hint": (
+                "Let people read the notes others share with them from their Personal Knowledge Repositories, "
+                "only in their own private conversations or on their own token. Sharing is marked in each owner's "
+                "own vault. Needs repository hosting. OFF by default: nothing is shared with anyone."
             ),
         },
         "knowledge_repository_capture": {
@@ -8680,6 +9134,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "marketplace plugins into the Bot's own skill folder and keeps them current. "
                 "OFF by default: nothing is written there. The CLI learns the value from the "
                 "X-Agnes-Accepts header on its next agnes update."
+            ),
+        },
+        "telemetry_honours_content_export": {
+            "kind": "bool",
+            "default": _flag_default("features", "telemetry_honours_content_export", False),
+            "hint": (
+                "Apply session_content_export: false to live session telemetry: a session started in such a "
+                "workspace is marked private as it starts, so its content is erased and its usage kept. OFF by "
+                "default: the policy governs agnes push only. The CLI learns the value from the X-Agnes-Accepts "
+                "header on its next agnes update."
             ),
         },
         "mcp_fast_start_windows": {
@@ -8936,6 +9400,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "without a chat grant). Hides UI only."
             ),
         },
+        "home_numbers_guided_add": {
+            "kind": "bool",
+            "default": _flag_default("features", "home_numbers_guided_add", False),
+            "hint": (
+                "A guided way to add a number on Home: Your numbers stays visible with nothing "
+                "pinned, the Add numbers dialog speaks plainly when there is nothing to pick, and "
+                "asking Agnes to track a number happens inside the dialog. Needs Home on."
+            ),
+        },
         "home_usage_numbers": {
             "kind": "bool",
             "default": _flag_default("features", "home_usage_numbers", False),
@@ -8991,6 +9464,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "reachable."
             ),
         },
+        "knowledge_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "knowledge_enabled", False),
+            "hint": (
+                "Knowledge in the menu: definitions, decisions and company memory in one place, with "
+                "the Library slimmed to data and files. OFF by default: nothing changes."
+            ),
+        },
         "agents_inbox_next_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "agents_inbox_next_enabled", False),
@@ -9014,6 +9495,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Let an agent profile read and comment on every artifact its owner can reach, not only the "
                 "ones it published. OFF by default. Takes effect on the next request."
+            ),
+        },
+        "better_search": {
+            "kind": "bool",
+            "default": _flag_default("features", "better_search", False),
+            "hint": (
+                "Better artifact search: a query matches an artifact containing any of its words instead of "
+                "requiring all of them, ranked by weighted relevance (title over summary over text). Snippets come "
+                "from the current version. With an embedding model set under search.embeddings, a search also "
+                "ranks by meaning and names the section that matched best. OFF by default. Takes effect on the "
+                "next request."
             ),
         },
         "artifact_web_editor": {
@@ -9100,12 +9592,31 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "All / Mentions only / None choice on the profile. OFF by default. Takes effect on the next reply."
             ),
         },
+        "artifact_comment_flow": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_comment_flow", False),
+            "hint": (
+                "Review page: copy the selected passage with Cmd/Ctrl+C while writing a comment, and keep a "
+                "half-written comment on its passage when other text is selected (computer only). "
+                "Cmd/Ctrl+Enter sends and Esc closes an empty comment box. The reader menu of every document "
+                "shows the Open comments count. OFF by default. Takes effect on the next page load."
+            ),
+        },
         "artifact_watch_manager_events": {
             "kind": "bool",
             "default": _flag_default("features", "artifact_watch_manager_events", False),
             "hint": (
                 "Let an artifact's owner and Editors get Read and Expiry events through a saved watch channel, "
                 "not only through a per-artifact webhook. OFF by default. Takes effect on the next request."
+            ),
+        },
+        "artifact_settings_redesign": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_settings_redesign", False),
+            "hint": (
+                "Focused artifact settings and an editable Final stage marking creation-phase completion. "
+                "An opt-in final webhook can notify downstream processes. OFF by default; existing Final "
+                "content protection stays in force while off. Takes effect on the next request."
             ),
         },
         "artifact_space_reader": {
@@ -9124,6 +9635,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Show Space navigation trees and visual maps. Navigation titles, roles and structure "
                 "are available to authored scripts; document content and live data keep their access checks. "
                 "Requires artifact_knowledge_spaces and artifact_space_reader. OFF by default. "
+                "Takes effect on the next request."
+            ),
+        },
+        "confluence_import": {
+            "kind": "bool",
+            "default": _flag_default("features", "confluence_import", False),
+            "hint": (
+                "The Confluence import with the page tree, original dates and Origin. Pages of an artifact "
+                "can be moved under one another and created under a parent. OFF by default. "
                 "Takes effect on the next request."
             ),
         },
@@ -9179,6 +9699,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "conversation. OFF by default. Requires a Postgres-backed instance "
                 "and agent profiles. Turning it off keeps saved notes and stops "
                 "using them."
+            ),
+        },
+        "graph_merge_tools": {
+            "kind": "bool",
+            "default": _flag_default("features", "graph_merge_tools", False),
+            "hint": (
+                "Admin tools for merging duplicate Knowledge Graph Nodes from a reviewed list, undoing a merge, "
+                "and separating evidence fused onto one Node. OFF by default. Requires a Postgres-backed instance."
             ),
         },
         "personal_memory_capture": {
@@ -11636,10 +12164,16 @@ def _source_anchor_warnings(sections: dict[str, dict[str, Any]]) -> list[str]:
     if not isinstance(patch, dict):
         return []
     warnings: list[str] = []
-    if patch.get("source_anchors") and read_model.current() == "document":
+    in_document_mode = patch.get("source_anchors_document_mode", switch_value("graph_source_anchors_document_mode"))
+    if patch.get("source_anchors") and read_model.current() == "document" and not in_document_mode:
         warnings.append(f"graph.source_anchors: {DOCUMENT_MODE_REFUSAL}")
+    anchors_on = patch.get("source_anchors", switch_value("graph_source_anchors"))
+    if patch.get("source_anchors_document_mode") and not anchors_on:
+        warnings.append("graph.source_anchors_document_mode: nothing changes until graph.source_anchors is on too.")
     if patch.get("record_route") and not patch.get("source_anchors", switch_value("graph_source_anchors")):
         warnings.append("graph.record_route: the sweep does nothing until graph.source_anchors is on too.")
+    if patch.get("record_skills_memory") and not patch.get("record_route", switch_value("graph_record_route")):
+        warnings.append("graph.record_skills_memory: nothing is written until graph.record_route is on too.")
     return warnings
 
 
@@ -11738,6 +12272,7 @@ def update_server_config(
     _validate_retention_section(request.sections)
     _validate_backup_section(request.sections)
     _validate_graph_section(request.sections)
+    _validate_search_section(request.sections)
     _validate_certified_queries_section(request.sections)
 
     # session_analysis.interval: a duration the resolver can actually read.
@@ -22142,7 +22677,7 @@ async def run_retention_prune(
 ):
     """Trigger the opt-in retention sweep for ``sync_history``,
     ``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``,
-    ``web_journeys``, ``session_transcripts`` (the transcript files of
+    ``web_journeys``, ``artifact_visits``, ``session_transcripts`` (the transcript files of
     the session store, each removed together with the rows derived from it),
     ``client_sessions`` (sessions received over OTLP or uploaded, with their
     events), ``telemetry_batches`` (raw OTLP request bodies), ``otlp_inbox``
@@ -22173,6 +22708,7 @@ async def run_retention_prune(
 
     from app.instance_config import (
         get_agent_scope_snapshots_retention_days,
+        get_artifact_visits_retention_days,
         get_chat_feedback_retention_days,
         get_llm_calls_retention_days,
         get_llm_usage_retention_days,
@@ -22189,6 +22725,7 @@ async def run_retention_prune(
         "llm_calls": get_llm_calls_retention_days(),
         "chat_feedback": get_chat_feedback_retention_days(),
         "web_journeys": get_web_journey_retention_days(),
+        "artifact_visits": get_artifact_visits_retention_days(),
         "session_transcripts": get_session_transcripts_retention_days(),
         "client_sessions": get_session_transcripts_retention_days(),
         "telemetry_batches": TELEMETRY_BATCH_RETENTION_DAYS,

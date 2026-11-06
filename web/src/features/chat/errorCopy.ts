@@ -36,6 +36,16 @@ const say = (brand: string) => ({
 export const SESSION_READ_ONLY_COPY =
   "This conversation's plugins have changed. Its history and saved files remain readable; start a new conversation to keep working."
 
+const READ_ONLY_COPY: Readonly<Record<string, string>> = {
+  session_plugins_changed: SESSION_READ_ONLY_COPY,
+  session_awaiting_import:
+    'This conversation was started before chat on this instance was upgraded, and its files have not been moved over yet. Its history stays readable; start a new conversation to keep working.',
+}
+
+export const readOnlyCopy = (kind: string | null | undefined): string =>
+  (kind && Object.hasOwn(READ_ONLY_COPY, kind) ? READ_ONLY_COPY[kind] : undefined) ??
+  SESSION_READ_ONLY_COPY
+
 export const RECONNECT_FAILED_COPY =
   'Could not get back to this conversation. Send your message again, or reload the page.'
 
@@ -51,13 +61,13 @@ export interface ErrorCopyOptions {
 }
 
 const TRANSIENT =
-  /(^|\D)(429|529)(\D|$)|overloaded|turn_paused|rate.?limit|resource_exhausted|quota|concurrency_cap|job_session_busy|budget|server_restarting|restarting|timeout|timed out|max_session_tokens|cannot reach|econnrefused|connection refused|operation was aborted|enotfound|getaddrinfo|network is unreachable|socket hang up|delivery_failed/i
+  /(^|\D)(429|529)(\D|$)|overloaded|turn_paused|rate.?limit|resource_exhausted|quota|concurrency_cap|job_session_busy|context_clear_refused|budget|server_restarting|restarting|timeout|timed out|max_session_tokens|cannot reach|econnrefused|connection refused|operation was aborted|enotfound|getaddrinfo|network is unreachable|socket hang up|delivery_failed/i
 const ACTIONABLE =
   /(^|\D)(40[0-9]|41[0-9]|42[0-9])(\D|$)|too large|too big|not allowed|unsupported|access_denied|forbidden|csrf|validation_failed|invalid|no header|\blimit\b|\bmaximum\b|\bup to\b|\baccepted\b|not_configured|no_provider|provider_unavailable|not configured|unknown command/i
 const FAULT = /(^|\D)5\d\d(\D|$)|subprocess_crashed|signal \d|crashed|internal/i
 
 export const isReadOnlyKind = (kind: string | null | undefined) =>
-  kind === 'session_plugins_changed'
+  !!kind && Object.hasOwn(READ_ONLY_COPY, kind)
 
 export const canResumeError = (kind: string, resumable: boolean | null | undefined) =>
   /human_input_timeout|turn_paused/i.test(kind) && resumable === true
@@ -72,7 +82,7 @@ export const chatErrorTone = (raw: string, kind: string): NoticeTone => {
 }
 
 const NOT_RETRYABLE =
-  /human_input_timeout|turn_paused|delivery_failed|agent_access|companion_access|session_plugins_changed|session_tokens|daily_budget|budget|job_session_busy|^artifact|^selection_/i
+  /human_input_timeout|turn_paused|delivery_failed|agent_access|companion_access|session_plugins_changed|session_awaiting_import|session_tokens|daily_budget|budget|job_session_busy|^artifact|^selection_/i
 
 export const RESTARTING_NOTICE_ID = 'restarting'
 
@@ -106,7 +116,7 @@ export const chatErrorCopy = (
   const k = rawKind.trim()
   const both = `${k} ${msg}`
   const words = say(brand)
-  if (isReadOnlyKind(k)) return msg || SESSION_READ_ONLY_COPY
+  if (isReadOnlyKind(k)) return msg || readOnlyCopy(k)
   const unknownCmd = /unknown command:\s*(\/?[\w:.-]+)/i.exec(both)
   if (unknownCmd) {
     return (
@@ -130,6 +140,7 @@ export const chatErrorCopy = (
   if (/^artifact/i.test(k) && msg) return msg
   if (/^agent_(paused|owner_deactivated)$/i.test(k) && msg) return msg
   if (/^job_session_busy$/i.test(k) && msg) return msg
+  if (/^context_clear_refused$/i.test(k) && msg) return msg
   if (/^rate_limited$/i.test(k))
     return rateLimitedCopy(opts.retryAfterSeconds, msg, words.rateLimited)
   if (/^run_budget_exhausted$/i.test(k)) return words.runBudget

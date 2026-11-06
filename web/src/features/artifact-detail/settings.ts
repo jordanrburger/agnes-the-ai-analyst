@@ -8,9 +8,30 @@ const flag = (value: FormValue | undefined) => value === true || value === 'true
 
 export const MENU_FIELD = 'menu:'
 
-export const lifecycleValues = (artifact: ArtifactDetail, agentRef: string): FormValues => ({
+export const settingsSectionForHash = (hash: string, chatEnabled: boolean): string | null =>
+  hash === '#lifecycle' || hash === '#pd-readers' || (chatEnabled && hash === '#pd-chat')
+    ? hash.slice(1)
+    : null
+
+export const validUntilDate = (value: ArtifactDetail['expires_at']): string => {
+  if (!value) return ''
+  if (/^\d{4}-\d{2}-\d{2}$/.test(String(value))) return String(value)
+  const instant = Date.parse(String(value))
+  if (!Number.isFinite(instant)) return ''
+  return new Date(instant - 1).toISOString().slice(0, 10)
+}
+
+export const lifecycleValues = (
+  artifact: ArtifactDetail,
+  agentRef: string,
+  redesigned = false,
+): FormValues => ({
   status: artifact.status === 'final' ? 'final' : 'draft',
-  expires_at: artifact.expires_at ? String(artifact.expires_at).slice(0, 10) : '',
+  expires_at: redesigned
+    ? validUntilDate(artifact.expires_at)
+    : artifact.expires_at
+      ? String(artifact.expires_at).slice(0, 10)
+      : '',
   expiry_reminder_days: artifact.expiry_reminder_days ?? null,
   expiry_reminder_agent_id: agentRef,
   expiry_remind_editors: Boolean(artifact.expiry_remind_editors),
@@ -24,8 +45,9 @@ export const lifecycleBody = (
   initial: FormValues,
   enforced: boolean,
   owner: boolean,
+  changedStatusOnly = false,
 ): SettingsUpdate => {
-  const status = text(values.status) === 'final' ? 'final' : 'draft'
+  const status = text(values.status ?? initial.status) === 'final' ? 'final' : 'draft'
   const days = values.expiry_reminder_days
   const parsed = days === null || days === '' ? null : Number(days)
   if (!enforced && parsed !== null && !(Number.isInteger(parsed) && parsed >= 0 && parsed <= 365))
@@ -33,7 +55,7 @@ export const lifecycleBody = (
   const expires = text(values.expires_at)
   const agent = text(values.expiry_reminder_agent_id).trim()
   return {
-    status,
+    ...(!changedStatusOnly || status !== text(initial.status) ? { status } : {}),
     ...(status === 'final' && expires !== text(initial.expires_at)
       ? { expires_at: expires || null }
       : {}),

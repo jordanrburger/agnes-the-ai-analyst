@@ -235,19 +235,23 @@ def test_statusline_cli_phrase_deferred_not_active_next_session(tmp_path, monkey
 
 
 @pytest.mark.parametrize(
-    ("outcome", "phrase"),
-    [("failure", "CLI update failed"), ("deferred", "CLI 0.72.9 -> 0.73.0 (deferred, retrying next session)")],
+    ("outcome", "held", "phrase"),
+    [
+        ("failure", None, "CLI update failed"),
+        ("deferred", None, "CLI 0.72.9 -> 0.73.0 (deferred, retrying next session)"),
+        ("deferred", "held by 2 open sessions", "CLI 0.72.9 -> 0.73.0 (deferred: held by 2 open sessions)"),
+    ],
 )
-def test_statusline_cli_phrase_windows_staged_outcome(tmp_path, monkeypatch, outcome, phrase):
+def test_statusline_cli_phrase_windows_staged_outcome(tmp_path, monkeypatch, outcome, held, phrase):
     import cli.commands.statusline as sl
 
     monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
     monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
     monkeypatch.setattr(sl, "_running_version", lambda: "0.72.9")
-    (tmp_path / "upgrade_status.json").write_text(
-        json.dumps({"last_attempt_ts": 9999999999.0, "last_outcome": outcome, "consecutive_failures": 1}),
-        encoding="utf-8",
-    )
+    status = {"last_attempt_ts": 9999999999.0, "last_outcome": outcome, "consecutive_failures": 1}
+    if held:
+        status["deferred_reason"] = held
+    (tmp_path / "upgrade_status.json").write_text(json.dumps(status), encoding="utf-8")
     _write_update_log(
         tmp_path,
         _entry(

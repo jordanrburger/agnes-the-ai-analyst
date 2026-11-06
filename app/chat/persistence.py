@@ -579,6 +579,13 @@ class ChatRepository:
         if self._sessions_pg is not None:
             self._sessions_pg.mark_repository_touched(chat_ids)
 
+    def record_shared_reads(self, chat_id: str, owner_user_id: str, paths: list[str]) -> None:
+        if self._sessions_pg is not None:
+            self._sessions_pg.record_shared_reads(chat_id, owner_user_id, paths)
+
+    def shared_reads(self, chat_id: str) -> dict[str, list[str]]:
+        return self._sessions_pg.shared_reads(chat_id) if self._sessions_pg is not None else {}
+
     def repository_touched_ids(self, chat_ids: list[str]) -> set[str]:
         if self._sessions_pg is None:
             return set()
@@ -1046,6 +1053,12 @@ class ChatRepository:
             created_at=now,
             sender_email=sender_email,
         )
+
+    def delete_message(self, session_id: str, message_id: str) -> None:
+        if self._messages_pg is not None:
+            self._messages_pg.delete_message(session_id, message_id)
+            return
+        self._conn.execute("DELETE FROM chat_messages WHERE id = ? AND session_id = ?", [message_id, session_id])
 
     def list_messages(
         self,

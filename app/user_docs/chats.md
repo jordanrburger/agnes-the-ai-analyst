@@ -16,9 +16,8 @@ or the kind of step it is preparing.
 
 An answer you stop keeps what {{ brand }} had written so far and ends with the
 note **This answer was stopped.** The note stays in place when you reload the
-page. When the same conversation is open in two browser tabs, an admin can
-turn on showing a question you type in one tab in the other tab as well; until
-then the other tab shows only the answer.
+page. When the same conversation is open in two browser tabs, a question you
+type in one tab appears in the other tab beside its answer.
 
 A few things on the new-chat page are worth knowing:
 
@@ -30,9 +29,11 @@ A few things on the new-chat page are worth knowing:
   another artifact you can read; see [Artifacts](/documentation/artifacts)).
   Every write in it asks for your approval; it closes when the artifact's
   chat is turned off or its pinned agent changes, and **New conversation**
-  starts over. It says what it is about ("Discussing: …"), and if the
-  artifact's Editor wrote suggested questions they appear as chips there
-  while the conversation is empty. Clicking one fills the question into the
+  starts over. It says what it is about ("Discussing: …") and, while it is
+  empty, opens on the message box alone, without the new-chat greeting or the
+  general starter questions. If the artifact's Editor wrote suggested
+  questions they appear right under the message box (in a chat with an agent,
+  under the "Discussing" line). Clicking one fills the question into the
   message box for you to edit and send — nothing is sent on its own — and the chips go away once
   the conversation has its first message. See
   [Artifacts](/documentation/artifacts#suggested-questions).
@@ -66,6 +67,12 @@ Files that a chat only kept in its working area and never saved to
 `outputs/` do not come across; if the old runtime is still available,
 {{ brand }} copies what it can before letting it go. Save anything you want
 to keep as an output.
+
+Some switches need your administrator to move each conversation's files over
+by hand. Until they have moved a conversation, opening it and sending a
+message tells you it was started before the upgrade and can't continue yet.
+Its history stays readable, and your message is not lost: start a new
+conversation and ask there.
 
 ### Following what {{ brand }} is doing
 
@@ -254,6 +261,18 @@ the page sends Stop to the server directly instead and says "Stop sent — reloa
 to see where the answer ended". When nothing is running on the server, it says
 "Nothing is running to stop"; when it cannot reach the server at all, it says
 "Stop not confirmed". Stop never ends silently.
+
+### Sending another message while {{ brand }} is answering
+
+While an answer is being written, the send button is **Stop**, and you send
+your next message once the answer is done. When your administrator has turned
+on answering follow-up messages together, you can send while {{ brand }} is
+answering: with text in the box, Enter sends it, and with the box empty the
+button still stops the answer. A message you send mid-answer stops that answer
+at the next safe point, never in the middle of a step that is running. The
+unfinished answer disappears, and {{ brand }} answers your earlier and your new
+message together in one reply. Several messages sent during one answer are
+answered together too. This works in the web chat only.
 
 ### If you send messages very quickly
 

@@ -63,6 +63,7 @@ cliMcp -> cliPull "pull tool runs the data pull" "in-process"
 cliMcp -> cliQuery "Snapshot tools and local knowledge search" "in-process"
 cliMcp -> apiKnowledgeApi "knowledge_search tool" "HTTPS"
 cliMcp -> gwChatApi "chat_upload_file tool" "HTTPS"
+cliMcp -> cliConverge "Finds the session it serves in the Windows process table, shared with the deferred updater" "in-process"
 
 cliStack -> apiStackApi "/api/stack, /api/library, /api/my-stack and the share targets (agnes groups list)" "HTTPS"
 cliStack -> apiMarketplaceApi "/api/marketplace and /api/store" "HTTPS"

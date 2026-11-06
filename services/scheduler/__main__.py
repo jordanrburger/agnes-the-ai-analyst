@@ -611,6 +611,18 @@ def _artifacts_expiry_reminders_schedule() -> "str | None":
     return "every 15m"
 
 
+def _artifact_visits_close_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no artifact-visits-close row")
+        return None
+    return "every 1m"
+
+
 def _artifact_event_sequence_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -719,6 +731,18 @@ def _push_maintenance_schedule() -> "str | None":
         logger.exception("scheduler: could not tell the app-state backend; no push-maintenance row")
         return None
     return "every 5m"
+
+
+def _knowledge_repository_relabel_sweep_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no knowledge-repository-relabel-sweep row")
+        return None
+    return "every 15m"
 
 
 def _admin_queue_notifications_schedule() -> "str | None":
@@ -1181,6 +1205,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "artifacts-expiry-reminders",
         "idempotency_key": "artifacts-expiry-reminders",
     },
+    "artifact-visits-close": {
+        "kind": "artifact-visits-close",
+        "idempotency_key": "artifact-visits-close",
+    },
     "artifact-event-sequence": {
         "kind": "artifact-event-sequence",
         "idempotency_key": "artifact-event-sequence",
@@ -1216,6 +1244,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "wallet-reconcile": {
         "kind": "wallet-reconcile",
         "idempotency_key": "wallet-reconcile",
+    },
+    "knowledge-repository-relabel-sweep": {
+        "kind": "knowledge-repository-relabel-sweep",
+        "idempotency_key": "knowledge-repository-relabel-sweep",
     },
     "push-maintenance": {
         "kind": "push-maintenance",
@@ -1834,6 +1866,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    visits_close_sched = _artifact_visits_close_schedule()
+    if visits_close_sched is not None:
+        jobs.append(
+            (
+                "artifact-visits-close",
+                visits_close_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["artifact-visits-close"],
+            )
+        )
+
     event_sequence_sched = _artifact_event_sequence_schedule()
     if event_sequence_sched is not None:
         jobs.append(
@@ -1945,6 +1990,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["wallet-reconcile"],
+            )
+        )
+
+    relabel_sweep_sched = _knowledge_repository_relabel_sweep_schedule()
+    if relabel_sweep_sched is not None:
+        jobs.append(
+            (
+                "knowledge-repository-relabel-sweep",
+                relabel_sweep_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["knowledge-repository-relabel-sweep"],
             )
         )
 

@@ -32,6 +32,7 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
   - → `anthropic` Anthropic API — Sends prompts through the broker and server-side components
   - → `vertex` Google Vertex AI — Sends prompts, keyless
   - → `openaiCompat` OpenAI-compatible endpoint — Sends prompts to a configured base URL
+  - → `searchModels` Search model server — Embeds artifact sections and search queries; re-ranks search results
   - → `geminiApi` Google Gemini API — Sends prompts with the AI key
   - → `openaiApi` OpenAI API — Sends prompts with the AI key
   - → `llmDispatcher` LLM dispatcher — Optionally forwards model calls
@@ -564,7 +565,7 @@ Every app-state repository, one module per table family: identity and grants, th
   - ← `apiRepoFactory` Repositories factory — Constructs the class registered for the active backend [in-process]
   - ← `apiDecisions` Company decisions API — company_decisions, company_decision_usage, decision_requests, decision_request_votes, memory_open_questions, improvement_proposals, resource_grants, memory_domains, users [in-process]
   - ← `apiKnowledgeSearch` Knowledge search — Candidate chunks, memory items, metrics, glossary and the asking person's past chat turns [in-process]
-  - ← `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Pages, immutable revisions, Space membership and agent content editing grants [in-process]
+  - ← `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Pages, immutable revisions, Space membership, agent content editing grants and asset rows [in-process]
 
 ##### App-state schema models — `apiAppStateSchema`
 
@@ -987,6 +988,18 @@ git smart HTTP at /knowledge-repository.git over git http-backend, with the pers
 - Used by:
   - ← `apiBroker` Secret broker — Sandbox repository route: the owner's clone and push, with the writer lease held for the run [in-process]
 
+##### Shared With Me API — `apiSharedKnowledge`
+
+*Component · FastAPI*
+
+/api/v1/me/shared-knowledge: list, search and read the notes other people share with the caller from their Personal Knowledge Repositories, through RepositoryReader.shared. Admits only a named person or a member of a group the reader and owner both belong to, rechecked on every read; no admin branch. Inside chat only in a session claimed private to the reader. Rewrites links to notes the reader cannot see, and records every read and search hit, never the query.
+
+- Uses:
+  - → `appState` App state — knowledge_repository_files, \_chunks and \_links filtered by effective federation_scope; chat_sessions.shared_reads [SQL]
+  - → `stateDisk` Instance data disk — Reads shared notes and live labels at the owner's latest commit [git]
+- Used by:
+  - ← `apiMcp` MCP server — shared_with_me, shared_knowledge_search and \_read, listed only for a caller with shared notes [HTTP]
+
 ##### Personal Knowledge Repository API — `apiKnowledgeRepository`
 
 *Component · FastAPI*
@@ -1121,6 +1134,7 @@ Agnes's MCP servers, SSE with a PAT at /api/mcp and Streamable HTTP with OAuth 2
   - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Page, Space and agent content grant tools using the caller's bearer [HTTP]
   - → `apiSharepointAccess` SharePoint read scope — Scopes the graph tools [in-process]
   - → `apiKnowledgeRepository` Personal Knowledge Repository API — knowledge_repository_search, \_read and \_links, listed only where the caller may read their own repository [HTTP]
+  - → `apiSharedKnowledge` Shared With Me API — shared_with_me, shared_knowledge_search and \_read, listed only for a caller with shared notes [HTTP]
 - Used by:
   - ← `mcpClients` MCP client — MCP tools [Streamable HTTP + OAuth 2.1]
   - ← `apiBroker` Secret broker — Relays the kai engine's MCP requests [HTTP]
@@ -1171,13 +1185,13 @@ Agnes as an MCP client to registered upstream servers over pooled stdio subproce
 
 *Component · FastAPI, Python*
 
-Versioned HTML or Markdown Pages inherit their parent artifact's permissions; directed Space membership connects independently permissioned artifacts without granting access. Human owners may explicitly delegate content editing to agents that retain ordinary read access, without delegating sharing or settings. Page publication uses the artifact service's author and blob protocol; membership and lifecycle writes reauthorize under parent locks. Postgres-only, behind artifact_knowledge_spaces, with no live embeds. The nested Space reader rollout adds revision-checked curation, flat groups and layout, and one bounded index projection shared by effective agent reads and reader-host rendering under their respective access policies. A separate default-off Collection map projection shares occurrence-based hierarchy snapshots across REST, CLI, MCP and reader navigation; direct member titles are discoverable to the collection audience, while locked branches reveal no descendants or contents.
+Versioned HTML or Markdown Pages inherit their parent artifact's permissions; directed Space membership connects independently permissioned artifacts without granting access. Human owners may explicitly delegate content editing to agents that retain ordinary read access, without delegating sharing or settings. Markdown pages are outlined into sections and one section can be replaced as a new full revision, and a page's inline base64 media can be converted into assets as one new revision. Page publication uses the artifact service's author and blob protocol; membership and lifecycle writes reauthorize under parent locks. Postgres-only, behind artifact_knowledge_spaces, with no live embeds. The nested Space reader rollout adds revision-checked curation, flat groups and layout, and one bounded index projection shared by effective agent reads and reader-host rendering under their respective access policies. A separate default-off Collection map projection shares occurrence-based hierarchy snapshots across REST, CLI, MCP and reader navigation; direct member titles are discoverable to the collection audience, while locked branches reveal no descendants or contents. Editors upload immutable assets (images, video, audio, files) stored once per artifact by SHA-256 under generation-fenced object keys, with a quota reserved before the upload and a grace period before an unused asset is deleted.
 
 - Uses:
   - → `apiArtifactsService` Artifacts service — Builds and publishes page versions through the shared author and blob protocol [in-process]
   - → `apiAccess` Access gates — Current parent permissions, independent member access and human-owner delegation checks [in-process]
-  - → `apiRepositories` App-state repositories — Pages, immutable revisions, Space membership and agent content editing grants [in-process]
-  - → `apiArtifactsBlobStore` Artifacts blob store — Reads additional page content [in-process]
+  - → `apiRepositories` App-state repositories — Pages, immutable revisions, Space membership, agent content editing grants and asset rows [in-process]
+  - → `apiArtifactsBlobStore` Artifacts blob store — Reads additional page content; stores, range-reads and deletes content-addressed assets [in-process]
 - Used by:
   - ← `apiArtifacts` Artifacts API — Composes readable pages and Space memberships into the knowledge bundle [in-process]
   - ← `apiArtifactsService` Artifacts service — Checks explicit content editing grants and publishes additional page versions [in-process]
@@ -1190,7 +1204,7 @@ Versioned HTML or Markdown Pages inherit their parent artifact's permissions; di
 
 *Component · FastAPI*
 
-Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, watches, access requests, administration (usage, transfer, GC trigger, store credentials, usage telemetry), whole-artifact ZIP export built from one database snapshot and verified before it is sent, design systems and content systems, the web editor's private working copies (revision-checked autosave, retry-safe publish through the artifact service, an assistant that proposes a rewrite of selected text under a per-person daily spend reservation), and the Reader, Commenter and Editor role model. Postgres-only. Data settings change only through ArtifactsService.set_data_settings, and a version's author is the publishing account.
+Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, watches, access requests, administration (usage, transfer, GC trigger, store credentials, usage telemetry), whole-artifact ZIP export built from one database snapshot and verified before it is sent, whole-artifact ZIP import that a background job replays behind a visibility barrier until it completes, design systems and content systems, the web editor's private working copies of an artifact's home page or one of its pages, and the draft pages of a new document published together with it (revision-checked autosave, retry-safe publish through the artifact service, an assistant that proposes a rewrite of selected text under a per-person daily spend reservation), and the Reader, Commenter and Editor role model. Postgres-only. Data settings change only through ArtifactsService.set_data_settings, and a version's author is the publishing account.
 
 - Uses:
   - → `wkLlmClient` LLM extraction client — Editor assistant turn on the configured provider [in-process]
@@ -1198,6 +1212,7 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
   - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Composes readable pages and Space memberships into the knowledge bundle [in-process]
   - → `wkArtifactsJobs` Artifacts maintenance jobs — Queues an admin-triggered GC [job queue]
   - → `otlpCollector` OTLP collector — Usage telemetry test send [HTTPS]
+  - → `apiSearchModelClient` Search model client — Embeds a search query and re-ranks the best artifacts the caller may read [in-process]
   - → `appState` App state — Artifacts tables, and the editor assistant's per-day spend reservations [SQL]
   - → `apiArtifactsBlobStore` Artifacts blob store — Uploads design-system bundle versions; probes the store [in-process]
   - → `apiArtifactsLiveData` Artifacts live data — Reads data manifests and snapshots; queues a shared refresh [in-process]
@@ -1246,16 +1261,16 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
 
 *Component · FastAPI*
 
-The artifacts.host side, reached only through ArtifactsHostMiddleware: renders /p/{share_id} (and the web editor's /w/{id}/preview of one saved revision, behind a single-use code) under a sandboxed CSP with reader comments, live data and refresh, diffs, exports and design-system assets, plus reader authorization, chrome pages and the reader runtime. Author content may reach no network but its own reader host, and reader authorization never reads the main-origin cookie. Collection indexes use current independently authorized members; contextual links preserve a bounded, independently authorized breadcrumb trail in an optional header. Independently versioned HTML or Markdown Pages share artifact access and have their own reader routes, without inheriting parent live-data capabilities. A reader-toggleable sidebar consumes bounded navigation metadata that is intentionally visible to authored scripts, while document bodies, live results and credentials remain outside the snapshot and retain independent gates. A separate first-party React map uses the shared diagram renderer and authorized branch continuations, without the main management shell.
+The artifacts.host side, reached only through ArtifactsHostMiddleware: renders /p/{share_id} (and the web editor's /w/{id}/preview of one saved revision, behind a single-use code) under a sandboxed CSP with reader comments, live data and refresh, diffs, exports and design-system assets, plus reader authorization, chrome pages and the reader runtime. Author content may reach no network but its own reader host, and reader authorization never reads the main-origin cookie. With Access analytics on, a public-link load also carries the engagement script, whose purpose-only token lets the document report the time and scroll of that one load to POST /p/{share_id}/engagement. Collection indexes use current independently authorized members; contextual links preserve a bounded, independently authorized breadcrumb trail in an optional header. Independently versioned HTML or Markdown Pages share artifact access and have their own reader routes, without inheriting parent live-data capabilities. A reader-toggleable sidebar consumes bounded navigation metadata that is intentionally visible to authored scripts, while document bodies, live results and credentials remain outside the snapshot and retain independent gates. A separate first-party React map uses the shared diagram renderer and authorized branch continuations, without the main management shell. Stored assets are delivered through short-lived signed addresses bound to one revision and re-authorized on every request, with single byte-range support.
 
 - Uses:
   - → `apiArtifactsService` Artifacts service — Audience, secrets and the design kit; renders a working-copy preview with the one Markdown render function that publishing uses, including the pinned design system's colours and bundled fonts [in-process]
   - → `apiArtifactsLiveData` Artifacts live data — Serves live data and queues a refresh [in-process]
   - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Reads current curation and bounded hierarchy snapshots using reader-host authority; locked member metadata never grants body or descendant access [in-process]
   - → `apiPatResolver` Caller resolution — Resolves the PAT a CLI or agent reader presents; checks PAT expiry and session revocation [in-process]
-  - → `objectStore` Object store — Streams head documents [S3]
+  - → `objectStore` Object store — Streams head documents and, by byte range, stored assets [S3]
   - → `coordination` Coordination backend — Reader-session end markers, view-as epochs and the spending of embed and preview codes [Redis]
-  - → `appState` App state — Artifacts, comments, shares and reader sessions [SQL]
+  - → `appState` App state — Artifacts, comments, shares, reader sessions, the asset references of each revision and a public-link reader's visit reports [SQL]
   - → `apiProductEvents` Product events — Records product events [in-process]
 
 ##### Artifacts service — `apiArtifactsService`
@@ -1345,11 +1360,24 @@ Resolves the mandatory artifacts object store on every call (S3-compatible throu
   - → `objectStore` Object store — Artifact blobs [S3]
   - → `gcp` Google Cloud — Artifact blobs in Cloud Storage [google-cloud-storage]
 - Used by:
-  - ← `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Reads additional page content [in-process]
+  - ← `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Reads additional page content; stores, range-reads and deletes content-addressed assets [in-process]
   - ← `apiArtifacts` Artifacts API — Uploads design-system bundle versions; probes the store [in-process]
   - ← `apiArtifactsService` Artifacts service — Writes and streams version blobs; presigns raw downloads [in-process]
   - ← `apiArtifactsLiveData` Artifacts live data — One JSON object per query for shared snapshots [in-process]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — Deletes and lists artifact objects [in-process]
+
+##### Search model client — `apiSearchModelClient`
+
+*Component · Python, httpx*
+
+The embedding and re-ranking calls of artifact search. Each call runs in a separate isolated Python worker process (a small pool of idle workers kept warm) that receives the request and the API key over stdin; the caller kills the process at its deadline or when it is abandoned, and at most eight calls run at once, so a stalled model server can never hold a request or job past its budget. The key is read from the vault on every call, never placed in argv or the environment. Behind better_search.
+
+- Uses:
+  - → `searchModels` Search model server — Embedding and re-ranking requests from separate worker processes that keep their connections to the server open, killed at the call deadline [HTTPS]
+  - → `appState` App state — Reads the search model API key from the vault on every call [SQL]
+- Used by:
+  - ← `apiArtifacts` Artifacts API — Embeds a search query and re-ranks the best artifacts the caller may read [in-process]
+  - ← `wkArtifactsJobs` Artifacts maintenance jobs — Embeds heading sections of home documents and Pages for semantic search [in-process]
 
 ##### Content systems — `apiContentSystems`
 
@@ -2339,7 +2367,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `wkSessionCollector` Session collector — session-collector [in-process]
   - → `wkKnowledgePackaging` Knowledge packaging and digests — knowledge-packaging [in-process]
   - → `wkGraphRecords` Record Route sweep — graph-record-reconcile [in-process]
-  - → `wkArtifactsJobs` Artifacts maintenance jobs — artifacts blob delete, reconcile, summarize, code-review and usage jobs [in-process]
+  - → `wkArtifactsJobs` Artifacts maintenance jobs — artifacts blob delete, reconcile, summarize, code-review, usage and visit-closing jobs [in-process]
   - → `wkKnowledgeRepositoryIndex` Personal Knowledge Repository index — knowledge-repository-index [in-process]
   - → `apiArtifactsLiveData` Artifacts live data — artifacts-refresh under a per-artifact lease [in-process]
   - → `gwAgentRuns` Agent runs — Closes agent_runs rows at the terminal seam [in-process]
@@ -2942,7 +2970,7 @@ Clones or fast-forwards each registered marketplace into DATA_DIR/marketplaces/\
 
 *Component · Python, git, LLM*
 
-knowledge-repository-index: after every change of a person's repository HEAD (a push or a server commit) diffs indexed_sha..HEAD, labels each Markdown note with Scout's per-note privacy rules from the pushed privacy policy (failing closed to private), and writes its chunks, embeddings and [[wikilinks]] to an owner-only index. Never a Collection. Then queues knowledge-repository-capture, which reads the changed entity, topic, project and source pages through the capture reader into the owner's own Memory Notes (personal_repo, at most capture_max_per_run per push, third-party statements refused by a model check), retires notes whose page was deleted, moved out or no longer says them, and runs the person's chunked backfill.
+knowledge-repository-index: after every change of a person's repository HEAD (a push or a server commit) diffs indexed_sha..HEAD, labels each Markdown note with Scout's per-note privacy rules from the pushed privacy policy (failing closed to private), and writes its chunks, embeddings and [[wikilinks]] to an owner-only index. Never a Collection. A knowledge-repository-relabel-sweep every 15 minutes queues this job, at most 100 at a time, for repositories whose labels came from an earlier classifier, so they are relabelled without waiting for a push. Then queues knowledge-repository-capture, which reads the changed entity, topic, project and source pages through the capture reader into the owner's own Memory Notes (personal_repo, at most capture_max_per_run per push, third-party statements refused by a model check), retires notes whose page was deleted, moved out or no longer says them, and runs the person's chunked backfill.
 
 - Uses:
   - → `stateDisk` Instance data disk — Reads each person's bare repository at HEAD [git]
@@ -2956,7 +2984,7 @@ knowledge-repository-index: after every change of a person's repository HEAD (a 
 
 *Component · Python*
 
-Artifacts background work: draining the two-phase blob-deletion outbox, expiring reserved uploads and reconciling the bucket under one instance-wide lease; LLM summaries and the code review that viewer-mode live data waits on; usage telemetry export. GC never decides a key is safe to delete, and a head version without a passing review never hands reader rows to author JavaScript.
+Artifacts background work: draining the two-phase blob-deletion outbox, expiring reserved uploads and reconciling the bucket under one instance-wide lease; LLM summaries and the code review that viewer-mode live data waits on; usage telemetry export; artifact-visits-close, which every minute closes silent visits and queues their engagement webhooks; the search index job, which with better search on also splits each live head and the head of each live, non-trashed Page into heading sections and stores their embeddings, replacing an artifact's sections only when its generation is newer. GC never decides a key is safe to delete, and a head version without a passing review never hands reader rows to author JavaScript.
 
 - Uses:
   - → `apiArtifactsBlobStore` Artifacts blob store — Deletes and lists artifact objects [in-process]
@@ -2966,12 +2994,13 @@ Artifacts background work: draining the two-phase blob-deletion outbox, expiring
   - → `apiNotify` Notifications and operator mirrors — Notifies the author of a review verdict [in-process]
   - → `otlpCollector` OTLP collector — Artifact usage as OTLP logs [HTTPS]
   - → `coordination` Coordination backend — artifacts-reconcile lease [Redis]
-  - → `appState` App state — Blob-deletion outbox, reserved versions, counters and usage records [SQL]
+  - → `appState` App state — Blob-deletion outbox, reserved versions, counters, usage records, the search index and its heading sections, closing silent visits and their pending engagement webhooks [SQL]
+  - → `apiSearchModelClient` Search model client — Embeds heading sections of home documents and Pages for semantic search [in-process]
 - Used by:
   - ← `apiArtifacts` Artifacts API — Queues an admin-triggered GC [job queue]
   - ← `apiArtifacts` Artifacts API — Suggests a summary on request, sends the telemetry test batch, reads and resets review state [in-process]
   - ← `apiArtifactsService` Artifacts service — Queues summarize and the security review for each head version [job queue]
-  - ← `wkRuntime` Job runtime — artifacts blob delete, reconcile, summarize, code-review and usage jobs [in-process]
+  - ← `wkRuntime` Job runtime — artifacts blob delete, reconcile, summarize, code-review, usage and visit-closing jobs [in-process]
 
 ### Scheduler — `scheduler`
 
@@ -3260,8 +3289,9 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiMcpSources` MCP sources — mcp_sources, tool_registry, tool grants and source status [SQL]
   - ← `apiMcpConnector` Universal MCP connector — mcp_sources, tool_registry and per-user OAuth tokens [SQL]
   - ← `apiWorkflows` Workflows API — Workflow definitions, activations, runs, approvals and receipts [SQL]
+  - ← `apiSearchModelClient` Search model client — Reads the search model API key from the vault on every call [SQL]
   - ← `apiArtifacts` Artifacts API — Artifacts tables, and the editor assistant's per-day spend reservations [SQL]
-  - ← `apiArtifactsReader` Artifacts reader host — Artifacts, comments, shares and reader sessions [SQL]
+  - ← `apiArtifactsReader` Artifacts reader host — Artifacts, comments, shares, reader sessions, the asset references of each revision and a public-link reader's visit reports [SQL]
   - ← `apiArtifactsService` Artifacts service — Artifacts, versions, threads, decisions and links [SQL]
   - ← `apiArtifactsSharing` Artifacts sharing — Grants, access requests, watch channels and watches [SQL]
   - ← `apiArtifactsLiveData` Artifacts live data — artifact_data snapshot rows [SQL]
@@ -3294,6 +3324,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiSharepointAccess` SharePoint read scope — corpus_files origin, content dependencies and the read model's inputs [SQL]
   - ← `apiKnowledgeRepository` Personal Knowledge Repository API — knowledge_repositories and knowledge_repository_leases rows [SQL]
   - ← `apiKnowledgeRepositoryGit` Personal Knowledge Repository git — Writer lease check and the per-repository advisory lock held for the whole push [SQL]
+  - ← `apiSharedKnowledge` Shared With Me API — knowledge_repository_files, \_chunks and \_links filtered by effective federation_scope; chat_sessions.shared_reads [SQL]
   - ← `gwChatApi` Chat API — chat_sessions and chat_messages [SQL]
   - ← `gwAgentSessions` Agent sessions API — agent_runs, jobs, session artifacts, main conversations, topics and post receipts [SQL]
   - ← `gwChatChannels` Chat Channels — chat_channels, members, scope items, threads, messages, turns and the seat session rows [SQL]
@@ -3335,7 +3366,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `wkGraphRecords` Record Route sweep — Tables, metrics and artifacts it reads, and the Claims and source anchors it writes [SQL]
   - ← `wkKnowledgePackaging` Knowledge packaging and digests — Corpus chunks and files, file corpora and knowledge_digests [SQL]
   - ← `wkMarketplaceSync` Marketplace sync — marketplace_registry rows and sync state [SQL]
-  - ← `wkArtifactsJobs` Artifacts maintenance jobs — Blob-deletion outbox, reserved versions, counters and usage records [SQL]
+  - ← `wkArtifactsJobs` Artifacts maintenance jobs — Blob-deletion outbox, reserved versions, counters, usage records, the search index and its heading sections, closing silent visits and their pending engagement webhooks [SQL]
   - ← `cliAdminData` Admin commands for data, access and the instance — Break-glass grants, metric import and database repair on the server host [SQL]
 
 ### Extracts tree — `extracts`
@@ -3426,6 +3457,7 @@ DATA_DIR outside the extracts tree: the instance.yaml overlay and .env overlay, 
   - ← `apiNotify` Notifications and operator mirrors — Reads report files to send; stores attachments fetched from the tracker [File]
   - ← `apiKnowledgeRepositoryGit` Personal Knowledge Repository git — One bare repository per person under DATA_DIR/knowledge-repositories [git]
   - ← `apiKnowledgeRepository` Personal Knowledge Repository API — Creates and erases bare repositories; commits removals of Local-Only Paths [git]
+  - ← `apiSharedKnowledge` Shared With Me API — Reads shared notes and live labels at the owner's latest commit [git]
   - ← `gwChatApi` Chat API — Stores chat uploads; serves session files from the user's workspace [File]
   - ← `gwProvider` Sandbox providers — Bind-mounts the user's workspace into the docker sandbox [File]
   - ← `gwWorkspace` Workspace and profile staging — Per-user workspace and session directories [File]
@@ -3592,6 +3624,8 @@ agnes init, onboard, update, update-workspace, self-upgrade and desktop download
   - → `cliClients` User scope and agent-client adapters — Runs the user-scope, telemetry and Codex workspace steps [in-process]
   - → `cliPush` Session and content upload — Records the content-export policy and retracts sessions marked private [in-process]
   - → `packageIndex` Python package index — uv resolves dependencies when it installs or self-upgrades the CLI [HTTPS]
+- Used by:
+  - ← `cliMcp` Stdio MCP server — Finds the session it serves in the Windows process table, shared with the deferred updater [in-process]
 
 ##### Session and content upload — `cliPush`
 
@@ -3640,6 +3674,7 @@ The stdio MCP server: foundation tools (catalog, query, describe, collections, i
   - → `cliQuery` Query, catalog and snapshots — Snapshot tools and local knowledge search [in-process]
   - → `apiKnowledgeApi` Corporate memory and knowledge API — knowledge_search tool [HTTPS]
   - → `gwChatApi` Chat API — chat_upload_file tool [HTTPS]
+  - → `cliConverge` Init, update and hooks — Finds the session it serves in the Windows process table, shared with the deferred updater [in-process]
 - Used by:
   - ← `sandbox` Chat sandbox — Runs the agnes stdio MCP server per session [stdio]
 
@@ -3817,6 +3852,7 @@ The cloud computer a Grok Bot works on. It reads skills only from its own skill 
 - **Google Gemini API** — `geminiApi`: Gemini models the in-process LLM runtime reaches with the AI key. Linked to: `agnes`, `wkLlmClient`.
 - **OpenAI API** — `openaiApi`: OpenAI models the in-process LLM runtime reaches with the AI key. Linked to: `agnes`, `wkLlmClient`.
 - **OpenAI-compatible endpoint** — `openaiCompat`: LiteLLM, OpenRouter, vLLM or a self-hosted detector: any endpoint the LLM client or anonymization reaches by base URL. Linked to: `agnes`, `wkAnonymize`, `wkLlmClient`.
+- **Search model server** — `searchModels`: Embedding and re-ranking models, typically vLLM on the instance's own network, that artifact search reaches by the URLs in the search settings. Linked to: `agnes`, `apiSearchModelClient`.
 - **LLM dispatcher** — `llmDispatcher`: Optional proxy the broker forwards /v1/messages to instead of Anthropic. Linked to: `agnes`, `apiBroker`.
 - **Gemini Live API** — `geminiLive`: Realtime voice model for phone and browser calls. Linked to: `agnes`, `apiVoice`.
 - **Object store** — `objectStore`: S3-compatible buckets: the parquet distribution mirror behind 15-minute signed URLs, artifact blobs and harvested chat files. Linked to: `agnes`, `apiArtifactsBlobStore`, `apiArtifactsReader`, `apiManifest`, `cli`, `cliPull`, `gwAgentSessions`, `gwArtifacts`, `gwChatApi`, `wkMirror`, `workstation`.

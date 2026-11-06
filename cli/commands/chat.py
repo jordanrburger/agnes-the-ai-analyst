@@ -2164,7 +2164,7 @@ def _run_interactive(session_id: str, label: str, *, owned: bool, history: list[
             ):
                 _render_turn_error(result, session_id=session_id)
             elif not result.answer:
-                typer.echo("(no answer)")
+                typer.echo(_empty_turn_line(result))
     finally:
         # C8: `/exit`, EOF, or an unhandled error all still free the
         # sandbox on the way out — but only for a session THIS invocation
@@ -2388,8 +2388,14 @@ def _single_turn_exit_code(result: TurnResult, *, as_json: bool, session_id: str
             _render_turn_error(result, session_id=session_id)
         return 1
     if not as_json and not result.answer:
-        typer.echo("(no answer)")
+        typer.echo(_empty_turn_line(result))
     return 0
+
+
+def _empty_turn_line(result: TurnResult) -> str:
+    if any(event.get("type") == "CONTEXT_CLEARED" for event in result.events):
+        return "Context cleared. The agent no longer sees the earlier messages."
+    return "(no answer)"
 
 
 def _without_one_trailing_newline(text: str) -> str:
@@ -3278,6 +3284,7 @@ _TOOL_LABELS: dict[str, str] = {
     "graph_search": "Searched the knowledge graph",
     "graph_neighbors": "Walked related nodes",
     "graph_edges": "Listed relationships",
+    "graph_aggregate": "Worked out an exact number",
     "graph_claims": "Read the evidence",
     # TRANSCRIPT COMPATIBILITY -- not missed migration sites. The `fact_*`
     # names the 2026-09-22 vocabulary alignment retired, kept deliberately: a

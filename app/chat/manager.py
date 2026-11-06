@@ -80,6 +80,7 @@ from app.chat.config import (
     foundation_mcp_enabled,
     sandbox_rails_url,
 )
+from app.chat.context_clear import is_clear_command
 from app.chat.document_links import attach_document_urls
 from app.chat.durable_turns import ChatTurnQuiescing, DurableTurns, TurnAlreadySettled
 from app.chat.frame_seq import stamp_frame
@@ -118,7 +119,6 @@ from app.coordination.factory import coordination
 from app.coordination.leases import default_holder_id
 from app.observability import metrics as _metrics
 from app.services.journey import mark_journey_by_email
-from app.switches import switch_value
 from src.agent_runs import COMPLETION_UNVERIFIED, COMPLETIONS, completion_verified, summarize_answer
 from src.artifacts import action_dispatch
 from src.audit_helpers import log_safe
@@ -272,6 +272,7 @@ _UNPERSISTED_TURN_ERRORS = frozenset(
         "companion_access",
         "job_session_busy",
         "session_plugins_changed",
+        "session_awaiting_import",
     }
 )
 
@@ -791,6 +792,30 @@ class SessionPluginsChanged(SessionRuntimeUnavailable):
             "Plugin access for this conversation has changed or its runtime snapshot cannot be verified. "
             "Its history and saved files remain readable; start a new conversation to continue with current plugin access."
         )
+
+
+class SessionAwaitingImport(SessionRuntimeUnavailable):
+    code = "session_awaiting_import"
+
+    def __init__(self, chat_id: str) -> None:
+        self.chat_id = chat_id
+        super().__init__(
+            "This conversation was started before chat on this instance was upgraded, and its files have not been "
+            "moved over yet. Its history stays readable; start a new conversation to keep working."
+        )
+
+
+def _workspace_transfer_refusal(chat_id: str, exc: Exception) -> SessionRuntimeUnavailable:
+    from app.chat.runtime_workspace import WorkspaceTransferError, prepared
+
+    try:
+        imported = prepared(chat_id)
+    except (WorkspaceTransferError, OSError):
+        imported = True
+    if imported:
+        return SessionRuntimeUnavailable(str(exc))
+    logger.warning("runtime handoff: %s is not imported yet: %s", chat_id, exc)
+    return SessionAwaitingImport(chat_id)
 
 
 class AgentRunCancelled(SessionNotFound):
@@ -2417,6 +2442,21 @@ class ChatManager:
         self._cancel_evidence_tasks.add(task)
         task.add_done_callback(self._cancel_evidence_tasks.discard)
 
+    def _follow_up_mergeable(self, live: LiveSession, turn_id: str | None) -> bool:
+        if live.surface != Surface.WEB.value or not turn_id or turn_id in live.run_for_turn:
+            return False
+        from app.switches import switch_value
+
+        try:
+            if not switch_value("chat_merge_follow_ups"):
+                return False
+            from app.chat.agent_conversations import is_topic
+
+            return not is_topic(self._repo.get_session(live.chat_id))
+        except Exception:
+            logger.warning("chat_merge_follow_ups could not be resolved; treating it as off", exc_info=True)
+            return False
+
     def expect_run(self, chat_id: str, turn_id: str, run_id: str) -> None:
         live = self._live.get(chat_id)
         if live is not None and turn_id and run_id:
@@ -3402,35 +3442,8 @@ class ChatManager:
             if not tokens_due and not time_due and not tools_due:
                 return False
             sinks = list(live.sinks) if live is not None else []
-            if live is not None:
-                await self._kill_locked(chat_id, reason="segment_renewal")
-            elif session.sandbox_id is not None:
-                owner = await asyncio.to_thread(routing.owner_of, chat_id)
-                if owner is not None and owner != routing.this_gateway_id():
-                    await self._kill_locked(chat_id, reason="segment_renewal")
-                else:
-                    try:
-                        await self._provider.destroy(sandbox_id=session.sandbox_id)
-                    except Exception:
-                        logger.warning(
-                            "segment renewal: destroying sandbox %s failed", session.sandbox_id, exc_info=True
-                        )
-                        return False
-                    await asyncio.to_thread(self._repo.clear_sandbox_ref, chat_id)
-            retire = getattr(self._provider, "retire_sandbox", None)
-            if retire is not None:
-                try:
-                    await retire(chat_id=chat_id)
-                    self._engine_retire_failures.pop(chat_id, None)
-                    self._remember_engine_tools(chat_id, _current_tool_fingerprint())
-                except Exception:
-                    failures = self._engine_retire_failures.get(chat_id, 0) + 1
-                    logger.warning("segment renewal: retiring the engine sandbox of %s failed", chat_id, exc_info=True)
-                    if failures >= _ENGINE_RETIRE_MAX_FAILURES:
-                        logger.warning("segment renewal: giving up retiring the engine sandbox of %s", chat_id)
-                        self._engine_retire_failures.pop(chat_id, None)
-                    else:
-                        self._engine_retire_failures[chat_id] = failures
+            if not await self._restart_runtime_locked(chat_id, session, reason="segment_renewal"):
+                return False
             await asyncio.to_thread(agent_conversation_repo().start_segment, chat_id, total)
             write_audit(
                 user_email=session.user_email,
@@ -3440,13 +3453,118 @@ class ChatManager:
                     "reason": "tokens" if tokens_due else "active_time" if time_due else "tool_set",
                 },
             )
-            if sinks:
-                fresh = await asyncio.to_thread(self._repo.get_session, chat_id)
-                if fresh is not None and self._live.get(chat_id) is None:
-                    renewed = await self._spawn_live(fresh)
-                    for index, entry in enumerate(sinks):
-                        await self._seat_sink(renewed, entry.sink, is_primary=index == 0)
+            await self._reseat_sinks_locked(chat_id, sinks)
             return True
+
+    async def _restart_runtime_locked(self, chat_id: str, session: ChatSession, *, reason: str) -> bool:
+        if self._live.get(chat_id) is not None:
+            await self._kill_locked(chat_id, reason=reason)
+        elif session.sandbox_id is not None:
+            owner = await asyncio.to_thread(routing.owner_of, chat_id)
+            if owner is not None and owner != routing.this_gateway_id():
+                await self._kill_locked(chat_id, reason=reason)
+            else:
+                try:
+                    await self._provider.destroy(sandbox_id=session.sandbox_id)
+                except Exception:
+                    logger.warning("%s: destroying sandbox %s failed", reason, session.sandbox_id, exc_info=True)
+                    return False
+                await asyncio.to_thread(self._repo.clear_sandbox_ref, chat_id)
+        retire = getattr(self._provider, "retire_sandbox", None)
+        if retire is not None:
+            try:
+                await retire(chat_id=chat_id)
+                self._engine_retire_failures.pop(chat_id, None)
+                self._remember_engine_tools(chat_id, _current_tool_fingerprint())
+            except Exception:
+                failures = self._engine_retire_failures.get(chat_id, 0) + 1
+                logger.warning("%s: retiring the engine sandbox of %s failed", reason, chat_id, exc_info=True)
+                if failures >= _ENGINE_RETIRE_MAX_FAILURES:
+                    logger.warning("%s: giving up retiring the engine sandbox of %s", reason, chat_id)
+                    self._engine_retire_failures.pop(chat_id, None)
+                else:
+                    self._engine_retire_failures[chat_id] = failures
+        return True
+
+    async def _reseat_sinks_locked(self, chat_id: str, sinks: list) -> LiveSession | None:
+        if not sinks:
+            return None
+        fresh = await asyncio.to_thread(self._repo.get_session, chat_id)
+        if fresh is None or self._live.get(chat_id) is not None:
+            return None
+        renewed = await self._spawn_live(fresh)
+        for index, entry in enumerate(sinks):
+            await self._seat_sink(renewed, entry.sink, is_primary=index == 0)
+        return renewed
+
+    async def clear_context(
+        self, chat_id: str, *, sender_email: str | None = None, client_msg_id: str | None = None
+    ) -> str | None:
+        from app.chat.agent_conversations import is_agent_thread
+        from app.chat.context_clear import (
+            CLEAR_COMMAND,
+            OWNED_ELSEWHERE_MESSAGE,
+            RESTART_FAILED_MESSAGE,
+            TURN_RUNNING_MESSAGE,
+            ContextClearRefused,
+            cleared_frame,
+            marker_parts,
+        )
+        from src.repositories import agent_conversation_repo
+
+        async with self._get_session_lock(chat_id):
+            session = await asyncio.to_thread(self._repo.get_session, chat_id)
+            if session is None:
+                raise SessionNotFound(chat_id)
+            if client_msg_id and (
+                self._already_accepted(chat_id, client_msg_id)
+                or await asyncio.to_thread(self._repo.get_message_by_client_msg_id, chat_id, client_msg_id)
+                is not None
+            ):
+                return None
+            live = self._live.get(chat_id)
+            if live is not None and (live.turn_in_flight or live.turns_undone):
+                raise ContextClearRefused("turn_running", TURN_RUNNING_MESSAGE)
+            if live is None:
+                owner = await asyncio.to_thread(routing.owner_of, chat_id)
+                if owner is not None and owner != routing.this_gateway_id():
+                    raise ContextClearRefused("owned_elsewhere", OWNED_ELSEWHERE_MESSAGE)
+            sinks = list(live.sinks) if live is not None else []
+            if not await self._restart_runtime_locked(chat_id, session, reason="context_cleared"):
+                raise ContextClearRefused("restart_failed", RESTART_FAILED_MESSAGE)
+            if self._current_runtime() == "kai-agent":
+                await asyncio.to_thread(runtime_handoff.start_fresh_engine_period, chat_id)
+            sender = sender_email or session.user_email
+            try:
+                marker = await asyncio.to_thread(
+                    self._repo.append_message,
+                    session_id=chat_id,
+                    role="system",
+                    content=CLEAR_COMMAND,
+                    parts=marker_parts(),
+                    sender_email=sender,
+                    client_msg_id=client_msg_id,
+                )
+            except DuplicateClientMessage:
+                return None
+            self._note_accepted(chat_id, client_msg_id)
+            if is_agent_thread(session):
+                total = await asyncio.to_thread(self._repo.session_total_tokens, chat_id)
+                await asyncio.to_thread(agent_conversation_repo().start_segment, chat_id, total)
+            try:
+                renewed = await self._reseat_sinks_locked(chat_id, sinks)
+            except BaseException:
+                if client_msg_id:
+                    self._accepted_msg_ids.pop((chat_id, client_msg_id), None)
+                marker_id = getattr(marker, "id", None)
+                if marker_id:
+                    await asyncio.to_thread(self._repo.delete_message, chat_id, marker_id)
+                raise
+            write_audit(user_email=sender, action="chat.context_cleared", details={"session_id": chat_id})
+            if renewed is not None:
+                await self._broadcast(renewed, cleared_frame(marker))
+                await self._broadcast(renewed, {"type": "done"})
+            return getattr(marker, "id", None)
 
     async def create_action_session(self, *, user_email: str, agent_id: str, title: str | None = None) -> ChatSession:
         from src.agent_action_policy import ACTION_MODE_PROFILE
@@ -4599,7 +4717,7 @@ class ChatManager:
                 # spawn (attach → the WebSocket route, a send → its caller).
                 prof, companion = self._resolve_companion_or_refuse(session, stage="spawn")
             else:
-                prof = self._resolve_native_persona(session, agent_row)
+                prof = await asyncio.to_thread(self._resolve_native_persona, session, agent_row)
             claude_md_override = None
             if agent_row and prof is None:
                 claude_md_override = self._workdir_mgr.agent_workspace_prompt_override(session, agent_row)
@@ -5483,7 +5601,7 @@ class ChatManager:
         try:
             files = await asyncio.to_thread(load_workspace, session.id, revision=prepared_revision(self._repo, session))
         except WorkspaceTransferError as exc:
-            raise SessionRuntimeUnavailable(str(exc)) from exc
+            raise _workspace_transfer_refusal(session.id, exc) from exc
         return len(files)
 
     def engine_history_seed(self, chat_id: str) -> str | None:
@@ -5538,7 +5656,7 @@ class ChatManager:
         try:
             restore_workspace(session.id, session_dir, revision=prepared_revision(self._repo, session))
         except WorkspaceTransferError as exc:
-            raise SessionRuntimeUnavailable(str(exc)) from exc
+            raise _workspace_transfer_refusal(session.id, exc) from exc
         return True
 
     async def _resume_from_row(self, session: ChatSession) -> LiveSession | None:
@@ -5582,7 +5700,7 @@ class ChatManager:
             and getattr(self._provider, "provides_own_credentials", False) is not True
         ):
             agent_row = self._load_agent_row(session.agent_id, session)
-            companion_prof = self._resolve_native_persona(session, agent_row)
+            companion_prof = await asyncio.to_thread(self._resolve_native_persona, session, agent_row)
         if await self._durable.prepare(session.id) is not None:
             refreshed = self._repo.get_session(session.id)
             if refreshed is None:
@@ -6449,6 +6567,10 @@ class ChatManager:
                 env["AGNES_KNOWLEDGE_REPOSITORY"] = "1"
         if not foundation_mcp_enabled():
             env["AGNES_FOUNDATION_MCP"] = "0"
+        from app.chat.tool_search import tool_search_enabled
+
+        if tool_search_enabled():
+            env["AGNES_TOOL_SEARCH"] = "1"
         if is_action_mode_session(session):
             require_enforcing_provider(self._provider)
             validate_action_session(session)
@@ -7122,6 +7244,8 @@ class ChatManager:
                 # Ordinarily broadcast by ``cancel()`` rather than emitted by
                 # the runner; handled here too so a runner that announces its
                 # own cancellation is labelled the same way.
+                self._note_turn_outcome(live, "cancelled")
+            elif ftype == "turn_merged":
                 self._note_turn_outcome(live, "cancelled")
             if ftype in ("approval_request", "question_request", "confirmation_required"):
                 # `attended` is stamped BEFORE the fan-out (the frame_seq
@@ -7865,8 +7989,6 @@ class ChatManager:
         so a second tab sees the question beside the answer it is about to get.
         The tab that sent it already echoes it and matches this frame by
         ``client_msg_id`` / ``message_id``."""
-        if not switch_value("chat_user_message_echo"):
-            return
         live = self._live.get(chat_id)
         if live is None or getattr(live, "channel_seat", False):
             return
@@ -8510,7 +8632,7 @@ class ChatManager:
                 setup_version, setup_note = await self._own_settings_turn(live)
                 if setup_note:
                     wire_text = f"{setup_note}\n{wire_text}"
-                frame = {
+                frame: dict[str, Any] = {
                     "type": "user_msg",
                     "text": wire_text,
                     "turn_id": live.turn_id,
@@ -8519,6 +8641,8 @@ class ChatManager:
                     frame["model"] = await asyncio.to_thread(runner_model, live.agent_id)
                 if response_format is not None:
                     frame["response_format"] = response_format
+                elif self._follow_up_mergeable(live, live.turn_id):
+                    frame["mergeable"] = True
                 payload = json.dumps(frame) + "\n"
                 # Queued BEFORE the write, still under the lock (so the queue
                 # order is the stdin order): `drain()` can yield under write
@@ -8579,6 +8703,16 @@ class ChatManager:
                 # actually landing. Accepted: worst case is one redundant
                 # "continue" reminder, never a missed one.
                 live.pending_confirmation = None
+        except asyncio.CancelledError:
+            if queued_turn_id is not None and not write_started and queued_turn_id in live.turns_undone:
+                live.turns_undone.remove(queued_turn_id)
+                publish_executing_turn(live.chat_id, live.turns_undone[0] if live.turns_undone else None)
+                live.deferred_turn_opens.pop(queued_turn_id, None)
+                try:
+                    await self._durable.settle_failed_delivery(live, queued_turn_id, write_started)
+                except Exception:
+                    logger.warning("chat %s: settling a cancelled delivery failed", live.chat_id, exc_info=True)
+            raise
         except agent_job_turns.JobSessionBusy:
             raise
         except Exception:
@@ -10385,6 +10519,8 @@ class ChatManager:
         await self._refuse_if_job_session_busy(chat_id, turn_id)
         await self._refuse_revoked_main_conversation(chat_id)
         channel_seat = await self._guard_channel_delivery(chat_id, turn_id, sender_email)
+        if turn_id is None and not channel_seat and is_clear_command(text):
+            return await self.clear_context(chat_id, sender_email=sender_email, client_msg_id=client_msg_id)
         await self.renew_conversation_segment(chat_id)
         live = self._live.get(chat_id)
         if live is not None:

@@ -284,6 +284,17 @@ person's right to read a SharePoint document is based on. It has two values.
   *How changes arrive* and *How membership changes arrive* under
   [SharePoint document permissions](#sharepoint-document-permissions)).
 
+**Lists of one relationship type in the knowledge graph.** In `document` mode,
+a list of one relationship type that names no entity, such as the Knowledge
+Map's overview or the `graph_edges` tool, checks each relationship against the
+person's documents. For a person who can read only a few relationships of a
+large type, that list can run past the time limit. **Read one relationship type
+from its own edges** (`graph.type_first_edges`, under Knowledge → Knowledge Graph
+in [Instance settings](/admin/server-config), off by default) starts such a list
+from that type's own relationships instead. The answers are the same, and the
+list stays within the limit. For a person who can read most of a large type, it
+is a few seconds slower. It has no effect in `collection` mode.
+
 **Content built from SharePoint documents follows the documents.** In
 `document` mode {{ brand }} remembers which SharePoint documents each piece of
 derived content was built from, and shows it only to a person who can read

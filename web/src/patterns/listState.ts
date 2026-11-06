@@ -1,6 +1,6 @@
-import { defaultStringifySearch } from '@tanstack/react-router'
-import { useEffect, useState } from 'react'
-import type { FacetSelection } from '../../patterns'
+import { defaultStringifySearch, useRouter, useRouterState } from '@tanstack/react-router'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import type { FacetSelection } from './facets'
 
 export interface ListSearch {
   q?: string
@@ -40,6 +40,37 @@ export function useListState(search: ListSearch, update: (patch: ListSearch) => 
     })
   }
   return { term, setTerm, selection, setSelection }
+}
+
+export function useUrlSearchTerm(param = 'q') {
+  const router = useRouter()
+  const routed = useRouterState({
+    select: (state) => (state.location.search as Record<string, unknown>)[param],
+  })
+  const search = useMemo<ListSearch>(
+    () =>
+      routed === undefined || routed === null || String(routed).trim() === ''
+        ? {}
+        : { q: String(routed) },
+    [routed],
+  )
+  const update = useCallback(
+    (patch: ListSearch) => {
+      if (!('q' in patch)) return
+      const { pathname, search: current, hash } = router.state.location
+      const next: Record<string, unknown> = { ...current }
+      if (patch.q === undefined) delete next[param]
+      else next[param] = patch.q
+      void router.navigate({
+        href: `${pathname}${defaultStringifySearch(next)}${hash ? `#${hash}` : ''}`,
+        replace: true,
+        resetScroll: false,
+      })
+    },
+    [router, param],
+  )
+  const { term, setTerm } = useListState(search, update)
+  return { term, setTerm }
 }
 
 export function viewHref(path: string, search: ListSearch, view: string | undefined): string {

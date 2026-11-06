@@ -1,0 +1,2 @@
+### Added
+- **Comment on a Page in the review page.** A Page of a Space now has its own review page (Comment in the Page's menu, `/p/<share>/pages/<page>/review`): select a passage to comment, reply and change status, with every comment kept on that Page and the version you are viewing. Each comment keeps its original quote and shows whether it is still present, appears more than once or is gone in the version being viewed. Comment links for Page threads open this page. Behind `artifact_knowledge_spaces` and `artifact_space_reader`.

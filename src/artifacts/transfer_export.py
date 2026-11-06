@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import json
 import logging
 import os
+import posixpath
 import re
 import tempfile
 import time
@@ -13,19 +15,25 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import quote
 
 import sqlalchemy as sa
 
-from src.artifacts import transfer
-from src.artifacts.errors import InvalidContent, NotFound
+from src.artifacts import asset_refs, page_tree, transfer
+from src.artifacts.errors import InvalidContent, NotFound, TooLarge
+from src.artifacts.pages import home_page_id
+from src.artifacts.properties import as_map
 from src.artifacts.transfer import (
     HISTORY_ROOT,
     HOME_PAGE_ID,
+    COMMENTS_NAME,
+    DECISIONS_NAME,
     README_NAME,
     SCOPES,
     TRASH_ROOT,
     ArchiveWriter,
     ArtifactEntry,
+    AssetEntry,
     SpaceSettings,
     CommentEntry,
     CommentTarget,
@@ -33,6 +41,7 @@ from src.artifacts.transfer import (
     ExportIncomplete,
     ExportTooLarge,
     FileRef,
+    ImportedFrom,
     Manifest,
     PageEntry,
     ProjectionEntry,
@@ -45,12 +54,23 @@ from src.artifacts.transfer import (
     SourceInfo,
     TransferLimits,
 )
-from src.artifacts.transfer_projection import HOME_STEM, README_STEM, NameAllocator, ReadmeLine, render_readme
+from src.artifacts.transfer_projection import (
+    COMMENTS_STEM,
+    DECISIONS_STEM,
+    HOME_STEM,
+    README_STEM,
+    NameAllocator,
+    ReadmeLine,
+    render_comments,
+    render_decisions,
+    render_readme,
+)
 
 log = logging.getLogger(__name__)
 
 STREAM_CHUNK = 1 << 20
 STALE_EXPORT_SECONDS = 3600
+ASSET_LEASE_SECONDS = 3600
 TEMP_PREFIX = "agnes-export-"
 FETCH_BATCH = 500
 MAX_RELATED = 200
@@ -59,27 +79,33 @@ _EMPTY_BRACKETS = re.compile(r"<\s*>|\(\s*\)|\[\s*\]")
 _EXT = re.compile(r"^[a-z0-9]{1,5}$")
 
 _VERSION_COLUMNS = (
-    "number, title, note, base_version, source_type, summary, keywords, summary_source, cover_key, cover_sha256, "
+    "number, title, note, base_version, source_type, summary, keywords, summary_source, properties, cover_key, cover_sha256, "
     "design_system_ref, design_system_ref_state, content_system_ref, content_system_digest, writing_style_ref, "
     "writing_style_digest, author_user_id, author_agent_id, reserved_at, finalized_at, html_key, html_sha256, "
-    "source_key, queries_key"
+    "source_key, queries_key, imported_author_name, imported_created_at, imported_original_id, "
+    "imported_queries_key"
 )
 _PAGE_VERSION_COLUMNS = (
-    "pv.page_id, pv.number, pv.title, pv.note, pv.base_version, pv.source_type, pv.author_user_id, "
-    "pv.author_agent_id, pv.reserved_at, pv.finalized_at, pv.html_key, pv.html_sha256, pv.source_key"
+    "pv.page_id, pv.number, pv.title, pv.note, pv.base_version, pv.source_type, pv.summary, pv.keywords, "
+    "pv.summary_source, pv.properties, pv.author_user_id, "
+    "pv.author_agent_id, pv.reserved_at, pv.finalized_at, pv.html_key, pv.html_sha256, pv.source_key, "
+    "pv.imported_author_name, pv.imported_created_at, pv.imported_original_id"
 )
 _THREAD_COLUMNS = (
-    "id, version_number, selector, title, body, origin, status, addressed_in_version, status_note, status_by, "
-    "status_at, author_user_id, created_at"
+    "id, page_id, version_number, selector, title, body, origin, status, addressed_in_version, status_note, status_by, "
+    "status_at, author_user_id, created_at, imported_author_name, imported_created_at, imported_original_id, "
+    "imported_status_by_name"
 )
 _DECISION_COLUMNS = (
-    "id, title, statement, rationale, outcome, decided_by_name, decided_by_user_id, decided_at, version_number, "
-    "source_thread_ids, supersedes_id, recorded_by, created_at"
+    "id, title, statement, rationale, outcome, decided_by_name, decided_by_user_id, decided_at, page_id, version_number, "
+    "source_thread_ids, supersedes_id, recorded_by, created_at, imported_author_name, imported_created_at, "
+    "imported_original_id, imported_recorder_name"
 )
 _ARTIFACT_SQL = (
     "SELECT id, title, status, presentation, comments_open, comments_visible, reader_menu, reader_menu_hidden, "
     "form_responses, head_mode, head_version, design_system_ref, content_system_ref, writing_style_ref, "
-    "cover_key, cover_sha256, created_at FROM artifacts WHERE id = :id"
+    "cover_key, cover_sha256, created_at, imported_from, origin, original_created_at, original_updated_at, "
+    "last_edited_at FROM artifacts WHERE id = :id"
 )
 
 
@@ -204,8 +230,17 @@ def snapshot(
                 "pages": _rows(
                     conn,
                     budget,
-                    "SELECT id, title, position, trashed_at, latest_version, head_version FROM artifact_pages "
-                    "WHERE artifact_id = :id" + live_pages + " ORDER BY position, created_at, id",
+                    "SELECT id, title, position, parent_page_id, trashed_at, latest_version, head_version, "
+                    "original_created_at, original_updated_at, last_edited_at FROM artifact_pages "
+                    "WHERE artifact_id = :id AND kind = 'page'"
+                    + live_pages
+                    + " ORDER BY tree_position NULLS LAST, position, created_at, id",
+                    id=artifact_id,
+                ),
+                "aliases": _rows(
+                    conn,
+                    budget,
+                    "SELECT alias, page_id FROM artifact_page_aliases WHERE artifact_id = :id ORDER BY page_id, created_at, alias",
                     id=artifact_id,
                 ),
                 "page_versions": _rows(
@@ -214,7 +249,7 @@ def snapshot(
                     "SELECT "
                     + _PAGE_VERSION_COLUMNS
                     + " FROM artifact_page_versions pv JOIN artifact_pages p ON p.id = pv.page_id "
-                    "WHERE p.artifact_id = :id AND pv.state = 'live'"
+                    "WHERE p.artifact_id = :id AND p.kind = 'page' AND pv.state = 'live'"
                     + page_head_only
                     + " ORDER BY pv.page_id, pv.number",
                     id=artifact_id,
@@ -241,8 +276,8 @@ def snapshot(
                 "replies": _rows(
                     conn,
                     budget,
-                    "SELECT r.id, r.thread_id, r.body, r.author_user_id, r.created_at "
-                    "FROM artifact_comment_replies r JOIN artifact_comment_threads t ON t.id = r.thread_id "
+                    "SELECT r.id, r.thread_id, r.body, r.author_user_id, r.created_at, r.imported_author_name, "
+                    "r.imported_created_at, r.imported_original_id FROM artifact_comment_replies r JOIN artifact_comment_threads t ON t.id = r.thread_id "
                     "WHERE t.artifact_id = :id ORDER BY r.created_at, r.id",
                     id=artifact_id,
                 ),
@@ -262,6 +297,7 @@ def snapshot(
                     id=artifact_id,
                 ),
             }
+            snap["assets"] = _assets(conn, budget, artifact_id, snap)
             snap["related"], snap["related_truncated"] = _related(conn, repo, artifact_id, readable)
             user_ids: set[str] = set()
             agent_ids: set[str] = set()
@@ -282,6 +318,43 @@ def snapshot(
             for link in snap["related"]:
                 budget.add(link)
             return snap
+
+
+def _assets(conn: Any, budget: _Budget, artifact_id: str, snap: dict[str, Any]) -> list[dict[str, Any]]:
+    selected = {(home_page_id(artifact_id), int(v["number"])) for v in snap["versions"]}
+    selected |= {(str(v["page_id"]), int(v["number"])) for v in snap["page_versions"]}
+    result = conn.execute(
+        sa.text(
+            "SELECT r.sha256, r.holder_id, r.revision, a.size, a.media_type, a.object_key, a.state "
+            "FROM artifact_asset_refs r JOIN artifact_assets a ON a.artifact_id = r.artifact_id AND a.sha256 = r.sha256 "
+            "WHERE r.artifact_id = :id AND r.holder_kind = 'revision' ORDER BY r.sha256, r.holder_id, r.revision"
+        ),
+        {"id": artifact_id},
+        execution_options={"stream_results": True, "yield_per": FETCH_BATCH},
+    )
+    found: dict[str, dict[str, Any]] = {}
+    try:
+        for mapping in result.mappings():
+            if (str(mapping["holder_id"]), int(mapping["revision"])) not in selected:
+                continue
+            sha = str(mapping["sha256"])
+            entry = found.get(sha)
+            if entry is None:
+                entry = {
+                    "sha256": sha,
+                    "size": int(mapping["size"]),
+                    "media_type": str(mapping["media_type"]),
+                    "object_key": str(mapping["object_key"]),
+                    "state": str(mapping["state"]),
+                    "targets": [],
+                }
+                found[sha] = entry
+                budget.add({k: v for k, v in entry.items() if k != "targets"})
+            entry["targets"].append((str(mapping["holder_id"]), int(mapping["revision"])))
+            budget.add({"t": entry["targets"][-1]})
+    finally:
+        result.close()
+    return list(found.values())
 
 
 def _related(
@@ -331,8 +404,16 @@ class _Builder:
         self.store = store
         self.writer = writer
 
-    def put(self, path: str, key: str, *, compress: bool = True, expect_sha: str | None = None) -> FileRef:
-        ref = self.writer.add_stream(path, _chunks(self.store, key, path), compress=compress)
+    def put(
+        self,
+        path: str,
+        key: str,
+        *,
+        compress: bool = True,
+        expect_sha: str | None = None,
+        file_cap: int | None = None,
+    ) -> FileRef:
+        ref = self.writer.add_stream(path, _chunks(self.store, key, path), compress=compress, file_cap=file_cap)
         if expect_sha and ref.sha256 != expect_sha:
             raise ExportIncomplete(
                 f"{path} changed in the object store since it was published",
@@ -388,7 +469,7 @@ def _revision(
     base = f"{HISTORY_ROOT}/{page_id}/v{number:06d}"
     html = builder.put(f"{base}/index.html", row["html_key"], expect_sha=row.get("html_sha256"))
     source_ref = builder.put(f"{base}/source.md", row["source_key"]) if row.get("source_key") else None
-    queries_source = row.get("queries_key")
+    queries_source = row.get("queries_key") or row.get("imported_queries_key")
     queries_ref = builder.put(f"{base}/queries.json", queries_source) if queries_source else None
     cover_ref = (
         builder.put(
@@ -416,6 +497,7 @@ def _revision(
         summary=row.get("summary"),
         keywords=row.get("keywords"),
         summary_source=row.get("summary_source"),
+        properties=as_map(row.get("properties")),
         cover_sha256=row.get("cover_sha256") if cover_ref else None,
         design_system_ref=row.get("design_system_ref"),
         design_system_ref_state=row.get("design_system_ref_state"),
@@ -433,38 +515,152 @@ def _revision(
     )
 
 
+@dataclass
+class _Planned:
+    page_id: str
+    title: str
+    row: dict[str, Any]
+    trashed: bool
+    path: str
+    extension: str
+    key: str
+    targets: list[str]
+
+
 class _Projector:
-    def __init__(self, builder: _Builder) -> None:
+    def __init__(self, builder: _Builder, *, rewrite: bool, assets: dict[str, str] | None = None) -> None:
         self.builder = builder
-        self.root_names = NameAllocator((HOME_STEM, README_STEM))
+        self.rewrite = rewrite
+        self.assets = assets or {}
+        self.root_names = NameAllocator((HOME_STEM, README_STEM, COMMENTS_STEM, DECISIONS_STEM))
         self.trash_names = NameAllocator()
         self.entries: list[ProjectionEntry] = []
         self.lines: list[ReadmeLine] = []
         self.trash_lines: list[ReadmeLine] = []
+        self.planned: list[_Planned] = []
+        self.unresolved: list[tuple[str, str, str]] = []
+        self.live: dict[str, str] = {}
+        self.titles: dict[str, str] = {}
+        self.extras: list[tuple[str, str]] = []
+        self.unpublished: set[str] = set()
 
-    def project(self, page_id: str, title: str, row: dict[str, Any] | None, *, trashed: bool) -> FileRef | None:
+    def plan(self, page_id: str, title: str, row: dict[str, Any] | None, *, trashed: bool, targets: list[str]) -> None:
         if row is None:
-            return None
+            self.unpublished.update(targets)
+            return
         if row.get("source_key"):
             extension, key = ".md", row["source_key"]
         else:
             extension, key = ".html", row["html_key"]
-        kind: Literal["page", "trash"] = "trash" if trashed else "page"
         if trashed:
             path = f"{TRASH_ROOT}/{self.trash_names.allocate(title, extension)}"
         elif page_id == HOME_PAGE_ID:
             path = f"{HOME_STEM}{extension}"
         else:
             path = self.root_names.allocate(title, extension)
-        ref = self.builder.put(path, key)
-        self.entries.append(
-            ProjectionEntry(path=ref.path, sha256=ref.sha256, size=ref.size, kind=kind, page_id=page_id)
-        )
-        line = ReadmeLine(path=path, title=title, revision=row["number"], html_only=extension == ".html")
-        (self.trash_lines if trashed else self.lines).append(line)
-        return ref
+        self.planned.append(_Planned(page_id, title, row, trashed, path, extension, key, targets))
 
-    def readme(self, *, title: str, scope: str, exported_at: datetime, source: SourceInfo) -> None:
+    def write(self) -> dict[str, FileRef]:
+        live: dict[str, str] = {}
+        known = set(self.unpublished)
+        for item in self.planned:
+            known.update(item.targets)
+            if not item.trashed:
+                for target in item.targets:
+                    live[target] = item.path
+        self.live = live
+        self.titles = {item.path: item.title for item in self.planned}
+        refs: dict[str, FileRef] = {}
+        for item in self.planned:
+            ref = self._put(item, live, known)
+            refs[item.page_id] = ref
+            kind: Literal["page", "trash"] = "trash" if item.trashed else "page"
+            self.entries.append(
+                ProjectionEntry(path=ref.path, sha256=ref.sha256, size=ref.size, kind=kind, page_id=item.page_id)
+            )
+            line = ReadmeLine(
+                path=item.path, title=item.title, revision=item.row["number"], html_only=item.extension == ".html"
+            )
+            (self.trash_lines if item.trashed else self.lines).append(line)
+        return refs
+
+    def _asset_resolver(self, path: str) -> Callable[[str], str | None]:
+        here = posixpath.dirname(path) or "."
+
+        def resolve(sha256: str) -> str | None:
+            target = self.assets.get(sha256)
+            if target is None:
+                return None
+            return quote(posixpath.relpath(target, here), safe="/")
+
+        return resolve
+
+    def _put(self, item: _Planned, live: dict[str, str], known: set[str]) -> FileRef:
+        if self.rewrite and self.assets and item.extension == ".html":
+            return self.builder.writer.add_stream(
+                item.path,
+                asset_refs.rewrite_stream(_chunks(self.builder.store, item.key, item.path), self._asset_resolver(item.path)),
+            )
+        if not (self.rewrite and item.extension == ".md"):
+            return self.builder.put(item.path, item.key)
+        data = b"".join(_chunks(self.builder.store, item.key, item.path))
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            return self.builder.writer.add_bytes(item.path, data)
+        if self.assets:
+            text = asset_refs.rewrite_markdown(text, self._asset_resolver(item.path))
+            data = text.encode("utf-8")
+        from src.artifacts import page_links
+
+        if page_links.too_large(text):
+            self.unresolved.append((item.path, "*", "too large"))
+            return self.builder.writer.add_bytes(item.path, data)
+
+        here = posixpath.dirname(item.path) or "."
+
+        def destination(target: str) -> str | None:
+            path = live.get(target)
+            if path is None:
+                return None
+            return quote(posixpath.relpath(path, here), safe="/")
+
+        result = page_links.rewrite_markdown(text, destination)
+        for target in result.left:
+            reason = (
+                "unsupported syntax"
+                if target in live
+                else "trashed or unpublished"
+                if target in known
+                else "unknown"
+            )
+            self.unresolved.append((item.path, target, reason))
+        return self.builder.writer.add_bytes(item.path, result.text.encode("utf-8"))
+
+    def reports(self, pages: list[PageEntry], comments: list[CommentEntry], decisions: list[DecisionEntry]) -> None:
+        def link(target: str) -> tuple[str, str] | None:
+            path = self.live.get(target)
+            return (self.titles[path], path) if path and self.rewrite else None
+
+        resolver = link if self.rewrite else None
+        data = render_comments(pages=[(p.id, p.title, p.trashed) for p in pages], comments=comments, link=resolver)
+        self._report(COMMENTS_NAME, "comments", data, "lists the comments and replies by page and revision (generated).")
+        data = render_decisions(pages={p.id: p.title for p in pages}, decisions=decisions, comments=comments, link=resolver)
+        self._report(DECISIONS_NAME, "decisions", data, "is the register of decisions (generated).")
+
+    def _report(self, name: str, kind: Literal["comments", "decisions"], data: bytes | None, line: str) -> None:
+        if data is None:
+            return
+        if len(data) > self.builder.writer.max_file_bytes:
+            self.extras.append((name, "was left out because it is too large; the records stay in `.agnes/`."))
+            return
+        ref = self.builder.writer.add_bytes(name, data)
+        self.entries.append(ProjectionEntry(path=ref.path, sha256=ref.sha256, size=ref.size, kind=kind))
+        self.extras.append((name, line))
+
+    def readme(
+        self, *, title: str, scope: str, exported_at: datetime, source: SourceInfo, link_rewrite: str, assets: int = 0
+    ) -> None:
         data = render_readme(
             title=title,
             scope=scope,
@@ -473,6 +669,10 @@ class _Projector:
             artifact_id=source.artifact_id,
             pages=self.lines,
             trashed=self.trash_lines,
+            link_rewrite=link_rewrite,
+            unresolved=self.unresolved,
+            extras=self.extras,
+            assets=assets,
         )
         ref = self.builder.writer.add_bytes(README_NAME, data)
         self.entries.append(ProjectionEntry(path=ref.path, sha256=ref.sha256, size=ref.size, kind="readme"))
@@ -486,8 +686,10 @@ def _build_manifest(
     exported_at: datetime,
     source: SourceInfo,
     scope: Literal["history", "current"],
+    asset_cap: int = transfer.DEFAULT_MAX_ASSET_BYTES,
 ) -> Manifest:
     art = snap["artifact"]
+    own_home_id = home_page_id(art["id"])
     res = _Resolver(snap)
     by_number = {v["number"]: v for v in snap["versions"]}
     live = set(by_number)
@@ -500,14 +702,24 @@ def _build_manifest(
     if snap["related_truncated"]:
         res.omissions.append(f"related_links_truncated:{MAX_RELATED}")
 
-    projector = _Projector(builder)
+    from app.artifacts.knowledge import enabled as knowledge_enabled
+
+    link_rewrite: Literal["none", "projections"] = "projections" if knowledge_enabled() else "none"
+    asset_rows = sorted(snap.get("assets") or [], key=lambda a: a["sha256"])
+    asset_paths = {a["sha256"]: transfer.asset_path(a["sha256"], a["media_type"]) for a in asset_rows}
+    projector = _Projector(builder, rewrite=link_rewrite == "projections", assets=asset_paths)
     revisions: list[RevisionEntry] = []
     for row in snap["versions"]:
         revisions.append(_revision(row, page_id=HOME_PAGE_ID, builder=builder, res=res, valid=live, scope=scope))
     home_title = (head_row or {}).get("title") or art["title"]
+    aliases: dict[str, list[str]] = {}
+    for row in snap["aliases"]:
+        aliases.setdefault(row["page_id"], []).append(row["alias"])
+    home_canonical = "ap_" + hashlib.md5(f"home:{art['id']}".encode()).hexdigest()
     pages: list[PageEntry] = [
         PageEntry(
             id=HOME_PAGE_ID,
+            aliases=[home_canonical, *aliases.get(home_canonical, [])],
             title=home_title,
             position=0,
             trashed=False,
@@ -522,6 +734,7 @@ def _build_manifest(
     for pv in snap["page_versions"]:
         page_versions.setdefault(pv["page_id"], []).append(pv)
     page_slots: list[tuple[PageEntry, dict[str, Any] | None, bool]] = []
+    tree_parents = page_tree.exportable_parents(snap["pages"], set(page_versions))
     for page in snap["pages"]:
         rows = page_versions.get(page["id"], [])
         page_live = {pv["number"] for pv in rows}
@@ -540,16 +753,62 @@ def _build_manifest(
                     trashed_at=_iso(page.get("trashed_at")),
                     displayed_revision=displayed,
                     latest_revision=page.get("latest_version"),
+                    aliases=aliases.get(page["id"], []),
+                    parent_id=tree_parents.get(page["id"]),
+                    original_created_at=_iso(page.get("original_created_at")),
+                    original_updated_at=_iso(page.get("original_updated_at")),
+                    last_edited_at=_iso(page.get("last_edited_at")),
                 ),
                 row,
                 trashed,
             )
         )
 
-    pages[0].projection = projector.project(HOME_PAGE_ID, home_title, head_row, trashed=False)
+    projector.plan(
+        HOME_PAGE_ID,
+        home_title,
+        head_row,
+        trashed=False,
+        targets=[HOME_PAGE_ID, home_canonical, *aliases.get(home_canonical, [])],
+    )
     for entry, row, trashed in page_slots:
-        entry.projection = projector.project(entry.id, entry.title, row, trashed=trashed)
         pages.append(entry)
+    for entry, row, trashed in sorted(
+        page_slots, key=lambda s: (s[0].position, (s[1] or {}).get("html_sha256") or "", s[0].aliases[0] if s[0].aliases else s[0].id, s[0].id)
+    ):
+        projector.plan(entry.id, entry.title, row, trashed=trashed, targets=[entry.id, *entry.aliases])
+    written = projector.write()
+    for entry in pages:
+        entry.projection = written.get(entry.id)
+
+    asset_entries: list[AssetEntry] = []
+    total_assets = sum(a["size"] for a in asset_rows)
+    if total_assets > builder.writer.max_bytes:
+        raise TooLarge(
+            f"the artifact's uploaded files are {total_assets} bytes, over the {builder.writer.max_bytes} byte export limit",
+            hint="raise artifacts.limits.max_transfer_bytes in /admin/server-config, or export with scope=current",
+        )
+    for row in asset_rows:
+        path = asset_paths[row["sha256"]]
+        ref = builder.put(path, row["object_key"], compress=False, expect_sha=row["sha256"], file_cap=asset_cap)
+        if ref.size != row["size"]:
+            raise ExportIncomplete(
+                f"{path} changed in the object store since it was uploaded",
+                reason="blob_mismatch",
+                hint="no partial export is produced",
+            )
+        asset_entries.append(
+            AssetEntry(
+                id=row["sha256"],
+                media_type=row["media_type"],
+                size=ref.size,
+                path=path,
+                referenced_by=[
+                    RevisionTarget(page_id=HOME_PAGE_ID if holder == own_home_id else holder, revision=number)
+                    for holder, number in sorted(set(row["targets"]))
+                ],
+            )
+        )
 
     cover = (
         builder.put(
@@ -561,13 +820,10 @@ def _build_manifest(
         if art.get("cover_key")
         else None
     )
-    projector.readme(title=art["title"], scope=scope, exported_at=exported_at, source=source)
-
     thread_ids = {t["id"] for t in snap["threads"]}
     page_numbers: dict[str, set[int]] = {}
     for revision in revisions:
         page_numbers.setdefault(revision.page_id, set()).add(revision.number)
-    home_numbers = page_numbers.get(HOME_PAGE_ID, set())
     replies: dict[str, list[ReplyEntry]] = {}
     for reply in snap["replies"]:
         replies.setdefault(reply["thread_id"], []).append(
@@ -579,31 +835,46 @@ def _build_manifest(
                 provenance=_provenance(reply),
             )
         )
-    comments = [
-        CommentEntry(
-            id=t["id"],
-            target=CommentTarget(
-                page_id=HOME_PAGE_ID,
-                revision=res.keep("comment_version", t["id"], t["version_number"], home_numbers),
-                selector=t.get("selector"),
-            ),
-            title=t.get("title"),
-            body=t["body"],
-            origin=t.get("origin") or "comment",
-            status=t["status"],
-            addressed_in_revision=res.keep(
-                "comment_addressed_in", t["id"], t.get("addressed_in_version"), home_numbers
-            ),
-            status_note=t.get("status_note"),
-            status_by_name=_attributed(t, "imported_status_by_name", res.user(t.get("status_by"))),
-            status_at=_iso(t.get("status_at")),
-            author_name=_attributed(t, "imported_author_name", res.user(t.get("author_user_id"))),
-            created_at=_claimed_time(t, "created_at"),
-            provenance=_provenance(t),
-            replies=replies.get(t["id"], []),
+    own_home = home_page_id(art["id"])
+    page_ids = {p["id"] for p in snap["pages"]}
+
+    def archive_page(stored: str | None) -> str | None:
+        if stored is None or stored == own_home:
+            return HOME_PAGE_ID
+        return stored if stored in page_ids else None
+
+    comments: list[CommentEntry] = []
+    for t in snap["threads"]:
+        target_page = archive_page(t.get("page_id"))
+        if target_page is None:
+            res.omissions.append(f"unavailable_reference:comment_page:{t['id']}:{t.get('page_id')}")
+            thread_ids.discard(t["id"])
+            continue
+        valid_numbers = page_numbers.get(target_page, set())
+        comments.append(
+            CommentEntry(
+                id=t["id"],
+                target=CommentTarget(
+                    page_id=target_page,
+                    revision=res.keep("comment_version", t["id"], t["version_number"], valid_numbers),
+                    selector=t.get("selector"),
+                ),
+                title=t.get("title"),
+                body=t["body"],
+                origin=t.get("origin") or "comment",
+                status=t["status"],
+                addressed_in_revision=res.keep(
+                    "comment_addressed_in", t["id"], t.get("addressed_in_version"), valid_numbers
+                ),
+                status_note=t.get("status_note"),
+                status_by_name=_attributed(t, "imported_status_by_name", res.user(t.get("status_by"))),
+                status_at=_iso(t.get("status_at")),
+                author_name=_attributed(t, "imported_author_name", res.user(t.get("author_user_id"))),
+                created_at=_claimed_time(t, "created_at"),
+                provenance=_provenance(t),
+                replies=replies.get(t["id"], []),
+            )
         )
-        for t in snap["threads"]
-    ]
     decision_ids = {d["id"] for d in snap["decisions"]}
     decisions: list[DecisionEntry] = []
     for d in snap["decisions"]:
@@ -614,7 +885,21 @@ def _build_manifest(
         if supersedes is not None and supersedes not in decision_ids:
             res.omissions.append(f"unavailable_reference:decision_supersedes:{d['id']}:{supersedes}")
             supersedes = None
-        number = res.keep("decision_version", d["id"], d.get("version_number"), home_numbers)
+        decision_target: RevisionTarget | None = None
+        stored_page = d.get("page_id")
+        if stored_page is None and d.get("version_number") is not None:
+            stored_page = own_home
+        if stored_page is not None:
+            decision_page = archive_page(stored_page)
+            if decision_page is None:
+                res.omissions.append(f"unavailable_reference:decision_page:{d['id']}:{stored_page}")
+            else:
+                decision_target = RevisionTarget(
+                    page_id=decision_page,
+                    revision=res.keep(
+                        "decision_version", d["id"], d.get("version_number"), page_numbers.get(decision_page, set())
+                    ),
+                )
         decisions.append(
             DecisionEntry(
                 id=d["id"],
@@ -624,7 +909,7 @@ def _build_manifest(
                 outcome=d["outcome"],
                 decided_by_name=clean_name(d.get("decided_by_name")) or res.user(d.get("decided_by_user_id")),
                 decided_at=_iso(d["decided_at"]) or exported_at,
-                target=RevisionTarget(page_id=HOME_PAGE_ID, revision=number) if number is not None else None,
+                target=decision_target,
                 source_thread_ids=[x for x in sources if x in thread_ids],
                 supersedes=supersedes,
                 recorded_by_name=_attributed(d, "imported_recorder_name", res.user(d.get("recorded_by"))),
@@ -632,6 +917,16 @@ def _build_manifest(
                 provenance=_provenance(d),
             )
         )
+
+    projector.reports(pages, comments, decisions)
+    projector.readme(
+        title=art["title"],
+        scope=scope,
+        exported_at=exported_at,
+        source=source,
+        link_rewrite=link_rewrite,
+        assets=len(asset_entries),
+    )
 
     space = SpaceSettings(**snap["space"][0]) if snap["space"] else None
     links = [
@@ -643,11 +938,24 @@ def _build_manifest(
         )
         for item in snap["related"]
     ]
+    has_dates = any(
+        row.get(key) is not None
+        for row in (art, *snap["pages"])
+        for key in ("original_created_at", "original_updated_at", "last_edited_at")
+    )
     return Manifest(
         scope=scope,
         export_id=export_id,
         exported_at=exported_at,
         source=source,
+        required_capabilities=[
+            *(["properties"] if any(r.properties for r in revisions) else []),
+            *(["assets"] if asset_entries else []),
+            *(["page_tree"] if tree_parents else []),
+            *(["original_dates"] if has_dates else []),
+            *(["origin"] if art.get("origin", "person") != "person" else []),
+        ],
+        link_rewrite=link_rewrite,
         complete=scope == "history" and not res.omissions,
         omissions=res.omissions,
         artifact=ArtifactEntry(
@@ -665,12 +973,18 @@ def _build_manifest(
             content_system_ref=art.get("content_system_ref"),
             writing_style_ref=art.get("writing_style_ref"),
             space=space,
+            imported_from=ImportedFrom.model_validate(art["imported_from"]) if art.get("imported_from") else None,
             created_at=_iso(art.get("created_at")),
+            original_created_at=_iso(art.get("original_created_at")),
+            original_updated_at=_iso(art.get("original_updated_at")),
+            last_edited_at=_iso(art.get("last_edited_at")),
+            origin=art.get("origin") or "person",
             cover=cover,
             cover_sha256=art.get("cover_sha256") if cover else None,
         ),
         pages=pages,
         revisions=revisions,
+        assets=asset_entries,
         comments=comments,
         decisions=decisions,
         links=links,
@@ -734,6 +1048,64 @@ def build_export(
     snap = snapshot(repo, artifact_id, manifest_budget=limits.max_manifest_bytes, readable=readable, scope=scope)
     export_id = str(uuid.uuid4())
     exported_at = datetime.now(UTC)
+    holder = _lease_assets(artifact_id, snap, export_id)
+    try:
+        return _write_export(
+            snap=snap,
+            store=store,
+            artifact_id=artifact_id,
+            base_url=base_url,
+            agnes_version=agnes_version,
+            limits=limits,
+            scope=scope,
+            export_id=export_id,
+            exported_at=exported_at,
+        )
+    finally:
+        if holder is not None:
+            _release_assets(artifact_id, holder)
+
+
+def _lease_assets(artifact_id: str, snap: dict[str, Any], export_id: str) -> str | None:
+    hashes = [a["sha256"] for a in snap.get("assets") or []]
+    if not hashes:
+        return None
+    repo = asset_refs.assets_repo()
+    if repo is None:
+        raise ExportIncomplete("uploaded files cannot be read on this backend", reason="asset_unavailable")
+    holder = f"export:{export_id}"
+    missing = repo.lease_ready(artifact_id, hashes, holder, ASSET_LEASE_SECONDS)
+    if missing:
+        raise ExportIncomplete(
+            f"an uploaded file ({missing[0][:12]}) is no longer stored",
+            reason="asset_unavailable",
+            hint="retry the export; no partial export is produced",
+        )
+    return holder
+
+
+def _release_assets(artifact_id: str, holder: str) -> None:
+    repo = asset_refs.assets_repo()
+    if repo is None:
+        return
+    try:
+        repo.release_lease(artifact_id, holder)
+    except Exception:
+        log.warning("artifacts: could not release the export lease %s", holder, exc_info=True)
+
+
+def _write_export(
+    *,
+    snap: dict[str, Any],
+    store: Any,
+    artifact_id: str,
+    base_url: str,
+    agnes_version: str,
+    limits: TransferLimits,
+    scope: Literal["history", "current"],
+    export_id: str,
+    exported_at: datetime,
+) -> ExportResult:
     path, handle = create_locked_temp()
     try:
         with ArchiveWriter(
@@ -749,6 +1121,7 @@ def build_export(
                 exported_at=exported_at,
                 source=SourceInfo(base_url=base_url.rstrip("/"), artifact_id=artifact_id, agnes_version=agnes_version),
                 scope=scope,
+                asset_cap=limits.max_asset_bytes,
             )
             writer.add_manifest(manifest)
         handle.flush()
