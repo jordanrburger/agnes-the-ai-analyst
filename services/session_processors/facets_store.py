@@ -117,17 +117,18 @@ def _analyse_upload(
             version=processor.version,
         )
 
+    capture_memory = feeds_memory(session)
     try:
         result = processor.analyse(
             record,
             force=not analysed,
             arrived_at=datetime.fromtimestamp(path.stat().st_mtime, UTC),
-            capture_memory=feeds_memory(session),
+            capture_memory=capture_memory,
         )
     except MemoryCaptureIncomplete:
         record_file_read(1)
         raise
-    if result.items_count:
+    if result.items_count and capture_memory:
         record_file_read(result.items_count)
     return result, fingerprint
 

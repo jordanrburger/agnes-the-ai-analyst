@@ -713,6 +713,19 @@ def test_a_session_claimed_by_the_clients_email_gets_facets_but_feeds_no_memory(
 
     assert not _feeds_memory("sess-claimed") and _feeds_memory("sess-verified")
 
+    with store.begin() as conn:
+        conn.execute(
+            sa.text(
+                "update client_sessions set owner_source = 'token', revision = revision + 1 "
+                "where client_session_id = 'sess-claimed'"
+            )
+        )
+    _analyse_with_signals(tmp_path, monkeypatch)
+
+    with store.connect() as conn:
+        signals = conn.execute(sa.text("select thread_id from memory_signals order by 1")).scalars().all()
+    assert signals == ["sess-claimed", "sess-verified"]
+
 
 def test_a_refused_upload_is_analysed_under_its_own_key_and_leaves_the_owners_row(store, tmp_path):
     from datetime import UTC, datetime, timedelta
