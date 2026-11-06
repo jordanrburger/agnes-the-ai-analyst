@@ -27,12 +27,6 @@ switches:
   access_policies:
     path: access_policies.enabled
     value: false
-  artifacts:
-    path: artifacts.enabled
-    value: false
-  data_apps:
-    path: data_apps.enabled
-    value: false
   agent_inbound_triggers:
     path: agents.inbound_triggers.enabled
     value: false
