@@ -100,6 +100,7 @@ from src.repositories import (
     agent_artifacts_repo,
     agent_avatars_repo,
     agent_connection_sign_ins_repo,
+    agent_conversation_repo,
     agent_credentials_repo,
     agent_execution_profiles_repo,
     agent_pauses_repo,
@@ -1139,7 +1140,24 @@ async def create_agent(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     refuse_restricted_control_fields(user, set(payload.model_dump(exclude_unset=True)))
-    return await run_in_threadpool(create_agent_profile, payload, user, conn)
+    created = await run_in_threadpool(create_agent_profile, payload, user, conn)
+    if payload.created_via != "builder":
+        await run_in_threadpool(_open_setup_conversation, created, user)
+    return created
+
+
+def _open_setup_conversation(created: dict[str, Any], user: dict[str, Any]) -> None:
+    from app.chat.agent_conversations import conversations_enabled
+    from src.agent_chat_setup.opening import seed_opening
+    from src.agent_chat_setup.switch import enabled
+
+    if not (enabled() and conversations_enabled() and use_pg()) or created.get("status") != "ready":
+        return
+    agent = agents_repo().get_by_id(str(created["id"]))
+    if agent is None:
+        return
+    conversation, _ = agent_conversation_repo().ensure_main(user_email=user["email"], agent_id=str(agent["id"]))
+    seed_opening(agent, conversation.id)
 
 
 def create_agent_profile(

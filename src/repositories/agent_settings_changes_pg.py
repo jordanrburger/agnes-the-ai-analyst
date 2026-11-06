@@ -1,0 +1,126 @@
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from typing import Any
+
+import sqlalchemy as sa
+from sqlalchemy.engine import Engine
+
+_COLUMNS = (
+    "id, agent_id, owner_user_id, session_id, status, origin, critical, patch, before, "
+    "created_at, expires_at, decided_at, decided_by_user_id"
+)
+
+
+def _decode(row: Any, now: datetime) -> dict[str, Any] | None:
+    if row is None:
+        return None
+    out = dict(row)
+    for key in ("patch", "before"):
+        if isinstance(out.get(key), str):
+            out[key] = json.loads(out[key])
+    if out["status"] == "pending" and out.get("expires_at") is not None and out["expires_at"] <= now:
+        out["status"] = "expired"
+    return out
+
+
+class AgentSettingsChangesPgRepository:
+    def __init__(self, engine: Engine) -> None:
+        self._engine = engine
+
+    def create(
+        self,
+        *,
+        id: str,
+        agent_id: str,
+        owner_user_id: str,
+        session_id: str | None,
+        status: str,
+        origin: str,
+        critical: bool,
+        patch: dict[str, Any],
+        before: dict[str, Any],
+        expires_at: datetime | None,
+    ) -> dict[str, Any]:
+        now = datetime.now(UTC)
+        with self._engine.begin() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO agent_settings_changes "
+                        "(id, agent_id, owner_user_id, session_id, status, origin, critical, patch, before, "
+                        "created_at, expires_at, decided_at, decided_by_user_id) "
+                        "VALUES (:id, :agent_id, :owner, :session_id, :status, :origin, :critical, "
+                        "CAST(:patch AS jsonb), CAST(:before AS jsonb), :now, :expires_at, "
+                        ":decided_at, :decided_by) "
+                        f"RETURNING {_COLUMNS}"
+                    ),
+                    {
+                        "id": id,
+                        "agent_id": agent_id,
+                        "owner": owner_user_id,
+                        "session_id": session_id,
+                        "status": status,
+                        "origin": origin,
+                        "critical": critical,
+                        "patch": json.dumps(patch, ensure_ascii=False, default=str),
+                        "before": json.dumps(before, ensure_ascii=False, default=str),
+                        "now": now,
+                        "expires_at": expires_at,
+                        "decided_at": now if status == "applied" else None,
+                        "decided_by": owner_user_id if status == "applied" else None,
+                    },
+                )
+                .mappings()
+                .first()
+            )
+        decoded = _decode(row, now)
+        assert decoded is not None
+        return decoded
+
+    def get(self, change_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(f"SELECT {_COLUMNS} FROM agent_settings_changes WHERE id = :id"), {"id": change_id}
+                )
+                .mappings()
+                .first()
+            )
+        return _decode(row, datetime.now(UTC))
+
+    def count_pending(self, agent_id: str) -> int:
+        with self._engine.connect() as conn:
+            value = conn.execute(
+                sa.text(
+                    "SELECT count(*) FROM agent_settings_changes "
+                    "WHERE agent_id = :a AND status = 'pending' AND (expires_at IS NULL OR expires_at > :now)"
+                ),
+                {"a": agent_id, "now": datetime.now(UTC)},
+            ).scalar()
+        return int(value or 0)
+
+    def transition(self, change_id: str, from_status: str, to_status: str, by_user_id: str) -> dict[str, Any] | None:
+        now = datetime.now(UTC)
+        with self._engine.begin() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "UPDATE agent_settings_changes SET status = :to, decided_at = :now, decided_by_user_id = :by "
+                        "WHERE id = :id AND status = :from AND (expires_at IS NULL OR expires_at > :now) "
+                        f"RETURNING {_COLUMNS}"
+                    ),
+                    {"id": change_id, "from": from_status, "to": to_status, "now": now, "by": by_user_id},
+                )
+                .mappings()
+                .first()
+            )
+        return _decode(row, now)
+
+    def restore_status(self, change_id: str, status: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE agent_settings_changes SET status = :s WHERE id = :id"),
+                {"id": change_id, "s": status},
+            )

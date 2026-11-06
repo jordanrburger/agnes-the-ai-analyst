@@ -34,10 +34,12 @@ from typing import Any
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import exc as sa_exc
 
 from app.api.agent_runtime import ScheduleRunOut
+from app.api.agent_settings_change_out import AgentSettingsChangeOut
 from app.api.agent_topics import require_posting_session
 from app.auth.access import require_admin, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
@@ -858,15 +860,14 @@ def list_own_schedules(principal: tuple[str, str, str] = Depends(require_posting
     return {"data": [_own_serialize(r, zone_name, zone, now) for r in rows], "timezone": zone_name}
 
 
-@own_router.put("/{name}", response_model=OwnScheduleOut)
+@own_router.put("/{name}", response_model=OwnScheduleOut, responses={202: {"model": AgentSettingsChangeOut}})
 def set_own_schedule(
     name: str, payload: OwnScheduleBody, principal: tuple[str, str, str] = Depends(require_posting_session)
 ):
-    """Create or replace one schedule of the agent the calling session belongs to, by name. Clock times in `schedule` (`daily HH:MM`, a numeric cron hour) are read in the owner's time zone, or in `timezone`, and stored in UTC; `every Nm` / `every Nh` need no conversion. `400 invalid_name|invalid_schedule|invalid_prompt|invalid_timezone|schedule_limit`. Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`, `409 own_setup_requires_live_chat` from an unattended run, `409 own_settings_conflict` when it changed at the same moment)."""
+    """Create or replace one schedule of the agent the calling session belongs to, by name. Clock times in `schedule` (`daily HH:MM`, a numeric cron hour) are read in the owner's time zone, or in `timezone`, and stored in UTC; `every Nm` / `every Nh` need no conversion. `400 invalid_name|invalid_schedule|invalid_prompt|invalid_timezone|schedule_limit`. Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`, `409 own_setup_requires_live_chat` from an unattended run, `409 own_settings_conflict` when it changed at the same moment). While the agent chat setup switch is on, a call outside the owner's own live turn (a scheduled, triggered or delegated run) changes nothing and answers `202` with a settings-change proposal the owner confirms (`POST /api/v1/agent-settings-changes/{change_id}/confirm`)."""
     from src.agent_tasks.when import ScheduleNotConvertible, schedule_to_utc
 
     agent, owner_id = _own_agent(principal)
-    require_live_chat(principal[0])
     zone_name, zone = _own_zone(owner_id, payload.timezone)
     now = datetime.now(UTC)
     name = _validate_name(name)
@@ -875,6 +876,15 @@ def set_own_schedule(
     except ScheduleNotConvertible as exc:
         raise _err(400, "invalid_schedule", str(exc))
     prompt = _validate_prompt(payload.prompt)
+    proposal = _own_schedule_proposal(
+        principal[0],
+        agent,
+        owner_id,
+        {"name": name, "schedule": schedule, "prompt": prompt, "enabled": payload.enabled},
+    )
+    if proposal is not None:
+        return proposal
+    require_live_chat(principal[0])
     repo = agent_schedules_repo()
     existing = repo.get_by_name(agent["id"], name)
     if existing is None:
@@ -958,6 +968,20 @@ def _refuse_inside_unattended_run(session_id: str) -> None:
             "own_run_inside_unattended_run",
             "This run already works unattended; hold the work with task_continue instead of starting another run",
         )
+
+
+def _own_schedule_proposal(
+    session_id: str, agent: dict[str, Any], owner_id: str, item: dict[str, Any]
+) -> JSONResponse | None:
+    from app.api.agent_settings_changes import own_setup_proposal
+
+    rows = [
+        {"name": r["name"], "schedule": r["schedule"], "prompt": r["prompt"], "enabled": bool(r["enabled"])}
+        for r in agent_schedules_repo().list_for_agent(agent["id"])
+        if r["name"] != item["name"]
+    ]
+    view = own_setup_proposal(session_id, agent, owner_id, {"schedules": [*rows, item]})
+    return None if view is None else JSONResponse(status_code=202, content=view)
 
 
 def require_live_chat(session_id: str) -> None:
