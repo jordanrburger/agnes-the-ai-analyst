@@ -1,6 +1,6 @@
 import { Button, Checkbox, FormGroup, Label, TextInput } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { ChoiceList, Note } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { KEYS, type ArtifactDetail, type ArtifactDetailApi } from './api'
@@ -19,6 +19,7 @@ export interface LinkReachProps {
   brand: string
   publicLinks: boolean
   onDirtyChange?: (dirty: boolean) => void
+  register?: (save: (() => Promise<boolean>) | null) => void
 }
 
 async function saveReach(
@@ -45,13 +46,28 @@ async function saveReach(
   if (dropPassword) await client.clearPassword(id)
 }
 
-export function LinkReach({ client, artifact, brand, publicLinks, onDirtyChange }: LinkReachProps) {
+export function LinkReach({
+  client,
+  artifact,
+  brand,
+  publicLinks,
+  onDirtyChange,
+  register,
+}: LinkReachProps) {
   const queryClient = useQueryClient()
   const passwordId = useId()
   const [reach, setReach] = useState<Reach>(() => reachOf(artifact))
   const [requirePassword, setRequirePassword] = useState(Boolean(artifact.has_password))
   const [password, setPassword] = useState('')
   const [problem, setProblem] = useState<string | null>(null)
+  const [fieldProblem, setFieldProblem] = useState<string | null>(null)
+  const edit =
+    <T,>(set: (value: T) => void) =>
+    (value: T) => {
+      set(value)
+      setProblem(null)
+      setFieldProblem(null)
+    }
   const dirty =
     reach !== reachOf(artifact) ||
     requirePassword !== Boolean(artifact.has_password) ||
@@ -59,24 +75,41 @@ export function LinkReach({ client, artifact, brand, publicLinks, onDirtyChange 
   useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange])
   const save = useMutation({
     mutationFn: () => saveReach(client, artifact, reach, requirePassword, password),
-    onSuccess: () => {
-      toast.success('Link access saved')
+    onSuccess: async () => {
+      if (!register) toast.success('Link access saved')
       setPassword('')
-      void queryClient.invalidateQueries({ queryKey: KEYS.detail(artifact.id), exact: true })
+      await queryClient.invalidateQueries({ queryKey: KEYS.detail(artifact.id), exact: true })
     },
     onError: (error) => setProblem(`Could not save who can open the link: ${serverMessage(error)}`),
   })
-  const submit = () => {
+  const submit = async () => {
+    if (!dirty) return true
     const refused = passwordProblem(
       reach,
       requirePassword,
       password,
       Boolean(artifact.has_password),
     )
-    if (refused) return setProblem(refused)
+    if (refused) {
+      if (reach === 'public' && requirePassword) {
+        setFieldProblem(refused)
+        requestAnimationFrame(() => document.getElementById(passwordId)?.focus())
+      } else setProblem(refused)
+      return false
+    }
     setProblem(null)
-    save.mutate()
+    return save.mutateAsync().then(
+      () => true,
+      () => false,
+    )
   }
+  const latest = useRef(submit)
+  latest.current = submit
+  useEffect(() => {
+    if (!register) return
+    register(() => latest.current())
+    return () => register(null)
+  }, [register])
   return (
     <div className="tw:flex tw:flex-col tw:gap-2">
       <p className="tw:m-0 tw:font-semibold">Who can open the link</p>
@@ -90,7 +123,7 @@ export function LinkReach({ client, artifact, brand, publicLinks, onDirtyChange 
         label="Who can open the link"
         describe="always"
         value={reach}
-        onChange={setReach}
+        onChange={edit(setReach)}
         items={reachChoices(brand, publicLinks).map((choice) => ({
           ...choice,
           detail:
@@ -99,7 +132,7 @@ export function LinkReach({ client, artifact, brand, publicLinks, onDirtyChange 
                 <Checkbox
                   checked={requirePassword}
                   description="Anyone opening the public link enters it first; you and Editors skip it."
-                  onCheckedChange={(checked: boolean) => setRequirePassword(checked)}
+                  onCheckedChange={edit((checked: boolean) => setRequirePassword(checked))}
                 >
                   Require a password to open the link
                 </Checkbox>
@@ -116,8 +149,10 @@ export function LinkReach({ client, artifact, brand, publicLinks, onDirtyChange 
                           ? 'Password is set; type a new one to change it'
                           : `Enter at least ${MIN_LINK_PASSWORD_LENGTH} characters`
                       }
-                      onValueChange={setPassword}
+                      onValueChange={edit(setPassword)}
+                      aria-invalid={fieldProblem ? true : undefined}
                     />
+                    {fieldProblem && <FormGroup.Error role="alert">{fieldProblem}</FormGroup.Error>}
                   </FormGroup>
                 )}
               </div>
@@ -129,9 +164,9 @@ export function LinkReach({ client, artifact, brand, publicLinks, onDirtyChange 
           {problem}
         </Note>
       )}
-      {dirty && (
+      {dirty && !register && (
         <div>
-          <Button size="small" disabled={save.isPending} onClick={submit}>
+          <Button size="small" disabled={save.isPending} onClick={() => void submit()}>
             {save.isPending ? 'Saving…' : 'Save link access'}
           </Button>
         </div>
