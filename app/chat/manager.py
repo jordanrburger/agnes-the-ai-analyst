@@ -3554,11 +3554,11 @@ class ChatManager:
             try:
                 renewed = await self._reseat_sinks_locked(chat_id, sinks)
             except BaseException:
+                if client_msg_id:
+                    self._accepted_msg_ids.pop((chat_id, client_msg_id), None)
                 marker_id = getattr(marker, "id", None)
                 if marker_id:
                     await asyncio.to_thread(self._repo.delete_message, chat_id, marker_id)
-                if client_msg_id:
-                    self._accepted_msg_ids.pop((chat_id, client_msg_id), None)
                 raise
             write_audit(user_email=sender, action="chat.context_cleared", details={"session_id": chat_id})
             if renewed is not None:
