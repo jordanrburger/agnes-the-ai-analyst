@@ -947,12 +947,6 @@ def _aggregate_events(
 ):
     """Walk raw event rows and produce aggregated buckets.
 
-    ``events_rows`` shape: (day, user_id, skill_name, subagent_type,
-    command_name, event_type, invocations, errors), pre-grouped in SQL.
-    When ``group_by_day=True`` returns rows keyed
-    by (day, source, type, parent_plugin, name) — for daily fact. Else
-    aggregates across the whole window (source, type, parent_plugin, name).
-
     Plugin-level aggregation (type='plugin' rows) is added by walking the
     child results once and grouping by parent.
     """

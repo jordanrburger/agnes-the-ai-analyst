@@ -50,6 +50,7 @@ from src.session_telemetry.folder import folder_counts
 logger = logging.getLogger(__name__)
 
 _EXPORT_FETCH_ROWS = 5000
+_ROLLUP_STREAM_OPTIONS = {"stream_results": True, "yield_per": 5000}
 
 _EVENT_COLS = [
     "id",
@@ -2526,7 +2527,8 @@ class UsagePgRepository:
                 """
             ),
             {"cutoff": cutoff_day},
-        ).fetchall()
+            execution_options=_ROLLUP_STREAM_OPTIONS,
+        )
         buckets = _aggregate_events(
             events, curated_plugins, flea_entities, flea_plugins, group_by_day=False, bare_index=bare_index
         )
@@ -2632,7 +2634,8 @@ class UsagePgRepository:
                     """
                 ),
                 {"since": since_day},
-            ).fetchall()
+                execution_options=_ROLLUP_STREAM_OPTIONS,
+            )
             daily_buckets = _aggregate_events(
                 daily_events, curated_plugins, flea_entities, flea_plugins, group_by_day=True, bare_index=bare_index
             )
