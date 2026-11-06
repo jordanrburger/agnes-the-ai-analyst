@@ -245,17 +245,19 @@ DATABASE_URL=... alembic revision --autogenerate -m "your message"
 # (then hand-review the file in migrations/versions/)
 ```
 
-Each revision runs and commits in its own transaction
-(`transaction_per_migration` in `migrations/env.py`). An instance that pulls a
-day's image applies dozens of revisions in one run, and sharing one
-transaction let one revision's table rewrite leave Postgres-side work, such
-as deferred foreign-key checks, pending for a later revision's `ALTER TABLE`
-(`cannot ALTER TABLE ... because it has pending trigger events`). A failed run
-therefore stops at the last revision that committed: the application still
-refuses to serve a schema behind its head, and the next run continues from
-there. A single revision stays atomic, so inside one revision that touches a
-table with a `DEFERRABLE INITIALLY DEFERRED` constraint, do every `ALTER TABLE`
-on it before any `UPDATE`, `INSERT` or `DELETE` of its rows.
+All pending revisions run in one transaction, so a failed run leaves the
+database exactly where it started and the running image keeps serving. The
+cost is that Postgres-side work one revision leaves queued reaches every later
+revision of the same run. A table carrying a `DEFERRABLE INITIALLY DEFERRED`
+constraint queues a deferred check for every row a revision inserts, every
+update that changes the constrained columns, and every update of a row already
+written earlier in the run (a table rewrite counts), and any later
+`ALTER TABLE` on it in the run fails with `cannot ALTER TABLE ... because it
+has pending trigger events`. So, for such a table: inside a revision, put
+every `ALTER TABLE` before any `UPDATE`, `INSERT` or `DELETE` of its rows, and
+end a revision that changes its rows with `SET CONSTRAINTS <name> IMMEDIATE`
+followed by `SET CONSTRAINTS <name> DEFERRED`, which runs the queued checks at
+once and leaves nothing for a later revision.
 
 ## Two pull requests on the same parent
 
