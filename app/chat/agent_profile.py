@@ -280,15 +280,6 @@ outright.
 #: template wholesale, so a persona'd agent asked to extend one client's
 #: work searched every accessible collection for a phrase and had no text
 #: telling it to resolve the folder first.
-#:
-#: Ungated: Collections search and ``path_prefix`` are platform surfaces, not
-#: a feature switch. It therefore names NO fact tool — this text ships to
-#: instances with ``facts`` off, where every one of them 404s
-#: (``app.auth.access.require_graph_enabled``), and
-#: ``tests/test_agent_profile_spawn.py::
-#: test_build_profile_omits_facts_rails_when_the_switch_is_off`` is the guard
-#: that says so. The graph route to a client's folder lives one section up in
-#: :data:`FACTS_ACCESS_RAILS`, which is gated.
 DOCUMENT_SEARCH_RAILS = """
 
 ---
@@ -731,9 +722,6 @@ def ensure_provenance_rails(claude_md: str) -> str:
 
 
 def _facts_rails_enabled() -> bool:
-    """Whether this instance has the `facts` feature switched on — the sole
-    gate for appending :data:`FACTS_ACCESS_RAILS`. See that constant's
-    docstring for why this stays switch-only with no RBAC narrowing."""
     from app.instance_config import feature_enabled_with_legacy
 
     return feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False)
@@ -1053,51 +1041,6 @@ def build_profile(
     user_email: str | None = None,
     toolset: dict | None = None,
 ) -> ChatProfile | None:
-    """Build a dynamic ``ChatProfile`` from an ``agents`` row.
-
-    Returns ``None`` when ``system_prompt`` is empty/whitespace-only — the
-    caller (``ChatManager._spawn_live``) must keep today's behavior in that
-    case (no profile / the static ``self._session_profiles`` lookup, if
-    any), so the default agent (always an empty prompt) never changes web
-    chat's generic rails.
-
-    The returned ``claude_md`` is the authored persona, then the agent's
-    ``Tone:`` line and — on :data:`GREETING_SURFACES` only — the paragraph
-    telling the model which greeting it opened with (see
-    :func:`_tone_and_greeting`), followed by
-    :data:`DATA_ACCESS_RAILS` — see that constant for why a persona must
-    never be able to silently drop the platform's data-access floor — then
-    :data:`WRITING_LOCALE_RAILS` (the spelling convention, ungated — see
-    that constant), then :data:`PERIOD_BOUND_RAILS` (the open-period
-    date-bound rule, ungated — see that constant), then, when the `facts`
-    feature switch is on,
-    :data:`FACTS_ACCESS_RAILS` after it (see that constant for why a
-    persona needs its own copy of the fact-tool guidance too), then
-    :data:`DOCUMENT_SEARCH_RAILS`, then :data:`GENERAL_QUESTION_RAILS` (when
-    NOT to search, and the picture channel — see that constant), then
-    :data:`FILE_DELIVERY_RAILS` (the
-    ``outputs/`` handover convention, ungated — see that constant), then
-    :data:`PROVENANCE_RAILS` (the ```sources trailer with the assumption
-    origin/why contract, ungated — see that constant), and finally
-    :func:`_semantic_layer_section`.
-    The early return above means this only ever applies where a persona
-    actually replaces the workspace prompt; an agent with no persona keeps
-    the full symlinked rails — including the template's own facts and
-    semantic-layer sections — and is untouched.
-
-    ``advertise_memory_write`` is threaded to :func:`_context_skill` — pass
-    ``False`` when the profile is materialized for a sandbox with no channel
-    to the remember endpoint (the embedded kai-agent engine's workspace
-    tarball, ``app/api/kai.py``).
-
-    ``surface`` is the session's surface, required: only the caller knows
-    whether the user saw the greeting. A string must be a ``Surface`` value.
-
-    ``user_email`` threads into :func:`_semantic_layer_section` for the
-    RBAC-filtered model summary — omit it (or pass ``None``) where the
-    caller has no session identity handy; the persona still builds, just
-    without that section, exactly as before this parameter existed.
-    """
     # A git-bound prompt (2026-09-21 git-bound-agent-prompts design) wins over
     # the stored column. `None` means unbound OR any read failure, and either
     # way the stored prompt is the fallback — never an empty persona.

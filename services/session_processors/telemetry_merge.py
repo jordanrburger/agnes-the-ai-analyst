@@ -61,6 +61,13 @@ def held_by_another_owner(client_session_id: str, user_id: str | None) -> bool:
     return any(owner is not None and owner != user_id for owner in owners.get(client_session_id, ()))
 
 
+def marked_private(user_id: str | None, session_ids: Sequence[str | None]) -> bool:
+    ids = [session_id for session_id in session_ids if session_id]
+    if not user_id or not ids or not repositories.use_pg():
+        return False
+    return repositories.client_sessions_repo().private_session_of(user_id, ids) is not None
+
+
 def uploaded_file_path(session_key: str) -> Path | None:
     directory, _, name = session_key.rpartition("/")
     if not directory or "/" in directory or not name:
