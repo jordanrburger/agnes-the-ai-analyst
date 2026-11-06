@@ -61,7 +61,6 @@ def test_sidebar_row_is_absent_by_default(seeded_app, label):
     assert label not in _rows(seeded_app["client"], seeded_app["admin_token"])
 
 
-@pytest.mark.usefixtures("server_rail")
 @pytest.mark.parametrize("label", sorted(SURFACES))
 def test_sidebar_row_comes_back_with_its_flag(seeded_app, monkeypatch, label):
     """The other direction, which is what makes the test above mean anything:
@@ -78,7 +77,6 @@ def test_sidebar_row_comes_back_with_its_flag(seeded_app, monkeypatch, label):
             assert other not in rows, f"{env_var} also exposed {other!r}"
 
 
-@pytest.mark.usefixtures("server_rail")
 def test_studio_suggestions_row_follows_the_studio_flag(seeded_app, monkeypatch):
     """The moderation queue reads `get_studio_enabled()` on its own route, so
     an unconditional row would have become a link to a redirect the moment
@@ -90,7 +88,6 @@ def test_studio_suggestions_row_follows_the_studio_flag(seeded_app, monkeypatch)
     assert "Studio suggestions" in _rows(c, token)
 
 
-@pytest.mark.usefixtures("server_rail")
 def test_news_has_no_user_facing_entry_point(seeded_app, monkeypatch):
     c = seeded_app["client"]
     page, headers = "/library", _auth(seeded_app["analyst_token"])

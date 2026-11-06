@@ -47,9 +47,10 @@ const nav: Nav = {
   admin,
 }
 
-function renderRail(at: string) {
+function renderRail(at: string, can: Nav['can'] = {}) {
   const history = createMemoryHistory({ initialEntries: [at] })
-  const rootRoute = createRootRoute({ component: () => <AppRail nav={nav} /> })
+  const shown = { ...nav, can: { ...nav.can, ...can } }
+  const rootRoute = createRootRoute({ component: () => <AppRail nav={shown} /> })
   const router = createRouter({ routeTree: rootRoute, history })
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
@@ -107,4 +108,42 @@ describe('AppRail in the app', () => {
       '/admin',
     )
   })
+})
+
+describe('AppRail with the Brain switch', () => {
+  const rowIds = () =>
+    new Set(Array.from(document.querySelectorAll('nav a[id^="nav-"]'), (row) => row.id))
+
+  it.each([false, true])(
+    'replaces Library, Decisions and Memory with Brain (named destinations %s)',
+    async (named) => {
+      renderRail('/library', {
+        knowledge_enabled: true,
+        can_company_decisions: true,
+        named_browse_destinations: named,
+      })
+      await screen.findByRole('navigation', { name: 'Primary' })
+      const ids = rowIds()
+      expect(ids.has('nav-knowledge')).toBe(true)
+      for (const gone of ['nav-decisions', 'nav-artefacts', 'nav-memory'])
+        expect(ids.has(gone)).toBe(false)
+    },
+  )
+
+  it.each([false, true])(
+    'keeps Library and Decisions, and Memory only as a named destination, when off (named %s)',
+    async (named) => {
+      renderRail('/library', {
+        knowledge_enabled: false,
+        can_company_decisions: true,
+        named_browse_destinations: named,
+      })
+      await screen.findByRole('navigation', { name: 'Primary' })
+      const ids = rowIds()
+      expect(ids.has('nav-knowledge')).toBe(false)
+      expect(ids.has('nav-decisions')).toBe(true)
+      expect(ids.has('nav-artefacts')).toBe(true)
+      expect(ids.has('nav-memory')).toBe(named)
+    },
+  )
 })

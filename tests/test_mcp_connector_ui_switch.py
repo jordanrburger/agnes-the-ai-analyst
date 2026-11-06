@@ -21,8 +21,6 @@ from __future__ import annotations
 
 from tests._page_refusal import closed_guard
 
-import pytest
-
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}

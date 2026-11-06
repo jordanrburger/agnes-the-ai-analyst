@@ -7,8 +7,6 @@ from __future__ import annotations
 
 import re
 
-import pytest
-
 MARK = (
     '<svg viewBox="0 0 28 28"><defs><linearGradient id="g"><stop offset="0"/></linearGradient>'
     "<filter id='soft'/></defs>"

@@ -20,8 +20,6 @@ no second ``<a>`` anywhere. Which rows light the trigger is
 import re
 from pathlib import Path
 
-pytestmark = pytest.mark.usefixtures("server_rail")
-
 ROOT = Path(__file__).resolve().parents[1]
 RAIL_CSS = ROOT / "app/web/static/css/rail.css"
 

@@ -46,7 +46,7 @@ _PUBLIC_PAGES: dict[str, str] = {
 @functools.cache
 def _spa_only_pages() -> set[str]:
     manifest = routes_document()
-    return {r["path"] for r in manifest["routes"] if r.get("spa") and not r.get("admin", True) and "{" not in r["path"]}
+    return {r["path"] for r in manifest["routes"] if r.get("spa") and "{" not in r["path"]}
 
 
 @functools.cache

@@ -12,8 +12,6 @@ instance — the exact regression this file exists to prevent.
 
 from __future__ import annotations
 
-import pytest
-
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}

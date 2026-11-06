@@ -247,12 +247,10 @@ the `route` records are read once at import.
 
 ### Client navigation
 
-`spa_client_navigation` (`instance.client_navigation`) is on by default since
-2026-11-04: the React app draws the app rail and the admin navigation from the
-page bootstrap, and moving between sections is a client-side navigation. An
-instance that sets the key to `false`, in `/admin/server-config` or
-`instance.yaml`, gets the server rail and a document load per page, as before;
-an unset key follows the default. Turning it off is the rollback.
+The React app draws the app rail and the admin navigation from the page
+bootstrap, and moving between sections is a client-side navigation. The
+`spa_client_navigation` switch that once turned this off is retired:
+`instance.client_navigation` is ignored, and the API refuses to set it.
 
 ### Links under client navigation
 

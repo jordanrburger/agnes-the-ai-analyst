@@ -99,6 +99,9 @@ describe('rail active state', () => {
   it.each([
     ['/knowledge', ''],
     ['/knowledge/memory', ''],
+    ['/knowledge/definitions', ''],
+    ['/knowledge/decisions', ''],
+    ['/library', ''],
     ['/decisions', ''],
     ['/memory', ''],
     ['/semantic-layer/x', ''],

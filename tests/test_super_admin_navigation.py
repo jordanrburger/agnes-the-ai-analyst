@@ -3,13 +3,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import pytest
-
 from app.resource_types import ResourceType
 from app.web.admin_nav import ADMIN_NAV_SECTIONS, holder_entries, visible_sections
 from tests._page_refusal import page_bootstrap
-
-pytestmark = pytest.mark.usefixtures("server_rail")
 
 ROOT_ID = "root1"
 ROOT_EMAIL = "root@test.com"
@@ -225,7 +221,6 @@ def _react_admin_hrefs(seeded_app, token: str) -> set[str]:
 
 
 def test_the_react_navigation_follows_the_rights(seeded_app, super_admin_on, monkeypatch):
-    monkeypatch.setattr("app.web.spa.client_navigation_enabled", lambda: True)
     token = seeded_app["admin_token"]
 
     assert set(RESTRICTED) <= _react_admin_hrefs(seeded_app, token)
