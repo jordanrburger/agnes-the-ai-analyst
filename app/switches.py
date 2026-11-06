@@ -273,12 +273,12 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "The background agent that reviews hosted data apps and their logs on a "
+            "The background agent that reviews hosted apps and their logs on a "
             "schedule and resizes a backend that is too small or needlessly large, "
             "telling admins what it changed. Off by default while it proves itself: "
             "turning it on starts in the mode set by data_app_autoscaling_mode, which "
             "itself defaults to dry_run, so nothing is resized until an admin opts in. "
-            "This release adds only the setting; the agent follows."
+            "No effect yet; the agent is not built."
         ),
     ),
     Switch(
@@ -293,10 +293,10 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "What the data app autoscaling agent does with a decision: dry_run records "
+            "What the autoscaling agent does with a decision: dry_run records "
             "and reports what it would change, notify_only also tells admins and "
             "suggests the new size, auto applies the resize and tells admins. Read only "
-            "while data_app_autoscaling is on."
+            "while data_app_autoscaling_enabled is on."
         ),
     ),
     Switch(
