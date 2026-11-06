@@ -3,11 +3,10 @@ from __future__ import annotations
 from typing import Any
 from uuid import uuid4
 
-from src.human_turn import HumanTurnRefused, verified_human_turn
+from src.human_turn import HUMAN_CHAT_SURFACES, HumanTurnRefused, verified_human_turn
 from src.personal_agent.audience import audience_decision, refusal_code
 from src.personal_agent.settings import setting
 
-HUMAN_SURFACES = frozenset({"web", "slack_dm", "slack_thread", "teams_dm"})
 MAX_PENDING_RULES = 20
 
 
@@ -37,7 +36,7 @@ def owner_turn(user: dict[str, Any], session_id: str | None) -> dict[str, str]:
         raise RuleRefused("no_personal_agent", 404)
     agent_id = str(binding["agent_id"])
     try:
-        return verified_human_turn(user, session_id, agent_id, HUMAN_SURFACES)
+        return verified_human_turn(user, session_id, agent_id, HUMAN_CHAT_SURFACES)
     except HumanTurnRefused as exc:
         raise RuleRefused("not_your_personal_agent" if exc.code == "not_your_agent" else exc.code) from exc
 

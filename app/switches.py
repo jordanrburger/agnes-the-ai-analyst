@@ -260,6 +260,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="agent_chat_setup",
+        purpose="rollout",
+        issue=6753,
+        introduced="2026-11-06",
+        config_keys=("features", "agent_chat_setup"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A person can ask an agent in a live chat (web, Slack or Teams) to create a new agent for them: "
+            "the `create_agent_from_conversation` MCP tool and `POST /api/v1/conversational-agents`. The new "
+            "agent is ready, owned by the person, never reaches beyond the person's and the current agent's "
+            "access, and gets a generated name when none is given. Scheduled, delegated and shared turns are "
+            "refused. Off: the tool is hidden and the route answers 404."
+        ),
+    ),
+    Switch(
         name="semantic_drafter_access",
         purpose="rollout",
         issue=6583,
