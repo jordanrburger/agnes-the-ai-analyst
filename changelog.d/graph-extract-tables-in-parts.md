@@ -3,8 +3,9 @@
   its facts.** With the `extraction_facts_table_parts` switch on (off by
   default), a markdown table with more than `extraction.facts.table_part_rows`
   rows (default 50) or `extraction.facts.table_part_chars` characters of rows
-  (default 10000) is cut into row slices, each with the table's header row, and
-  each slice is its own model call. The facts are merged under the one
-  document, which counts as done only when every part succeeded. Works on both
+  (default 10000) is cut into row slices, each with the document's opening text
+  and the table's header row, and each slice is its own model call. The facts
+  are merged under the one document, a node named in several parts once, and
+  the document counts as done only when every part succeeded. Works on both
   the sync and the batch transport; the run report adds `docs_in_parts` and
   `document_parts`.

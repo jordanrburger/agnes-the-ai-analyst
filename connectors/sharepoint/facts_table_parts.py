@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import re
 from collections.abc import Callable, Sequence
@@ -13,6 +14,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_TABLE_PART_ROWS = 50
 DEFAULT_TABLE_PART_CHARS = 10_000
+LEAD_CHARS = 1_500
 _SEPARATOR_RE = re.compile(r"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$")
 
 Failures = list[tuple[dict, str]]
@@ -88,7 +90,26 @@ def split_table_parts(text: str, *, max_rows: int, max_chars: int) -> list[str]:
     parts.append(current)
     if len(parts) == 1:
         return [text]
-    return ["\n".join(part) for part in parts]
+    texts = ["\n".join(part) for part in parts]
+    lead = _leading_text(lines)
+    if lead:
+        texts[1:] = [f"{lead}\n\n{part_text}" for part_text in texts[1:]]
+    return texts
+
+
+def _leading_text(lines: Sequence[str]) -> str:
+    kept: list[str] = []
+    used = 0
+    for index, line in enumerate(lines):
+        if _is_header(lines, index):
+            break
+        if used + len(line) > LEAD_CHARS:
+            if not kept:
+                kept.append(line[:LEAD_CHARS])
+            break
+        kept.append(line)
+        used += len(line) + 1
+    return "\n".join(kept).strip()
 
 
 def custom_id_of(work: _Work) -> str:
@@ -143,17 +164,38 @@ def with_table_parts(work: _Work, *, text: str, metadata: dict[str, Any], limits
     return work
 
 
-def dedupe_facts(facts: Sequence[dict]) -> list[dict]:
+def _identity(fact: dict) -> str:
     from connectors.sharepoint.facts_extraction import _node_key
 
-    seen: set = set()
-    kept: list[dict] = []
+    if "src" in fact and "dst" in fact:
+        return json.dumps(["edge", fact.get("src"), fact.get("type"), fact.get("dst")], default=str)
+    if fact.get("id"):
+        return json.dumps(["node", fact.get("id")], default=str)
+    return _node_key(fact)
+
+
+def _merged(first: dict, other: dict) -> dict:
+    evidence = first.get("evidence")
+    extra = other.get("evidence")
+    attrs = first.get("attrs")
+    other_attrs = other.get("attrs")
+    combined = dict(first)
+    if isinstance(evidence, list) and isinstance(extra, list):
+        quotes = {entry.get("quote") for entry in evidence if isinstance(entry, dict)}
+        combined["evidence"] = evidence + [
+            entry for entry in extra if not (isinstance(entry, dict) and entry.get("quote") in quotes)
+        ]
+    if isinstance(attrs, dict) and isinstance(other_attrs, dict):
+        combined["attrs"] = {**other_attrs, **attrs}
+    return combined
+
+
+def dedupe_facts(facts: Sequence[dict]) -> list[dict]:
+    kept: dict[str, dict] = {}
     for fact in facts:
-        key = _node_key(fact)
-        if key not in seen:
-            seen.add(key)
-            kept.append(fact)
-    return kept
+        key = _identity(fact)
+        kept[key] = _merged(kept[key], fact) if key in kept else fact
+    return list(kept.values())
 
 
 def extract_in_parts(extract_one: Callable[..., _DocResult], extractor: Any, work: _Work, **kwargs: Any) -> _DocResult:

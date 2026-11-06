@@ -1066,14 +1066,18 @@ default) reads such a table in parts:
   (default 50), or more than `extraction.facts.table_part_chars` characters
   of rows (default 10000), is cut into slices of rows. Text before the table
   goes with the first slice and text after it with the last.
-- Every slice after the first starts with the table's header row and
-  separator, copied from the document, so each call knows the columns. The
-  metadata row says which part it is (`"part": "2 of 5"`). The system prompt
-  is the same for every call, so the prompt cache serves it.
+- Every slice after the first starts with the document's opening text (what
+  comes before its first table, up to 1,500 characters) and then the table's
+  header row and separator, all copied from the document, so each call knows
+  whose table it is and what the columns are. The metadata row says which part
+  it is (`"part": "2 of 5"`). The system prompt is the same for every call, but
+  on today's prompt it is shorter than the model's minimum cacheable length,
+  so each part pays for it again.
 - Each part is checked against the whole document's text, so a quote of a
   row or of the header passes the verbatim gate in any part.
-- The facts of all parts are merged under the one document and repeated
-  facts are dropped. The fact graph merges a node that several parts name.
+- The facts of all parts are merged under the one document. A node that
+  several parts name comes back once, by its id, with the evidence of every
+  part; an edge is merged the same way by its endpoints and type.
 - Each part has its own response-cache entry and its own corrective retry. A
   reply cut off at the output limit is counted per part
   (`facts_replies_truncated`).
