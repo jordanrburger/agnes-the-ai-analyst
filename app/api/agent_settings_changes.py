@@ -404,24 +404,29 @@ def _record(
 
 
 def _tell_owner(agent: dict[str, Any], owner_id: str, row: dict[str, Any]) -> None:
-    from src.repositories import agent_conversation_repo, chat_message_repo
+    from src.repositories import agent_conversation_repo
+    from src.repositories.agent_conversations_pg import AGENT_POST_KEY_PREFIX, TopicClosed
 
     owner = users_repo().get_by_id(owner_id) or {}
+    repo = agent_conversation_repo()
+    content = (
+        f"{agent.get('name') or 'This agent'} proposes a change to its settings. Nothing changes until "
+        f"you apply it.\n\n```{CHANGE_FENCE}\n{row['id']}\n```"
+    )
     try:
-        main = agent_conversation_repo().get_main(str(owner.get("email") or ""), str(agent["id"]))
+        main = repo.get_main(str(owner.get("email") or ""), str(agent["id"]))
         if main is None or main.id == row.get("session_id"):
             return
-        chat_message_repo().append_message(
-            session_id=main.id,
-            role="assistant",
-            content=(
-                f"{agent.get('name') or 'This agent'} proposes a change to its settings. Nothing changes until "
-                f"you apply it.\n\n```{CHANGE_FENCE}\n{row['id']}\n```"
-            ),
-            client_msg_id=f"settings-change-{row['id']}",
-        )
-    except Exception:
-        logger.warning("settings change %s: the owner's conversation could not be told", row["id"], exc_info=True)
+        with repo.engine.begin() as conn:
+            repo.lock_thread_on(conn, main.id)
+            repo.append_agent_post(
+                conn,
+                session_id=main.id,
+                content=content,
+                client_msg_id=f"{AGENT_POST_KEY_PREFIX}settings-change-{row['id']}",
+            )
+    except (TopicClosed, LookupError):
+        logger.info("settings change %s: the owner's conversation is closed or gone", row["id"])
 
 
 def propose_change(
@@ -558,7 +563,12 @@ def _owned_change(change_id: str, user_id: str) -> dict[str, Any]:
 
 def _unchanged_since(row: dict[str, Any], current: dict[str, Any], expected: dict[str, Any]) -> bool:
     changed = _restorable(row["patch"].get("values", {}))
-    return all(_same(key, current.get(key), expected.get(key)) for key in changed)
+    if not all(_same(key, current.get(key), expected.get(key)) for key in changed):
+        return False
+    modes = [field for field in MODE_FIELDS if field in row["before"]]
+    if row["status"] == "pending":
+        return all(current.get(field) == row["before"][field] for field in modes)
+    return all(current.get(field) == "selected" for field in modes)
 
 
 def _undo(change_id: str, user_id: str, conn: Any, reach: Any = None) -> dict[str, Any]:

@@ -8,6 +8,7 @@ from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
+from sqlalchemy.pool import NullPool
 
 _COLUMNS = (
     "id, agent_id, owner_user_id, session_id, status, origin, critical, patch, before, "
@@ -30,11 +31,14 @@ def _decode(row: Any, now: datetime) -> dict[str, Any] | None:
 class AgentSettingsChangesPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
+        self._lock_engine: Engine | None = None
 
     @contextmanager
     def agent_lock(self, agent_id: str) -> Iterator[None]:
         key = {"k": f"settings-changes-apply:{agent_id}"}
-        with self._engine.connect() as conn:
+        if self._lock_engine is None:
+            self._lock_engine = sa.create_engine(self._engine.url, poolclass=NullPool)
+        with self._lock_engine.connect() as conn:
             conn.execute(sa.text("SELECT pg_advisory_lock(hashtext(:k))"), key)
             conn.commit()
             try:
