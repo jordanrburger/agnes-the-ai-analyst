@@ -13,6 +13,7 @@ from cli.profile import atomic_write_text
 MANIFEST = ".agnes-managed.json"
 PENDING = ""
 _SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+SKILL_GLOB = "plugins/*/skills/*/SKILL.md"
 
 
 @dataclass
@@ -45,7 +46,7 @@ def _digest(folder: Path) -> str:
 def _wanted(marketplace: Path) -> dict[str, Path]:
     root = marketplace.resolve()
     owners: dict[str, list[Path]] = {}
-    for skill_file in sorted(marketplace.glob("plugins/*/skills/*/SKILL.md")):
+    for skill_file in sorted(marketplace.glob(SKILL_GLOB)):
         folder = skill_file.parent
         names = (folder.name, folder.parent.parent.name)
         in_clone = skill_file.resolve() == root.joinpath(*skill_file.relative_to(marketplace).parts)
@@ -57,7 +58,9 @@ def _wanted(marketplace: Path) -> dict[str, Path]:
         if len(folders) == 1 or len({_digest(folder) for folder in folders}) == 1
     }
     for name, folders in owners.items():
-        for folder in folders if name not in wanted else []:
+        if name in wanted:
+            continue
+        for folder in folders:
             base = f"{name}-{folder.parent.parent.name}"
             slug, count = base, 2
             while slug in wanted:

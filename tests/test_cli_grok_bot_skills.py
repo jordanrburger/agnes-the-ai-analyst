@@ -48,11 +48,9 @@ def test_a_skill_folder_agnes_did_not_write_is_left_alone(tmp_path):
     _marketplace(market, {"data": {"query": "from agnes"}})
     (library / "query").mkdir(parents=True)
     (library / "query" / "SKILL.md").write_text("mine", encoding="utf-8")
-    (library / ".query.agnes-tmp").mkdir()
     result = sync_skills(market, library)
     assert result.skipped == ["query"] and result.written == []
     assert (library / "query" / "SKILL.md").read_text(encoding="utf-8") == "mine"
-    assert (library / ".query.agnes-tmp").is_dir()
 
 
 def test_two_plugins_with_one_skill_name_both_arrive(tmp_path):

@@ -809,21 +809,23 @@ def _step_grok_bot_skills(*, report: list[dict]) -> None:
     library = grok_bot_skills.library_dir()
     if library is None or GROK_BOT_SKILLS not in cached_server_features():
         return
-    if active_profile() != DEFAULT_PROFILE:
-        detail = f"profile {active_profile()} is not the default profile"
+    profile = active_profile()
+    if profile != DEFAULT_PROFILE:
+        detail = f"profile {profile} is not the default profile"
         report.append({"stage": "grok-bot-skills", "status": "skipped", "detail": detail})
         return
+    market = clone_dir()
     marketplace_failed = any(row["stage"] == "marketplace" and row["status"] == "error" for row in report)
-    if marketplace_failed or not (clone_dir() / ".git").is_dir():
+    if marketplace_failed or not (market / ".git").is_dir():
         return
-    result = grok_bot_skills.sync_skills(clone_dir(), library)
+    result = grok_bot_skills.sync_skills(market, library)
     detail = f"{len(result.written)} written, {len(result.removed)} removed in {library}"
     if result.skipped:
         detail += f"; {len(result.skipped)} kept because the name is taken by another skill"
     if result.failed:
         detail += f"; could not remove {', '.join(result.failed)}"
     status = "error" if result.failed else "updated" if result.written or result.removed else "ok"
-    if status == "ok" and not any(clone_dir().glob("plugins/*/skills/*/SKILL.md")):
+    if status == "ok" and not any(market.glob(grok_bot_skills.SKILL_GLOB)):
         detail = "no skills: turn a plugin on for your agents in the Library"
     report.append({"stage": "grok-bot-skills", "status": status, "detail": detail})
 

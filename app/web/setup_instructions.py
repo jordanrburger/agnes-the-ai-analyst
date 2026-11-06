@@ -1080,9 +1080,8 @@ def render_llms_txt(
 
     body: str | None = None
     if agent == "grok-bot":
-        override_content = None
         body = _grok_bot_llms_body(server_url, brand)
-    if override_content:
+    elif override_content:
         try:
             env = make_prompt_env()
             template = env.from_string(override_content)
