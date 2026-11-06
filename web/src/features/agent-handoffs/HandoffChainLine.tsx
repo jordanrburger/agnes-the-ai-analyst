@@ -33,12 +33,19 @@ export const HandoffChainLine = ({
     )
   }
   return (
-    <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2" data-handoff-chain={current.chain_id}>
+    <div
+      className="tw:flex tw:flex-wrap tw:items-center tw:gap-2"
+      data-handoff-chain={current.chain_id}
+    >
       <span aria-label="Agents in this chain">
         {current.agents.map((agent, index) => (
           <Fragment key={agent.id}>
             {index > 0 && ' → '}
-            {agent.openable ? <AppLink href={agentHref(agent.id)}>{agent.name}</AppLink> : agent.name}
+            {agent.openable ? (
+              <AppLink href={agentHref(agent.id)}>{agent.name}</AppLink>
+            ) : (
+              agent.name
+            )}
           </Fragment>
         ))}
       </span>
