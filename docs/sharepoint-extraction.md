@@ -1070,9 +1070,9 @@ default) reads such a table in parts:
   comes before its first table, up to 1,500 characters) and then the table's
   header row and separator, all copied from the document, so each call knows
   whose table it is and what the columns are. The metadata row says which part
-  it is (`"part": "2 of 5"`). The system prompt is the same for every call, but
-  on today's prompt it is shorter than the model's minimum cacheable length,
-  so each part pays for it again.
+  it is (`"part": "2 of 5"`). The system prompt is the same block for every call,
+  so the prompt cache can serve it; on Haiku 5.5 each part read about 1,800
+  system-prompt tokens from the cache.
 - Each part is checked against the whole document's text, so a quote of a
   row or of the header passes the verbatim gate in any part.
 - The facts of all parts are merged under the one document. A node that
