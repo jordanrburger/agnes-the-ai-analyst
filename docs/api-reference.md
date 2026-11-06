@@ -5710,7 +5710,7 @@ An instance older than the key ignores it the same way.
 
 A change may carry `resolved_by`: the display name of whoever resolved the
 ticket in the tracker, a person's name or `Automation` for a tracker
-automation, up to 300 characters, trimmed. It is read only beside status
+automation, trimmed, then up to 300 characters. It is read only beside status
 `resolved` and ignored, unchecked, beside any other. The first name a report gets is kept: a
 later change that still says `resolved` does not rename it, one carrying a
 name when none was stored fills it, and the report leaving `resolved` clears

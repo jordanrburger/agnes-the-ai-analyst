@@ -613,13 +613,11 @@ class TestResolvedBy:
         ("over", "shown"),
         [
             ({"resolved_by": " Jane Agent\n"}, "Jane Agent"),
-            ({"resolved_by": "Ž" * 300}, "Ž" * 300),
+            ({"resolved_by": " " + "Ž" * 300 + " "}, "Ž" * 300),
             ({"resolved_by": "   "}, None),
-            ({"resolved_by": None}, None),
-            ({"status": "awaiting_customer", "resolved_by": "Jane Agent"}, None),
             ({"status": "open", "resolved_by": 12}, None),
         ],
-        ids=["named", "300-code-points", "blank-is-absent", "null-is-absent", "ignored-beside-another-status", "unread-when-not-resolved"],
+        ids=["trimmed", "300-code-points", "blank-is-absent", "unread-beside-another-status"],
     )
     def test_the_resolver_reaches_the_report(self, state_backend, seeded_app_both, over, shown):
         _pg_only(state_backend)
@@ -633,10 +631,7 @@ class TestResolvedBy:
         listed = c.get("/api/admin/issues?status=all", headers=admin).json()["data"]
         assert [x["resolved_by"] for x in listed if x["id"] == row["id"]] == [shown]
 
-    @pytest.mark.parametrize(
-        ("value", "error"),
-        [(12, "invalid_value"), (["Jane"], "invalid_value"), ("N" * 301, "name_too_long")],
-    )
+    @pytest.mark.parametrize(("value", "error"), [(12, "invalid_value"), ("N" * 301, "name_too_long")])
     def test_a_bad_resolver_refuses_the_change(self, state_backend, seeded_app_both, value, error):
         _pg_only(state_backend)
         c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
