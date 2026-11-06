@@ -1122,9 +1122,10 @@ chat:
   Any other path a sandbox asks for is refused with `404
   gateway_path_not_supported` and audited (`broker_path_rejected`), so a sandbox
   cannot reach the gateway's own admin endpoints with its key. Auto-titles,
-  **Test chat** on `/admin/server-config` and the other server calls that use
-  the chat credentials (the agent avatar role, the Artifacts security check, the
-  personal artifact agent) call the gateway with the same key. The gateway must
+  **Test chat** on `/admin/server-config` and the other calls that use the chat
+  credentials (agent runs on the tools runtime, the agent avatar role, the
+  Artifacts security check, the personal artifact agent) call the gateway with
+  the same key. The gateway must
   accept the Claude model ids chat asks for, the chat model and the CLI's
   background model, or map them to models it serves.
 - **A new subprocessor is acknowledged.** A save that sets
@@ -1149,7 +1150,9 @@ chat:
   before. The switch, the address and the key are read on every call: with the
   switch off, a configured gateway answers `503 chat_llm_gateway_disabled` and
   chat never falls back to Anthropic, and the key routes answer `404
-  chat_llm_gateway_disabled`.
+  chat_llm_gateway_disabled`. Agent runs on the tools runtime and the personal
+  agent resolve the gateway once per turn or wake, as they do any other
+  credential, so a change reaches them at the next one.
 - **What is recorded.** Broker calls land in `llm_calls` with `upstream`
   `gateway`. The chat readiness check lists the switch, the address and the key
   (`chat_llm_gateway_switch`, `chat_gateway_base_url`, `chat_gateway_api_key`),

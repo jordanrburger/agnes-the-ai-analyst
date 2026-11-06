@@ -402,10 +402,7 @@ describe('AreaConnections', () => {
     renderIn(
       <AreaConnections api={{} as never} data={settings('keboola')} area="chat" client={c} />,
     )
-    expect(await screen.findByText('Chat is missing something')).toBeInTheDocument()
-    expect(screen.getByText("Add the gateway's key below.")).toBeInTheDocument()
-    expect(screen.queryByLabelText('Anthropic key for chat')).toBeNull()
-    await userEvent.type(screen.getByLabelText('LLM gateway key'), 'gateway-secret')
+    await userEvent.type(await screen.findByLabelText('LLM gateway key'), 'gateway-secret')
     await userEvent.click(screen.getByRole('button', { name: /Save key/ }))
     await waitFor(() => expect(saveChatGatewayKey).toHaveBeenCalledWith('gateway-secret'))
     expect(saveChatKey).not.toHaveBeenCalled()

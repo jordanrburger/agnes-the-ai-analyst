@@ -314,3 +314,5 @@ def test_a_chat_gateway_needs_its_switch_an_allowed_host_and_an_acknowledgement(
     assert save({"chat": {"llm": gateway}, **switch_on}, acknowledge_subprocessor=True).status_code == 200
     same_host = save({"chat": {"llm": {"gateway": {"base_url": "https://gw.example.com:4000/proxy"}}}})
     assert same_host.status_code == 200, same_host.text
+    named = {"provider": "openai_compat", "base_url": "https://gw.example.com:4000/v1", "models": ["mistral-large-2"]}
+    assert save({"ai": {"providers": {"gw": named}}}).status_code == 200

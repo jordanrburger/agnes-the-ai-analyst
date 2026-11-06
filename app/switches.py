@@ -4238,7 +4238,8 @@ SWITCHES: tuple[Switch, ...] = (
             "credentials go there too, and nothing goes to Anthropic directly. Saving a gateway host the instance "
             "does not use yet needs an acknowledgement. It replaces `LLM_DISPATCHER_URL`, which logs a deprecation "
             "warning. Off: `chat.llm.provider: gateway` cannot be saved, the gateway key routes answer 404, and a "
-            "gateway already set is refused on every call instead of falling back to Anthropic. Changing "
+            "gateway already set is refused from the next call (the next turn on the tools runtime) instead of "
+            "falling back to Anthropic. Changing "
             "`chat.llm.provider` needs a restart; this switch, the gateway address and its key are read on every call."
         ),
     ),

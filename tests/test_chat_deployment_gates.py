@@ -140,16 +140,23 @@ def test_chat_vertex_refuses_malformed_project_and_region(monkeypatch):
         assert _chat_llm_provider_ok(_vertex_cfg(vertex_region=region)) is True, region
 
 
-def test_chat_gateway_boots_only_on_an_allowlisted_address(monkeypatch):
-    from app.chat import llm_gateway
+def test_chat_gateway_boots_only_on_an_allowlisted_address(monkeypatch, tmp_path):
+    import yaml
+
+    from app import instance_config
     from app.chat.config import ChatConfig
     from app.main import _chat_anthropic_key_ok, _chat_llm_provider_ok
 
     cfg = ChatConfig(enabled=True, llm_provider="gateway")
     for var in ("LLM_DISPATCHER_URL", "ANTHROPIC_API_KEY", "TESTING"):
         monkeypatch.delenv(var, raising=False)
+    (tmp_path / "state").mkdir()
+    (tmp_path / "state" / "instance.yaml").write_text(
+        yaml.dump({"chat": {"llm": {"provider": "gateway", "gateway": {"base_url": "https://gw.internal:4000"}}}})
+    )
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(instance_config, "_instance_config", None)
     monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "gw.internal:4000")
-    monkeypatch.setattr(llm_gateway, "configured_base_url", lambda llm=None: "https://gw.internal:4000")
     assert _chat_llm_provider_ok(cfg) is True
     assert _chat_anthropic_key_ok(cfg) is True
     monkeypatch.setenv("LLM_DISPATCHER_URL", "http://dispatcher:8600")

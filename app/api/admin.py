@@ -1078,14 +1078,15 @@ def _gate_new_subprocessors(before: dict, prospective: dict, *, acknowledged: bo
         provider_identity(_chat_llm_provider(llm), configured_base_url(llm)),
     }
     in_use.update(provider.identity for provider in named_providers(before_ai).values())
+    known = {subprocessor_label(identity) for identity in in_use}
     new = [
         {"name": provider.name, "identity": provider.identity}
         for provider in sorted(named_providers(_ai_block(prospective)).values(), key=lambda p: p.name)
-        if provider.identity not in in_use
+        if subprocessor_label(provider.identity) not in known
     ]
     after_llm = _chat_llm_block(prospective)
     gateway_identity = provider_identity(PROVIDER, configured_base_url(after_llm))
-    new_gateway = _chat_llm_provider(after_llm) == PROVIDER and gateway_identity not in in_use
+    new_gateway = _chat_llm_provider(after_llm) == PROVIDER and subprocessor_label(gateway_identity) not in known
     acknowledged_entries = new + ([{"name": "chat.llm.gateway", "identity": gateway_identity}] if new_gateway else [])
     if not acknowledged_entries or acknowledged:
         return acknowledged_entries

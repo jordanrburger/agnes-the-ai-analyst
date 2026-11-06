@@ -2255,8 +2255,8 @@ chat:
   naming the cause, and nothing goes to Anthropic. Model pinning, budgets and
   the `llm_calls` ledger (upstream `gateway`) work as on the other upstreams.
 - **Also through the gateway:** auto-titles, **Test chat** on
-  `/admin/server-config`, and the other server calls that use the chat
-  credentials.
+  `/admin/server-config`, agent runs on the tools runtime, and the other
+  server calls that use the chat credentials.
 
 Setup, the save-time refusals and moving off `LLM_DISPATCHER_URL`:
 [`llm-routing.md`](llm-routing.md#chat-through-an-llm-gateway).

@@ -1293,11 +1293,30 @@ def test_dispatcher_trailing_slash_classification_and_url_agree(broker_app, monk
 
 
 @pytest.fixture
-def gateway_chat_config(broker_app, monkeypatch):
+def gateway_chat_config(broker_app, e2e_env, monkeypatch):
     import types
 
+    import yaml
+    from cryptography.fernet import Fernet
+
     import app.api.broker as broker_mod
-    from app.chat import llm_gateway
+    from app import instance_config
+    from app.chat.llm_gateway import KEY_SECRET
+    from app.secrets_vault import _reset_ephemeral_key_for_tests
+    from src.repositories import system_secrets_repo
+
+    def seed(*, switch: bool = True) -> None:
+        (e2e_env["data_dir"] / "state" / "instance.yaml").write_text(
+            yaml.dump(
+                {
+                    "features": {"chat_llm_gateway_enabled": switch},
+                    "chat": {
+                        "llm": {"provider": "gateway", "gateway": {"base_url": "http://gw.internal:4000/anthropic/"}}
+                    },
+                }
+            )
+        )
+        instance_config._instance_config = None
 
     prev = getattr(broker_app.state, "chat_config", None)
     broker_app.state.chat_config = types.SimpleNamespace(
@@ -1309,12 +1328,15 @@ def gateway_chat_config(broker_app, monkeypatch):
     monkeypatch.delenv("LLM_DISPATCHER_URL", raising=False)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-static-KEY")
     monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "gw.internal:4000")
-    monkeypatch.setattr(llm_gateway, "gateway_enabled", lambda: True)
-    monkeypatch.setattr(llm_gateway, "configured_base_url", lambda llm=None: "http://gw.internal:4000/anthropic/")
-    monkeypatch.setattr(llm_gateway, "_read_key", lambda: "gw-key-1")
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    _reset_ephemeral_key_for_tests()
+    seed()
+    system_secrets_repo().upsert(KEY_SECRET, "gw-key-1")
     monkeypatch.setattr(broker_mod.httpx, "AsyncClient", _UrlCapturingClient)
-    yield llm_gateway
+    yield seed
     broker_app.state.chat_config = prev
+    instance_config._instance_config = None
+    _reset_ephemeral_key_for_tests()
 
 
 @pytest.mark.parametrize("subpath", ["/v1/messages", "/v1/messages/count_tokens"])
@@ -1329,10 +1351,10 @@ def test_gateway_serves_every_messages_subpath_with_its_own_key(broker_app, gate
 def test_gateway_refuses_other_paths_and_never_falls_back_to_anthropic(broker_app, monkeypatch, gateway_chat_config):
     r = _post_broker_anthropic(broker_app, "/key/generate", "chat_gw_admin")
     assert (r.status_code, r.json()["detail"]["code"]) == (404, "gateway_path_not_supported")
-    monkeypatch.setattr(gateway_chat_config, "gateway_enabled", lambda: False)
+    gateway_chat_config(switch=False)
     r = _post_broker_anthropic(broker_app, "/v1/messages", "chat_gw_off")
     assert (r.status_code, r.json()["detail"]["code"]) == (503, "chat_llm_gateway_disabled")
-    monkeypatch.setattr(gateway_chat_config, "gateway_enabled", lambda: True)
+    gateway_chat_config(switch=True)
     monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "other.internal")
     r = _post_broker_anthropic(broker_app, "/v1/messages", "chat_gw_host")
     assert (r.status_code, r.json()["detail"]["code"]) == (503, "chat_llm_gateway_host_not_allowed")
