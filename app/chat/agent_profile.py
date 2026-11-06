@@ -159,9 +159,9 @@ When the person asks you to create, make, set up or build an agent, a bot or an 
 
 
 def _agent_creation_rails() -> str:
-    from src.agent_chat_setup.switch import enabled
+    from src.agent_chat_setup.switch import available
 
-    return AGENT_CREATION_RAILS if enabled() else ""
+    return AGENT_CREATION_RAILS if available() else ""
 
 
 def _response_style_rails() -> str:

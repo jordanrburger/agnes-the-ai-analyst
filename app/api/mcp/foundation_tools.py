@@ -23,6 +23,7 @@ import functools
 import hashlib
 import json
 import logging
+import re
 import ssl
 import sys
 from collections.abc import Callable
@@ -179,6 +180,10 @@ def _auth_header_arg(header_name: str | None, header_value: str | None) -> dict[
     if header_name is None or header_value is None:
         raise ValueError("pass `header_name` and `header_value` together")
     return {"name": header_name, "value": header_value}
+
+
+def _markdown_label(text: str) -> str:
+    return re.sub(r"([\\`*_{}\[\]()<>#+!|~])", r"\\\1", text)
 
 
 def _path_segment(value: object) -> str:
@@ -2273,11 +2278,9 @@ def feature_hidden_tool_names() -> frozenset[str]:
 
     if not chief_of_staff_enabled():
         hidden.update(CHIEF_OF_STAFF_TOOLS)
-    from app.chat.agent_conversations import conversations_enabled
-    from app.instance_config import get_agent_profiles_enabled
-    from src.agent_chat_setup.switch import enabled as agent_chat_setup_enabled
+    from src.agent_chat_setup.switch import available as agent_chat_setup_available
 
-    if not agent_chat_setup_enabled() or not conversations_enabled() or not get_agent_profiles_enabled():
+    if not agent_chat_setup_available():
         hidden.add("create_agent_from_conversation")
     try:
         from src.agent_exchanges.settings import enabled as agent_exchanges_enabled
@@ -4731,7 +4734,7 @@ def register_foundation_tools(
             return {
                 "status": "created" if data.get("created") else "existing",
                 **created,
-                "link": f"[{data.get('name')}]({target})",
+                "link": f"[{_markdown_label(str(data.get('name') or ''))}]({target})",
             }
         detail = data.get("detail") if isinstance(data, dict) else None
         reason = detail.get("code") if isinstance(detail, dict) else data.get("error")

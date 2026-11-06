@@ -32854,7 +32854,6 @@ export interface paths {
          *     `name` and `instructions` are optional. A request that states the agent's purpose (`instructions`,
          *     `description` or `role`) without a `name` answers `422 name_from_purpose_required`: the caller names
          *     the agent from that purpose. With neither, the agent gets a generated name, the same on retry.
-         *     The new agent's conversation is titled with its name.
          *     `key` identifies this creation within that human message; an identical retry returns the same agent
          *     and main conversation. Changed terms under the same key return `409 idempotency_conflict`.
          *     Requested resources must be available to both the human and the current agent session.

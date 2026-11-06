@@ -278,9 +278,9 @@ def _short_answers_enabled() -> bool:
 
 
 def _agent_chat_setup_enabled() -> bool:
-    from src.agent_chat_setup.switch import enabled
+    from src.agent_chat_setup.switch import available
 
-    return enabled()
+    return available()
 
 
 def _chief_of_staff_enabled() -> bool:

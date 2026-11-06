@@ -248,7 +248,6 @@ def create_from_conversation(
     Requested resources must be available to both the human and the current agent session.
     No owner, scope modes, model policy, credentials, approvals or unattended permissions are accepted.
     """
-    _require_name_for_stated_purpose(body)
     owner, witness = _human_owner(principal)
     owner_id = str(owner["id"])
     _validate_scope(owner_id, witness["agent_id"], authenticated, body.knowledge, body.plugins, body.connections)
@@ -274,6 +273,8 @@ def create_from_conversation(
         "phase": "legacy_conflict" if legacy_agent is not None else "creating",
         "agent_id": legacy_agent["id"] if legacy_agent is not None else operation_agent_id,
     }
+    if replay.get(key, owner_id, witness["agent_id"]) is None:
+        _require_name_for_stated_purpose(body)
     saved = replay.reserve_operation(
         key,
         owner_id,
