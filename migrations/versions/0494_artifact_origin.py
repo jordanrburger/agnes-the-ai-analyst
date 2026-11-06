@@ -12,10 +12,10 @@ depends_on: str | Sequence[str] | None = None
 
 def upgrade() -> None:
     op.execute("ALTER TABLE artifacts ADD COLUMN origin text NOT NULL DEFAULT 'person'")
-    op.execute("UPDATE artifacts SET origin = 'agent' WHERE created_by_agent_id IS NOT NULL")
     op.execute(
         "ALTER TABLE artifacts ADD CONSTRAINT ck_artifacts_origin CHECK (origin ~ '^[a-z][a-z0-9_]{0,31}$')"
     )
+    op.execute("UPDATE artifacts SET origin = 'agent' WHERE created_by_agent_id IS NOT NULL")
 
 
 def downgrade() -> None:
