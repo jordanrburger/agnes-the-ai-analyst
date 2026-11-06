@@ -2028,7 +2028,13 @@ _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ..
     ),
     (METRIC_GOVERNANCE_TOOL_NAMES, "features", "metric_governance_enabled", "", False),
     (AGENT_PROFILE_TOOL_NAMES, "agent_profiles", "enabled", "AGNES_AGENT_PROFILES_ENABLED", True),
-    (frozenset({"admin_session_analysis_status"}), "session_analysis", "enabled", "", False),
+    (
+        frozenset({"admin_session_analysis_status"}),
+        "session_analysis",
+        "enabled",
+        "AGNES_SESSION_ANALYSIS_ENABLED",
+        False,
+    ),
     (
         frozenset(
             {
