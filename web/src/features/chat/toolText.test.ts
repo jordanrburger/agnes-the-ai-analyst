@@ -43,6 +43,9 @@ describe('tool step text', () => {
     expect(isFailedResult(null, missing)).toBe(true)
     expect(isFailedResult(undefined, 'Traceback (most recent call last)')).toBe(true)
     expect(isFailedResult(false, 'Error-free run')).toBe(false)
+    expect(
+      errorLine(JSON.stringify({ error: 'query_failed', message: 'Column x not found' })),
+    ).toContain('Column x not found')
   })
 
   it('counts a retry against one failure only', () => {
