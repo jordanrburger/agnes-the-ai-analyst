@@ -255,7 +255,8 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "The shipped workspace prompt gains a \"How to answer\" section: the default chat agent leads with the "
             "answer, stays under about 120 words unless asked for detail, and drops process narration, repeated "
-            "table contents and closing summaries. Off: the section is not rendered."
+            "table contents and closing summaries. Agents with their own instructions get the same rule appended. "
+            "Off: neither is added."
         ),
     ),
     Switch(
