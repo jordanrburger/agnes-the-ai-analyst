@@ -8,7 +8,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from cli.profile import atomic_write_text
+from cli.profile import agnes_home, atomic_write_text
 
 MANIFEST = ".agnes-managed.json"
 PENDING = ""
@@ -25,7 +25,7 @@ class SyncResult:
 
 
 def opted_in() -> bool:
-    return (Path.home() / ".agnes" / "grok-bot-skills").is_file()
+    return (agnes_home() / "grok-bot-skills").is_file()
 
 
 def library_dir() -> Path | None:
@@ -112,7 +112,11 @@ def sync_skills(marketplace: Path, library: Path) -> SyncResult:
             digests[slug] = _digest(source)
         else:
             result.skipped.append(slug)
-    stale = [slug for slug, digest in digests.items() if previous.get(slug) != digest or not (library / slug / "SKILL.md").is_file()]
+    stale = [
+        slug
+        for slug, digest in digests.items()
+        if previous.get(slug) != digest or not (library / slug / "SKILL.md").is_file()
+    ]
     if stale:
         _write_manifest(manifest, {**previous, **dict.fromkeys(stale, PENDING)})
     for slug in stale:

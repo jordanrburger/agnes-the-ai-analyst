@@ -24,11 +24,10 @@ conversation starts, so a skill added in the middle of one shows up in the next.
 
 ## What you get
 
-When you left **Copy my skills into the Bot** on, the Bot marks itself as opted in and
-`agnes update` copies the skills from your {{ brand }} marketplace into the Bot's skill folder.
-A Bot set up with the option unticked never gets skills copied. To change your mind later, set
-the Bot up again from Home, or ask it to run `rm ~/.agnes/grok-bot-skills` to stop copying
-(skills already copied stay). Skills you lose access to are removed
+With **Copy my skills into the Bot** on, the Bot marks itself as opted in (a file
+`~/.agnes/grok-bot-skills`) and `agnes update` copies the skills from your {{ brand }}
+marketplace into the Bot's skill folder. To change your mind, set the Bot up again from Home
+with the option changed: the new prompt opts the Bot in or out. Skills already copied stay. Skills you lose access to are removed
 on the next run. A skill folder the Bot owner created by hand is never
 overwritten. If two plugins ship a skill with the same name, both arrive and the
 plugin name is added to the second folder name.

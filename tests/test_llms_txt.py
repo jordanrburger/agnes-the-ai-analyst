@@ -146,7 +146,7 @@ class TestLlmsTxtGrokBotVariant:
 
     def test_grok_bot_variant_installs_inits_updates_and_schedules(self, seeded_app):
         _grok_bot_switch(True)
-        body = seeded_app["client"].get("/llms.txt", params={"agent": "grok-bot"}).text
+        body = seeded_app["client"].get("/llms.txt", params={"agent": "grok-bot", "skills": "1"}).text
         assert "(Grok Bot)" in body
         assert "/cli/install.sh | bash" in body
         assert "agnes init --server-url" in body and "--setup-code <CODE>" in body
@@ -156,3 +156,8 @@ class TestLlmsTxtGrokBotVariant:
         assert "~/agent-data/workflows" in body
         assert body.index("touch ~/.agnes/grok-bot-skills") < body.index("## Step 3")
         assert not _JWT_LOOKING.search(body)
+
+    def test_grok_bot_variant_without_skills_opts_the_bot_out(self, seeded_app):
+        _grok_bot_switch(True)
+        body = seeded_app["client"].get("/llms.txt", params={"agent": "grok-bot"}).text
+        assert "rm -f ~/.agnes/grok-bot-skills" in body and "touch ~/.agnes/grok-bot-skills" not in body

@@ -152,16 +152,12 @@ def box(tmp_path, monkeypatch):
     monkeypatch.setenv("AGNES_SERVER", "https://agnes.example")
     (tmp_path / ".agnes" / "marketplace" / ".git").mkdir(parents=True)
     _marketplace(tmp_path / ".agnes" / "marketplace", {"data": {"query": "v1"}})
+    (tmp_path / ".agnes" / "grok-bot-skills").touch()
     return tmp_path
-
-
-def _opt_in(box):
-    (box / ".agnes" / "grok-bot-skills").touch()
 
 
 def test_the_update_step_needs_the_bot_folder_the_opt_in_and_the_server_switch(box):
     report: list[dict] = []
-    _opt_in(box)
     store_server_features({GROK_BOT_SKILLS})
     _step_grok_bot_skills(report=report)
     assert report == []
@@ -171,7 +167,7 @@ def test_the_update_step_needs_the_bot_folder_the_opt_in_and_the_server_switch(b
     _step_grok_bot_skills(report=report)
     assert report == [] and not (box / "agent-data" / "workflows").exists()
 
-    _opt_in(box)
+    (box / ".agnes" / "grok-bot-skills").touch()
     store_server_features(set())
     _step_grok_bot_skills(report=report)
     assert report == [] and not (box / "agent-data" / "workflows").exists()
@@ -186,7 +182,6 @@ def test_the_update_step_needs_the_bot_folder_the_opt_in_and_the_server_switch(b
 
 
 def test_a_named_profile_says_why_nothing_was_written(box, monkeypatch):
-    _opt_in(box)
     (box / "agent-data").mkdir()
     monkeypatch.setenv("AGNES_PROFILE", "other")
     store_server_features({GROK_BOT_SKILLS})
@@ -202,7 +197,6 @@ def test_a_person_with_no_plugin_turned_on_is_told_where_to_turn_one_on(box):
     import shutil
 
     shutil.rmtree(box / ".agnes" / "marketplace" / "plugins")
-    _opt_in(box)
     (box / "agent-data").mkdir()
     store_server_features({GROK_BOT_SKILLS})
     report: list[dict] = []
