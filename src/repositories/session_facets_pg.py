@@ -1021,7 +1021,8 @@ class SessionFacetsPgRepository:
             return bool(
                 conn.execute(
                     sa.text(
-                        "SELECT EXISTS (SELECT 1 FROM usage_session_summary WHERE session_file NOT LIKE 'telemetry/%')"
+                        "SELECT EXISTS (SELECT 1 FROM usage_session_summary WHERE session_file NOT LIKE 'telemetry/%') "
+                        "OR EXISTS (SELECT 1 FROM session_processor_state WHERE session_file NOT LIKE 'telemetry/%')"
                     )
                 ).scalar()
             )

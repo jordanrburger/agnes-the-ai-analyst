@@ -315,25 +315,41 @@ def _sources_remaining(report: PurgeReport, thread_ids: list[str]) -> set[str] |
 def _visible_disk_ids(report: PurgeReport) -> set[str] | None:
     from src.repositories import session_facets_repo
 
-    found = _listing(report, "transcript_files", lambda: list(_ids_on_disk()))
-    if report.failed:
-        return None
-    if found:
-        return set(found)
     try:
         expected = session_facets_repo().transcript_files_recorded()
     except Exception:
         logger.exception("session purge: could not tell whether uploaded transcripts are recorded")
         expected = True
-    if expected:
+    unreadable = [root for root in _configured_roots() if not _readable(root)] if expected else []
+    found = [] if unreadable else _listing(report, "transcript_files", lambda: list(_ids_on_disk()))
+    if report.failed:
+        return None
+    if expected and (unreadable or not found):
         logger.warning(
-            "session purge: no transcript is readable under %s although uploaded transcripts are recorded; "
+            "session purge: uploaded transcripts are recorded but %s holds none this process can read; "
             "deleting no analysis",
-            ", ".join(str(root) for root in session_roots()),
+            ", ".join(str(root) for root in unreadable or session_roots()),
         )
         report.failed.append("transcript_files")
         return None
-    return set()
+    return set(found)
+
+
+def _configured_roots() -> list[Path]:
+    from src.db import _get_data_dir
+
+    roots = [_get_data_dir() / "user_sessions"]
+    if os.environ.get("SESSION_DATA_DIR"):
+        roots.append(Path(os.environ["SESSION_DATA_DIR"]))
+    return list(dict.fromkeys(root.resolve() for root in roots))
+
+
+def _readable(root: Path) -> bool:
+    try:
+        with os.scandir(root):
+            return True
+    except OSError:
+        return False
 
 
 def _ids_on_disk() -> set[str]:
