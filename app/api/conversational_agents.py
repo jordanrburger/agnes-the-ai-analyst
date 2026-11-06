@@ -112,6 +112,19 @@ def _human_owner(principal: tuple[str, str, str]) -> tuple[dict[str, Any], dict[
     return user, witness
 
 
+def _require_name_for_stated_purpose(body: ConversationalAgentRequest) -> None:
+    stated_purpose = any((value or "").strip() for value in (body.instructions, body.description, body.role))
+    if body.name is None and stated_purpose and not body.template_entity_id:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "name_from_purpose_required",
+                "message": "The person said what the agent is for: name it from that purpose, "
+                "in two or three words such as 'Invoice Summariser', and call again with the same key.",
+            },
+        )
+
+
 def _validate_scope(
     user_id: str,
     source_agent_id: str,
@@ -227,12 +240,16 @@ def create_from_conversation(
     """Create a ready, selected-scope agent for the original human in their live chat (web, Slack or Teams).
 
     The server verifies the current human message and refuses unattended, delegated and shared sessions.
-    `name` and `instructions` are optional: without a name the agent gets a generated one, the same on retry.
+    `name` and `instructions` are optional. A request that states the agent's purpose (`instructions`,
+    `description` or `role`) without a `name` answers `422 name_from_purpose_required`: the caller names
+    the agent from that purpose. With neither, the agent gets a generated name, the same on retry.
+    The new agent's conversation is titled with its name.
     `key` identifies this creation within that human message; an identical retry returns the same agent
     and main conversation. Changed terms under the same key return `409 idempotency_conflict`.
     Requested resources must be available to both the human and the current agent session.
     No owner, scope modes, model policy, credentials, approvals or unattended permissions are accepted.
     """
+    _require_name_for_stated_purpose(body)
     owner, witness = _human_owner(principal)
     owner_id = str(owner["id"])
     _validate_scope(owner_id, witness["agent_id"], authenticated, body.knowledge, body.plugins, body.connections)
@@ -334,6 +351,7 @@ def create_from_conversation(
         conversation, _ = agent_conversation_repo().ensure_main(
             user_email=owner["email"], agent_id=created["id"], session_id=conversation_id
         )
+        chat_session_repo().set_title_if_unset(conversation.id, created["name"])
         if prior is None or prior.get("status") != "ready":
             agents_repo().update(created["id"], status="ready")
         result = {

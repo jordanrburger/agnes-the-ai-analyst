@@ -9392,7 +9392,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "agent_chat_setup", False),
             "hint": (
-                "Create agents from chat: a person asks an agent in a live chat to create a new agent for them. "
+                "A person asks an agent in a live chat to create a new agent for them, and it is created at once. "
                 "OFF by default. Takes effect on the next request."
             ),
         },

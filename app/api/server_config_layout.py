@@ -3910,8 +3910,8 @@ FIELDS: dict[str, _Field] = {
         "area": "ai",
         "group": "Agents",
         "tier": "advanced",
-        "help": "A person can ask an agent in a live chat to create a new agent for them. The new agent never gets "
-        "more access than the person has. Off by default.",
+        "help": "A person can ask an agent in a live chat to create a new agent for them, and it is created at once "
+        "without an approval card. The new agent never gets more access than the person has. Off by default.",
         "control": "toggle",
     },
     "features.semantic_drafter_access": {

@@ -4682,21 +4682,31 @@ def register_foundation_tools(
         tone: str = "",
         template_entity_id: str = "",
     ) -> dict:
-        """Create the lasting agent the person asks for in this live chat (web, Slack or Teams). Use only
-        for an explicit request to create an agent. `name` is its display name; leave it empty when the
-        person gave none and the agent gets a generated one they can rename. `instructions` describes
-        its continuing responsibility and may stay empty. Choose a short stable `key` for this creation
-        and reuse it on retry.
+        """Create a lasting Agnes agent for the person: it appears in their Agents list, keeps its own
+        conversation and stays after this chat ends. Call it whenever the person asks in this live chat
+        (web, Slack or Teams) to create, make, set up or build an agent, a bot or an assistant ("create an
+        agent", "make me a bot that...", "I need an assistant for..."). That request always means this
+        tool, never a subagent or a task inside this session. It runs without a prompt; when the person
+        gave no details at all, create it at once rather than asking.
+
+        `name`: the name the person gave; otherwise a short name from what they said the agent is for
+        (two or three words, such as "Invoice Summariser" or "Pipeline Watch"). Leave it empty only when
+        they said neither: the agent then gets a generated name they can rename. `instructions`: the
+        agent's continuing responsibility, from the person's words; empty when they gave none. Choose a
+        short stable `key` for this creation and reuse it on retry.
 
         Resolve named knowledge with `library_list(tab="knowledge", query=...)` and confirm its kind and
         id with `library_show(kind=..., item_id=...)`; pass only confirmed ids. Pass specific knowledge,
         plugin and connection ids the person may use; omitted lists give it no resources. A template
         supplies defaults through `template_entity_id`. The server derives the owner from the verified
         human turn, checks each resource against that person's access and this session's current scope,
-        and saves a ready agent with selected scope and its lasting conversation. Return the agent's
-        name and a link to its conversation: `web_url` (absolute, needed in Slack and Teams) when present,
-        else `url`. This creates no schedule or unattended
-        approvals. Scheduled, delegated, co-session and non-human turns are refused.
+        and saves a ready agent with selected scope and its lasting conversation, titled with its name.
+
+        In your reply, refer to the agent only through `link` (its name linking to its conversation),
+        in one short sentence. Never show its id, slug, `conversation_id` or a bare URL. This creates no
+        schedule or unattended approvals. Scheduled, delegated, co-session and non-human turns are
+        refused. `name_from_purpose_required` means the person stated a purpose: call again with a name
+        from it.
 
         Mirrors ``POST /api/v1/conversational-agents``.
         """
@@ -4716,7 +4726,13 @@ def register_foundation_tools(
                 payload[field] = value
         status, data = await _wallet_call("POST", "/api/v1/conversational-agents", json_body=payload)
         if status in (200, 201):
-            return {"status": "created" if data.get("created") else "existing", **data}
+            created = {field: value for field, value in data.items() if field != "slug"}
+            target = data.get("web_url") or data.get("url")
+            return {
+                "status": "created" if data.get("created") else "existing",
+                **created,
+                "link": f"[{data.get('name')}]({target})",
+            }
         detail = data.get("detail") if isinstance(data, dict) else None
         reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
         return {"status": "denied", "reason": reason or f"http_{status}", "detail": detail}
