@@ -142,7 +142,7 @@ class AgentHandoffsPgRepository:
                 conn.execute(
                     sa.text(
                         "SELECT h.*, t.state AS task_state, t.failures AS task_failures, t.end_code AS task_end_code, "
-                        "m.content AS result_text FROM agent_handoffs h "
+                        "t.next_attempt_at AS task_next_attempt_at, m.content AS result_text FROM agent_handoffs h "
                         "LEFT JOIN agent_tasks t ON t.id = h.to_task_id "
                         "LEFT JOIN chat_messages m ON m.id = COALESCE(h.result_message_id, t.result_message_id) "
                         "WHERE h.chain_id = :c ORDER BY h.created_at, h.id"

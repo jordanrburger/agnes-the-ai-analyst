@@ -10,6 +10,7 @@ const MARKS: Record<string, ChainMark> = {
   queued: { tone: 'running', label: 'Queued' },
   retrying: { tone: 'running' },
   waiting_for_permission: { tone: 'needs-you' },
+  waiting: { tone: 'waiting' },
   done: { tone: 'found', label: FINISHED_WORD },
   failed: { tone: 'failed' },
   denied: { tone: 'stopped' },

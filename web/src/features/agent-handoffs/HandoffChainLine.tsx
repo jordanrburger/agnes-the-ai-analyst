@@ -1,8 +1,9 @@
 import { ButtonInline } from '@keboola/design'
+import { useQueryClient } from '@tanstack/react-query'
 import { Fragment, useState } from 'react'
 import { StatusMark } from '../../patterns'
 import { AppLink } from '../../patterns/AppLink'
-import type { HandoffChainLineData, HandoffsApi } from './api'
+import { handoffKeys, type HandoffChainLineData, type HandoffsApi } from './api'
 import { agentHref, chainMark } from './chainStatus'
 
 const STOP_FAILED = "Couldn't stop the chain. Try again."
@@ -14,6 +15,7 @@ export const HandoffChainLine = ({
   chain: HandoffChainLineData
   api: HandoffsApi
 }) => {
+  const queryClient = useQueryClient()
   const [current, setCurrent] = useState(chain)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -25,6 +27,7 @@ export const HandoffChainLine = ({
       (next) => {
         setBusy(false)
         setCurrent(next)
+        void queryClient.invalidateQueries({ queryKey: handoffKeys.all })
       },
       () => {
         setBusy(false)

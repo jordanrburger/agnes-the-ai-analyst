@@ -631,7 +631,13 @@ def _chain_agents(rows: list[dict[str, Any]], person_id: str) -> list[dict[str, 
 
 def _chain_status(rows: list[dict[str, Any]]) -> str:
     states = {_step_status(r) for r in rows}
-    for status in ("stopped", "waiting_for_permission", "working", "failed", "denied"):
+    if "stopped" in states:
+        return "stopped"
+    if "waiting_for_permission" in states:
+        return "waiting_for_permission"
+    if states & {"working", "queued", "retrying", "waiting"}:
+        return "working"
+    for status in ("failed", "denied"):
         if status in states:
             return status
     return "done"
@@ -644,6 +650,9 @@ def _step_status(row: dict[str, Any]) -> str:
         return "denied"
     if row["state"] == "cancelled" and row.get("task_end_code") == STOPPED_CODE:
         return "stopped"
+    due = row.get("task_next_attempt_at")
+    if row["state"] == "working" and row.get("task_state") == "queued" and due is not None and due > _now():
+        return "waiting"
     return _status(row)[0] if row["state"] != "cancelled" else "failed"
 
 
@@ -656,8 +665,8 @@ def chain_view(chain_id: str, person_id: str) -> dict[str, Any]:
     return {
         "chain_id": str(chain_id),
         "agents": _chain_agents(rows, str(person_id)),
-        "status": "working" if status == "retrying" else status,
-        "stoppable": status in ("working", "waiting_for_permission", "queued", "retrying"),
+        "status": status,
+        "stoppable": status in ("working", "waiting_for_permission"),
         "session_id": rows[0].get("parent_session_id"),
         "steps": [
             {
@@ -740,6 +749,12 @@ def stop_chain(chain_id: str, person_id: str) -> dict[str, Any]:
     return chain_view(chain_id, person_id)
 
 
+def _permission_state(row: dict[str, Any]) -> str:
+    if row["state"] in ("awaiting_permission", "denied"):
+        return str(row["state"])
+    return "allowed" if row.get("to_task_id") else "cancelled"
+
+
 def message_cards(message_keys: dict[str, str], person_id: str) -> dict[str, dict[str, Any]]:
     from src.repositories.agent_conversations_pg import AGENT_POST_KEY_PREFIX
 
@@ -761,7 +776,7 @@ def message_cards(message_keys: dict[str, str], person_id: str) -> dict[str, dic
         card: dict[str, Any] = {"handoff_id": handoff_id, "permission": None, "chain": None}
         if kind == PERMISSION_KEY:
             card["permission"] = {
-                "state": row["state"],
+                "state": _permission_state(row),
                 "from_agent": agent_label(_agent(row["from_agent_id"])),
                 "to_agent": agent_label(_agent(row["to_agent_id"])),
             }

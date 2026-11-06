@@ -109,6 +109,8 @@ def test_stop_stops_every_agent_in_the_chain(world):
         session_id=world.session_id, caller_user_id=PERSON, agent_ref="Deal Desk", goal="Price the Acme deal."
     )
     service.decide_permission(started["handoff_id"], PERSON, allow=True)
+    running = service.chain_view(started["handoff_id"], PERSON)
+    assert running["status"] == "working" and running["stoppable"] is True
 
     view = service.stop_chain(started["handoff_id"], PERSON)
 

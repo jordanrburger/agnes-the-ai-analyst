@@ -9,6 +9,7 @@ export type HandoffPermission = components['schemas']['AgentHandoffPermission']
 export type PermissionDecision = components['schemas']['PermissionDecisionOut']
 
 export const handoffKeys = {
+  all: ['agent-handoff-chains'] as const,
   forAgent: (agentId: string) => ['agent-handoff-chains', 'agent', agentId] as const,
 }
 
