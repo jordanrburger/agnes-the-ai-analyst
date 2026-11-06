@@ -74,7 +74,7 @@ and `guard`, passed once as the archetype's children, keeps the leave warning.
 A `FormPage` section whose content is another pattern rather than fields (an
 `EditableRows` table saved as one draft) passes `body(onDirtyChange)` instead of
 `fields`: the section keeps its card, title and `intro`, the pattern owns its own
-submit, and the `onDirtyChange` it is handed feeds the page's leave warning.
+submit, and the `onDirtyChange` it is handed feeds the page's leave warning. A single field whose control is another pattern (rows that build one value saved with the section's other fields) is a `kind: 'custom'` field instead: its `render({ value, onChange })` keeps the value a string the form saves; never use it for a single control a declared kind already covers.
 Import
 `ProseView` from `patterns/ProseView`, not the barrel, for the same reason as
 `FormPage`. Its renderer is exported from the same module as `ProseBlock`:
@@ -215,12 +215,12 @@ Inside `web/src/features/`, a page's parts are built from `@keboola/design`
 components (`Card`, `Button`, `field.SelectField`, `TextInput`, `Textarea`,
 `Table`, `Label`, `Collapsible`, `Kbd`, `Separator`) — never a native
 `<select>`, `<input>`, `<button>`, `<table>`, `<textarea>`, `<label>`,
-`<details>`, `<kbd>` or `<hr>`. A link is the router's `Link` for an in-app
-path and the design-system `Link` only for an external URL (it opens a new
-tab), never a native `<a>`. Never a `.css` import, never a new `stylesheets` entry in
+`<details>`, `<kbd>` or `<hr>`. A link is `AppLink` from the patterns: an
+in-app path navigates without a reload, and an external URL, mailto, a
+download or a new-tab link falls through to the browser; never a native `<a>`.
+Never a `.css` import, never a new `stylesheets` entry in
 `web/pages/`. ESLint and `web/src/design-system-baseline.test.ts`
-enforce this, except which `Link` a destination gets: that one is the
-reviewer's call. `web/design-system-baseline.json` holds the pages that
+enforce this. `web/design-system-baseline.json` holds the pages that
 predate the rule, counts their native elements per tag, and only shrinks.
 
 ## Loading is the archetype's job
@@ -265,3 +265,5 @@ A route that genuinely cannot compose from an archetype is allowlisted in
 characters — "special" is not a reason). This is expected to stay a short
 list, on the order of three entries in total; reaching for it as the default
 answer defeats the guard.
+
+A `DetailPage` view retains its inactive form sections with `hidden` on their descriptors rather than removing them. View changes use `UrlTabs`; hidden sections do not participate in expand/collapse-all.

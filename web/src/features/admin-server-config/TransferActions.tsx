@@ -1,6 +1,7 @@
-import { Button, Checkbox, FileUpload, Textarea, copyToClipboard } from '@keboola/design'
+import { Button, Checkbox, FileUpload, Textarea } from '@keboola/design'
 import { useState } from 'react'
 import { DialogShell } from '../../patterns/DialogShell'
+import { useCopy } from '../../patterns/useCopy'
 import {
   SettingsConfirmationRequired,
   shownValue,
@@ -15,6 +16,7 @@ import {
   planImport,
   type ImportPlan,
 } from './transfer'
+import { pluralize } from '../../patterns/pluralize'
 
 function download(filename: string, content: string) {
   const url = URL.createObjectURL(new Blob([content], { type: 'text/yaml' }))
@@ -53,7 +55,7 @@ export function TransferActions({
   const [files, setFiles] = useState<File[]>([])
   const [plan, setPlan] = useState<ImportPlan | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [copied, setCopied] = useState(false)
+  const { copy, copied } = useCopy()
   const [saving, setSaving] = useState(false)
   const [done, setDone] = useState<string | null>(null)
   const [asked, setAsked] = useState<SettingsConfirmationRequired | null>(null)
@@ -123,13 +125,7 @@ export function TransferActions({
             <Button variant="invisible" onClick={() => setExporting(false)}>
               Close
             </Button>
-            <Button
-              variant="secondary"
-              onClick={() => {
-                void copyToClipboard(text)
-                setCopied(true)
-              }}
-            >
+            <Button variant="secondary" onClick={() => void copy(text)}>
               {copied ? 'Copied' : 'Copy'}
             </Button>
             <Button onClick={() => download(`server-config-${today}.yaml`, text)}>Download</Button>
@@ -138,8 +134,8 @@ export function TransferActions({
       >
         <div className="tw:flex tw:flex-col tw:gap-3">
           <p className="tw:m-0">
-            {count} setting{count === 1 ? ' differs' : 's differ'} from the defaults. Download them
-            as a backup, or to set up another instance the same way with Import. Secrets and
+            {pluralize(count, 'setting differs', 'settings differ')} from the defaults. Download
+            them as a backup, or to set up another instance the same way with Import. Secrets and
             settings fixed by the server aren't included.
           </p>
           <pre
@@ -189,7 +185,7 @@ export function TransferActions({
                   ? 'Saving…'
                   : asked
                     ? 'Confirm and save'
-                    : `Save ${toApply} change${toApply === 1 ? '' : 's'}`}
+                    : `Save ${pluralize(toApply, 'change')}`}
               </Button>
             ) : (
               <Button
@@ -259,10 +255,7 @@ export function TransferActions({
               role="status"
             >
               <p className="tw:m-0">
-                <strong>
-                  {toApply} change{toApply === 1 ? '' : 's'}
-                </strong>{' '}
-                to save.
+                <strong>{pluralize(toApply, 'change')}</strong> to save.
                 {plan.same.length > 0 && ` Already the same here: ${plan.same.join(', ')}.`}
               </p>
               <ul className="tw:m-0 tw:mt-2">

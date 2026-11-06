@@ -4,7 +4,7 @@ import logging
 from typing import Any, Literal, NoReturn
 
 import duckdb
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 
 from app.auth.access import has_explicit_grant, is_user_admin, require_admin
 from app.auth.dependencies import _get_db, get_current_user
@@ -252,6 +252,13 @@ def require_super_admin(
 
     if elevation_paused():
         _refuse("admin_elevation_paused")
+    return user
+
+
+def require_super_admin_not_agent_token(request: Request, user=Depends(require_super_admin)):
+    from app.auth.dependencies import refuse_agent_surface_credential
+
+    refuse_agent_surface_credential(request)
     return user
 
 

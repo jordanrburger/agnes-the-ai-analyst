@@ -10,6 +10,8 @@ MAX_EXCLUDE_PATTERNS = 200
 MAX_EXCLUDE_PATTERN_CHARS = 512
 EXCLUDED_STATUS = "skipped-excluded"
 
+ExcludedSelection = dict[str, list[list[str]]]
+
 
 class PruneRefused(Exception):
     def __init__(self, error: str, message: str) -> None:
@@ -154,35 +156,62 @@ def included_files(
             docs_state[file_id] = {"status": EXCLUDED_STATUS, "at": datetime.now(UTC).isoformat()}
 
 
-def shared_collection_ids(connection: dict[str, Any]) -> set[str]:
-    from src.repositories import source_connections_repo
-
-    own = set(collection_ids_for(connection))
-    shared: set[str] = set()
-    for other in source_connections_repo().list(source_type="sharepoint"):
-        if str(other.get("id")) != str(connection.get("id")):
-            shared |= own & set(collection_ids_for(other))
-    return shared
-
-
-_EXCLUDED_WHERE = "f.corpus_id = ANY(:corpus_ids) AND f.path ILIKE ANY(:likes)"
-
-
-def _excluded_params(corpus_ids: list[str], patterns: Sequence[str]) -> dict[str, Any]:
-    return {"corpus_ids": corpus_ids, "likes": [glob_to_like(p) for p in patterns]}
+def _excluded_where(selection: ExcludedSelection, alias: str = "f") -> tuple[str, dict[str, Any]]:
+    clauses: list[str] = []
+    params: dict[str, Any] = {}
+    for index, (corpus_id, pattern_sets) in enumerate(selection.items()):
+        params[f"corpus_{index}"] = corpus_id
+        matches = []
+        for set_index, patterns in enumerate(pattern_sets):
+            params[f"likes_{index}_{set_index}"] = [glob_to_like(p) for p in patterns]
+            matches.append(f"{alias}.path ILIKE ANY(:likes_{index}_{set_index})")
+        clauses.append(f"({alias}.corpus_id = :corpus_{index} AND {' AND '.join(matches)})")
+    return f"({' OR '.join(clauses)})" if clauses else "false", params
 
 
-def _count_excluded(conn: Any, params: dict[str, Any]) -> dict[str, int]:
+def _has_kept_copy(selection: ExcludedSelection) -> str:
+    kept_where, _ = _excluded_where(selection, alias="k")
+    return (
+        "EXISTS (SELECT 1 FROM corpus_file_sources own "
+        "JOIN corpus_file_sources copy ON copy.corpus_id = own.corpus_id "
+        "AND copy.source_doc_id = own.source_doc_id AND copy.corpus_file_id <> own.corpus_file_id "
+        "JOIN corpus_files k ON k.id = copy.corpus_file_id "
+        f"WHERE own.corpus_file_id = f.id AND ({kept_where}) IS NOT TRUE "
+        "AND (k.processing_status = 'indexed' OR EXISTS (SELECT 1 FROM sharepoint_connection_state s "
+        "WHERE s.kind = 'facts' AND s.payload -> 'docs' -> k.id ->> 'status' = 'done') "
+        "OR k.id = ANY(:legacy_done)))"
+    )
+
+
+def file_sources_present(conn: Any) -> bool:
+    if not conn.execute(sa.text("SELECT to_regclass('corpus_file_sources') IS NOT NULL")).scalar():
+        return False
+    return bool(conn.execute(sa.text("SELECT EXISTS (SELECT 1 FROM corpus_file_sources)")).scalar())
+
+
+def count_excluded(conn: Any, selection: ExcludedSelection, legacy_done: Sequence[str] = ()) -> dict[str, int]:
+    where, params = _excluded_where(selection)
     row = conn.execute(
         sa.text(
-            "SELECT count(*) AS files, count(cc.n) AS with_claims, coalesce(sum(cc.n), 0) AS claims "
+            "SELECT count(*) FILTER (WHERE NOT kept.is_kept) AS files, "
+            "count(cc.n) FILTER (WHERE NOT kept.is_kept) AS with_claims, "
+            "coalesce(sum(cc.n) FILTER (WHERE NOT kept.is_kept), 0) AS claims, "
+            "count(cc.n) FILTER (WHERE kept.is_kept) AS files_kept, "
+            "coalesce(sum(cc.n) FILTER (WHERE kept.is_kept), 0) AS claims_kept "
             "FROM corpus_files f LEFT JOIN LATERAL "
             "(SELECT count(*) AS n FROM claims c WHERE c.corpus_file_id = f.id HAVING count(*) > 0) cc ON true "
-            f"WHERE {_EXCLUDED_WHERE}"
+            f"CROSS JOIN LATERAL (SELECT cc.n IS NOT NULL AND {_has_kept_copy(selection)} AS is_kept) kept "
+            f"WHERE {where}"
         ),
-        params,
+        {**params, "legacy_done": list(legacy_done)},
     ).one()
-    return {"files_excluded": int(row[0]), "files_with_claims": int(row[1]), "claims": int(row[2])}
+    return {
+        "files_excluded": int(row[0]),
+        "files_with_claims": int(row[1]),
+        "claims": int(row[2]),
+        "files_kept_for_copy": int(row[3]),
+        "claims_kept_for_copy": int(row[4]),
+    }
 
 
 def excluded_path_filter(connection: dict[str, Any]) -> dict[str, Any]:
@@ -190,13 +219,15 @@ def excluded_path_filter(connection: dict[str, Any]) -> dict[str, Any]:
     return {"excluded_path_likes": [glob_to_like(p) for p in patterns]} if patterns else {}
 
 
-def _next_files_with_claims(conn: Any, params: dict[str, Any], limit: int) -> list[str]:
+def _next_files_with_claims(conn: Any, selection: ExcludedSelection, limit: int) -> list[str]:
+    where, params = _excluded_where(selection)
     rows = conn.execute(
         sa.text(
-            f"SELECT f.id FROM corpus_files f WHERE {_EXCLUDED_WHERE} "
-            "AND EXISTS (SELECT 1 FROM claims c WHERE c.corpus_file_id = f.id) ORDER BY f.id LIMIT :limit"
+            f"SELECT f.id FROM corpus_files f WHERE {where} "
+            "AND EXISTS (SELECT 1 FROM claims c WHERE c.corpus_file_id = f.id) "
+            f"AND NOT {_has_kept_copy(selection)} ORDER BY f.id LIMIT :limit"
         ),
-        {**params, "limit": limit},
+        {**params, "limit": limit, "legacy_done": []},
     ).all()
     return [str(r[0]) for r in rows]
 
@@ -213,12 +244,12 @@ _ORPHAN_NODES = (
 )
 
 
-def sweep_orphans_chunk(*, limit: int, grace_seconds: int | None = None) -> dict[str, Any]:
+def sweep_orphans_chunk(*, limit: int, grace_seconds: int | None = None, engine: Any = None) -> dict[str, Any]:
     from src.db_pg import get_engine
     from src.repositories.graph_pg import _ORPHAN_SWEEP_GRACE_S, _SWEEP_LOCK_ID
 
     grace = _ORPHAN_SWEEP_GRACE_S if grace_seconds is None else grace_seconds
-    with get_engine().begin() as conn:
+    with (engine or get_engine()).begin() as conn:
         if not conn.execute(sa.text("SELECT pg_try_advisory_xact_lock(:key)"), {"key": _SWEEP_LOCK_ID}).scalar():
             return {"edges_deleted": 0, "nodes_deleted": 0, "skipped": True}
         edges = conn.execute(
@@ -233,16 +264,20 @@ def sweep_orphans_chunk(*, limit: int, grace_seconds: int | None = None) -> dict
     return {"edges_deleted": len(edges), "nodes_deleted": len(nodes), "skipped": False}
 
 
-def _refuse_while_extracting(connection_id: str) -> None:
+def _refuse_while_extracting(connection_ids: Iterable[str]) -> None:
     from connectors.sharepoint.facts_extraction import load_state
     from connectors.sharepoint.state_store import any_facts_pass_running
 
-    if any_facts_pass_running(connection_id):
+    connection_ids = list(connection_ids)
+    running = [connection_id for connection_id in connection_ids if any_facts_pass_running(connection_id)]
+    if running:
         raise PruneRefused(
-            "facts_extraction_running", "A facts-extraction pass is running for this connection; try again after it."
+            "facts_extraction_running",
+            f"A facts-extraction pass is running for connection {', '.join(running)}; try again after it.",
         )
     in_flight = sum(
         1
+        for connection_id in connection_ids
         for entry in (load_state(connection_id).get("docs") or {}).values()
         if isinstance(entry, dict) and entry.get("status") == "batch-submitted"
     )
@@ -253,47 +288,84 @@ def _refuse_while_extracting(connection_id: str) -> None:
         )
 
 
+def _unimported_done(connection_ids: Iterable[str]) -> list[str]:
+    from connectors.sharepoint.state_store import unimported_legacy
+
+    done: set[str] = set()
+    for connection_id in connection_ids:
+        docs = (unimported_legacy("facts", connection_id) or {}).get("docs") or {}
+        done.update(str(k) for k, v in docs.items() if isinstance(v, dict) and v.get("status") == "done")
+    return sorted(done)
+
+
+def _prune_plan(connection: dict[str, Any]) -> tuple[ExcludedSelection, set[str], int]:
+    from src.repositories import source_connections_repo
+
+    connection_id = str(connection.get("id"))
+    patterns = resolve_exclude_paths(connection)
+    others = [o for o in source_connections_repo().list(source_type="sharepoint") if str(o.get("id")) != connection_id]
+    selection: ExcludedSelection = {}
+    feeding = {connection_id}
+    skipped = 0
+    for corpus_id in collection_ids_for(connection):
+        sharing = [o for o in others if corpus_id in collection_ids_for(o)]
+        other_sets = [resolve_exclude_paths(o) for o in sharing]
+        if not all(other_sets):
+            skipped += 1
+            continue
+        selection[corpus_id] = [patterns, *other_sets]
+        feeding |= {str(o.get("id")) for o in sharing}
+    return selection, feeding, skipped
+
+
+def prune_excluded_chunk(
+    engine: Any, graph: Any, selection: ExcludedSelection, *, max_files: int, sweep_limit: int
+) -> dict[str, Any]:
+    with engine.connect() as conn:
+        batch = _next_files_with_claims(conn, selection, max_files + 1)
+    more_files = len(batch) > max_files
+    batch = batch[:max_files]
+    claims_deleted = sum(graph.delete_claims_for_file(file_id) for file_id in batch)
+    sweep: dict[str, Any] = {"edges_deleted": 0, "nodes_deleted": 0, "skipped": False}
+    if not more_files:
+        sweep = sweep_orphans_chunk(limit=sweep_limit, engine=engine)
+    swept = sweep["edges_deleted"] + sweep["nodes_deleted"]
+    done = not batch and not sweep["skipped"] and swept == 0
+    chunk: dict[str, Any] = {
+        "files_pruned": len(batch),
+        "claims_deleted": claims_deleted,
+        "more_files": more_files,
+        "edges_swept": sweep["edges_deleted"],
+        "nodes_swept": sweep["nodes_deleted"],
+        "sweep_skipped": bool(sweep["skipped"]),
+        "done": done,
+    }
+    if done:
+        with engine.connect() as conn:
+            counts = count_excluded(conn, selection)
+        chunk["files_kept_for_copy"] = counts["files_kept_for_copy"]
+        chunk["claims_kept_for_copy"] = counts["claims_kept_for_copy"]
+    return chunk
+
+
 def prune_excluded_evidence(
     connection: dict[str, Any], *, dry_run: bool, max_files: int, sweep_limit: int
 ) -> dict[str, Any]:
     from src.db_pg import get_engine
     from src.repositories import graph_repo
 
-    connection_id = str(connection.get("id"))
-    patterns = resolve_exclude_paths(connection)
-    shared = shared_collection_ids(connection)
-    corpus_ids = [cid for cid in collection_ids_for(connection) if cid not in shared]
-    params = _excluded_params(corpus_ids, patterns)
+    selection, feeding, skipped = _prune_plan(connection)
     summary: dict[str, Any] = {
-        "connection_id": connection_id,
+        "connection_id": str(connection.get("id")),
         "dry_run": dry_run,
-        "patterns": len(patterns),
-        "shared_collections_skipped": len(shared),
+        "patterns": len(resolve_exclude_paths(connection)),
+        "shared_collections_skipped": skipped,
     }
+    engine = get_engine()
     if dry_run:
-        with get_engine().connect() as conn:
-            summary.update(_count_excluded(conn, params))
+        with engine.connect() as conn:
+            summary.update(count_excluded(conn, selection, _unimported_done(feeding)))
         return summary
-    _refuse_while_extracting(connection_id)
-    with get_engine().connect() as conn:
-        batch = _next_files_with_claims(conn, params, max_files + 1)
-    more_files = len(batch) > max_files
-    batch = batch[:max_files]
-    graph = graph_repo()
-    claims_deleted = sum(graph.delete_claims_for_file(file_id) for file_id in batch)
-    sweep: dict[str, Any] = {"edges_deleted": 0, "nodes_deleted": 0, "skipped": False}
-    if not more_files:
-        sweep = sweep_orphans_chunk(limit=sweep_limit)
-    swept = sweep["edges_deleted"] + sweep["nodes_deleted"]
-    summary.update(
-        {
-            "files_pruned": len(batch),
-            "claims_deleted": claims_deleted,
-            "more_files": more_files,
-            "edges_swept": sweep["edges_deleted"],
-            "nodes_swept": sweep["nodes_deleted"],
-            "sweep_skipped": bool(sweep["skipped"]),
-            "done": not batch and not sweep["skipped"] and swept == 0,
-        }
-    )
+    _refuse_while_extracting(sorted(feeding))
+    summary.update(prune_excluded_chunk(engine, graph_repo(), selection, max_files=max_files, sweep_limit=sweep_limit))
     return summary

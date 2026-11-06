@@ -509,6 +509,12 @@ class TestAuthImportToken:
         # token was issued for, so `get_token()` never sends it elsewhere.
         assert data == {"access_token": token, "email": "bob@example.com", "server": "http://example.test"}
 
+    def test_import_token_refused_before_saving_the_server(self, tmp_path):
+        result = runner.invoke(app, ["auth", "import-token", "--token", "not-a-jwt", "--server", "http://example.test"])
+
+        assert result.exit_code == 1
+        assert not (tmp_path / "config" / "config.yaml").exists()
+
     def test_import_token_asks_for_the_token_without_echo_when_omitted(self, tmp_path, monkeypatch):
         monkeypatch.setenv("AGNES_SERVER", "http://example.test")
         token = self._make_jwt(email="bob@example.com")

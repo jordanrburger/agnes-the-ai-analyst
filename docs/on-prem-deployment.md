@@ -413,6 +413,16 @@ the orchestrator attaches into it. Postgres holds app-state; DuckDB holds
 analytics; the two coexist by design, on every install. `config/.env.template`
 puts it plainly: *"Analytics is always DuckDB either way."*
 
+**If `app` refuses to start with a schema error**, read the message first: the
+image never serves on a schema it cannot trust. `AGNES_PG_AUTO_MIGRATE=0` stops the
+app migrating at boot, for a pipeline that runs `python -m app.db_migrate` itself; it
+then refuses a database behind or ahead of the image, and a database whose
+renumbered-revision repair has not passed its schema check. Steps for each message
+are in [`docs/migrations.md`](migrations.md), under *When the boot refuses after a
+repair*. `AGNES_SKIP_PG_REVISION_CHECK=1` boots past every one of these checks, for
+an emergency only: the schema may be missing what the message named, so remove it
+as soon as the database is fixed.
+
 Confirm before continuing:
 
 ```bash
@@ -644,9 +654,7 @@ than a stray local DuckDB file:
 docker compose exec app agnes admin break-glass grant-admin someone@example.com --yes
 ```
 
-`email` magic-link is excluded from the default set on purpose — the verify
-link is single-use and corporate mail scanners burn it before the human clicks.
-If you want it, list it explicitly and point `SMTP_HOST` at your own relay;
+`email` magic-link is excluded from the default set. If you want it, list it explicitly and point `SMTP_HOST` at your own relay;
 SMTP is the only transport, so an internal Exchange or Postfix works and no
 external mail API is involved.
 
@@ -1549,8 +1557,9 @@ cannot work for them. Templates are in
 | DuckDB extension repository | every boot, per remote-mode source | Not with a `local` source. Otherwise vendoring, which is unimplemented. |
 | Model provider API | chat, and the Artifacts security check (`artifacts.code_review`, on by default) | Not on the chat surface. The `ai:` block is redirectable. The Artifacts check can be switched off with `artifacts.code_review.enabled: false`; an admin then approves each viewer-data version by hand. |
 | Model provider API (document processing) | Collection image transcription, scanned-PDF OCR, document anonymization, fact extraction and knowledge digests | Image uploads: set `extraction.image_transcription.enabled: false` (default on). Scans: `extraction.scan_ocr.enabled: false` (default off). Images and scans share the scan-OCR provider ladder. Fact extraction and knowledge digests have their own switches. Anonymization is configured per scope; disabling it leaves content unanonymized. These calls send document content to the selected provider. |
-| Gemini API (`generativelanguage.googleapis.com`), OpenAI API (`api.openai.com`) and Gemini on Vertex AI (`aiplatform.googleapis.com` or the configured region's host) | Only with the `inprocess_llm_runtime` switch on and `ai.provider` set to `google`, `openai`, or `vertex` with a `gemini-*` model: the prompts and structured answers of the server's own calls configured under `ai:`, and of the personal artifact agent's wakes when `personal_agent.model` is not Claude, sent from the API server and worker processes. The Gemini API and OpenAI get the AI key (`ai/api_key`) in a request header; Vertex gets the server's Google credentials. Retention and processing location follow the provider's API terms | Leave the switch off, or keep `ai.provider` on `anthropic`, on `vertex` with a Claude model, or on `openai_compat` pointed at an internal endpoint (vLLM, LiteLLM). |
+| Gemini API (`generativelanguage.googleapis.com`), OpenAI API (`api.openai.com`) and Gemini on Vertex AI (`aiplatform.googleapis.com` or the configured region's host) | Only with the `inprocess_llm_runtime` switch on and `ai.provider` set to `google`, `openai`, or `vertex` with a `gemini-*` model, or with `llm_model_routing` on and a route or tier on a model a named provider (`ai.providers`) of one of those kinds serves: the prompts and structured answers of the server's own calls configured under `ai:`, and of the personal artifact agent's wakes when `personal_agent.model` is not Claude, sent from the API server and worker processes. The Gemini API and OpenAI get the AI key (`ai/api_key`), or a named provider's own key (`ai/providers/<name>/api_key`), in a request header; Vertex gets the server's Google credentials. Retention and processing location follow the provider's API terms | Leave the switch off, or keep `ai.provider` on `anthropic`, on `vertex` with a Claude model, or on `openai_compat` pointed at an internal endpoint (vLLM, LiteLLM), and add no named provider of those kinds. A named provider the instance does not use yet is saved only after an admin acknowledges it as a new subprocessor. |
 | Slack API (`slack.com`) | Only with `autonomous_agent` on and Slack configured: a title and a link to the agent's message in Agnes, sent as a DM to a person who linked Slack. Never the message content | Leave Slack unconfigured or `autonomous_agent` off; the message stays in Agnes and the conversation notes that Slack was skipped. |
+| Search model endpoints (the hosts in `search.embeddings.url` and `search.reranker.url`) | Only with the `better_search` switch on and an endpoint set: at indexing, the worker sends each artifact's section text (its home document and its pages, titles and heading paths included) to the embeddings endpoint; at search, the API server sends the query text to the embeddings endpoint and the query with the leading results' titles and passages to the re-ranker. The optional key is the vault secret `search/api_key`, sent as a bearer token. A host must be on `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`; no redirects are followed | Run both models inside your network (the intended setup), or leave the endpoints empty or the switch off; search then ranks by words alone. |
 | Hugging Face Hub (`huggingface.co`) | Not on the standard image: the default embedding model's weights (bge-small, used for Collections search and session-analysis topics) are in the image, so it loads with no network. Only when `AGNES_EMBED_MODEL` names another model, or on the `-rich` image when Docling fetches its layout models on first use | Keep the default model. For another model or Docling, pre-populate `HF_HOME` (`/opt/agnes-models/huggingface`) from a host that can reach the hub. Blocked with an empty cache, embedding degrades until the worker restarts and the page says so. |
 | Public ACME CA | Caddy, for the Artifacts reader host, only while `AGNES_ARTIFACTS_HOST` is set and no loaded certificate covers it (Phase 4 path) | Set `AGNES_ARTIFACTS_HOST` in `.env` before the rotator's first run, so the first CSR and certificate already carry it. On an instance whose certificate predates it, expect the attempts until the re-issued certificate is loaded. |
 | Google Fonts API (`fonts.googleapis.com`) | no browser: a design system's Google Fonts stylesheet is accepted when saved but never loaded by a page or a preview | None; the bundled self-hosted fonts need no host. |
@@ -1635,7 +1644,8 @@ Things the managed path provides that you now own:
 - **Postgres and container sizing.** See Phase 2.
 - **The watchdog and DB-backup systemd units.** These ship with the Terraform
   module, not with the compose path, and their scripts are cloud-agnostic —
-  worth lifting rather than rewriting.
+  worth lifting rather than rewriting. The DB-backup script needs GNU coreutils
+  8.31 or newer on the host.
 - **An object store.** None is bundled. Artifacts use local disk or a store
   you run (the [SeaweedFS overlay](#artifacts) is documented, not shipped), and
   there is no object versioning as on the GCP bucket.

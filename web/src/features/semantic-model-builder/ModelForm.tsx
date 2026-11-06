@@ -18,6 +18,7 @@ import {
   type MetricDraft,
   type ModelDraft,
 } from './draft'
+import { pluralize } from '../../patterns/pluralize'
 
 export interface ModelFormProps {
   draft: ModelDraft
@@ -34,7 +35,7 @@ function removeAt<T>(rows: T[], index: number): T[] {
 }
 
 function count(n: number, one: string, many: string): string {
-  return `${n} ${n === 1 ? one : many}`
+  return pluralize(n, one, many)
 }
 
 function TextField({

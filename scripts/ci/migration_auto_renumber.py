@@ -5,14 +5,19 @@ The migration-renumber workflow runs four steps after a migration lands on main:
   select  lists the open, non-draft pull requests from this repository whose own revisions
           no longer sit on main's head (a fork, a stacked pull request, a reused id or the
           `no-auto-renumber` label keeps a pull request on the comment-only notice);
-  prepare merges main into the pull request with `renumber_migration.py --merge` and refuses
-          when that merge conflicts anywhere but migrations/HEAD, or when a pushed copy could
-          not be repaired; it reads revision files as data and never runs the branch's code;
+  prepare refuses, from git objects and before reading or writing a file, a branch with a
+          symlink that main does not have at the same path with the same target; merges main
+          into the pull request with `renumber_migration.py --merge` and refuses when that merge
+          conflicts anywhere but migrations/HEAD, or when a pushed copy could not be repaired; it
+          reads revision files as data and never runs the branch's code;
   prove   runs the checks a person would, executing the branch's code in a job that holds a
           read-only token: one Alembic head, the revision ratchet, an upgrade from an empty
           database, and an upgrade from each old id through its boot repair, on Postgres;
-  push    prepares again with main's copy of this script, pushes only when the tree matches the
-          proven one and the branch has not moved, never by force, and comments the outcome.
+  push    prepares again with main's copy of this script and commits, on the Actions token, only
+          when the tree matches the proven one; copies that commit into a new bare repository the
+          pull request never touched; mints a GitHub App token and pushes from there, the one step
+          that receives it, never by force, so a branch that moved is left alone; and comments the
+          outcome.
 """
 
 from __future__ import annotations
@@ -32,6 +37,7 @@ from scripts.ci.migration_reparent_notice import (
     collision_notice,
     fetch_heads,
     open_prs,
+    own_revision_paths,
     version_blobs,
 )
 from scripts.dev.renumber_migration import (
@@ -50,6 +56,10 @@ MARKER = "<!-- migration-auto-renumber:{head}:{sha} -->"
 BOT_NAME = "github-actions[bot]"
 BOT_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com"
 READY = "ready"
+COMMITTED = "commit.json"
+PUSH_REPO = "repo.git"
+SYMLINK_MODE = "120000"
+MAX_NAMED_SYMLINKS = 20
 FOOTER = "\n\n_Posted by the migration-renumber workflow._"
 
 
@@ -66,8 +76,8 @@ def _git(checkout: Path, *args: str) -> str:
     return result.stdout
 
 
-def stale(base: dict, branch: dict, head: str) -> bool:
-    if collision_notice(base, branch) or not any(rid not in base for rid in branch):
+def stale(base: dict, branch: dict, head: str, own_paths: frozenset[str]) -> bool:
+    if not own_paths or collision_notice(base, branch, own_paths) or not any(rid not in base for rid in branch):
         return False
     return own_chain(base, branch)[0].parents != (head,)
 
@@ -84,7 +94,9 @@ def select(repo: str, checkout: Path, base: str, base_branch: str) -> list[dict[
             continue
         ref = PR_REF.format(n=pr.number)
         try:
-            if version_blobs(checkout, ref) <= base_blobs or not stale(base_revs, base_revisions(checkout, ref), head):
+            if version_blobs(checkout, ref) <= base_blobs or not stale(
+                base_revs, base_revisions(checkout, ref), head, own_revision_paths(repo, pr.number)
+            ):
                 continue
         except (RenumberError, SyntaxError, ValueError, KeyError) as exc:
             print(f"#{pr.number}: left to the notice, {exc}", file=sys.stderr)
@@ -100,12 +112,44 @@ def _bot_identity() -> None:
         os.environ[f"GIT_{role}_EMAIL"] = BOT_EMAIL
 
 
+def _symlinks(checkout: Path, treeish: str) -> dict[str, str]:
+    links: dict[str, str] = {}
+    for line in _git(checkout, "ls-tree", "-r", "--full-tree", treeish).splitlines():
+        meta, path = line.split("\t", 1)
+        mode, _, blob = meta.split()
+        if mode == SYMLINK_MODE:
+            links[path] = blob
+    return links
+
+
+def _symlinks_beyond(checkout: Path, treeish: str, base_links: dict[str, str]) -> list[str]:
+    return sorted(path for path, blob in _symlinks(checkout, treeish).items() if base_links.get(path) != blob)
+
+
+def _symlink_refusal(paths: list[str]) -> dict[str, Any]:
+    names = ", ".join(f"`{path}`" for path in paths[:MAX_NAMED_SYMLINKS])
+    more = f" and {len(paths) - MAX_NAMED_SYMLINKS} more" if len(paths) > MAX_NAMED_SYMLINKS else ""
+    return {
+        "status": "symlinks",
+        "detail": (
+            f"the branch has symlinks that main does not have at the same path with the same target: {names}{more}. "
+            "This workflow would follow them while it holds its push token, so it leaves this branch for you to "
+            "renumber by hand"
+        ),
+        "symlinks": paths,
+    }
+
+
 def prepare(checkout: Path, branch: str, head_sha: str, base_sha: str) -> dict[str, Any]:
     _bot_identity()
     _git(checkout, "check-ref-format", "--branch", branch)
     remote = _git(checkout, "rev-parse", f"refs/remotes/origin/{branch}").strip()
     if remote != head_sha:
         return {"status": "moved", "detail": f"`{branch}` moved to {remote[:9]} after {head_sha[:9]} was selected"}
+    base_links = _symlinks(checkout, base_sha)
+    foreign = _symlinks_beyond(checkout, head_sha, base_links)
+    if foreign:
+        return _symlink_refusal(foreign)
     _git(checkout, "checkout", "-q", "-B", branch, head_sha)
     blocking = conflicts_beyond_renumber(checkout, head_sha, base_sha)
     if blocking:
@@ -120,9 +164,13 @@ def prepare(checkout: Path, branch: str, head_sha: str, base_sha: str) -> dict[s
     ]
     if not moved:
         return {"status": "noop", "detail": "the branch already sits on main's head"}
+    tree = _git(checkout, "write-tree").strip()
+    foreign = _symlinks_beyond(checkout, tree, base_links)
+    if foreign:
+        return _symlink_refusal(foreign)
     return {
         "status": READY,
-        "tree": _git(checkout, "write-tree").strip(),
+        "tree": tree,
         "base_head": result.base_head,
         "head": result.moves[-1].new_id,
         "moves": [
@@ -247,8 +295,9 @@ def success_comment(prepared: dict[str, Any], proof: dict[str, Any], sha: str, b
         f"{_moves_table(prepared)}\n\n"
         f"Proven before the push ([run]({run_url})):\n\n{_proof_lines(proof)}\n\n"
         "Pull before you push again (`git pull --no-rebase`): a push that does not contain this commit is "
-        "rejected. The new head needs CI and an approval again; auto-merge stays armed if it was. Add the "
-        f"`{OPT_OUT_LABEL}` label to keep the workflow off this pull request."
+        "rejected. CI runs again on the new head. A person's approval carries over; an approval from Devin's "
+        "verdict is withdrawn and comes back once Devin has analysed the new head clean. Auto-merge stays armed "
+        f"if it was. Add the `{OPT_OUT_LABEL}` label to keep the workflow off this pull request."
         f"\n\n{MARKER.format(head=prepared['head'], sha=sha)}{FOOTER}"
     )
 
@@ -276,7 +325,7 @@ def _load(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _push_ready(
+def _commit_ready(
     checkout: Path, branch: str, head_sha: str, base_sha: str, proven: dict[str, Any]
 ) -> tuple[str, dict[str, Any]]:
     again = prepare(checkout, branch, head_sha, base_sha)
@@ -292,44 +341,79 @@ def _push_ready(
     parents = _git(checkout, "rev-list", "--parents", "-n", "1", "HEAD").split()[1:]
     if parents != [head_sha, base_sha] or _git(checkout, "rev-parse", "HEAD^{tree}").strip() != again["tree"]:
         raise RenumberError(f"the commit has parents {parents} and is not the proven tree")
-    sha = _git(checkout, "rev-parse", "HEAD").strip()
-    _git(checkout, "push", "-q", "origin", f"{sha}:refs/heads/{branch}")
-    return sha, again
+    return _git(checkout, "rev-parse", "HEAD").strip(), again
 
 
-def push(args: argparse.Namespace) -> int:
+def _copy_to_clean_repo(checkout: Path, branch: str, sha: str, clean: Path) -> None:
+    clean.mkdir(parents=True)
+    _git(clean, "init", "-q", "--bare", "--template=")
+    _git(clean, "fetch", "-q", "--no-tags", str(checkout), f"refs/heads/{branch}:refs/heads/renumbered")
+    if _git(clean, "rev-parse", "refs/heads/renumbered").strip() != sha:
+        raise RenumberError(f"the clean repository did not receive {sha}")
+
+
+def _leave_alone(args: argparse.Namespace, checkout: Path, reason: str) -> int:
+    print(f"#{args.number}: {reason}")
+    _summary(reason)
+    if args.number:
+        return notice_cli.run(args.repo, checkout, args.base_sha, "main", False, only=args.number, reason=reason)
+    return 0
+
+
+def commit(args: argparse.Namespace) -> int:
     checkout = Path(args.checkout).resolve()
+    push_dir = Path(args.push_dir)
     proven = _load(Path(args.prepared))
     proof = _load(Path(args.proof))
-    reason = ""
-    sha = ""
-    pushed: dict[str, Any] | None = None
     if not args.can_push:
         reason = (
             "The migration-renumber workflow has no push credential here (the `migration-renumber` "
-            "environment's `MIGRATION_RENUMBER_TOKEN`, released to main only), so it renumbers nothing."
+            "environment's GitHub App, `MIGRATION_RENUMBER_APP_CLIENT_ID` and "
+            "`MIGRATION_RENUMBER_APP_PRIVATE_KEY`, released to main only), so it renumbers nothing."
         )
     elif proven is None or proven.get("status") != READY or proof is None or not proof.get("passed"):
         reason = refusal_reason(proven, proof, args.run_url)
     else:
         try:
-            sha, pushed = _push_ready(checkout, args.branch, args.head_sha, args.base_sha, proven)
+            sha, committed = _commit_ready(checkout, args.branch, args.head_sha, args.base_sha, proven)
+            _copy_to_clean_repo(checkout, args.branch, sha, push_dir / PUSH_REPO)
         except (RenumberError, SyntaxError, ValueError, KeyError) as exc:
             reason = refusal_reason(proven, {**proof, "detail": str(exc)}, args.run_url)
-    if sha and pushed is not None and proof is not None:
-        body = success_comment(pushed, proof, sha, args.base_sha, args.run_url)
-        print(f"#{args.number}: pushed {sha[:9]} onto {args.branch}")
-        _summary(body)
-        if args.number:
-            posted = _run(["gh", "api", f"repos/{args.repo}/issues/{args.number}/comments", "-f", f"body={body}"])
-            if posted.returncode != 0:
-                print(f"#{args.number}: pushed, but the comment failed: {posted.stderr.strip()}", file=sys.stderr)
-                return 1
-        return 0
-    print(f"#{args.number}: {reason}")
-    _summary(reason)
+        else:
+            (push_dir / COMMITTED).write_text(json.dumps({"sha": sha, "prepared": committed}), encoding="utf-8")
+            print(f"#{args.number}: committed {sha[:9]}, ready to push onto {args.branch}")
+            return 0
+    return _leave_alone(args, checkout, reason)
+
+
+def _push_failure(args: argparse.Namespace, checkout: Path) -> tuple[str, bool]:
+    if args.push_outcome == "skipped":
+        return "the workflow could not mint its GitHub App token; the run has the reason", True
+    listed = _git(checkout, "ls-remote", "origin", f"refs/heads/{args.branch}").split()
+    if listed[:1] != [args.head_sha]:
+        return "the branch moved before the push, so it was left alone", False
+    return "the push was rejected though the branch had not moved; the run has git's reason", True
+
+
+def report(args: argparse.Namespace) -> int:
+    checkout = Path(args.checkout).resolve()
+    committed = _load(Path(args.push_dir) / COMMITTED)
+    proof = _load(Path(args.proof))
+    if committed is None or proof is None:
+        raise RenumberError("the commit step left nothing to report")
+    sha, prepared = committed["sha"], committed["prepared"]
+    if args.push_outcome != "success":
+        detail, broken = _push_failure(args, checkout)
+        left = _leave_alone(args, checkout, refusal_reason(prepared, {**proof, "detail": detail}, args.run_url))
+        return 1 if broken else left
+    body = success_comment(prepared, proof, sha, args.base_sha, args.run_url)
+    print(f"#{args.number}: pushed {sha[:9]} onto {args.branch}")
+    _summary(body)
     if args.number:
-        return notice_cli.run(args.repo, checkout, args.base_sha, "main", False, only=args.number, reason=reason)
+        posted = _run(["gh", "api", f"repos/{args.repo}/issues/{args.number}/comments", "-f", f"body={body}"])
+        if posted.returncode != 0:
+            print(f"#{args.number}: pushed, but the comment failed: {posted.stderr.strip()}", file=sys.stderr)
+            return 1
     return 0
 
 
@@ -348,20 +432,24 @@ def main(argv: list[str] | None = None) -> int:
     sel.add_argument("--base", default="HEAD", help="git ref of main's tip")
     sel.add_argument("--base-branch", default="main")
     sel.add_argument("--out", required=True)
-    for name in ("prepare", "prove", "push"):
+    for name in ("prepare", "prove", "commit", "report"):
         cmd = sub.add_parser(name)
         cmd.add_argument("--checkout", required=True, help="a full clone with the pull request's branch fetched")
         cmd.add_argument("--branch", required=True)
         cmd.add_argument("--head-sha", required=True)
         cmd.add_argument("--base-sha", required=True)
-        cmd.add_argument("--prepared", required=True, help="the prepare result, JSON")
+    for name in ("prepare", "prove", "commit"):
+        sub.choices[name].add_argument("--prepared", required=True, help="the prepare result, JSON")
     sub.choices["prove"].add_argument("--out", required=True, help="the proof result, JSON")
-    push_cmd = sub.choices["push"]
-    push_cmd.add_argument("--repo", required=True)
-    push_cmd.add_argument("--number", type=int, required=True, help="the pull request, 0 for a bare branch")
-    push_cmd.add_argument("--proof", required=True)
-    push_cmd.add_argument("--run-url", required=True)
-    push_cmd.add_argument("--can-push", action="store_true")
+    for name in ("commit", "report"):
+        cmd = sub.choices[name]
+        cmd.add_argument("--repo", required=True)
+        cmd.add_argument("--number", type=int, required=True, help="the pull request, 0 for a bare branch")
+        cmd.add_argument("--proof", required=True)
+        cmd.add_argument("--run-url", required=True)
+        cmd.add_argument("--push-dir", required=True, help="holds the clean repository and the commit result")
+    sub.choices["commit"].add_argument("--can-push", action="store_true")
+    sub.choices["report"].add_argument("--push-outcome", required=True, help="the push step's outcome")
     args = parser.parse_args(argv)
     try:
         if args.command == "select":
@@ -382,7 +470,9 @@ def main(argv: list[str] | None = None) -> int:
             Path(args.out).write_text(json.dumps(result, indent=2), encoding="utf-8")
             print(_proof_lines(result))
             return 0
-        return push(args)
+        if args.command == "commit":
+            return commit(args)
+        return report(args)
     except (RenumberError, SyntaxError, ValueError, KeyError) as exc:
         print(f"migration-auto-renumber: {exc}", file=sys.stderr)
         return 1

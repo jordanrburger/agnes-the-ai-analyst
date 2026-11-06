@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Badge } from '@keboola/design'
 import type { MCPToolDetail } from './types'
 
@@ -29,9 +30,9 @@ export function ToolSummary({ tool }: { tool: MCPToolDetail }) {
           {tool.source_id && (
             <span>
               Source{' '}
-              <a href={`/admin/mcp-sources/${encodeURIComponent(tool.source_id)}`}>
+              <AppLink href={`/admin/mcp-sources/${encodeURIComponent(tool.source_id)}`}>
                 {tool.source_id}
-              </a>
+              </AppLink>
             </span>
           )}
           {upstream && <span>Upstream name {upstream}</span>}

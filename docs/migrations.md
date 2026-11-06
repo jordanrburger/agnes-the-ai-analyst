@@ -140,12 +140,16 @@ docker run --rm \
 > no-ops. Set `AGNES_PG_AUTO_MIGRATE=0` to disable this and **fail closed at
 > boot** instead — for deployments whose pipeline owns migrations via the
 > pre-deploy `python -m app.db_migrate` above (the error names the current and
-> head revisions). Two cases always fail closed regardless of the flag: a DB
+> head revisions). Three cases always fail closed regardless of the flag: a DB
 > *ahead* of the image (app rollback after a newer image migrated — roll the
-> image forward, never auto-downgrade), and a failed upgrade (never serve on
-> a half-migrated schema). For emergency recovery only, set
+> image forward, never auto-downgrade), a failed upgrade (never serve on
+> a half-migrated schema), and a renumbered-revision repair whose schema check
+> has not passed (see *When the boot refuses after a repair*). With the flag set
+> the boot applies nothing: on a database with no repair pending it does one extra
+> read and otherwise behaves as before. `python -m app.db_migrate` ignores both
+> flags, so a separate migrate step still migrates. For emergency recovery only, set
 > `AGNES_SKIP_PG_REVISION_CHECK=1` to boot past all of it (you will hit
-> schema errors until you migrate). DuckDB backends self-migrate on connect
+> schema errors until you migrate), and remove it afterwards. DuckDB backends self-migrate on connect
 > and are unaffected.
 
 For rollback discipline: every Alembic revision in this repo has a
@@ -198,6 +202,19 @@ ingest with `TimeoutError` and forcing 27 facts-LLM-cache lookups to
 fall through to a paid model call). Every other role/process is
 unaffected. The resolved pool settings are logged once, at engine
 creation.
+
+When a caller gives up waiting for a connection, the process logs a warning,
+`database connection wait timed out`, at most once a minute per connection pool
+(a process normally has one). It lists everything holding or waiting for a
+connection in that pool, grouped by the code that asked for it, with the oldest
+age in each group: `held` has a connection,
+`connecting` has passed the thread limit and is waiting on the pool or its
+liveness check, `waiting` has not passed the thread limit yet. The
+`connection_holds` field repeats this per connection with its thread and request
+id. Many old `held` entries from one place point at that code; many `connecting`
+entries and few `held` ones point at the database not answering, where a larger
+pool would not help. The line holds code locations and ids, never SQL or
+parameters.
 
 Worker threads (FastAPI's sync handlers, `asyncio.to_thread`, the job
 worker, and any thread running its own `asyncio.run` loop) share all but two
@@ -262,9 +279,19 @@ old parent, and renumbers it itself when merging `main` conflicts in
 `migrations/HEAD` and nowhere else:
 
 1. *select* lists them, reading revision files as data. A fork, a pull request
-   based on another branch, an id `main` now holds with other content, and the
-   `no-auto-renumber` label each leave a pull request to the notice below.
-2. *prepare* merges `main` at the commit that triggered the run and runs
+   based on another branch, a revision the pull request itself adds or edits
+   whose id `main` now holds with other content, and the `no-auto-renumber`
+   label each leave a pull request to the notice below. A revision it only
+   inherited from an older `main` does not count, even when `main` has rewritten
+   it since: merging `main` takes `main`'s copy. The pull request's own revisions
+   are the files GitHub lists as changed against its merge base.
+2. *prepare* first refuses a branch with a symlink that `main` does not have at
+   the same path with the same target (added, retargeted, or gone from `main`).
+   It decides from git objects, before reading or writing a file, because the
+   renumber follows symlinks and runs again in the job that holds the push
+   token; the tree it would push is checked the same way. A pull request that
+   adds a symlink, such as a new `.agents/skills/` link, is renumbered by hand.
+   Then it merges `main` at the commit that triggered the run and runs
    `renumber_migration.py --merge` on the branch with `main`'s copy of the
    script. It refuses, untouched, a merge that conflicts outside
    `migrations/HEAD`, and a renumber that prints a warning (a pushed copy whose
@@ -277,17 +304,28 @@ old parent, and renumbers it itself when merging `main` conflicts in
    `ensure_pg_at_head()`. Postgres is the `pixeltable-pgserver` binary the test
    suite uses, so no container image is pulled.
 4. *push*, in the `migration-renumber` environment, prepares again with
-   `main`'s script, without running the branch's code, and pushes only a merge
-   commit whose parents are the selected head and `main` and whose tree is the
-   proven one. The push is a fast-forward: a branch that moved meanwhile is
-   left alone. It comments the old and new ids, the repair files and the proof
-   on the pull request.
+   `main`'s script, without running the branch's code, and commits only a merge
+   whose parents are the selected head and `main` and whose tree is the proven
+   one. The pull request's checkout and everything up to here use the Actions
+   token. The commit is copied into a new bare repository the pull request never
+   touched. Only then does the job mint a one-hour GitHub App token, limited to
+   contents and workflows on this repository, and hand it to the one step that
+   pushes from that repository. The push is a fast-forward: a branch that moved
+   meanwhile is left alone. It comments the old and new ids, the repair files and
+   the proof on the pull request. If the token cannot be minted, or the push is
+   rejected though the branch did not move, the pull request gets the notice and
+   the run goes red.
 
-The new head needs CI and an approval again, and the author pulls before their
-next push. Anything the workflow refuses gets the notice below, with the reason
-on top. Without the `MIGRATION_RENUMBER_TOKEN` secret, or when run from a
-branch other than `main`, it pushes nothing and only comments: a push with the
-default Actions token would start no CI on the new head.
+CI runs again on the new head. A person's approval carries over, because
+`main`'s ruleset has `dismiss_stale_reviews_on_push: false`; an approval from
+Devin's verdict is withdrawn and comes back once Devin has analysed the new
+head clean. The author pulls before their next push. Anything the workflow
+refuses gets the notice below, with the reason on top. Without the `migration-renumber` environment's
+`MIGRATION_RENUMBER_APP_CLIENT_ID` variable and
+`MIGRATION_RENUMBER_APP_PRIVATE_KEY` secret, it pushes nothing and only comments:
+a push with the default Actions token would start no CI on the new head. The
+environment allows only `main`, so a manual dispatch from another branch has its
+`push` job refused by GitHub, while `select` and `notice` still run.
 
 Otherwise, the same workflow's notice job
 (`scripts/ci/migration_reparent_notice.py`) comments the renumber plan on every
@@ -408,13 +446,78 @@ revision(s)' DDL directly, then atomically re-stamps `alembic_version` to the
 map's target id (guarded by `WHERE version_num = <the stranded id>` plus a
 rowcount check), then falls through to the ordinary upgrade-to-head — so one
 boot cycle both repairs the gap and catches the database up to the image's
-real head. The repair tolerates a half-applied prior attempt (a crash
-between applying the DDL and re-stamping, or an operator having applied the
-same DDL by hand already): each listed revision runs its own DDL inside a
-savepoint, and a duplicate-object error is treated as "already done" rather
-than crashing the boot loop. `assert_pg_at_head()` — the check-only path used
-where `ensure_pg_at_head()` doesn't run — never applies this repair itself;
-it only names it.
+real head. `assert_pg_at_head()` — the check-only path used where
+`ensure_pg_at_head()` doesn't run — never applies this repair itself; it only
+names it.
+
+The repair tolerates objects that already exist, because an operator may have
+applied some of the DDL by hand or the stranded id's own revision may have
+created the same object. Each statement a listed revision issues through
+`alembic.op` runs in its own savepoint. A duplicate-object error skips that one
+statement and the rest of the revision still runs. Three things roll the whole
+repair back and refuse the boot, with the database still on the stranded id: any
+other error, a duplicate-object error from a statement the revision runs directly
+on `op.get_bind()`, and a data statement (`INSERT`, `UPDATE`, `DELETE`, `TRUNCATE`,
+`MERGE`) after a skip in the same revision, because that backfill may already have
+run and running it twice can damage rows. After such a refusal, finish that
+revision by hand and re-stamp, as in the recipe below.
+
+A skip only proves that something of that name exists, and a revision guarded by
+its own catalog check (`if table exists: return`) stops without raising anything.
+So the re-stamp also records the stranded id in a comment on `alembic_version`,
+in the same transaction, and once the database reaches head the boot compares it
+with the SQLAlchemy models that `test_no_model_migration_drift` holds equal to the
+migration chain. The comparison counts only what the replayed revisions name: a
+gap whose table and object are both named by the upgrade code of one revision in
+that repair's `apply`. Docstrings, `downgrade()` and `table.column` foreign-key
+targets do not count. Extra objects and differences elsewhere in the schema are
+ignored, so drift that has nothing to do with the repair should not refuse the boot.
+A table a revision only refers to can still count if that revision also uses the
+column's name, and then the fix is the same as for any other refusal. Anything counted
+refuses the boot and is named in the error: tables, columns and their types,
+nullability and defaults, indexes, unique constraints and foreign keys. The comment
+stays until the comparison passes, so a crash, a failed upgrade or a refused boot is
+checked again on the next boot, with `AGNES_PG_AUTO_MIGRATE=0` as well. A database
+with no comment is never compared, and ordinary migrations never run through any of
+this. A database role that does not own `alembic_version` cannot clear the comment: it
+still boots once the check passes, and the check repeats on each boot until a boot or
+`python -m app.db_migrate` runs as the owning role. `app.db_migrate` exits 0 either
+way, so read its log for the warning.
+
+The comparison has limits. Check constraints, views, triggers, functions and
+sequences are not in the models, so a guarded revision that stops early can still
+leave one of them missing. A name a revision builds at run time is not seen. A
+revision that deliberately skips an index on a large table leaves a gap the
+comparison counts, so that repair refuses until the index exists.
+
+**When the boot refuses after a repair.** Only a database whose `alembic_version`
+holds a key of `RENUMBERED_REVISION_REPAIRS`, or whose comment records one, can
+reach these errors. Start by reading both:
+
+```sql
+SELECT version_num FROM alembic_version;
+SELECT obj_description('alembic_version'::regclass);
+```
+
+- *"The repair of renumbered revision(s) ... left the schema short of what those
+  revisions create"*: the repair and the upgrade have committed. Add what the
+  error lists, taking the definition from the revision file, or restore a backup,
+  and restart. The check runs again and clears the comment when it passes.
+- *"Automatic repair of renumbered revision ... failed"*: nothing changed and the
+  database is still on the stranded id. The cause follows in the error, often a data
+  statement after a skip. Finish that revision by hand, confirm its backfill ran,
+  and follow the recipe below for the rest of that repair's `apply` list and the
+  re-stamp.
+- *"Automatic Alembic upgrade to head failed"* with a duplicate-object error: the
+  repair has committed and its `apply` list reaches past its `stamp`, so the upgrade
+  replays revisions that already ran. Seven old branch ids have this shape,
+  `0289_artifact_follows_and_events` and `0296` to `0301` of the same name; `main`
+  and release tags never carried them, so only a database a branch image migrated can
+  be on one. Re-stamp to the last revision in the list and restart:
+  `UPDATE alembic_version SET version_num = '0311_sharepoint_chat_marks';`
+
+`AGNES_SKIP_PG_REVISION_CHECK=1` boots past all of these in an emergency, on a schema
+that may be missing what the error named.
 
 **Generic manual recipe**, for a stranding this map does not (yet) cover, or
 for an operator who wants to apply the fix by hand instead of relying on the

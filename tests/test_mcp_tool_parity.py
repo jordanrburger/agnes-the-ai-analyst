@@ -314,6 +314,7 @@ STDIO_TOOL_NAMES = frozenset(
         "data_app_collaborators",
         "data_app_collaborator_add",
         "data_app_collaborator_remove",
+        "data_app_label",
         "data_app_set_data_identity",
         "data_app_set_data_package_ids",
         # App-owned tables (data-apps write-back path, task C).
@@ -476,6 +477,7 @@ def test_a_read_only_tool_is_never_marked_destructive():
 
 """Verbs a tool title may open with — the action the caller is authorizing."""
 _TITLE_VERBS = {
+    "move",
     "activate",
     "deactivate",
     "pause",
@@ -544,6 +546,12 @@ _TITLE_VERBS = {
     "buy",
     "approve",
     "decline",
+    "find",
+    "propose",
+    "answer",
+    "wait",
+    "send",
+    "withdraw",
 }
 
 

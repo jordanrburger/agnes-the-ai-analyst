@@ -198,13 +198,13 @@ Running the app locally: [`docs/local-development.md`](docs/local-development.md
    lane are done and the person you work for wants it shipped (unsure: leave
    it in draft and ask); ready is what starts the automated review.
 2. Arm autofix and auto-merge (`gh pr merge <N> --merge --auto`); after every
-   push run `pr-next-step`. A push dismisses the approval until Devin passes
+   push run `pr-next-step`. A push dismisses Devin's approval until Devin passes
    the new head.
 3. Address the review comments; a clean verdict approves an organization
    member's PR, and an outside collaborator's needs a human approval.
 4. The merge queue tests `main` + the PR and merges it; never merge `main`
    into a PR because `main` moved.
-5. A PR answering a client report names its tracker ID (`Fixes TEAG-…`).
+5. Before any PR, [resolve its ticket](CONTRIBUTING.md#pr-ticket-requirement); ask the user and wait if unknown.
 6. After merge, watch the `release.yml` run: success is `smoke-test` green and
    `rollback-on-smoke-fail` skipped; if the rollback fired, investigate its
    tracking issue before any further push.

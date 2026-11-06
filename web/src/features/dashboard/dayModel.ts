@@ -284,6 +284,8 @@ const INBOX_ACTION: Record<string, string> = {
   artifact_access_request: 'Review',
   artifact_code_review: 'Review',
   metric_owner: 'Review',
+  memory_curator: 'Review',
+  knowledge_report: 'Review',
   decision_confirmation_requested: 'Decide',
   decision_request_routed: 'Decide',
   decision_request_draft: 'Finish',
@@ -302,7 +304,7 @@ export function inboxNeedItem(item: InboxItem): DayItem {
     at: item.created_at,
     item,
     title: keepAcronyms(item.title),
-    context: item.body?.trim() || item.reason,
+    context: item.body?.trim() || undefined,
     action: {
       label: inboxActionLabel(item.kind),
       href: `/inbox?item=${encodeURIComponent(item.id)}`,
@@ -355,11 +357,18 @@ export function needsYouGroup(
 
 const byNeed = (a: DayItem, b: DayItem) => urgency(a) - urgency(b) || timeOf(b) - timeOf(a)
 
+export const NEEDS_SHOWN = 5
+
 export function needsYouMore(
   counts: NeedCounts,
   shown: DayItem[],
+  inboxTotal = counts.inbox,
 ): { label: string; href: string }[] {
-  const left = (kind: NeedKind) => counts[kind] - shown.filter((item) => item.kind === kind).length
+  const unloaded = Math.max(0, inboxTotal - counts.inbox)
+  const left = (kind: NeedKind) =>
+    counts[kind] -
+    shown.filter((item) => item.kind === kind).length +
+    (kind === 'inbox' ? unloaded : 0)
   return [
     { kind: 'agent' as const, where: 'on Agents', href: '/agents' },
     { kind: 'inbox' as const, where: 'in Inbox', href: '/inbox' },

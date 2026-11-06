@@ -15,12 +15,15 @@ const MOVE_LABELS: Record<string, string> = {
   triage_unsure: 'Triage was unsure and gave it to',
   triage_failed: 'Triage failed and gave it to',
   reassign: 'Reassigned to',
-  decline: 'Support declined it, back to',
+  decline: 'Declined by support, back to',
   withdraw: 'Withdrawn from support to',
 }
 
 const STATUS_LABELS: Record<string, string> = {
   resolve: 'Resolved',
+  await_reporter: 'Marked waiting on reporter',
+  await_undone: 'Back to open',
+  reporter_replied: 'Back to open: the reporter replied',
   support_resolve: 'Resolved in the support tracker',
   support_reopen: 'Reopened in the support tracker',
   support_follow_up: 'Reopened on a follow-up support ticket',
@@ -34,7 +37,7 @@ export const MOVE_KIND_LABELS: Record<string, string> = {
   triage_unsure: 'Triage was unsure',
   triage_failed: 'Triage failed',
   reassign: 'Reassigned',
-  decline: 'Support declined it',
+  decline: 'Declined by support',
   withdraw: 'Withdrawn from support',
   duplicate: 'Marked a duplicate',
   duplicate_received: 'A duplicate tracked here',
@@ -69,6 +72,8 @@ export interface IssueResponderPanelProps {
   resolving: boolean
   onMarkDuplicate: (of: string, reason: string, version: number) => void
   markingDuplicate: boolean
+  onAwaitingReporter: (waiting: boolean, version: number) => void
+  awaitingReporterPending: boolean
 }
 
 function MarkDuplicate({
@@ -331,6 +336,8 @@ export function IssueResponderPanel({
   resolving,
   onMarkDuplicate,
   markingDuplicate,
+  onAwaitingReporter,
+  awaitingReporterPending,
 }: IssueResponderPanelProps) {
   return (
     <div className="tw:flex tw:flex-col tw:gap-6" key={detail.id}>
@@ -364,6 +371,8 @@ export function IssueResponderPanel({
         resolving={resolving}
         trackedNotice={false}
         keyReleased={triage.withdrawal != null}
+        onAwaitingReporter={(waiting) => onAwaitingReporter(waiting, triage.version)}
+        awaitingReporterPending={awaitingReporterPending}
       />
     </div>
   )

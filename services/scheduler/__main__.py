@@ -611,6 +611,18 @@ def _artifacts_expiry_reminders_schedule() -> "str | None":
     return "every 15m"
 
 
+def _artifact_visits_close_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no artifact-visits-close row")
+        return None
+    return "every 1m"
+
+
 def _artifact_event_sequence_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -721,6 +733,18 @@ def _push_maintenance_schedule() -> "str | None":
     return "every 5m"
 
 
+def _knowledge_repository_relabel_sweep_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no knowledge-repository-relabel-sweep row")
+        return None
+    return "every 15m"
+
+
 def _admin_queue_notifications_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -780,6 +804,18 @@ def _agent_job_deliveries_schedule() -> "str | None":
         logger.exception("scheduler: could not tell the app-state backend; no agent-job-deliveries row")
         return None
     return "every 1m"
+
+
+def _graph_record_reconcile_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no graph-record-reconcile row")
+        return None
+    return "every 1h"
 
 
 def _voice_call_sweep_schedule() -> "str | None":
@@ -1169,6 +1205,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "artifacts-expiry-reminders",
         "idempotency_key": "artifacts-expiry-reminders",
     },
+    "artifact-visits-close": {
+        "kind": "artifact-visits-close",
+        "idempotency_key": "artifact-visits-close",
+    },
     "artifact-event-sequence": {
         "kind": "artifact-event-sequence",
         "idempotency_key": "artifact-event-sequence",
@@ -1205,6 +1245,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "wallet-reconcile",
         "idempotency_key": "wallet-reconcile",
     },
+    "knowledge-repository-relabel-sweep": {
+        "kind": "knowledge-repository-relabel-sweep",
+        "idempotency_key": "knowledge-repository-relabel-sweep",
+    },
     "push-maintenance": {
         "kind": "push-maintenance",
         "idempotency_key": "push-maintenance",
@@ -1236,6 +1280,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "agent-job-sweep": {
         "kind": "agent-job-sweep",
         "idempotency_key": "agent-job-sweep",
+    },
+    "graph-record-reconcile": {
+        "kind": "graph-record-reconcile",
+        "idempotency_key": "graph-record-reconcile",
     },
     "voice-call-sweep": {
         "kind": "voice-call-sweep",
@@ -1818,6 +1866,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    visits_close_sched = _artifact_visits_close_schedule()
+    if visits_close_sched is not None:
+        jobs.append(
+            (
+                "artifact-visits-close",
+                visits_close_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["artifact-visits-close"],
+            )
+        )
+
     event_sequence_sched = _artifact_event_sequence_schedule()
     if event_sequence_sched is not None:
         jobs.append(
@@ -1932,6 +1993,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    relabel_sweep_sched = _knowledge_repository_relabel_sweep_schedule()
+    if relabel_sweep_sched is not None:
+        jobs.append(
+            (
+                "knowledge-repository-relabel-sweep",
+                relabel_sweep_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["knowledge-repository-relabel-sweep"],
+            )
+        )
+
     push_maintenance_sched = _push_maintenance_schedule()
     if push_maintenance_sched is not None:
         jobs.append(
@@ -2019,6 +2093,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["agent-job-sweep"],
+            )
+        )
+
+    graph_record_sched = _graph_record_reconcile_schedule()
+    if graph_record_sched is not None:
+        jobs.append(
+            (
+                "graph-record-reconcile",
+                graph_record_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["graph-record-reconcile"],
             )
         )
 

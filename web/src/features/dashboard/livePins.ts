@@ -3,10 +3,30 @@ import { PINS_KEY, type HomePin, type homeDashboardApi } from './api'
 
 type Client = ReturnType<typeof homeDashboardApi>
 
-export function tileQuery(client: Client, pin: HomePin) {
+export const usageTileKey = (key: string) => ['home-dashboard', 'usage', key]
+
+export const metricTileKey = (metricId: string) => ['home-dashboard', 'metric', metricId]
+
+function pinQuery(client: Client, pin: HomePin) {
+  if (pin.kind === 'usage')
+    return {
+      queryKey: usageTileKey(pin.query_name),
+      queryFn: () => client.usageData(pin.query_name),
+    }
+  if (pin.kind === 'metric')
+    return {
+      queryKey: metricTileKey(pin.query_name),
+      queryFn: () => client.metricData(pin.query_name),
+    }
   return {
     queryKey: ['home-dashboard', 'tile', pin.artifact_id, pin.query_name],
     queryFn: () => client.tileData(pin.artifact_id, pin.query_name),
+  }
+}
+
+export function tileQuery(client: Client, pin: HomePin) {
+  return {
+    ...pinQuery(client, pin),
     enabled: pin.available,
     initialData: pin.last_value ?? undefined,
     initialDataUpdatedAt: 0,

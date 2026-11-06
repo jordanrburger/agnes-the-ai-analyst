@@ -45,7 +45,12 @@ from app.agents_model import (
 )
 from app.api.agent_templates import DESCRIPTION_MAX, AgentTemplateItem
 from app.api.agents_builder_shared import AGENT_SLUG_MAX
-from app.auth.access import _allowed_ids_for_user, is_user_admin, require_agent_profiles_enabled
+from app.auth.access import (
+    _allowed_ids_for_user,
+    is_user_admin,
+    require_agent_profiles_enabled,
+    unrestricted_admin_reaches,
+)
 from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
 from app.auth.jwt import create_access_token
 from app.auth.super_admin import admin_reaches_item
@@ -81,6 +86,7 @@ from src.memory_note_flags import note_flags
 from src.object_store import object_store
 from src.plain_text import CONTROL_CHAR_RE, has_invisible_format, to_plain_text
 from src.product_events import emit as product_events
+from src.rbac import _credential_surface
 from src.repositories import (
     RequiresPostgresBackend,
     access_token_repo,
@@ -220,6 +226,7 @@ class CreateAgentRequest(BaseModel):
     graph_mode: str | None = None
     runtime: str | None = None
     run_review: str | None = None
+    created_via: Literal["builder"] | None = None
 
 
 class UpdateAgentRequest(BaseModel):
@@ -1218,6 +1225,7 @@ async def create_agent(
             "action_tools": sorted(action_policy or {}),
             **({"template_id": template_id} if template_id else {}),
             **({"presets": preset_result} if preset_result else {}),
+            **({"created_via": payload.created_via} if payload.created_via else {}),
         },
     )
     # Same "Create your first agent" onboarding step the retired /agents
@@ -1902,8 +1910,9 @@ async def get_agent_reach(
     return build_recipient_reach(
         row,
         caller_id=user["id"],
-        caller_is_admin=is_user_admin(user["id"], conn) and admin_reaches_item(row["owner_user_id"], user["id"], conn),
+        caller_is_admin=unrestricted_admin_reaches(user, row["owner_user_id"], conn),
         viewer=user,
+        caller_surface=_credential_surface(user),
     )
 
 

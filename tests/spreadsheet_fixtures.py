@@ -41,6 +41,21 @@ def write_late_text_workbook(path: Path) -> Path:
     return path
 
 
+def write_blank_row_workbook(path: Path) -> Path:
+    import openpyxl
+
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    sheet.append(["id", "name"])
+    sheet.append([1, "a"])
+    sheet.append([None, None])
+    sheet.append([3, "c"])
+    for row in range(5, 2000):
+        sheet.cell(row=row, column=1).number_format = "0.00"
+    workbook.save(path)
+    return path
+
+
 def write_legacy_xls(path: Path) -> Path:
     path.write_bytes(LEGACY_XLS_MAGIC + b"\x00" * 512)
     return path

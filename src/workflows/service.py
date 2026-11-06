@@ -453,10 +453,9 @@ def list_visible_workflows(user: Any, cap: int = WORKFLOW_LIST_CAP) -> tuple[lis
         artifacts = artifacts_repo().get_many([row["artifact_id"] for row in batch])
         for row in batch:
             artifact = artifacts.get(row["artifact_id"])
-            if artifact is None or (
-                effective_level(user, artifact) is None
-                and (row["artifact_id"] not in deputy_of or artifact.get("status") == "trashed")
-            ):
+            if artifact is None or artifact.get("status") == "trashed":
+                continue
+            if effective_level(user, artifact) is None and row["artifact_id"] not in deputy_of:
                 continue
             if len(out) >= cap:
                 return out, True

@@ -1,5 +1,6 @@
 import { authHeaderFrom } from '../artifacts-filters/watchChannelApi'
 import type { Webhook, WebhookCreate } from './api'
+import { pluralWord } from '../../patterns/pluralize'
 
 export const WEBHOOK_EVENTS = [
   { value: 'version', title: 'New version', description: 'A new version was published.' },
@@ -14,6 +15,17 @@ export const WEBHOOK_EVENTS = [
     title: 'Expiry',
     description: 'It is about to expire, or has expired — timed by the reminder under Lifecycle.',
   },
+  {
+    value: 'final',
+    title: 'Marked as final',
+    description: 'The current published version was marked as final. Later edits remain possible.',
+  },
+  {
+    value: 'engagement',
+    title: 'Visit ended',
+    description:
+      'A measured visit to the public link ended, with its UTM label, active time and scroll depth.',
+  },
 ] as const
 
 export type WebhookEvent = (typeof WEBHOOK_EVENTS)[number]['value']
@@ -23,6 +35,8 @@ export const DEFAULT_WEBHOOK_EVENTS: Record<WebhookEvent, boolean> = {
   comment: true,
   read: false,
   expiry: false,
+  final: false,
+  engagement: false,
 }
 
 export interface WebhookForm {
@@ -39,9 +53,11 @@ export const emptyWebhookForm = (): WebhookForm => ({
   events: { ...DEFAULT_WEBHOOK_EVENTS },
 })
 
-export function webhookBody(form: WebhookForm): WebhookCreate {
+export function webhookBody(form: WebhookForm, finalEventsEnabled = false): WebhookCreate {
   const url = form.url.trim()
   if (!url) throw new Error("Enter the receiver's URL first.")
+  if (form.events.final && !finalEventsEnabled)
+    throw new Error('Marked as final events are unavailable. Reload before adding this webhook.')
   const events = WEBHOOK_EVENTS.map((e) => e.value).filter((e) => form.events[e])
   if (events.length === 0) throw new Error('Pick at least one event.')
   return { url, events, auth_header: authHeaderFrom(form.headerName, form.headerValue) }
@@ -50,5 +66,5 @@ export function webhookBody(form: WebhookForm): WebhookCreate {
 export function failureText(webhook: Webhook): string | null {
   const failures = webhook.failures ?? 0
   if (failures <= 0) return null
-  return `${failures} failed ${failures === 1 ? 'delivery' : 'deliveries'} in a row`
+  return `${failures} failed ${pluralWord(failures, 'delivery', 'deliveries')} in a row`
 }

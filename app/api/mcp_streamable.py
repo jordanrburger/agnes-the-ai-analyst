@@ -259,6 +259,15 @@ def _caller_may_read_repository() -> bool:
     return caller_may_read_repository(access.token)
 
 
+def _caller_has_shared_notes() -> bool:
+    access = get_access_token()
+    if access is None or not access.token:
+        return False
+    from app.api.shared_knowledge import caller_has_shared_notes
+
+    return caller_has_shared_notes(access.token)
+
+
 def _caller_in_artifact_chat() -> bool:
     access = get_access_token()
     if access is None or not access.token:
@@ -612,6 +621,37 @@ class _FixMcpOAuthResourceMetadataMiddleware:
         await self.app(scope, receive, send_wrapper)
 
 
+class _UnpinnedDiscoveryFromRequestMiddleware:
+    _PATHS = ("/.well-known/oauth-authorization-server", _MCP_OAUTH_PROTECTED_RESOURCE_PATH)
+
+    def __init__(self, app: ASGIApp) -> None:
+        self._app = app
+        self._router = None
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and pinned_public_base_url() is None:
+            root_path = scope.get("root_path", "")
+            tail = scope["path"].removeprefix(root_path)
+            if tail in self._PATHS:
+                if self._router is None:
+                    from mcp.server.auth.routes import cors_middleware
+                    from starlette.routing import Route, Router
+
+                    self._router = Router(
+                        routes=[
+                            Route(
+                                r.path,
+                                endpoint=cors_middleware(r.endpoint, ["GET", "OPTIONS"]),
+                                methods=["GET", "OPTIONS"],
+                            )
+                            for r in _mcp_oauth_discovery_routes()
+                        ]
+                    )
+                await self._router({**scope, "path": tail, "raw_path": tail.encode(), "root_path": ""}, receive, send)
+                return
+        await self._app(scope, receive, send)
+
+
 class _PatchPublicClientDiscoveryMiddleware:
     """Append 'none' to the advertised auth-method lists in FastMCP's OAuth discovery.
 
@@ -743,7 +783,9 @@ def _make_streamable_app() -> ASGIApp:
     # so VS Code native MCP proceeds with Dynamic Client Registration.
     patched = _PatchPublicClientDiscoveryMiddleware(wrapped)
     patched.state = inner.state  # type: ignore[attr-defined]
-    return McpClientNameCapture(patched)
+    discovery = _UnpinnedDiscoveryFromRequestMiddleware(patched)
+    discovery.state = inner.state  # type: ignore[attr-defined]
+    return McpClientNameCapture(discovery)
 
 
 def _caller_graph_disabled() -> bool:
@@ -773,6 +815,7 @@ def _register_dynamic_tools(mcp: MCPServer) -> None:
             caller_graph_disabled_fn=_caller_graph_disabled,
             caller_may_search_fn=_caller_may_search_conversations,
             caller_may_read_repository_fn=_caller_may_read_repository,
+            caller_has_shared_notes_fn=_caller_has_shared_notes,
         )
     except Exception:
         logger.exception("Streamable MCP: passthrough tool serving install failed")

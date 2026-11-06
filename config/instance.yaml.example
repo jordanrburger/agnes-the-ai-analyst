@@ -227,12 +227,8 @@ auth:
   # providers: [google, email, password, keboola, microsoft]
   #                                 # Which login methods this instance offers.
   #                                 # Unset = every configured provider EXCEPT
-  #                                 # `email` (default) — the magic link's
-  #                                 # single-use verify link can be silently
-  #                                 # burned by a corporate mail scanner
-  #                                 # before the human clicks, so it is
-  #                                 # opt-in only: list `email` explicitly to
-  #                                 # offer it. Explicit empty list is
+  #                                 # `email` (default).
+  #                                 # Explicit empty list is
   #                                 # rejected. Excluded providers' endpoints
   #                                 # return 404. Env override:
   #                                 # AGNES_AUTH_PROVIDERS (comma-sep).
@@ -572,6 +568,8 @@ auth:
 #                                      # state, not a trail).
 #   llm_usage_days: 0                 # llm_usage rows (per-call token ledger), by created_at.
 #   llm_calls_days: 0                 # llm_calls rows (the LLM observability ledger), by created_at.
+#   artifact_visits_days: 365         # artifact_visits rows, by closed_at or, stranded open, last_report_at. The one trail here
+#                                      # with a non-zero default; 0 keeps them forever.
 #   agent_scope_snapshots_days: 0     # agent_scope_snapshots rows, by created_at.
 #                                      # Never touches the live agents table.
 #   session_transcripts_days: 0       # Transcript files in the session store
@@ -625,6 +623,8 @@ auth:
 #                                    # that list. Off (default): Apps keeps its page.
 #   plugins_destination_enabled: true    # A Plugins page for skills, plugins and
 #                                    # connections. Off (default): they stay in Library.
+#   knowledge_enabled: true          # A Knowledge page for definitions, decisions and
+#                                    # memory; Library keeps data and files. Off by default.
 #   agents_inbox_next_enabled: true  # Inbox resolve in place with Undo and keys, a
 #                                    # Today digest of agent runs. Off by default.
 #
@@ -1558,6 +1558,10 @@ graph:
   # the collection detail page instead of silently picking one.
   single_valued_edges: ["owned_by", "for_client"]
   library_read_timeout_s: 20
+  exact_answers: false
+  type_first_edges: false
+  source_anchors_document_mode: false
+  aggregate_max_concurrent: 4
 
 
 # --- Knowledge search over Collections (src/ingest/retrieval.py) ---
@@ -1844,7 +1848,8 @@ extraction:
     # rather than trust either figure blindly; a 10,000-document corpus is
     # on the order of several hundred dollars for a first pass. Sonnet is
     # roughly 3x. Re-runs are far cheaper: a document is re-extracted only
-    # when its content, the model, or the effective prompt changed.
+    # when its content changed. A model or prompt change reaches documents
+    # already read only through a re-read an admin starts.
     # Spreadsheets and CSVs are sent like any other document (their
     # converted markdown tables carry facts too) — see `max_doc_chars` /
     # `max_prompt_tokens` below for how a dense/tabular or oversized one is
@@ -1895,6 +1900,14 @@ extraction:
     # crawl for time, so it gets a budget of its own. 0 disables the bound
     # (unbounded), same convention as `extraction.timeout_s`.
     run_timeout_s: 3600
+    # Most documents one facts pass reads, on every route into extraction.
+    # Past it the pass stops and reports what is left. 0 = no limit.
+    max_documents_per_pass: 1000
+    # Daily spend cap across every connection, in US dollars per UTC day. Used
+    # only while `spend_cap_enabled` is on (the extraction_facts_spend_cap
+    # switch); on with no amount caps nothing.
+    # spend_cap_enabled: false
+    # daily_spend_cap_usd: 50
     # Let fact extraction run WHILE a crawl is still going, without an
     # external script: after every N successfully ingested files (and once
     # more when enumeration finishes), the built-in crawler enqueues a
@@ -1952,9 +1965,7 @@ extraction:
     retry_mode: on_gate_fail
     # Cost-levers lever B: a content-hash cache of successful LLM
     # responses, keyed on (document sha256, model, effective prompt/
-    # ontology fingerprint — the same three-way identity `is_up_to_date`
-    # already uses to decide whether a document needs re-extraction) plus
-    # a call-kind suffix that keeps the ONE corrective retry's reply in
+    # ontology fingerprint) plus a call-kind suffix that keeps the ONE corrective retry's reply in
     # its own row. A byte-identical document — a consultancy's v1/v2/final
     # copies scattered across several folders, or the SAME document synced
     # into more than one connection — costs the model call exactly ONCE.
@@ -2563,6 +2574,13 @@ studio:
 #     scope: all                      # all | live (shared/viewer data) | static
 #     include_identity: false         # add user.id/email/full_name for signed-in people
 #     events: true                    # false = only the daily summary is sent
+#   engagement:                       # time and scroll on public links of artifacts with Access
+#                                     # analytics on; editable in /admin/server-config, read per call
+#     idle_seconds: 60                # no input for this long stops active time
+#     report_seconds: 15              # time between the reader script's reports
+#     close_minutes: 15               # silence that closes a visit
+#     min_active_seconds: 10          # active time needed to send the webhook
+#     max_new_visits_per_hour: 500    # per artifact; above it measuring is skipped
 #   chat:
 #     # "Ask Agnes" in artifacts: the instance switch for a companion chat a
 #     # reader opens from the reader menu (docs/artifacts.md → "Companion
@@ -2591,6 +2609,11 @@ studio:
 #     diff_max_bytes: 2097152
 #     max_working_copies_per_user: 100
 #     max_working_copy_bytes: 31457280
+#     max_transfer_bytes: 536870912
+#     max_transfer_manifest_bytes: 134217728
+#     max_link_rewrite_bytes: 2097152
+#     max_concurrent_imports: 4
+#     max_pages_per_new_document: 30
 #   design_systems:
 #     max_bundle_bytes: 2097152
 #     max_per_owner: 20
@@ -2672,7 +2695,7 @@ studio:
 # agnes, github, linear), plus a per-trigger hourly rate limit and delivery
 # dedupe. That is why it is off by default and needs an explicit opt-in here
 # (or AGNES_AGENT_INBOUND_TRIGGERS_ENABLED=1). While off, every fire URL
-# answers 404; owners can still create and manage triggers.
+# answers 404 and creating a trigger answers 403.
 #
 # Requirements when on: the Postgres app-state backend (the tables are
 # Postgres-only), AGNES_VAULT_KEY (the signing secrets are stored encrypted),

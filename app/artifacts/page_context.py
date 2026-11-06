@@ -64,10 +64,12 @@ def _fold_url(request: Request, user: Any, pub: dict, level: str) -> str | None:
     from urllib.parse import quote
 
     from app.api.chat import user_may_start_chat
+    from app.switches import switch_value
 
     if (
         at_least(level, "manage")
-        and pub.get("status") not in ("final", "trashed")
+        and pub.get("status") != "trashed"
+        and (pub.get("status") != "final" or switch_value("artifact_settings_redesign"))
         and pub.get("share_id")
         and user_may_start_chat(request.app, user)
     ):
@@ -183,9 +185,9 @@ def _head_systems(svc: Any, user: Any, pub: dict) -> dict:
     }
 
 
-def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any) -> dict:
+def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any, page_id: str | None = None) -> dict:
     from app.api.artifacts import _actor
-    from app.artifacts.edit_entry import edit_entry
+    from app.artifacts.edit_entry import edit_entry, page_edit_entry
     from app.artifacts.reach_summary import reach_summary_for
     from app.auth.elevation import admin_reach
     from app.instance_config import artifact_chat_enabled, artifacts_config, get_instance_brand_short
@@ -205,23 +207,30 @@ def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any) -
         data_settings=_data_settings(svc, pub, level),
         people=people,
     )
-    from src.artifacts.collections import reader_enabled
+    from src.artifacts import original_dates
+    from src.artifacts.spaces import reader_enabled
 
     knowledge_spaces_enabled = bool(switch_value("artifact_knowledge_spaces"))
-    is_collection = False
+    is_space = False
     has_pages = False
     if knowledge_spaces_enabled:
-        from src.repositories import artifact_collections_repo, artifact_pages_repo
+        from src.repositories import artifact_spaces_repo, artifact_pages_repo
 
-        is_collection = artifact_collections_repo().get(pub["id"]) is not None
+        is_space = artifact_spaces_repo().get(pub["id"]) is not None
         has_pages = bool(artifact_pages_repo().list(pub["id"]))
     actor = _actor(user, level=level)
-    comments = svc.list_comments(actor=actor, artifact_id=pub["id"])
+    comments = svc.list_comments(actor=actor, artifact_id=pub["id"], all_pages=True)
     entry = edit_entry(request.app, user, pub, level)
+    page_entry = None
+    if page_id is not None and knowledge_spaces_enabled:
+        page_entry = page_edit_entry(request.app, user, pub, level, page_id)
     return {
         "knowledge_spaces_enabled": knowledge_spaces_enabled,
-        "collection_reader_enabled": reader_enabled(),
-        "is_collection": is_collection,
+        "imported_first": original_dates.imported_first(pub),
+        "confluence_import_enabled": bool(switch_value("confluence_import")),
+        "settings_redesign_enabled": bool(switch_value("artifact_settings_redesign")),
+        "space_reader_enabled": reader_enabled(),
+        "is_space": is_space,
         "has_pages": has_pages,
         "level": level,
         "is_owner": pub.get("owner_user_id") == human_id(user),
@@ -238,6 +247,14 @@ def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any) -
         "edit": None
         if entry is None
         else {"state": entry.state, "route": entry.route, "reason": entry.reason, "agnes_url": entry.agnes_url},
+        "page_edit": None
+        if page_entry is None
+        else {
+            "state": page_entry.state,
+            "route": page_entry.route,
+            "reason": page_entry.reason,
+            "agnes_url": page_entry.agnes_url,
+        },
         "reach": reach,
         "shared_groups": _shared_groups(shared_with),
         "shared_people": people if level in NAMES_PEOPLE_LEVELS else [],

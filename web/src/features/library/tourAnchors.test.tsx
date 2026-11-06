@@ -72,7 +72,7 @@ describe('welcome tour anchors on the React Library and Marketplace', () => {
     const mine = entry('mine', { ownership: 'mine', visibility_label: 'Private' })
     const sharing = makeColumns({ ...ctx, rows: [mine] }).find((column) => column.id === 'sharing')
     for (const node of [
-      sharing?.cell(mine),
+      sharing?.cell(mine, new Set(['sharing'])),
       card(ctx)(mine, { actions: null, select: null, anySelected: false }),
     ]) {
       const { container, unmount } = render(<TooltipProvider>{node}</TooltipProvider>)

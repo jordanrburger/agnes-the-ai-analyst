@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from unittest.mock import patch
 
 import pytest
@@ -36,16 +37,104 @@ def _refused(seeded_app, ai: dict, code: str, field: str, *, runtime: bool = Fal
         ({"routes": {"builder": "gemini-2.5-flash"}}, "ai_route_not_claude_runtime_off", "ai.routes.builder", False),
         ({"routes": {"ocr": "gemini-2.5-flash"}}, "ai_route_claude_only_workload", "ai.routes.ocr", True),
         ({"cascades": {"builder": "heavy"}}, "ai_cascade_without_route", "ai.cascades.builder", False),
+        ({"fallbacks": {"builder": "heavy"}}, "ai_fallback_without_route", "ai.fallbacks.builder", False),
+        (
+            {"routes": {"builder": "light"}, "fallbacks": {"builder": "standard, "}},
+            "ai_route_empty_target",
+            "ai.fallbacks.builder",
+            False,
+        ),
+        (
+            {"routes": {"ocr": "light"}, "fallbacks": {"ocr": "heavy, gemini-2.5-flash"}},
+            "ai_route_claude_only_workload",
+            "ai.fallbacks.ocr",
+            True,
+        ),
+        (
+            {"fallbacks": {"store_guardrails/llm_review_second_opinion": "heavy"}},
+            "ai_route_bad_key",
+            "ai.fallbacks.store_guardrails/llm_review_second_opinion",
+            False,
+        ),
         (
             {"provider": "openai_compat", "routes": {"builder": "light"}},
             "ai_route_tier_unset_on_gateway",
             "ai.routes.builder",
             False,
         ),
+        ({"prices": {"gemini-2.5-flash": "input=0.30"}}, "ai_price_invalid", "ai.prices.gemini-2.5-flash", False),
+        (
+            {"prices": {"claude-haiku-5-5-20260101": "input=1 output=1"}},
+            "ai_price_known_model",
+            "ai.prices.claude-haiku-5-5-20260101",
+            False,
+        ),
     ],
 )
 def test_invalid_routing_config_is_refused(seeded_app, ai, code, field, runtime):
     _refused(seeded_app, ai, code, field, runtime=runtime)
+
+
+def _save_routed(seeded_app, ai: dict | None, *, routing: bool = True):
+    sections: dict = {"features": {"llm_model_routing_enabled": routing}}
+    if ai is not None:
+        sections["ai"] = ai
+    return seeded_app["client"].post(
+        "/api/admin/server-config",
+        json={"sections": sections},
+        headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+    )
+
+
+@pytest.mark.parametrize("routing", [True, False], ids=["routing-on-refused", "routing-off-saves-until-turned-on"])
+def test_a_cascade_onto_an_unpriced_model_is_refused_only_with_routing_on(seeded_app, routing):
+    resp = _save_routed(
+        seeded_app, {"routes": {"builder": "light"}, "cascades": {"builder": "claude-sonnet-4-5"}}, routing=routing
+    )
+    if not routing:
+        assert resp.status_code == 200, resp.text
+        turned_on = _save_routed(seeded_app, None)
+        assert turned_on.status_code == 422, turned_on.text
+        assert (turned_on.json()["detail"]["error"], turned_on.json()["detail"]["field"]) == (
+            "ai_cascade_unpriced",
+            "features.llm_model_routing_enabled",
+        )
+        assert _save_routed(seeded_app, {"prices": {"claude-sonnet-4-5": "input=3 output=15"}}).status_code == 200
+        return
+    assert resp.status_code == 422, resp.text
+    assert (resp.json()["detail"]["error"], resp.json()["detail"]["field"]) == (
+        "ai_cascade_unpriced",
+        "ai.cascades.builder",
+    )
+
+
+def test_a_fallback_onto_an_unpriced_model_is_refused_with_routing_on(seeded_app):
+    ai = {"routes": {"builder": "light"}, "fallbacks": {"builder": "standard, claude-sonnet-4-5"}}
+    resp = _save_routed(seeded_app, ai)
+    assert resp.status_code == 422, resp.text
+    assert (resp.json()["detail"]["error"], resp.json()["detail"]["field"]) == (
+        "ai_fallback_unpriced",
+        "ai.fallbacks.builder",
+    )
+    priced = {**ai, "prices": {"claude-sonnet-4-5": "input=3 output=15"}}
+    assert _save_routed(seeded_app, priced).status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("removal", "field"),
+    [
+        pytest.param({"claude-sonnet-4-5": None}, "ai.prices.claude-sonnet-4-5", id="one-entry"),
+        pytest.param(None, "ai.prices", id="whole-map"),
+    ],
+)
+def test_a_cascade_saves_with_its_price_and_keeps_it(seeded_app, removal, field):
+    ai = {
+        "routes": {"builder": "light"},
+        "cascades": {"builder": "claude-sonnet-4-5"},
+        "prices": {"claude-sonnet-4-5": "input=3 output=15 cache_read=0.3"},
+    }
+    assert _save_routed(seeded_app, ai).status_code == 200
+    _refused(seeded_app, {"prices": removal}, "ai_cascade_unpriced", field)
 
 
 def test_non_claude_tier_behind_a_claude_only_route_is_refused(seeded_app):
@@ -78,6 +167,7 @@ def test_valid_routing_config_saves(seeded_app):
         "tiers": {"light": "claude-haiku-4-5", "heavy": "claude-opus-4-5"},
         "routes": {"builder": "heavy", "chat/summary": "claude-sonnet-4-5", "ocr": "light"},
         "cascades": {"builder": "opus"},
+        "fallbacks": {"builder": "standard, claude-sonnet-4-5"},
     }
     with patch(RUNTIME, return_value=False):
         resp = _save(seeded_app, ai)
@@ -89,6 +179,7 @@ def test_valid_routing_config_saves(seeded_app):
     assert stored["tiers"] == ai["tiers"]
     assert stored["routes"] == ai["routes"]
     assert stored["cascades"] == ai["cascades"]
+    assert stored["fallbacks"] == ai["fallbacks"]
 
 
 @pytest.mark.parametrize(
@@ -105,7 +196,94 @@ def test_unrelated_save_is_not_checked(seeded_app):
     assert resp.status_code == 200, resp.text
 
 
-@pytest.mark.parametrize("key", ["tiers", "routes", "cascades"])
+@pytest.mark.parametrize("key", ["tiers", "routes", "cascades", "fallbacks"])
 def test_non_mapping_is_refused(seeded_app, key):
     code = "ai_tier_unknown" if key == "tiers" else "ai_route_bad_key"
     _refused(seeded_app, {key: ["x"]}, code, f"ai.{key}")
+
+
+_GW = {"provider": "openai_compat", "base_url": "https://gw.example.com/v1", "models": ["mistral-large-2"]}
+
+
+def _save_flags(seeded_app, ai: dict, **flags):
+    return seeded_app["client"].post(
+        "/api/admin/server-config",
+        json={"sections": {"ai": ai}, **flags},
+        headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+    )
+
+
+def test_a_new_provider_saves_only_once_acknowledged(seeded_app, monkeypatch):
+    from src.repositories import audit_repo
+
+    monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "gw.example.com,other.example.com")
+    asked = _save_flags(seeded_app, {"providers": {"gw": _GW}})
+    assert asked.status_code == 409, asked.text
+    detail = asked.json()["detail"]
+    assert (detail["error"], detail["providers"]) == (
+        "ai_provider_needs_acknowledgement",
+        [{"name": "gw", "subprocessor": "gw.example.com"}],
+    )
+    assert _save_flags(seeded_app, {"providers": {"gw": _GW}}, acknowledge_subprocessor=True).status_code == 200
+    rows, _ = audit_repo().query(action="instance_config.update", limit=1)
+    params = rows[0]["params"]
+    assert (json.loads(params) if isinstance(params, str) else params)["subprocessors_acknowledged"] == [
+        {"name": "gw", "identity": "openai_compat:gw.example.com"}
+    ]
+    assert _save_flags(seeded_app, {"providers": {"gw": None, "gw2": _GW}}).status_code == 200
+    repointed = _save_flags(seeded_app, {"providers": {"gw2": {"base_url": "https://other.example.com/v1"}}})
+    assert repointed.status_code == 409, repointed.text
+    assert (
+        _save_flags(
+            seeded_app, {"providers": {"eu": {"provider": "anthropic", "models": ["claude-opus-5"]}}}
+        ).status_code
+        == 200
+    )
+
+
+@pytest.mark.parametrize(
+    ("ai", "code", "field"),
+    [
+        ({"providers": {"gw": {**_GW, "api_key": "sk-x"}}}, "ai_provider_key_in_config", "ai.providers.gw.api_key"),
+        (
+            {"providers": {"gw": {**_GW, "base_url": "https://u:p@gw.example.com/v1"}}},
+            "ai_provider_key_in_config",
+            "ai.providers.gw.base_url",
+        ),
+        ({"providers": {"private-llm": _GW}}, "ai_provider_bad_name", "ai.providers.private-llm"),
+        (
+            {"providers": {"gw": {**_GW, "base_url": "https://[gateway"}}},
+            "ai_provider_invalid",
+            "ai.providers.gw.base_url",
+        ),
+        ({"providers": {"gw": _GW, "gw2": _GW}}, "ai_provider_model_duplicate", "ai.providers.gw2.models"),
+        (
+            {
+                "providers": {"eu": {"provider": "anthropic", "models": ["claude-haiku-5-5"]}},
+                "routes": {"ocr": "claude-haiku-5-5"},
+            },
+            "ai_provider_claude_only_workload",
+            "ai.routes.ocr",
+        ),
+        (
+            {"providers": {"gw": {**_GW, "base_url": "https://not-listed.example.com/v1"}}},
+            "llm_base_url_host_not_allowed",
+            "ai.providers.gw.base_url",
+        ),
+    ],
+)
+def test_an_invalid_provider_is_refused(seeded_app, monkeypatch, ai, code, field):
+    monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "gw.example.com")
+    _refused(seeded_app, ai, code, field)
+
+
+def test_removing_a_provider_a_route_still_uses_is_refused(seeded_app, monkeypatch):
+    monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "gw.example.com")
+    saved = _save_flags(
+        seeded_app,
+        {"providers": {"gw": _GW}, "routes": {"knowledge": "mistral-large-2"}},
+        acknowledge_subprocessor=True,
+    )
+    assert saved.status_code == 200, saved.text
+    _refused(seeded_app, {"providers": {"gw": None}}, "ai_provider_model_still_routed", "ai.providers.gw")
+    assert _save_flags(seeded_app, {"providers": {"gw": None}, "routes": {"knowledge": None}}).status_code == 200

@@ -6,12 +6,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
 
 from app.api.metric_catalog_models import ApprovalBlock, OwnerRef
-from app.api.metrics import _first_inaccessible_table
+from app.api.metrics import _first_inaccessible_table, metric_not_shared_message
 from app.auth.access import is_admin_session, require_admin
 from app.auth.dependencies import _get_db, get_current_user, require_person_credential
 from app.auth.session_principal import PRINCIPAL_TYPES
 from src.audit_helpers import client_kind_from_user, log_safe
-from src.rbac import get_accessible_tables, table_not_in_stack_message
+from src.rbac import get_accessible_tables
 from src.repositories import (
     certified_queries_repo,
     metric_approvals_repo,
@@ -142,9 +142,8 @@ def _authorize(user: Any, metric: dict[str, Any], owner: dict[str, Any] | None, 
     if not can_manage_approval(user, owner):
         raise _coded(403, "approval_forbidden", "only the metric owner or an admin can manage its approval")
     accessible = get_accessible_tables(user, conn)
-    denial = _first_inaccessible_table(metric, None if accessible is None else set(accessible))
-    if denial is not None:
-        raise HTTPException(status_code=403, detail=table_not_in_stack_message(denial, user, conn))
+    if _first_inaccessible_table(metric, None if accessible is None else set(accessible)) is not None:
+        raise HTTPException(status_code=403, detail=metric_not_shared_message(str(metric.get("id"))))
 
 
 def _may_see_reference_values(user: Any, cert: dict[str, Any]) -> bool:

@@ -233,10 +233,19 @@ def create_collection(
     return collection_id
 
 
-def grant(admin: RemoteClient, seeder: Seeder, group_id: str, resource_type: str, resource_id: str) -> str:
-    response = admin.post(
-        "/api/admin/grants", json={"group_id": group_id, "resource_type": resource_type, "resource_id": resource_id}
-    )
+def grant(
+    admin: RemoteClient,
+    seeder: Seeder,
+    group_id: str,
+    resource_type: str,
+    resource_id: str,
+    *,
+    access_level: str | None = None,
+) -> str:
+    body = {"group_id": group_id, "resource_type": resource_type, "resource_id": resource_id}
+    if access_level:
+        body["access_level"] = access_level
+    response = admin.post("/api/admin/grants", json=body)
     assert response.status_code == 201, f"setup: grant {resource_type} to group; {brief(response)}"
     grant_id = (json_or_none(response) or {})["id"]
     seeder.register_cleanup(f"grant ({grant_id})", delete_action(admin, f"/api/admin/grants/{grant_id}"))

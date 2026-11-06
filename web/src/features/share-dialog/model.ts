@@ -1,4 +1,6 @@
+import { statusMessage } from '../../api/errorMessages'
 import { SHARING_PENDING, SHARING_PENDING_HELP } from '../../patterns/sharing'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 export type ShareLevel = 'read' | 'contribute' | 'manage'
 
@@ -380,10 +382,6 @@ export function needsSharingSave(m: Model): boolean {
   return groupsDirty(m) || peopleDirty(m)
 }
 
-export function plural(n: number, one: string, many: string): string {
-  return `${n} ${n === 1 ? one : many}`
-}
-
 export function joinNames(list: string[]): string {
   if (list.length <= 1) return list.join('')
   return `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`
@@ -405,7 +403,7 @@ export function audienceWords(m: Model, ids: string[]): string {
   const others = ids.length - (everyone ? 1 : 0)
   return [
     ...(everyone ? ['Everyone'] : []),
-    ...(others ? [plural(others, 'group', 'groups')] : []),
+    ...(others ? [pluralize(others, 'group', 'groups')] : []),
   ].join(' and ')
 }
 
@@ -415,7 +413,7 @@ export function audienceCount(m: Model): string {
   const people = m.editPeople ? m.people.length : 0
   return [
     shared.length ? audienceWords(m, shared) : null,
-    people ? plural(people, 'person', 'people') : null,
+    people ? pluralize(people, 'person', 'people') : null,
     waiting.length ? `${audienceWords(m, waiting)} ${SHARING_PENDING.toLowerCase()}` : null,
   ]
     .filter(Boolean)
@@ -428,14 +426,14 @@ export function changeSummary(m: Model): Summary {
   const parts: string[] = []
   if (c.asks) parts.push(`asks an admin about ${whom}`)
   if (c.gives) parts.push(`gives ${whom} access`)
-  if (c.removes) parts.push(`removes ${plural(c.removes, 'group', 'groups')}`)
-  if (c.withdraws) parts.push(`withdraws ${plural(c.withdraws, 'request', 'requests')}`)
-  if (c.levels) parts.push(`changes access for ${plural(c.levels, 'group', 'groups')}`)
-  if (c.peopleAdded) parts.push(`adds ${plural(c.peopleAdded, 'person', 'people')}`)
-  if (c.peopleRemoved) parts.push(`removes ${plural(c.peopleRemoved, 'person', 'people')}`)
+  if (c.removes) parts.push(`removes ${pluralize(c.removes, 'group', 'groups')}`)
+  if (c.withdraws) parts.push(`withdraws ${pluralize(c.withdraws, 'request', 'requests')}`)
+  if (c.levels) parts.push(`changes access for ${pluralize(c.levels, 'group', 'groups')}`)
+  if (c.peopleAdded) parts.push(`adds ${pluralize(c.peopleAdded, 'person', 'people')}`)
+  if (c.peopleRemoved) parts.push(`removes ${pluralize(c.peopleRemoved, 'person', 'people')}`)
   if (c.peopleLevels)
-    parts.push(`changes the role of ${plural(c.peopleLevels, 'person', 'people')}`)
-  if (c.clears) parts.push(`clears ${plural(c.clears, 'decline', 'declines')}`)
+    parts.push(`changes the role of ${pluralize(c.peopleLevels, 'person', 'people')}`)
+  if (c.clears) parts.push(`clears ${pluralize(c.clears, 'decline', 'declines')}`)
   const dirty = parts.length > 0
   let text = dirty ? `Saving ${joinNames(parts)}.` : 'No changes yet.'
   if (c.asks) text += " You'll get a notification when an admin decides."
@@ -516,7 +514,7 @@ export function notReadyToPublish(e: unknown): boolean {
   )
 }
 
-export function friendlySaveError(status: number, detail: unknown): string {
+function friendlySaveError(status: number, detail: unknown): string {
   const code =
     typeof detail === 'string'
       ? detail
@@ -536,7 +534,14 @@ export function friendlySaveError(status: number, detail: unknown): string {
   return "Sharing couldn't be saved. Try again."
 }
 
-export function peopleSaveError(detail: unknown): string | null {
+export function sharingSaveError(status: number, detail: unknown, agent: boolean): string {
+  if (status === 401) return statusMessage(status)
+  return agent
+    ? friendlySaveError(status, detail)
+    : (peopleSaveError(detail) ?? "Sharing couldn't be saved. Try again.")
+}
+
+function peopleSaveError(detail: unknown): string | null {
   if (!detail || typeof detail !== 'object') return null
   const { error, email } = detail as { error?: unknown; email?: unknown }
   if (error !== 'unknown_user') return null
@@ -557,7 +562,7 @@ export function savedToast(
   if (opts.resourceType !== 'agent' && !opts.usable) {
     if (queued) return `Share requested. ${SHARING_PENDING}.`
     if (withdrawn.length && !added.length && !removed.length)
-      return withdrawn.length === 1 ? 'Share request withdrawn' : 'Share requests withdrawn'
+      return pluralWord(withdrawn.length, 'Share request withdrawn', 'Share requests withdrawn')
     return state.visibility === 'private' && !state.users?.length
       ? 'Sharing turned off'
       : 'Sharing updated'
@@ -583,6 +588,6 @@ export function savedToast(
       : `${removed.length} groups can no longer use it.`
   }
   if (withdrawn.length && !added.length && !removed.length)
-    return withdrawn.length === 1 ? 'Request withdrawn.' : 'Requests withdrawn.'
+    return pluralWord(withdrawn.length, 'Request withdrawn.', 'Requests withdrawn.')
   return 'Sharing updated.'
 }

@@ -7,6 +7,8 @@ import { PageHeader, type PageHeaderProps } from './PageHeader'
 import { usePaneTitleTag } from './PaneHost'
 import { PageSkeleton } from './PageSkeleton'
 import { SectionCard } from './SectionCard'
+import { StateView } from './StateView'
+import { stateAction } from './IndexBody'
 import { withSideNav } from './SideNavPage'
 import { useScrollToHash } from './scrollToHash'
 
@@ -20,9 +22,12 @@ export interface DetailSection {
   body: ReactNode
   footer?: ReactNode
   collapsible?: 'open' | 'closed'
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
   icon?: ReactNode
   frame?: boolean
   tone?: 'danger'
+  hidden?: boolean
 }
 
 export type DetailHeader = PageHeaderProps
@@ -207,22 +212,41 @@ export function DetailPage<T>({
   if (query.isPending) return withSideNav(nav, <PageSkeleton kind="detail" label={loading} />)
   if (query.isError) {
     if (isNotFound(query.error)) return withSideNav(nav, <>{notFound}</>)
-    return failed !== undefined ? withSideNav(nav, <>{failed}</>) : null
+    return withSideNav(
+      nav,
+      failed !== undefined ? (
+        <>{failed}</>
+      ) : (
+        <StateView
+          state="failed"
+          message="This page could not be loaded."
+          action={stateAction(
+            'failed',
+            undefined,
+            undefined,
+            query.refetch ? () => void query.refetch?.() : undefined,
+          )}
+        />
+      ),
+    )
   }
   const entity = query.data as T
   const mainSections = sections(entity)
   const asideSections = aside?.(entity) ?? []
   const single = mainSections.length === 0
-  const foldable = mainSections.filter((s) => s.collapsible && s.frame !== false)
+  const foldable = mainSections.filter((s) => !s.hidden && s.collapsible && s.frame !== false)
   const remembered = (id: string) =>
     rememberSections ? rememberedOpen(sectionMemoryKey(id)) : undefined
   const isOpen = (s: DetailSection) =>
-    openIds[s.id] ?? (s.id === anchor || (remembered(s.id) ?? s.collapsible === 'open'))
+    s.open ?? openIds[s.id] ?? (s.id === anchor || (remembered(s.id) ?? s.collapsible === 'open'))
   const choose = (choices: [string, boolean][]) => {
     if (rememberSections) for (const [id, open] of choices) rememberOpen(sectionMemoryKey(id), open)
     setOpenIds((prev) => ({ ...prev, ...Object.fromEntries(choices) }))
   }
-  const setAll = (open: boolean) => choose(foldable.map((s) => [s.id, open]))
+  const setAll = (open: boolean) => {
+    foldable.forEach((section) => section.onOpenChange?.(open))
+    choose(foldable.map((s) => [s.id, open]))
+  }
   return withSideNav(
     nav,
     <>
@@ -257,13 +281,17 @@ export function DetailPage<T>({
               </div>
             )}
             {(single ? asideSections : mainSections).map((s) => (
-              <Section
-                key={s.id}
-                section={s}
-                titleAs={sectionTitleAs}
-                open={s.collapsible && s.frame !== false ? isOpen(s) : undefined}
-                onOpenChange={(next) => choose([[s.id, next]])}
-              />
+              <div key={s.id} hidden={s.hidden}>
+                <Section
+                  section={s}
+                  titleAs={sectionTitleAs}
+                  open={s.collapsible && s.frame !== false ? isOpen(s) : undefined}
+                  onOpenChange={(next) => {
+                    s.onOpenChange?.(next)
+                    choose([[s.id, next]])
+                  }}
+                />
+              </div>
             ))}
           </div>
           {!single && asideSections.length > 0 && (

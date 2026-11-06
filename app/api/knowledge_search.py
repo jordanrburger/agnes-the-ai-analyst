@@ -9,7 +9,6 @@ items, and table catalog cards. See the module docstring in
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from typing import Any
 
@@ -296,7 +295,7 @@ def _empty_combined_hint(collections: int, tables: int, metrics: int) -> str:
 
 
 @router.get("/search")
-async def knowledge_search(
+def knowledge_search(
     request: Request,
     q: str = Query(..., min_length=1, max_length=2000, description="Search query, at most 2,000 characters"),
     k: int = Query(10, ge=1, le=50),
@@ -361,7 +360,7 @@ async def knowledge_search(
     chunk_degraded_note = _CHUNK_LEG_DEGRADED_NOTE
     if corpus_ids:
         try:
-            chunk_meta = await asyncio.to_thread(search_with_meta, scope, q, k=k)
+            chunk_meta = search_with_meta(scope, q, k=k)
             # Carry the "bounded scan filled its cap" signal along as
             # `SearchResults.capped` (a list subclass — unified_search reads
             # it off whatever chunk list it is handed and re-emits it on its
@@ -439,7 +438,7 @@ async def knowledge_search(
     check = None
     if check_runner:
         try:
-            check = await asyncio.to_thread(check_delivery_for_session, chat_session_id, caller_email)
+            check = check_delivery_for_session(chat_session_id, caller_email)
         except Exception:
             logger.exception("knowledge search: memory check session %s could not be resolved", chat_session_id)
 
@@ -452,7 +451,7 @@ async def knowledge_search(
     memory_degraded = False
     if delivery_enabled():
         try:
-            memory_hits = await asyncio.to_thread(_memory_search)
+            memory_hits = _memory_search()
         except Exception:
             logger.exception("knowledge search: memory leg unavailable, degrading to empty")
             memory_hits = []
@@ -473,7 +472,7 @@ async def knowledge_search(
     note_degraded = False
     if not check_runner:
         try:
-            note_hits = await asyncio.to_thread(_note_search)
+            note_hits = _note_search()
         except Exception:
             logger.exception("knowledge search: note leg unavailable, degrading to empty")
             note_degraded = True
@@ -488,7 +487,7 @@ async def knowledge_search(
 
         if delivery_active():
             try:
-                decision_hits = await asyncio.to_thread(search_decisions, user, q, k=k)
+                decision_hits = search_decisions(user, q, k=k)
             except Exception:
                 logger.exception("knowledge search: decision leg unavailable, degrading to empty")
                 decision_hits = []
@@ -515,7 +514,7 @@ async def knowledge_search(
 
         caller_id, _email = identity_for_audit(user)
         source, thread_id = usage_thread
-        await asyncio.to_thread(record_retrieved, thread_id, list(results), user_id=caller_id, source=source)
+        record_retrieved(thread_id, list(results), user_id=caller_id, source=source)
     decision_ids = [hit["id"] for hit in results if hit.get("type") == "decision"]
     if decision_ids:
         from src.audit_helpers import identity_for_audit
@@ -524,8 +523,7 @@ async def knowledge_search(
 
         decision_user_id, _decision_email = identity_for_audit(user)
         decision_source, decision_thread = usage_thread if usage_thread[1] else (SOURCE_API, "")
-        await asyncio.to_thread(
-            record_decisions_retrieved,
+        record_decisions_retrieved(
             decision_ids,
             user_id=decision_user_id,
             source=decision_source,

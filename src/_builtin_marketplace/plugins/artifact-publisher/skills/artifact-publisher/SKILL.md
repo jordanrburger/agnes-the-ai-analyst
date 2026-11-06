@@ -1,6 +1,6 @@
 ---
 name: artifact-publisher
-description: Publish HTML/Markdown documents to Agnes Artifacts — a self-contained document service with a stable reader-host link, versions, Reader/Commenter/Editor roles, sharing with groups or named people, public links, comments, HTML/Markdown Pages with their own reader links, published Artifact Collections with authored or generated index homepages, atomic curation, explicit agent content editing grants and design systems. Use when the user wants to share a document, report, diagram or dashboard as a link, publish a new version, change who can open it, or apply a design system — including when the artifact should contain a chart, dashboard, map, 3D visual, data table, network diagram, or formula.
+description: Publish HTML/Markdown documents to Agnes Artifacts — a self-contained document service with a stable reader-host link, versions, Reader/Commenter/Editor roles, sharing with groups or named people, public links, comments, HTML/Markdown Pages with their own reader links, published Spaces with authored or generated index homepages, atomic curation, explicit agent content editing grants and design systems. Use when the user wants to share a document, report, diagram or dashboard as a link, publish a new version, change who can open it, or apply a design system — including when the artifact should contain a chart, dashboard, map, 3D visual, data table, network diagram, or formula.
 ---
 
 # Agnes Artifacts
@@ -24,8 +24,8 @@ tell the user Artifacts is not turned on for this instance; do not retry.
 | `references/visualizations.md` | the document has a chart, map, table widget, 3D scene, formula or diagram |
 | `references/design-systems.md` | before you write a NEW artifact (to offer the instance's design systems), when the user names a brand or design system, or when the artifact already carries one |
 | `references/components.md` | the document shows live KPIs, tables, charts or data provenance (`<agnes-kpi>` and friends); `references/report-example.md` is a complete worked report |
-| `references/knowledge-spaces.md` | choosing a Home Page, HTML/Markdown Page or independently shared Artifact; bounded reading, page revisions, collection membership and agent content editing grants |
-| `references/tools.md` | you need the exact MCP tool, CLI command or REST route for an operation, or the full settings list |
+| `references/knowledge-spaces.md` | choosing a Home Page, HTML/Markdown Page or independently shared Artifact; bounded reading, page revisions, section edits, images, video, audio and files, revision properties, page backlinks, space membership and agent content editing grants |
+| `references/tools.md` | you need the exact MCP tool, CLI command or REST route for an operation, the full settings list, or the whole-artifact ZIP export and import |
 | `references/reader-host.md` | you read an artifact over HTTP (export, raw, source, meta), handle a password, or call the reader host directly |
 | `references/notifications.md` | readership, change webhooks, or watching an artifact for changes |
 | `references/errors-and-limits.md` | an error code you do not recognise, or a limit you hit |
@@ -63,25 +63,48 @@ artifact. Search first:
 searches every artifact you can read (title, owner, your labels, the current
 summary and tags and the text of the current version: a hit in the
 body comes back ranked with a `search_snippet`); narrow with `view="mine"`, `owner=`, `keyword=`,
-`tag=`, `status=`, `has_live_data=True`, page with `limit`/`offset`.
+`tag=`, `status=`, `has_live_data=True`, `origin=` (person, agent, confluence, notion; needs the Confluence import on), page with `limit`/`offset`.
+
+Where the instance ranks search by meaning (the answer says
+`search_mode: "semantic"`), ask in the user's own words, in any language:
+the whole question works as well as a few keywords, and synonyms or another
+language still find the document. Each row then carries `best_section`
+(`heading`, the path `Title > Heading > Subheading`, and `snippet`, plus
+`page_id`/`page_title` when the match is on a Page). Treat the first five
+rows as candidates and pick by `best_section`. To read the matched passage:
+when `page_id` is set the match is on that Page, so read it with
+`artifact_page_read(artifact_id=ID, page_id=PAGE, offset=0, limit=40000)`,
+not the home document. Otherwise
+the match is in the home document: the last part of `heading` after the final
+` > ` is the heading's own text (the first part is the title); find that
+heading in the `outline` of `artifact_knowledge` when the tool is available
+and read from its offset with `artifact_read(offset=...)`. Without the tool,
+or when the path is only the title (text before the first heading), read the
+home document from offset 0 and follow `next_offset`. A `Decisions` heading can
+be recorded decisions or an authored section: check `artifact_decisions` as
+well as the text. `search_mode:
+"degraded"` means the meaning ranking was unavailable and the rows match
+words only: rephrase with the document's likely words or narrow with
+filters. `partial: true` means a stage was cut for time; the rows are still
+valid. `reranked: false` means the final re-ordering was skipped.
 
 **Start with a bounded map.** When `artifact_knowledge` is available, call
 `artifact_knowledge(artifact_id=ID, max_chars=30000)` first. Inspect
-`pages.data`, `collection.members`, `outline`, `links` and `omitted` before
+`pages.data`, `space.members`, `outline`, `links` and `omitted` before
 fetching text. The bundle is a map, not every page's contents. Read only
 relevant Home Page sections with `artifact_read(artifact_id=ID, offset=..., limit=...)`
 and relevant Pages with `artifact_page_read(artifact_id=ID, page_id=PAGE,
 version=N, offset=0, limit=40000)`. Continue only as needed using
 `next_offset`; use the exact calls in `omitted` to recover missing map
 entries. When its tool is available, read the current effective index with
-`artifact_collection_index(artifact_id=ID, representation="markdown",
+`artifact_space_index(artifact_id=ID, representation="markdown",
 limit=50, offset=0)` first, then follow its `next_offset` only as needed.
 The map's continuation offset never replaces the initial zero read.
-A collection index's `partial` flag means some members are unavailable,
+A space index's `partial` flag means some members are unavailable,
 not an invitation to discover their identities through other APIs. When the
-separate `artifact_collection_map` tool is available, its bounded navigation
+separate `artifact_space_map` tool is available, its bounded navigation
 projection may explicitly return locked direct-member titles under the
-collection's audience policy. Respect terminal locked branches: never infer
+space's audience policy. Respect terminal locked branches: never infer
 content access or load their descendants. Never load every Page or
 member just because it exists. Without the bundle, use targeted metadata,
 page-list and content reads. See `references/knowledge-spaces.md`.
@@ -106,44 +129,44 @@ cannot read never appear.
 
 - **Artifact:** an independently published HTML or Markdown document, with
   its own stable reader URL, content, versions, permissions and comments.
-- **Artifact Collection:** an ordinary Artifact used as its own published
+- **Space:** an ordinary Artifact used as its own published
   homepage, linking independent member Artifacts. Choose an authored
   introduction with the ordinary design/content systems, or a trusted index
   in cards/compact/list layout with flat groups and optional breadcrumb navigation. An Artifact may belong to several
-  collections; membership grants no content access and removal deletes no source.
+  spaces; membership grants no content access and removal deletes no source.
 - **Artifact Page:** an additional HTML or Markdown page under one parent's
   permissions, with its own stable reader URL and version history. HTML Pages
   require a meaningful Markdown companion for agents. Use a Page for another
   visual page of the same document; use an independent Artifact for a
-  separately shared document or membership in several collections.
+  separately shared document or membership in several spaces.
 
-The published journey follows collection breadcrumbs to an Artifact and its
+The published journey follows space breadcrumbs to an Artifact and its
 Pages on the reader host. Write ordinary canonical Artifact anchors in an authored
 homepage; reader helpers add validated return context automatically. Do not
 manually manage numeric return-context parameters or build a replacement router.
 Switching homepage mode preserves its authored content and version history.
 
-The optional Collection map provides a navigation tree beside the document
+The optional Space map provides a navigation tree beside the document
 and a full-screen hierarchy. Readers can always open or close it; authors
 control only its initial state. It is independent of the header and document
 menu. Use returned map URLs and continuations rather than constructing a new
-route or treating a capped snapshot as the whole collection. The same Artifact
+route or treating a capped snapshot as the whole space. The same Artifact
 can occur at multiple membership paths. Existing indexed reference edges
 between readable loaded Artifacts are optional; Page body links are not
 included. A map never edits structure, sends access requests or grants rights.
 
 Pages and explicit agent content grants require `artifact_knowledge_spaces`
-and Postgres. New collection curation, effective index and reader navigation
+and Postgres. New space curation, effective index and reader navigation
 and HTML/published Pages also require the default-off nested
-`artifact_collection_reader` rollout.
-Collection maps additionally require the default-off
-`artifact_collection_map` rollout. Their audience can discover direct member
-titles, including locked members; a public collection makes those titles
+`artifact_space_reader` rollout.
+Space maps additionally require the default-off
+`artifact_space_map` rollout. Their audience can discover direct member
+titles, including locked members; a public space makes those titles
 discoverable to its public readers. This does not change ordinary filtered
 indexes or permit content reads behind a lock.
 Navigation names, roles and structure are intentionally visible to scripts
 in authored Artifacts, even when the author cannot independently read the
-collection. Never include document bodies, query SQL, live results or reader
+space. Never include document bodies, query SQL, live results or reader
 credentials in navigation metadata.
 Respect available tools and disabled-feature errors; do not enable switches
 to complete an authoring request. Existing APIs remain available under their
@@ -186,7 +209,10 @@ Policy blocks every external host:
   files are up to 3.5 MB each; pasting one inline bloats every version and
   can hit the size limit. The full list and recipes: `references/visualizations.md`.
 - Images and any font that is not bundled go in as `data:` URIs; `img-src`
-  accepts only `data:` and `blob:`.
+  accepts only `data:` and `blob:`. Where `artifact_knowledge_spaces` is on,
+  upload images, video and audio as artifact assets and use their
+  `agnes-asset:` markers instead (`references/knowledge-spaces.md`); the
+  CSP allows that artifact's own asset path.
 - Fonts: prefer the bundled families —
   `<link rel="stylesheet" href="/_static/fonts/fonts.css">` gives Archivo, Crimson Pro, DM Sans, IBM Plex Mono, IBM Plex Sans, Inter, JetBrains Mono, Lato, Lora, Manrope, Merriweather, Montserrat, Nunito, Open Sans, Playfair Display, Poppins, Raleway, Roboto, Source Sans 3, Source Serif 4 and Work Sans. External font stylesheets (Google
   Fonts) do not load.
@@ -321,7 +347,8 @@ form hand an answer to the reader's confirmation window (see *Feedback form*).
 
 **Public link with a password:** make it public, then
 `artifact_password(id, password=<the user's password>)` — never invent one
-and never repeat it back. Passwords protect public links only; Editors
+and never repeat it back. It needs at least 8 characters; if the user's is
+shorter, ask them for a longer one. Passwords protect public links only; Editors
 read without it. People outside Agnes can read a public
 link but cannot comment.
 

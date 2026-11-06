@@ -1,11 +1,12 @@
 import type { ApiClient } from '../../api/client'
-import { unwrap } from '../../api/errors'
+import { ApiError, unwrap } from '../../api/errors'
 import {
   rankKnowledgeMatches,
   type KnowledgeMapGroup,
   type KnowledgeMapLink,
   type KnowledgeMapNode,
 } from '../../patterns'
+import { pluralWord } from '../../patterns/pluralize'
 
 interface GraphAttr {
   value?: unknown
@@ -27,11 +28,19 @@ export interface GraphEdge {
   attrs?: Record<string, GraphAttr | unknown>
 }
 
+export interface SourceRecord {
+  kind: string
+  id: string
+  url: string | null
+  label: string
+}
+
 export interface GraphClaim {
   id: string
   corpus_id: string
   corpus_file_id: string
   document: { name?: string; path?: string; source_url?: string | null }
+  source_record?: SourceRecord
   quote: string
 }
 
@@ -194,6 +203,14 @@ export function documentLabel(name: string): string {
   return name.replace(/(\.[a-z0-9]{2,5})\.md$/i, '$1')
 }
 
+export function refusedByViewAs(error: unknown): boolean {
+  return error instanceof ApiError && error.code === 'view_as_read_only'
+}
+
+export function retryKnowledgeRead(failures: number, error: unknown): boolean {
+  return failures < 1 && !refusedByViewAs(error)
+}
+
 export function knowledgeApi(api: ApiClient) {
   const edges = async (edgeType: string) =>
     (await unwrap(
@@ -223,11 +240,17 @@ export function knowledgeApi(api: ApiClient) {
         total: number
         edge_types: TypeCount[]
       }
+      const failures: unknown[] = []
+      const noting = <T>(read: Promise<T>, fallback: T): Promise<T> =>
+        read.catch((error: unknown) => {
+          failures.push(error)
+          return fallback
+        })
       const subjects = new Map<string, GraphSubject>()
       const linkKeys = new Set<string>()
       const links: KnowledgeMapLink[] = []
       const shown = [...map.edge_types].sort((a, b) => b.count - a.count).slice(0, EDGE_TYPES_SHOWN)
-      const batches = await Promise.all(shown.map((t) => edges(t.type).catch(() => null)))
+      const batches = await Promise.all(shown.map((t) => noting(edges(t.type), null)))
       for (const batch of batches) {
         for (const subject of batch?.nodes ?? []) subjects.set(subject.id, subject)
         for (const edge of batch?.edges ?? []) {
@@ -241,8 +264,9 @@ export function knowledgeApi(api: ApiClient) {
         const types = [...map.types]
           .sort((a, b) => b.count - a.count)
           .slice(0, STANDALONE_TYPES_SHOWN)
-        const found = await Promise.all(types.map((t) => standalone(t.type).catch(() => [])))
+        const found = await Promise.all(types.map((t) => noting(standalone(t.type), [])))
         for (const subject of found.flat()) subjects.set(subject.id, subject)
+        if (subjects.size === 0 && failures.length > 0) throw failures[0]
       }
       const degree = new Map<string, number>()
       for (const link of links) {
@@ -458,10 +482,10 @@ export function entitySummary(
   if (title) sentences.push(org ? `${title} at ${org}` : title)
   for (const group of groups.slice(0, SUMMARY_GROUPS)) sentences.push(groupClause(group))
   const rest = groups.slice(SUMMARY_GROUPS).reduce((sum, g) => sum + g.connections.length, 0)
-  if (rest > 0) sentences.push(`Plus ${rest} more ${rest === 1 ? 'connection' : 'connections'}`)
+  if (rest > 0) sentences.push(`Plus ${rest} more ${pluralWord(rest, 'connection')}`)
   if (documentCount !== null && documentCount > 0) {
     sentences.push(
-      `Mentioned in ${moreDocuments ? 'at least ' : ''}${documentCount} ${documentCount === 1 && !moreDocuments ? 'document' : 'documents'} you can read`,
+      `Mentioned in ${moreDocuments ? 'at least ' : ''}${documentCount} ${documentCount === 1 && !moreDocuments ? 'source' : 'sources'} you can read`,
     )
   }
   return sentences.length > 0 ? sentences.map(sentence).join(' ') : null

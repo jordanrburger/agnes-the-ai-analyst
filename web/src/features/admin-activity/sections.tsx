@@ -37,6 +37,7 @@ import {
   type ActivityWindow,
   type FilterKey,
 } from './api'
+import { formatPercent } from '../../patterns/numberFormat'
 
 const EVENTS = { one: 'event', other: 'events' }
 const LIVE_INTERVAL = 30_000
@@ -143,7 +144,7 @@ function kpiTiles(kpis: ActivityKpis, filters: ActivityFilters, hrefFor: HrefFor
     },
     {
       label: 'Error rate',
-      value: `${(kpis.error_rate * 100).toFixed(2)}%`,
+      value: `${formatPercent(kpis.error_rate, { digits: 2, fixed: true })}`,
       footnote: `${count(kpis.errors)} errors`,
       href: hrefFor({ result_class: errorsOnly ? undefined : 'error' }),
       current: errorsOnly,

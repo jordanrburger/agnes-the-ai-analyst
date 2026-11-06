@@ -1,8 +1,9 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect } from 'react'
 import { sectionTabsFor } from '../../../bootstrap'
-import { SectionTabs } from '../../../patterns'
-import { AccessByGroup } from '../../../features/admin-access/AccessByGroup'
+import { ListPanePage, SectionTabs } from '../../../patterns'
+import { useAccessByGroup } from '../../../features/admin-access/AccessByGroup'
+import { ACCESS_HEADER } from '../../../features/admin-access/header'
 import { BUILD_APPS } from '../../../features/admin-access/BuildApps'
 
 type Dialog = 'new' | 'edit' | 'grant'
@@ -46,21 +47,30 @@ function AccessRoute() {
   useEffect(() => {
     if (search.elsewhere) window.location.replace(window.location.href)
   }, [search.elsewhere])
+  const view = useAccessByGroup({
+    api,
+    open: search.open,
+    term: search.q ?? '',
+    dialog: search.dialog,
+    buildApps: search.capability === BUILD_APPS,
+    onSearch: (next, push) =>
+      void navigate({
+        search: (prev) => validateSearch({ ...prev, ...next }),
+        replace: !push,
+        resetScroll: false,
+      }),
+  })
   return (
-    <AccessByGroup
-      api={api}
+    <ListPanePage
+      header={ACCESS_HEADER}
       tabs={<SectionTabs items={sectionTabsFor(bootstrap, '/admin/access')} />}
-      open={search.open}
-      term={search.q ?? ''}
-      dialog={search.dialog}
-      buildApps={search.capability === BUILD_APPS}
-      onSearch={(next, push) =>
-        void navigate({
-          search: (prev) => validateSearch({ ...prev, ...next }),
-          replace: !push,
-          resetScroll: false,
-        })
-      }
-    />
+      list={view.list}
+      pane={view.pane}
+      empty={view.empty}
+      paneKey={view.paneKey}
+      recordOpen={view.recordOpen}
+    >
+      {view.dialogs}
+    </ListPanePage>
   )
 }

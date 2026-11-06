@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Button, Label, RadioGroup, Textarea } from '@keboola/design'
 import { useId, useState } from 'react'
 import type { WriteMode } from './api'
@@ -97,7 +98,7 @@ export function AddNoteForm({
 export function StartConversationLink() {
   return (
     <Button asChild variant="primary" size="small">
-      <a href="/chat">Start a conversation</a>
+      <AppLink href="/chat">Start a conversation</AppLink>
     </Button>
   )
 }

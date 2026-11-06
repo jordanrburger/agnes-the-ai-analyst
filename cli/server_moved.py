@@ -36,6 +36,23 @@ def is_redirect(status_code: int) -> bool:
     return status_code in REDIRECT_STATUSES
 
 
+def is_edge_login(location: str) -> bool:
+    try:
+        target = httpx.URL(location or "")
+    except httpx.InvalidURL:
+        return False
+    return "/cdn-cgi/access/" in target.path or target.host.endswith(".cloudflareaccess.com")
+
+
+def edge_auth_message(status_code: int, configured: str) -> str:
+    return (
+        f"{configured} answered HTTP {status_code} with a redirect to the sign-in page of an access gateway "
+        "(Cloudflare Access) in front of the server. The server has not moved, so keep the server address as it "
+        "is. The gateway wants credentials this CLI does not send, and the CLI does not follow redirects. Ask "
+        "whoever runs the gateway how a non-interactive client is let through."
+    )
+
+
 def config_file_path() -> str:
     """The file `server:` is actually read from — the path, not a generic name.
 
@@ -60,6 +77,8 @@ def _parse_target(location: str, configured: str) -> tuple[bool, str]:
     ``location`` may be absolute, protocol-relative (``//host/path`` —
     absolute despite the leading slash), or relative.
     """
+    if is_edge_login(location):
+        return False, ""
     configured = (configured or "").rstrip("/")
     moved = False
     new_base = ""
@@ -121,6 +140,8 @@ def classify_redirect(location: str, configured: str) -> tuple[str, str]:
     disagreed on the code name. (Devin Review on #1266.)
     """
     location = location or ""
+    if is_edge_login(location):
+        return "edge_auth_required", ""
     moved, new_base = _parse_target(location, configured)
     if moved and new_base:
         return "server_moved", new_base
@@ -144,6 +165,8 @@ def moved_server_message(status_code: int, location: str, configured: str) -> st
     someone to change a hostname they are already using is noise.
     """
     configured = (configured or "").rstrip("/")
+    if is_edge_login(location):
+        return edge_auth_message(status_code, configured)
     moved, new_base = _parse_target(location, configured)
 
     where = f" (redirect to {location})" if location else " (redirect)"

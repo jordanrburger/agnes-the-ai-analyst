@@ -155,3 +155,16 @@ def with_owned_model_count(sources: Iterable[dict[str, Any]]) -> list[dict[str, 
 
 def is_source_owned(row: dict) -> bool:
     return row.get("source") != "manual" and row.get("sync_mode") != "detached"
+
+
+def is_owning_source_removed(row: dict) -> bool:
+    from src.repositories import semantic_source_repo
+
+    source_ref = row.get("source_ref")
+    if not str(row.get("source") or "").startswith("ossie_") or not source_ref:
+        return False
+    if semantic_source_repo().get(source_ref) is not None:
+        return False
+    from connectors.databricks.semantic_layer import DATABRICKS_SEMANTIC_SOURCE_ID, resolve_databricks_settings
+
+    return source_ref != DATABRICKS_SEMANTIC_SOURCE_ID or resolve_databricks_settings() is None

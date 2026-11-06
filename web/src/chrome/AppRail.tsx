@@ -29,6 +29,7 @@ import { Glyphs, UiIcon } from './railIcons'
 import { useRailMenu } from './useRailMenu'
 import { useRailTab } from './useRailTab'
 import { useRailUnread } from './useRailUnread'
+import { pluralWord } from '../patterns/pluralize'
 
 const COLLAPSED_KEY = 'agnes.rail.collapsed'
 const LAST_APP_URL_KEY = 'agnes.rail.lastAppUrl'
@@ -64,10 +65,6 @@ function editable(target: EventTarget | null): boolean {
 
 function count(n: number, cap: number) {
   return n < cap ? String(n) : `${cap - 1}+`
-}
-
-function plural(n: number, one: string, many: string) {
-  return n === 1 ? one : many
 }
 
 interface RowProps {
@@ -137,6 +134,7 @@ export function AppRail({ nav }: { nav: Nav }) {
   const [navOpen, setNavOpen] = useState(false)
   const can = nav.can
   const named = can.named_browse_destinations === true
+  const knowledge = can.knowledge_enabled === true
   const bell = useRailBell(nav.bell)
   useRailUnread(can.can_notifications === true)
   const bellNews = can.can_notifications === true && (bell.needs_you_new || bell.updates_unread)
@@ -145,7 +143,7 @@ export function AppRail({ nav }: { nav: Nav }) {
   const sectioned = can.home_dashboard === true
   const review = nav.memory_review ?? null
   const reviewHint = review
-    ? `${review.ready} ${plural(review.ready, 'proposal', 'proposals')} ready to decide`
+    ? `${review.ready} ${pluralWord(review.ready, 'proposal', 'proposals')} ready to decide`
     : ''
   const holderOn = holderActiveHref(nav.holders, pathname)
   const history = can.can_chat === true && !named
@@ -180,15 +178,14 @@ export function AppRail({ nav }: { nav: Nav }) {
   const overflow = usePopover(placeOverflow)
 
   const toggleCollapsed = () => {
+    const next = held ? false : !collapsed
     setHeld(false)
-    setCollapsed((was) => {
-      try {
-        localStorage.setItem(COLLAPSED_KEY, was ? '0' : '1')
-      } catch {
-        return !was
-      }
-      return !was
-    })
+    setCollapsed(next)
+    try {
+      localStorage.setItem(COLLAPSED_KEY, next ? '1' : '0')
+    } catch {
+      return
+    }
   }
 
   useEffect(() => {
@@ -326,7 +323,7 @@ export function AppRail({ nav }: { nav: Nav }) {
     .join(' ')
 
   const agentsHint = nav.agent_attention
-    ? `${nav.agent_attention} ${plural(nav.agent_attention, 'schedule needs', 'schedules need')} you`
+    ? `${nav.agent_attention} ${pluralWord(nav.agent_attention, 'schedule needs', 'schedules need')} you`
     : ''
   const workflowsRow = can.can_workflows ? (
     <Row
@@ -428,7 +425,7 @@ export function AppRail({ nav }: { nav: Nav }) {
             .join(' ')}
           data-rail-badge="notifications"
           aria-hidden="true"
-          title={`${bell.needs_you} ${plural(bell.needs_you, 'item needs', 'items need')} you`}
+          title={`${bell.needs_you} ${pluralWord(bell.needs_you, 'item needs', 'items need')} you`}
         >
           {count(bell.needs_you, 100)}
         </span>
@@ -619,7 +616,7 @@ export function AppRail({ nav }: { nav: Nav }) {
               ) : null}
               {sectioned ? workflowsRow : null}
               {sectioned ? <div className="rail-gap" aria-hidden="true" /> : null}
-              {can.can_company_decisions ? (
+              {can.can_company_decisions && !knowledge ? (
                 <Row
                   id="nav-decisions"
                   href="/decisions"
@@ -664,22 +661,35 @@ export function AppRail({ nav }: { nav: Nav }) {
                     icon={icon('data', is('data-packages'))}
                     label="Data packages"
                   />
-                  <Row
-                    id="nav-memory"
-                    href="/memory"
-                    on={is('memory')}
-                    icon={icon('memory', is('memory'))}
-                    label="Memory"
-                  />
+                  {knowledge ? null : (
+                    <Row
+                      id="nav-memory"
+                      href="/memory"
+                      on={is('memory')}
+                      icon={icon('memory', is('memory'))}
+                      label="Memory"
+                    />
+                  )}
                 </>
               ) : null}
-              <Row
-                id="nav-artefacts"
-                href="/library"
-                on={is('library')}
-                icon={icon('library', is('library'))}
-                label="Library"
-              />
+              {knowledge ? null : (
+                <Row
+                  id="nav-artefacts"
+                  href="/library"
+                  on={is('library')}
+                  icon={icon('library', is('library'))}
+                  label="Library"
+                />
+              )}
+              {knowledge ? (
+                <Row
+                  id="nav-knowledge"
+                  href="/knowledge"
+                  on={is('knowledge')}
+                  icon={icon('library', is('knowledge'))}
+                  label="Brain"
+                />
+              ) : null}
               {can.rail_library_bands && !named ? (
                 <>
                   {can.plugins_destination ? null : (
@@ -693,18 +703,20 @@ export function AppRail({ nav }: { nav: Nav }) {
                   )}
                   <Row
                     id="nav-data-packages"
-                    href="/library?section=data_package"
+                    href={knowledge ? '/library?view=data' : '/library?section=data_package'}
                     on={is('data-packages')}
                     icon={icon('data', is('data-packages'))}
                     label="Data packages"
                   />
-                  <Row
-                    id="nav-memory"
-                    href="/library?section=memory_domain"
-                    on={is('memory')}
-                    icon={icon('memory', is('memory'))}
-                    label="Memory"
-                  />
+                  {knowledge ? null : (
+                    <Row
+                      id="nav-memory"
+                      href="/library?section=memory_domain"
+                      on={is('memory')}
+                      icon={icon('memory', is('memory'))}
+                      label="Memory"
+                    />
+                  )}
                 </>
               ) : null}
               {can.can_wallet && !can.home_dashboard ? (

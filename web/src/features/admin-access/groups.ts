@@ -10,6 +10,7 @@ import {
   type Holder,
   type ResourceRow,
 } from './model'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 const SYNC_LABEL: Record<string, string> = {
   'system:google-sync': 'Synced from Google',
@@ -119,7 +120,12 @@ function plainHolder(grant: OverviewGrant): Holder {
   }
 }
 
-function unlistedRow(grant: OverviewGrant, holder: Holder): ResourceRow {
+function typeWords(type: string): string {
+  const words = type.replace(/_/g, ' ')
+  return words.charAt(0).toUpperCase() + words.slice(1) + 's'
+}
+
+function unlistedRow(grant: OverviewGrant, holder: Holder, name: string | undefined): ResourceRow {
   const description =
     grant.dangling_status === 'missing'
       ? 'Nothing on this instance answers to this id, and never did. No restore will bring it back.'
@@ -129,11 +135,11 @@ function unlistedRow(grant: OverviewGrant, holder: Holder): ResourceRow {
   return {
     key: resourceKey(grant.resource_type, grant.resource_id),
     type: grant.resource_type,
-    typeDisplay: grant.resource_type.replace(/_/g, ' '),
+    typeDisplay: typeWords(grant.resource_type),
     typeDescription: '',
     family: '',
     id: grant.resource_id,
-    name: grant.resource_id,
+    name: name ?? grant.resource_id,
     description,
     owner: '',
     blockName: '',
@@ -149,7 +155,14 @@ export function grantsOf(overview: AccessOverview, group: OverviewGroup): GroupG
     if (!belongsTo(grant, group)) continue
     const listed = rows.get(resourceKey(grant.resource_type, grant.resource_id))
     const holder = listed?.holders.find((h) => h.grant.id === grant.id) ?? plainHolder(grant)
-    const row = listed && !grant.dangling_status ? listed : unlistedRow(grant, holder)
+    const row =
+      listed && !grant.dangling_status
+        ? listed
+        : unlistedRow(
+            grant,
+            holder,
+            overview.grant_names?.[resourceKey(grant.resource_type, grant.resource_id)],
+          )
     const item = { key: grant.id, row, holder }
     if (grant.dangling_status) out.dangling.push(item)
     else if (grant.section === 'set_elsewhere') out.setElsewhere.push(item)
@@ -192,15 +205,27 @@ export function pickerKinds(
   })
 }
 
+function grantsOn(overview: AccessOverview, item: PickerItem): OverviewGrant[] {
+  return overview.grants.filter((g) => g.resource_type === item.kind && g.resource_id === item.id)
+}
+
 export function unavailableFor(overview: AccessOverview, group: OverviewGroup) {
   return (item: PickerItem): string | null => {
-    const grants = overview.grants.filter(
-      (g) => g.resource_type === item.kind && g.resource_id === item.id,
-    )
+    const grants = grantsOn(overview, item)
     if (grants.some((g) => belongsTo(g, group))) return 'Already granted'
     if (group.is_everyone && !takesEveryone(item.kind)) return 'Cannot be given to everyone'
     if (!isTiered(item.kind) && grants.some(isEveryoneScoped)) return 'Everyone already has this'
     return null
+  }
+}
+
+export function heldBy(overview: AccessOverview, group: OverviewGroup) {
+  return (item: PickerItem): boolean => {
+    const grants = grantsOn(overview, item)
+    return (
+      grants.some((g) => belongsTo(g, group)) ||
+      (!isTiered(item.kind) && grants.some(isEveryoneScoped))
+    )
   }
 }
 
@@ -224,9 +249,9 @@ export function memberTotal(group: OverviewGroup, accountTotal: number): number 
 
 export function membersText(group: OverviewGroup, accountTotal: number): string {
   const n = memberTotal(group, accountTotal)
-  return `${n} ${n === 1 ? 'member' : 'members'}`
+  return pluralize(n, 'member')
 }
 
 export function loses(n: number): string {
-  return n === 1 ? 'loses' : 'lose'
+  return pluralWord(n, 'loses', 'lose')
 }

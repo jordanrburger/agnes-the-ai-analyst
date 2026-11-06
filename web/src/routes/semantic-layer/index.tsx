@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
@@ -269,7 +270,7 @@ function SemanticLayerRoute() {
           />
           {governance && (
             <p style={{ margin: '8px 0 0', fontSize: 13 }}>
-              <a href="/certified-queries">Certified queries &rarr;</a>
+              <AppLink href="/certified-queries">Certified queries &rarr;</AppLink>
             </p>
           )}
         </>

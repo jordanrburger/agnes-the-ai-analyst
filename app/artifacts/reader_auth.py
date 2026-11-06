@@ -276,6 +276,7 @@ class ReaderContext:
     #: reader) — for the few decisions that need the full row, e.g. the
     #: reader menu's "Discuss in Agnes" link (``agent_read_level``).
     user: Any = field(default=None, repr=False)
+    asset_binding: dict | None = None
 
     @property
     def share_id(self) -> str:
@@ -1029,7 +1030,7 @@ def resolve_reader_context(
     )
 
 
-def resolve_collection_members(
+def resolve_space_members(
     request: Request,
     parent: ReaderContext,
     artifacts: dict[str, dict],
@@ -1071,29 +1072,29 @@ def resolve_collection_members(
     return resolved
 
 
-def collection_reader_enabled() -> bool:
+def space_reader_enabled() -> bool:
     from app.switches import switch_value
 
     try:
-        return bool(switch_value("artifact_knowledge_spaces") and switch_value("artifact_collection_reader"))
+        return bool(switch_value("artifact_knowledge_spaces") and switch_value("artifact_space_reader"))
     except KeyError:
         return False
 
 
-def resolve_collection_context(request: Request, member: ReaderContext) -> dict | None:
+def resolve_space_context(request: Request, member: ReaderContext) -> dict | None:
     from src.artifacts.errors import ArtifactError
-    from src.repositories import artifact_collections_repo, artifacts_repo
+    from src.repositories import artifact_spaces_repo, artifacts_repo
 
-    if not collection_reader_enabled():
+    if not space_reader_enabled():
         return None
-    values = request.query_params.getlist("collection")
+    values = request.query_params.getlist("space")
     if len(values) != 1 or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", values[0]):
         return None
     current = str(member.artifact["share_id"])
     if values[0] == current:
         return None
     chain = [values[0]]
-    paths = request.query_params.getlist("collection_path")
+    paths = request.query_params.getlist("space_path")
     if len(paths) == 1 and len(paths[0]) <= 1031:
         supplied = paths[0].split(",")
         if (
@@ -1104,7 +1105,7 @@ def resolve_collection_context(request: Request, member: ReaderContext) -> dict 
             and all(re.fullmatch(r"[A-Za-z0-9_-]{1,128}", item) for item in supplied)
         ):
             chain = supplied
-    repo = artifact_collections_repo()
+    repo = artifact_spaces_repo()
     child = member.artifact_id
     ancestors: list[dict[str, Any]] = []
     for share in reversed(chain):
@@ -1116,11 +1117,11 @@ def resolve_collection_context(request: Request, member: ReaderContext) -> dict 
         if number is None:
             break
         version = artifacts_repo().get_version(parent.artifact_id, int(number))
-        collection = repo.get(parent.artifact_id)
+        space = repo.get(parent.artifact_id)
         if (
             version is None
             or version.get("state") != "live"
-            or collection is None
+            or space is None
             or not repo.has_member(parent.artifact_id, child)
         ):
             break
@@ -1128,8 +1129,8 @@ def resolve_collection_context(request: Request, member: ReaderContext) -> dict 
             0,
             {
                 "share_id": str(parent.artifact["share_id"]),
-                "title": str(parent.artifact.get("title") or "Collection"),
-                "navigation_enabled": bool(collection.get("navigation_enabled", True)),
+                "title": str(parent.artifact.get("title") or "Space"),
+                "navigation_enabled": bool(space.get("navigation_enabled", True)),
             },
         )
         child = parent.artifact_id
@@ -1141,15 +1142,15 @@ def resolve_collection_context(request: Request, member: ReaderContext) -> dict 
         "path": ",".join(item["share_id"] for item in ancestors),
         "navigation_enabled": ancestors[0]["navigation_enabled"],
     }
-    positions = request.query_params.getlist("collection_position")
+    positions = request.query_params.getlist("space_position")
     if len(positions) == 1 and re.fullmatch(r"[0-9]{1,8}", positions[0]) and int(positions[0]) <= 10000000:
         result["position"] = str(int(positions[0]))
     for name, maximum in (("offset", 100000), ("limit", 100)):
-        values = request.query_params.getlist("collection_" + name)
+        values = request.query_params.getlist("space_" + name)
         minimum = 1 if name == "limit" else 0
         if len(values) == 1 and re.fullmatch(r"[0-9]{1,6}", values[0]) and minimum <= int(values[0]) <= maximum:
             result[name] = str(int(values[0]))
-    queries = request.query_params.getlist("collection_q")
+    queries = request.query_params.getlist("space_q")
     if len(queries) == 1 and len(queries[0]) <= 200:
         result["q"] = queries[0]
     return result
@@ -1433,6 +1434,10 @@ def renew_data_token(request: Request, share_id: str) -> tuple[str, int]:
     return token, ttl_s
 
 
+def binding_holds(binding: dict, subject: str) -> bool:
+    return _binding_holds({"bnd": binding}, subject)
+
+
 def _binding_holds(claims: dict, subject: str) -> bool:
     """Whether the credential a data token was minted under is still live.
 
@@ -1581,6 +1586,7 @@ __all__ = [
     "ReaderChallenge",
     "ReaderContext",
     "account_usable",
+    "binding_holds",
     "charge_password_attempt",
     "code_binding_user",
     "cookie_name",

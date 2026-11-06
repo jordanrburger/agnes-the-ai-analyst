@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useId, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -13,7 +14,7 @@ const SUBTITLE = (
   <>
     Application state lives in one of three places: a DuckDB file on the VM, a Postgres container
     running next to the app, or a managed cloud Postgres. Migrate between them from here. See{' '}
-    <a href="/documentation/admin-database-backend">the documentation</a> for detail.
+    <AppLink href="/documentation/admin-database-backend">the documentation</AppLink> for detail.
   </>
 )
 

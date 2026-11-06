@@ -156,6 +156,10 @@ from cli.commands.agent_contact import contact_app, question_app  # noqa: E402
 agent_app.add_typer(contact_app, name="contact", rich_help_panel=_SECTION_ACCESS)
 agent_app.add_typer(question_app, name="question", rich_help_panel=_SECTION_RUNS)
 
+from cli.commands.agent_exchange import exchange_app
+
+agent_app.add_typer(exchange_app, name="exchange", rich_help_panel=_SECTION_RUNS)
+
 credential_app = typer.Typer(help="Manage the credentials an agent holds in its own right.")
 agent_app.add_typer(credential_app, name="credential", rich_help_panel=_SECTION_ACCESS)
 
@@ -213,13 +217,10 @@ def _fail(resp, *, agent_not_found_hint: bool = False) -> None:
 
 
 def _resolve_agent(slug: str) -> dict:
-    """Find an agent by slug via the list endpoint.
-
-    The management API has no get-by-slug route (only get-by-id), so every
-    slug-addressed subcommand pays one list round trip. Exits with a
-    next-step hint on a miss, matching the command-UX standard's "not
-    found must point forward" rule.
-    """
+    if _is_uuid(slug):
+        direct = api_get(f"/api/v1/agents/{slug}")
+        if direct.status_code == 200:
+            return direct.json()
     resp = api_get("/api/v1/agents")
     if resp.status_code != 200:
         _fail(resp)
@@ -1276,6 +1277,26 @@ def _fmt_compactions(body: dict) -> str:
     return str(count)
 
 
+def _review_tag(review: dict) -> str:
+    status = str(review.get("status"))
+    verdicts = review.get("verdicts") or []
+    if review.get("revised"):
+        if status != "reviewed":
+            return f"revised, review {status}"
+        return "revised, flagged again" if verdicts[1:2] == ["revise"] else "revised"
+    if verdicts[:1] == ["revise"]:
+        return "sent back"
+    return "approved" if status == "reviewed" else status
+
+
+def _fmt_review(review: dict) -> str:
+    verdicts = " then ".join(review.get("verdicts") or []) or "no verdict"
+    return (
+        f"{_review_tag(review)} ({verdicts}) by {review.get('reviewer') or 'an unknown model'}, "
+        f"{_fmt_cost(review.get('cost_usd'))}, {_fmt_duration(review.get('duration_ms'))}"
+    )
+
+
 def _print_run_row(row: dict) -> None:
     """One run as a single scannable line, attention first.
 
@@ -1309,9 +1330,10 @@ def _run_row_text(row: dict) -> str:
         return "(started by someone else — content withheld)"
     summary = row.get("summary") or ""
     reason = row.get("attention_reason") or ""
+    review = f"[review: {_review_tag(row['review'])}] " if row.get("review") else ""
     if row.get("status") == "needs_attention" and reason:
-        return f"{reason} — {summary}" if summary else reason
-    return summary or reason
+        return review + (f"{reason} — {summary}" if summary else reason)
+    return review + (summary or reason)
 
 
 @agent_app.command("runs", rich_help_panel=_SECTION_RUNS)
@@ -1455,6 +1477,8 @@ def agent_run_show(
             f"{usage.get('input') or 0}, out {usage.get('output') or 0}, "
             f"cache read {usage.get('cache_read') or 0}, cache write {usage.get('cache_creation') or 0}"
         )
+    if body.get("review"):
+        typer.echo(f"review:      {_fmt_review(body['review'])}")
     if body.get("session_id"):
         typer.echo(f"session:     {body.get('session_id')}")
     if body.get("attention_reason"):

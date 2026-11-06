@@ -17,7 +17,11 @@ export interface NeedsYouTiming {
   refetchInterval?: number
 }
 
-export type NeedsYouList = DayGroup & { counts: NeedCounts; agentsFailed?: boolean }
+export type NeedsYouList = DayGroup & {
+  counts: NeedCounts
+  agentsFailed?: boolean
+  inboxTotal?: number
+}
 
 export function needsYouTotal(group: NeedsYouList, counts: BellCounts | undefined): number {
   if (!counts) return group.counts.agent + group.counts.signal + group.counts.inbox
@@ -66,7 +70,7 @@ export function useNeedsYou(
     inbox: notifications.isError ? [] : items,
     signals: isAdmin && !signals.isError ? signals.data : [],
   }
-  const group: NeedsYouList = needsYouGroup(summary)
+  const group: NeedsYouList = { ...needsYouGroup(summary), inboxTotal: counts.data?.needs_you }
   const settled = group.state === 'ready' && (!isAdmin || !signals.isPending)
   const total = needsYouTotal(group, counts.data)
   const failed = [notifications, agents, ...(isAdmin ? [signals] : [])].some(

@@ -83,6 +83,7 @@ async def _run_logged(
 
 _SENDER_LIMIT_MESSAGES = {
     "message_too_long": "This message is too long for Agnes. Upload longer documents as files.",
+    "message_empty": "Type a message for Agnes to answer.",
     "daily_budget_exhausted": "Your daily spend cap is reached — try again tomorrow.",
     "max_session_tokens_exhausted": "This thread has reached its token budget — start a new thread to continue.",
     "rate_limit_exceeded": "You are sending too many messages right now — try again in a few minutes.",
@@ -421,7 +422,7 @@ async def _handle_dm(app, event: dict) -> None:
     # Mirrors the guard _handle_mention already applies.
     if not slack_user_id:
         return
-    text = event.get("text", "")
+    text = event.get("text") or ""
     channel = event["channel"]
     thread_ts = event.get("thread_ts") or event["ts"]
     repo = app.state.chat_repo
@@ -466,8 +467,12 @@ async def _handle_dm(app, event: dict) -> None:
         params={"surface": "dm"},
         client_kind="slack",
     )
+    from app.chat.manager import is_blank_message
     from app.instance_config import chat_message_max_chars
 
+    if is_blank_message(text):
+        await send_thread_reply(channel, thread_ts, _SENDER_LIMIT_MESSAGES["message_empty"])
+        return
     if len(text) > chat_message_max_chars():
         await send_thread_reply(channel, thread_ts, _SENDER_LIMIT_MESSAGES["message_too_long"])
         return
@@ -686,6 +691,18 @@ async def _handle_mention(app, event: dict) -> None:
                 "This thread's agent is no longer available — start a new thread.",
             )
             return
+
+    from app.chat.manager import is_blank_message
+
+    bot_user_id = getattr(app.state, "slack_bot_user_id", None)
+    if not bot_user_id:
+        await send_ephemeral_to_user(
+            channel, slack_user_id, "Agnes is still connecting to Slack — please resend in a few seconds."
+        )
+        return
+    if is_blank_message(_strip_bot_mention(text, bot_user_id)):
+        await send_ephemeral_to_user(channel, slack_user_id, _SENDER_LIMIT_MESSAGES["message_empty"])
+        return
 
     if agent is not None:
         # Instant acknowledgement on the mentioning message, before the

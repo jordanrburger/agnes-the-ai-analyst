@@ -20,7 +20,7 @@ from src.corporate_memory.checks import request_item_rechecks, request_memory_ch
 from src.corporate_memory.conflict_owner import decision_owner, is_conflict
 from src.corporate_memory.payload import edited_fields, merged_payload
 from src.corporate_memory.proposal_combine import COMBINABLE_ACTION, kept_reach, same_reach
-from src.corporate_memory.policy import already_known, may_auto_apply, widened_scope
+from src.corporate_memory.policy import SCOPE_HELD_KEY, already_known, may_auto_apply, widened_scope
 from src.corporate_memory.policy import policy_decision as decide_policy
 from src.corporate_memory.scope import KIND_GROUP, Scope
 from src.corporate_memory.proposal_dependencies import manifest_blocks_auto, proposal_files
@@ -249,6 +249,7 @@ def decide(
     policy_decision: str = "review",
     curated: set[str] | None = None,
     owned_metric_ids: frozenset[str] = frozenset(),
+    owner_domain_ids: frozenset[str] = frozenset(),
     within: Connection | None = None,
     expected_statement: str | None = None,
     expected_title: str | None = None,
@@ -267,13 +268,14 @@ def decide(
     semantic = None
     recheck: str | None = None
     closed_request: dict[str, Any] | None = None
+    retired: list[str] = []
     with _within(within) as conn:
         _lock_conflict_request(conn, proposal_id)
         proposal = proposals.lock(proposal_id, conn=conn)
         if proposal is None:
             raise ReviewError("proposal_not_found", 404)
         original = proposal["payload"] or {}
-        as_owner = curated is not None and owner_may_see(owned_metric_ids, proposal)
+        as_owner = curated is not None and owner_may_see(owned_metric_ids, proposal, readable_domains=owner_domain_ids)
         if as_owner:
             curated = None
         if curated is not None and original.get("admin_only") is True:
@@ -336,6 +338,7 @@ def decide(
                 if widened_from is not None and not admin:
                     raise ReviewError("widening_needs_admin", 403)
                 item = _apply(conn, proposal, payload, actor_id, curated, may_add_new=as_new_item, note=note)
+                retired = _retired_by(proposal, payload)
                 if item is not None and proposal["action"] in REVISING_ACTIONS:
                     _record_revision_files(conn, item, rechecked)
                     verification = _verification_after_approval(proposal_id, payload)
@@ -366,6 +369,7 @@ def decide(
         from src.corporate_memory.promotion import settle_promotions_quietly
 
         settle_promotions_quietly()
+        _forget_graph_records(retired)
     return {
         "proposal": proposals.get(proposal_id, reader=MemoryReader.organisation()),
         "item": item,
@@ -373,6 +377,22 @@ def decide(
         "decided_as": "policy" if policy_decision == "auto" else _decided_as(actor_id, as_owner),
         "widened_from": widened_from,
     }
+
+
+def _retired_by(proposal: dict[str, Any], payload: dict[str, Any]) -> list[str]:
+    target = str(proposal.get("target_id") or "")
+    if proposal["action"] == "retire":
+        return [target] if target else []
+    if proposal["action"] == "resolve_conflict":
+        return [str(i) for i in dict.fromkeys(payload.get("conflict_item_ids") or []) if str(i) != target]
+    return []
+
+
+def _forget_graph_records(item_ids: Sequence[str]) -> None:
+    from src.record_route import forget_source_record
+
+    for item_id in item_ids:
+        forget_source_record("memory", item_id)
 
 
 def _same_statement(left: Any, right: Any) -> bool:
@@ -561,6 +581,8 @@ def merge_proposals(
             "reason": " ".join(part for part in (kept.get("reason"), merged.get("reason")) if part),
             **kept_reach(kept, merged),
         }
+        if kept.get(SCOPE_HELD_KEY) or merged.get(SCOPE_HELD_KEY):
+            extra[SCOPE_HELD_KEY] = True
         _rewrite(conn, keep, statement=statement, title=title, extra=extra, keep_original=True)
         moved = proposals.move_evidence(other_id, keep_id, conn=conn)
         checks.move_authored_checks(other_id, keep_id, runner=CHECK_RUNNER_ACTOR, conn=conn)
@@ -855,7 +877,9 @@ def retire_item(
         _require_curated(curated, items.domain_ids_for([item_id], conn=conn, reader=MemoryReader.organisation()).get(item_id, []))
         if not items.retire(item_id, by=actor_id, note=note, conn=conn):
             raise ReviewError("target_not_active", 409)
-        return items.get(item_id, conn=conn, reader=MemoryReader.organisation())
+        retired = items.get(item_id, conn=conn, reader=MemoryReader.organisation())
+    _forget_graph_records([item_id])
+    return retired
 
 
 def close_retire_proposals(item_id: str, *, actor_id: str | None, curated: set[str] | None = None) -> list[str]:

@@ -1,3 +1,4 @@
+import { AppLink } from '../../../patterns/AppLink'
 import { StateView, type QueryLike } from '../../../patterns'
 import { SectionCard } from '../../../patterns/SectionCard'
 import type { WalletOverview } from '../api/overview'
@@ -10,6 +11,7 @@ import { PENDING_HREF, RECONCILIATION_PATH, SIGNED_HREF, settledHrefs } from './
 import { SpendTrendSection } from './SpendChart'
 import { useSpendPeriod } from './spend'
 import { TopLists } from './TopLists'
+import { pluralize } from '../../../patterns/pluralize'
 
 const LEDGER_UNKNOWN_TEXT: Record<string, string> = {
   no_journal_entries: 'no ledger entries yet',
@@ -30,7 +32,7 @@ function haltedReasonText(reason: string): string {
 }
 
 function purchasesText(count: number): string {
-  return count === 1 ? '1 purchase' : `${count} purchases`
+  return pluralize(count, 'purchase')
 }
 
 function unknownText(reason: string | null | undefined, texts: Record<string, string> = {}) {
@@ -47,7 +49,9 @@ export function OverviewState({ overview }: { overview: QueryLike<WalletOverview
           An administrator creates it by generating its operating key with{' '}
           <code>agnes admin wallet key generate</code>; the wallet then appears here.
         </p>
-        <a href={`${DOCUMENTATION_PATH}#for-finance-and-admins`}>How to set up the Agent Wallet</a>
+        <AppLink href={`${DOCUMENTATION_PATH}#for-finance-and-admins`}>
+          How to set up the Agent Wallet
+        </AppLink>
       </div>
     )
   return (
@@ -124,7 +128,7 @@ function Metrics({ overview }: { overview: WalletOverview }) {
           <MetricLabel id="signed_pending" />
           <span>{money(current.signed_pending_usd)}</span>
           <span>{purchasesText(current.signed_count)}</span>
-          <a href={SIGNED_HREF}>View signed purchases</a>
+          <AppLink href={SIGNED_HREF}>View signed purchases</AppLink>
         </div>
       </MetricCard>
       <MetricCard

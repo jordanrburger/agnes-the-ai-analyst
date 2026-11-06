@@ -36,6 +36,10 @@ spelled out in the failure message:
   Bullets are spliced into `CHANGELOG.md` verbatim, so write them in the
   finished style.
 - Breaking changes start with `**BREAKING**`.
+- A link goes to an absolute URL or an in-app path (`/documentation/...`), never a
+  repository path such as `docs/RBAC.md` or a placeholder such as `(url)`: the
+  What's new page renders these notes on every instance, where a repository path
+  is a dead link. Name a repository file in a code span instead.
 - Never write a pending bullet under `## [Unreleased]` in `CHANGELOG.md`
   itself. That section is assembled at the cut; the guard rejects inline
   bullets and tells you which fragment to move them into.

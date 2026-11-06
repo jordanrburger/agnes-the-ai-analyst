@@ -757,28 +757,26 @@ site is not affected.</p>
     )
 
 
-def collection_return_path(parent: dict) -> str:
+def space_return_path(parent: dict) -> str:
     href = "/p/" + quote(parent["share_id"], safe="")
     query = {name: parent[name] for name in ("offset", "limit", "q") if name in parent}
     chain = str(parent.get("path") or parent["share_id"]).split(",")[:-1]
     if "position" in parent and not chain:
-        query["collection_position"] = parent["position"]
+        query["space_position"] = parent["position"]
     if chain:
-        query.update({"collection": chain[-1], "collection_path": ",".join(chain)})
+        query.update({"space": chain[-1], "space_path": ",".join(chain)})
     return href + ("?" + urlencode(query) if query else "")
 
 
-def collection_context_query(parent: dict) -> dict[str, str]:
-    query = {"collection": parent["share_id"]}
+def space_context_query(parent: dict) -> dict[str, str]:
+    query = {"space": parent["share_id"]}
     if parent.get("path"):
-        query["collection_path"] = parent["path"]
-    query.update(
-        {"collection_" + name: parent[name] for name in ("offset", "limit", "q", "position") if name in parent}
-    )
+        query["space_path"] = parent["path"]
+    query.update({"space_" + name: parent[name] for name in ("offset", "limit", "q", "position") if name in parent})
     return query
 
 
-def collection_reader_script_tag(
+def space_reader_script_tag(
     share_id: str,
     *,
     parent: dict | None,
@@ -788,16 +786,17 @@ def collection_reader_script_tag(
     navigation_enabled: bool = True,
     current_title: str | None = None,
     page_title: str | None = None,
-    collection_scope: bool = False,
+    page_trail: list[dict] | None = None,
+    space_scope: bool = False,
 ) -> str:
     attrs = f' data-share="{html.escape(share_id, quote=True)}"'
     chain = str(parent.get("path") or parent["share_id"]).split(",") if parent else []
-    attrs += f' data-collection-path="{html.escape(",".join(chain), quote=True)}"'
+    attrs += f' data-space-path="{html.escape(",".join(chain), quote=True)}"'
     if parent:
-        context_query = urlencode(collection_context_query(parent))
-        attrs += f' data-collection-query="{html.escape(context_query, quote=True)}"'
-    if collection_scope:
-        attrs += ' data-collection-scope="1"'
+        context_query = urlencode(space_context_query(parent))
+        attrs += f' data-space-query="{html.escape(context_query, quote=True)}"'
+    if space_scope:
+        attrs += ' data-space-scope="1"'
     if page_title is not None:
         attrs += ' data-page-reader="1"'
     if authored_home:
@@ -811,10 +810,10 @@ def collection_reader_script_tag(
             query = {}
             if index:
                 prefix = chain[:index]
-                query = {"collection": prefix[-1], "collection_path": ",".join(prefix)}
+                query = {"space": prefix[-1], "space_path": ",".join(prefix)}
             href = "/p/" + quote(item["share_id"], safe="")
             if index == len(ancestors) - 1:
-                href = collection_return_path(parent)
+                href = space_return_path(parent)
             elif query:
                 href += "?" + urlencode(query)
             crumbs.append(f'<a href="{html.escape(href, quote=True)}">{html.escape(item["title"])}</a>')
@@ -822,19 +821,23 @@ def collection_reader_script_tag(
     if page_title is not None:
         href = "/p/" + quote(share_id, safe="")
         if parent is not None:
-            href += "?" + urlencode(collection_context_query(parent))
+            href += "?" + urlencode(space_context_query(parent))
         crumbs.append(f'<a href="{html.escape(href, quote=True)}">{html.escape(title)}</a>')
+        crumbs.extend(
+            f'<a href="{html.escape(step["url"], quote=True)}">{html.escape(step["title"])}</a>'
+            for step in page_trail or []
+        )
         title = page_title
     crumbs.append(f'<span aria-current="page">{html.escape(title)}</span>')
     header = (
-        '<header class="pubcollection-return" data-agnes-chrome="">'
+        '<header class="pubspace-return" data-agnes-chrome="">'
         '<nav aria-label="Breadcrumb">'
         + '<span aria-hidden="true"> / </span>'.join(crumbs)
         + '</nav><span data-reader-menu-slot=""></span></header>'
         if navigation_enabled
         else ""
     )
-    return header + '<script src="/_static/collection-reader.js"' + attrs + "></script>"
+    return header + '<script src="/_static/space-reader.js"' + attrs + "></script>"
 
 
 def reader_document_list(
@@ -847,7 +850,9 @@ def reader_document_list(
     q: str = "",
 ) -> str:
     rows = "".join(
-        '<li><a href="'
+        "<li"
+        + (f' class="d{min(int(item["depth"]), 11)}"' if item.get("depth") else "")
+        + '><a href="'
         + html.escape(item["url"], quote=True)
         + '">'
         + html.escape(item["title"])
@@ -884,12 +889,12 @@ def reader_document_list(
         )
     return _page(
         title,
-        "",
+        "".join(f"li.d{n}{{margin-left:{n * 1.25}rem}}" for n in range(1, 12)),
         "<main><h1>" + html.escape(title) + "</h1>" + filters + "<ul>" + rows + "</ul><nav>" + links + "</nav></main>",
     )
 
 
-def collection_index_page(
+def space_index_page(
     projection: dict,
     *,
     share_id: str,
@@ -952,9 +957,9 @@ def collection_index_page(
     )
     empty = (
         (
-            '<p role="status">No documents match. Clear the filter to see the collection.</p>'
+            '<p role="status">No documents match. Clear the filter to see the space.</p>'
             if q
-            else "<p>No documents are available on this page. Ask the collection owner about access or use the previous page.</p>"
+            else "<p>No documents are available on this page. Ask the space owner about access or use the previous page.</p>"
         )
         if count == 0
         else ""
@@ -969,18 +974,18 @@ def collection_index_page(
     body = (
         '<main class="pubindex">'
         f"<header><h1>{escape(projection['title'])}</h1>"
-        "<p>Explore the documents in this collection.</p>"
+        "<p>Explore the documents in this space.</p>"
         f'<a href="{escape(markdown_url, quote=True)}">Read as Markdown</a></header>'
         f'{filters}<div id="pubindex-documents" class="pubindex-{escape(projection["index_layout"], quote=True)}">'
         f"{''.join(groups)}{empty}</div>"
         f"{partial}{navigation}</main>"
-        + collection_reader_script_tag(
+        + space_reader_script_tag(
             share_id,
             parent=parent,
             authored_home=False,
             index_home=True,
             home_title=str(projection["title"]),
-            collection_scope=True,
+            space_scope=True,
             navigation_enabled=bool(
                 parent.get("navigation_enabled", True) if parent else projection.get("navigation_enabled", True)
             ),
@@ -1027,8 +1032,10 @@ def reader_menu_script_tag(
     *,
     readership_enabled: bool = False,
     signed_in: bool = False,
+    named: bool = False,
     view_as: bool = False,
     may_comment: bool = False,
+    selection_comment: bool = False,
     presentation: str = "available",
     status: str | None = None,
     expires_at: str | None = None,
@@ -1041,11 +1048,12 @@ def reader_menu_script_tag(
     edit_label: str | None = None,
     brand: str | None = None,
     numbers: bool = False,
-    collection_parent: dict | None = None,
-    collection_home: bool = False,
+    space_parent: dict | None = None,
+    space_home: bool = False,
     copy_path: str | None = None,
     page_id: str | None = None,
     pages_url: str | None = None,
+    open_comments: int | None = None,
 ) -> str:
     """The one tag spec §8.5 appends to a streamed head document.
 
@@ -1124,10 +1132,13 @@ def reader_menu_script_tag(
         f' data-share="{html.escape(share_id, quote=True)}"'
         f' data-readership="{"1" if readership_enabled else "0"}"'
         f' data-signed-in="{"1" if signed_in else "0"}"'
+        f' data-named="{"1" if named else "0"}"'
         f' data-view-as="{"1" if view_as else "0"}"'
         f' data-may-comment="{"1" if may_comment else "0"}"'
         f' data-presentation="{html.escape(presentation, quote=True)}"'
     )
+    if may_comment and selection_comment:
+        attrs += ' data-selection-comment="1"'
     if status:
         attrs += f' data-status="{html.escape(status, quote=True)}"'
     if expires_at:
@@ -1152,22 +1163,25 @@ def reader_menu_script_tag(
         attrs += f' data-brand="{html.escape(brand, quote=True)}"'
     if numbers:
         attrs += ' data-numbers="1"'
-    if collection_parent is not None:
-        return_path = collection_return_path(collection_parent)
-        attrs += f' data-collection-title="{html.escape(collection_parent["title"], quote=True)}"'
-        attrs += f' data-collection-return="{html.escape(return_path, quote=True)}"'
-    if collection_home:
-        attrs += ' data-collection-home="1"'
+    if space_parent is not None:
+        return_path = space_return_path(space_parent)
+        attrs += f' data-space-title="{html.escape(space_parent["title"], quote=True)}"'
+        attrs += f' data-space-return="{html.escape(return_path, quote=True)}"'
+    if space_home:
+        attrs += ' data-space-home="1"'
     if page_id:
         attrs += f' data-page="{html.escape(page_id, quote=True)}"'
     if pages_url:
         attrs += f' data-pages-url="{html.escape(pages_url, quote=True)}"'
     if copy_path:
         attrs += f' data-copy-path="{html.escape(copy_path, quote=True)}"'
+    if open_comments is not None:
+        count = str(int(open_comments))
+        attrs += f' data-open-comments="{html.escape(count, quote=True)}"'
     return attrs + "></script>"
 
 
-def ask_page_path(ref: str, version: int | None = None) -> str:
+def ask_page_path(ref: str, version: int | None = None, page: dict | None = None) -> str:
     """The main-origin path of the "Ask Agnes" companion page for the
     artifact addressed as ``ref`` — ``/artifacts/<ref>/ask``.
 
@@ -1180,7 +1194,12 @@ def ask_page_path(ref: str, version: int | None = None) -> str:
     can add a path segment.
     """
     path = f"/artifacts/{quote(str(ref), safe='')}/ask"
-    return path if version is None else f"{path}?v={int(version)}"
+    params: list[tuple[str, str]] = []
+    if version is not None:
+        params.append(("v", str(int(version))))
+    if page is not None:
+        params += [("page", str(page["id"])), ("page_title", str(page.get("title") or ""))]
+    return f"{path}?{urlencode(params)}" if params else path
 
 
 def _html_attr(name: str, value: str) -> str:
@@ -1280,15 +1299,30 @@ def ask_helper_script_tag(origin: str) -> str:
     return f'<script src="/_static/ask-helper.js"{_html_attr("data-origin", origin)}></script>'
 
 
-def read_notice_script_tag() -> str:
-    """The readership disclosure alone, for a document with the menu off.
+def read_notice_script_tag(*, named: bool = False) -> str:
+    attr = ' data-named="1"' if named else ""
+    return f'<script src="/_static/read-notice.js"{attr}></script>'
 
-    Reads are recorded whether or not the reader menu is shown, so when an
-    owner hides the menu this static tag -- served from the reader host's own
-    allowlisted assets, appended after the author's bytes like the menu --
-    still says "Reads are recorded". It takes no parameters on purpose.
+
+def engagement_script_tag(
+    share_id: str, *, token: str, report_seconds: int, idle_seconds: int, utm: dict[str, str]
+) -> str:
+    """The engagement tag, appended like the menu above.
+
+    The UTM labels are reader input, so they ride as JSON in an escaped
+    ``data-*`` attribute; ``engagement.js`` reads them back with ``JSON.parse``
+    and only ever puts them into a URL through ``URLSearchParams``.
     """
-    return '<script src="/_static/read-notice.js"></script>'
+    labels = json.dumps(utm, ensure_ascii=True, separators=(",", ":"))
+    return (
+        '<script src="/_static/engagement.js"'
+        f"{_html_attr('data-share', share_id)}"
+        f"{_html_attr('data-token', token)}"
+        f"{_html_attr('data-report-seconds', str(int(report_seconds)))}"
+        f"{_html_attr('data-idle-seconds', str(int(idle_seconds)))}"
+        f"{_html_attr('data-utm', labels)}"
+        "></script>"
+    )
 
 
 def live_data_script_tag(
@@ -1437,6 +1471,13 @@ def _version_row(share_id: str, version: dict, older: int | None, head_version: 
     author = version.get("author")
     if author:
         bits.append(html.escape(str(author)))
+    imported_name = str(version.get("imported_author_name") or "").strip()
+    imported_at = version.get("imported_created_at")
+    if imported_name or imported_at:
+        origin = "Originally" + (f" {html.escape(imported_name)}" if imported_name else "")
+        if imported_at:
+            origin += ("," if imported_name else "") + f" {_when(imported_at)}"
+        bits.append(origin)
     if created:
         bits.append(_when(created))
     if isinstance(size, int):
@@ -1738,6 +1779,10 @@ def review_page(
     signed_in: bool,
     base_url: str = "",
     closed_note: str = "Comments are closed for you on this artifact.",
+    comment_flow: bool = False,
+    page_id: str | None = None,
+    revision: int | None = None,
+    head_revision: int | None = None,
 ) -> str:
     """The trusted review shell served at ``/p/{share_id}/review`` (spec §8.4).
 
@@ -1756,17 +1801,44 @@ def review_page(
     their place, so a reader who may not comment is never invited to.
     """
     safe_id = html.escape(share_id, quote=True)
-    frame_src = f"/p/{safe_id}/review/frame" + (f"?v={int(version)}" if version else "")
+    page_attrs = ""
+    doc_base = f"/p/{safe_id}"
+    versions_href = f"/p/{safe_id}/versions?format=html"
+    markdown_href = f"/p/{safe_id}/export/markdown"
+    if page_id is not None and revision is not None:
+        safe_page = html.escape(quote(page_id, safe=""), quote=True)
+        doc_base = f"/p/{safe_id}/pages/{safe_page}"
+        frame_src = f"{doc_base}/review/frame?v={int(revision)}"
+        versions_href = f"{doc_base}/versions?format=html"
+        markdown_href = f"{doc_base}/export/markdown?version={int(revision)}"
+        page_attrs = (
+            f' data-page="{html.escape(page_id, quote=True)}" data-revision="{int(revision)}"'
+            f' data-head="{int(head_revision if head_revision is not None else revision)}"'
+        )
+    else:
+        frame_src = f"/p/{safe_id}/review/frame" + (f"?v={int(version)}" if version else "")
     who = "You are signed in on this host." if signed_in else "Sign in to this Agnes instance to comment."
+    copy_button = (
+        '<button type="button" class="btn btn-sm rv-iconbtn" id="rv-copy-quote" '
+        'aria-label="Copy the passage" title="Copy the passage"><svg viewBox="0 0 16 16" width="14" '
+        'height="14" aria-hidden="true" focusable="false"><path d="M5 2h8v9H5zM3 5v9h8"/></svg></button>'
+        if comment_flow
+        else ""
+    )
+
+    def key_hint(hint_id: str) -> str:
+        return f'<span class="rv-keyhint" id="{hint_id}"></span>' if comment_flow else ""
+
+    flow_attr = ' data-comment-flow="1"' if comment_flow else ""
 
     body = f"""<div class="rv" id="rv-root">
 <header class="rv-top">
 <span class="rv-brand">Agnes &middot; Review</span>
 <span class="badge" id="rv-head">loading&hellip;</span>
 <span class="spacer"></span>
-<a class="btn btn-sm" href="/p/{safe_id}">Open document</a>
-<a class="btn btn-sm" href="/p/{safe_id}/versions?format=html">Versions</a>
-<a class="btn btn-sm" href="/p/{safe_id}/export/markdown">Markdown</a>
+<a class="btn btn-sm" href="{doc_base}">Open document</a>
+<a class="btn btn-sm" href="{versions_href}">Versions</a>
+<a class="btn btn-sm" href="{markdown_href}">Markdown</a>
 <button type="button" class="btn btn-sm" id="rv-toggle">Comments</button>
 </header>
 <div class="rv-body">
@@ -1786,12 +1858,17 @@ def review_page(
 <p class="rv-hint" id="rv-closed"{"" if not comments_open else " hidden"}>{html.escape(closed_note)}</p>
 </div>
 <div id="rv-composer" hidden>
-<div class="rv-quote" id="rv-quote"></div>
+<div class="rv-quoterow">
+<div class="rv-quote" id="rv-quote"></div>{copy_button}
+</div>
+<div class="rv-retarget" id="rv-retarget" hidden>
+<button type="button" class="btn btn-sm" id="rv-retarget-go">Comment on this passage instead</button>
+</div>
 <label for="rv-comment">Your comment</label>
 <textarea class="rv-field" id="rv-comment"
   placeholder="What about this passage?"></textarea>
 <div class="rv-actions">
-<button type="button" class="btn btn-primary btn-sm" id="rv-post">Post</button>
+<button type="button" class="btn btn-primary btn-sm" id="rv-post">Post</button>{key_hint("rv-post-hint")}
 <button type="button" class="btn btn-sm" id="rv-cancel">Cancel</button>
 </div>
 <p class="err" id="rv-composer-error" hidden></p>
@@ -1805,7 +1882,7 @@ older version may no longer match this text.</p>
 <textarea class="rv-field" id="rv-doc-comment"
   placeholder="Your overall notes, or a complete suggested text"></textarea>
 <div class="rv-actions">
-<button type="button" class="btn btn-primary btn-sm" id="rv-doc-post">Post</button>
+<button type="button" class="btn btn-primary btn-sm" id="rv-doc-post">Post</button>{key_hint("rv-doc-post-hint")}
 </div>
 <p class="err" id="rv-doc-error" hidden></p>
 </div>
@@ -1860,6 +1937,7 @@ older version may no longer match this text.</p>
 <button type="button" class="btn btn-sm" id="rv-mback" hidden>Back to comment</button>
 <button type="button" class="btn btn-primary btn-sm" id="rv-maction"{"" if comments_open else " hidden"}>Comment</button>
 </div>
+<p class="rv-live rv-note" id="rv-note" role="status" hidden></p>
 <div class="rv-live" id="rv-live" hidden>
 <span id="rv-live-text">A newer version of this artifact has been
 published.</span>
@@ -1871,7 +1949,7 @@ it</button>
 <script src="/_static/marked.min.js"></script>
 <script src="/_static/markdown-safe.js"></script>
 <script src="/_static/when.js"></script>
-<script src="/_static/review.js" data-share="{safe_id}"
+<script src="/_static/review.js" data-share="{safe_id}"{flow_attr}{page_attrs}
   data-origin="{html.escape(base_url.rstrip("/"), quote=True)}"></script>
 {agent_note(base_url, share_id) if base_url else ""}"""
     return _page(f"Review — {title}", _CONTROLS_CSS + _AGENT_NOTE_CSS, body)

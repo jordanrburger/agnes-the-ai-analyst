@@ -17,6 +17,7 @@ import type {
   AuthoringSuggestion,
   SuggestionStatus,
 } from '../../../features/studio-suggestions/types'
+import { humanError } from '../../../api/errorMessages'
 
 const SUBJECT =
   'Proposals submitted by non-admins from the authoring studio. Approve or reject each.'
@@ -96,7 +97,7 @@ function StudioSuggestionsRoute() {
   }, [targetId, suggestions.data])
 
   useEffect(() => {
-    if (suggestions.error) toast('Failed to load: ' + suggestions.error.message, 'error')
+    if (suggestions.error) toast('Failed to load: ' + humanError(suggestions.error), 'error')
   }, [suggestions.error])
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: QUERY_BASE })
@@ -109,7 +110,7 @@ function StudioSuggestionsRoute() {
       toast(`Approved: ${s.id}`, 'success')
       return invalidate()
     },
-    onError: (e: Error) => toast(`Failed: ${e.message}`, 'error'),
+    onError: (e: Error) => toast(`Failed: ${humanError(e)}`, 'error'),
   })
 
   const reject = useMutation({
@@ -120,7 +121,7 @@ function StudioSuggestionsRoute() {
       toast(`Rejected: ${s.id}`, 'success')
       return invalidate()
     },
-    onError: (e: Error) => toast(`Failed: ${e.message}`, 'error'),
+    onError: (e: Error) => toast(`Failed: ${humanError(e)}`, 'error'),
   })
 
   return (

@@ -589,6 +589,10 @@ class UserRepository:
             "DELETE FROM user_group_members WHERE user_id = ?",
             [user_id],
         )
+        self.conn.execute(
+            "UPDATE personal_access_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL",
+            [datetime.now(UTC), user_id],
+        )
         self.conn.execute("DELETE FROM users WHERE id = ?", [user_id])
 
     # -----------------------------------------------------------------

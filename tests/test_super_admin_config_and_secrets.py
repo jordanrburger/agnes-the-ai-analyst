@@ -25,6 +25,8 @@ SUPER_ADMIN_CONFIG_ROUTES: list[tuple[str, str]] = [
 SUPER_ADMIN_SECRET_ROUTES: list[tuple[str, str]] = [
     ("PUT", "/api/admin/ai/key"),
     ("DELETE", "/api/admin/ai/key"),
+    ("PUT", "/api/admin/ai/providers/{name}/key"),
+    ("DELETE", "/api/admin/ai/providers/{name}/key"),
     ("POST", "/admin/chat/secrets"),
     ("DELETE", "/admin/chat/secrets/anthropic_api_key"),
     ("PUT", "/api/admin/kai/e2b-key"),
@@ -50,6 +52,8 @@ SUPER_ADMIN_SECRET_ROUTES: list[tuple[str, str]] = [
     ("DELETE", "/api/admin/support-secrets/{name}"),
     ("PUT", "/api/admin/voice-secrets/{name}"),
     ("DELETE", "/api/admin/voice-secrets/{name}"),
+    ("PUT", "/api/admin/search/api-key"),
+    ("DELETE", "/api/admin/search/api-key"),
     ("PUT", "/api/admin/push-secrets/{environment}"),
     ("DELETE", "/api/admin/push-secrets/{environment}"),
     ("PUT", "/api/admin/wallet/key"),
@@ -84,11 +88,13 @@ ADMIN_READ_ROUTES: list[str] = [
     "/api/admin/server-config/overlay",
     "/api/admin/server-config/connection-tests",
     "/api/admin/ai/key",
+    "/api/admin/ai/providers/{name}/key",
     "/api/admin/sso/config",
     "/api/admin/slack-secrets",
     "/api/admin/jira-secrets",
     "/api/admin/support-secrets",
     "/api/admin/voice-secrets",
+    "/api/admin/search/api-key",
     "/api/admin/push-secrets",
     "/api/admin/wallet/secrets",
     "/api/admin/observability/otlp-headers",
@@ -136,8 +142,39 @@ def _root() -> dict:
     return _auth(ROOT["id"], ROOT["email"])
 
 
+@pytest.fixture(autouse=True)
+def _better_search_on(monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "better_search" else real(name))
+
+
+def test_search_key_routes_are_absent_while_better_search_is_off(seeded_app, monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "better_search" else real(name))
+    client = seeded_app["client"]
+    stored_before = _vault_names()
+    for method in ("GET", "PUT", "DELETE"):
+        answered = client.request(method, "/api/admin/search/api-key", json={"value": "s3cret-value"}, headers=ADMIN)
+        assert answered.status_code == 404, answered.text
+    assert _vault_names() == stored_before
+
+
 def _url(path: str) -> str:
     return path.format(**PATH_VALUES)
+
+
+ROUTING_GATED_PATHS = frozenset({"/api/admin/ai/providers/{name}/key"})
+
+
+def _switch_on_for(client, path: str, headers: dict) -> None:
+    if path not in ROUTING_GATED_PATHS:
+        return
+    body = {"sections": {"features": {"llm_model_routing_enabled": True}}}
+    assert client.post("/api/admin/server-config", json=body, headers=headers).status_code == 200
 
 
 def _refused(response) -> None:
@@ -172,6 +209,7 @@ def test_config_writes_are_super_admin_only(seeded_app, super_admin_on, method, 
 def test_system_secret_writes_are_super_admin_only(seeded_app, super_admin_on, method, path):
     client = seeded_app["client"]
     super_admin_on([ROOT["email"]])
+    _switch_on_for(client, path, _root())
     stored_before = _vault_names()
     attempt = {"value": "s3cret-value", "anthropic_api_key": "sk-test", "url": "https://example.com"}
     _refused(client.request(method, _url(path), json=attempt, headers=ADMIN))
@@ -191,7 +229,8 @@ def test_connection_secrets_stay_with_admins(seeded_app, super_admin_on, method,
 def test_config_reads_stay_with_admins(seeded_app, super_admin_on, path):
     client = seeded_app["client"]
     super_admin_on([ROOT["email"]])
-    response = client.get(path, headers=ADMIN)
+    _switch_on_for(client, path, _root())
+    response = client.get(_url(path), headers=ADMIN)
     assert response.status_code in READ_ANSWERS, response.text
 
 
@@ -204,6 +243,7 @@ def test_config_reads_stay_with_admins(seeded_app, super_admin_on, path):
     ],
 )
 def test_admin_keeps_every_write_while_the_mode_is_off(seeded_app, method, path, answers):
+    _switch_on_for(seeded_app["client"], path, ADMIN)
     response = seeded_app["client"].request(method, _url(path), json=EMPTY_BODY, headers=ADMIN)
     assert response.status_code in answers, response.text
 

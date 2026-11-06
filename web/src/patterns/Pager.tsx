@@ -1,5 +1,6 @@
 import { useRouterState } from '@tanstack/react-router'
 import { AppLink } from './AppLink'
+import { formatNumber } from './numberFormat'
 
 export interface PagerRange {
   total: number
@@ -16,13 +17,11 @@ export type PagerProps = {
   nextLabel?: string
 } & ({ totalPages: number; range?: never } | { range: PagerRange; totalPages?: never })
 
-const count = new Intl.NumberFormat()
-
 function rangeText(range: PagerRange, pageSize: number, page: number): string {
   const first = (page - 1) * pageSize + 1
   const last = Math.min(page * pageSize, range.total)
   const noun = range.noun ? ` ${range.noun}` : ''
-  return `${count.format(first)}–${count.format(last)} of ${count.format(range.total)}${noun}`
+  return `${formatNumber(first)}–${formatNumber(last)} of ${formatNumber(range.total)}${noun}`
 }
 
 export function Pager({

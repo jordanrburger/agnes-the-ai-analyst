@@ -143,6 +143,30 @@ class TestDataAppFilesSecretsSmoke:
             _reset_ephemeral_key_for_tests()
 
 
+class TestAiProviderKeySmoke:
+    def test_round_trip_never_echoes_the_value(self, seeded_app_both, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+            routing_on = {"sections": {"features": {"llm_model_routing_enabled": True}}}
+            assert c.post("/api/admin/server-config", json=routing_on, headers=h).status_code == 200
+            path = "/api/admin/ai/providers/gw/key"
+            assert c.put(path, json={"value": "sk-gw-sensitive-value"}, headers=h).status_code == 204
+            r = c.get(path, headers=h)
+            assert r.status_code == 200, r.text
+            assert r.json() == {"set": True, "configured": False}
+            assert "sk-gw-sensitive-value" not in r.text
+            assert c.delete(path, headers=h).status_code == 204
+            assert c.get(path, headers=h).json()["set"] is False
+        finally:
+            _reset_ephemeral_key_for_tests()
+
+
 class TestDataAppSecretsSmoke:
     def test_round_trip_never_echoes_the_value(self, seeded_app_both, monkeypatch):
         from cryptography.fernet import Fernet
@@ -170,6 +194,41 @@ class TestDataAppSecretsSmoke:
         finally:
             instance_config._instance_config = None
             _reset_ephemeral_key_for_tests()
+
+
+@pytest.mark.pg_only
+class TestDataAppLabelsSmoke:
+    def test_label_round_trip_and_filter(self, seeded_app_both, monkeypatch):
+        from app import instance_config
+        from src.repositories import data_apps_repo
+
+        monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
+        instance_config._instance_config = None
+        monkeypatch.setattr("app.instance_config.get_data_app_labels_enabled", lambda: True)
+        try:
+            data_apps_repo().create(slug="labelled", name="Labelled", owner_user_id="admin1")
+            data_apps_repo().create(slug="plain", name="Plain", owner_user_id="admin1")
+            c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+            put = c.put("/api/data-apps/labelled/labels", json={"add": [" Q3 ", "ops"]}, headers=h)
+            assert put.status_code == 200, put.text
+            assert put.json() == {"slug": "labelled", "labels": ["ops", "q3"]}
+            assert c.put("/api/data-apps/labelled/labels", json={"add": ["x" * 41]}, headers=h).status_code == 400
+            assert c.put("/api/data-apps/missing/labels", json={"add": ["a"]}, headers=h).status_code == 404
+            assert c.get("/api/data-apps/labels", headers=h).json()["data"] == [
+                {"label": "ops", "count": 1},
+                {"label": "q3", "count": 1},
+            ]
+            listed = {a["slug"]: a for a in c.get("/api/data-apps", headers=h).json()}
+            assert listed["labelled"]["my_labels"] == ["ops", "q3"]
+            assert listed["plain"]["my_labels"] == []
+            only = c.get("/api/data-apps", params={"label": "OPS"}, headers=h).json()
+            assert [a["slug"] for a in only] == ["labelled"]
+            monkeypatch.setattr("app.instance_config.get_data_app_labels_enabled", lambda: False)
+            off = c.put("/api/data-apps/labelled/labels", json={"add": ["a"]}, headers=h)
+            assert off.status_code == 404 and off.json()["detail"] == "data_app_labels_disabled"
+            assert all(a.get("my_labels") is None for a in c.get("/api/data-apps", headers=h).json())
+        finally:
+            instance_config._instance_config = None
 
 
 class TestVoiceSecretsSmoke:
@@ -589,10 +648,14 @@ class TestMemoryReviewSmoke:
         assert r.status_code == 404, r.text
         assert r.json()["detail"] == {"error": "proposal_merge_disabled"}
 
-    def test_reach_preview_is_off_until_switched_on(self, seeded_app_both):
+    def test_reach_preview_answers_404_when_switched_off(self, seeded_app_both, monkeypatch):
+        from app import switches
+
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
         if seeded_app_both["backend"] == "duckdb":
             pytest.skip("the memory review API answers the typed 501 on DuckDB (test_lists)")
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: name != "memory_decision_effects" and real(name))
         r = c.get("/api/memory/reach", params={"scope": "all"}, headers=h)
         assert r.status_code == 404, r.text
         assert r.json()["detail"] == {"error": "memory_decision_effects_disabled"}
@@ -605,10 +668,14 @@ class TestMemoryReviewSmoke:
         assert r.status_code == 403, r.text
         assert r.json()["detail"] == {"error": "not_a_curator"}
 
-    def test_curator_tools_are_off_until_switched_on(self, seeded_app_both):
+    def test_curator_tools_answer_404_when_switched_off(self, seeded_app_both, monkeypatch):
+        from app import switches
+
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
         if seeded_app_both["backend"] == "duckdb":
             pytest.skip("the memory review API answers the typed 501 on DuckDB (test_lists)")
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: name != "memory_curator_tools" and real(name))
         responses = [
             c.get("/api/memory/curated-questions", headers=h),
             c.put("/api/memory/proposals/prop_x/cosign", json={"domain_id": "md_x"}, headers=h),
@@ -3589,6 +3656,23 @@ class TestIssueReportsSmoke:
             _assert_issue_501(r)
             return
         assert r.status_code == 404 and r.json()["detail"]["error"] == "not_found", r.text
+
+    def test_awaiting_reporter(self, seeded_app_both, monkeypatch):
+        from app import switches
+
+        s = seeded_app_both
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: name == "issue_awaiting_reporter" or real(name))
+        h = _admin_headers(s)
+        assigned = s["client"].post("/api/issues/iss_x/awaiting-reporter", json={"version": 1}, headers=h)
+        if s["backend"] != "pg":
+            _assert_issue_501(assigned)
+            _assert_issue_501(s["client"].post("/api/admin/issues/iss_x/awaiting-reporter", json={}, headers=h))
+            return
+        assert assigned.status_code == 404 and assigned.json()["detail"]["error"] == "not_found", assigned.text
+        row = self._file(s).json()
+        marked = s["client"].post(f"/api/admin/issues/{row['id']}/awaiting-reporter", json={}, headers=h)
+        assert marked.status_code == 200 and marked.json()["status"] == "awaiting_customer", marked.text
 
     def test_screenshot_roundtrip(self, seeded_app_both, tmp_path, monkeypatch):
         s = seeded_app_both

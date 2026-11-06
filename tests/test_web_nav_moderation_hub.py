@@ -28,11 +28,14 @@ hand-written rail menu — this is the guard that it stayed closed.
 
 from __future__ import annotations
 
+import pytest
+
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
+@pytest.mark.usefixtures("server_rail")
 def test_moderation_hub_link_in_admin_menu_for_admin(seeded_app, monkeypatch):
     """Present for admins regardless of the verification switch (left off here
     — the two flags are independent, see the module docstring)."""

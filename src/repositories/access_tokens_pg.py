@@ -152,9 +152,10 @@ class AccessTokenPgRepository:
             others = conn.execute(
                 sa.text(
                     """SELECT COUNT(*) FROM personal_access_tokens
-                       WHERE user_id = :uid AND scopes = :scopes AND revoked_at IS NULL AND name <> :name"""
+                       WHERE user_id = :uid AND scopes = :scopes AND revoked_at IS NULL AND name <> :name
+                         AND (expires_at IS NULL OR expires_at > :now)"""
                 ),
-                {"uid": user_id, "scopes": scopes, "name": name},
+                {"uid": user_id, "scopes": scopes, "name": name, "now": now},
             ).scalar_one()
             if others >= cap:
                 return None

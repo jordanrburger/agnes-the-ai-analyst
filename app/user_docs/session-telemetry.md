@@ -73,6 +73,24 @@ server is never sent to another: when `agnes update` points Claude Code at the
 new server, it removes the header file until a token for that server is
 stored.
 
+## Without it: what your Activity counts
+
+Without session telemetry, {{ brand }} gets only what `agnes push` uploads
+when a session ends: Claude Code sessions run in your {{ brand }} workspace
+folder. Sessions in any other folder and every Codex session never arrive, so
+your [Activity center](/me/activity) and your administrators' Adoption page
+count less than your local counters show.
+
+When your administrator has turned on the telemetry off notice, {{ brand }}
+says so. Your Activity center shows "Only sessions uploaded from your workspace
+are counted" while you hold no telemetry token and none of your sessions
+received telemetry in the period shown, and Claude Code shows
+a one-line notice with `agnes telemetry enable` when a new session starts on a
+machine where telemetry is off and your administrator does not require it. The
+notice comes from what the last `agnes update` found, so it stops after you run
+`agnes telemetry enable`, and it is not repeated when you resume or compact a
+session.
+
 ## When Claude Code sends nothing
 
 When the helper fails, Claude Code sends no telemetry at all and reports it
@@ -126,6 +144,13 @@ them; the session stays listed with its token counts, models, timing and which
 tools, skills and subagents it used. See
 [Privacy and your data](/documentation/privacy-and-your-data).
 
+When your administrator has turned on *Apply the workspace export policy to
+telemetry*, a session started in a workspace whose
+`"session_content_export"` is `false` is marked private the same way as it starts.
+Content sent in the seconds before the mark is erased by it, not prevented. This
+covers only that workspace, and sessions in other folders are unaffected:
+`agnes telemetry status` says what applies in the folder you run it from.
+
 ## Who can read it
 
 You, in your [Activity center](/me/activity), and the administrators of this
@@ -169,7 +194,10 @@ days), and every section covers the same minutes:
   stored could not be processed and wait in the telemetry inbox now (a failed
   batch is processed again after the next deploy and expires after seven
   days, and then no longer counts), **Close to the limit** when its slots
-  stay busy or the usage reports fall behind, and **Nothing refused**
+  stay busy, the usage reports fall behind, or stored batches pile up in the
+  telemetry inbox (half of its limit, 512 MiB by default, or the oldest received over two
+  minutes ago; with store-first ingest on, the receiver refuses most requests
+  at the cap), and **Nothing refused**
   otherwise. A refused
   request is retried by the client, so refusing is not the same as losing
   data, and the page says that missing events are not measured yet. It never

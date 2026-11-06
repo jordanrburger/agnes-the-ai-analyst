@@ -142,10 +142,16 @@ class DataAppsRepository:
         owner_user_id: str | None = None,
         state: str | None = None,
         include_drafts: bool = True,
+        ids: builtins.list[str] | None = None,
         limit: int = 1000,
     ) -> builtins.list[dict[str, Any]]:
         clauses: list[str] = []
         params: list[Any] = []
+        if ids is not None:
+            if not ids:
+                return []
+            clauses.append(f"id IN ({', '.join('?' for _ in ids)})")
+            params.extend(ids)
         if owner_user_id is not None:
             clauses.append("owner_user_id = ?")
             params.append(owner_user_id)

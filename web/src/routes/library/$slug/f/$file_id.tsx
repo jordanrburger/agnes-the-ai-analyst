@@ -6,6 +6,7 @@ import { humanError } from '../../../../api/errorMessages'
 import { chatHref, ConfirmAction, DetailPage, type OverflowMenuItem } from '../../../../patterns'
 import { StateView } from '../../../../patterns/StateView'
 import { toast } from '../../../../patterns/toast'
+import { copyText, publishedText } from '../../../../patterns/useCopy'
 import { FilePreviewDialog } from '../../../../features/chat/FilePreviewDialog'
 import { ShareDialog } from '../../../../features/share-dialog/ShareDialog'
 import { fileApi } from '../../../../features/library-file/api'
@@ -81,9 +82,8 @@ function FileRoute() {
     onSuccess: async (artifact) => {
       setPublishing(false)
       const link = artifact.url ?? ''
-      toast(link ? `Published — ${link}` : 'Published to your Artifacts', 'success')
-      if (link && navigator.clipboard)
-        await navigator.clipboard.writeText(link).catch(() => undefined)
+      const copied = link ? await copyText(link, { copied: null, failed: null }) : false
+      toast(publishedText(link, copied), 'success')
     },
     onError: (error: Error) => toast(humanError(error) || 'Could not publish.', 'error'),
   })

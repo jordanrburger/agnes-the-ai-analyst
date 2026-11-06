@@ -16,6 +16,7 @@ import {
   rememberedView,
   type KnowledgeView,
 } from './knowledge'
+import { humanError } from '../../api/errorMessages'
 
 export interface KnowledgeSectionProps {
   client: ArtifactDetailApi
@@ -130,7 +131,7 @@ export function KnowledgeSection({
           </>
         )
       ) : links.isError ? (
-        <Note tone="danger">Could not load the links: {links.error.message}</Note>
+        <Note tone="danger">Could not load the links: {humanError(links.error)}</Note>
       ) : !links.data ? (
         <StateView state="loading" message="Loading the links" />
       ) : (

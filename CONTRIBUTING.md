@@ -207,8 +207,11 @@ integration or new outbound destination, a background job with a user-visible
 effect, a changed behaviour of an existing feature. **Not a feature**, no
 switch needed: a bug fix that restores intended behaviour, a security fix, a
 copy or text change, a refactor, internal tooling, CI, tests, dev skills and
-agents, documentation, a performance change without a behaviour change. When
-in doubt, it is a feature.
+agents, documentation, a performance change without a behaviour change, and
+an additive low-risk improvement to an existing capability (it adds a field, a
+link or a clearer message and removes or changes nothing a user, caller or test
+relies on) when the PR author judges it so and says why in the PR description.
+Otherwise, when in doubt, it is a feature.
 
 **The rule.** Every new feature ships behind a rollout switch: a `Switch` in
 `app/switches.py` with `purpose="rollout"`, `default=False`, the feature's
@@ -226,8 +229,10 @@ ready for every instance; a PR then flips the default to on, records
 `default_on_since` and says in its description why the feature is ready.
 *Removed*: within 30 days after `default_on_since` a PR deletes the switch and
 its switch-off code path, or deliberately reclassifies it as a `kill` switch
-with a one-line reason. A rollout switch past that window is overdue and is
-reported by the weekly lifecycle job.
+with a one-line reason. A rollout switch past that window is overdue, and one still
+`default=False` more than 60 days after `introduced` is stale; the weekly
+lifecycle job fails on both, so a feature cannot stay dark on every instance
+unnoticed.
 
 **Decided at the start.** When work on an issue begins, before planning,
 decide whether it is a feature and which rollout switch gates it (an existing
@@ -318,6 +323,42 @@ and CI's test shards install `dev server extraction`
 locked set through `uv export --frozen` and `uv pip install`, for environments
 without a project venv). Without those extras, tests fail locally with
 `extraction_dependencies_missing` while CI is green.
+
+## PR ticket requirement
+
+Every agent creating a PR in this repository follows this rule, including
+drafts, documentation changes, internal refactors and release work. Resolve
+the ticket before creating the PR through the CLI, an API or a web UI:
+
+1. If the task already establishes the ticket, use it. If the ticket is
+   missing or ambiguous, explicitly ask the user which ticket the PR belongs
+   to and wait for the answer. Do not guess a ticket from a similar title or
+   treat silence as permission to proceed without one.
+2. If the user says no ticket exists, require a ticket to be created before
+   opening the PR. A concrete exception, such as restoring service during an
+   urgent production outage, may proceed without one; explain why this PR
+   needs to proceed without a ticket. A small diff, a draft, or the words
+   "hotfix" or "no ticket" alone are not a justification.
+3. Fill the PR body's `## Ticket` section with the full Linear ticket link.
+   For an exception, put `No ticket — <specific reason for the exception>`
+   directly in that same section, in place of the ticket link. Do not put
+   the reason only in another section, a comment or the chat. Empty sections,
+   template instructions, `N/A`, and a bare statement that no ticket exists
+   do not satisfy the requirement.
+
+Use [the PR template](.github/pull_request_template.md), including when
+supplying a custom body with `gh pr create --body-file` or an API. Keep any
+relevant GitHub issue-closing reference alongside the Linear link; it does
+not replace the `Ticket` section. Preserve the ticket link or exception
+reason when updating the PR body.
+
+For example, a ticketless emergency PR can use:
+
+```markdown
+## Ticket
+
+No ticket — Production sign-in is unavailable; restoring access cannot wait for ticket creation.
+```
 
 ## Landing a PR — the merge queue is the gate, not the review badge
 
@@ -429,9 +470,11 @@ head saying the analysis completed (a status saying the review was skipped appro
   the cut PR opened rides the next cut, and a cut PR that conflicts with
   `main` is closed and re-dispatched, never resolved by hand
   (`docs/RELEASING.md`).
-- **A PR that answers a client-reported problem carries its tracker ID** in the
-  title, body or branch name, so the client-side issue links back to what
-  shipped; the rules are in `.claude/skills/agnes-feedback-triage/SKILL.md`.
+- **Every agent-created PR carries its ticket link or a concrete exception reason** in the
+  body's `Ticket` section ([PR ticket requirement](#pr-ticket-requirement)).
+  A PR answering a client-reported problem also names its tracker ID, so the
+  client-side issue links back to what shipped; the rules are in
+  `.claude/skills/agnes-feedback-triage/SKILL.md`.
 
 ### Commits and attribution
 
@@ -676,15 +719,25 @@ produces phantom failures that cost more to disprove than the run was worth.
 
 What CI treats as documentation-only is decided by `scripts/ci/ci_scope.py`: a
 pull request or merge-queue entry in which every changed path is a root-level
-`*.md`, `LICENSE`, a `*.md` under `docs/`, `.claude/` or `changelog.d/`, or any
-file under `docs/product/product-pages/` (the product pages and their
-generator, published as artifacts, never shipped or tested by the suite).
-Such a diff skips the test matrices and `docker-build` and runs only the
-`docs-tests` job: the test files whose string literals name the changed tree
-(or a `*.md` glob), plus `ALWAYS_RUN`. A non-markdown file under those trees,
-or a markdown file that non-test runtime code names (`docs/api-reference.md` is
-rendered by the web and CLI, and root `CLAUDE.md` and `README.md` are named
-too), is a code change and gets the scope in
+`*.md`, `LICENSE`, a `*.md` under `docs/`, `.claude/`, `.github/` or
+`changelog.d/`, or any file under `docs/product/product-pages/` (the product
+pages and their generator, published as artifacts, never shipped or tested by
+the suite). Such a diff skips the test matrices and `docker-build` and runs
+only the `docs-tests` job: the test files measured opening a changed file or
+listing one of its directories, the test files whose string literals hold its
+full path, the test files added or changed since the measurement that name it,
+and `ALWAYS_RUN`. The weekly `coverage-map` workflow measures this:
+`scripts/ci/markdown_reads_plugin.py` records which test file opens which
+tracked `*.md` and lists which directory (in the test process and in the Python
+subprocesses it starts) and uploads the table as the `markdown-reads` artifact.
+A file added since that run also selects the tests that read its directory's
+other markdown. Without the artifact the lane falls back to the test files
+whose string literals name the changed tree. A non-markdown file
+under those trees, or a markdown file that non-test runtime code names
+(`docs/api-reference.md` is rendered by the web and CLI, root `README.md` is
+named too; the contributor router `CLAUDE.md` is not, as runtime code only
+names the analyst workspace's file of that name), is a code change and gets the
+scope in
 [What CI runs, per event](#what-ci-runs-per-event). `release.yml` decides
 whether to build an image with its own rule, `scripts/ci/docs_only_change.py`.
 
@@ -778,6 +831,7 @@ mirror is missing.
 
 | Change | Mirror surface that MUST update | Severity | CI guard? |
 |---|---|---|---|
+| An agent creates or updates a PR body | `## Ticket` contains the Linear ticket link or, in the same section, `No ticket — <specific reason for the exception>`; before creation, a missing or ambiguous ticket is explicitly resolved with the user, and a missing ticket without a justified exception must be created first. Full rule: [PR ticket requirement](#pr-ticket-requirement) | BLOCKING | none — review only; `.github/pull_request_template.md` provides the required field |
 | Method on an EXISTING (frozen pre-A3) `src/repositories/X.py` pair | sibling in `src/repositories/X_pg.py` | BLOCKING | partial |
 | New app-state repo (PG-first ratchet, A3 — DuckDB app-state is frozen) | `src/repositories/<name>_pg.py` ONLY, registered `PG`-only in the `_REGISTRY` factory table — no DuckDB module, no DuckDB `_REGISTRY` entry | BLOCKING | `tests/test_repository_registry.py` + `tests/test_repository_registry_pg_first_ratchet.py` + `tests/db_pg/test_repo_module_pg_first_ratchet.py` (all static) |
 | New callsite reading app-state | go through a `*_repo()` factory fn — never direct repo instantiation or raw `get_system_db()` | BLOCKING | `tests/test_backend_split_guard.py` (static) + `tests/db_pg/_parity_sweep_util.py` (dynamic: every parameter-free route answers the same status on both backends and never a raw 500; PG-only routes use the documented `_PG_ONLY_ROUTE_EXEMPTIONS` mechanism, not a bare skip) |
@@ -810,7 +864,8 @@ mirror is missing.
 | A change a user can see — a page, label, button, CLI command or flag, default, or who may do what — that a page in `app/user_docs/` describes | the page itself, in the same PR: those are the user documentation served at `/documentation` on every instance and the text the chat agent answers "how do I…?" from, so a stale page is repeated to users as fact. A new user-facing feature adds or extends a page; one behind a switch declares `requires:`. Rules: [`docs/user-documentation.md`](docs/user-documentation.md) | BLOCKING | partial — `tests/test_user_docs.py` fails a link to a page that no longer exists, a direction by screen position, or an unknown placeholder; whether the prose is still TRUE is review only |
 | A new, renamed or redefined domain term a user, admin or API caller sees — an entity or concept name in a payload field, CLI verb, MCP tool, UI label, config key or doc heading | `GLOSSARY.md`, in the same PR, following the `agnes-domain-language` skill (`.claude/skills/agnes-domain-language/`): the canonical term, a one-to-two-sentence definition with no implementation detail, and the synonyms to avoid. A word already on an _Avoid_ list never enters user-visible text | BLOCKING | none — review only (`agnes-reviewer-rules` §11) |
 | New/changed CLI or MCP read/find command | command-UX standard (`.claude/skills/agnes-conventions/references/command-ux.md`): default scope = auto/everywhere, origin labeled, `--scope` (never a new boolean scope flag), positional term + `--limit` + `--json`, "not found" hints the next step | BLOCKING | `scripts/verify_syncmap.py` (new boolean scope flag only — the rest is review) |
-| New or changed CLI command or group (`cli/commands/`) | help text per the command-UX standard (`.claude/skills/agnes-conventions/references/command-ux.md` → "Help text"): a one-line summary of at most 80 characters ending with a period, in the user's language (no API paths, spec references, backticks or internal words); details in later paragraphs; a group past 12 visible subcommands split into `rich_help_panel` sections. Older violations are frozen in `tests/snapshots/cli_help_violations.txt`, which only shrinks | BLOCKING | `tests/test_cli_help_panels.py` (whole command tree via `scripts/cli_help_lint.py`; wording quality beyond the rules is review) |
+| New or changed CLI command or group (`cli/commands/`) | help text per the command-UX standard (`.claude/skills/agnes-conventions/references/command-ux.md` → "Help text"): a one-line summary of at most 80 characters ending with a period, in the user's language (no API paths, spec references, backticks or internal words); details in later paragraphs; a group past 12 visible subcommands split into `rich_help_panel` sections; no Rich markup in command or option help (a literal bracket is written `\[`). Older violations are frozen in `tests/snapshots/cli_help_violations.txt`, which only shrinks | BLOCKING | `tests/test_cli_help_panels.py` (whole command tree via `scripts/cli_help_lint.py`; wording quality beyond the rules is review) |
+| New or changed artifact asset surface: `src/artifacts/assets.py`, `src/artifacts/asset_refs.py`, `app/artifacts/asset_delivery.py`, `app/api/artifact_assets.py`, `src/repositories/artifact_assets_pg.py`, `cli/commands/artifact_asset.py`, the `artifact_asset_*` MCP tools, `ObjectStore.iter_range` | every mutating asset call rechecks edit authority inside its own transaction after the artifact row lock (the `guard` argument), and the lock order is artifact row then asset row (ref inserts and GC claims alike); extraction and rewriting of `agnes-asset:` markers share the one scanner in `asset_refs.py`; every reader asset request rechecks access, password epoch, bin, view-as and the reference, and every refusal is the same empty `404`; REST, `agnes artifact asset`, the MCP tools, `docs/api-reference.md` and `app/user_docs/artifact-assets.md` change together (upload stays CLI only); a new asset object key keeps the generation in the key and stays under `artifacts/{id}/assets/` so reconcile skips it and `gc_assets` owns its cleanup; `iter_range` changes touch the s3, gcs and local stores together with `tests/artifacts/test_object_store_contract.py` | BLOCKING | `tests/db_pg/test_artifact_assets_pg.py` + `tests/db_pg/test_artifact_assets_reader_pg.py` + `tests/artifacts/test_object_store_contract.py` + `tests/test_documentation_api_triple_surface.py` |
 | New import in `cli/**/*.py` | Typer's own API, never the standalone `click` package: Typer 0.26 and later vendors click and a wheel install gets the newest Typer, so `click.Choice`, `click.Option` or `except click.exceptions.Exit` silently stop matching. Use `typer.Exit`, `typer.Abort`, `typer.BadParameter`, `typer.prompt`, and a StrEnum or Enum annotation for a fixed-value option (`cli/commands/data_apps.py`) | BLOCKING | `scripts/verify_syncmap.py` (added `import click` / `from click` lines under `cli/`) |
 | Changed `--json` output of a CLI command the macOS desktop runs (`clients/macos/Sources/AgnesDesktop/Services/AgnesCLIProviding.swift`), or of the `app/api/*` route it relays; or a change to what a desktop parser reads | the call's contract in `tests/fixtures/desktop_cli/manifest.json` — the JSON paths the parser reads, each with its type and whether it is required — stays true of the output; removing, renaming or retyping a listed field is a breaking change fixed in the same PR in the CLI or in the Swift parser and its contract. Adding fields and changing text never touch it. A parser that starts reading a new field adds it to the contract; a new desktop call adds a contract, a manifest entry and its row in `DesktopCLIContract.calls`; a new producer file joins the `desktop CLI contract` rule in `scripts/ci/selection_rules.json`. Samples are refreshed only on purpose (`AGNES_REGEN_GOLDENS=1 pytest tests/db_pg/test_desktop_cli_goldens.py`) | BLOCKING | `tests/db_pg/test_desktop_cli_goldens.py` (the real CLI against the real app, every contract; selected on the PR for every producer by the `desktop CLI contract` rule) + `clients/macos/Tests/AgnesDesktopTests/DesktopCLIGoldenTests.swift` (every sample through the production client with its argv; a sample stripped to the contract decodes to the same model; every required field changes the decode when removed) |
 | API change that refreshes `tests/snapshots/openapi.json` | `web/src/api/schema.d.ts`, which is GENERATED from that snapshot — `make update-openapi-snapshot` regenerates both, or `pnpm --dir web gen:api` on its own. A snapshot refreshed alone lands on `main` already drifted, and CI's `web` job then fails on the merge-queue build of the NEXT, unrelated PR | BLOCKING | `scripts/verify_syncmap.py` (the two paths must move together in one diff) + the `web` job's generated-files guard in `.github/workflows/ci.yml` (exact, but only once the tree is merged) |
@@ -822,7 +877,7 @@ mirror is missing.
 | New process, datastore or outside system; a new call between components, or from a component to a datastore or an outside system | a container (`docs/c4/l2/containers.dsl`), a software system (`docs/c4/model/external-systems.dsl`) or a relationship (`docs/c4/l3/<container>/relationships.dsl`) in the same PR, then `python3 scripts/c4.py generate` | BLOCKING for a process, datastore or outside system; advisory for a relationship | none — review only (`REVIEW.md` §5, `agnes-reviewer-rules` §12; `tests/test_c4_model.py` keeps the model itself sound) |
 | Any added or changed code line, in any language, tests included | no comment, `TODO`/`FIXME` or commented-out code — the why goes in the PR description. Runtime-consumed docstrings (FastAPI route/model, MCP tool, Typer/Click command) and tool directives (`# noqa`, `# type: ignore[...]`) are not comments. Full rule: [No comments in code](#no-comments-in-code) | BLOCKING | none — review only |
 | New configuration value or secret | a setting is an `instance.yaml` key read with `get_value(...)` on every call and editable in `/admin/server-config`; a secret is a `system_secrets` vault row (`<feature>/<name>`) read on every call and set through a write-only admin endpoint — never a new env var, Terraform variable, Secret Manager entry, `${VAR}` reference or `*_env` field, and never read once at import or in `create_app()`. Only tier-0 bootstrap values are exempt, and the PR says why. Full rule: [`docs/CONFIGURATION.md` → *Adding a configuration value or secret*](docs/CONFIGURATION.md#adding-a-configuration-value-or-secret) | BLOCKING | none — review only |
-| New feature (a page, route, endpoint, CLI command, MCP tool, agent behaviour, integration, user-visible job, or a changed behaviour of an existing capability; not a bug or security fix, copy, refactor, tooling, test or docs change) | a rollout `Switch` in `app.switches.SWITCHES` (`purpose="rollout"`, `default=False`, `issue`, `introduced`) + its row in `docs/feature-flags.md` + its RC flag-sweep entry (`SWEEP`, or a reasoned `EXCLUDED_FROM_SWEEP` entry, in `tests/remote/test_admin_config.py`) + the feature's code path unreachable while it is off, on every surface (API, CLI, MCP, UI). Full rule: `CONTRIBUTING.md` → "New features ship behind a rollout switch" | BLOCKING | `tests/test_switches.py` (registry: purpose and lifecycle fields; the sweep entry) for the switch; `none — review only` for whether the feature is gated |
+| New feature (a page, route, endpoint, CLI command, MCP tool, agent behaviour, integration, user-visible job, or a changed behaviour of an existing capability; not a bug or security fix, copy, refactor, tooling, test or docs change, nor an additive low-risk improvement its PR author exempts with a reason) | a rollout `Switch` in `app.switches.SWITCHES` (`purpose="rollout"`, `default=False`, `issue`, `introduced`) + its row in `docs/feature-flags.md` + its RC flag-sweep entry (`SWEEP`, or a reasoned `EXCLUDED_FROM_SWEEP` entry, in `tests/remote/test_admin_config.py`) + the feature's code path unreachable while it is off, on every surface (API, CLI, MCP, UI). Full rule: `CONTRIBUTING.md` → "New features ship behind a rollout switch" | BLOCKING | `tests/test_switches.py` (registry: purpose and lifecycle fields; the sweep entry) for the switch; `none — review only` for whether the feature is gated |
 | New or moved test file under `tests/remote/` | its place in a shard of `tests/remote/shards.yaml`, which the release regression splits across parallel jobs; a file that writes server config or toggles a flag instance-wide goes in the exclusive shard | BLOCKING | `tests/test_rc_shards.py` (every collected test file belongs to exactly one shard; `python3 scripts/rc/shards.py check`) |
 | New user-visible switch (feature flag, theme, layout, mode) | an entry in `app.switches.SWITCHES` + a row in `docs/feature-flags.md` (see that doc's "How to add a switch") — never a hand-rolled `os.environ.get(...)` / `get_value(...)` pair | BLOCKING | `tests/test_switches.py` (registry integrity) + `tests/test_admin_configure_api.py` (editable-section derivation) |
 | Feature/fix PR | never a version bump, `server.json` edit, `CHANGELOG.md` edit, or `[Unreleased]` rename — the `release-cut`-labeled PR (`.github/workflows/daily-cut.yml`, dispatched with the calendar version) owns the cut, per `docs/RELEASING.md` | BLOCKING | `scripts/verify_syncmap.py` (a version bump suppresses the CHANGELOG-bullet check, so a feature PR sneaking one in evades that guard — review catches it) |

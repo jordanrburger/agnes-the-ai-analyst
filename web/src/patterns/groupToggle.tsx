@@ -1,5 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 
+export type GroupHeadingLevel = 2 | 3 | 4
+
 let pendingFocus: string | null = null
 
 export function GroupToggle({
@@ -10,6 +12,7 @@ export function GroupToggle({
   onToggle,
   hint,
   end,
+  level = 2,
 }: GroupHeadProps) {
   const ref = useRef<HTMLButtonElement>(null)
   const key = typeof label === 'string' ? label : null
@@ -28,7 +31,7 @@ export function GroupToggle({
     }
   })
   const heading = (
-    <span role="heading" aria-level={2} className="fbar-group__heading">
+    <span role="heading" aria-level={level} className="fbar-group__heading">
       <button
         ref={ref}
         type="button"
@@ -73,6 +76,7 @@ export interface GroupHeadProps {
   onToggle: () => void
   hint?: ReactNode
   end?: ReactNode
+  level?: GroupHeadingLevel
 }
 
 export function GroupHeadRow({ colSpan, ...head }: GroupHeadProps & { colSpan: number }) {

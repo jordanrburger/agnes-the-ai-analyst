@@ -8,6 +8,7 @@ from typing import Any
 from app.artifacts import access as pub_access
 from app.artifacts import links_view
 from src.artifacts.errors import ArtifactError
+from src.artifacts.revision_links import backlink_counts
 
 SWITCH = "artifact_knowledge_spaces"
 
@@ -154,6 +155,7 @@ def _decision_item(row: dict) -> dict:
         "statement_truncated": cut,
         "decided_by_name": row.get("decided_by_name"),
         "decided_at": row.get("decided_at"),
+        "page_id": row.get("page_id"),
         "version_number": row.get("version_number"),
     }
 
@@ -169,6 +171,7 @@ def _comment_item(svc: Any, pub: dict, row: dict) -> dict:
         "kind": row.get("kind"),
         "origin": row.get("origin"),
         "author_name": row.get("author_name"),
+        "page_id": row.get("page_id"),
         "version_number": row.get("version_number"),
         "addressed_in_version": row.get("addressed_in_version"),
         "quote": quote,
@@ -177,7 +180,7 @@ def _comment_item(svc: Any, pub: dict, row: dict) -> dict:
         "body_truncated": cut,
         "reply_count": len(row.get("replies") or []),
         "created_at": row.get("created_at"),
-        "url": svc.comment_url(pub, row["id"]) if row.get("id") else None,
+        "url": svc.comment_url(pub, row["id"], page_id=row.get("page_id")) if row.get("id") else None,
     }
 
 
@@ -230,7 +233,7 @@ def _calls(aid: str) -> dict[str, tuple[str, str]]:
     ref = json.dumps(aid)
     return {
         "pages": (f"artifact_page_list(artifact_id={ref})", f"agnes artifact page list {aid}"),
-        "collection": (f"artifact_collection_members(artifact_id={ref})", f"agnes artifact collection members {aid}"),
+        "space": (f"artifact_space_members(artifact_id={ref})", f"agnes artifact space members {aid}"),
         "artifact": (f"artifact_get(artifact_id={ref})", f"agnes artifact show {aid} --json"),
         "outline": (
             f"artifact_read(artifact_id={ref}, offset=<heading offset>)",
@@ -238,10 +241,13 @@ def _calls(aid: str) -> dict[str, tuple[str, str]]:
         ),
         "decisions": (f"artifact_decisions(artifact_id={ref})", f"agnes artifact decision list {aid}"),
         "comments.open": (
-            f'artifact_comments(artifact_id={ref}, status="open")',
-            f"agnes artifact comments {aid} --status open",
+            f'artifact_comments(artifact_id={ref}, status="open", all_pages=True)',
+            f"agnes artifact comments {aid} --status open --all-pages",
         ),
-        "comments.recent": (f"artifact_comments(artifact_id={ref})", f"agnes artifact comments {aid}"),
+        "comments.recent": (
+            f"artifact_comments(artifact_id={ref}, all_pages=True)",
+            f"agnes artifact comments {aid} --all-pages",
+        ),
         "comment.body": (
             f"artifact_comment_get(artifact_id={ref}, thread_id=<id>)",
             f"agnes artifact comments {aid} --thread ID",
@@ -253,12 +259,13 @@ def _calls(aid: str) -> dict[str, tuple[str, str]]:
 
 
 def space_context(svc: Any, user: Any, pub: dict, actor: dict) -> dict:
-    from src.artifacts.collections import reader_enabled
-    from src.artifacts.collections import service as collections_service
+    from src.artifacts.spaces import reader_enabled
+    from src.artifacts.spaces import service as spaces_service
     from src.artifacts.pages import ArtifactPagesService
 
     aid = pub["id"]
     pages = ArtifactPagesService(svc).list(actor=actor, artifact_id=aid)
+    counts, backlinks_complete = backlink_counts(aid)
     page_items = []
     for page in pages:
         if page.get("head_version") is None:
@@ -267,22 +274,27 @@ def space_context(svc: Any, user: Any, pub: dict, actor: dict) -> dict:
         page_items.append(
             {
                 "id": page_id,
+                "canonical_id": page["canonical_id"],
+                "kind": page["kind"],
                 "title": page["title"],
                 "head_version": page["head_version"],
                 "reader_url": page.get("reader_url"),
                 "source_type": page.get("source_type", "markdown"),
+                "backlink_count": counts.get(page["canonical_id"], 0),
+                "summary": page.get("summary"),
+                "keywords": page.get("keywords") or [],
                 "mcp": f"artifact_page_read(artifact_id={json.dumps(aid)}, page_id={json.dumps(page_id)})",
                 "cli": f"agnes artifact page read {aid} {page_id}",
             }
         )
-    collections = collections_service()
-    is_collection = collections.repo.get(aid) is not None
+    spaces = spaces_service()
+    is_space = spaces.repo.get(aid) is not None
     members, partial = (
-        collections.list_members(user=user, artifact_id=aid) if is_collection and not reader_enabled() else ([], False)
+        spaces.list_members(user=user, artifact_id=aid) if is_space and not reader_enabled() else ([], False)
     )
     reader_context = {}
-    if is_collection and reader_enabled():
-        projection = collections.knowledge_index(user=user, artifact_id=aid)
+    if is_space and reader_enabled():
+        projection = spaces.knowledge_index(user=user, artifact_id=aid)
         members = [item for group in projection["groups"] for item in group["items"]]
         partial = projection["partial"]
         reader_context = {
@@ -292,14 +304,15 @@ def space_context(svc: Any, user: Any, pub: dict, actor: dict) -> dict:
             "revision": projection["revision"],
             "index_error": projection.get("index_error"),
             "next_offset": projection["next_offset"],
-            "index_mcp": f'artifact_collection_index(artifact_id={json.dumps(aid)}, representation="markdown", offset=0)',
-            "index_cli": f"agnes artifact collection index {aid} --markdown --offset 0",
+            "index_mcp": f'artifact_space_index(artifact_id={json.dumps(aid)}, representation="markdown", offset=0)',
+            "index_cli": f"agnes artifact space index {aid} --markdown --offset 0",
         }
     return {
         "pages": page_items,
-        "collection": {
+        "backlinks_complete": backlinks_complete,
+        "space": {
             **reader_context,
-            "is_collection": is_collection,
+            "is_space": is_space,
             "partial": partial,
             "members": [
                 {
@@ -342,7 +355,7 @@ def build(
     current = [_decision_item(r) for r in decision_rows if not r.get("superseded")]
     superseded = len(decision_rows) - len(current)
 
-    listed = svc.list_comments(actor=actor, artifact_id=aid)
+    listed = svc.list_comments(actor=actor, artifact_id=aid, all_pages=True)
     threads = sorted(listed["data"], key=lambda r: str(r.get("created_at") or ""), reverse=True)
     open_threads = [_comment_item(svc, pub, r) for r in threads if r.get("status") == "open"]
     closed = [r for r in threads if r.get("status") != "open"]
@@ -359,14 +372,15 @@ def build(
     live = _live_data_block(pub, level)
 
     page_items = (space or {}).get("pages", [])
-    collection = (space or {}).get("collection", {"is_collection": False, "partial": False, "members": []})
-    if collection.get("index_mcp"):
-        calls["collection"] = (collection["index_mcp"], collection["index_cli"])
+    backlinks_complete = (space or {}).get("backlinks_complete", True)
+    space = (space or {}).get("space", {"is_space": False, "partial": False, "members": []})
+    if space.get("index_mcp"):
+        calls["space"] = (space["index_mcp"], space["index_cli"])
     artifact_block, artifact_cuts = _artifact_block(svc, pub, latest)
     bundle: dict[str, Any] = {
         "artifact": artifact_block,
-        "pages": {"total": len(page_items), "data": []},
-        "collection": {**collection, "members": []},
+        "pages": {"total": len(page_items), "backlinks_complete": backlinks_complete, "data": []},
+        "space": {**space, "members": []},
         "outline": {**outline_meta, "headings": []},
         "decisions": {"current": [], "superseded_count": superseded},
         "comments": {"scope": listed.get("scope"), "counts": listed.get("counts"), "open": [], "recent": []},
@@ -380,7 +394,7 @@ def build(
 
     plan: list[tuple[str, str, list, str, str]] = [
         ("pages", "pages", page_items, "pages", "data"),
-        ("collection", "collection.members", collection["members"], "collection", "members"),
+        ("space", "space.members", space["members"], "space", "members"),
         ("outline", "outline.headings", headings, "outline", "headings"),
         ("decisions", "decisions", current, "decisions", "current"),
         ("comments.open", "comments.open", open_threads, "comments", "open"),
@@ -411,8 +425,8 @@ def build(
             bundle[key][slot] = kept
             if len(kept) < len(items):
                 omit(call, section, len(items) - len(kept), "budget")
-        if collection.get("index_error"):
-            omit("collection", "collection.members", 0, "cap")
+        if space.get("index_error"):
+            omit("space", "space.members", 0, "cap")
         for section in artifact_cuts:
             omit("artifact", section, 1, "truncated")
         if superseded:

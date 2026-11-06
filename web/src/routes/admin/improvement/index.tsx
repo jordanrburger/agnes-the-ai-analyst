@@ -46,7 +46,7 @@ import {
   waitingColumns,
 } from '../../../features/improvement/proposal-columns'
 import { waitingDisplay } from '../../../features/improvement/review-display'
-import { listSearch, useListState, viewHref } from '../../../features/improvement/listState'
+import { listSearch, useListState, viewHref } from '../../../patterns/listState'
 import {
   queuedProposalHref,
   type ReviewSearch,
@@ -78,11 +78,12 @@ const SEMANTIC_BULK_REASON =
 const SUBTITLE =
   'What Agnes learned from conversations and proposes to change in corporate memory or the semantic layer. Each row says what is proposed, why, who receives it, what the checks found and what to do next.'
 
+function validateSearch(raw: Record<string, unknown>): ReviewSearch {
+  return { ...listSearch(raw), ...viewSearch(raw) }
+}
+
 export const Route = createFileRoute('/admin/improvement/')({
-  validateSearch: (raw: Record<string, unknown>): ReviewSearch => ({
-    ...listSearch(raw),
-    ...viewSearch(raw),
-  }),
+  validateSearch,
   component: ReviewRoute,
 })
 
@@ -90,7 +91,8 @@ function ReviewRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => improvementApi(api), [api])
   const navigate = Route.useNavigate()
-  const search = Route.useSearch()
+  const routed = Route.useSearch()
+  const search = useMemo(() => validateSearch(routed), [routed])
   const view = search.view ?? 'waiting'
   const update = useCallback(
     (patch: ReviewSearch) =>

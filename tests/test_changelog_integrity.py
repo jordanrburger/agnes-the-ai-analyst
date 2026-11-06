@@ -69,6 +69,9 @@ from pathlib import Path
 
 import pytest
 
+from app.documentation import ANCHOR_RE
+from app.markdown_render import render_safe
+from app.whats_new import _routable
 from scripts.release_cut import (
     FRAGMENTS_DIR,
     DuplicateHeadingError,
@@ -398,9 +401,7 @@ def test_live_unreleased_bullets_are_parsed_where_they_exist(changelog_text: str
     there is not. Line numbers must land inside the section.
     """
     start, end = _unreleased_bounds(changelog_text)
-    raw_bullet_lines = [
-        line for line in changelog_text.splitlines()[start:end] if line.startswith("- ") or line.startswith("* ")
-    ]
+    raw_bullet_lines = [line for line in changelog_text.splitlines()[start:end] if line.startswith(("- ", "* "))]
     blocks = _unreleased_bullet_blocks(changelog_text)
     if raw_bullet_lines:
         assert blocks, (
@@ -796,6 +797,19 @@ def test_fragments_fold_into_the_live_changelog_cleanly(changelog_text: str) -> 
     assert_no_duplicate_unreleased_subsections(merged)
     assert_no_duplicate_unreleased_bullets(merged)
     assert_no_conflict_markers(merged)
+
+
+def test_fragments_link_only_to_urls_or_in_app_paths() -> None:
+    dead = [
+        f"{name}: {m['href']}"
+        for name, text in _live_fragments().items()
+        for m in ANCHOR_RE.finditer(render_safe(text))
+        if not _routable(m["href"])
+    ]
+    assert not dead, (
+        f"changelog.d/ links to {dead}: What's new renders these as links into a 404. Link an absolute URL or "
+        f"an in-app path (/documentation/...), or name a repository file in a code span (see changelog.d/README.md)."
+    )
 
 
 def test_unreleased_carries_no_inline_bullets(changelog_text: str) -> None:

@@ -131,6 +131,7 @@ def test_the_server_counts_the_same_steps_the_script_does():
     assert list(JOURNEY_STEP_KEYS) == _js_step_keys()
 
 
+@pytest.mark.usefixtures("server_rail")
 def test_a_finished_journey_paints_the_card_already_retired(chat_rail, admin_cookie):
     _seed_journey(**ALL_STEPS)
     card = _card(chat_rail, admin_cookie)
@@ -140,6 +141,7 @@ def test_a_finished_journey_paints_the_card_already_retired(chat_rail, admin_coo
     assert ">0</span>" in card, "nothing left — the count says so even while the row is retired"
 
 
+@pytest.mark.usefixtures("server_rail")
 def test_a_journey_in_progress_paints_its_count_and_title(chat_rail, admin_cookie):
     # `explored_stack` is deliberately NOT one of the two: it is no longer a
     # counted step, so seeding it must leave the count alone — which is the
@@ -156,6 +158,7 @@ def test_a_journey_in_progress_paints_its_count_and_title(chat_rail, admin_cooki
     assert 'aria-label="Getting started — 2 of 3 steps complete"' in card
 
 
+@pytest.mark.usefixtures("server_rail")
 def test_an_untouched_journey_paints_zero_of_three(chat_rail, admin_cookie):
     # /agents is still the honest probe, and now for a simpler reason than
     # before: no counted step lands on merely opening it. (It used to be chosen
@@ -169,6 +172,7 @@ def test_an_untouched_journey_paints_zero_of_three(chat_rail, admin_cookie):
 
 
 
+@pytest.mark.usefixtures("server_rail")
 def test_an_unreadable_journey_falls_back_to_the_blank_the_script_fills(chat_rail, admin_cookie, monkeypatch):
     """A failed read is "we could not check", never "you are done" — the card
     renders exactly as it did before this change (empty count, not retired) and the script resolves it, the honest fallback direction."""
@@ -184,6 +188,7 @@ def test_an_unreadable_journey_falls_back_to_the_blank_the_script_fills(chat_rai
     assert 'aria-label="Getting started —' not in card
 
 
+@pytest.mark.usefixtures("server_rail")
 def test_the_journey_is_read_once_per_page_and_never_on_an_admin_page(chat_rail, admin_cookie, monkeypatch):
     """The card is absent on /admin/* (the analyst journey is not the admin's
     job there), so the read must be skipped rather than spent on a card that

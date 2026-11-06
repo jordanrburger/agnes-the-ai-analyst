@@ -111,7 +111,9 @@ class DataAppUsagePgRepository:
             {"user_id": r["user_id"], "opens": int(r["opens"]), "last_opened_at": r["last_opened_at"]} for r in rows
         ]
 
-    def totals(self, app_ids: list[str], *, every_open: bool = True) -> dict[str, dict[str, int]]:
+    def totals(
+        self, app_ids: list[str], *, every_open: bool = True, since: date | None = None
+    ) -> dict[str, dict[str, Any]]:
         if not app_ids:
             return {}
         with self._engine.connect() as conn:
@@ -120,13 +122,19 @@ class DataAppUsagePgRepository:
                     sa.text(
                         """
                         SELECT app_id, SUM(CASE WHEN :every THEN opens ELSE named_opens END) AS opens,
-                               COUNT(DISTINCT user_id) FILTER (WHERE :every OR named_opens > 0) AS viewers
-                          FROM data_app_usage_days WHERE app_id = ANY(:ids) GROUP BY app_id
+                               COUNT(DISTINCT user_id) FILTER (WHERE :every OR named_opens > 0) AS viewers,
+                               MAX(CASE WHEN :every THEN last_opened_at ELSE named_last_opened_at END) AS last_opened_at
+                          FROM data_app_usage_days
+                         WHERE app_id = ANY(:ids) AND (CAST(:since AS DATE) IS NULL OR day >= CAST(:since AS DATE))
+                         GROUP BY app_id
                         """
                     ),
-                    {"ids": list(app_ids), "every": bool(every_open)},
+                    {"ids": list(app_ids), "every": bool(every_open), "since": since},
                 )
                 .mappings()
                 .all()
             )
-        return {r["app_id"]: {"opens": int(r["opens"]), "unique": int(r["viewers"])} for r in rows}
+        return {
+            r["app_id"]: {"opens": int(r["opens"]), "unique": int(r["viewers"]), "last_opened_at": r["last_opened_at"]}
+            for r in rows
+        }

@@ -54,7 +54,7 @@ def test_the_whole_bundle_stays_within_max_chars_even_with_oversized_metadata(mo
         def reader_urls(self, pub):
             return {"url": "https://reader.example/p/abc"}
 
-        def list_comments(self, actor, artifact_id):
+        def list_comments(self, actor, artifact_id, all_pages=False):
             rows = [
                 {"id": f"c{i}", "status": "open" if i % 2 else "addressed", "body": "b" * 900, "created_at": str(i)}
                 for i in range(60)
@@ -81,24 +81,24 @@ def test_the_whole_bundle_stays_within_max_chars_even_with_oversized_metadata(mo
         "pages": [
             {"id": str(n), "title": "p" * 500, "head_version": 1, "mcp": "read", "cli": "read"} for n in range(80)
         ],
-        "collection": {
-            "is_collection": True,
+        "space": {
+            "is_space": True,
             "partial": True,
-            "index_error": "collection_index_too_large",
+            "index_error": "space_index_too_large",
             "members": [{"id": str(n), "title": "m" * 500, "mcp": "read", "cli": "read"} for n in range(80)],
         },
     }
     for max_chars in (5_000, 8_000, 30_000):
         bundle = knowledge.build(Svc(), None, pub, "read", {}, max_chars=max_chars, space=space)
         assert knowledge._size(bundle) <= max_chars
-        assert bundle["collection"]["partial"]
-        assert bundle["collection"]["index_error"] == "collection_index_too_large"
-        assert any(o["section"] == "collection.members" and o["reason"] == "cap" for o in bundle["omitted"])
-        assert any(o["section"] == "collection.members" for o in bundle["omitted"])
+        assert bundle["space"]["partial"]
+        assert bundle["space"]["index_error"] == "space_index_too_large"
+        assert any(o["section"] == "space.members" and o["reason"] == "cap" for o in bundle["omitted"])
+        assert any(o["section"] == "space.members" for o in bundle["omitted"])
         assert any(o["section"] == "artifact.head_summary" for o in bundle["omitted"])
     roomy = knowledge.build(Svc(), None, pub, "read", {}, max_chars=200_000, space=space)
     assert roomy["versions"]["data"] and roomy["outline"]["headings"]
-    assert roomy["collection"]["index_error"] == "collection_index_too_large"
+    assert roomy["space"]["index_error"] == "space_index_too_large"
     assert any(o["section"] == "versions.note" for o in roomy["omitted"])
 
 
@@ -120,7 +120,7 @@ def test_a_retry_pass_does_not_charge_already_kept_items_twice(monkeypatch):
         def reader_urls(self, pub):
             return {"url": None}
 
-        def list_comments(self, actor, artifact_id):
+        def list_comments(self, actor, artifact_id, all_pages=False):
             return {"scope": "all", "counts": {}, "data": []}
 
     headings = [{"level": 1, "text": "A", "offset": i} for i in range(6_000)]

@@ -267,6 +267,23 @@ def load_instance_config(*, strict: bool = False) -> dict:
     return memoized(("instance_config", strict), lambda: _load_instance_config(strict=strict))
 
 
+RENAMED_FEATURE_KEYS: tuple[tuple[str, str], ...] = (
+    ("artifact_collection_reader", "artifact_space_reader"),
+    ("artifact_collection_map", "artifact_space_map"),
+)
+
+
+def normalize_renamed_feature_keys(layer: Any) -> Any:
+    if not isinstance(layer, dict) or not isinstance(layer.get("features"), dict):
+        return layer
+    features = dict(layer["features"])
+    for old, new in RENAMED_FEATURE_KEYS:
+        if old in features:
+            value = features.pop(old)
+            features.setdefault(new, value)
+    return {**layer, "features": features}
+
+
 def _load_instance_config(*, strict: bool = False) -> dict:
     global _instance_config, _loaded_once, _last_good_config, _static_config_error
     global _overlay_cache_fingerprint, _last_built_instance_config_id
@@ -317,7 +334,7 @@ def _load_instance_config(*, strict: bool = False) -> dict:
     try:
         from config.loader import load_instance_config as _load
 
-        base = _load() or {}
+        base = normalize_renamed_feature_keys(_load() or {})
         _static_config_error = None
         logger.info("Loaded instance.yaml base from config/")
     except Exception as e:
@@ -471,7 +488,7 @@ def _load_instance_config(*, strict: bool = False) -> dict:
             overlay = yaml.safe_load(raw or "") or {}
             from app.config_env_refs import resolve_overlay_env_refs
 
-            overlay = resolve_overlay_env_refs(overlay)
+            overlay = normalize_renamed_feature_keys(resolve_overlay_env_refs(overlay))
             base = _deep_merge(base, overlay)
             logger.info("Merged overlay from %s", overlay_path)
         except Exception:
@@ -1246,10 +1263,15 @@ def get_news_enabled() -> bool:
     return feature_enabled("features", "news_enabled", env_var="AGNES_NEWS_ENABLED", default=False)
 
 
-def get_home_dashboard_enabled() -> bool:
-    from app.switches import switch_value
+def get_home_dashboard_enabled(request: Any = None) -> bool:
+    from app.switches import get_switch, switch_value
+    from app.web.look import look_mode, look_next
 
-    return bool(switch_value("home_dashboard"))
+    if switch_value("home_dashboard"):
+        return True
+    if get_value_with_legacy(*get_switch("home_dashboard").config_keys) is not None:
+        return False
+    return look_next(request) if request is not None else look_mode() != "off"
 
 
 def get_artifacts_apps_merged_enabled() -> bool:
@@ -1258,16 +1280,52 @@ def get_artifacts_apps_merged_enabled() -> bool:
     return bool(switch_value("artifacts_apps_merged"))
 
 
+def get_data_app_labels_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("data_app_labels"))
+
+
 def get_data_app_discuss_chat_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("data_app_discuss_chat"))
 
 
+def get_unsaved_changes_guard_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("unsaved_changes_guard"))
+
+
+def get_admin_apps_status_marks_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("admin_apps_status_marks"))
+
+
+def get_mutation_success_toast_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("mutation_success_toast"))
+
+
+def get_watch_channel_edit_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("watch_channel_edit"))
+
+
 def get_plugins_destination_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("plugins_destination"))
+
+
+def get_knowledge_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("knowledge"))
 
 
 def get_agents_inbox_next_enabled() -> bool:
@@ -1423,8 +1481,7 @@ def get_agent_inbound_triggers_enabled() -> bool:
     — admission is only the trigger's own HMAC signature — so an operator
     opts in explicitly. ``agent_profiles.enabled`` is not a sufficient gate
     for that. While off the fire route answers ``404`` for every id, exactly
-    like an unknown trigger. The owner-facing management routes stay
-    available so triggers can be prepared before the switch is flipped.
+    like an unknown trigger, and creating a trigger answers ``403``.
 
     Resolution: ``AGNES_AGENT_INBOUND_TRIGGERS_ENABLED`` env >
     ``agents.inbound_triggers.enabled`` YAML > False — the
@@ -1956,7 +2013,7 @@ def is_safe_link_href(value: str) -> bool:
     return match is None or match.group(0).lower() in _SAFE_LINK_SCHEMES
 
 
-def is_logo_mark_markup(value: str) -> bool:
+def logo_markup_element(value: str) -> str | None:
     text = value.lower()
     pos = 0
     while True:
@@ -1976,10 +2033,14 @@ def is_logo_mark_markup(value: str) -> bool:
                 close = text.find(">", bracket_end) if bracket_end >= 0 else -1
             after = close + 1
         else:
-            return text.startswith(("<svg", "<img"), pos)
+            return next((tag for tag in ("svg", "img") if text.startswith(f"<{tag}", pos)), None)
         if close < 0:
-            return False
+            return None
         pos = after
+
+
+def is_logo_mark_markup(value: str) -> bool:
+    return logo_markup_element(value) is not None
 
 
 FAVICON_MAX_BYTES: Final = 50 * 1024
@@ -3118,6 +3179,22 @@ def get_llm_calls_retention_days() -> int:
         return 0
 
 
+def get_artifact_visits_retention_days() -> int:
+    """How many days to keep ``artifact_visits`` rows before the daily
+    ``retention-prune`` scheduler job deletes them.
+
+    Reads ``retention.artifact_visits_days``. Default **365**, the same as
+    ``audit.retention_days``: a visit carries a label that may point at one
+    person, so it does not stay forever by default. ``0`` keeps rows forever.
+    Postgres-only table.
+    """
+    val = get_value("retention", "artifact_visits_days", default=365)
+    try:
+        return max(int(val), 0)
+    except (TypeError, ValueError):
+        return 365
+
+
 def get_web_journey_retention_days() -> int:
     """How many days to keep ``web_journey_samples`` rows (client-measured
     web-chat journey timings, #2951 phase 1) before the daily
@@ -3486,6 +3563,20 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     "diff_max_bytes": 2097152,
     "max_working_copies_per_user": 100,
     "max_working_copy_bytes": 31457280,
+    "max_transfer_bytes": 536870912,
+    "max_transfer_manifest_bytes": 134217728,
+    "max_link_rewrite_bytes": 2097152,
+    "max_concurrent_imports": 4,
+    "max_pages_per_new_document": 30,
+    "max_links_per_revision": 500,
+    "max_asset_bytes": 209715200,
+    "max_asset_bytes_per_artifact": 5368709120,
+    "max_assets_per_artifact": 5000,
+    "max_concurrent_asset_uploads": 8,
+    "asset_delete_grace_days": 7,
+    "max_sections_per_revision": 2000,
+    "max_media_conversions_per_call": 200,
+    "max_concurrent_media_conversions": 2,
     # Live data (wave 2, spec §2.4). `max_rows_per_query` is the instance
     # default a query's own `max_rows` is clamped to; the hard ceiling no
     # setting can raise lives in `src/artifacts/queries.py`.

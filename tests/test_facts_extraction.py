@@ -1461,14 +1461,77 @@ def test_an_unchanged_document_is_up_to_date():
 
 
 @pytest.mark.parametrize(
-    "sha256,model,fingerprint",
-    [("s2", "m1", "f1"), ("s1", "m2", "f1"), ("s1", "m1", "f2")],
+    "sha256,model,fingerprint,reads_by_itself",
+    [("s2", "m1", "f1", True), ("s1", "m2", "f1", False), ("s1", "m1", "f2", False)],
 )
-def test_changed_content_model_or_prompt_forces_re_extraction(sha256, model, fingerprint):
-    """All three, not just the content hash: a prompt edit or a model
-    change is exactly when an operator expects a re-extraction."""
+def test_only_changed_content_reads_a_document_by_itself(sha256, model, fingerprint, reads_by_itself):
     entry = {"status": "done", "extracted_sha": "s1", "model": "m1", "prompt_fingerprint": "f1"}
-    assert not is_up_to_date(entry, sha256=sha256, model=model, fingerprint=fingerprint)
+    assert is_up_to_date(entry, sha256=sha256, model=model, fingerprint=fingerprint) is not reads_by_itself
+    assert not is_up_to_date(entry, sha256=sha256, model=model, fingerprint=fingerprint, compare_version=True)
+
+
+def _invented_ontology(*, extra_attribute: bool) -> list[dict]:
+    fields = [{"name": "name"}] + ([{"name": "headquarters"}] if extra_attribute else [])
+    dataset = {"name": "company", "source": "ontology_node_type:company", "description": "A company.", "fields": fields}
+    return [{"slug": "invented", "name": "invented", "model": {"name": "invented", "datasets": [dataset]}}]
+
+
+def test_a_ledger_written_before_the_explicit_reread_stays_done():
+    from connectors.sharepoint.facts_extraction import _Report, _plan_documents
+    from connectors.sharepoint.facts_ontology import render_ontology
+    from connectors.sharepoint.facts_prompt import DEFAULT_EXTRACTION_PROMPT, prompt_fingerprint
+
+    ledger_written_by_b4dd02e3a3 = {
+        "cf_0": {
+            "status": "done",
+            "doc_id": "doc-0",
+            "extracted_sha": "sha-0",
+            "document_date": None,
+            "model": "claude-haiku-4-5",
+            "prompt_fingerprint": "e54746b4a199e0e3",
+            "prompt_version": "3",
+            "nodes": 0,
+            "edges": 0,
+            "dropped": 0,
+            "seconds": 0.5,
+            "at": "2026-11-04T14:24:47+00:00",
+        }
+    }
+    edited = render_ontology(_invented_ontology(extra_attribute=True))
+    fingerprint = prompt_fingerprint(fe.build_system_prompt(DEFAULT_EXTRACTION_PROMPT, edited))
+    assert fingerprint != "e54746b4a199e0e3"
+
+    entry = ledger_written_by_b4dd02e3a3["cf_0"]
+    current = {"sha256": "sha-0", "model": "claude-haiku-5-5", "fingerprint": fingerprint, "document_date": None}
+    assert not is_up_to_date(entry, **current, compare_version=True)
+    assert is_up_to_date(entry, **current)
+
+    report = _Report()
+    works = list(
+        _plan_documents(
+            connection={"config": {"scopes": [{"source_scope_id": "s1", "collection_id": "col_a"}]}},
+            docs_state=ledger_written_by_b4dd02e3a3,
+            report=report,
+            files_repo=_FakeFilesRepo(
+                [
+                    {
+                        "id": "cf_0",
+                        "path": "/shared/file-0.docx",
+                        "filename": "file-0.docx",
+                        "processing_status": "indexed",
+                        "sha256": "sha-0",
+                    }
+                ]
+            ),
+            sources_repo=_FakeSourcesRepo({"cf_0": {"source_doc_id": "doc-0"}}),
+            wanted_doc_ids=None,
+            model="claude-haiku-5-5",
+            fingerprint=fingerprint,
+            max_doc_chars=fe.DEFAULT_MAX_DOC_CHARS,
+        )
+    )
+    assert works == []
+    assert report.docs_unchanged == 1
 
 
 # ---------------------------------------------------------------------------

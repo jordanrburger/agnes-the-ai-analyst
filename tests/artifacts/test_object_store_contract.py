@@ -195,3 +195,26 @@ def test_presign_follows_the_capability(store):
     else:
         with pytest.raises(PresignNotSupported):
             store.presign_get("artifacts/a1/v1/index.html", 60)
+
+
+def test_iter_range_reads_only_the_requested_bytes(store):
+    key = "artifacts/a1/assets/h/1"
+    data = bytes(range(256)) * 40
+    store.put_bytes(key, data, _md5(data))
+
+    assert b"".join(store.iter_range(key, 0, 0, 4)) == data[:1]
+    assert b"".join(store.iter_range(key, 100, 4195, 1000)) == data[100:4196]
+    pieces = list(store.iter_range(key, 100, 4195, 1000))
+    assert max(len(piece) for piece in pieces) <= 1000
+    assert b"".join(store.iter_range(key, 10000, 50_000_000, 64)) == data[10000:]
+    assert b"".join(store.iter_range(key, len(data) - 1, len(data) - 1)) == data[-1:]
+
+
+def test_iter_range_past_the_end_is_empty_and_missing_raises(store):
+    key = "artifacts/a1/assets/h/1"
+    data = b"x" * 100
+    store.put_bytes(key, data, _md5(data))
+
+    assert b"".join(store.iter_range(key, 5000, 6000)) == b""
+    with pytest.raises(KeyError):
+        list(store.iter_range("artifacts/a1/assets/none/1", 0, 10))

@@ -151,19 +151,14 @@
 }
 
 .prose-view__anchor {
-  color: inherit;
-  text-decoration: none;
-}
-
-.prose-view__anchor::after {
-  content: '#';
   margin-left: 8px;
   opacity: 0;
   color: var(--ds-text-secondary);
+  text-decoration: none;
 }
 
-.prose-view__anchor:hover::after,
-.prose-view__anchor:focus-visible::after {
+.prose-view__heading:hover .prose-view__anchor,
+.prose-view__anchor:focus-visible {
   opacity: 1;
 }
 

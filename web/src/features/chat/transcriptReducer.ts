@@ -18,6 +18,8 @@ import {
   chatErrorRetryable,
   chatErrorTone,
   isReadOnlyKind,
+  RESTARTING_NOTICE_ID,
+  restartedCopy,
 } from './errorCopy'
 import type {
   ApprovalCard,
@@ -45,6 +47,7 @@ export type TranscriptAction =
       clientMsgId: string
       text: string
       at: string
+      reuse?: boolean
       artifacts?: readonly string[]
       quote?: string
       about?: ChatAbout
@@ -57,6 +60,7 @@ export type TranscriptAction =
   | { type: 'frame'; frame: ServerFrame; now: number; brand: string }
   | { type: 'notice'; notice: ChatNotice }
   | { type: 'turn'; inFlight: boolean }
+  | { type: 'connected'; inFlight: boolean }
   | { type: 'readOnly'; text: string }
   | { type: 'prepend'; messages: readonly HistoryMessage[]; brand: string }
   | { type: 'restoreUnsent'; submits: readonly { clientMsgId: string; text: string }[] }
@@ -178,9 +182,11 @@ const interruptionNotice = (row: HistoryMessage, brand: string): ChatNotice | nu
         ? chatErrorCopy(brand, '', 'turn_paused')
         : reason === 'subprocess_crashed'
           ? 'The sandbox stopped at this point. Everything above is what ran before it stopped.'
-          : (row.content ?? '').trim()
-            ? 'This answer was interrupted before it finished.'
-            : `This answer was interrupted before ${brand} wrote anything — ask again to retry.`
+          : reason === 'server_restarting'
+            ? 'The server restarted at this point. Everything above is what ran before it restarted.'
+            : (row.content ?? '').trim()
+              ? 'This answer was interrupted before it finished.'
+              : `This answer was interrupted before ${brand} wrote anything — ask again to retry.`
   return { id, tone: 'warn', text }
 }
 
@@ -201,6 +207,67 @@ const historyItems = (row: HistoryMessage, brand: string): TranscriptItem[] => {
 }
 
 const messageItem = (message: ChatMessage): TranscriptItem => ({ kind: 'message', message })
+
+const isCancelMarker = (row: HistoryMessage): boolean =>
+  row.role === 'assistant' && (row.tool_calls ?? []).some((c) => c.cancelled === true)
+
+const stoppedNotice = (row: HistoryMessage): TranscriptItem =>
+  noticeItem({ id: `stopped-${row.id}`, tone: 'info', text: 'This answer was stopped.' })
+
+const splitHistoryRows = (
+  rows: readonly HistoryMessage[],
+  brand: string,
+  holdTrailing: boolean,
+): { items: TranscriptItem[]; held: TranscriptItem | null } => {
+  const items: TranscriptItem[] = []
+  let pending: TranscriptItem | null = null
+  const flush = () => {
+    if (pending) items.push(pending)
+    pending = null
+  }
+  for (const row of rows) {
+    if (isCancelMarker(row)) {
+      flush()
+      pending = stoppedNotice(row)
+      continue
+    }
+    if (pending && row.role === 'user') flush()
+    items.push(...historyItems(row, brand))
+    if (pending && row.role === 'assistant' && ((row.content ?? '').trim() || row.parts?.length)) {
+      flush()
+    }
+  }
+  const held = holdTrailing ? pending : null
+  if (!held) flush()
+  return { items, held }
+}
+
+const historyRowItems = (rows: readonly HistoryMessage[], brand: string): TranscriptItem[] =>
+  splitHistoryRows(rows, brand, false).items
+
+const placeHeldNotice = (
+  items: readonly TranscriptItem[],
+  held: TranscriptItem | null,
+): TranscriptItem[] => {
+  if (!held) return [...items]
+  const answer = items.findIndex(
+    (i) =>
+      i.kind === 'message' &&
+      i.message.role === 'assistant' &&
+      i.message.persistedId !== undefined &&
+      i.message.parts.length > 0,
+  )
+  const user = items.findIndex((i) => i.kind === 'message' && i.message.role === 'user')
+  const at =
+    answer === -1
+      ? user === -1
+        ? items.length
+        : user
+      : user !== -1 && user < answer
+        ? user
+        : answer + 1
+  return [...items.slice(0, at), held, ...items.slice(at)]
+}
 
 const openAssistantIndex = (items: readonly TranscriptItem[]): number => {
   const last = items.length - 1
@@ -242,6 +309,14 @@ const mapMessages = (
     const next = change(item.message)
     return next ? [messageItem(next)] : []
   })
+
+const hasMessage = (items: readonly TranscriptItem[], clientMsgId: string) =>
+  items.some(
+    (item) =>
+      item.kind === 'message' &&
+      item.message.role === 'user' &&
+      item.message.clientMsgId === clientMsgId,
+  )
 
 const closeOpenAssistant = (items: readonly TranscriptItem[]): TranscriptItem[] =>
   mapMessages(
@@ -575,6 +650,7 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
       companionClosed: frame.reason ?? '',
     }
   }
+  if (isIdleCrash(state, kind)) return { ...state, items: withoutRestartNotice(state.items) }
   const raw = frame.message ?? ''
   const resumable = canResumeError(kind, frame.resumable)
   const answersSubmit = kind === 'delivery_failed' || !!frame.client_msg_id
@@ -587,10 +663,12 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
     persisted: !!frame.persisted,
     retryAfterSeconds: frame.retry_after_seconds,
   })
+  const restarting = kind === 'server_restarting'
+  const base = withoutRestartNotice(delivered)
   const items = notice(
-    { ...state, items: delivered },
+    { ...state, items: base },
     {
-      id: `notice-${frame.id ?? frame.seq ?? now}`,
+      id: restarting ? RESTARTING_NOTICE_ID : `notice-${frame.id ?? frame.seq ?? now}`,
       tone: chatErrorTone(raw, kind),
       text,
       details: chatErrorDetail(raw, kind) || undefined,
@@ -599,8 +677,24 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
       resendId: frame.client_msg_id && !frame.persisted ? frame.client_msg_id : undefined,
     },
   )
-  return { ...endTurn(state, items), readOnly: state.readOnly || isReadOnlyKind(kind) }
+  return {
+    ...endTurn(state, items),
+    readOnly: state.readOnly || isReadOnlyKind(kind),
+    restartInterruptedTurn: restarting && answerUnderway(state),
+  }
 }
+
+const restartedItems = (items: readonly TranscriptItem[], brand: string): TranscriptItem[] =>
+  items.map((it) =>
+    it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID
+      ? noticeItem({
+          id: RESTARTING_NOTICE_ID,
+          tone: 'info',
+          text: restartedCopy(brand),
+          retry: false,
+        })
+      : it,
+  )
 
 const onFrame = (
   state: TranscriptState,
@@ -609,11 +703,21 @@ const onFrame = (
   brand: string,
 ): TranscriptState => {
   switch (frame.type) {
-    case 'ready':
-      if (frame.turn_in_flight === true) return { ...state, turnInFlight: true }
-      if (frame.turn_in_flight === false && !hasSending(state))
-        return endTurn(state, [...state.items])
-      return state
+    case 'runner_ready':
+      return state.items.some((it) => it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID)
+        ? { ...state, items: restartedItems(state.items, brand), restartInterruptedTurn: false }
+        : state
+    case 'ready': {
+      const current = state.items.some(
+        (it) => it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID,
+      )
+        ? { ...state, items: restartedItems(state.items, brand), restartInterruptedTurn: false }
+        : state
+      if (frame.turn_in_flight === true) return { ...current, turnInFlight: true }
+      if (frame.turn_in_flight === false && !hasSending(current))
+        return endTurn(current, [...current.items])
+      return current
+    }
     case 'token':
       return {
         ...state,
@@ -784,13 +888,23 @@ const onFrame = (
     }
     case 'session_renamed':
       return { ...state, title: frame.title }
-    case 'user_msg':
+    case 'user_msg': {
+      const known = state.items.some(
+        (i) =>
+          i.kind === 'message' &&
+          i.message.role === 'user' &&
+          ((frame.client_msg_id && i.message.clientMsgId === frame.client_msg_id) ||
+            (frame.message_id && i.message.persistedId === frame.message_id)),
+      )
+      if (known) return state
       return {
         ...state,
         items: [
           ...state.items,
           messageItem({
             id: `echo-${state.items.length}`,
+            persistedId: frame.message_id ?? undefined,
+            clientMsgId: frame.client_msg_id ?? undefined,
             role: 'user',
             parts: [{ type: 'text', text: frame.content }],
             senderEmail: frame.sender_email ?? undefined,
@@ -798,6 +912,7 @@ const onFrame = (
           }),
         ],
       }
+    }
     default:
       return state
   }
@@ -805,6 +920,15 @@ const onFrame = (
 
 const hasSending = (state: TranscriptState) =>
   state.items.some((i) => i.kind === 'message' && i.message.status === 'sending')
+
+const withoutRestartNotice = (items: readonly TranscriptItem[]) =>
+  items.filter((it) => !(it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID))
+
+const answerUnderway = (state: TranscriptState) =>
+  state.turnInFlight || hasSending(state) || state.restartInterruptedTurn
+
+const isIdleCrash = (state: TranscriptState, kind: ErrorFrame['kind']) =>
+  kind === 'subprocess_crashed' && !answerUnderway(state)
 
 const keepUnsent = (items: readonly TranscriptItem[], loaded: readonly ChatMessage[]) => {
   const known = new Set(loaded.flatMap((m) => (m.clientMsgId ? [m.clientMsgId] : [])))
@@ -837,8 +961,36 @@ const keepOlder = (items: readonly TranscriptItem[], loaded: readonly ChatMessag
         .filter((i) =>
           i.kind === 'message'
             ? i.message.persistedId !== undefined
-            : i.notice.id.startsWith('interrupted-'),
+            : i.notice.id.startsWith('interrupted-') || i.notice.id.startsWith('stopped-'),
         )
+}
+
+const carryStoppedNotices = (
+  previous: readonly TranscriptItem[],
+  rows: readonly TranscriptItem[],
+): TranscriptItem[] => {
+  const regenerated = new Set(rows.flatMap((i) => (i.kind === 'notice' ? [i.notice.id] : [])))
+  const carried = new Map<string, TranscriptItem[]>()
+  previous.forEach((item, index) => {
+    const before = previous[index - 1]
+    if (
+      item.kind === 'notice' &&
+      item.notice.id.startsWith('stopped-') &&
+      !regenerated.has(item.notice.id) &&
+      before?.kind === 'message' &&
+      before.message.persistedId !== undefined
+    ) {
+      const key = before.message.persistedId
+      carried.set(key, [...(carried.get(key) ?? []), item])
+    }
+  })
+  if (carried.size === 0) return [...rows]
+  return rows.flatMap((item) => [
+    item,
+    ...(item.kind === 'message' && item.message.persistedId !== undefined
+      ? (carried.get(item.message.persistedId) ?? [])
+      : []),
+  ])
 }
 
 const standingAction = (value: string): 'add' | 'update' | 'remove' | null =>
@@ -920,6 +1072,9 @@ const keepKeys = (
   })
 }
 
+const keepRestartNotice = (items: readonly TranscriptItem[]): TranscriptItem[] =>
+  items.filter((it) => it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID)
+
 export const transcriptReducer = (
   state: TranscriptState,
   action: TranscriptAction,
@@ -928,10 +1083,7 @@ export const transcriptReducer = (
     case 'reset':
       return emptyTranscript
     case 'history': {
-      const rows = keepKeys(
-        state.items,
-        action.messages.flatMap((row) => historyItems(row, action.brand)),
-      )
+      const rows = keepKeys(state.items, historyRowItems(action.messages, action.brand))
       const withDecisions = keepDecisionParts(state.items, rows)
       const loaded = withDecisions.flatMap((i) => (i.kind === 'message' ? [i.message] : []))
       return {
@@ -939,13 +1091,20 @@ export const transcriptReducer = (
         artifacts: artifactsFromHistory(action.messages) ?? state.artifacts,
         items: rehomeDecisions(state.items, [
           ...keepOlder(state.items, loaded),
-          ...withDecisions,
+          ...carryStoppedNotices(state.items, withDecisions),
           ...keepUnsent(state.items, loaded),
           ...keepLiveAnswer(state.items, loaded),
+          ...keepRestartNotice(state.items),
         ]),
       }
     }
     case 'send':
+      if (action.reuse && hasMessage(state.items, action.clientMsgId))
+        return {
+          ...state,
+          turnInFlight: true,
+          items: setDelivery(state.items, action.clientMsgId, 'sending'),
+        }
       return {
         ...state,
         turnInFlight: true,
@@ -1031,11 +1190,16 @@ export const transcriptReducer = (
       return { ...state, items: notice(state, action.notice) }
     case 'turn':
       return action.inFlight ? { ...state, turnInFlight: true } : endTurn(state, [...state.items])
+    case 'connected':
+      if (action.inFlight) return { ...state, turnInFlight: true }
+      return hasSending(state) ? state : endTurn(state, [...state.items])
     case 'prepend': {
-      const rows = action.messages
-        .filter((row) => !knownMessage(state.items, row.id))
-        .flatMap((row) => historyItems(row, action.brand))
-      return { ...state, items: [...rows, ...state.items] }
+      const { items: rows, held } = splitHistoryRows(
+        action.messages.filter((row) => !knownMessage(state.items, row.id)),
+        action.brand,
+        true,
+      )
+      return { ...state, items: [...rows, ...placeHeldNotice(state.items, held)] }
     }
     case 'restoreUnsent': {
       const known = new Set(

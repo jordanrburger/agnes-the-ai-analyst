@@ -1,9 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
-import {
-  collectionPath,
-  collectionViewHints,
-  readerVersion,
-} from '../../../features/artifact-detail/model'
+import { spacePath, spaceViewHints, readerVersion } from '../../../features/artifact-detail/model'
 import { DetailPage } from '../../../patterns'
 import {
   useArtifactDetailPage,
@@ -14,15 +10,18 @@ import {
 export const Route = createFileRoute('/artifacts/$artifact_id/')({
   validateSearch: (raw: Record<string, unknown>): ArtifactDetailSearch => ({
     ...(() => {
-      const path = collectionPath(raw.collection, raw.collection_path)
+      const path = spacePath(raw.space, raw.space_path)
       return path.length
         ? {
-            collection: path.at(-1),
-            ...(typeof raw.collection_path === 'string' ? { collection_path: path.join(',') } : {}),
-            ...collectionViewHints(raw),
+            space: path.at(-1),
+            ...(typeof raw.space_path === 'string' ? { space_path: path.join(',') } : {}),
+            ...spaceViewHints(raw),
           }
         : {}
     })(),
+    ...(['overview', 'connections', 'settings'].includes(String(raw.view))
+      ? { view: raw.view as ArtifactDetailSearch['view'] }
+      : {}),
     ...(readerVersion(raw.version) ? { version: readerVersion(raw.version) } : {}),
     ...(typeof raw.page === 'string' &&
     /^[A-Za-z0-9_-]{1,128}$/.test(raw.page) &&

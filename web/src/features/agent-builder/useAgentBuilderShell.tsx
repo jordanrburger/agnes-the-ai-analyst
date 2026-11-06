@@ -131,6 +131,7 @@ export function useAgentBuilderShell(
 ): AgentBuilderView {
   const afterCreate = useRef<(created: BuilderAgent) => Promise<unknown>>(async () => undefined)
   const moreOpenNow = useRef(false)
+  const dropFiles = useRef<((files: File[]) => void) | null>(null)
   const builder = useAgentBuilder(api, search, {
     onCreated: (created) => afterCreate.current(created),
   })
@@ -672,6 +673,10 @@ export function useAgentBuilderShell(
     dirty: pendingWork,
     leave: leaveCopy(isNew, agent.name.trim()),
     chatLabel: 'Conversation',
+    chatDrop: {
+      onFiles: (files) => dropFiles.current?.(files),
+      disabled: !editable || tab !== 'build',
+    },
     chat: (
       <LeadTabs
         tab={tab}
@@ -687,6 +692,7 @@ export function useAgentBuilderShell(
             save={builder.save}
             apply={builder.apply}
             onComposerWork={setComposerWork}
+            dropFiles={dropFiles}
           />
         }
         preview={

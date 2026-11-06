@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 from contextlib import contextmanager
 
@@ -128,6 +129,17 @@ def test_marketplace_bootstraps_when_clone_missing(monkeypatch, tmp_path):
     upd._step_marketplace(report=report)
     assert calls == [(False, True)]
     assert report[0]["status"] == "bootstrapped"
+
+
+def test_the_cause_of_a_long_git_error_keeps_its_closing_line():
+    git_error = (
+        f"Cloning into '/home/user/{'deep/' * 40}marketplace'...\n"
+        "remote: blocked by edge allowlist\n"
+        "fatal: unable to access 'https://agnes.test/marketplace.git/': The requested URL returned error: 403"
+    )
+    tail = upd._StderrTail(io.StringIO())
+    tail.write(git_error)
+    assert tail.cause().endswith("marketplace.git/': The requested URL returned error: 403")
 
 
 def test_step_marketplace_quiet_swallows_refresh_stdout(monkeypatch, tmp_path, capsys):

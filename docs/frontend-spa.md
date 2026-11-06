@@ -14,8 +14,8 @@ The Artifacts reader host (`artifacts.<host>`) is neither: its pages are
 self-contained documents built in `app/artifacts/pages.py` under their own
 CSP, with no rail or shell and its own sign-in (the `pub_session` cookie the
 handoff mints, never the app's session). It stays server-rendered (decision D65);
-a reader page that needs React mounts an island the way the collection map
-does (`app/artifacts/collection_map_reader.py`).
+a reader page that needs React mounts an island the way the Space map
+does (`app/artifacts/space_map_reader.py`).
 
 Questions about SPA pages that have already been answered are logged in
 [`.claude/rules/frontend-decisions.md`](../.claude/rules/frontend-decisions.md);
@@ -244,6 +244,15 @@ Jinja page. `/admin/data-packages/{package_id}` is the first `spa: true` entry,
 so it renders in React at its own URL with no extra step. To preview a page whose
 entry is still `spa: false`, flip it in your working copy and restart uvicorn;
 the `route` records are read once at import.
+
+### Client navigation
+
+`spa_client_navigation` (`instance.client_navigation`) is on by default since
+2026-11-04: the React app draws the app rail and the admin navigation from the
+page bootstrap, and moving between sections is a client-side navigation. An
+instance that sets the key to `false`, in `/admin/server-config` or
+`instance.yaml`, gets the server rail and a document load per page, as before;
+an unset key follows the default. Turning it off is the rollback.
 
 ### Links under client navigation
 

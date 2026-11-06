@@ -687,3 +687,11 @@ button.chat-agent-chip:focus-visible {
   color: var(--ds-text-secondary);
   font-size: var(--fs-13, 13px);
 }
+
+.conversation-files .group-heading {
+  padding-top: 16px;
+}
+
+.conversation-files > section:first-child .group-heading {
+  padding-top: 0;
+}

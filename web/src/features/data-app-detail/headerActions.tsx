@@ -6,6 +6,7 @@ import { useMemo, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { humanError } from '../../api/errorMessages'
 import { toast } from '../../patterns/toast'
+import { copyText } from '../../patterns/useCopy'
 import { ConfirmAction, type OverflowMenuItem } from '../../patterns'
 import { ShareDialog } from '../share-dialog/ShareDialog'
 import { dataAppDetailApi } from './api'
@@ -14,6 +15,7 @@ import { DETAIL_QUERY_KEY, LOGS_QUERY_KEY, SHARING_QUERY_KEYS, TABLES_QUERY_KEY 
 import { canOpenApp } from '../artifacts-filters/appRows'
 import { useLookNext } from '../../patterns/look'
 import type { DataAppDetail } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 export interface DataAppHeaderActions {
   primaryAction?: ReactNode
@@ -103,9 +105,7 @@ export function useDataAppHeaderActions(
   const copyLinkItem: OverflowMenuItem = {
     label: 'Copy link',
     onSelect: () => {
-      void navigator.clipboard
-        .writeText(new URL(app.url, window.location.origin).toString())
-        .then(() => toast('Link copied', 'success'))
+      void copyText(new URL(app.url, window.location.origin).toString(), { copied: 'Link copied' })
     },
   }
   const discussItem: OverflowMenuItem | null =
@@ -200,8 +200,8 @@ export function useDataAppHeaderActions(
         />
         {tableCount > 0 && (
           <Checkbox checked={deleteTables} onCheckedChange={(on) => setDeleteTables(on === true)}>
-            Also delete the {tableCount} {tableCount === 1 ? 'table' : 'tables'} this app collected.
-            Left unchecked, they stay in the catalog.
+            Also delete the {pluralize(tableCount, 'table')} this app collected. Left unchecked,
+            they stay in the catalog.
           </Checkbox>
         )}
       </ConfirmAction>

@@ -164,6 +164,20 @@ def test_codex_not_installed_is_a_row_and_exit_zero(env, monkeypatch):
     assert set(config(env)["telemetry_grant"]) == {"claude-code"}
 
 
+@pytest.mark.parametrize("client", ["claude-code", "codex"])
+def test_enable_mints_nothing_when_no_client_can_be_enabled(env, monkeypatch, client):
+    from cli.clients import codex
+
+    monkeypatch.setattr("cli.commands.telemetry._claude_installed", lambda: False)
+    monkeypatch.setattr(codex, "_codex_cmd", lambda: None)
+    r = run("enable", "--client", client)
+    assert r.exit_code == 1
+    assert env.posts == []
+    from cli.lib import telemetry_token
+
+    assert telemetry_token.load() is None
+
+
 def test_501_writes_nothing_and_exits_one(env):
     env.post_status = 501
     r = run("enable")
@@ -636,3 +650,40 @@ def test_status_shows_when_telemetry_last_arrived_and_warns_when_quiet(env, monk
     assert "last received:" in r.stdout
     assert "warning: no session telemetry from you reached the server in the last 24 hours" in r.stdout
     assert json.loads(run("status", "--json").stdout)["quiet"] is True
+
+
+def _advertise_the_export_policy(env):
+    from cli.lib.server_features import TELEMETRY_HONOURS_CONTENT_EXPORT, store_server_features
+
+    store_server_features({"session-gzip", TELEMETRY_HONOURS_CONTENT_EXPORT})
+
+
+def _workspace_with_policy(env, monkeypatch, *, exported):
+    workspace = env.home / "workspace"
+    (workspace / ".claude" / "agnes").mkdir(parents=True)
+    (workspace / ".claude" / "agnes" / "content-export.json").write_text(
+        json.dumps({"session_content_export": exported})
+    )
+    monkeypatch.chdir(workspace)
+    return workspace
+
+
+def test_status_reports_the_export_policy_of_this_workspace_only(env, monkeypatch):
+    _advertise_the_export_policy(env)
+    workspace = _workspace_with_policy(env, monkeypatch, exported=False)
+    report = json.loads(run("status", "--json").stdout)["content_export"]
+    assert report["workspace"] == str(workspace)
+    assert report["covers"] == "this-workspace-only"
+    assert report["marks_sessions_private"] is True
+    assert report["hook_installed"] is False
+    assert str(workspace) in run("status").stdout
+
+    monkeypatch.chdir(env.home)
+    elsewhere = json.loads(run("status", "--json").stdout)["content_export"]
+    assert elsewhere["workspace"] is None and elsewhere["marks_sessions_private"] is False
+
+
+def test_status_leaves_the_policy_out_while_the_server_does_not_advertise_it(env, monkeypatch):
+    workspace = _workspace_with_policy(env, monkeypatch, exported=False)
+    assert "content_export" not in json.loads(run("status", "--json").stdout)
+    assert str(workspace) not in run("status").stdout

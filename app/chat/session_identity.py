@@ -118,3 +118,20 @@ def narrows_the_caller(principal: Any, owner: dict[str, Any] | None) -> bool:
     stack on exactly the path that could not identify the session.
     """
     return principal is not owner
+
+
+def narrowed_reader(session: Any) -> tuple[bool, Any]:
+    import duckdb
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from src.repositories import users_repo
+
+    try:
+        owner = users_repo().get_by_email(session.user_email)
+    except (duckdb.Error, SQLAlchemyError):
+        logger.warning("session identity: owner lookup failed — resolving to nothing", exc_info=True)
+        return False, None
+    principal = content_principal(session, owner)
+    if not narrows_the_caller(principal, owner):
+        return True, None
+    return principal is not None, principal

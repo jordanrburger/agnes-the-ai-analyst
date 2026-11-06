@@ -14,11 +14,15 @@ Covers:
 
 from __future__ import annotations
 
+import asyncio
 import io
+import threading
 from datetime import UTC
 
+import httpx
 import pytest
 
+import app.api.collections as collections_api
 from src.db import get_system_db
 
 
@@ -835,6 +839,39 @@ class TestNarrowedAdminCredential:
         assert "Quokka Admin Own" in prompt
         assert "Zephyr Analyst Private" not in prompt
 
+    def test_stack_surface_admin_access_lists_omit_another_persons_private_collection(self, seeded_app):
+        c = seeded_app["client"]
+        analyst = _auth(seeded_app["analyst_token"])
+        cid = c.post("/api/collections", json={"name": "Zephyr Hidden"}, headers=analyst).json()["id"]
+        up = c.post(
+            f"/api/collections/{cid}/files",
+            files={"files": ("zephyr-hidden.csv", io.BytesIO(b"id\n1\n"), "text/csv")},
+            headers=analyst,
+        )
+        assert up.status_code == 201, up.text
+        fid = up.json()[0]["file_id"]
+
+        def listed(headers):
+            cols = c.get("/api/admin/access/resources/collection/search?q=Zephyr", headers=headers).json()
+            files = c.get("/api/admin/access/resources/corpus_file/search?q=zephyr-hidden", headers=headers).json()
+            overview = c.get("/api/admin/access-overview", headers=headers).json()
+            blocks = {r["type_key"]: r["blocks"] for r in overview["resources"]}
+            overview_ids = {
+                item["resource_id"]
+                for key in ("collection", "corpus_file")
+                for block in blocks.get(key, [])
+                for item in block["items"]
+            }
+            return (
+                cid in {x["resource_id"] for x in cols},
+                fid in {x["resource_id"] for x in files},
+                cid in overview_ids,
+                fid in overview_ids,
+            )
+
+        assert listed(_auth(_admin_stack_pat())) == (False, False, False, False)
+        assert listed(_auth(seeded_app["admin_token"])) == (True, True, True, True)
+
 
 class TestDeleteFile:
     def test_reader_member_cannot_change_files(self, seeded_app):
@@ -1282,6 +1319,124 @@ def test_move_file_file_row_failure_puts_the_content_back(seeded_app, monkeypatc
     assert [ch["corpus_id"] for ch in corpus_chunks_repo().list_for_file(fid)] == [dst_id]
 
 
+def _two_collections_with_csv(seeded_app):
+    from src.db import _get_data_dir
+    from src.repositories import corpus_files_repo
+
+    c = seeded_app["client"]
+    admin = _auth(seeded_app["admin_token"])
+    src_id = c.post("/api/collections", json={"name": "Table Move Src"}, headers=admin).json()["id"]
+    dst_id = c.post("/api/collections", json={"name": "Table Move Dst"}, headers=admin).json()["id"]
+    _seed_collection_grant(src_id, "analyst1")
+    up = _upload_csv(seeded_app, src_id, "sales.csv", b"a,b\n1,2\n3,4\n", token_key="admin_token")
+    assert up.status_code == 201, up.text
+    _seed_files_direct(src_id, ["stays.txt"])
+    file_id = up.json()[0]["file_id"]
+    assert corpus_files_repo().get(file_id)["corpus_id"] == src_id
+    return src_id, dst_id, file_id, _derived_row(src_id)["id"], _get_data_dir() / "extracts"
+
+
+def _count_rows(table_id: str) -> int:
+    from src.db import get_analytics_db_readonly
+    from src.sql_ident import quote_ident
+
+    conn = get_analytics_db_readonly()
+    try:
+        return conn.execute(f"SELECT COUNT(*) FROM {quote_ident(table_id)}").fetchone()[0]
+    finally:
+        conn.close()
+
+
+def _move(seeded_app, from_id: str, to_id: str, file_id: str):
+    return seeded_app["client"].post(
+        f"/api/collections/{from_id}/files/{file_id}/move",
+        json={"target_collection_id": to_id},
+        headers=_auth(seeded_app["admin_token"]),
+    )
+
+
+def test_move_file_refiles_its_derived_table_under_the_target_collection(seeded_app):
+    from src.rbac import can_access_table
+    from src.repositories import table_registry_repo
+
+    src_id, dst_id, file_id, table_id, _ = _two_collections_with_csv(seeded_app)
+    analyst = {"id": "analyst1"}
+    assert can_access_table(analyst, table_id)
+
+    assert _move(seeded_app, src_id, dst_id, file_id).status_code == 200
+
+    assert table_registry_repo().get(table_id)["bucket"] == dst_id
+    assert not can_access_table(analyst, table_id)
+    assert _count_rows(table_id) == 2
+    _seed_collection_grant(dst_id, "analyst1")
+    assert can_access_table(analyst, table_id)
+
+    assert _move(seeded_app, dst_id, src_id, file_id).status_code == 200
+    assert table_registry_repo().get(table_id)["bucket"] == src_id
+    assert _count_rows(table_id) == 2
+
+
+def test_purging_the_source_keeps_a_moved_table_and_purging_the_target_removes_its_files(seeded_app):
+    from src.repositories import table_registry_repo
+
+    c = seeded_app["client"]
+    admin = _auth(seeded_app["admin_token"])
+    src_id, dst_id, file_id, table_id, extracts = _two_collections_with_csv(seeded_app)
+    assert _move(seeded_app, src_id, dst_id, file_id).status_code == 200
+
+    assert c.delete(f"/api/collections/{src_id}", headers=admin).status_code == 204
+    assert table_registry_repo().get(table_id)["bucket"] == dst_id
+    assert _count_rows(table_id) == 2
+
+    assert c.delete(f"/api/collections/{dst_id}", headers=admin).status_code == 204
+    assert table_registry_repo().get(table_id) is None
+    assert list(extracts.glob(f"collection_*/data/{table_id}.parquet")) == []
+
+
+def test_deleting_a_moved_file_removes_its_table_and_files(seeded_app):
+    from src.repositories import table_registry_repo
+
+    c = seeded_app["client"]
+    src_id, dst_id, file_id, table_id, extracts = _two_collections_with_csv(seeded_app)
+    assert _move(seeded_app, src_id, dst_id, file_id).status_code == 200
+
+    deleted = c.delete(f"/api/collections/{dst_id}/files/{file_id}", headers=_auth(seeded_app["admin_token"]))
+
+    assert deleted.status_code == 204, deleted.text
+    assert table_registry_repo().get(table_id) is None
+    assert list(extracts.glob(f"collection_*/data/{table_id}.parquet")) == []
+
+
+def test_move_file_failure_leaves_the_derived_table_where_it_was(seeded_app, monkeypatch):
+    from src.repositories import corpus_files_repo, table_registry_repo
+
+    c = seeded_app["client"]
+    src_id, dst_id, file_id, table_id, _ = _two_collections_with_csv(seeded_app)
+
+    real_files_repo = corpus_files_repo
+
+    def _exploding_files_repo():
+        repo = real_files_repo()
+
+        class _Boom:
+            def __getattr__(self, name):
+                if name == "move_to_corpus":
+                    raise RuntimeError("simulated file-row move failure")
+                return getattr(repo, name)
+
+        return _Boom()
+
+    monkeypatch.setattr("app.api.collections.corpus_files_repo", _exploding_files_repo)
+    with pytest.raises(RuntimeError, match="simulated file-row move failure"):
+        c.post(
+            f"/api/collections/{src_id}/files/{file_id}/move",
+            json={"target_collection_id": dst_id},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+
+    assert table_registry_repo().get(table_id)["bucket"] == src_id
+
+
 def test_move_file_rollback_never_undoes_a_concurrent_successful_move(seeded_app, monkeypatch):
     """A failed move's compensation must not drag back content that a
     concurrent, SUCCESSFUL move of the same file has since claimed.
@@ -1523,6 +1678,247 @@ def test_delete_collection_purges_all_derived_table_registry_rows(seeded_app):
 
     rows_after = [r for r in table_registry_repo().list_by_source("collection") if r.get("bucket") == corpus_id]
     assert rows_after == [], "All derived table_registry rows must be purged on collection delete"
+
+
+def _signal_when_move_reaches_its_lock(monkeypatch, entered):
+    reached = threading.Event()
+    real_check = collections_api._require_sp_readable_file
+
+    def _signalling_check(file_id, user):
+        real_check(file_id, user)
+        if entered.is_set():
+            reached.set()
+
+    monkeypatch.setattr(collections_api, "_require_sp_readable_file", _signalling_check)
+    return reached
+
+
+async def _during_held_step(c, entered, released, held_request, overlapping_request, settled):
+    transport = httpx.ASGITransport(app=c.app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        held = asyncio.create_task(held_request(client))
+        overlapping = None
+        try:
+            assert await asyncio.to_thread(entered.wait, 30)
+            overlapping = asyncio.create_task(overlapping_request(client))
+            assert await settled(overlapping)
+            health = await asyncio.wait_for(client.get("/api/health"), timeout=10)
+        finally:
+            released.set()
+        return await asyncio.wait_for(held, 60), await asyncio.wait_for(overlapping, 60), health
+
+
+def test_move_during_a_file_delete_does_not_report_success_for_a_deleted_file(seeded_app, monkeypatch):
+    from src.orchestrator import SyncOrchestrator
+    from src.repositories import corpus_files_repo
+
+    c = seeded_app["client"]
+    admin = _auth(seeded_app["admin_token"])
+    src_id = c.post("/api/collections", json={"name": "Delete Race Src"}, headers=admin).json()["id"]
+    target_id = c.post("/api/collections", json={"name": "Delete Race Target"}, headers=admin).json()["id"]
+    up = c.post(
+        f"/api/collections/{src_id}/files",
+        files={"files": ("a.csv", io.BytesIO(b"a,b\n1,2"), "text/csv")},
+        headers=admin,
+    )
+    assert up.status_code == 201, up.text
+    fid = up.json()[0]["file_id"]
+
+    entered, released = threading.Event(), threading.Event()
+
+    real_rebuild = SyncOrchestrator.rebuild_source
+
+    def _held_rebuild(self, source_name):
+        entered.set()
+        assert released.wait(60)
+        return real_rebuild(self, source_name)
+
+    monkeypatch.setattr(SyncOrchestrator, "rebuild_source", _held_rebuild)
+    reached = _signal_when_move_reaches_its_lock(monkeypatch, entered)
+
+    deleted, moved, health = asyncio.run(
+        _during_held_step(
+            c,
+            entered,
+            released,
+            lambda client: client.delete(f"/api/collections/{src_id}/files/{fid}", headers=admin),
+            lambda client: client.post(
+                f"/api/collections/{src_id}/files/{fid}/move",
+                json={"target_collection_id": target_id},
+                headers=admin,
+            ),
+            lambda _move: asyncio.to_thread(reached.wait, 30),
+        )
+    )
+
+    assert deleted.status_code == 204, deleted.text
+    assert corpus_files_repo().get(fid) is None
+    assert moved.status_code == 404, moved.text
+    assert health.status_code == 200
+
+
+def _single_file_move_and_upload(seeded_app, name):
+    from src.repositories import corpus_files_repo
+
+    c = seeded_app["client"]
+    admin = _auth(seeded_app["admin_token"])
+    src_id = c.post("/api/collections", json={"name": f"{name} Src"}, headers=admin).json()["id"]
+    target_id = c.post("/api/collections", json={"name": f"{name} Target"}, headers=admin).json()["id"]
+    fid = corpus_files_repo().add(
+        corpus_id=src_id,
+        filename="only.txt",
+        sha256="s",
+        file_type="txt",
+        size_bytes=1,
+        storage_path=None,
+    )
+
+    def move(client):
+        return client.post(
+            f"/api/collections/{src_id}/files/{fid}/move",
+            json={"target_collection_id": target_id},
+            headers=admin,
+        )
+
+    def upload(client):
+        return client.post(
+            f"/api/collections/{src_id}/files",
+            files={"files": ("late.csv", io.BytesIO(b"a,b\n1,2"), "text/csv")},
+            headers=admin,
+        )
+
+    return c, src_id, move, upload
+
+
+def test_move_does_not_retire_a_source_an_upload_is_writing_into(seeded_app, monkeypatch):
+    from src.repositories import corpus_files_repo, file_corpora_repo
+
+    c, src_id, move, upload = _single_file_move_and_upload(seeded_app, "Upserting")
+    entered, released = threading.Event(), threading.Event()
+    real_upsert = collections_api._upsert_corpus_file
+
+    def _held_upsert(*args, **kwargs):
+        entered.set()
+        assert released.wait(60)
+        return real_upsert(*args, **kwargs)
+
+    monkeypatch.setattr(collections_api, "_upsert_corpus_file", _held_upsert)
+    reached = _signal_when_move_reaches_its_lock(monkeypatch, entered)
+
+    uploaded, moved, health = asyncio.run(
+        _during_held_step(c, entered, released, upload, move, lambda _move: asyncio.to_thread(reached.wait, 30))
+    )
+
+    assert uploaded.status_code == 201, uploaded.text
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["source_emptied"] is False
+    assert health.status_code == 200
+    assert file_corpora_repo().get(src_id) is not None
+    assert [row["filename"] for row in corpus_files_repo().list_for_corpus(src_id)] == ["late.csv"]
+
+
+def test_upload_past_its_check_is_refused_once_the_source_is_retired(seeded_app, monkeypatch):
+    from src.repositories import corpus_files_repo, file_corpora_repo
+
+    c, src_id, move, upload = _single_file_move_and_upload(seeded_app, "Retired")
+    entered, released = threading.Event(), threading.Event()
+    real_store = collections_api.store_corpus_file
+
+    async def _held_store(*args, **kwargs):
+        entered.set()
+        assert await asyncio.to_thread(released.wait, 60)
+        return await real_store(*args, **kwargs)
+
+    monkeypatch.setattr(collections_api, "store_corpus_file", _held_store)
+
+    uploaded, moved, health = asyncio.run(
+        _during_held_step(
+            c, entered, released, upload, move, lambda move_task: asyncio.wait_for(asyncio.shield(move_task), 30)
+        )
+    )
+
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["source_emptied"] is True
+    assert uploaded.status_code == 404, uploaded.text
+    assert health.status_code == 200
+    assert file_corpora_repo().get(src_id) is None
+    assert corpus_files_repo().list_for_corpus(src_id) == []
+
+
+def test_delete_collection_cleans_extract_attached_by_a_reader(seeded_app):
+    import io
+    from pathlib import Path
+
+    import duckdb
+
+    c = seeded_app["client"]
+    corpus_id = c.post(
+        "/api/collections",
+        json={"name": "Attached During Delete"},
+        headers=_auth(seeded_app["analyst_token"]),
+    ).json()["id"]
+    _seed_collection_grant(corpus_id, "analyst1")
+    up = c.post(
+        f"/api/collections/{corpus_id}/files",
+        files={"files": ("a.csv", io.BytesIO(b"a,b\n1,2"), "text/csv")},
+        headers=_auth(seeded_app["analyst_token"]),
+    )
+    assert up.status_code == 201, up.text
+
+    source_dir = Path(seeded_app["env"]["data_dir"]) / "extracts" / f"collection_{corpus_id}"
+    reader = duckdb.connect(":memory:")
+    reader.execute(f"ATTACH '{source_dir / 'extract.duckdb'}' AS held (READ_ONLY)")
+    try:
+        resp = c.delete(f"/api/collections/{corpus_id}", headers=_auth(seeded_app["admin_token"]))
+        assert resp.status_code == 204, resp.text
+    finally:
+        reader.close()
+
+    assert not source_dir.exists()
+
+
+def test_ingest_reingest_and_replace_succeed_while_a_reader_holds_the_extract(seeded_app):
+    from pathlib import Path
+
+    import duckdb
+
+    from src.repositories import corpus_files_repo
+
+    c = seeded_app["client"]
+    corpus_id = c.post(
+        "/api/collections", json={"name": "Attached During Ingest"}, headers=_auth(seeded_app["analyst_token"])
+    ).json()["id"]
+    _seed_collection_grant(corpus_id, "analyst1")
+
+    def upload(name: str, body: bytes) -> str:
+        resp = _upload_csv(seeded_app, corpus_id, name, body, paths=f"data/{name}")
+        assert resp.status_code == 201, resp.text
+        return resp.json()[0]["file_id"]
+
+    first = upload("a.csv", b"a,b\n1,2")
+    extract = Path(seeded_app["env"]["data_dir"]) / "extracts" / f"collection_{corpus_id}" / "extract.duckdb"
+    held = duckdb.connect(":memory:")
+    held.execute(f"ATTACH '{extract}' AS held (READ_ONLY)")
+    try:
+        second = upload("b.csv", b"a,b\n1,2\n3,4")
+        reingest = c.post(
+            f"/api/collections/{corpus_id}/files/{first}/reingest", headers=_auth(seeded_app["admin_token"])
+        )
+        assert reingest.status_code == 202, reingest.text
+        assert upload("a.csv", b"a,b\n1,2\n3,4\n5,6") == first
+    finally:
+        held.close()
+
+    tables = {}
+    for file_id in (first, second):
+        row = corpus_files_repo().get(file_id)
+        assert row["processing_status"] == "indexed", row.get("processing_detail")
+        tables[file_id] = row["processing_detail"]["derived_table_id"]
+    reader = duckdb.connect(":memory:")
+    reader.execute(f"ATTACH '{extract}' AS fresh (READ_ONLY)")
+    meta = dict(reader.execute("SELECT table_name, rows FROM fresh._meta").fetchall())
+    reader.close()
+    assert meta == {tables[first]: 3, tables[second]: 2}
 
 
 def test_reingest_resets_status_and_reruns(seeded_app, tmp_path):

@@ -31,6 +31,8 @@ import {
 } from './decisions'
 import { DecisionFormDialog } from './DecisionFormDialog'
 import { DecisionRow, decisionAnchor } from './DecisionRow'
+import { pluralize } from '../../patterns/pluralize'
+import { humanError } from '../../api/errorMessages'
 
 const DECISIONS_SHOWN = 25
 
@@ -269,7 +271,7 @@ export function DecisionsSection({
                   items={[
                     {
                       id: `sources-${index}`,
-                      summary: `Based on ${draft.source_thread_ids.length} comment${draft.source_thread_ids.length === 1 ? '' : 's'}`,
+                      summary: `Based on ${pluralize(draft.source_thread_ids.length, 'comment')}`,
                       detail: (
                         <ul className="tw:m-0 tw:pl-4">
                           {draft.source_thread_ids.map((id) => (
@@ -312,7 +314,7 @@ export function DecisionsSection({
           decisions={data.data}
           liveVersions={liveVersions}
           busy={save.isPending}
-          error={save.error ? `Could not save the decision: ${save.error.message}` : undefined}
+          error={save.error ? `Could not save the decision: ${humanError(save.error)}` : undefined}
           onCancel={() => {
             save.reset()
             setReviewing(null)
@@ -330,7 +332,7 @@ export function DecisionsSection({
           tone="danger"
           busy={remove.isPending}
           error={
-            remove.error ? `Could not delete the decision: ${remove.error.message}` : undefined
+            remove.error ? `Could not delete the decision: ${humanError(remove.error)}` : undefined
           }
           onCancel={() => setDeleting(null)}
           onConfirm={() => remove.mutate(deleting)}
