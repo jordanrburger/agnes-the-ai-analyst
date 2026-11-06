@@ -169,7 +169,7 @@ def analyse_document(
         "attempts": attempts,
         "dropped": kept["dropped"],
         "repaired": kept["repaired"],
-        "off_ontology_dropped": int(kept.get("off_ontology_dropped") or 0),
+        "off_ontology_dropped": int(kept["off_ontology_dropped"]),
         "facts": outcomes,
         "cost_usd": kept["cost_usd"],
     }
@@ -192,7 +192,7 @@ def summarise(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         "documents": len(rows),
         "dropped": sum(int(row["dropped"]) for row in rows),
         "repaired": sum(int(row["repaired"]) for row in rows),
-        "off_ontology_dropped": sum(int(row.get("off_ontology_dropped") or 0) for row in rows),
+        "off_ontology_dropped": sum(int(row["off_ontology_dropped"]) for row in rows),
         "quote_failures": dict(sorted(failures.items())),
         "quote_failures_by_document_kind": {kind: dict(sorted(c.items())) for kind, c in sorted(by_kind.items())},
         "truth_facts": dict(sorted(facts.items())),
@@ -293,6 +293,10 @@ def sample_extraction(
     run_file.write_text(json.dumps(identity, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     path = request.out / SAMPLE_FILE
     earlier = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+    if any("off_ontology_dropped" not in row for row in earlier):
+        raise BuildRefused(
+            f"{path} holds rows from before the ontology filter, so they can't be resumed; use a new --out"
+        )
     done = {str(row["doc_id"]) for row in earlier}
     budget.settle("extract", 0.0, sum(float(row["cost_usd"]) for row in earlier))
     for index, doc_id in enumerate(ids, 1):

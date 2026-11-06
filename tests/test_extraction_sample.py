@@ -64,7 +64,14 @@ def test_a_sample_row_says_which_facts_were_dropped_and_which_never_emitted() ->
     }
     kept_nodes = [dict(supplier, evidence=[{"quote": prose}]), dict(material, evidence=[{"quote": prose}])]
     reply = _reply([*kept_nodes, cost], [supplies])
-    kept = {"nodes": kept_nodes, "edges": [supplies], "dropped": 1, "repaired": 0, "cost_usd": 0.001}
+    kept = {
+        "nodes": kept_nodes,
+        "edges": [supplies],
+        "dropped": 1,
+        "repaired": 0,
+        "off_ontology_dropped": 0,
+        "cost_usd": 0.001,
+    }
 
     row = analyse_document(DOCUMENT, [reply], kept, FACTS)
 
