@@ -318,6 +318,7 @@ __all__ = [
     "artifact_visits_repo",
     "artifact_webhooks_repo",
     "artifact_user_tags_repo",
+    "data_app_alerts_repo",
     "data_app_user_tags_repo",
     "artifact_watches_repo",
     "artifact_events_repo",
@@ -1260,6 +1261,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # POSTGRES-ONLY, A3 ratchet: brand-new app-state table, no DuckDB backend.
     "artifact_user_tags": {
         PG: ("src.repositories.artifact_user_tags_pg", "ArtifactUserTagsPgRepository"),
+    },
+    "data_app_alerts": {
+        PG: ("src.repositories.data_app_alerts_pg", "DataAppAlertsPgRepository"),
     },
     "data_app_user_tags": {
         PG: ("src.repositories.data_app_user_tags_pg", "DataAppUserTagsPgRepository"),
@@ -2411,6 +2415,10 @@ def artifact_webhooks_repo() -> Any:
 def artifact_user_tags_repo() -> Any:
     """Private per-user artifact tags (PG-only)."""
     return _build("artifact_user_tags")
+
+
+def data_app_alerts_repo() -> Any:
+    return _build("data_app_alerts")
 
 
 def data_app_user_tags_repo() -> Any:

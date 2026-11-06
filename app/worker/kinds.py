@@ -1517,6 +1517,12 @@ def _run_artifact_webhook_deliver(payload: dict) -> None:
         raise RuntimeError(f"artifact-webhook-deliver: POST to webhook {webhook_id} failed")
 
 
+def _run_data_app_alert_deliver(payload: dict) -> None:
+    from src.data_apps.alerts import run_deliver
+
+    run_deliver(payload)
+
+
 def _run_artifact_watch_deliver(payload: dict) -> None:
     """``artifact-watch-deliver`` — see ``app.artifacts.watch_delivery.deliver_digest``."""
     from app.artifacts.watch_delivery import deliver_digest
@@ -2959,6 +2965,15 @@ def register_all_kinds() -> None:
             # Same short, bounded backoff — `artifact_webhooks.failures` (not
             # this job's attempts) is what ultimately disables a
             # permanently-dead endpoint.
+            retry_in_seconds=60,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="data-app-alert-deliver",
+            handler=_run_data_app_alert_deliver,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=60,
         )
     )

@@ -11,6 +11,7 @@ import {
 import {
   Trash2,
   BarChart3,
+  Bell,
   Coins,
   Database,
   FileText,
@@ -59,6 +60,7 @@ import {
   filesCacheSecondsToSave,
 } from './cacheTtl'
 import { FilesUnavailableNotice } from './FilesUnavailableNotice'
+import { AlertsSection } from './AlertsSection'
 import { LabelsSection } from './LabelsSection'
 import { useFilesQuery } from './useFilesQuery'
 import { QueryCostSection } from './queryCost'
@@ -1345,6 +1347,16 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
           body: <QueryCostSection api={ctx.api} app={app} />,
         })
       }
+    }
+    if (app.alerts_available) {
+      sections.push({
+        id: 'alerts',
+        icon: <Bell aria-hidden size={16} />,
+        title: 'Alerts',
+        meta: 'Tell the owner when a deploy succeeds or fails and when the app errors',
+        collapsible: 'closed',
+        body: <AlertsSection api={ctx.api} app={app} />,
+      })
     }
     sections.push({
       id: 'logs',

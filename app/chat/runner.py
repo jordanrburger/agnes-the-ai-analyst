@@ -382,6 +382,8 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "content_system_check",
         "content_system_get",
         "content_system_list",
+        "data_app_alerts",
+        "data_app_alerts_deliveries",
         "data_app_collaborators",
         "data_app_deployment_get",
         "data_app_deployments_list",

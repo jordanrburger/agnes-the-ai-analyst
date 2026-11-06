@@ -729,6 +729,22 @@ FIELDS: dict[str, _Field] = {
         "Before enabling, the operator must set persistent memory limits on every active "
         "container, including the HTTPS proxy and bots. Any uncapped container blocks new workloads.",
     },
+    "data_apps.alerts.cooldown_minutes": {
+        "label": "App error alert cooldown",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "How long the same app error, or a failed wake of an app, alerts its owner only once, "
+        "1 to 10080 minutes. A failed manual or rollback deploy always alerts.",
+    },
+    "data_apps.alerts.tests_per_hour": {
+        "label": "Alert tests per app per hour",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "Most Send test requests an owner may make per app in an hour, 1 to 1000.",
+    },
     "data_apps.deploy_wait_seconds": {
         "label": "Wait for app health check",
         "area": "server",
@@ -2807,6 +2823,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Lets people keep private labels on apps, shown in the Artifacts list and shared with their "
         "page labels. Needs a Postgres-backed instance. Off by default.",
+        "control": "toggle",
+    },
+    "features.data_app_owner_alerts_enabled": {
+        "label": "Owner alerts for apps",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Tells the owner of an app when a deploy succeeds or fails and when the app errors, on the "
+        "Agnes bell, their own Telegram chat, Slack channels and signed webhooks. Needs a Postgres-backed "
+        "instance. Off by default.",
         "control": "toggle",
     },
     "features.review_status_column": {

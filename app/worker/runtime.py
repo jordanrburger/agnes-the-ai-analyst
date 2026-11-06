@@ -899,6 +899,9 @@ async def _run_one(
                 from app.worker.kinds_artifact_expiry import record_webhook_delivery_failed
 
                 record_webhook_delivery_failed(job)
+                from src.data_apps.alerts import record_deliver_failed
+
+                record_deliver_failed(job)
         else:
             if await _settle_typed_result(job["id"], job["kind"], lease_token, handler_result):
                 return

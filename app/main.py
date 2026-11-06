@@ -890,6 +890,7 @@ from app.api.cowork_bundle import (
 )
 from app.api.data import router as data_router
 from app.api.data_apps import router as data_apps_router
+from app.api.data_apps_alerts import router as data_apps_alerts_router
 from app.api.data_apps_collaborators import router as data_apps_collaborators_router
 from app.api.data_apps_deployments import router as data_apps_deployments_router
 from app.api.data_apps_files import router as data_apps_files_router
@@ -4337,6 +4338,7 @@ def create_app() -> FastAPI:
     app.include_router(data_apps_secrets_router)
     app.include_router(data_apps_collaborators_router)
     app.include_router(data_apps_deployments_router)
+    app.include_router(data_apps_alerts_router)
     app.include_router(data_apps_usage_router)
     app.include_router(data_apps_query_cost_router)
 
