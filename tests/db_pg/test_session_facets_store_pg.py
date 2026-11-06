@@ -541,7 +541,6 @@ def test_retention_takes_a_telemetry_sessions_analysis_with_it(store, tmp_path, 
             )
         )
 
-    (tmp_path / "user_sessions").mkdir()
     result = prune_trail("client_sessions", retention_days=90)
 
     assert result["pruned"] == 1 and "failed" not in result
@@ -632,25 +631,38 @@ def test_the_retention_tick_sweeps_analysis_whose_source_is_already_gone(store, 
         assert _analysis_of(store, kept)["session_facets"] == 1
 
 
-def test_the_sweep_deletes_nothing_while_it_cannot_read_the_transcript_folder(store, tmp_path, monkeypatch):
+def test_the_sweep_deletes_nothing_while_recorded_transcripts_cannot_be_read(store, tmp_path, monkeypatch):
     from src.audit_retention import prune_trail
 
-    _store_session(store, _correction("sess-unseen"))
-    _settle(store)
-    _analyse_with_signals(tmp_path, monkeypatch)
-    with store.begin() as conn:
-        conn.execute(sa.text("delete from usage_session_summary"))
-        conn.execute(sa.text("delete from client_sessions"))
-        conn.execute(sa.text("update session_facets set extracted_at = now() - interval '30 days'"))
-        conn.execute(sa.text("update memory_signals set created_at = now() - interval '30 days'"))
-        conn.execute(sa.text("update memory_signal_captures set updated_at = now() - interval '30 days'"))
-    assert not (tmp_path / "user_sessions").exists()
+    def orphan(session_id: str) -> None:
+        _store_session(store, _correction(session_id))
+        _settle(store)
+        _analyse_with_signals(tmp_path, monkeypatch)
+        with store.begin() as conn:
+            conn.execute(sa.text("delete from usage_session_summary where session_file like 'telemetry/%'"))
+            conn.execute(sa.text("delete from client_sessions"))
+            conn.execute(sa.text("update session_facets set extracted_at = now() - interval '30 days'"))
+            conn.execute(sa.text("update memory_signals set created_at = now() - interval '30 days'"))
+            conn.execute(sa.text("update memory_signal_captures set updated_at = now() - interval '30 days'"))
 
+    orphan("sess-telemetry-only")
+    assert not (tmp_path / "user_sessions").exists()
+    telemetry_only = prune_trail("session_analysis_orphans", retention_days=7)
+
+    orphan("sess-unseen")
+    with store.begin() as conn:
+        conn.execute(
+            sa.text(
+                "insert into usage_session_summary (session_file, session_id, processor_version, extracted_at) "
+                "values ('u-anna/uploaded.jsonl', 'sess-uploaded', 1, now())"
+            )
+        )
     blind = prune_trail("session_analysis_orphans", retention_days=7)
     kept = _analysis_of(store, "sess-unseen")
-    (tmp_path / "user_sessions").mkdir()
+    _write_file(tmp_path, "uploaded.jsonl", [{"type": "user", "sessionId": "sess-uploaded"}])
     seeing = prune_trail("session_analysis_orphans", retention_days=7)
 
+    assert telemetry_only == {"pruned": 1, "skipped": False}
     assert blind == {"pruned": 0, "failed": ["transcript_files"], "skipped": False}
     assert kept["session_facets"] == 1 and kept["memory_signals"] == 1
     assert seeing == {"pruned": 1, "skipped": False}

@@ -1016,6 +1016,16 @@ class SessionFacetsPgRepository:
             row = conn.execute(stmt).mappings().first()
         return dict(row) if row else None
 
+    def transcript_files_recorded(self) -> bool:
+        with self._engine.connect() as conn:
+            return bool(
+                conn.execute(
+                    sa.text(
+                        "SELECT EXISTS (SELECT 1 FROM usage_session_summary WHERE session_file NOT LIKE 'telemetry/%')"
+                    )
+                ).scalar()
+            )
+
     def orphaned_analyst_threads(self, *, before: datetime, limit: int, after: str = "") -> list[str]:
         params = {"before": before, "limit": limit, "after": after, "clients": ["claude_code", "codex"]}
         with self._engine.connect() as conn:

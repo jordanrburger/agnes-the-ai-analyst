@@ -65,18 +65,6 @@ class PurgeReport:
         return {spec.name: getattr(self, spec.name) for spec in fields(self)}
 
 
-def _upload_root_readable() -> bool:
-    from src.db import _get_data_dir
-
-    root = _get_data_dir() / "user_sessions"
-    try:
-        with os.scandir(root):
-            return True
-    except OSError:
-        logger.warning("session purge: %s is not readable, so no transcript can be shown to be gone", root)
-        return False
-
-
 def session_roots() -> list[Path]:
     from src.db import _get_data_dir
 
@@ -287,9 +275,6 @@ def purge_orphaned_session_analysis(
         repo = session_facets_repo()
     except RequiresPostgresBackend:
         return report
-    if not _upload_root_readable():
-        report.failed.append("transcript_files")
-        return report
     held: set[str] | None = None
     after = ""
     for _ in range(pages):
@@ -301,8 +286,8 @@ def purge_orphaned_session_analysis(
         if not orphans:
             break
         if held is None:
-            held = set(_listing(report, "transcript_files", lambda: list(_ids_on_disk())))
-            if report.failed:
+            held = _visible_disk_ids(report)
+            if held is None:
                 break
         report.add(purge_session_analysis([thread_id for thread_id in orphans if thread_id not in held]))
         if len(orphans) < page or report.failed:
@@ -314,18 +299,41 @@ def purge_orphaned_session_analysis(
 def _sources_remaining(report: PurgeReport, thread_ids: list[str]) -> set[str] | None:
     from src.repositories import client_sessions_repo, usage_repo
 
-    if not _upload_root_readable():
-        report.failed.append("transcript_files")
+    on_disk = _visible_disk_ids(report)
+    if on_disk is None:
         return None
     try:
         stored = set(client_sessions_repo().owners_by_client_session_id(thread_ids))
         summarised = usage_repo().session_ids_claimed_by_other_files(thread_ids, [])
-        on_disk = set(thread_ids) & _ids_on_disk()
     except Exception:
         logger.exception("session purge: could not tell which session ids another transcript still holds")
         report.failed.append("session_facets")
         return None
     return stored | summarised | on_disk
+
+
+def _visible_disk_ids(report: PurgeReport) -> set[str] | None:
+    from src.repositories import session_facets_repo
+
+    found = _listing(report, "transcript_files", lambda: list(_ids_on_disk()))
+    if report.failed:
+        return None
+    if found:
+        return set(found)
+    try:
+        expected = session_facets_repo().transcript_files_recorded()
+    except Exception:
+        logger.exception("session purge: could not tell whether uploaded transcripts are recorded")
+        expected = True
+    if expected:
+        logger.warning(
+            "session purge: no transcript is readable under %s although uploaded transcripts are recorded; "
+            "deleting no analysis",
+            ", ".join(str(root) for root in session_roots()),
+        )
+        report.failed.append("transcript_files")
+        return None
+    return set()
 
 
 def _ids_on_disk() -> set[str]:
