@@ -61,6 +61,8 @@ from app.auth.mcp_edge_identity import (
     MAX_ASSERTION_BYTES,
     EdgeAssertionError,
     EdgeIdentity,
+    NoActiveAccount,
+    audit_refusal,
     is_edge_client,
     mint_edge_token,
     user_for_claims,
@@ -176,30 +178,34 @@ class _EdgeIdentityMiddleware:
         from starlette.concurrency import run_in_threadpool
         from starlette.responses import JSONResponse
 
-        if len(assertions) > 1 or len(assertions[0]) > MAX_ASSERTION_BYTES:
-            logger.warning("edge identity assertion refused: malformed_header")
-            await JSONResponse({"error": "invalid_edge_assertion"}, status_code=401)(scope, receive, send)
-            return
-        assertion = assertions[0]
-        try:
-            claims = await run_in_threadpool(verify_assertion, assertion.decode("latin-1").strip(), cfg)
-        except EdgeAssertionError as exc:
-            logger.warning("edge identity assertion refused: %s", exc)
-            await JSONResponse({"error": "invalid_edge_assertion"}, status_code=401)(scope, receive, send)
-            return
-        if claims is None:
-            await self.app(scope, receive, send)
-            return
-        user = await run_in_threadpool(user_for_claims, claims, cfg)
-        if user is None:
-            await JSONResponse({"error": "no_active_account"}, status_code=403)(scope, receive, send)
-            return
-        token = await run_in_threadpool(mint_edge_token, user)
         request_id_header = cfg.request_id_header.lower().encode("latin-1")
         request_id = next(
             (v.decode("latin-1") for k, v in scope["headers"] if request_id_header and k.lower() == request_id_header),
             "",
-        )
+        )[:128]
+
+        async def refuse(reason: str, subject: str, error: str, status_code: int) -> None:
+            logger.warning("edge identity refused: %s", reason)
+            await run_in_threadpool(audit_refusal, scope, reason, subject, request_id)
+            await JSONResponse({"error": error}, status_code=status_code)(scope, receive, send)
+
+        if len(assertions) > 1 or len(assertions[0]) > MAX_ASSERTION_BYTES:
+            await refuse("malformed_header", "", "invalid_edge_assertion", 401)
+            return
+        try:
+            claims = await run_in_threadpool(verify_assertion, assertions[0].decode("latin-1").strip(), cfg)
+        except EdgeAssertionError as exc:
+            await refuse(str(exc), "", "invalid_edge_assertion", 401)
+            return
+        if claims is None:
+            await self.app(scope, receive, send)
+            return
+        try:
+            user = await run_in_threadpool(user_for_claims, claims, cfg)
+        except NoActiveAccount as exc:
+            await refuse(str(exc), str(claims["sub"])[:256], "no_active_account", 403)
+            return
+        token = await run_in_threadpool(mint_edge_token, user)
         headers = [(k, v) for k, v in scope["headers"] if k.lower() != b"authorization"]
         headers.append((b"authorization", f"Bearer {token}".encode("latin-1")))
         state = dict(scope.get("state") or {})
@@ -857,11 +863,7 @@ def _make_streamable_app() -> ASGIApp:
     patched.state = inner.state  # type: ignore[attr-defined]
     discovery = _UnpinnedDiscoveryFromRequestMiddleware(patched)
     discovery.state = inner.state  # type: ignore[attr-defined]
-    captured = McpClientNameCapture(discovery)
-    captured.state = inner.state  # type: ignore[attr-defined]
-    edge = _EdgeIdentityMiddleware(captured)
-    edge.state = inner.state  # type: ignore[attr-defined]
-    return edge
+    return _EdgeIdentityMiddleware(McpClientNameCapture(discovery))
 
 
 def _caller_graph_disabled() -> bool:

@@ -2,13 +2,16 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import re
 import threading
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 SECTION = "mcp_edge_identity"
 SWITCH = "mcp_edge_identity"
@@ -53,10 +56,11 @@ def _items(raw: object) -> tuple[str, ...]:
 
 
 HEADER_NAME_RE = re.compile(r"^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}$")
+RESERVED_HEADERS = frozenset({"authorization", "proxy-authorization", "cookie"})
 
 
 def header_name(value: str) -> str:
-    return value if HEADER_NAME_RE.match(value) else ""
+    return value if HEADER_NAME_RE.match(value) and value.lower() not in RESERVED_HEADERS else ""
 
 
 def load() -> EdgeIdentityConfig:
@@ -113,6 +117,10 @@ class EdgeAssertionError(Exception):
     pass
 
 
+class NoActiveAccount(Exception):
+    pass
+
+
 JWKS_TTL_SECONDS = 300.0
 JWKS_MIN_REFETCH_SECONDS = 30.0
 JWKS_TIMEOUT_SECONDS = 10.0
@@ -123,12 +131,27 @@ FORBIDDEN_JOSE_HEADERS = ("jku", "x5u", "jwk", "x5c")
 LEEWAY_SECONDS = 30
 TOKEN_REFRESH_MARGIN_SECONDS = 60
 TOKEN_CACHE_MAX = 512
+REFUSAL_AUDIT_INTERVAL_SECONDS = 60.0
+REFUSAL_AUDIT_MAX_KEYS = 1024
 
-_jwks_lock = threading.Lock()
-_jwks_cache: dict[str, dict[str, Any]] = {}
+
+@dataclass(frozen=True)
+class KeySet:
+    doc: dict[str, Any] | None
+    keys: Any
+    kids: frozenset[str]
+    fetched_at: float
+    good_at: float | None
+
+
+_jwks_cache: dict[str, KeySet] = {}
+_jwks_locks: dict[str, threading.Lock] = {}
+_jwks_locks_guard = threading.Lock()
 _clock = time.monotonic
 _token_lock = threading.Lock()
 _token_cache: dict[str, tuple[str, int]] = {}
+_refusal_lock = threading.Lock()
+_refusal_seen: dict[tuple[str, str], float] = {}
 
 
 def _audiences(aud: object) -> list[str]:
@@ -189,33 +212,65 @@ def _fetch_jwks(url: str) -> dict[str, Any]:
     return {"keys": keys}
 
 
-def _kids(doc: dict[str, Any]) -> set[str]:
-    return {k["kid"] for k in doc["keys"] if isinstance(k, dict) and isinstance(k.get("kid"), str)}
+def _kids(doc: dict[str, Any]) -> frozenset[str]:
+    return frozenset(k["kid"] for k in doc["keys"] if isinstance(k, dict) and isinstance(k.get("kid"), str))
 
 
-def _refetch(url: str, previous: dict[str, Any] | None, now: float) -> dict[str, Any]:
+def _refetch(url: str, previous: KeySet | None, now: float) -> KeySet:
+    from authlib.jose import JsonWebKey
+
     try:
-        return {"doc": _fetch_jwks(url), "fetched_at": now, "good_at": now}
-    except EdgeAssertionError:
-        if previous is None or now - previous["good_at"] > JWKS_MAX_AGE_SECONDS:
-            raise
-        return {"doc": previous["doc"], "fetched_at": now, "good_at": previous["good_at"]}
+        doc = _fetch_jwks(url)
+        keys = JsonWebKey.import_key_set(doc)
+    except (EdgeAssertionError, ValueError, TypeError, KeyError) as exc:
+        logger.warning("edge identity key fetch failed: %s", exc if isinstance(exc, EdgeAssertionError) else "bad_key")
+        if previous is None:
+            return KeySet(doc=None, keys=None, kids=frozenset(), fetched_at=now, good_at=None)
+        return replace(previous, fetched_at=now)
+    return KeySet(doc=doc, keys=keys, kids=_kids(doc), fetched_at=now, good_at=now)
 
 
-def _jwks_for(url: str, kid: str) -> dict[str, Any]:
-    with _jwks_lock:
-        entry = _jwks_cache.get(url)
-        now = _clock()
-        refetched = False
-        if entry is None or now - entry["fetched_at"] >= JWKS_TTL_SECONDS:
-            entry = _jwks_cache[url] = _refetch(url, entry, now)
-            refetched = True
-        if kid not in _kids(entry["doc"]) and not refetched and now - entry["fetched_at"] >= JWKS_MIN_REFETCH_SECONDS:
-            entry = _jwks_cache[url] = _refetch(url, entry, now)
-        doc = entry["doc"]
-    if kid not in _kids(doc):
+def _fresh(entry: KeySet | None, kid: str, now: float) -> bool:
+    if entry is None:
+        return False
+    age = now - entry.fetched_at
+    if age >= JWKS_TTL_SECONDS:
+        return False
+    return kid in entry.kids or age < JWKS_MIN_REFETCH_SECONDS
+
+
+def _usable(entry: KeySet | None, kid: str, now: float) -> bool:
+    return (
+        entry is not None
+        and entry.good_at is not None
+        and now - entry.good_at <= JWKS_MAX_AGE_SECONDS
+        and kid in entry.kids
+    )
+
+
+def _url_lock(url: str) -> threading.Lock:
+    with _jwks_locks_guard:
+        return _jwks_locks.setdefault(url, threading.Lock())
+
+
+def _jwks_for(url: str, kid: str) -> KeySet:
+    entry = _jwks_cache.get(url)
+    now = _clock()
+    if not _fresh(entry, kid, now):
+        lock = _url_lock(url)
+        if lock.acquire(blocking=not _usable(entry, kid, now)):
+            try:
+                entry = _jwks_cache.get(url)
+                now = _clock()
+                if not _fresh(entry, kid, now):
+                    entry = _jwks_cache[url] = _refetch(url, entry, now)
+            finally:
+                lock.release()
+    if entry is None or entry.good_at is None or now - entry.good_at > JWKS_MAX_AGE_SECONDS:
+        raise EdgeAssertionError("jwks_unavailable")
+    if kid not in entry.kids:
         raise EdgeAssertionError("unknown_signing_key")
-    return doc
+    return entry
 
 
 def _protected_header(token: str) -> dict[str, Any]:
@@ -241,13 +296,13 @@ def verify_assertion(token: str, cfg: EdgeIdentityConfig) -> dict[str, Any] | No
     if cfg.audience not in _unverified_audiences(token):
         return None
     _check_protected_header(token)
-    from authlib.jose import JsonWebKey, JsonWebToken
+    from authlib.jose import JsonWebToken
 
     def signing_key(header: dict[str, Any], payload: Any) -> Any:
         kid = header.get("kid")
         if not isinstance(kid, str) or not kid:
             raise EdgeAssertionError("no_signing_key")
-        return JsonWebKey.import_key_set(_jwks_for(cfg.jwks_url, kid)).find_by_kid(kid)
+        return _jwks_for(cfg.jwks_url, kid).keys.find_by_kid(kid)
 
     try:
         claims = JsonWebToken(["RS256"]).decode(
@@ -271,18 +326,22 @@ def verify_assertion(token: str, cfg: EdgeIdentityConfig) -> dict[str, Any] | No
     return data
 
 
-def user_for_claims(claims: dict[str, Any], cfg: EdgeIdentityConfig) -> dict[str, Any] | None:
+def user_for_claims(claims: dict[str, Any], cfg: EdgeIdentityConfig) -> dict[str, Any]:
     from src.repositories import users_repo
     from src.service_accounts import is_person
 
     email = str(claims.get("email") or "").strip().lower()
     if "@" not in email:
-        return None
+        raise NoActiveAccount("invalid_email")
     if email.rsplit("@", 1)[1] not in cfg.allowed_email_domains:
-        return None
+        raise NoActiveAccount("email_domain_not_allowed")
     user = users_repo().get_by_email_ci(email)
-    if not user or not bool(user.get("active", True)) or not is_person(user):
-        return None
+    if not user:
+        raise NoActiveAccount("no_account")
+    if not bool(user.get("active", True)):
+        raise NoActiveAccount("account_inactive")
+    if not is_person(user):
+        raise NoActiveAccount("not_a_person")
     return user
 
 
@@ -296,32 +355,70 @@ def mint_edge_token(user: dict[str, Any]) -> str:
     user_id = user["id"]
     with _token_lock:
         cached = _token_cache.get(user_id)
-        if (
-            cached
-            and cached[1] - TOKEN_REFRESH_MARGIN_SECONDS > now
-            and oauth_clients_repo().get_access_token(cached[0]) is not None
-        ):
-            return cached[0]
-        for stale in [k for k, (_, exp) in _token_cache.items() if exp <= now]:
+    if (
+        cached
+        and cached[1] - TOKEN_REFRESH_MARGIN_SECONDS > now
+        and oauth_clients_repo().get_access_token(cached[0]) is not None
+    ):
+        return cached[0]
+    expires_at = now + TOKEN_TTL_SECONDS
+    token = create_access_token(
+        user_id=user_id,
+        email=user["email"],
+        expires_delta=timedelta(seconds=TOKEN_TTL_SECONDS),
+        token_id=uuid.uuid4().hex,
+        typ="session",
+        extra_claims={"scope": "mcp-oauth", ADMIN_GATE_CLOSED_CLAIM: True},
+    )
+    oauth_clients_repo().save_access_token(
+        token=token,
+        client_id=EDGE_CLIENT_ID,
+        scopes=["read"],
+        expires_at=expires_at,
+        subject=user_id,
+        resource=mcp_issuer_url(),
+    )
+    with _token_lock:
+        for stale in [k for k, (_, exp) in list(_token_cache.items()) if exp <= now]:
             _token_cache.pop(stale, None)
         while len(_token_cache) >= TOKEN_CACHE_MAX:
-            _token_cache.pop(next(iter(_token_cache)))
-        expires_at = now + TOKEN_TTL_SECONDS
-        token = create_access_token(
-            user_id=user_id,
-            email=user["email"],
-            expires_delta=timedelta(seconds=TOKEN_TTL_SECONDS),
-            token_id=uuid.uuid4().hex,
-            typ="session",
-            extra_claims={"scope": "mcp-oauth", ADMIN_GATE_CLOSED_CLAIM: True},
-        )
-        oauth_clients_repo().save_access_token(
-            token=token,
-            client_id=EDGE_CLIENT_ID,
-            scopes=["read"],
-            expires_at=expires_at,
-            subject=user_id,
-            resource=mcp_issuer_url(),
-        )
+            _token_cache.pop(next(iter(_token_cache)), None)
         _token_cache[user_id] = (token, expires_at)
-        return token
+    return token
+
+
+def refusal_is_due(reason: str, who: str) -> bool:
+    now = _clock()
+    key = (reason, who)
+    with _refusal_lock:
+        last = _refusal_seen.get(key)
+        if last is not None and now - last < REFUSAL_AUDIT_INTERVAL_SECONDS:
+            return False
+        if len(_refusal_seen) >= REFUSAL_AUDIT_MAX_KEYS:
+            for stale in [k for k, t in list(_refusal_seen.items()) if now - t >= REFUSAL_AUDIT_INTERVAL_SECONDS]:
+                _refusal_seen.pop(stale, None)
+            while len(_refusal_seen) >= REFUSAL_AUDIT_MAX_KEYS:
+                _refusal_seen.pop(next(iter(_refusal_seen)), None)
+        _refusal_seen[key] = now
+        return True
+
+
+def audit_refusal(scope: Any, reason: str, subject: str, request_id: str) -> None:
+    from starlette.requests import Request
+
+    from app.auth.client_ip import trusted_client_ip
+    from app.auth.login_audit import audit_auth_event
+
+    request = Request(scope)
+    if not refusal_is_due(reason, subject or trusted_client_ip(request) or ""):
+        return
+    audit_auth_event(
+        "login_failed",
+        None,
+        provider="mcp_edge_identity",
+        request=request,
+        client_kind="mcp",
+        result=reason,
+        edge_subject=subject or None,
+        edge_request_id=request_id or None,
+    )

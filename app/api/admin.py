@@ -1663,10 +1663,13 @@ def _validate_mcp_edge_identity_section(sections: dict[str, dict[str, Any]]) -> 
 
     for key in ("header", "request_id_header"):
         name = effective(key)
-        if name and not edge.HEADER_NAME_RE.match(name):
+        if name and not edge.header_name(name):
             raise HTTPException(
                 status_code=422,
-                detail=f"mcp_edge_identity.{key} must be an HTTP header name: 1-64 letters, digits and ! # $ % & ' * + - . ^ _ ` | ~",
+                detail=(
+                    f"mcp_edge_identity.{key} must be an HTTP header name of 1-64 letters, digits and "
+                    "! # $ % & ' * + - . ^ _ ` | ~, other than Authorization, Proxy-Authorization or Cookie"
+                ),
             )
     jwks_url = effective("jwks_url")
     if not jwks_url:

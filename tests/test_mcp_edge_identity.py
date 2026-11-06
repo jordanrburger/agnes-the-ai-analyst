@@ -68,9 +68,11 @@ def edge_on(monkeypatch, signing_key):
     monkeypatch.setattr(edge, "_fetch_jwks", lambda url: jwks)
     edge._jwks_cache.clear()
     edge._token_cache.clear()
+    edge._refusal_seen.clear()
     yield cfg
     edge._jwks_cache.clear()
     edge._token_cache.clear()
+    edge._refusal_seen.clear()
 
 
 def _post(client, token=None, extra=None):
@@ -85,6 +87,17 @@ def _edge_rows():
     from src.repositories import oauth_clients_repo
 
     return oauth_clients_repo()
+
+
+def _refusal_rows():
+    import json
+
+    conn = get_system_db()
+    rows = conn.execute(
+        "SELECT result, params FROM audit_log WHERE action = 'login_failed' AND user_id IS NULL ORDER BY result"
+    ).fetchall()
+    conn.close()
+    return [(result, json.loads(params) if isinstance(params, str) else params) for result, params in rows]
 
 
 def test_switch_off_header_is_ignored(seeded_app_fresh, monkeypatch, signing_key):
@@ -140,6 +153,9 @@ def test_invalid_assertions_are_401(seeded_app_fresh, edge_on, signing_key):
             r = _post(client, token)
             assert r.status_code == 401, name
             assert r.json() == {"error": "invalid_edge_assertion"}, name
+    refusals = _refusal_rows()
+    assert sorted(result for result, _ in refusals) == ["invalid_assertion", "issuer_mismatch", "missing_email"]
+    assert all("edge_subject" not in params and params["provider"] == "mcp_edge_identity" for _, params in refusals)
 
 
 def test_unknown_inactive_and_foreign_domain_are_403(seeded_app_fresh, edge_on, signing_key):
@@ -154,6 +170,9 @@ def test_unknown_inactive_and_foreign_domain_are_403(seeded_app_fresh, edge_on, 
             assert r.status_code == 403, email
             assert r.json() == {"error": "no_active_account"}, email
     assert edge._token_cache == {}
+    refusals = _refusal_rows()
+    assert sorted(result for result, _ in refusals) == ["account_inactive", "email_domain_not_allowed", "no_account"]
+    assert {params["edge_subject"] for _, params in refusals} == {"edge-subject-1"}
 
 
 def test_service_account_is_refused(edge_on, monkeypatch):
@@ -162,7 +181,8 @@ def test_service_account_is_refused(edge_on, monkeypatch):
             return {"id": "svc1", "email": email, "active": True, "kind": "service"}
 
     monkeypatch.setattr("src.repositories.users_repo", lambda: Repo())
-    assert edge.user_for_claims({"email": "svc@test.com"}, edge_on) is None
+    with pytest.raises(edge.NoActiveAccount, match="not_a_person"):
+        edge.user_for_claims({"email": "svc@test.com"}, edge_on)
 
 
 def test_valid_assertion_runs_as_user_and_ignores_incoming_bearer(seeded_app_fresh, edge_on, signing_key):
@@ -245,8 +265,8 @@ def test_edge_caller_sees_and_calls_only_allowlisted_read_only_tools(
             "ray-refused",
         )
     assert names == {"catalog", "whoami"}
-    assert refused["result"]["isError"] is True
-    assert "not available to this client" in json.dumps(refused["result"]["content"])
+    assert refused["error"]["code"] == -32602
+    assert "not available to this client" in refused["error"]["message"]
     conn = get_system_db()
     rows = conn.execute(
         "SELECT user_id, result, params FROM audit_log WHERE action = 'mcp.tool_call' AND resource = ?",
@@ -336,17 +356,49 @@ def test_last_good_keys_expire_after_seven_days(monkeypatch, signing_key):
     monkeypatch.setattr(edge, "_clock", lambda: clock["now"])
     monkeypatch.setattr(edge, "_fetch_jwks", lambda url: jwks)
     edge._jwks_cache.clear()
-    assert edge._jwks_for(JWKS_URL, KID) == jwks
+    assert edge._jwks_for(JWKS_URL, KID).doc == jwks
 
     def down(url):
         raise edge.EdgeAssertionError("jwks_unavailable")
 
     monkeypatch.setattr(edge, "_fetch_jwks", down)
     clock["now"] += edge.JWKS_MAX_AGE_SECONDS - 10
-    assert edge._jwks_for(JWKS_URL, KID) == jwks
+    assert edge._jwks_for(JWKS_URL, KID).doc == jwks
     clock["now"] += edge.JWKS_TTL_SECONDS
     with pytest.raises(edge.EdgeAssertionError):
         edge._jwks_for(JWKS_URL, KID)
+    edge._jwks_cache.clear()
+
+
+def test_key_outage_is_fetched_once_and_cached_keys_never_wait(monkeypatch, signing_key):
+    import threading
+
+    jwks = {"keys": [signing_key.as_dict(is_private=False)]}
+    clock = {"now": 1000.0}
+    calls = []
+
+    def down(url):
+        calls.append(url)
+        raise edge.EdgeAssertionError("jwks_unavailable")
+
+    monkeypatch.setattr(edge, "_clock", lambda: clock["now"])
+    monkeypatch.setattr(edge, "_fetch_jwks", down)
+    edge._jwks_cache.clear()
+    for _ in range(3):
+        with pytest.raises(edge.EdgeAssertionError, match="jwks_unavailable"):
+            edge._jwks_for(JWKS_URL, KID)
+    assert calls == [JWKS_URL]
+    clock["now"] += edge.JWKS_MIN_REFETCH_SECONDS
+    monkeypatch.setattr(edge, "_fetch_jwks", lambda url: jwks)
+    assert edge._jwks_for(JWKS_URL, KID).doc == jwks
+    clock["now"] += edge.JWKS_TTL_SECONDS
+    served = {}
+    reader = threading.Thread(target=lambda: served.setdefault("doc", edge._jwks_for(JWKS_URL, KID).doc))
+    with edge._url_lock(JWKS_URL):
+        reader.start()
+        reader.join(timeout=5)
+        assert served.get("doc") == jwks
+    reader.join()
     edge._jwks_cache.clear()
 
 
@@ -375,7 +427,9 @@ GOOD_SECTION = {"jwks_url": JWKS_URL, "issuer": ISSUER, "audience": AUDIENCE}
         {"audience": "bad aud\n"},
         {"header": "身份"},
         {"header": "Bad Header"},
+        {"header": "Authorization"},
         {"request_id_header": "身份"},
+        {"request_id_header": "cookie"},
     ],
 )
 def test_config_save_refuses_unsafe_values(seeded_app, monkeypatch, override):

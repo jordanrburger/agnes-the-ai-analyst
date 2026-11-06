@@ -19,8 +19,8 @@ Optionally a request id header (default `Cf-Ray`) that is recorded on every audi
 
 | Key | Meaning |
 |---|---|
-| `header` | Header carrying the assertion. Default `Cf-Access-Jwt-Assertion`. |
-| `request_id_header` | Header carrying the edge request id. Default `Cf-Ray`. |
+| `header` | Header carrying the assertion. Default `Cf-Access-Jwt-Assertion`. `Authorization`, `Proxy-Authorization` and `Cookie` are refused. |
+| `request_id_header` | Header carrying the edge request id. Default `Cf-Ray`. `Authorization`, `Proxy-Authorization` and `Cookie` are refused. |
 | `jwks_url` | https URL of the edge's signing keys. Private networks are refused. |
 | `issuer` | Expected `iss`. |
 | `audience` | Expected `aud`: the edge application. Only assertions for this audience are trusted. |
@@ -33,13 +33,14 @@ The feature is inert until `jwks_url`, `issuer`, `audience` and `allowed_email_d
 
 1. A request reaches `/api/mcp/http` with the assertion header. With the switch off, the section incomplete or the header absent, nothing changes.
 2. An assertion whose `aud` does not contain the configured audience is not ours: the request passes through untouched and is judged by the endpoint's normal authentication.
-3. Otherwise Agnes verifies it: RS256 only (`none`, HS256 and every other algorithm are refused), key chosen by `kid` from the JWKS (fetched over https with the SSRF guard, cached for five minutes, refetched at most every 30 seconds for an unknown `kid`), issuer and audience matched, `exp`, `iat`, `email` and `sub` required, 30 seconds of clock leeway. A failure answers `401 {"error": "invalid_edge_assertion"}`.
+3. Otherwise Agnes verifies it: RS256 only (`none`, HS256 and every other algorithm are refused), key chosen by `kid` from the JWKS (fetched over https with the SSRF guard, cached for five minutes, refetched at most every 30 seconds for an unknown `kid` or after a failed fetch, one fetch at a time; requests whose key is cached never wait for a fetch), issuer and audience matched, `exp`, `iat`, `email` and `sub` required, 30 seconds of clock leeway. A failure answers `401 {"error": "invalid_edge_assertion"}`.
 4. The email is lower-cased; its domain must be in `allowed_email_domains`; an existing account is looked up case-insensitively and must be active and a person (not a service account). Otherwise `403 {"error": "no_active_account"}`. No account is ever created.
+6. Every refusal in steps 3 and 4 writes a `login_failed` audit row (provider `mcp_edge_identity`) with a reason code, the client IP, the edge request id and, for step 4, the assertion's `sub`; one row per reason and caller per minute.
 5. Any incoming `Authorization` header is dropped and replaced by a short-lived (five minutes) token of the edge client, bound to that account. The tools run as that account, with the account's own access rights.
 
 ## Tool profile and audit
 
-The edge client is served a restricted profile: only tools that are both in `tool_allowlist` and read-only are listed and callable, and admin tools are closed regardless of the account's own role. Every call, allowed or refused, is audited with the edge subject and request id.
+The edge client is served a restricted profile: only tools that are both in `tool_allowlist` and read-only, and that the normal tool filters show to that account, are listed and callable, and admin tools are closed regardless of the account's own role. A call to any other tool is refused before it runs with the JSON-RPC error `-32602`, as for an unknown tool. Every call, allowed or refused, is audited with the edge subject and request id.
 
 ## Security model
 
