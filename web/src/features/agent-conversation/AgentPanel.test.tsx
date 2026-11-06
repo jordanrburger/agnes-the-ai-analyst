@@ -367,6 +367,7 @@ describe('AgentPanel · Files', () => {
     items: [
       {
         run_id: 'r9',
+        schedule_id: 'morning-check',
         schedule_name: 'Morning check',
         finished_at: '2026-10-11T08:05:00Z',
         files: [

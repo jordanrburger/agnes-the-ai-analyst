@@ -1499,6 +1499,26 @@ _COLLAB_SESSIONS_REASON = (
     "guard-rail question, is the lender's approval, which an agent must never give for its person"
 )
 _EXEMPT: dict[str, str] = {
+    "/api/v1/agent-handoffs/{handoff_id}/allow": (
+        "the person's one-time permission for one agent to hand work to another, answered in the chat card. No CLI "
+        "or MCP analogue by design: an agent must never be able to grant its own permission"
+    ),
+    "/api/v1/agent-handoffs/{handoff_id}/deny": (
+        "the person's one-time permission for one agent to hand work to another, answered in the chat card. No CLI "
+        "or MCP analogue by design: an agent must never be able to grant its own permission"
+    ),
+    "/api/v1/agent-handoff-chains": (
+        "the handoff chain line and the agent panel's Handoffs tab in the web chat; agents read their handoffs with "
+        "`agent_handoffs_list` and the CLI with `agnes agent exchange handoffs`"
+    ),
+    "/api/v1/agent-handoff-chains/{chain_id}": (
+        "the handoff chain line and the agent panel's Handoffs tab in the web chat; agents read their handoffs with "
+        "`agent_handoffs_list` and the CLI with `agnes agent exchange handoffs`"
+    ),
+    "/api/v1/agent-handoff-chains/{chain_id}/stop": (
+        "the Stop on the handoff chain line in the web chat, a person's control over agents running for them; an "
+        "agent stopping a chain it is part of is not offered"
+    ),
     "/api/admin/semantic-coverage/drafter-access": (
         "grants the semantic-drafter system group Data Packages; the CLI is `agnes admin semantic coverage "
         "grant-drafter`. No MCP analogue by design: widening data access stays a human-witnessed action"
@@ -1636,6 +1656,10 @@ _EXEMPT: dict[str, str] = {
         "the person lists and adds standing rules for their Chief of Staff, reached by `agnes cos rules` and "
         "`agnes cos rule`; an agent captures a rule through `remember_standing_instruction`, which keeps its own "
         "confirmation step"
+    ),
+    "/api/v1/conversational-agents": (
+        "only a verified human turn inside an owner agent session may create through this route, so it is "
+        "MCP-only (`create_agent_from_conversation`); people create directly with `agnes agent create`"
     ),
     "/api/v1/own-settings": (
         "only the agent's own session in its owner's live chat may call it, so it is MCP-only "
@@ -4589,6 +4613,7 @@ _EXEMPT: dict[str, str] = {
     "/api/broker/agnes-api": _BROKER_REASON,
     "/api/broker/agnes-mcp": _BROKER_REASON,
     "/api/broker/agnes-foundation": _BROKER_REASON,
+    "/api/broker/copilot-background": _BROKER_REASON,
     "/api/broker/otlp/v1/{signal}": _BROKER_REASON,
     # Embedded kai-agent turn engine host wiring (app/api/kai.py). Both routes
     # are handshake/credential surfaces for the engine, not analyst features:

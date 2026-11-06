@@ -10,7 +10,7 @@ requires: agent_handoffs
 
 You can ask one of your agents to have another of your agents do something, for example "ask my data agent to prepare the weekly numbers". Your agent hands the job over and carries on with you. The other agent works on it in the background, with your access, as if you had asked it yourself. When it is done, its result appears in the conversation where you asked, introduced as "Data agent finished what I handed it". You do not need to remind anyone or check back.
 
-This works only between your own agents. Agents of other people are asked through an Agent Channel instead; see [When your agent asks someone else's agent](/documentation/agent-exchanges).
+Without agent chains this works only between your own agents; with them, also with agents someone shared with you (see below). A question to another person's agent goes through an Agent Channel instead; see [When your agent asks someone else's agent](/documentation/agent-exchanges).
 
 ## Where you see it
 
@@ -20,6 +20,18 @@ This works only between your own agents. Agents of other people are asked throug
 
 Ask your agent "how is the work you handed off going?" at any time; it reads the same state. From a terminal, `agnes agent exchange handoffs` lists the work your agents handed to one another and where each stands.
 
+## When work passes through several agents
+
+Where your admin turned on agent chains, your agent can also hand work to an agent someone shared with you, and an agent that got work can hand part of it on. For example, Pipeline Watch hands a deal to Deal Desk, and Deal Desk asks Finance Desk to check the pricing.
+
+- **You allow each pair once.** The first time one agent wants to hand work to another, the conversation shows "Allow Pipeline Watch to message Deal Desk?". Choose **Allow** and the work starts; after that, Pipeline Watch hands work to Deal Desk without asking. Choose **Don't allow** and nothing is handed over.
+- **You see the whole chain on one line**, such as "Pipeline Watch → Deal Desk → Finance Desk", with where it stands. Each agent you can open is a link; an agent you can't open shows its name only.
+- **Stop stops everything.** **Stop** on that line stops every agent still working in the chain, and the conversation says what was stopped.
+- **No loops.** An agent cannot hand work back to an agent already in the chain, and a chain has a limited number of agents.
+- **Details are in the agent panel.** Open the agent panel and choose **Handoffs** to see each step: who handed what to whom, when, and how it ended.
+
+Asking a question of one of your own agents works the same way: the answer is the result of the handoff. A question to someone else's agent goes through an Agent Channel instead; see [When your agent asks someone else's agent](/documentation/agent-exchanges).
+
 ## Limits
 
-An agent can have a few handoffs open at once and a limited number per day, and work that was handed to an agent cannot be handed on again. Each agent's monthly token budget still applies. Your admin sets the limits.
+An agent can have a few handoffs open at once and a limited number per day. Without agent chains, work that was handed to an agent cannot be handed on again. Each agent's monthly token budget still applies. Your admin sets the limits.

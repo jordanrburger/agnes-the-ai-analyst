@@ -84,11 +84,6 @@ COMPOSE_PROFILES="$(_env_get COMPOSE_PROFILES)"
 # flag below (NOT via COMPOSE_PROFILES: compose ignores that env var whenever any
 # --profile flag — e.g. `--profile tls` — is present; the two are not merged).
 DATA_APPS_ENABLED="$(_env_get AGNES_DATA_APPS_ENABLED)"
-# Web chat with chat.provider=docker spawns its sessions through that SAME
-# apps-runner sidecar, so it needs the `apps` profile below even on a VM that
-# runs no data apps. Env pin > instance.yaml (app/chat/config.py), and only
-# the pin is visible from a host script — an instance.yaml-only `docker`
-# provider keeps the sidecar through COMPOSE_PROFILES=apps in .env instead.
 CHAT_PROVIDER="$(_env_get AGNES_CHAT_PROVIDER)"
 # The runtime image data apps actually run. Pre-pulled below so the first
 # deploy on this host isn't a 1.3 GB fetch inside the runner's request.
@@ -150,6 +145,17 @@ fi
 # Used below when a role-split rolling recreate has to abort mid-rollout.
 [ -f /etc/agnes-watchdog.env ] && . /etc/agnes-watchdog.env
 WEBHOOK_URL="${WEBHOOK_URL:-}"
+
+send_rollout_alert() {
+    local msg="$1"
+    logger -t agnes-auto-upgrade "$msg"
+    [ -n "$WEBHOOK_URL" ] || return 0
+    local esc
+    esc=$(printf '%s' "$msg" | sed 's/\\/\\\\/g; s/"/\\"/g' | awk '{printf "%s\\n", $0}')
+    curl -sf -m 10 -X POST -H 'Content-Type: application/json' \
+        -d "{\"text\": \"$esc\"}" "$WEBHOOK_URL" >/dev/null 2>&1 \
+        || logger -t agnes-auto-upgrade "webhook send failed"
+}
 
 # Fail-fast guard: if the VM has a config disk attached, it MUST be
 # mounted at $STATE_DIR before any container action. Otherwise the
@@ -409,6 +415,75 @@ hash_config_files() {
 # the tick-level equivalent of the old fetch's network-blip fallback.
 docker pull "$IMAGE" >/dev/null 2>&1 \
   || logger -t agnes-auto-upgrade "WARN: docker pull $IMAGE failed — refreshing host artifacts from the locally available image"
+CHAT_PROVIDER=$(printf '%s' "$CHAT_PROVIDER" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+PROVIDER_ERROR=""
+if [ -z "$CHAT_PROVIDER" ]; then
+    if ! CHAT_PROVIDER=$(docker run --rm --network none -i \
+        --mount "type=bind,src=$STATE_DIR,dst=$STATE_DIR,readonly" \
+        --entrypoint python "$IMAGE" - "$STATE_DIR/instance.yaml" 2>/dev/null <<'PY'
+import sys
+from pathlib import Path
+
+def refuse(reason):
+    print(reason)
+    sys.exit(1)
+
+try:
+    import yaml
+except ImportError:
+    refuse("dependency")
+
+path = Path(sys.argv[1])
+try:
+    document = yaml.safe_load(path.read_text())
+except FileNotFoundError:
+    if path.is_symlink():
+        refuse("unreadable")
+    document = None
+except OSError:
+    refuse("unreadable")
+except (yaml.YAMLError, UnicodeError):
+    refuse("invalid")
+
+if document is None:
+    document = {}
+if not isinstance(document, dict):
+    refuse("invalid")
+chat = document.get("chat")
+if chat is None:
+    chat = {}
+if not isinstance(chat, dict):
+    refuse("invalid")
+provider = chat.get("provider")
+if provider is None:
+    provider = ""
+if not isinstance(provider, str):
+    refuse("invalid")
+provider = provider.strip()
+if provider and provider not in {"docker", "kai-agent"}:
+    refuse("unsupported")
+print(provider or "kai-agent")
+PY
+    ); then
+        PROVIDER_ERROR="$CHAT_PROVIDER"
+        [ -n "$PROVIDER_ERROR" ] || PROVIDER_ERROR=runtime
+    fi
+fi
+if [ -z "$PROVIDER_ERROR" ]; then
+    case "$CHAT_PROVIDER" in docker|kai-agent) ;; *) PROVIDER_ERROR=unsupported ;; esac
+fi
+if [ -n "$PROVIDER_ERROR" ]; then
+    case "$PROVIDER_ERROR" in
+        dependency) PROVIDER_ERROR="application image is missing the PyYAML dependency; restore the supported application image" ;;
+        unreadable) PROVIDER_ERROR="writable instance.yaml is unreadable; verify the state mount and application-user read permissions" ;;
+        invalid) PROVIDER_ERROR="writable instance.yaml is invalid; correct its YAML mapping and chat.provider string" ;;
+        unsupported) PROVIDER_ERROR="chat provider is unsupported; set the deployment pin or writable chat.provider to docker or kai-agent" ;;
+        *) PROVIDER_ERROR="provider runtime could not start; verify the pinned application image, Docker daemon and read-only state mount" ;;
+    esac
+    send_rollout_alert "agnes-auto-upgrade: $PROVIDER_ERROR; keeping the running release"
+    exit 1
+fi
+
 EXTRACT_CID=$(docker create "$IMAGE" 2>/dev/null || true)
 if [ -n "$EXTRACT_CID" ]; then
   # The container lives until the end of the tick — the self-update at
@@ -430,6 +505,19 @@ extract_host_artifact() {
   fi
   rm -f "$dest.new"
   return 1
+}
+
+prepare_native_sidecar() {
+    local probe_service=app
+    [ "$ROLE_SPLIT" = "1" ] && probe_service=gateway
+    if ! docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d --no-deps --wait --wait-timeout "$READYZ_POLL_TIMEOUT" apps-runner; then
+        send_rollout_alert "agnes-auto-upgrade: apps-runner did not become ready; serving gateway and api replicas were not replaced"
+        return 1
+    fi
+    if ! docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} run --rm --no-deps -T "$probe_service" python -c 'import asyncio, os, sys; from dataclasses import replace; from app.chat.config import load_chat_config; from app.secrets import _state_dir; from app.main import _chat_docker_sandbox_ok; os.environ.pop("TESTING", None); config = replace(load_chat_config(_state_dir() / "instance.yaml"), enabled=True); sys.exit(0 if asyncio.run(_chat_docker_sandbox_ok(config)) else 1)'; then
+        send_rollout_alert "agnes-auto-upgrade: configured sandbox or apps-runner is not ready; verify its image, Docker socket access and immutable identity support before adopting the gateway"
+        return 1
+    fi
 }
 
 RESOLVER="/opt/agnes/scripts/ops/agnes-compose-file.sh"
@@ -947,20 +1035,6 @@ wait_for_readyz() {
     done
 }
 
-# send_rollout_alert: same shared webhook config + JSON-escaping as
-# agnes-watchdog.sh / agnes-db-backup.sh (Slack/Google-Chat compatible
-# `{"text": "..."}` POST). Always logs; only POSTs when WEBHOOK_URL is set.
-send_rollout_alert() {
-    local msg="$1"
-    logger -t agnes-auto-upgrade "$msg"
-    [ -n "$WEBHOOK_URL" ] || return 0
-    local esc
-    esc=$(printf '%s' "$msg" | sed 's/\\/\\\\/g; s/"/\\"/g' | awk '{printf "%s\\n", $0}')
-    curl -sf -m 10 -X POST -H 'Content-Type: application/json' \
-        -d "{\"text\": \"$esc\"}" "$WEBHOOK_URL" >/dev/null 2>&1 \
-        || logger -t agnes-auto-upgrade "webhook send failed"
-}
-
 # recreate_role_split: worker + gateway recreate together first (they sit
 # behind no load balancer, so no readyz gate buys anything for them); the
 # api replicas passed as args then recreate ONE AT A TIME, each gated on
@@ -1165,6 +1239,16 @@ if [ "$IMAGE_DRIFT" = "1" ] || [ "$CONFIG_DRIFT" = "1" ]; then
         fi
     fi
 
+    if [ "$CHAT_PROVIDER" = "docker" ]; then
+        if [ ! -x /opt/agnes/scripts/ops/agnes-chat-sandbox-image.sh ] || ! /opt/agnes/scripts/ops/agnes-chat-sandbox-image.sh "$IMAGE"; then
+            send_rollout_alert "agnes-auto-upgrade: sandbox preparation failed; serving containers were not replaced"
+            exit 1
+        fi
+        if ! prepare_native_sidecar; then
+            exit 1
+        fi
+    fi
+
     if [ "$IMAGE_DRIFT" = "1" ] && ! premigrate_new_image; then
         exit 1
     fi
@@ -1202,16 +1286,6 @@ if [ "$IMAGE_DRIFT" = "1" ] || [ "$CONFIG_DRIFT" = "1" ]; then
                 done
             fi
         fi
-    fi
-    # chat.provider=docker: refresh the sandbox image BEFORE the recreate.
-    # Its build context ships inside the app image, so an app upgrade can
-    # change it — and the app probes the image during boot, refusing the
-    # ChatManager when it is missing or unbuildable. The helper is a no-op
-    # unless the context hash actually moved, and best-effort: a failed
-    # build must not abort the tick and leave the config marker unwritten.
-    if [ "$CHAT_PROVIDER" = "docker" ] && [ -x /opt/agnes/scripts/ops/agnes-chat-sandbox-image.sh ]; then
-        /opt/agnes/scripts/ops/agnes-chat-sandbox-image.sh "$IMAGE" \
-            || logger -t agnes-auto-upgrade "WARN: chat sandbox image refresh failed — chat may refuse to start after this recreate"
     fi
     # ${arr[@]+"${arr[@]}"} pattern: expands to nothing when array is
     # empty (vs. plain "${arr[@]}" which trips `set -u` on bash <4.4).

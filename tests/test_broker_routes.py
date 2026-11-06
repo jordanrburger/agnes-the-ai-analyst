@@ -2101,21 +2101,73 @@ def test_vertex_messages_compat_rewrite_streaming(broker_app, monkeypatch, verte
     assert sent["max_tokens"] == 4
 
 
-def test_vertex_native_path_drops_thinking_fields_vertex_rejects(broker_app, monkeypatch, vertex_chat_config):
+@pytest.mark.parametrize(
+    ("transport", "binding", "betas"),
+    [
+        pytest.param("native", "x", None, id="drop-invalid-binding"),
+        pytest.param("native", {"prefix_mismatch_behavior": "drop_block"}, None, id="TEAG-1411-native-prefix-drop"),
+        pytest.param("messages", {"prefix_mismatch_behavior": "drop_block"}, None, id="messages-prefix-drop"),
+        pytest.param("count_tokens", {"prefix_mismatch_behavior": "drop_block"}, None, id="count-prefix-drop"),
+        pytest.param(
+            "messages",
+            {"prefix_mismatch_behavior": "error"},
+            "interleaved-thinking-2025-05-14, thinking-binding-controls-2026-08-01",
+            id="preserve-error-and-existing-betas",
+        ),
+    ],
+)
+def test_vertex_thinking_controls_survive_transport(
+    broker_app, monkeypatch, vertex_chat_config, transport, binding, betas
+):
     import json as _json
 
     import app.api.broker as broker_mod
 
     monkeypatch.setattr(broker_mod.httpx, "AsyncClient", _BodyCapturingClient)
-
+    messages = [
+        {"role": "user", "content": "earlier question"},
+        {
+            "role": "assistant",
+            "content": [
+                {"type": "thinking", "thinking": "previous reasoning", "signature": "opaque-signed-history"},
+                {"type": "text", "text": "earlier answer"},
+            ],
+        },
+        {"role": "user", "content": "ahoj"},
+    ]
     body = _json.dumps(
-        {"thinking": {"type": "adaptive", "display": "full", "block_binding": "x"}, "max_tokens": 4}
+        {
+            "model": "claude-haiku-5-5",
+            "thinking": {"type": "adaptive", "display": "full", "block_binding": binding},
+            "messages": messages,
+            "max_tokens": 4,
+        }
     ).encode()
-    r = _post_vertex(broker_app, _VERTEX_NATIVE_PATH, "chat_vx_thinking", body=body)
+    subpath = (
+        _VERTEX_NATIVE_PATH.replace("claude-sonnet-4-5@20250929", "claude-haiku-5-5")
+        if transport == "native"
+        else "/v1/messages/count_tokens"
+        if transport == "count_tokens"
+        else "/v1/messages"
+    )
+    r = _post_vertex(
+        broker_app,
+        subpath,
+        "chat_vx_thinking",
+        body=body,
+        extra_headers={"anthropic-beta": betas} if betas else None,
+    )
     assert r.status_code == 200, r.text
     sent = _json.loads(_BodyCapturingClient._captured_body)
-    assert sent["thinking"] == {"type": "adaptive"}
+    assert sent["thinking"] == (
+        {"type": "adaptive", "block_binding": binding} if isinstance(binding, dict) else {"type": "adaptive"}
+    )
+    assert sent["messages"] == messages
     assert sent["max_tokens"] == 4
+    outgoing_betas = _lower_keys(_UrlCapturingClient._captured).get("anthropic-beta", "").split(", ")
+    assert outgoing_betas.count("thinking-binding-controls-2026-08-01") == int(isinstance(binding, dict))
+    if betas:
+        assert outgoing_betas == betas.split(", ")
 
 
 def test_vertex_messages_compat_non_streaming_rawpredict(broker_app, monkeypatch, vertex_chat_config):
@@ -2735,3 +2787,49 @@ def test_a_stream_that_never_finishes_records_no_completion_timing(
 
     asyncio.run(_run())
     assert drain_turn_timing(session_id) is None
+
+
+@pytest.mark.parametrize(
+    ("path", "scope", "gateway_session"),
+    [
+        ("/api/broker/anthropic/v1/messages", "copilot_gateway:invalid", False),
+        ("/api/broker/agnes-api", "main", True),
+    ],
+)
+def test_gateway_and_native_tickets_cannot_cross_broker_paths(broker_app, broker_session, path, scope, gateway_session):
+    import json
+
+    from src.repositories import audit_repo
+
+    if gateway_session:
+        chat_session_repo().set_sandbox_ref(
+            broker_session["session_id"], sandbox_id="copilot-gateway:" + "a" * 32, runner_pid=42
+        )
+    token = ticket_repo().mint(broker_session["session_id"], scope)
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=broker_app), base_url="http://test") as client:
+            return await client.post(path, headers={"Authorization": f"Bearer {token}"}, json={})
+
+    response = asyncio.run(run())
+    assert response.status_code == 401
+    assert response.json() == {"detail": "ticket_scope_mismatch"}
+    rows, _ = audit_repo().query(action="broker_ticket_scope_mismatch", limit=50)
+    matching = []
+    for row in rows:
+        params = json.loads(row["params"]) if isinstance(row["params"], str) else row["params"]
+        if params.get("session_id") == broker_session["session_id"]:
+            matching.append((row, params))
+    assert len(matching) == 1
+    row, params = matching[0]
+    assert row["result"] == "denied"
+    assert row["client_kind"] == "broker"
+    assert params == {
+        "expected_scope": "copilot_gateway" if "/copilot-gateway/" in path or gateway_session else "native",
+        "actual_scope": "copilot_gateway" if scope.startswith("copilot_gateway:") else "native",
+        "session_id": broker_session["session_id"],
+    }
+    serialized = json.dumps(row, default=str)
+    assert token not in serialized
+    if scope.startswith("copilot_gateway:"):
+        assert scope not in serialized

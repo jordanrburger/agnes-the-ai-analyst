@@ -1,11 +1,13 @@
 import type { JsonValue } from '../../api/chatFrames'
 import type { components } from '../../api/schema'
 import type { ChatAbout } from '../../patterns/askHandoff'
+import type { SteeringOutcome } from './steering'
 
 export type HistoryMessage = components['schemas']['ChatMessage']
 export type ReissuedTicket = components['schemas']['ReissuedTicket']
 export type CreatedSession = components['schemas']['CreatedSession']
 export type AgentQuestion = components['schemas']['AgentQuestionCard']
+export type AgentHandoff = components['schemas']['AgentHandoffCard']
 export type ConversationArtifact = components['schemas']['ConversationArtifact']
 export type MessageSources = components['schemas']['MessageSources']
 export type SourceClaim = components['schemas']['SourceClaim']
@@ -41,6 +43,7 @@ export interface ToolPart {
   approval?: ApprovalDecision | 'waiting'
   startedAt?: number
   endedAt?: number
+  stopped?: boolean
 }
 
 export interface DecisionPart {
@@ -107,13 +110,18 @@ export interface ChatMessage {
   createdAt?: string
   senderEmail?: string
   clientMsgId?: string
+  producerRunId?: string
   attachedArtifacts?: readonly string[]
   quote?: string
   about?: ChatAbout
   turnId?: string
+  stopRequested?: boolean
+  stopConfirmed?: boolean
   status?: DeliveryStatus
+  steering?: SteeringOutcome
   streaming?: boolean
   agentQuestion?: AgentQuestion
+  agentHandoff?: AgentHandoff
   standing?: readonly StoredStanding[]
   files?: readonly components['schemas']['MessageFile'][]
   sources?: MessageSources
@@ -151,6 +159,13 @@ export interface Activity {
 export interface TranscriptState {
   items: TranscriptItem[]
   turnInFlight: boolean
+  activeTurnId?: string
+  queuedTurnIds?: readonly string[]
+  resolvedAdmissionTurnIds?: readonly string[]
+  terminalAdmissionTurnIds?: readonly string[]
+  stopProofs?: Readonly<
+    Record<string, { stopped: boolean; ended: boolean; verified: boolean; confirmed: boolean }>
+  >
   activity: Activity | null
   title: string | null
   readOnly: boolean

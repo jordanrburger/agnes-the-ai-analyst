@@ -1315,11 +1315,25 @@ chat:
   # window): pause (default) keeps the session resumable; kill tears the
   # sandbox down immediately.
   # on_detach: pause
-  # Agent harness driving the in-sandbox session. "claude-code" is the
-  # only approved engine today; the id exists as the extension seam
-  # (app/chat/harness.py) so an alternative can plug in behind the same
-  # frame protocol. Unknown values refuse chat at boot.
   harness: "claude-code"
+  copilot:
+    routing:
+      max_changes: 8
+      light:
+        model: "claude-haiku-5-5"
+        reasoning_effort: "low"
+      standard:
+        model: "claude-sonnet-5-5"
+        reasoning_effort: "medium"
+      heavy:
+        model: "claude-opus-5-5"
+        reasoning_effort: "high"
+    conversation:
+      model: "claude-sonnet-5-5"
+      reasoning_effort: "low"
+    work:
+      model: "claude-opus-5-5"
+      reasoning_effort: "high"
   # How many conversations ONE person may have live at once, across every
   # surface. Admin-editable in /admin/server-config → Chat access, and the one
   # chat limit that does NOT need a restart: it is resolved per new

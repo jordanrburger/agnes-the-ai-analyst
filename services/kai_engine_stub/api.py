@@ -1051,6 +1051,7 @@ async def chat(request: Request, authorization: str | None = Header(default=None
     async def _stream() -> AsyncIterator[bytes]:
         if await _stopped_within(stop, _STEP_DELAY_SECONDS):
             yield _record(_INTERRUPTED)
+            yield _record({"type": "finish", "finishReason": "stop"})
             return
         yield _record({"type": "start"})
         announced: set[str] = set()
@@ -1058,6 +1059,7 @@ async def chat(request: Request, authorization: str | None = Header(default=None
             if event.get("type") == "stub-pause":
                 if await _stopped_within(stop, _STEP_DELAY_SECONDS * int(event.get("steps", 1))):
                     yield _record(_INTERRUPTED)
+                    yield _record({"type": "finish", "finishReason": "stop"})
                     return
                 continue
             if event.get("type") == "tool-input-start":
@@ -1084,6 +1086,7 @@ async def chat(request: Request, authorization: str | None = Header(default=None
             yield _record(event)
             if await _stopped_within(stop, _STEP_DELAY_SECONDS):
                 yield _record(_INTERRUPTED)
+                yield _record({"type": "finish", "finishReason": "stop"})
                 return
 
     return StreamingResponse(_stream(), media_type="text/event-stream")

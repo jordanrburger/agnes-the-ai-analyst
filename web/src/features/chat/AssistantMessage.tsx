@@ -1,5 +1,7 @@
 import { MessageBubble } from '@keboola/design'
 import { ChatAnswerFrame, ChatProcess, ChatSuggestions, useLookNext } from '../../patterns'
+import { HandoffChainLine } from '../agent-handoffs/HandoffChainLine'
+import { HandoffPermissionCard } from '../agent-handoffs/HandoffPermissionCard'
 import { AgentQuestionCard } from './AgentQuestionCard'
 import { notesOf } from './userNotes'
 import { UserNoteLine } from './UserNoteLine'
@@ -60,6 +62,7 @@ export const AssistantMessage = ({
   citations,
   paneErrored,
   pinToHome,
+  onRunDetails,
 }: {
   message: ChatMessage
   identity: AssistantIdentity
@@ -77,6 +80,7 @@ export const AssistantMessage = ({
   citations: Citations | undefined
   paneErrored: ReadonlySet<string>
   pinToHome: PinToHome | undefined
+  onRunDetails?: () => void
 }) => {
   const next = useLookNext()
   const live = message.streaming === true
@@ -124,6 +128,8 @@ export const AssistantMessage = ({
               createdAt={message.createdAt}
               copyText={copyText}
               question={question}
+              canMakeAgent={!message.producerRunId}
+              onRunDetails={message.producerRunId && onRunDetails ? onRunDetails : undefined}
               turnId={message.turnId}
               onFeedback={onFeedback}
               onAskAgain={onAskAgain}
@@ -200,6 +206,19 @@ export const AssistantMessage = ({
             ))}
           {message.agentQuestion && (
             <AgentQuestionCard question={message.agentQuestion} client={decisionHandlers.client} />
+          )}
+          {message.agentHandoff?.permission && (
+            <HandoffPermissionCard
+              handoffId={message.agentHandoff.handoff_id}
+              permission={message.agentHandoff.permission}
+              api={decisionHandlers.client.handoffs}
+            />
+          )}
+          {message.agentHandoff?.chain && (
+            <HandoffChainLine
+              chain={message.agentHandoff.chain}
+              api={decisionHandlers.client.handoffs}
+            />
           )}
         </div>
       </MessageBubble>

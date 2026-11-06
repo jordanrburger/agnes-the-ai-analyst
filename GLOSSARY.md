@@ -1386,6 +1386,10 @@ The conversations a person has with Agnes on the web, in Slack or Telegram, and 
 The isolated container an agent works in during one chat: its shell, its files and its tools. A sandbox the chat is not using is paused and kept so the next message resumes it; a paused one still holds its memory, so after a while it is stopped, which releases the memory and keeps its files, and the next message starts it again. The number kept on one host is limited, and the one paused longest is removed first.
 _Avoid_: VM, workspace (the workspace is the template a sandbox starts from), container (as the user-facing name)
 
+**Foreground Executor**:
+The execution environment handling the interactive part of a Private Conversation while separately admitted Background Runs can continue. Its readiness and verified shutdown are tracked independently of those runs.
+_Avoid_: fast agent, light agent, Chat Sandbox (which also provides shell and file work)
+
 **Reconnect Buffer**:
 What a chat keeps of the messages it recently sent, so a browser that loses its connection can catch up on what it missed when it reconnects. It holds the most recent messages only and expires a set number of hours after the chat's last message; a browser that reconnects later, or misses more than it holds, reloads the conversation instead.
 _Avoid_: replay stream, chat-out stream (the internal names), cache, history (the conversation itself is kept elsewhere)
@@ -1402,6 +1406,10 @@ _Avoid_: Stop reason (that is the engine's own field, one input to the end reaso
 The engine shortening a long conversation to stay inside the model's context window. A run records how many it went through; the count is unknown only for a run recorded before this existed or on an instance without Postgres app-state, which is different from zero.
 _Avoid_: Summarization, truncation, context reset
 
+**Reasoning Effort**:
+How much a model is asked to think before answering, selected for the kind of work. A higher effort can take longer and cost more; it does not expand the agent's access or allowances.
+_Avoid_: thinking budget, intelligence level
+
 **Clear Context**:
 Sending exactly `/clear` in a conversation. The message is not given to the agent: the conversation's sandbox restarts and a "Context cleared" divider is stored in the transcript, and from then on the agent is given only the messages after the last divider. Web chat hides the messages above the divider until the person chooses Show earlier messages; nothing is deleted, and the conversation keeps its title and stays the same conversation.
 _Avoid_: New chat (that is a separate conversation), compaction (the engine shortening a conversation on its own), reset, delete history
@@ -1409,6 +1417,10 @@ _Avoid_: New chat (that is a separate conversation), compaction (the engine shor
 **PDF Conversion**:
 The background step that renders an upload the chat agent cannot read (a Word, PowerPoint, OpenDocument or RTF file) to a PDF stored next to the original, so the text of that PDF can reach the agent in a following message. The original is never changed, a document whose markup is over the size limit, or that links to a resource outside itself, is refused rather than converted, and the attachment shows its state: converting, converted, failed, not converted or unavailable.
 _Avoid_: Export, re-encoding, upload processing
+
+**Queued Turn**:
+A person's saved question waiting for its agent to start work, kept even if the person disconnects. It can be stopped before work starts; starting later still requires the person's current access and allowances.
+_Avoid_: Unsent message, Paused Turn, running answer
 
 **Paused Turn**:
 A chat turn the engine stopped partway because it was using an unusually large amount of AI in one go. It is a safety stop, not a limit anyone sets, and it says nothing about a budget. The next message, usually "continue", resumes it; background tasks it had started are stopped and do not resume.
@@ -1422,6 +1434,10 @@ _Avoid_: Lost answer, crashed turn, failed turn
 A person's ask that a chat answer end, recorded on the turn. It is requested until the server has proof the answer is no longer running, and only then confirmed; an answer that had already finished keeps its text and is not rewritten. The page never says "Stopped" before the proof exists.
 _Avoid_: Cancel, kill, abort (those name the engine action, not the person's ask)
 
+**Current Answer Update**:
+A person's change to the answer their agent is currently working on, without starting a separate follow-up. Requested means receipt awaits confirmation, delivered confirms receipt, rejected confirms refusal, and unconfirmed leaves receipt unknown. Delivery does not undo work already started.
+_Avoid_: steering (the internal protocol name), follow-up (a separate turn), interruption
+
 **Run Transcript**:
 The record of what one agent run said and did: its messages in order, each tool call with the result it got, and the purchases it made. Only the person the run ran as, the agent's owner when the run ran as the owner, and anyone with Transcript access may read it; credential-like header values in it are hidden.
 _Avoid_: Run log, run history (that is the list of runs), conversation export (that is a whole chat)
@@ -1433,6 +1449,14 @@ _Avoid_: Thread on its own (a Channel Thread is the lasting conversation inside 
 **Agent Topic**:
 One of several lasting conversations a person keeps with one agent next to their Agent Conversation, each with its own title, history and unread mark, for one matter such as a client or a project. The person opens it, or the agent opens it when it meets a new matter; it is private to that person. The interface lists a person's topics as "Your topics". When the matter is resolved the person marks it done (the API says closed): hidden from the list, history kept, reopenable, and the agent never posts into it. Exists only where agent topics are turned on.
 _Avoid_: Thread on its own (a Channel Thread is the lasting conversation inside a Chat Channel), subject, case, folder, session (a session is one chat's runtime), topic on its own (what a conversation is about, and a session-analysis cluster)
+
+**Background Run**:
+A bounded piece of work a person asks the same agent to continue while they keep talking. It belongs to that person and the conversation that started it, uses the agent's current access and allowances, and keeps working when the page closes. The person can change or stop that run; its result returns once to the originating conversation. A newer answer in the conversation has its own Stop Request.
+_Avoid_: Background agent (the same agent does the work), schedule (a repeating instruction), follow-up (a separate conversational turn)
+
+**Background Run Update**:
+A person's change to a Background Run's task. Requested means the change is recorded, delivered confirms the running task received it, rejected confirms refusal and unconfirmed leaves receipt unknown. Delivery does not prove the agent applied the change or undo work already started.
+_Avoid_: Steering (the internal transport name), replacement run, follow-up
 
 **Agent Panel**:
 The side panel that shows one agent: its role and description, what it can reach and who owns it, and for its owner links on to the agent builder and their team channels with it. It opens from the agent's name in a conversation and from an agent's card on the agents page, with or without a conversation, and what it shows depends on who is looking: the owner, someone the agent is shared with, or an admin inspecting it. Someone who only belongs to a Chat Channel with the agent gets no panel. Exists only where the agent panel is turned on.
@@ -1514,6 +1538,10 @@ _Avoid_: Privacy settings, permissions (those are grants), standing instructions
 **Agent Handoff**:
 Work one agent hands to another agent of the same owner to do in the background, while it carries on. The other agent does it as a task, as the owner, and its result comes back into the conversation where the work was handed off. Only the owner can start one, and work handed to an agent cannot be handed on. Exists only where agent handoffs are turned on.
 _Avoid_: Delegation (a synchronous sub-request answered within the same reply), Agent Exchange (between two people's agents)
+
+**Handoff Chain**:
+The agents one piece of handed-off work passed through, in order, shown as one line such as "Pipeline Watch → Deal Desk → Finance Desk". Each agent in it is one the person may use; the person allows each pair of agents once, a handoff back to an agent already in the chain is refused, and Stop stops every agent in it. Exists only where agent chains are turned on.
+_Avoid_: Delegation chain, agent pipeline, workflow (a Workflow is a different thing)
 
 **Thread Footprint**:
 The data a Channel Thread's answers may have been built from; a member reads the thread only while they can read all of it. In this version it is the whole Channel Scope.
@@ -1729,11 +1757,11 @@ _Avoid_: Builder agent, workflow generator
 What a person's sessions consumed and what that is worth.
 
 **Estimated Cost**:
-The dollar value of usage, priced from Agnes's price table for each model. It is an estimate, not a bill, and a subscription is not priced per token.
+The dollar value of usage, priced from Agnes's price table for each model. Recorded cost sums the prices stored with the model calls; partial cost covers only the usage measured so far and can grow after a run stops. It is an estimate, not a bill, and a subscription is not priced per token.
 _Avoid_: Spend, bill, charge
 
 **Unknown Cost**:
-The cost of usage on a model Agnes has no price for. It is shown as unknown, never as zero, and a total that includes it is marked incomplete (`cost_complete: false`).
+The cost of usage Agnes cannot price or has not yet measured. It is shown as unknown or unavailable, never as zero, and a total that includes it is marked incomplete (`cost_complete: false`).
 _Avoid_: Free, zero-cost, unpriced estimate
 
 **Connector Activity**:
@@ -1784,12 +1812,20 @@ _Avoid_: client identity (that is a coding-agent client's account id in session 
 
 The model behind each server-side AI call, and how an admin chooses it.
 
+**Model Call**:
+One request to run an AI model. A conversation turn may contain several Model Calls. Providers and SDKs can retry a request internally; where those retries are not separately observable, its record represents the request and does not claim a count of network attempts.
+_Avoid_: model turn (one turn can contain several calls)
+
+**Model Call Intent**:
+A durable record that a conversation authorized a Model Call before sending it. It remains evidence that accounting is expected even if the request fails or usage arrives late; it is not proof that the provider ran the call or charged for it.
+_Avoid_: estimated spend (an intent has no observed cost), completed call (execution may not have started)
+
 **Model Tier**:
 One of three named steps, light, standard and heavy, that an admin points at a model; a call or a Model Route can name a tier in place of a model id, so one setting moves every use of that step. Haiku, sonnet and opus are the same three names.
 _Avoid_: model policy, model mapping, tier policy
 
 **Model Route**:
-The choice of model for one kind of server-side AI call, named by its workload and optionally its purpose, and given as a Model Tier or a model id. It may carry a second, stronger model that a failed structured answer is rerun on once (its cascade), and fallbacks: models, tried in order, that a call moves to when the route's own model is unreachable, rate-limited, out of quota or failing at the provider.
+The choice of model for one kind of server-side AI call, named by its workload and optionally its purpose, and given as a Model Tier or a model id. It may carry a second, stronger model that a failed structured answer is rerun on once (its cascade), and fallbacks: models, tried in order, that a call moves to when the route's own model is unreachable, rate-limited, out of quota or failing at the provider. An automatically routed agent task can request a different Model Tier for its next call while continuing the same turn; the server decides the permitted model and an explicit agent model takes precedence. A fixed lightweight conversation keeps the same model while answering and does not accept tier changes inside that answer.
 _Avoid_: model policy, model mapping, tier policy
 
 **Admin-set Price**:

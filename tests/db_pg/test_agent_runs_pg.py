@@ -66,8 +66,36 @@ def _live_schedule(pg_engine_at_head, sid="sch_1", *, agent="ag_1"):
     from src.repositories.agent_schedules_pg import AgentSchedulesPgRepository
 
     _live_agent(pg_engine_at_head, agent)
-    AgentSchedulesPgRepository(pg_engine_at_head).create(id=sid, agent_id=agent, name=sid, schedule="daily 06:00", prompt="p")
+    AgentSchedulesPgRepository(pg_engine_at_head).create(
+        id=sid, agent_id=agent, name=sid, schedule="daily 06:00", prompt="p"
+    )
     return sid
+
+
+@pytest.mark.parametrize("kind", ["schedule", "api"])
+def test_closing_run_does_not_create_retired_scheduled_result_jobs(repo, pg_engine_at_head, kind):
+    import sqlalchemy as sa
+
+    from app.chat.agent_run_close import run_close_terms
+
+    run_id = _open(repo, kind=kind)
+    _, fields = run_close_terms(
+        {"id": "source-job", "payload_json": {"origin": kind}}, "completed", result={"answer": "Saved result"}
+    )
+    assert repo.close_run(run_id, "succeeded", **fields)
+    assert not repo.close_run(run_id, "succeeded", **fields)
+    with pg_engine_at_head.connect() as conn:
+        assert (
+            conn.execute(sa.text("SELECT count(*) FROM jobs WHERE kind='agent-schedule-result-post'")).scalar_one() == 0
+        )
+
+
+def test_terminal_run_close_rolls_back_with_its_transaction(repo, pg_engine_at_head):
+    run_id = _open(repo)
+    with pytest.raises(RuntimeError, match="abort close"), pg_engine_at_head.begin() as conn:
+        assert agent_runs_pg.close_run_row_on(conn, run_id, "succeeded")
+        raise RuntimeError("abort close")
+    assert repo.get(run_id)["status"] == "queued"
 
 
 class TestOpeningARun:
@@ -607,7 +635,11 @@ class TestNewestAskingRunPerSchedule:
         import sqlalchemy as sa
 
         with pg_engine_at_head.begin() as c:
-            c.execute(sa.text("INSERT INTO agents (id, owner_user_id, name, slug, status, created_at, updated_at) VALUES ('ag_n','u_owner','n','n','ready',now(),now()) ON CONFLICT DO NOTHING"))
+            c.execute(
+                sa.text(
+                    "INSERT INTO agents (id, owner_user_id, name, slug, status, created_at, updated_at) VALUES ('ag_n','u_owner','n','n','ready',now(),now()) ON CONFLICT DO NOTHING"
+                )
+            )
             for sid in ("s_old", "s_burst"):
                 c.execute(
                     sa.text(
@@ -1050,7 +1082,9 @@ class TestMergingAnOutcome:
 class TestRunReport:
     def test_close_stores_the_report(self, repo):
         _open(repo, "run_1")
-        repo.close_run("run_1", "succeeded", summary="Two tables changed.", report_kind="findings", headline="Two tables")
+        repo.close_run(
+            "run_1", "succeeded", summary="Two tables changed.", report_kind="findings", headline="Two tables"
+        )
         row = repo.get("run_1")
         assert (row["report_kind"], row["headline"]) == ("findings", "Two tables")
 

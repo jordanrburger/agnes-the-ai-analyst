@@ -2090,6 +2090,13 @@ def build_bootstrap(
         "routes": [_route_entry(r, siblings or {}, layout=nav is not None) for r in routes],
         "flags": client_flags(request, raw_user),
     }
+    from app.chat.config import foundation_mcp_enabled
+    from app.chat.copilot_background_runs import enabled as background_runs_enabled
+    from app.chat.copilot_policy import copilot_enabled
+    from app.chat.early_admission import enabled as early_admission_enabled
+
+    chat_config = getattr(request.app.state, "chat_config", None) if request is not None else None
+    copilot = copilot_enabled(chat_config)
     switches = {
         "plugins_destination": get_plugins_destination_enabled(),
         "knowledge": get_knowledge_enabled(),
@@ -2100,6 +2107,8 @@ def build_bootstrap(
         "named_browse_destinations": get_named_browse_destinations_enabled(),
         "unsaved_changes_guard": get_unsaved_changes_guard_enabled(),
         "mutation_success_toast": get_mutation_success_toast_enabled(),
+        "copilot_conversation_prewarm": (copilot and early_admission_enabled(chat_config) and foundation_mcp_enabled()),
+        "copilot_conversation_background_runs": copilot and background_runs_enabled(chat_config),
         "admin_apps_status_marks": get_admin_apps_status_marks_enabled(),
         "watch_channel_edit": get_watch_channel_edit_enabled(),
         "inline_agent_output": get_inline_agent_output_enabled(),

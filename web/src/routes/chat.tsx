@@ -118,6 +118,8 @@ function ChatRoute() {
       embeddedAgent={framed ? (agent ?? null) : null}
       agentProfiles={bootstrap.flags?.guards.agent_profiles !== false}
       agentConversations={bootstrap.agent_conversations === true}
+      conversationPrewarm={bootstrap.switches?.copilot_conversation_prewarm === true}
+      backgroundRuns={bootstrap.switches?.copilot_conversation_background_runs === true}
       link={search}
       readerOrigin={bootstrap.artifacts?.origin ?? ''}
       publicLinks={bootstrap.artifacts?.public_links ?? true}

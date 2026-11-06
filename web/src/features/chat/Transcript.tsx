@@ -18,7 +18,7 @@ import { questionBefore } from './answerHandoff'
 import type { PinToHome } from './pinHome'
 import { NoticeRow } from './NoticeRow'
 import type { NotesContext } from './notesContext'
-import { END, placeRuns } from './runCards'
+import { END, placeRuns, postedRunId } from './runCards'
 import { RunCardSlot } from './RunCardSlot'
 import type { RunCardView } from './useRunCards'
 import { standingByMessage } from './standing'
@@ -56,6 +56,7 @@ export interface TranscriptProps {
   paneErrored: ReadonlySet<string>
   pinToHome?: PinToHome
   runCards?: readonly RunCardView[]
+  onRunDetails?: (runId: string) => void
 }
 
 const isAnswering = (state: TranscriptState) => {
@@ -117,6 +118,7 @@ export const Transcript = ({
   paneErrored,
   pinToHome,
   runCards = [],
+  onRunDetails,
 }: TranscriptProps) => {
   const standing = useMemo(
     () => standingByMessage(state.items, state.liveStanding),
@@ -234,33 +236,46 @@ export const Transcript = ({
       )
     }
     const { message } = item
-    return message.role === 'user' ? (
-      <Fragment key={message.id}>
-        <UserMessage
-          message={message}
-          viewer={viewer}
-          onRetry={onRetry}
-          onDiscard={onDiscard}
-          client={notes.client}
-          chatId={notes.chatId}
-        />
-        {(standing.get(message.persistedId ?? message.id) ?? []).map((event) => (
-          <StandingLine key={event.revisionId} event={event} context={notes} />
-        ))}
-      </Fragment>
-    ) : (
+    if (message.role === 'user')
+      return (
+        <Fragment key={message.id}>
+          <UserMessage
+            message={message}
+            viewer={viewer}
+            onRetry={onRetry}
+            onDiscard={onDiscard}
+            client={notes.client}
+            chatId={notes.chatId}
+          />
+          {(standing.get(message.persistedId ?? message.id) ?? []).map((event) => (
+            <StandingLine key={event.revisionId} event={event} context={notes} />
+          ))}
+        </Fragment>
+      )
+    const answer = (
       <div key={message.id} data-answer className="tw:empty:hidden">
         <AssistantMessage
+          key={message.id}
           message={message}
+          onRunDetails={
+            message.producerRunId && onRunDetails
+              ? () => onRunDetails(message.producerRunId!)
+              : undefined
+          }
           identity={identity}
           onFeedback={onFeedback}
-          onAskAgain={index === lastAnswer && onAskAgain ? onAskAgain : undefined}
+          onAskAgain={
+            !message.producerRunId && index === lastAnswer && onAskAgain ? onAskAgain : undefined
+          }
           latest={index === lastAnswer}
-          failed={(() => {
-            const next = state.items[index + 1]
-            return next?.kind === 'notice' && next.notice.retry === true
-          })()}
-          question={questionBefore(state.items, index)}
+          failed={
+            message.status === 'failed' ||
+            (() => {
+              const next = state.items[index + 1]
+              return next?.kind === 'notice' && next.notice.retry === true
+            })()
+          }
+          question={message.producerRunId ? '' : questionBefore(state.items, index)}
           decisions={state.decisions}
           decisionHandlers={decisionHandlers}
           suggest={index === lastAnswer && index > lastUser && suggest ? suggest : undefined}
@@ -272,6 +287,14 @@ export const Transcript = ({
           pinToHome={pinToHome}
         />
       </div>
+    )
+    const runId = postedRunId(message)
+    return runId ? (
+      <div key={message.id} data-run-ids={runId}>
+        {answer}
+      </div>
+    ) : (
+      answer
     )
   }
 
