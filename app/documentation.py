@@ -159,6 +159,12 @@ def _gate_agent_conversations() -> bool:
     return bool(switch_value("agent_conversations")) and _gate_agent_profiles()
 
 
+def _gate_chat_clear_command() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("chat_clear_command"))
+
+
 def _gate_agent_topics() -> bool:
     from app.switches import switch_value
 
@@ -390,6 +396,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "chat_data_overview": _gate_chat_data_overview,
     "agent_conversations": _gate_agent_conversations,
     "agent_topics": _gate_agent_topics,
+    "chat_clear_command": _gate_chat_clear_command,
     "autonomous_agent": _gate_autonomous_agent,
     "chat_channels": _gate_chat_channels,
     "agent_panel": _gate_agent_panel,

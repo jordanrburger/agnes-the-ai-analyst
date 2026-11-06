@@ -63,6 +63,7 @@ EXCLUDED_FROM_SWEEP = {
     "ops_export": "turning it on writes the instance's operating aggregates to an external Storage bucket",
     "push_notifications": "turning it on delivers APNs pushes to real devices",
     "chat_durable_turns": "changes how every chat turn runs while the other tests chat",
+    "chat_merge_follow_ups": "stops answers mid-turn when a second web message arrives while the other tests chat",
     "agent_job_durable_runs": "changes how every agent run executes while the other tests run agents",
     "personal_artifact_agent": "its per-minute sweep provisions personal agents for people who have none while it is on",
     "chief_of_staff": "a sign-in while it is on makes a personal agent for that person and upgrades their artifact agent",
@@ -251,6 +252,7 @@ SWEEP: dict[str, SweptFlag] = {
     "agnes_private_everywhere": SweptFlag(("features", "agnes_private_everywhere")),
     "telemetry_honours_content_export": SweptFlag(("features", "telemetry_honours_content_export")),
     "improvement_five_tabs": SweptFlag(("features", "improvement_five_tabs"), inert_while_off=("corporate_memory_v2",)),
+    "chat_tool_search": SweptFlag(("features", "chat_tool_search")),
     "activity_skills": SweptFlag(("features", "activity_skills")),
     "agent_memory_capture": SweptFlag(("features", "agent_memory_capture"), inert_while_off=("corporate_memory_v2",)),
     "agent_panel": SweptFlag(
@@ -335,6 +337,7 @@ SWEEP: dict[str, SweptFlag] = {
     "channel_shared_context": SweptFlag(
         ("features", "channel_shared_context_enabled"), inert_while_off=("chat_channels", "agent_conversations")
     ),
+    "chat_clear_command": SweptFlag(("features", "chat_clear_command_enabled")),
     "desktop_app_download": SweptFlag(
         ("features", "desktop_app_download"),
         (

@@ -4457,6 +4457,7 @@ _KEY_EFFECT: dict[tuple[str, ...], str] = {
     ("chat", "sidecar_continuation_streak_cap"): "live",
     ("chat", "sidecar_progress_ttl_hours"): "live",
     ("chat", "replay_stream_ttl_hours"): "live",
+    ("chat", "tool_search_always_load"): "live",
     ("auth", "sso", "group_sync_enabled"): "live",
     ("auth", "max_rescope_ancestors"): "live",
 }
@@ -4902,6 +4903,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "sessions from getting the server or its ticket and makes the "
                 "broker route answer 404 for running ones. Read live; no restart "
                 "needed."
+            ),
+        },
+        "tool_search_always_load": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "Extra foundation MCP tool names (for example `artifact_create`) that stay loaded for "
+                "the chat sandbox agent when tool search is on, on top of the built-in everyday set. "
+                "Read on every tool listing."
             ),
         },
         # The three per-sender limits `enforce_sender_limits`
@@ -8740,6 +8751,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "once every gateway, API process and worker runs a release that carries it."
             ),
         },
+        "chat_clear_command_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_clear_command_enabled", False),
+            "hint": (
+                "Clear context in chat: a message that is exactly /clear starts the conversation's sandbox "
+                "afresh and the agent sees only the messages after the divider it leaves; web chat hides the earlier "
+                "messages behind Show earlier messages; nothing is deleted. OFF sends /clear to the agent as "
+                "ordinary text."
+            ),
+        },
         "autonomous_agent_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "autonomous_agent_enabled", False),
@@ -9025,6 +9046,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "stdio server only. Codex is unaffected by this switch. The CLI "
                 "learns the value from the X-Agnes-Accepts header on its next "
                 "agnes update."
+            ),
+        },
+        "chat_tool_search": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_tool_search", False),
+            "hint": (
+                "Chat sandbox agents load most MCP tool definitions on demand through tool search, "
+                "so each model call carries fewer input tokens; the data tools and everyday tools "
+                "stay loaded. OFF by default: every tool definition is sent on every call. New "
+                "sessions pick it up; running ones keep their mode."
             ),
         },
         "facts_exclude_paths": {

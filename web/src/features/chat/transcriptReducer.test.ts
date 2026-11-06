@@ -360,12 +360,11 @@ describe('transcript reducer', () => {
         ],
       },
     ])
-    expect(state.items.map((i) => (i.kind === 'message' ? i.message.id : i.notice.text))).toEqual([
-      'u1',
-      'a2',
-      'This answer was stopped.',
-      'u2',
-    ])
+    expect(
+      state.items.map((i) =>
+        i.kind === 'message' ? i.message.id : i.kind === 'notice' ? i.notice.text : i.kind,
+      ),
+    ).toEqual(['u1', 'a2', 'This answer was stopped.', 'u2'])
   })
 
   it('keeps the stopped notice with its answer when the marker ends an older page', () => {
@@ -387,12 +386,11 @@ describe('transcript reducer', () => {
         ],
       },
     ])
-    expect(state.items.map((i) => (i.kind === 'message' ? i.message.id : i.notice.id))).toEqual([
-      'u1',
-      'a2',
-      'stopped-a1',
-      'u2',
-    ])
+    expect(
+      state.items.map((i) =>
+        i.kind === 'message' ? i.message.id : i.kind === 'notice' ? i.notice.id : i.kind,
+      ),
+    ).toEqual(['u1', 'a2', 'stopped-a1', 'u2'])
   })
 
   it('keeps the stopped notice of older messages when the newest page refreshes', () => {
@@ -455,13 +453,11 @@ describe('transcript reducer', () => {
         ],
       },
     ])
-    expect(state.items.map((i) => (i.kind === 'message' ? i.message.id : i.notice.id))).toEqual([
-      'u1',
-      'a2',
-      'stopped-a1',
-      'u2',
-      'u3',
-    ])
+    expect(
+      state.items.map((i) =>
+        i.kind === 'message' ? i.message.id : i.kind === 'notice' ? i.notice.id : i.kind,
+      ),
+    ).toEqual(['u1', 'a2', 'stopped-a1', 'u2', 'u3'])
   })
 
   it('keeps the text an interrupted answer had already written', () => {

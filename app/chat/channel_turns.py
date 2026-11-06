@@ -637,10 +637,24 @@ def _contributed_context_block(channel: dict | None) -> str:
 def _classify(exc: BaseException) -> str:
     if isinstance(exc, ChannelSeatRefused):
         return exc.code
-    from app.chat.manager import ConcurrencyCapHit
+    from app.chat.manager import (
+        ConcurrencyCapHit,
+        SessionNotFound,
+        SessionRuntimeUnavailable,
+        UserMessagePersistedButUndelivered,
+    )
+    from app.chat.provider import SandboxCapacityError
 
     if isinstance(exc, ConcurrencyCapHit):
         return "concurrency_cap"
+    if isinstance(exc, SandboxCapacityError):
+        return "sandbox_capacity"
+    if isinstance(exc, SessionRuntimeUnavailable):
+        return exc.code
+    if isinstance(exc, SessionNotFound):
+        return "seat_unavailable"
+    if isinstance(exc, UserMessagePersistedButUndelivered):
+        return "seat_undelivered"
     if isinstance(exc, RuntimeError):
         mapped = SESSION_LIMIT_CODES.get(str(exc))
         if mapped:
