@@ -127,7 +127,7 @@ def _component_path_issues(data: dict[str, Any], plugin_dir: Path) -> list[str]:
         if refused:
             shown = ", ".join(json.dumps(e) for e in refused[:3])
             issues.append(
-                f'plugin_manifest_{key}_not_installable: Claude Code refuses {shown} in "{key}" '
+                f"plugin_manifest_{key}_not_installable: Claude Code refuses {shown} as {key} "
                 f"and will not install the plugin. {fix}"
             )
     return issues
