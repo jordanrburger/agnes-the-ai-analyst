@@ -30,6 +30,7 @@ import json
 import pytest
 
 from app.web import chrome_state
+from src.semantic.metric_names import metric_reader_name
 
 # ---------------------------------------------------------------------------
 # Who is reading
@@ -589,6 +590,22 @@ MRR = {
     "dimensions": ["plan_type", "region"],
     "tables": ["subscriptions"],
 }
+
+
+class TestAMetricWithNoDisplayNameNeverShowsItsRawId:
+    def test_an_identifier_shaped_name_is_humanized(self):
+        assert chrome_state.chat_metric_questions({"name": "active_headcount", "tables": ["hc"]}) == [
+            "What is Active Headcount right now?"
+        ]
+
+    def test_a_slash_shaped_id_is_humanized(self):
+        assert metric_reader_name({"id": "revenue/mrr", "tables": ["x"]}) == "Revenue Mrr"
+
+    def test_a_declared_display_name_keeps_its_casing(self):
+        assert metric_reader_name({"display_name": "ARR", "name": "arr"}) == "ARR"
+
+    def test_a_name_written_as_a_title_is_left_alone(self):
+        assert metric_reader_name({"name": "Gross Margin %"}) == "Gross Margin %"
 
 
 @pytest.fixture
