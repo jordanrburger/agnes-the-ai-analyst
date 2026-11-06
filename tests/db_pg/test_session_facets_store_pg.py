@@ -219,6 +219,32 @@ def test_a_new_revision_that_renders_the_same_text_makes_no_call(store, tmp_path
     assert len(extractor.prompts) == 4
 
 
+def test_the_backlog_counts_what_the_next_pass_would_analyse_and_empties_after_it(store, tmp_path):
+    from services.session_processors.facets_store import run_facets_tick, store_backlog
+
+    for n in range(3):
+        _store_session(store, [("logs", claude_prompt_batch(f"wait-{n}", f"total the refunds for week {n}"))])
+    ages = {0: "3 hours", 1: "2 hours"}
+    with store.begin() as conn:
+        ids = list(conn.execute(sa.text("select id from client_sessions order by id")).scalars())
+        for index, age in ages.items():
+            conn.execute(
+                sa.text("update client_sessions set last_received_at = now() - cast(:age as interval) where id = :i"),
+                {"age": age, "i": ids[index]},
+            )
+        oldest = conn.execute(
+            sa.text("select last_received_at from client_sessions where id = :i"), {"i": ids[0]}
+        ).scalar()
+
+    assert store_backlog(knowledge_signals=False) == {"count": 2, "oldest": oldest}
+
+    run_facets_tick(
+        None, _processor(_Extractor()), max_sessions_per_run=10, session_data_dir=tmp_path / "user_sessions"
+    )
+
+    assert store_backlog(knowledge_signals=False) == {"count": 0, "oldest": None}
+
+
 @pytest.mark.parametrize(("store_sessions", "files"), [(3, 1), (1, 3)])
 def test_a_backlog_in_one_source_leaves_the_other_its_share_of_the_cap(store, tmp_path, store_sessions, files):
     from services.session_processors.facets_store import run_facets_tick
@@ -426,7 +452,7 @@ def test_the_same_correction_becomes_a_memory_signal_only_outside_a_marked_sessi
 
 def test_switched_off_telemetry_sessions_cost_nothing_and_a_private_file_stays_unread(store, tmp_path):
     from app.instance_config import reset_cache
-    from services.session_processors.facets_store import run_facets_tick
+    from services.session_processors.facets_store import run_facets_tick, store_backlog
     from services.session_processors.telemetry_merge import hand_off_to_store
     from src.repositories import client_sessions_repo
 
@@ -474,8 +500,10 @@ def test_switched_off_telemetry_sessions_cost_nothing_and_a_private_file_stays_u
     reset_cache()
     try:
         switch(False)
+        assert store_backlog(knowledge_signals=False)["count"] == 1
         tick()
         tick()
+        assert store_backlog(knowledge_signals=False)["count"] == 0
         assert len(extractor.prompts) == 2
         assert {"MERGED", "UPLOADED"} == {
             word for word in ("MERGED", "UPLOADED") for p in extractor.prompts if word in p
@@ -483,8 +511,10 @@ def test_switched_off_telemetry_sessions_cost_nothing_and_a_private_file_stays_u
         assert sorted(row["thread_id"] for row in _analyst_rows()) == ["merged", "uploaded"]
 
         switch(True)
+        assert store_backlog(knowledge_signals=False)["count"] == 1
         tick()
         tick()
+        assert store_backlog(knowledge_signals=False)["count"] == 0
     finally:
         reset_cache()
 

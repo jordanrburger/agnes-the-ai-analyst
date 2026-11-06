@@ -73993,8 +73993,12 @@ export interface components {
             max_conversations_per_run: number | null;
             /** Model */
             model: string;
+            /** Oldest Waiting At */
+            oldest_waiting_at?: string | null;
             /** Telemetry Sessions */
             telemetry_sessions: boolean;
+            /** Waiting Count */
+            waiting_count?: number | null;
         };
         /** SessionAnalysisSummary */
         SessionAnalysisSummary: {

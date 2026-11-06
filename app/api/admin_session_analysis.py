@@ -262,6 +262,8 @@ class SessionAnalysisStatus(BaseModel):
     max_concurrent: int | None
     model: str
     analyzed_count: int
+    waiting_count: int | None = None
+    oldest_waiting_at: str | None = None
     last_analyst_run: str | None
     last_failure: FacetsFailure | None
     hierarchy: bool = False
@@ -747,6 +749,18 @@ def tools(
     return {"rows": _repo().tool_usage(since=_since(days), source=source, limit=limit)}
 
 
+def _store_backlog(cfg: dict | None) -> dict | None:
+    if cfg is None or "analyst" not in cfg["corpora"] or not _use_pg():
+        return None
+    from services.session_processors.facets_store import store_backlog
+
+    try:
+        return store_backlog(knowledge_signals=get_memory_config() is not None)
+    except Exception:
+        logger.debug("session-analysis: could not read the analysis backlog", exc_info=True)
+        return None
+
+
 @router.get("/status", response_model=SessionAnalysisStatus)
 def status(_user: dict = Depends(require_transcript_access)) -> dict:
     """What an operator needs to manage the feature, in one call.
@@ -770,6 +784,7 @@ def status(_user: dict = Depends(require_transcript_access)) -> dict:
     except Exception:
         # Never let an observability read break the page that reports it.
         logger.debug("session-analysis: could not read the last processor run", exc_info=True)
+    backlog = _store_backlog(cfg)
     interval_minutes = (cfg or {}).get("interval_minutes")
     clustering_cfg, clustering_reason = _clustering_availability()
     return {
@@ -786,6 +801,8 @@ def status(_user: dict = Depends(require_transcript_access)) -> dict:
         "max_concurrent": (cfg or {}).get("max_concurrent"),
         "model": _resolved_model(cfg),
         "analyzed_count": repo.count_rows(None),
+        "waiting_count": backlog["count"] if backlog else None,
+        "oldest_waiting_at": backlog["oldest"].isoformat() if backlog and backlog["oldest"] else None,
         "last_analyst_run": last_run.isoformat() if last_run else None,
         "last_failure": _last_failure(),
         "hierarchy": hierarchy_enabled(),

@@ -23,7 +23,7 @@ from src.repositories import (
 )
 from src.service_accounts import is_system_identity
 from src.session_analysis.extract import rendered_prompt_hash
-from src.session_analysis.record import ConversationRecord
+from src.session_analysis.record import ConversationRecord, facets_prompt_version
 from src.session_telemetry.events import as_id
 from src.session_telemetry.legacy_turns import legacy_turns
 
@@ -271,6 +271,20 @@ def run_store_sessions(
         stats["processed"] += 1
         stats["items_extracted"] += result.items_count
     return stats
+
+
+def store_backlog(*, knowledge_signals: bool, now: datetime | None = None) -> dict[str, Any]:
+    store = client_sessions_repo()
+    settled = (now or datetime.now(UTC)) - QUIET_PERIOD
+    version = facets_prompt_version(knowledge_signals=knowledge_signals)
+    if switch_value("session_analysis_telemetry_sessions"):
+        return store.analysis_backlog(settled, ledger=LEDGER_NAME, version=version)
+    waiting = [
+        session
+        for session in store.analysis_backlog_files(settled, ledger=LEDGER_NAME, version=version)
+        if uploaded_file_path(session["legacy_key"]) is not None
+    ]
+    return {"count": len(waiting), "oldest": min((s["last_received_at"] for s in waiting), default=None)}
 
 
 def _shares(cap: int | None, budget: float | None) -> tuple[int | None, float | None]:

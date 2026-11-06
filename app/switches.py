@@ -241,6 +241,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="inline_agent_output",
+        purpose="rollout",
+        issue=6766,
+        introduced="2026-11-06",
+        config_keys=("features", "inline_agent_output"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agent chat keeps the work in the main column: while the agent works one progress line names the step "
+            "in use and replaces itself, and finished steps collapse into one summary line with no step list or "
+            "\"Ran a command\". On the Agents page the side panel opens closed, has no Runs tab, and run details "
+            "show in the chat; run history stays on the agent's schedules and in admin. Off: the step group and the "
+            "Runs tab work as before."
+        ),
+    ),
+    Switch(
         name="short_answers",
         purpose="rollout",
         issue=6725,
@@ -2550,6 +2570,28 @@ SWITCHES: tuple[Switch, ...] = (
             "status says so."
         ),
     ),
+    Switch(
+        name="extraction_facts_table_parts",
+        purpose="rollout",
+        introduced="2026-11-06",
+        issue=6756,
+        config_keys=("extraction", "facts", "table_parts_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Fact extraction reads a long table in parts. A markdown table with more rows than "
+            "extraction.facts.table_part_rows, or more characters of rows than "
+            "extraction.facts.table_part_chars, is cut into table parts, each with the table's header "
+            "row, and each table part is its own model call. The facts are merged under the one document, "
+            "and the document counts as done only when every part succeeded. Off: one call per "
+            "document, as before, so a long price list can lose most of its rows to the output limit."
+        ),
+    ),
+
     Switch(
         name="extraction_facts",
         purpose="config",

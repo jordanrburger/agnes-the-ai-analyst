@@ -1073,6 +1073,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "admin_store_lint_audit",
     "admin_store_lint_dismiss",
     "admin_session_taxonomy",
+    "admin_session_analysis_status",
     "documentation_api",
     # The user guide shipped with the instance (app/user_docs/). Triple-surface
     # with GET /api/documentation[/{slug}] + `agnes docs list|show`; this is how
@@ -2028,6 +2029,13 @@ _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ..
     ),
     (METRIC_GOVERNANCE_TOOL_NAMES, "features", "metric_governance_enabled", "", False),
     (AGENT_PROFILE_TOOL_NAMES, "agent_profiles", "enabled", "AGNES_AGENT_PROFILES_ENABLED", True),
+    (
+        frozenset({"admin_session_analysis_status"}),
+        "session_analysis",
+        "enabled",
+        "AGNES_SESSION_ANALYSIS_ENABLED",
+        False,
+    ),
     (
         frozenset(
             {
@@ -7742,6 +7750,28 @@ def register_foundation_tools(
         return ensure_output_size(
             result, "admin_session_taxonomy", hint="pass `level` to narrow the tree, or `node_id` to read one node"
         )
+
+    @tool(read_only=True)
+    async def admin_session_analysis_status() -> dict:
+        """Show whether session analysis runs, on what schedule, and how many sessions wait for it (admin only).
+
+        Returns ``enabled``, ``corpora``, ``model``, ``interval_minutes``,
+        ``max_conversations_per_run``, ``max_concurrent``, ``analyzed_count``,
+        ``last_analyst_run`` and ``last_failure``. ``waiting_count`` counts
+        sessions in the session store that have been quiet for 30 minutes and
+        are not yet analysed at their latest revision; ``oldest_waiting_at`` is
+        when the oldest of them last received an event. Both are null while the
+        analyst corpus is off or the backend is not Postgres. A count that
+        keeps growing between runs means the schedule does not keep up.
+
+        Reads ``GET /api/admin/session-analysis/status``; mirrors ``agnes
+        admin session-analysis status``. No conversation content. Listed only
+        while ``session_analysis.enabled`` is on.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(f"{base_url}/api/admin/session-analysis/status", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+        return r.json()
 
     @tool(read_only=True)
     async def admin_store_lint_findings(include_dismissed: bool = False) -> dict:
