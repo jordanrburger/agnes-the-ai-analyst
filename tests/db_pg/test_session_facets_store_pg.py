@@ -155,6 +155,70 @@ def test_an_active_telemetry_session_waits_until_it_goes_quiet(store, tmp_path):
     )
 
 
+def test_a_new_revision_that_renders_the_same_text_makes_no_call(store, tmp_path):
+    from services.session_processors.facets_store import run_facets_tick
+    from src.session_telemetry.projection import project_session
+
+    sid = _store_session(store, [("logs", claude_prompt_batch("same-1", "count the orders placed yesterday"))])
+    _settle(store)
+    extractor = _Extractor()
+    processor = _processor(extractor)
+
+    def tick():
+        return run_facets_tick(None, processor, max_sessions_per_run=10, session_data_dir=tmp_path / "user_sessions")
+
+    assert tick()["store"]["processed"] == 1
+
+    with store.begin() as conn:
+        conn.execute(sa.text("update client_sessions set revision = revision + 1 where id = :i"), {"i": sid})
+    unchanged = tick()["store"]
+
+    assert (unchanged["scanned"], unchanged["processed"], unchanged["skipped"]) == (1, 0, 1)
+    assert len(extractor.prompts) == 1
+    assert tick()["store"]["scanned"] == 0
+
+    [before] = _analyst_rows()
+    with store.begin() as conn:
+        conn.execute(
+            sa.text(
+                "update client_session_events set occurred_at = occurred_at + interval '1 minute' where session_id = :i"
+            ),
+            {"i": sid},
+        )
+        conn.execute(sa.text("update client_sessions set revision = revision + 1 where id = :i"), {"i": sid})
+
+    assert tick()["store"]["processed"] == 0
+    [after] = _analyst_rows()
+    assert len(extractor.prompts) == 1
+    assert after["conversation_end"] > before["conversation_end"]
+
+    later = {"prompt.id": "same-1-p2", "event.timestamp": "2026-10-04T08:05:00Z"}
+    ingest(
+        "logs", claude_prompt_batch("same-1", "now count the refunds", attrs=later), token_user=PERSON, token_id="tok"
+    )
+    project_session(sid)
+    _settle(store)
+
+    assert tick()["store"]["processed"] == 1
+    assert len(extractor.prompts) == 2 and "now count the refunds" in extractor.prompts[1]
+
+    with store.begin() as conn:
+        conn.execute(
+            sa.text("update client_sessions set owner_source = 'client', revision = revision + 1 where id = :i"),
+            {"i": sid},
+        )
+
+    assert tick()["store"]["processed"] == 1
+    assert len(extractor.prompts) == 3
+
+    extractor._model = "another-scripted-model"
+    with store.begin() as conn:
+        conn.execute(sa.text("update client_sessions set revision = revision + 1 where id = :i"), {"i": sid})
+
+    assert tick()["store"]["processed"] == 1
+    assert len(extractor.prompts) == 4
+
+
 def test_the_backlog_counts_what_the_next_pass_would_analyse_and_empties_after_it(store, tmp_path):
     from services.session_processors.facets_store import run_facets_tick, store_backlog
 

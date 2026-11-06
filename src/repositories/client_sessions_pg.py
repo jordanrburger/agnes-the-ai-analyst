@@ -65,7 +65,7 @@ _ANALYSIS_PENDING = (
     "and not exists (select 1 from private_client_sessions pc "
     "where pc.client_session_id = s.client_session_id and pc.user_id = s.owner_user_id) "
     "and s.last_received_at < :settled and not coalesce("
-    "substring(p.file_hash from '^v[0-9]+:(.*)$') = ('r' || s.revision || ':' || s.owner_user_id) "
+    "substring(p.file_hash from '^v[0-9]+:([^#]*)') = ('r' || s.revision || ':' || s.owner_user_id) "
     "and cast(substring(p.file_hash from '^v([0-9]+):') as integer) >= :version, false) "
 )
 _BEHIND = "revision > coalesce(projected_revision, 0)"
@@ -1149,7 +1149,7 @@ class ClientSessionsPgRepository:
                 conn.execute(
                     sa.text(
                         "select s.id, s.client, s.client_session_id, s.legacy_key, s.owner_user_id, s.owner_source, "
-                        "s.revision, s.has_file "
+                        "s.revision, s.has_file, p.file_hash as analysed_as "
                         + _ANALYSIS_PENDING
                         + "order by greatest(s.last_received_at, coalesce(p.processed_at, s.last_received_at)), s.id"
                     ),
