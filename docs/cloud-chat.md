@@ -2228,6 +2228,39 @@ price table in `src/llm_pricing.py`, at the most expensive general-purpose
 tier when a message carries no model — under Vertex this stays the same
 approximation it is on the first-party API.
 
+## LLM provider: your own gateway
+
+`chat.llm.provider: gateway` forwards chat traffic to an Anthropic-compatible
+endpoint the instance's owner runs (a LiteLLM proxy, a corporate AI gateway)
+instead of Anthropic or Vertex. It is behind the `chat_llm_gateway` rollout
+switch and replaces `LLM_DISPATCHER_URL`:
+
+```yaml
+chat:
+  llm:
+    provider: gateway
+    gateway:
+      base_url: https://llm-gateway.example.internal:4000
+```
+
+- **Docker and kai-agent providers:** need no change. The sandbox CLI stays
+  in first-party mode and the engine keeps sending Messages calls; the broker
+  forwards `POST /v1/messages` and `POST /v1/messages/count_tokens` to the
+  gateway with the gateway's own key (from the vault row
+  `chat/llm_gateway/api_key`, sent as `Authorization: Bearer` and `x-api-key`)
+  and refuses every other path with `404 gateway_path_not_supported`. The
+  sandbox never sees the key or the address.
+- **No fallback:** with the switch off, no key, or the host off
+  `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, the broker answers `503` with a code
+  naming the cause, and nothing goes to Anthropic. Model pinning, budgets and
+  the `llm_calls` ledger (upstream `gateway`) work as on the other upstreams.
+- **Also through the gateway:** auto-titles, **Test chat** on
+  `/admin/server-config`, and the other server calls that use the chat
+  credentials.
+
+Setup, the save-time refusals and moving off `LLM_DISPATCHER_URL`:
+[`llm-routing.md`](llm-routing.md#chat-through-an-llm-gateway).
+
 ## Operator setup details
 
 ### Rolling out an engine upgrade (kai-agent provider)

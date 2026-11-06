@@ -16,6 +16,7 @@ class LlmCredentials:
     api_key: str | None = None
     auth_token: str | None = None
     vertex: tuple[str, str] | None = None
+    base_url: str | None = None
 
 
 def build_messages_client(
@@ -41,10 +42,18 @@ def build_messages_client(
             auth_token=credentials.auth_token, default_headers=dict(OAUTH_BETA_HEADER), **options
         )
         return token_client, model
-    return anthropic.Anthropic(api_key=credentials.api_key, **options), model
+    return anthropic.Anthropic(api_key=credentials.api_key, base_url=credentials.base_url, **options), model
 
 
 def resolve_credentials(*, llm_auth: str, llm_provider: str, vertex: tuple[str, str] | None) -> LlmCredentials:
+    if llm_provider == "gateway":
+        from app.chat.llm_gateway import ChatGatewayUnavailable, resolve
+
+        try:
+            gateway = resolve()
+        except ChatGatewayUnavailable as exc:
+            raise LlmCredentialsUnavailable(str(exc)) from exc
+        return LlmCredentials(api_key=gateway.api_key, base_url=gateway.base_url)
     if llm_provider == "vertex":
         if vertex is not None and not all(vertex):
             vertex = None

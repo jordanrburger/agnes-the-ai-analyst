@@ -1405,12 +1405,26 @@ chat:
   #                               accept either model-id spelling
   #                               (claude-…-YYYYMMDD or claude-…@YYYYMMDD) —
   #                               they compare canonically.
+  #   gateway                     an Anthropic-compatible gateway you run
+  #                               (LiteLLM, a corporate AI gateway), behind the
+  #                               chat_llm_gateway switch. Every chat completion
+  #                               and token count goes to gateway.base_url, the
+  #                               address before /v1/messages, whose host must be
+  #                               on AGNES_LLM_BASE_URL_HOST_ALLOWLIST. Its key
+  #                               is the vault row chat/llm_gateway/api_key
+  #                               (`agnes admin ai-key set --chat-gateway`),
+  #                               never this file. Replaces the deprecated
+  #                               LLM_DISPATCHER_URL, which it ignores; boot
+  #                               refuses it next to llm.auth=
+  #                               workload_identity. See docs/llm-routing.md.
   # llm:
   #   auth: api_key
-  #   provider: anthropic         # anthropic (default) | vertex
+  #   provider: anthropic         # anthropic (default) | vertex | gateway
   #   vertex:
   #     project_id: my-gcp-project
   #     region: europe-west1      # or "global"
+  #   gateway:
+  #     base_url: https://llm-gateway.example.internal:4000
 
 # --- Session archive / analyst-sessions bridge (optional) ---
 # Web-chat sessions (`chat_messages`, the `chat:` block above) materialize

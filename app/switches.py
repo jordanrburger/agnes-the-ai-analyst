@@ -4219,6 +4219,30 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="chat_llm_gateway",
+        purpose="rollout",
+        issue=5973,
+        introduced="2026-11-06",
+        config_keys=("features", "chat_llm_gateway_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Chat through an LLM gateway the instance's owner runs. On, `chat.llm.provider: gateway` sends every "
+            "chat completion and token count to the Anthropic-compatible address in `chat.llm.gateway.base_url`, "
+            "whose host must be on `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, with the gateway's own key from the vault "
+            "(`agnes admin ai-key set --chat-gateway`). Chat titles and the other calls that use the chat "
+            "credentials go there too, and nothing goes to Anthropic directly. Saving a gateway host the instance "
+            "does not use yet needs an acknowledgement. It replaces `LLM_DISPATCHER_URL`, which logs a deprecation "
+            "warning. Off: `chat.llm.provider: gateway` cannot be saved, the gateway key routes answer 404, and a "
+            "gateway already set is refused on every call instead of falling back to Anthropic. Changing "
+            "`chat.llm.provider` needs a restart; this switch, the gateway address and its key are read on every call."
+        ),
+    ),
+    Switch(
         name="session_projection_incremental",
         purpose="rollout",
         issue=5359,

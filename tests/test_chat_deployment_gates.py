@@ -140,6 +140,27 @@ def test_chat_vertex_refuses_malformed_project_and_region(monkeypatch):
         assert _chat_llm_provider_ok(_vertex_cfg(vertex_region=region)) is True, region
 
 
+def test_chat_gateway_boots_only_on_an_allowlisted_address(monkeypatch):
+    from app.chat import llm_gateway
+    from app.chat.config import ChatConfig
+    from app.main import _chat_anthropic_key_ok, _chat_llm_provider_ok
+
+    cfg = ChatConfig(enabled=True, llm_provider="gateway")
+    for var in ("LLM_DISPATCHER_URL", "ANTHROPIC_API_KEY", "TESTING"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "gw.internal:4000")
+    monkeypatch.setattr(llm_gateway, "configured_base_url", lambda llm=None: "https://gw.internal:4000")
+    assert _chat_llm_provider_ok(cfg) is True
+    assert _chat_anthropic_key_ok(cfg) is True
+    monkeypatch.setenv("LLM_DISPATCHER_URL", "http://dispatcher:8600")
+    assert _chat_llm_provider_ok(cfg) is True
+    assert (
+        _chat_llm_provider_ok(ChatConfig(enabled=True, llm_provider="gateway", llm_auth="workload_identity")) is False
+    )
+    monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "other.internal")
+    assert _chat_llm_provider_ok(cfg) is False
+
+
 # ---------------------------------------------------------------------------
 # Removed-provider refusal (the e2b provider was removed in 0.89.0)
 # ---------------------------------------------------------------------------

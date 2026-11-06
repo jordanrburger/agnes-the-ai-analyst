@@ -287,3 +287,30 @@ def test_removing_a_provider_a_route_still_uses_is_refused(seeded_app, monkeypat
     assert saved.status_code == 200, saved.text
     _refused(seeded_app, {"providers": {"gw": None}}, "ai_provider_model_still_routed", "ai.providers.gw")
     assert _save_flags(seeded_app, {"providers": {"gw": None}, "routes": {"knowledge": None}}).status_code == 200
+
+
+def test_a_chat_gateway_needs_its_switch_an_allowed_host_and_an_acknowledgement(seeded_app, monkeypatch):
+    monkeypatch.delenv("LLM_DISPATCHER_URL", raising=False)
+    monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "gw.example.com:4000")
+    gateway = {"provider": "gateway", "gateway": {"base_url": "https://gw.example.com:4000"}}
+    switch_on = {"features": {"chat_llm_gateway_enabled": True}}
+
+    def save(sections: dict, **flags):
+        return seeded_app["client"].post(
+            "/api/admin/server-config",
+            json={"sections": sections, **flags},
+            headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+        )
+
+    off = save({"chat": {"llm": gateway}})
+    assert (off.status_code, off.json()["detail"]["error"]) == (422, "chat_llm_gateway_disabled")
+    keyed = save({"chat": {"llm": {**gateway, "gateway": {**gateway["gateway"], "api_key": "sk-x"}}}, **switch_on})
+    assert (keyed.status_code, keyed.json()["detail"]["error"]) == (422, "chat_llm_gateway_key_in_config")
+    elsewhere = save({"chat": {"llm": {**gateway, "gateway": {"base_url": "https://evil.example.com"}}}, **switch_on})
+    assert (elsewhere.status_code, elsewhere.json()["detail"]["error"]) == (422, "llm_base_url_host_not_allowed")
+    asked = save({"chat": {"llm": gateway}, **switch_on})
+    assert asked.status_code == 409, asked.text
+    assert asked.json()["detail"]["providers"] == [{"name": "chat.llm.gateway", "subprocessor": "gw.example.com:4000"}]
+    assert save({"chat": {"llm": gateway}, **switch_on}, acknowledge_subprocessor=True).status_code == 200
+    same_host = save({"chat": {"llm": {"gateway": {"base_url": "https://gw.example.com:4000/proxy"}}}})
+    assert same_host.status_code == 200, same_host.text

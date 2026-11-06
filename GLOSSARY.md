@@ -1800,6 +1800,10 @@ _Avoid_: cost forecast, cost simulation, projection
 An AI provider an admin adds by name next to the instance's own, listing the models it serves; a Model Route or Model Tier that names one of those models runs there, with that provider's own key. Saving one whose company or endpoint the instance does not already use is acknowledged as a new subprocessor for customer data.
 _Avoid_: secondary provider, extra provider, provider profile
 
+**LLM Gateway**:
+An Anthropic-compatible endpoint the instance's owner runs, such as a LiteLLM proxy, that chat sends its model calls to instead of Anthropic or Vertex (`chat.llm.provider: gateway`), with the gateway's own key. Saving one whose host the instance does not already use is acknowledged as a new subprocessor for customer data.
+_Avoid_: dispatcher, chat proxy, LLM proxy
+
 ## CLI
 
 The `agnes` command-line tool an analyst runs on their own computer.

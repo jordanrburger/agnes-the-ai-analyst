@@ -3856,6 +3856,27 @@ MCP-exposed).
 
 - /api/admin/ai/providers/{name}/key
 
+### `/api/admin/ai/chat-gateway/key` — the chat LLM gateway's key
+
+The key chat sends to its LLM gateway when `chat.llm.provider` is `gateway` (see
+[`llm-routing.md`](llm-routing.md#chat-through-an-llm-gateway)): admin-only,
+write-only vault secret `chat/llm_gateway/api_key` (writes need a super admin
+while super admin mode is on). Every method answers `404
+chat_llm_gateway_disabled` while the `chat_llm_gateway` switch is off.
+`GET` → `{set, configured}` (presence only; `configured` says whether
+`chat.llm.provider` is `gateway`), `PUT {value}` → `204` (`422` empty, `409
+vault_key_not_configured` or `vault_key_invalid`), `DELETE` → `204`. The chat
+broker, chat titles and the other calls that use the chat credentials read the
+row on every call and send it to `chat.llm.gateway.base_url` only, as a bearer
+token (the broker also as `x-api-key`); they never fall back to
+`ANTHROPIC_API_KEY` or another key. The value is
+never returned or audited (`ai.key.update`, `ai.key.read`, with
+`params.provider` `chat.llm.gateway`). CLI: `agnes admin ai-key
+status|set|clear --chat-gateway`; no MCP tool (vault writes are never
+MCP-exposed).
+
+- /api/admin/ai/chat-gateway/key
+
 ### `/api/admin/slack-secrets` — Slack secret management
 
 Writes need a super admin while super admin mode is on.

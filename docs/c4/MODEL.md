@@ -36,6 +36,7 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
   - → `geminiApi` Google Gemini API — Sends prompts with the AI key
   - → `openaiApi` OpenAI API — Sends prompts with the AI key
   - → `llmDispatcher` LLM dispatcher — Optionally forwards model calls
+  - → `llmGateway` LLM gateway — Sends chat's model calls with the gateway's own key
   - → `geminiLive` Gemini Live API — Realtime voice sessions
   - → `huggingFaceHub` Hugging Face Hub — Downloads model weights not baked into the image
   - → `objectStore` Object store — Mirrors parquet behind signed URLs; stores artifact blobs
@@ -1089,6 +1090,7 @@ Ticket-gated /api/broker/\*: the model proxy with per-agent model pin, monthly a
   - → `anthropic` Anthropic API — Forwards the prompt with a server-side key or federated token [HTTPS]
   - → `vertex` Google Vertex AI — Forwards the prompt with a Google access token [HTTPS]
   - → `llmDispatcher` LLM dispatcher — Forwards /v1/messages when a dispatcher is configured [HTTPS]
+  - → `llmGateway` LLM gateway — Forwards Messages calls and token counts with the gateway's vault key when chat runs on a gateway [HTTPS]
   - → `gitHosts` Git hosts — Git smart HTTP with the agent's git credential [HTTPS]
   - → `otlpCollector` OTLP collector — Relays the engine sandbox's OTLP batches [HTTPS]
   - → `coordination` Coordination backend — Per-turn usage counters and the monthly budget cache [Redis]
@@ -2045,6 +2047,7 @@ Owns every live chat and agent session on its replica: create, spawn through a s
   - → `coordination` Coordination backend — Per-user session status pub/sub; push presence for the person's open chat [Redis]
   - → `apiNotify` Notifications and operator mirrors — Queues a push notification when an answer completes or an approval or question is left unanswered [in-process]
   - → `anthropic` Anthropic API — Auto-title, called directly and not through the broker [HTTPS]
+  - → `llmGateway` LLM gateway — Auto-title when chat runs on a gateway [HTTPS]
   - → `vertex` Google Vertex AI — Auto-title when the chat provider is Vertex [HTTPS]
   - → `gwArtifactChat` Ask Agnes in artifacts — Enforces artifact bindings and attaches approval previews to artifact writes [in-process]
   - → `apiProductEvents` Product events — Records product events [in-process]
@@ -2440,6 +2443,7 @@ Autonomous wakes of each person's personal agent behind the personal_artifact_ag
 
 - Uses:
   - → `anthropic` Anthropic API — Wake tool loop on Claude with SDK retries off [HTTPS]
+  - → `llmGateway` LLM gateway — Wake tool loop when chat runs on a gateway [HTTPS]
   - → `vertex` Google Vertex AI — Wake tool loop on Claude on Vertex with application default credentials [HTTPS]
   - → `apiLlmObservability` LLM observability and cost — One trace per wake model call [in-process]
   - → `apiArtifactsService` Artifacts service — Reads the event feed and artifact text, diffs, comments and versions as the owner without admin rights [in-process]
@@ -3855,7 +3859,8 @@ The cloud computer a Grok Bot works on. It reads skills only from its own skill 
 - **OpenAI API** — `openaiApi`: OpenAI models the in-process LLM runtime reaches with the AI key. Linked to: `agnes`, `wkLlmClient`.
 - **OpenAI-compatible endpoint** — `openaiCompat`: LiteLLM, OpenRouter, vLLM or a self-hosted detector: any endpoint the LLM client or anonymization reaches by base URL. Linked to: `agnes`, `wkAnonymize`, `wkLlmClient`.
 - **Search model server** — `searchModels`: Embedding and re-ranking models, typically vLLM on the instance's own network, that artifact search reaches by the URLs in the search settings. Linked to: `agnes`, `apiSearchModelClient`.
-- **LLM dispatcher** — `llmDispatcher`: Optional proxy the broker forwards /v1/messages to instead of Anthropic. Linked to: `agnes`, `apiBroker`.
+- **LLM dispatcher** — `llmDispatcher`: Deprecated optional proxy the broker forwards /v1/messages to instead of Anthropic (LLM_DISPATCHER_URL); the LLM gateway replaces it. Linked to: `agnes`, `apiBroker`.
+- **LLM gateway** — `llmGateway`: An Anthropic-compatible endpoint the instance's owner runs, such as a LiteLLM proxy, that chat sends its model calls to when chat.llm.provider is gateway. Linked to: `agnes`, `apiBroker`, `gwChatManager`, `wkPersonalAgent`.
 - **Gemini Live API** — `geminiLive`: Realtime voice model for phone and browser calls. Linked to: `agnes`, `apiVoice`.
 - **Object store** — `objectStore`: S3-compatible buckets: the parquet distribution mirror behind 15-minute signed URLs, artifact blobs and harvested chat files. Linked to: `agnes`, `apiArtifactsBlobStore`, `apiArtifactsReader`, `apiManifest`, `cli`, `cliPull`, `gwAgentSessions`, `gwArtifacts`, `gwChatApi`, `wkMirror`, `workstation`.
 - **Marketplace git repositories** — `marketplaceRepos`: Admin-registered Claude Code marketplaces cloned nightly, and the asset hosts their metadata points to. Linked to: `agnes`, `wkMarketplaceSync`.

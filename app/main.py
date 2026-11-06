@@ -149,9 +149,12 @@ def _chat_llm_provider_ok(chat_config) -> bool:
     provider = getattr(chat_config, "llm_provider", "anthropic") or "anthropic"
     if provider == "anthropic":
         return True
+    if provider == "gateway":
+        return _chat_llm_gateway_ok(chat_config)
     if provider != "vertex":
         log.error(
-            "chat.llm.provider=%r is not a known provider (allowed: anthropic, vertex); refusing to spawn ChatManager",
+            "chat.llm.provider=%r is not a known provider (allowed: anthropic, vertex, gateway); "
+            "refusing to spawn ChatManager",
             provider,
         )
         return False
@@ -221,6 +224,46 @@ def _chat_llm_provider_ok(chat_config) -> bool:
     return True
 
 
+def _chat_llm_gateway_ok(chat_config) -> bool:
+    from app.chat.llm_gateway import BASE_URL_FIELD, base_url_problem, configured_base_url, host_allowed
+
+    log = logging.getLogger("app.main")
+    if getattr(chat_config, "llm_auth", "api_key") == "workload_identity":
+        log.error(
+            "chat.llm.provider=gateway conflicts with chat.llm.auth=workload_identity, which signs in to the "
+            "first-party Anthropic API; pick one. Refusing to spawn ChatManager",
+        )
+        return False
+    if os.environ.get("LLM_DISPATCHER_URL", "").strip():
+        log.warning(
+            "LLM_DISPATCHER_URL is set but chat.llm.provider=gateway replaces it, so chat ignores it; unset it",
+        )
+    base_url = configured_base_url()
+    problem = base_url_problem(base_url)
+    if problem:
+        log.error("chat.llm.provider=gateway but %s; refusing to spawn ChatManager", problem)
+        return False
+    if not host_allowed(base_url):
+        log.error(
+            "chat.llm.provider=gateway but the %s host is not on AGNES_LLM_BASE_URL_HOST_ALLOWLIST, so the "
+            "gateway's key cannot be sent there; refusing to spawn ChatManager",
+            BASE_URL_FIELD,
+        )
+        return False
+    return True
+
+
+def _warn_llm_dispatcher_deprecated() -> None:
+    if not os.environ.get("LLM_DISPATCHER_URL", "").strip():
+        return
+    logging.getLogger("app.main").warning(
+        "LLM_DISPATCHER_URL is deprecated and will be removed in a later release. Chat reaches an endpoint you own "
+        "through chat.llm.provider: gateway instead: chat.llm.gateway.base_url in instance.yaml with its host on "
+        "AGNES_LLM_BASE_URL_HOST_ALLOWLIST, the key through `agnes admin ai-key set --chat-gateway`, and the "
+        "chat_llm_gateway switch on (docs/llm-routing.md, Chat through an LLM gateway)."
+    )
+
+
 def _chat_anthropic_key_ok(chat_config) -> bool:
     """Refuse ``chat.enabled=true`` deployments that lack ``ANTHROPIC_API_KEY``.
 
@@ -238,7 +281,7 @@ def _chat_anthropic_key_ok(chat_config) -> bool:
     # Vertex mode needs no Anthropic credential at all — its own gate
     # (_chat_llm_provider_ok, ordered before this one) validated the Google
     # credential chain instead.
-    if getattr(chat_config, "llm_provider", "anthropic") == "vertex":
+    if getattr(chat_config, "llm_provider", "anthropic") in ("vertex", "gateway"):
         return True
     # Bypass for TESTING=1 — pytest-driven sessions don't need a real key.
     if os.environ.get("TESTING", "").lower() in ("1", "true"):
@@ -1741,6 +1784,7 @@ async def lifespan(app):
         log_effective_policy()
     except Exception:
         pass  # never block startup on a logging convenience
+    _warn_llm_dispatcher_deprecated()
 
     try:
         from app.api.mcp_policy import report_refused_mcp_source_urls

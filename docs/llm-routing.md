@@ -1079,3 +1079,95 @@ answer, not which of the two is right, and a model does not always repeat
 itself: run the comparison once with the model that gave the stored answers to
 see that ceiling, then read a few of the disagreeing conversations in the
 session analysis audit before routing.
+
+## Chat through an LLM gateway
+
+Chat does not use the `ai:` factory: the chat broker forwards the Anthropic
+Messages calls of the docker sandbox's CLI and of the kai-agent engine to one
+upstream, picked by `chat.llm.provider` (`anthropic`, `vertex` or `gateway`).
+`gateway` sends them to an Anthropic-compatible endpoint the instance's owner
+runs (a LiteLLM proxy, a corporate AI gateway), so chat needs no egress to the
+model provider. It is behind the `chat_llm_gateway` rollout switch (ruling 5 of
+#5973) and replaces `LLM_DISPATCHER_URL`.
+
+```yaml
+features:
+  chat_llm_gateway_enabled: true
+chat:
+  llm:
+    provider: gateway
+    gateway:
+      base_url: https://llm-gateway.example.internal:4000
+```
+
+- **The address.** `chat.llm.gateway.base_url` is the address the Anthropic
+  SDK would take as its base URL, the part before `/v1/messages`; a path in it
+  is kept (`https://gw.example.com/anthropic`). Its host must be in
+  `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, the default-closed list `ai.base_url`
+  and named providers use, which whoever runs the server sets. It carries no
+  user name, password, query or fragment. It is read on every call.
+- **The key.** The gateway's key is its own vault row,
+  `chat/llm_gateway/api_key`, set with `agnes admin ai-key set --chat-gateway`
+  or `PUT /api/admin/ai/chat-gateway/key` (a super admin while super admin mode
+  is on), and read on every call. The broker sends it both as a bearer token
+  (`Authorization: Bearer`) and as `x-api-key`; the server's own calls through
+  the Anthropic SDK send it as a bearer token, so the gateway must accept one.
+  It is never part of the configuration, and chat never falls back to
+  `ANTHROPIC_API_KEY`, the AI key or workload identity: with no key, chat calls
+  answer `503 chat_llm_gateway_key_missing`.
+- **What goes there.** `POST /v1/messages` and `POST /v1/messages/count_tokens`.
+  Any other path a sandbox asks for is refused with `404
+  gateway_path_not_supported` and audited (`broker_path_rejected`), so a sandbox
+  cannot reach the gateway's own admin endpoints with its key. Auto-titles,
+  **Test chat** on `/admin/server-config` and the other server calls that use
+  the chat credentials (the agent avatar role, the Artifacts security check, the
+  personal artifact agent) call the gateway with the same key. The gateway must
+  accept the Claude model ids chat asks for, the chat model and the CLI's
+  background model, or map them to models it serves.
+- **A new subprocessor is acknowledged.** A save that sets
+  `chat.llm.provider: gateway` with a host the instance does not use yet is
+  answered `409 ai_provider_needs_acknowledgement` until it is sent with
+  `acknowledge_subprocessor: true` (`agnes admin config apply
+  --acknowledge-subprocessor`), as for a named provider; the gateway is listed
+  as `chat.llm.gateway`, and the `instance_config.update` audit row records it
+  under `subprocessors_acknowledged` with the identity `gateway:<host>`.
+  Pointing the gateway at another host asks again.
+- **What is refused.** On save: `chat.llm.provider: gateway` while the switch
+  is off (`chat_llm_gateway_disabled`), a key in `chat.llm.gateway`
+  (`chat_llm_gateway_key_in_config`), any other key or a malformed address
+  (`chat_llm_gateway_invalid`), a host outside the allowlist
+  (`llm_base_url_host_not_allowed`), and `chat.llm.auth: workload_identity`
+  beside it (`chat_llm_gateway_conflict`). At boot, chat does not start on a
+  missing or malformed address, a host outside the allowlist or
+  `workload_identity`. Vertex is another value of `chat.llm.provider`, so the
+  two never combine. A set `LLM_DISPATCHER_URL` is ignored on a gateway, with a
+  warning at boot.
+- **Restart and the switch.** Changing `chat.llm.provider` needs a restart, as
+  before. The switch, the address and the key are read on every call: with the
+  switch off, a configured gateway answers `503 chat_llm_gateway_disabled` and
+  chat never falls back to Anthropic, and the key routes answer `404
+  chat_llm_gateway_disabled`.
+- **What is recorded.** Broker calls land in `llm_calls` with `upstream`
+  `gateway`. The chat readiness check lists the switch, the address and the key
+  (`chat_llm_gateway_switch`, `chat_gateway_base_url`, `chat_gateway_api_key`),
+  and the overview counts the gateway key as chat's key. Server calls through
+  the gateway are recorded with the provider `anthropic`, the API they speak.
+
+### `LLM_DISPATCHER_URL` is deprecated
+
+`LLM_DISPATCHER_URL` (with `LLM_DISPATCHER_API_KEY`) sent only `POST
+/v1/messages` to an operator's dispatcher; every other path still went to
+Anthropic, and it was configured through the environment. It keeps working for
+one release and logs a warning at startup that names `chat.llm.provider:
+gateway`. A later release removes it, its `.env.template` entry and the
+`customer-instance` module's `dispatcher_*` arguments, once the operators of
+customer-owned installs have been asked whether they set it.
+
+To move to the gateway: put the dispatcher's host in
+`AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, turn on `chat_llm_gateway`, store its key
+with `agnes admin ai-key set --chat-gateway`, save `chat.llm.provider: gateway`
+with its address in `chat.llm.gateway.base_url` (acknowledging the host), then
+unset `LLM_DISPATCHER_URL` and restart. Until that restart chat keeps using the
+dispatcher; after it, the gateway serves every path and a forgotten
+`LLM_DISPATCHER_URL` is ignored with a warning, so chat never goes to
+Anthropic in between.

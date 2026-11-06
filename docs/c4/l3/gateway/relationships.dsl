@@ -45,6 +45,7 @@ gwChatManager -> appState "chat_sessions, chat_messages, participants and user_w
 gwChatManager -> coordination "Per-user session status pub/sub; push presence for the person's open chat" "Redis"
 gwChatManager -> apiNotify "Queues a push notification when an answer completes or an approval or question is left unanswered" "in-process"
 gwChatManager -> anthropic "Auto-title, called directly and not through the broker" "HTTPS"
+gwChatManager -> llmGateway "Auto-title when chat runs on a gateway" "HTTPS"
 gwChatManager -> vertex "Auto-title when the chat provider is Vertex" "HTTPS"
 gwChatManager -> gwArtifactChat "Enforces artifact bindings and attaches approval previews to artifact writes" "in-process"
 gwChatManager -> apiProductEvents "Records product events" "in-process"

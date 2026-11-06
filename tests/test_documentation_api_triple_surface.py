@@ -3184,6 +3184,12 @@ _EXEMPT: dict[str, str] = {
         "'admin credential-provisioning writes' standing exemption in "
         "CONTRIBUTING.md; the CLI reaches it through `agnes admin ai-key --provider`"
     ),
+    "/api/admin/ai/chat-gateway/key": (
+        "the chat LLM gateway's key presence/set/clear (write-only vault row "
+        "chat/llm_gateway/api_key), deliberately never MCP-exposed per the "
+        "'admin credential-provisioning writes' standing exemption in "
+        "CONTRIBUTING.md; the CLI reaches it through `agnes admin ai-key --chat-gateway`"
+    ),
     "/api/admin/server-config/history": (
         "plain-language configuration change list for the redesigned "
         "/admin/server-config page, a formatted view of audit rows the "

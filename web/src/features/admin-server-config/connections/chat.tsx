@@ -12,7 +12,17 @@ const CHAT_NEEDS: Record<string, string> = {
   vertex_project_id: 'the Google Cloud project for chat',
   vertex_region: 'the Google Cloud region for chat',
   google_credentials: 'Google Cloud credentials on the server',
+  chat_llm_gateway_switch: 'the chat_llm_gateway switch turned on',
+  chat_gateway_base_url:
+    'the LLM gateway address (chat.llm.gateway.base_url), with its host on the allowlist',
+  chat_gateway_api_key: 'the LLM gateway key (agnes admin ai-key set --chat-gateway)',
 }
+
+const GATEWAY_NEEDS = new Set([
+  'chat_llm_gateway_switch',
+  'chat_gateway_base_url',
+  'chat_gateway_api_key',
+])
 
 const CHAT_FAILURE: Record<string, { status: string; text: string }> = {
   auth_invalid: {
@@ -52,17 +62,19 @@ function ChatKeyConnection({ client }: { client: ServerConfigApi }) {
         ? 'server'
         : 'saved'
   const usesGoogle = r.llm_provider === 'vertex'
-  const keyless = usesGoogle || (r.enabled && !key.required)
+  const usesGateway = r.llm_provider === 'gateway'
+  const keyless = usesGoogle || usesGateway || (r.enabled && !key.required)
   const otherNeeds = r.missing
-    .filter((m) => m !== 'anthropic_api_key')
+    .filter((m) => m !== 'anthropic_api_key' && !GATEWAY_NEEDS.has(m))
     .map((m) => CHAT_NEEDS[m] ?? m)
+  const gatewayNeeds = r.missing.filter((m) => GATEWAY_NEEDS.has(m)).map((m) => CHAT_NEEDS[m] ?? m)
   const failure = r.llm_runtime
     ? (CHAT_FAILURE[r.llm_runtime.reason] ?? CHAT_FAILURE.provider_error)
     : null
   let status: { tone: ConnectionTone; text: string }
   if (r.enabled && r.missing.includes('anthropic_api_key'))
     status = { tone: 'bad', text: "Missing, chat can't answer" }
-  else if (r.enabled && otherNeeds.length)
+  else if (r.enabled && (otherNeeds.length || gatewayNeeds.length))
     status = { tone: 'bad', text: 'Chat is missing something' }
   else if (failure)
     status = {
@@ -77,6 +89,7 @@ function ChatKeyConnection({ client }: { client: ServerConfigApi }) {
           ? 'Saved, applies after restart'
           : 'Removed, applies after restart',
     }
+  else if (usesGateway) status = { tone: r.enabled ? 'ok' : 'off', text: 'Uses your LLM gateway' }
   else if (keyless) status = { tone: r.enabled ? 'ok' : 'off', text: 'No key needed' }
   else if (key.set) status = { tone: 'off', text: 'Key saved, not tested' }
   else status = { tone: 'off', text: 'Not set up' }
@@ -84,7 +97,10 @@ function ChatKeyConnection({ client }: { client: ServerConfigApi }) {
     keyless &&
       (usesGoogle
         ? "Chat runs through Google Cloud here, so it doesn't need a key of its own."
-        : "Chat signs in to the AI company with the server's own identity here, so it needs no key."),
+        : usesGateway
+          ? "Chat runs through your LLM gateway here, with the gateway's own key, so it doesn't use an Anthropic key."
+          : "Chat signs in to the AI company with the server's own identity here, so it needs no key."),
+    gatewayNeeds.length > 0 && `Chat on the LLM gateway also needs ${gatewayNeeds.join(', ')}.`,
     otherNeeds.length > 0 &&
       `Chat also needs ${otherNeeds.join(', ')}. That is set on the server; ask whoever runs it.`,
     pendingChange === 'saved' &&
@@ -109,7 +125,7 @@ function ChatKeyConnection({ client }: { client: ServerConfigApi }) {
       status={status}
       note={notes.length ? notes.map((n) => <p key={n}>{n}</p>) : undefined}
       keyField={
-        keyless && !key.set
+        usesGateway || (keyless && !key.set)
           ? undefined
           : {
               label: 'Anthropic key for chat',

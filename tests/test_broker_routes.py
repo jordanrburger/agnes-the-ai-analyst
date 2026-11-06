@@ -1292,6 +1292,53 @@ def test_dispatcher_trailing_slash_classification_and_url_agree(broker_app, monk
     assert _UrlCapturingClient._captured_url == "http://127.0.0.1:8600/v1/messages"
 
 
+@pytest.fixture
+def gateway_chat_config(broker_app, monkeypatch):
+    import types
+
+    import app.api.broker as broker_mod
+    from app.chat import llm_gateway
+
+    prev = getattr(broker_app.state, "chat_config", None)
+    broker_app.state.chat_config = types.SimpleNamespace(
+        llm_auth="api_key",
+        llm_provider="gateway",
+        agent_api_utility_models=[],
+        agent_api_budget_cache_ttl_s=60,
+    )
+    monkeypatch.delenv("LLM_DISPATCHER_URL", raising=False)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-static-KEY")
+    monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "gw.internal:4000")
+    monkeypatch.setattr(llm_gateway, "gateway_enabled", lambda: True)
+    monkeypatch.setattr(llm_gateway, "configured_base_url", lambda llm=None: "http://gw.internal:4000/anthropic/")
+    monkeypatch.setattr(llm_gateway, "_read_key", lambda: "gw-key-1")
+    monkeypatch.setattr(broker_mod.httpx, "AsyncClient", _UrlCapturingClient)
+    yield llm_gateway
+    broker_app.state.chat_config = prev
+
+
+@pytest.mark.parametrize("subpath", ["/v1/messages", "/v1/messages/count_tokens"])
+def test_gateway_serves_every_messages_subpath_with_its_own_key(broker_app, gateway_chat_config, subpath):
+    r = _post_broker_anthropic(broker_app, subpath, f"chat_gw_{subpath.count('/')}")
+    assert r.status_code == 200
+    assert _UrlCapturingClient._captured_url == f"http://gw.internal:4000/anthropic{subpath}"
+    sent = _lower_keys(_UrlCapturingClient._captured)
+    assert (sent.get("authorization"), sent.get("x-api-key")) == ("Bearer gw-key-1", "gw-key-1")
+
+
+def test_gateway_refuses_other_paths_and_never_falls_back_to_anthropic(broker_app, monkeypatch, gateway_chat_config):
+    r = _post_broker_anthropic(broker_app, "/key/generate", "chat_gw_admin")
+    assert (r.status_code, r.json()["detail"]["code"]) == (404, "gateway_path_not_supported")
+    monkeypatch.setattr(gateway_chat_config, "gateway_enabled", lambda: False)
+    r = _post_broker_anthropic(broker_app, "/v1/messages", "chat_gw_off")
+    assert (r.status_code, r.json()["detail"]["code"]) == (503, "chat_llm_gateway_disabled")
+    monkeypatch.setattr(gateway_chat_config, "gateway_enabled", lambda: True)
+    monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "other.internal")
+    r = _post_broker_anthropic(broker_app, "/v1/messages", "chat_gw_host")
+    assert (r.status_code, r.json()["detail"]["code"]) == (503, "chat_llm_gateway_host_not_allowed")
+    assert _UrlCapturingClient._captured_url == ""
+
+
 def test_duplicate_slash_message_url_canonical(broker_app, monkeypatch):
     """Finding B: a duplicate-slash message path forwards to the canonical
     ``/v1/messages`` destination, not the raw ``//v1//messages`` string."""

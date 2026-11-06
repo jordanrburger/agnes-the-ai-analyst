@@ -337,6 +337,19 @@ def _chat_enabled(merged: dict[str, Any]) -> tuple[bool, SimpleNamespace]:
     return enabled, cfg
 
 
+def _chat_needs_key(cfg: SimpleNamespace) -> bool:
+    if cfg.llm_provider == "gateway":
+        return True
+    return cfg.llm_provider != "vertex" and cfg.llm_auth != "workload_identity"
+
+
+def _chat_key_set(cfg: SimpleNamespace) -> bool:
+    from app.chat.readiness import secret_status
+
+    name = "chat_gateway_api_key" if cfg.llm_provider == "gateway" else "anthropic_api_key"
+    return bool(secret_status(cfg)["secrets"][name]["set"])
+
+
 def _slack_connected() -> bool:
     try:
         from services.slack_bot.secrets import SLACK_SECRET_NAMES, slack_secret
@@ -499,7 +512,6 @@ def build_overview_response() -> ServerConfigOverviewResponse:
     from app.auth._common import smtp_configured
     from app.auth.provider_registry import probe_providers, provider_allowed
     from app.auth.providers import google
-    from app.chat.readiness import secret_status
     from app.instance_config import get_allowed_domains, get_value
 
     unchecked: list[str] = []
@@ -520,11 +532,8 @@ def build_overview_response() -> ServerConfigOverviewResponse:
     ai_ready = bool(check("the AI key", _ai_ready, True))
     email_ready = bool(check("email", smtp_configured, True))
     chat_on, chat_cfg = _chat_enabled(merged)
-    chat_key_set = bool(
-        check("the chat key", lambda: secret_status(chat_cfg)["secrets"]["anthropic_api_key"]["set"], True)
-    )
-    chat_no_key = chat_on and chat_cfg.llm_provider != "vertex" and chat_cfg.llm_auth != "workload_identity"
-    chat_no_key = chat_no_key and not chat_key_set
+    chat_key_set = bool(check("the chat key", lambda: _chat_key_set(chat_cfg), True))
+    chat_no_key = chat_on and _chat_needs_key(chat_cfg) and not chat_key_set
     sources = _data_sources()
     slack = _slack_connected()
     chat_model = check("the chat model", _chat_model, None) if chat_on and chat_cfg.provider == "kai-agent" else None
@@ -677,7 +686,7 @@ def build_overview_response() -> ServerConfigOverviewResponse:
     if "chat.enabled" in pending_keys:
         areas["chat"] = AreaStatus(status="warn", summary="On after restart" if chat_on else "Off after restart")
     elif not chat_on:
-        needs_key = chat_cfg.llm_provider != "vertex" and chat_cfg.llm_auth != "workload_identity"
+        needs_key = _chat_needs_key(chat_cfg)
         areas["chat"] = AreaStatus(
             status="off",
             summary="Off. Needs its own AI key before it can work" if needs_key and not chat_key_set else "Off",

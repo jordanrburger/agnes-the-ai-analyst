@@ -210,8 +210,9 @@ export interface paths {
          *     The ``anthropic_api_key`` slot probes whatever the LLM provider/auth mode
          *     actually uses: the static key in ``api_key`` mode, the workload-identity
          *     federation (mint a token + confirm the API accepts it) in
-         *     ``workload_identity`` mode, or Google ADC + a Vertex completion when
-         *     ``chat.llm.provider`` is ``vertex`` — so the admin "test connection"
+         *     ``workload_identity`` mode, Google ADC + a Vertex completion when
+         *     ``chat.llm.provider`` is ``vertex``, or a completion through the chat LLM
+         *     gateway with its vault key when it is ``gateway`` — so the admin "test connection"
          *     surface works in every mode. The slot name stays ``anthropic_api_key``
          *     for UI compatibility; the detail string identifies which probe ran.
          *
@@ -1130,6 +1131,37 @@ export interface paths {
          */
         post: operations["admin_transfer_agent_api_admin_agents__agent_id__transfer_ownership_post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/ai/chat-gateway/key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Chat Gateway Key Status
+         * @description Whether chat's LLM gateway (`chat.llm.provider: gateway`) has its key saved, and whether the configuration
+         *     uses the gateway. Only while the chat_llm_gateway switch is on.
+         */
+        get: operations["chat_gateway_key_status_api_admin_ai_chat_gateway_key_get"];
+        /**
+         * Set Chat Gateway Key
+         * @description Store the key chat sends to its LLM gateway. Chat uses it on its next call, and no other AI provider ever
+         *     does. Only while the chat_llm_gateway switch is on.
+         */
+        put: operations["set_chat_gateway_key_api_admin_ai_chat_gateway_key_put"];
+        post?: never;
+        /**
+         * Remove Chat Gateway Key
+         * @description Remove the chat gateway's key. Chat on the gateway fails until a key is set again; it never falls back to
+         *     another key. Only while the chat_llm_gateway switch is on.
+         */
+        delete: operations["remove_chat_gateway_key_api_admin_ai_chat_gateway_key_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -47206,6 +47238,17 @@ export interface components {
             /** N */
             n: number;
         };
+        /**
+         * ChatGatewayKeyStatus
+         * @description Whether chat's LLM gateway has its key saved, and whether `chat.llm.provider` is `gateway`. Never the key
+         *     itself.
+         */
+        ChatGatewayKeyStatus: {
+            /** Configured */
+            configured: boolean;
+            /** Set */
+            set: boolean;
+        };
         /** ChatGenerationOut */
         ChatGenerationOut: {
             /**
@@ -73776,7 +73819,7 @@ export interface components {
         ServerConfigUpdateRequest: {
             /**
              * Acknowledge Subprocessor
-             * @description Must be true to save named providers (ai.providers) whose company or host this instance does not use yet, each a new subprocessor for customer data (see 409 ai_provider_needs_acknowledgement)
+             * @description Must be true to save named providers (ai.providers) or a chat LLM gateway (chat.llm.gateway.base_url) whose company or host this instance does not use yet, each a new subprocessor for customer data (see 409 ai_provider_needs_acknowledgement)
              * @default false
              */
             acknowledge_subprocessor: boolean;
@@ -85516,6 +85559,141 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AdminAgentTransferred"];
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    chat_gateway_key_status_api_admin_ai_chat_gateway_key_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatGatewayKeyStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_chat_gateway_key_api_admin_ai_chat_gateway_key_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiKeyBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_chat_gateway_key_api_admin_ai_chat_gateway_key_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {

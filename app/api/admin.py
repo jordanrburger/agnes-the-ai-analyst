@@ -997,15 +997,85 @@ def _validate_ai_providers(before: dict, prospective: dict) -> None:
                 )
 
 
+def _chat_llm_block(config: dict) -> dict:
+    chat = config.get("chat")
+    llm = chat.get("llm") if isinstance(chat, dict) else None
+    return llm if isinstance(llm, dict) else {}
+
+
+def _chat_llm_provider(llm: dict) -> str:
+    return str(llm.get("provider") or "anthropic").strip().lower()
+
+
+def _validate_chat_gateway(before: dict, prospective: dict) -> None:
+    from app.chat.llm_gateway import (
+        BASE_URL_FIELD,
+        PROVIDER,
+        SET_KEY_COMMAND,
+        SWITCH,
+        base_url_problem,
+        configured_base_url,
+        gateway_enabled,
+        host_allowed,
+    )
+    from app.instance_config import coerce_flag_value
+    from connectors.llm.providers import SECRET_KEYS
+
+    before_llm, after_llm = _chat_llm_block(before), _chat_llm_block(prospective)
+    if before_llm == after_llm:
+        return
+    gateway = after_llm.get("gateway")
+    if gateway is not None and not isinstance(gateway, dict):
+        raise _ai_routing_refusal(
+            "chat_llm_gateway_invalid", "chat.llm.gateway", "chat.llm.gateway maps base_url to the gateway's address"
+        )
+    for key in sorted(str(key) for key in (gateway or {}) if key != "base_url"):
+        if key in SECRET_KEYS:
+            raise _ai_routing_refusal(
+                "chat_llm_gateway_key_in_config",
+                f"chat.llm.gateway.{key}",
+                f"the gateway's key lives in the vault, never in the configuration; set it with `{SET_KEY_COMMAND}`",
+            )
+        raise _ai_routing_refusal(
+            "chat_llm_gateway_invalid", f"chat.llm.gateway.{key}", "chat.llm.gateway takes base_url only"
+        )
+    uses_gateway = _chat_llm_provider(after_llm) == PROVIDER
+    base_url = configured_base_url(after_llm)
+    if uses_gateway or base_url != configured_base_url(before_llm):
+        problem = base_url_problem(base_url) if uses_gateway or base_url else None
+        if problem:
+            raise _ai_routing_refusal("chat_llm_gateway_invalid", BASE_URL_FIELD, problem)
+        if base_url and not host_allowed(base_url):
+            raise _provider_host_refusal(BASE_URL_FIELD)
+    if not uses_gateway:
+        return
+    raw_features = prospective.get("features")
+    features = raw_features if isinstance(raw_features, dict) else {}
+    switch_key = "chat_llm_gateway_enabled"
+    switch_on = coerce_flag_value(features[switch_key], False) if switch_key in features else gateway_enabled()
+    if not switch_on:
+        raise _ai_routing_refusal(
+            "chat_llm_gateway_disabled",
+            "chat.llm.provider",
+            f"chat.llm.provider: {PROVIDER} needs the {SWITCH} switch on; turn it on first",
+        )
+    if str(after_llm.get("auth") or "api_key").strip().lower() == "workload_identity":
+        raise _ai_routing_refusal(
+            "chat_llm_gateway_conflict",
+            "chat.llm.auth",
+            "chat.llm.auth: workload_identity signs in to Anthropic itself and cannot be used with a gateway",
+        )
+
+
 def _gate_new_subprocessors(before: dict, prospective: dict, *, acknowledged: bool) -> list[dict[str, str]]:
+    from app.chat.llm_gateway import PROVIDER, configured_base_url
     from connectors.llm.providers import named_providers, provider_identity, subprocessor_label
 
     before_ai = _ai_block(before)
-    chat = before.get("chat") if isinstance(before.get("chat"), dict) else {}
-    llm = chat.get("llm") if isinstance(chat.get("llm"), dict) else {}
+    llm = _chat_llm_block(before)
     in_use = {
         provider_identity(str(before_ai.get("provider") or "anthropic").strip().lower(), before_ai.get("base_url")),
-        provider_identity(str(llm.get("provider") or "anthropic").strip().lower()),
+        provider_identity(_chat_llm_provider(llm), configured_base_url(llm)),
     }
     in_use.update(provider.identity for provider in named_providers(before_ai).values())
     new = [
@@ -1013,21 +1083,34 @@ def _gate_new_subprocessors(before: dict, prospective: dict, *, acknowledged: bo
         for provider in sorted(named_providers(_ai_block(prospective)).values(), key=lambda p: p.name)
         if provider.identity not in in_use
     ]
-    if not new or acknowledged:
-        return new
-    listed = ", ".join(f"{entry['name']} ({subprocessor_label(entry['identity'])})" for entry in new)
+    after_llm = _chat_llm_block(prospective)
+    gateway_identity = provider_identity(PROVIDER, configured_base_url(after_llm))
+    new_gateway = _chat_llm_provider(after_llm) == PROVIDER and gateway_identity not in in_use
+    acknowledged_entries = new + ([{"name": "chat.llm.gateway", "identity": gateway_identity}] if new_gateway else [])
+    if not acknowledged_entries or acknowledged:
+        return acknowledged_entries
+    sentences = []
+    if new:
+        listed = ", ".join(f"{entry['name']} ({subprocessor_label(entry['identity'])})" for entry in new)
+        sentences.append(
+            f"This save adds named providers this instance does not use yet: {listed}. Calls routed to them "
+            "send customer data there, so each is a new subprocessor."
+        )
+    if new_gateway:
+        sentences.append(
+            f"This save points chat at an LLM gateway this instance does not use yet: "
+            f"{subprocessor_label(gateway_identity)}. Every chat message goes there, so it is a new subprocessor."
+        )
     raise HTTPException(
         status_code=409,
         detail={
             "error": "ai_provider_needs_acknowledgement",
-            "field": "ai.providers",
+            "field": "ai.providers" if new else "chat.llm.gateway.base_url",
             "providers": [
-                {"name": entry["name"], "subprocessor": subprocessor_label(entry["identity"])} for entry in new
+                {"name": entry["name"], "subprocessor": subprocessor_label(entry["identity"])}
+                for entry in acknowledged_entries
             ],
-            "message": (
-                f"This save adds named providers this instance does not use yet: {listed}. Calls routed to them "
-                "send customer data there, so each is a new subprocessor. Confirm to save them."
-            ),
+            "message": " ".join([*sentences, "Confirm to save them." if new else "Confirm to save it."]),
         },
     )
 
@@ -11563,8 +11646,9 @@ class ServerConfigUpdateRequest(BaseModel):
     acknowledge_subprocessor: bool = Field(
         default=False,
         description=(
-            "Must be true to save named providers (ai.providers) whose company or host this instance does not use "
-            "yet, each a new subprocessor for customer data (see 409 ai_provider_needs_acknowledgement)"
+            "Must be true to save named providers (ai.providers) or a chat LLM gateway (chat.llm.gateway.base_url) "
+            "whose company or host this instance does not use yet, each a new subprocessor for customer data "
+            "(see 409 ai_provider_needs_acknowledgement)"
         ),
     )
 
@@ -12545,6 +12629,7 @@ def update_server_config(
             before, prospective, leased=leased, confirm_widen=request.confirm_widen
         )
         _validate_ai_providers(before, prospective)
+        _validate_chat_gateway(before, prospective)
         subprocessors_acknowledged = _gate_new_subprocessors(
             before, prospective, acknowledged=request.acknowledge_subprocessor
         )
