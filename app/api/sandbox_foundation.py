@@ -42,6 +42,8 @@ _MCP_DROP_REQUEST_HEADERS = frozenset(
         "expect",
         "cookie",
         "x-api-key",
+        "x-agnes-copilot-context",
+        "x-agnes-gateway-turn",
         "x-forwarded-for",
         "x-forwarded-host",
         "x-forwarded-proto",

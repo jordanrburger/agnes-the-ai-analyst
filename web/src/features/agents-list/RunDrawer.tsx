@@ -226,6 +226,16 @@ export function RunDrawer({
     const took = duration(run.duration_ms)
     const reviewTook = run.review ? duration(run.review.duration_ms) : null
     const total = view.total && view.total >= siblings.length ? view.total : undefined
+    const cost =
+      run.cost_usd == null || (run.cost_usd === 0 && run.cost_accounting == null)
+        ? null
+        : formatUsd(Number(run.cost_usd), run.cost_accounting === 'partial' ? 4 : 2)
+    const costLine =
+      run.cost_accounting === 'unavailable'
+        ? 'Cost unavailable'
+        : cost && run.cost_accounting === 'partial'
+          ? `${cost} recorded so far (partial)`
+          : cost
     const statusLine = [
       labelOf(run),
       siblings.length > 1 && at >= 0
@@ -239,7 +249,7 @@ export function RunDrawer({
         : took
           ? `Took ${took}`
           : null,
-      run.cost_usd ? formatUsd(Number(run.cost_usd)) : null,
+      costLine,
     ]
       .filter(Boolean)
       .join(' · ')

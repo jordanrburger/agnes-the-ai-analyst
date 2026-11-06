@@ -177,6 +177,10 @@ async def _publish_entry(chat_id: str, payload: dict) -> int:
     return seq
 
 
+async def publish_pending_wake(chat_id: str) -> int:
+    return await _publish_entry(chat_id, {"type": "pending_turn"})
+
+
 async def publish_inbound(
     chat_id: str,
     text: str,

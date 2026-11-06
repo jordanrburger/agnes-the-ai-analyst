@@ -25,6 +25,7 @@ from src.models.agent_questions import AgentContact, AgentQuestion
 from src.models.cant_answer_reports import CantAnswerReport
 from src.models.agent_tasks import AgentTask, AgentTaskRun
 from src.models.agent_job_protocol import AgentJobBinding, AgentJobDelivery, AgentTurnOutcome
+from src.models.copilot_background_runs import CopilotBackgroundRun
 from src.models.agent_tool_approvals import AgentToolApproval
 from src.models.agent_triggers import AgentTrigger, AgentTriggerDelivery
 from src.models.agents import (
@@ -157,7 +158,7 @@ from src.models.knowledge import (
     MemoryDomainSuggestion,
 )
 from src.models.knowledge_digests import KnowledgeDigest
-from src.models.llm_observability import ChatMessageFeedback, LlmCall
+from src.models.llm_observability import ChatMessageFeedback, LlmCall, LlmCallIntent
 from src.models.lookup import (
     BqMetadataCache,
     ColumnMetadata,
@@ -395,6 +396,7 @@ __all__ = [
     "AgentTask",
     "AgentTaskRun",
     "AgentJobBinding",
+    "CopilotBackgroundRun",
     "AgentJobDelivery",
     "AgentTurnOutcome",
     "AgentMemory",
@@ -535,6 +537,7 @@ __all__ = [
     "Job",
     "KnowledgeDigest",
     "LlmCall",
+    "LlmCallIntent",
     "LlmUsage",
     "MCPOAuthFlow",
     "MCPSecret",

@@ -628,8 +628,25 @@ class AuditPgRepository:
     def prune_older_than(self, days: int) -> int:
         """Mirrors ``AuditRepository.prune_older_than``."""
         with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO llm_call_intents (call_id, session_id, turn_id, policy_source, created_at) "
+                    "SELECT DISTINCT ON (a.params->>'call_id') a.params->>'call_id', s.id, "
+                    "a.params->>'turn_id', a.params->>'policy_source', a.timestamp "
+                    "FROM audit_log a JOIN chat_sessions s ON s.id = a.params->>'session_id' "
+                    "WHERE a.timestamp < CURRENT_TIMESTAMP - (:days * interval '1 day') "
+                    "AND a.action = 'copilot.model_selected' AND a.resource = 'chat:' || s.id "
+                    "AND a.params->>'schema_version' = '1' "
+                    "AND a.params->>'policy_source' IN ('auto', 'fixed') "
+                    "AND length(a.params->>'call_id') BETWEEN 1 AND 128 "
+                    "AND length(a.params->>'turn_id') BETWEEN 1 AND 128 "
+                    "ORDER BY a.params->>'call_id', a.timestamp, a.id ON CONFLICT (call_id) DO NOTHING"
+                ),
+                {"days": int(days)},
+            )
             res = conn.execute(
-                sa.text(f"DELETE FROM audit_log WHERE timestamp < (CURRENT_TIMESTAMP - INTERVAL '{int(days)} days')")
+                sa.text("DELETE FROM audit_log WHERE timestamp < CURRENT_TIMESTAMP - (:days * interval '1 day')"),
+                {"days": int(days)},
             )
             return int(getattr(res, "rowcount", 0) or 0)
 

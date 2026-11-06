@@ -556,20 +556,26 @@ def _seed_many_skills(user_id: str, count: int) -> list[str]:
 
     repo = store_entities_repo()
     ids = []
-    for i in range(count):
-        entity_id = f"bulk-skill-{i:05d}"
-        repo.create(
-            id=entity_id,
-            owner_user_id=user_id,
-            owner_username="analyst",
-            type="skill",
-            name=f"Bulk Skill {i:05d}",
-            description="fixture",
-            category=None,
-            version="v1",
-            visibility_status="approved",
-        )
-        ids.append(entity_id)
+    repo.conn.execute("BEGIN TRANSACTION")
+    try:
+        for i in range(count):
+            entity_id = f"bulk-skill-{i:05d}"
+            repo.create(
+                id=entity_id,
+                owner_user_id=user_id,
+                owner_username="analyst",
+                type="skill",
+                name=f"Bulk Skill {i:05d}",
+                description="fixture",
+                category=None,
+                version="v1",
+                visibility_status="approved",
+            )
+            ids.append(entity_id)
+        repo.conn.execute("COMMIT")
+    except BaseException:
+        repo.conn.execute("ROLLBACK")
+        raise
     return ids
 
 

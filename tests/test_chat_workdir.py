@@ -1193,17 +1193,24 @@ def test_session_marketplace_refresh_refuses_links_before_replacing_files(tmp_pa
 
 
 @pytest.mark.parametrize("profile_name", [None, "agent-builder"])
-def test_agent_marketplace_delivery_uses_live_selected_scope(workdir_mgr, tmp_path, monkeypatch, profile_name):
+@pytest.mark.parametrize("reconcile_marketplace", [True, False])
+def test_agent_marketplace_delivery_uses_live_selected_scope(
+    workdir_mgr, tmp_path, monkeypatch, profile_name, reconcile_marketplace
+):
+    import asyncio
     import shutil
     from types import SimpleNamespace
 
     from app.chat import agent_profile, session_context
+    from app.chat.config import ChatConfig
+    from app.chat.manager import ChatManager
     from app.chat.marketplace_payload import export_marketplace_tree
     from app.chat.profiles import get_profile
     from app.chat.types import Surface
     from src import agent_scope_intersection, marketplace_filter
     from src.repositories.agents import AgentsRepository
     from src.repositories.users import UserRepository
+    from tests.chat_fakes import FakeProvider
 
     conn = workdir_mgr._repo._conn
     users = UserRepository(conn)
@@ -1272,6 +1279,10 @@ def test_agent_marketplace_delivery_uses_live_selected_scope(workdir_mgr, tmp_pa
     monkeypatch.setattr(workdir_mgr, "_export_marketplace", export)
     workspace = workdir_mgr.ensure_user_workdir("owner@x")
     assert {p.name for p in (workspace / ".claude/agnes-marketplace/plugins").iterdir()} == {"allowed", "excluded"}
+    stale = workspace / ".claude/agnes-marketplace/personal-only.txt"
+    stale.write_text("Personal marketplace must stay private")
+    workdir_mgr.ensure_user_workdir("owner@x", reconcile_marketplace=reconcile_marketplace)
+    assert stale.exists() is not reconcile_marketplace
     row = workdir_mgr._repo.create_session(user_email="owner@x", surface=Surface.WEB, agent_id="scoped-agent")
     profile = get_profile(profile_name) if profile_name else None
     original_copy = shutil.copytree
@@ -1292,22 +1303,123 @@ def test_agent_marketplace_delivery_uses_live_selected_scope(workdir_mgr, tmp_pa
         assert {p["name"] for p in manifest["plugins"]} == {expected}
         assert _settings(sdir)["enabledPlugins"] == {f"{expected}@agnes": True}
         assert _delivered_skill_names(sdir) & {"allowed", "excluded"} == {expected}
+        from app.chat.docker_provider import DockerSandboxProvider
+
+        mounts = object.__new__(DockerSandboxProvider)._mounts(sdir)
+        assert not (sdir / ".claude").is_symlink()
+        assert not (sdir / ".claude/agnes-marketplace/personal-only.txt").exists()
+        assert str(workspace) not in {mount["source"] for mount in mounts}
         if profile:
             assert (sdir / "CLAUDE.md").read_text() == profile.claude_md
         fresh = workdir_mgr._repo.create_session(user_email="owner@x", surface=Surface.WEB, agent_id="scoped-agent")
         fresh_dir = workdir_mgr.prepare_session_dir("owner@x", fresh.id, profile=profile).resolve()
         assert _delivered_skill_names(fresh_dir) & {"allowed", "excluded"} == {expected}
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "runtime-data"))
+    monkeypatch.setattr(workdir_mgr, "_marketplace_fingerprint", lambda identity: "live")
+    provider = FakeProvider()
+    manager = ChatManager(
+        provider=provider,
+        workdir_mgr=workdir_mgr,
+        repo=workdir_mgr._repo,
+        config=ChatConfig(provider="docker", harness="copilot"),
+    )
+    agents.set_scope("scoped-agent", [("plugin", "fixture/allowed")])
+    handle = asyncio.run(manager._spawn_runner(row, sdir, refresh_standing=False))
+    assert _delivered_skill_names(sdir) & {"allowed", "excluded"} == {"allowed"}
+    snapshot = json.loads((workdir_mgr._data_dir / "native_runtime" / f"{row.id}.json").read_text())
+    manifest = json.loads((sdir / ".claude/agnes-marketplace/.claude-plugin/marketplace.json").read_text())
+    assert snapshot == {
+        "session_id": row.id,
+        "sandbox_id": handle.sandbox_id,
+        "fingerprint": manifest["metadata"]["version"],
+    }
     agents.update("scoped-agent", plugins_mode="all")
-    workdir_mgr.refresh_session_marketplace(row, sdir)
+    asyncio.run(manager._spawn_runner(row, sdir, refresh_standing=False))
     assert _delivered_skill_names(sdir) & {"allowed", "excluded"} == {"allowed", "excluded"}
     agents.update("scoped-agent", plugins_mode="selected")
     agents.set_scope("scoped-agent", [])
-    workdir_mgr.refresh_session_marketplace(row, sdir)
+    handle = asyncio.run(manager._spawn_runner(row, sdir, refresh_standing=False))
     assert not (sdir / ".claude/agnes-marketplace").exists()
+    snapshot = json.loads((workdir_mgr._data_dir / "native_runtime" / f"{row.id}.json").read_text())
+    assert snapshot == {"session_id": row.id, "sandbox_id": handle.sandbox_id, "fingerprint": ""}
     agents.soft_delete("scoped-agent")
     workdir_mgr.prepare_session_dir("owner@x", row.id, profile=profile)
     assert not (sdir / ".claude/agnes-marketplace").exists()
     assert _delivered_skill_names(sdir).isdisjoint({"allowed", "excluded"})
+
+
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "pilot",
+        "durable-off",
+        "copilot-off",
+        "claude-code",
+        "engine",
+        "non-native",
+        "missing-row",
+        "existing-dir",
+        "existing-ref",
+        "slack",
+    ],
+)
+def test_single_user_preparation_skips_only_unused_native_pilot_marketplace(tmp_path, monkeypatch, mode):
+    from app.chat import session_context
+    from app.chat.config import ChatConfig
+    from app.chat.docker_provider import DockerSandboxProvider
+    from app.chat.manager import ChatManager
+    from app.chat.types import Surface
+    from tests.chat_fakes import FakeProvider
+
+    mgr = _mgr(tmp_path, _fake_export(["reports"]))
+    workspace = mgr.ensure_user_workdir("u@x")
+    stale = workspace / ".claude/agnes-marketplace/personal-only.txt"
+    stale.write_text("Private unused personal export")
+    provider = FakeProvider()
+    provider.provides_own_credentials = mode == "engine"
+    manager = ChatManager(
+        provider=provider,
+        workdir_mgr=mgr,
+        repo=mgr._repo,
+        config=ChatConfig(provider="docker", harness="claude-code" if mode == "claude-code" else "copilot"),
+    )
+    monkeypatch.setattr(
+        "app.instance_config.get_value_with_legacy",
+        lambda *keys, default=None: {
+            ("features", "chat_durable_turns"): mode != "durable-off",
+            ("features", "agent_job_durable_runs"): True,
+            ("features", "agent_run_cancel"): True,
+            ("features", "copilot_conversations"): mode != "copilot-off",
+        }.get(keys, default),
+    )
+    monkeypatch.setattr("src.repositories.use_pg", lambda: True)
+    monkeypatch.setattr(session_context, "_overview_user", lambda *args: None)
+    monkeypatch.setattr(session_context, "_data_overview_members", lambda *args: {})
+    monkeypatch.setattr(session_context, "_memory_rule_members", lambda *args: {})
+    monkeypatch.setattr("app.chat.sandbox_uploads.visible_upload_paths", lambda *args: {})
+    row = mgr._repo.create_session(user_email="u@x", surface=Surface.SLACK_DM if mode == "slack" else Surface.WEB)
+    if mode == "non-native":
+        mgr._native_session_context = False
+    if mode == "missing-row":
+        row.id = "chat_absent"
+    if mode == "existing-dir":
+        (mgr.user_sessions_root("u@x") / row.id).mkdir(parents=True)
+    if mode == "existing-ref":
+        mgr._repo.set_sandbox_ref(row.id, sandbox_id="existing-sandbox", runner_pid=42)
+        row = mgr._repo.get_session(row.id)
+
+    session_dir, companion = manager._prepare_single_user_workspace(row, None, None, None, None)
+
+    assert stale.exists() is (mode == "pilot")
+    assert companion is None
+    assert (
+        session_dir / ".claude/agnes-marketplace/plugins/reports/commands/reports-ship.md"
+    ).read_text() == "---\n---\nBody."
+    if mode in {"pilot", "durable-off", "copilot-off"}:
+        assert not (session_dir / ".claude").is_symlink()
+        assert not (session_dir / ".claude/agnes-marketplace/personal-only.txt").exists()
+        mounts = object.__new__(DockerSandboxProvider)._mounts(session_dir)
+        assert str(workspace) not in {mount["source"] for mount in mounts}
 
 
 def test_without_native_session_context_a_session_row_keeps_the_workspace_symlinks(tmp_path: Path, monkeypatch):

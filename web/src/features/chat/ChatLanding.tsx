@@ -33,11 +33,19 @@ export const ChatLanding = ({
   return (
     <section
       aria-label="Start a conversation"
-      className="chat-gutter tw:mx-auto tw:flex tw:w-full tw:flex-col tw:items-center tw:gap-3 tw:px-4 tw:py-8 tw:text-center"
-      style={{ maxWidth: 784, marginBlock: 'auto' }}
+      className={
+        bare
+          ? 'chat-gutter tw:mx-auto tw:flex tw:w-full tw:flex-col tw:items-center tw:gap-3 tw:px-4 tw:py-8 tw:text-center'
+          : 'chat-gutter tw:mx-auto tw:grid tw:w-full tw:flex-1 tw:gap-3 tw:px-4 tw:py-8 tw:text-center'
+      }
+      style={
+        bare
+          ? { maxWidth: 784, marginBlock: 'auto' }
+          : { maxWidth: 784, gridTemplateRows: '1fr auto 1fr' }
+      }
     >
       {!bare && (
-        <>
+        <div className="tw:flex tw:flex-col tw:items-center tw:gap-3 tw:self-end">
           <p className="tw:m-0 tw:flex tw:items-center tw:gap-1.5 tw:text-sm tw:text-muted-foreground">
             <TimeIcon aria-hidden size={15} />
             {view.greeting.text}
@@ -83,20 +91,27 @@ export const ChatLanding = ({
           )}
           {view.trust && <p className="tw:m-0 tw:max-w-prose tw:text-sm">{view.trust}</p>}
           {view.lede && <p className="tw:m-0 tw:max-w-prose tw:text-sm">{view.lede}</p>}
-        </>
+          {view.composerNote && (
+            <div className="tw:flex tw:justify-center tw:pb-2">
+              <ReachLineView line={view.composerNote} />
+            </div>
+          )}
+        </div>
       )}
       <div className="tw:w-full tw:pt-3 tw:text-left">{composer}</div>
-      {starters}
-      {!bare && view.offerTools && (
-        <AppLink
-          href="/home#connect"
-          className="tw:inline-flex tw:items-center tw:gap-1.5 tw:text-sm tw:text-primary"
-        >
-          <Link2 aria-hidden size={14} />
-          Use this same knowledge in Claude Code, Cursor or your terminal
-          <ArrowUpRight aria-hidden size={13} />
-        </AppLink>
-      )}
+      <div className="tw:flex tw:w-full tw:flex-col tw:items-center tw:gap-3 tw:self-start">
+        {starters}
+        {!bare && view.offerTools && (
+          <AppLink
+            href="/home#connect"
+            className="tw:inline-flex tw:items-center tw:gap-1.5 tw:text-sm tw:text-primary"
+          >
+            <Link2 aria-hidden size={14} />
+            Use this same knowledge in Claude Code, Cursor or your terminal
+            <ArrowUpRight aria-hidden size={13} />
+          </AppLink>
+        )}
+      </div>
     </section>
   )
 }

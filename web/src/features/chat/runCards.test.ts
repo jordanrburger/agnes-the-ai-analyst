@@ -22,6 +22,32 @@ const message = (id: string, createdAt: string): TranscriptItem => ({
 })
 
 describe('groupRuns', () => {
+  it('keeps the projected result until its canonical message is loaded and removes only that run from a group', () => {
+    const runs = [run('1'), run('2'), run('3', { live: true, status: 'running' })]
+    const progress: TranscriptItem = {
+      kind: 'message',
+      message: {
+        id: 'progress',
+        role: 'assistant',
+        clientMsgId: 'agent_post:run:2:progress',
+        parts: [{ type: 'text', text: 'Working' }],
+      },
+    }
+    expect(groupRuns(runs, [progress]).map((entry) => entry.runIds)).toEqual([['1', '2'], ['3']])
+    const result: TranscriptItem = {
+      kind: 'message',
+      message: {
+        ...progress.message,
+        id: 'canonical-result',
+        persistedId: 'canonical-result',
+        producerRunId: '2',
+        parts: [{ type: 'text', text: '400 USD' }],
+      },
+    }
+    expect(groupRuns(runs, [progress, result]).map((entry) => entry.runIds)).toEqual([['1'], ['3']])
+    expect(groupRuns(runs, [progress]).map((entry) => entry.runIds)).toEqual([['1', '2'], ['3']])
+  })
+
   it('folds consecutive quiet runs and same-error failures, and ends with live runs', () => {
     const failure = { status: 'failed', error: { code: 'x', text: 'Boom' } }
     const entries = groupRuns([

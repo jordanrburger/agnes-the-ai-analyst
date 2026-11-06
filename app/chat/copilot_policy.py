@@ -1,0 +1,202 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass
+from typing import Any
+
+from yaml import YAMLError
+
+
+@dataclass(frozen=True)
+class CopilotModelPolicy:
+    model: str
+    reasoning_effort: str
+
+    def as_dict(self) -> dict[str, str]:
+        return asdict(self)
+
+
+DEFAULT_POLICIES = {
+    "conversation": CopilotModelPolicy("claude-sonnet-5-5", "low"),
+    "work": CopilotModelPolicy("claude-opus-5-5", "high"),
+}
+SUPPORTED_MODELS = frozenset({"claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"})
+SUPPORTED_EFFORTS = frozenset({"low", "medium", "high", "max"})
+FAST_CONVERSATION_PROTOCOL_VERSION = 4
+FAST_CONVERSATION_SCOPE = "copilot_fast_model"
+FAST_CONVERSATION_MODEL_POLICY = CopilotModelPolicy("claude-haiku-5-5", "low")
+
+
+def selected_copilot(config: Any = None) -> bool:
+    if config is None:
+        from app.chat.manager import get_current_chat_manager
+
+        manager = get_current_chat_manager()
+        if manager is not None:
+            config = getattr(manager, "config", None)
+        else:
+            from app.chat.config import load_chat_config
+            from app.secrets import _state_dir
+
+            try:
+                config = load_chat_config(_state_dir() / "instance.yaml")
+            except (OSError, ValueError, TypeError, AttributeError, YAMLError):
+                return False
+    return getattr(config, "provider", None) == "docker" and getattr(config, "harness", None) == "copilot"
+
+
+def copilot_enabled(config: Any = None) -> bool:
+    from app.switches import switch_value
+    from src.repositories import use_pg
+
+    return bool(
+        selected_copilot(config)
+        and use_pg()
+        and switch_value("copilot_conversations")
+        and switch_value("chat_durable_turns")
+        and switch_value("agent_job_durable_runs")
+        and switch_value("agent_run_cancel")
+    )
+
+
+def fast_conversation_allowed(
+    session: Any, agent: dict | None = None, caller_user_id: str | None = None, *, config: Any = None
+) -> bool:
+    from app.auth.access import has_resource_access
+    from app.auth.run_identity import agent_run_block
+    from app.resource_types import ResourceType
+    from src.repositories import agents_repo, use_pg, users_repo
+    from src.source_access.session_audience import may_read_repository
+
+    if (
+        session is None
+        or not use_pg()
+        or not copilot_enabled(config)
+        or getattr(session.surface, "value", session.surface) != "web"
+        or session.archived
+        or session.is_co_session
+        or getattr(session, "agent_thread", None) not in (None, "main", "topic")
+        or getattr(session, "thread_closed_at", None) is not None
+        or getattr(session, "profile", None) is not None
+        or getattr(session, "profile_context", None) is not None
+        or getattr(session, "channel_thread_id", None) is not None
+        or getattr(session, "delegated_from", None) is not None
+        or getattr(session, "delegation_depth", None) not in (0, None)
+        or getattr(session, "origin", None) not in (None, "session")
+        or not session.agent_id
+    ):
+        return False
+    agent = agent if agent is not None else agents_repo().get_by_id(session.agent_id, include_managed=True)
+    user = users_repo().get_by_email_ci(session.user_email)
+    return bool(
+        user
+        and user.get("active")
+        and agent
+        and agent.get("id") == session.agent_id
+        and not agent.get("model")
+        and agent.get("owner_user_id") == user["id"]
+        and (caller_user_id is None or caller_user_id == user["id"])
+        and agent_run_block(agent, user["id"]) is None
+        and has_resource_access(user, ResourceType.CHAT, "chat")
+        and may_read_repository(session.id, user["id"])
+    )
+
+
+def fast_conversation_fresh(session: Any, repo: Any) -> bool:
+    from src.repositories import chat_turns_repo
+
+    if session.sandbox_id is not None or session.runner_pid is not None or session.message_count > 1:
+        return False
+    messages = repo.list_messages(session.id, limit=2)
+    if not messages:
+        return True
+    if len(messages) != 1 or messages[0].role != "user" or not messages[0].turn_id:
+        return False
+    turn = chat_turns_repo().get_turn(session.id, messages[0].turn_id)
+    return bool(
+        turn
+        and turn.get("seq") == 1
+        and turn.get("exec_state") in {"pending", "reserved"}
+        and turn.get("admission_payload") is not None
+        and turn.get("outcome") is None
+        and turn.get("stop_requested_at") is None
+        and turn.get("assistant_message_id") is None
+    )
+
+
+def select_model_policy(
+    settings: Mapping[str, Any], *, purpose: str, pinned_model: str | None = None
+) -> CopilotModelPolicy:
+    if purpose not in DEFAULT_POLICIES:
+        raise ValueError("Unsupported Copilot model purpose")
+    default = DEFAULT_POLICIES[purpose]
+    configured = settings.get(purpose, {})
+    if not isinstance(configured, Mapping):
+        raise TypeError("Copilot model policy must be an object")
+    model = configured.get("model", default.model)
+    effort = configured.get("reasoning_effort", default.reasoning_effort)
+    if pinned_model:
+        model = pinned_model.strip()
+        effort = "high" if model == "claude-opus-5-5" else "low"
+    if not isinstance(model, str) or model not in SUPPORTED_MODELS:
+        raise ValueError("Unsupported Copilot model; configure an enabled Claude 5.5 model")
+    if not isinstance(effort, str) or effort not in SUPPORTED_EFFORTS:
+        raise ValueError("Unsupported Copilot reasoning effort")
+    return CopilotModelPolicy(model, effort)
+
+
+def current_model_policy(*, purpose: str, pinned_model: str | None = None, config: Any = None) -> CopilotModelPolicy:
+    from app.instance_config import get_value
+
+    if not copilot_enabled(config):
+        raise ValueError("Copilot chat engine requires its rollout and the Docker Copilot configuration")
+    settings = get_value("chat", "copilot", default={})
+    if not isinstance(settings, Mapping):
+        raise TypeError("Copilot configuration must be an object")
+    return select_model_policy(settings, purpose=purpose, pinned_model=pinned_model)
+
+
+@dataclass(frozen=True)
+class CopilotRoutingPolicy:
+    tiers: dict[str, CopilotModelPolicy]
+    max_changes: int
+
+
+ROUTING_REASONS = frozenset({"routine", "analysis", "reasoning", "verification", "recovery"})
+ROUTING_DEFAULTS = {
+    "light": CopilotModelPolicy("claude-haiku-5-5", "low"),
+    "standard": CopilotModelPolicy("claude-sonnet-5-5", "medium"),
+    "heavy": CopilotModelPolicy("claude-opus-5-5", "high"),
+}
+
+
+def select_routing_policy(settings: Mapping[str, Any]) -> CopilotRoutingPolicy:
+    if not isinstance(settings, Mapping):
+        raise TypeError("Copilot routing policy must be an object")
+    maximum = settings.get("max_changes", 8)
+    if isinstance(maximum, bool) or not isinstance(maximum, int) or not 1 <= maximum <= 32:
+        raise ValueError("Copilot routing max_changes must be between 1 and 32")
+    tiers = {}
+    for tier, default in ROUTING_DEFAULTS.items():
+        configured = settings.get(tier, {})
+        if not isinstance(configured, Mapping):
+            raise TypeError("Copilot routing tier must be an object")
+        model = configured.get("model", default.model)
+        effort = configured.get("reasoning_effort", default.reasoning_effort)
+        if not isinstance(model, str) or model not in SUPPORTED_MODELS:
+            raise ValueError("Unsupported Copilot routing model")
+        if not isinstance(effort, str) or effort not in SUPPORTED_EFFORTS:
+            raise ValueError("Unsupported Copilot routing effort")
+        tiers[tier] = CopilotModelPolicy(model, effort)
+    return CopilotRoutingPolicy(tiers, maximum)
+
+
+def current_routing_policy(config: Any = None) -> CopilotRoutingPolicy | None:
+    from app.instance_config import get_value
+
+    if not copilot_enabled(config):
+        return None
+    settings = get_value("chat", "copilot", default={})
+    if not isinstance(settings, Mapping):
+        raise TypeError("Copilot configuration must be an object")
+    return select_routing_policy(settings.get("routing", {}))

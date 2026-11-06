@@ -69,6 +69,23 @@ def test_a_delivered_row_is_settled(repo):
     assert (row["status"], row["attempts"], row["claim_token"]) == ("delivered", 1, None)
 
 
+def test_paused_delivery_preserves_attempt_budget_and_resumes_once(repo):
+    delivery_id = _seed(repo, attempts=7)
+    for _ in range(10):
+        result, seen = _run(repo, "deferred")
+        assert result["deferred"] == 1 and result["dead"] == 0
+        row = _row(repo, delivery_id)
+        assert (row["status"], row["attempts"], row["claim_token"]) == ("pending", 7, None)
+        assert not repo.mark_delivered(delivery_id, seen[0]["claim_token"])
+        with repo._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE agent_job_deliveries SET next_attempt_at=now() WHERE id=:id"), {"id": delivery_id}
+            )
+    assert _run(repo, "delivered")[0]["delivered"] == 1
+    assert _run(repo, "delivered")[0]["delivered"] == 0
+    assert _row(repo, delivery_id)["status"] == "delivered"
+
+
 def test_a_retry_backs_off(repo):
     from app.worker.kinds_agent_job_deliveries import backoff_seconds
 

@@ -686,6 +686,15 @@
         window.dispatchEvent(new CustomEvent("agnes:voice-call", { detail: frame }));
         return;
       }
+      if (
+        frame.type === "background_result_ready" &&
+        typeof frame.chat_id === "string" &&
+        typeof frame.message_id === "string" &&
+        typeof frame.run_id === "string"
+      ) {
+        window.dispatchEvent(new CustomEvent("agnes:background-result-ready", { detail: frame }));
+        return;
+      }
       if (frame.type === "session_status" && frame.chat_id) apply(frame.chat_id, frame);
     };
     next.onerror = () => {
