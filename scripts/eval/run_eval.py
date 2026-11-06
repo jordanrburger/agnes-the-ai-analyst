@@ -266,7 +266,9 @@ def _build_parser() -> argparse.ArgumentParser:
         "check", help="Score one change on held-out cases, baseline against candidate, on the local bench stack."
     )
     check_p.add_argument("--tier", choices=("proposal", "comparison"), default="proposal")
-    check_p.add_argument("--kind", required=True, help="memory_item, skill, prompt, graph or platform")
+    check_p.add_argument(
+        "--kind", required=True, help="memory_item, skill, prompt, workspace_prompt, graph or platform"
+    )
     check_p.add_argument("--candidate", type=Path, default=None, help="The change: a prompt file, skill dir or item YAML")
     check_p.add_argument(
         "--targets",
