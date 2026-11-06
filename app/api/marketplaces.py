@@ -318,7 +318,7 @@ def _token_env_name(slug: str) -> str:
 
 
 @router.get("", response_model=list[MarketplaceResponse])
-async def list_marketplaces(
+def list_marketplaces(
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -330,7 +330,7 @@ async def list_marketplaces(
 
 
 @router.get("/{marketplace_id}/plugins", response_model=list[PluginResponse])
-async def list_plugins(
+def list_plugins(
     marketplace_id: str,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -626,7 +626,7 @@ async def update_marketplace(
 
 
 @router.delete("/{marketplace_id}", status_code=204)
-async def delete_marketplace(
+def delete_marketplace(
     marketplace_id: str,
     purge: bool = False,
     user: dict = Depends(require_admin),
@@ -853,7 +853,7 @@ class AdminDisableResponse(BaseModel):
     "/{marketplace_id}/plugins/{plugin_name}/disable",
     response_model=AdminDisableResponse,
 )
-async def disable_plugin(
+def disable_plugin(
     marketplace_id: str,
     plugin_name: str,
     payload: DisablePluginRequest | None = None,
@@ -913,7 +913,7 @@ async def disable_plugin(
     "/{marketplace_id}/plugins/{plugin_name}/enable",
     response_model=AdminDisableResponse,
 )
-async def enable_plugin(
+def enable_plugin(
     marketplace_id: str,
     plugin_name: str,
     user: dict = Depends(require_admin),
