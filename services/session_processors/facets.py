@@ -464,7 +464,6 @@ class FacetsProcessor:
                             model=extractor_model(self._memory_extractor) or self._model,
                             arrived_at=arrived_at,
                             deadline=_capture_deadline(),
-                            withheld=lambda: _private_mark_held(thread_id, record.user_id),
                         ),
                     ),
                 )
@@ -512,7 +511,6 @@ class FacetsProcessor:
                         model=extractor_model(self._memory_extractor) or self._model,
                         arrived_at=arrived_at,
                         deadline=_capture_deadline(),
-                        withheld=lambda: _private_mark_held(record.thread_id, record.user_id),
                     ),
                 ),
             )

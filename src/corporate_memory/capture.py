@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from src.corporate_memory.scope import MemoryReader
+from src.corporate_memory.usage import ANALYST_SOURCE
 
 import logging
 import time
@@ -35,7 +36,7 @@ from src.corporate_memory.signal_pass import (
 from src.corporate_memory.signal_routing import OUTCOME_STORED, dropped, route_signal
 from src.corporate_memory.withdrawal import finish_superseded, reconcile_superseded
 from src.db_transient import is_transient_db_error
-from src.repositories import memory_signals_repo
+from src.repositories import client_sessions_repo, memory_signals_repo
 from src.repository_errors import RequiresPostgresBackend
 from src.session_analysis.extract import Facets
 from src.session_analysis.llm_model import extractor_model
@@ -268,6 +269,16 @@ def _repo(repo_factory: Callable[[], Any] | None) -> Any:
         return None
 
 
+def _analyst_mark_held(record: ConversationRecord) -> AbstractContextManager[bool]:
+    if record.source != ANALYST_SOURCE or not record.user_id:
+        return nullcontext(False)
+    try:
+        sessions = client_sessions_repo()
+    except RequiresPostgresBackend:
+        return nullcontext(False)
+    return sessions.private_mark_held(record.thread_id, record.user_id)
+
+
 class ReconcileFailed(Exception):
     pass
 
@@ -350,7 +361,6 @@ def capture_signals(
     arrived_at: datetime | None = None,
     deadline: float | None = None,
     repo_factory: Callable[[], Any] | None = None,
-    withheld: Callable[[], AbstractContextManager[bool]] | None = None,
 ) -> CaptureStatus:
     repo = _repo(repo_factory)
     if repo is None:
@@ -364,7 +374,7 @@ def capture_signals(
         )
     row_model = extractor_model(extractor) or model
     try:
-        with withheld() if withheld else nullcontext(False) as private:
+        with _analyst_mark_held(record) as private:
             if private:
                 logger.info("memory-signals: %s/%s is private, storing nothing", record.source, record.thread_id)
                 return CaptureStatus.STALE
@@ -479,7 +489,6 @@ def capture_memory_signals(
     arrived_at: datetime | None = None,
     deadline: float | None = None,
     repo_factory: Callable[[], Any] | None = None,
-    withheld: Callable[[], AbstractContextManager[bool]] | None = None,
 ) -> CaptureStatus:
     if facets.prompt_version not in FACET_VERSIONS:
         return CaptureStatus.OFF
@@ -492,7 +501,6 @@ def capture_memory_signals(
         arrived_at=arrived_at,
         deadline=deadline,
         repo_factory=repo_factory,
-        withheld=withheld,
     )
 
 
@@ -582,7 +590,6 @@ def retry_capture(
     arrived_at: datetime | None = None,
     deadline: float | None = None,
     repo_factory: Callable[[], Any] | None = None,
-    withheld: Callable[[], AbstractContextManager[bool]] | None = None,
 ) -> CaptureStatus:
     return capture_signals(
         record,
@@ -593,5 +600,4 @@ def retry_capture(
         arrived_at=arrived_at,
         deadline=deadline,
         repo_factory=repo_factory,
-        withheld=withheld,
     )
