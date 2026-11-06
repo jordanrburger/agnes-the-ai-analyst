@@ -156,6 +156,23 @@ before anything else happens:
     default cap of 50 and 150 s, files keep at least 25 attempts and 75 s,
     and the store at most 25 and 75 s. Free returns (cache hits, empty
     records, system owners) cost no attempt in either pass.
+  - **Backlog.** `GET /api/admin/session-analysis/status` carries
+    `waiting_count` and `oldest_waiting_at`, which `agnes admin
+    session-analysis status` and the MCP tool `admin_session_analysis_status`
+    also show. `waiting_count` is the number of store sessions the next pass
+    would analyse. These are sessions with an owner, not marked private, quiet
+    for 30 minutes and with no ledger row at their current revision and prompt
+    version. While `session_analysis_telemetry_sessions` is off, the count
+    follows that pass too. It counts only sessions whose merged file is on disk
+    and readable. It leaves out a session an `upload-only:` pass already
+    covered at its revision, so it can be lower than the number of sessions
+    with unanalysed telemetry. `oldest_waiting_at` is the latest event time of the
+    session that has waited longest. Both are `null` while the analyst corpus
+    is off and on a DuckDB app-state instance. Files with no store session are
+    not counted. A `waiting_count` that grows from one run to the next means
+    the schedule does not keep up: shorten `interval`, or raise
+    `max_conversations_per_run` (the store pass gets half of it, and of the
+    time budget).
   - **Postgres only.** The store does not exist on a DuckDB app-state
     instance, so the store pass and the file skip are both off there.
   - **Purge.** Purging or retracting an uploaded transcript deletes the
