@@ -3,7 +3,7 @@ import { useState } from 'react'
 import type { HandoffPermission, HandoffsApi } from './api'
 import { permissionOutcome } from './chainStatus'
 
-const DECIDE_FAILED = "Couldn't save your answer. Try again."
+const DECIDE_FAILED = 'Couldn’t save your answer. Try again.'
 const ONCE_NOTE = 'You decide once; after that these two agents work together on their own.'
 
 export const HandoffPermissionCard = ({
