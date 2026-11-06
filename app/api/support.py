@@ -464,7 +464,11 @@ def _change(raw: Any) -> dict[str, Any]:
     if not isinstance(replies_closed, bool):
         raise _Invalid("replies_closed must be a boolean")
     external_key = _canonical_key(_text(raw.get("issue_key"), "issue_key", required=False, max_length=_MAX_ID))
-    resolved_by = _text(raw.get("resolved_by"), "resolved_by", required=False, max_length=_MAX_NAME)
+    resolver = (
+        _text(raw.get("resolved_by"), "resolved_by", required=False, max_length=_MAX_NAME)
+        if status == "resolved"
+        else None
+    )
     return {
         "issue_id": _text(raw.get("issue_id"), "issue_id", max_length=_MAX_ID),
         "external_key": external_key,
@@ -476,7 +480,7 @@ def _change(raw: Any) -> dict[str, Any]:
         "removed_attachments": _removed_attachments(raw.get("removed_attachments")),
         "declined": _declined(raw.get("declined"), status, external_key),
         "participants": _participants(raw.get("participants")),
-        "resolved_by": resolved_by if status == "resolved" else None,
+        "resolved_by": resolver.strip() if resolver else None,
     }
 
 

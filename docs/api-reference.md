@@ -5710,12 +5710,12 @@ An instance older than the key ignores it the same way.
 
 A change may carry `resolved_by`: the display name of whoever resolved the
 ticket in the tracker, a person's name or `Automation` for a tracker
-automation, up to 300 characters. It counts only beside status `resolved`
-and is ignored beside any other. The first name a report gets is kept: a
+automation, up to 300 characters, trimmed. It is read only beside status
+`resolved` and ignored, unchecked, beside any other. The first name a report gets is kept: a
 later change that still says `resolved` does not rename it, one carrying a
 name when none was stored fills it, and the report leaving `resolved` clears
 it. A missing key, `null` or a blank string means the sender does not know;
-a value that is not a string, or a longer one, refuses the batch with `400
+beside `resolved`, a value that is not a string, or a longer one, refuses the batch with `400
 invalid_payload` (or, with per-change results, that change, as
 `invalid_value` or `name_too_long`). Reports return it as `resolved_by` when no
 one resolved them here; it is stored apart from a local resolve's resolver,

@@ -1798,6 +1798,7 @@ class IssueReportsPgRepository:
                         external_key,
                     )
                     decline = None
+                    resolved_by = None
                     status = prior["status"]
             if decline is not None:
                 status = "open"

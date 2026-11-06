@@ -612,12 +612,13 @@ class TestResolvedBy:
     @pytest.mark.parametrize(
         ("over", "shown"),
         [
-            ({"resolved_by": "Jane Agent"}, "Jane Agent"),
+            ({"resolved_by": " Jane Agent\n"}, "Jane Agent"),
             ({"resolved_by": "   "}, None),
             ({"resolved_by": None}, None),
             ({"status": "awaiting_customer", "resolved_by": "Jane Agent"}, None),
+            ({"status": "open", "resolved_by": 12}, None),
         ],
-        ids=["named", "blank-is-absent", "null-is-absent", "ignored-beside-another-status"],
+        ids=["named", "blank-is-absent", "null-is-absent", "ignored-beside-another-status", "unread-when-not-resolved"],
     )
     def test_the_resolver_reaches_the_report(self, state_backend, seeded_app_both, over, shown):
         _pg_only(state_backend)
