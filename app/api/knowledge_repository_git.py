@@ -33,6 +33,8 @@ class _BadBody(Exception):
 
 _FETCH_REQUEST_LIMIT = 32 * 1024 * 1024
 
+_FLUSH = b"0000"
+
 
 def _text(status: int, body: bytes, **headers: str) -> Response:
     return Response(content=body, status_code=status, media_type="text/plain; charset=utf-8", headers=headers)
@@ -117,6 +119,20 @@ def _check_push(user_id: str, local_only: list[str], body: bytes) -> tuple[recei
 LeaseRefusal = Callable[[], Awaitable[str | None]]
 
 
+async def flush_probe(request: Request, user_id: str) -> Response | None:
+    if request.headers.get("content-length") != str(len(_FLUSH)) or await request.body() != _FLUSH:
+        return None
+    row = await run_in_threadpool(service.own, user_id)
+    if row is None or not storage.exists(user_id):
+        return _not_found()
+    return Response(
+        content=b"",
+        status_code=200,
+        media_type="application/x-git-receive-pack-result",
+        headers={"Cache-Control": "no-cache"},
+    )
+
+
 async def _knowledge_repository_git(path: str, request: Request):
     if not settings.feature_enabled():
         return _not_found()
@@ -131,6 +147,9 @@ async def _knowledge_repository_git(path: str, request: Request):
     user_id = str(resolution.user["id"])
     actor = resolution.user.get("email") or user_id
     if request.method == "POST" and path.endswith("git-receive-pack"):
+        probe = await flush_probe(request, user_id)
+        if probe is not None:
+            return probe
 
         async def token_refusal() -> str | None:
             return await run_in_threadpool(
