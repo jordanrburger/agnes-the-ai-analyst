@@ -10,9 +10,18 @@ def looks_like_identifier(name: str) -> bool:
     return bool(_IDENTIFIER_NAME.fullmatch(name))
 
 
+def _humanize_word(word: str, whole_name_is_upper: bool) -> str:
+    if word.isupper() and not whole_name_is_upper:
+        return word
+    return word.capitalize()
+
+
 def humanize_identifier(name: str) -> str:
     words = [w for w in _IDENTIFIER_SEPARATORS.split(name) if w]
-    return " ".join(w.capitalize() for w in words) or name
+    if len(words) == 1 and name.isupper():
+        return name
+    whole_name_is_upper = name.isupper()
+    return " ".join(_humanize_word(w, whole_name_is_upper) for w in words) or name
 
 
 def readable_name(name: str) -> str:
@@ -21,7 +30,8 @@ def readable_name(name: str) -> str:
 
 def metric_reader_name(metric: Mapping[str, Any]) -> str:
     declared = str(metric.get("display_name") or "").strip()
-    if declared:
+    copied_from_name = declared == str(metric.get("name") or "").strip()
+    if declared and not copied_from_name:
         return declared
     for key in ("name", "id"):
         raw = str(metric.get(key) or "").strip()

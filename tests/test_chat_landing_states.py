@@ -30,7 +30,6 @@ import json
 import pytest
 
 from app.web import chrome_state
-from src.semantic.metric_names import metric_reader_name
 
 # ---------------------------------------------------------------------------
 # Who is reading
@@ -593,19 +592,19 @@ MRR = {
 
 
 class TestAMetricWithNoDisplayNameNeverShowsItsRawId:
-    def test_an_identifier_shaped_name_is_humanized(self):
-        assert chrome_state.chat_metric_questions({"name": "active_headcount", "tables": ["hc"]}) == [
-            "What is Active Headcount right now?"
-        ]
-
-    def test_a_slash_shaped_id_is_humanized(self):
-        assert metric_reader_name({"id": "revenue/mrr", "tables": ["x"]}) == "Revenue Mrr"
-
-    def test_a_declared_display_name_keeps_its_casing(self):
-        assert metric_reader_name({"display_name": "ARR", "name": "arr"}) == "ARR"
-
-    def test_a_name_written_as_a_title_is_left_alone(self):
-        assert metric_reader_name({"name": "Gross Margin %"}) == "Gross Margin %"
+    @pytest.mark.parametrize(
+        ("metric", "shown"),
+        [
+            ({"name": "active_headcount", "display_name": "active_headcount"}, "Active Headcount"),
+            ({"id": "revenue/MRR"}, "Revenue MRR"),
+            ({"name": "TOTAL_REVENUE"}, "Total Revenue"),
+            ({"name": "MRR"}, "MRR"),
+            ({"name": "arr", "display_name": "ARR"}, "ARR"),
+            ({"name": "Gross Margin %"}, "Gross Margin %"),
+        ],
+    )
+    def test_the_starter_names_the_metric_for_a_reader(self, metric, shown):
+        assert chrome_state.chat_metric_questions({**metric, "tables": ["hc"]}) == [f"What is {shown} right now?"]
 
 
 @pytest.fixture
