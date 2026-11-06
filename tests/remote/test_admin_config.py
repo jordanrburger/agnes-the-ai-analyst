@@ -395,6 +395,7 @@ SWEEP: dict[str, SweptFlag] = {
     "admin_queue_skips_linked_reports": SweptFlag(("features", "admin_queue_skips_linked_reports")),
     "keboola_precision_notice": SweptFlag(("features", "keboola_precision_notice")),
     "native_table_definition_push": SweptFlag(("features", "native_table_definition_push")),
+    "agent_chat_setup": SweptFlag(("features", "agent_chat_setup")),
     "semantic_drafter_access": SweptFlag(
         ("features", "semantic_drafter_access"),
         (StatusProbe("admin", "/api/admin/semantic-coverage/drafter-access", (404,), (422,), method="POST"),),

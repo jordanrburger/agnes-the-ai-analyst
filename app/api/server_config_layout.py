@@ -3807,6 +3807,15 @@ FIELDS: dict[str, _Field] = {
         "unit": "requests",
         "help": "How many decision requests one person, or their agents, may file a minute. Between 1 and 120.",
     },
+    "features.agent_chat_setup": {
+        "label": "Create agents from chat",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "A person can ask an agent in a live chat to create a new agent for them. The new agent never gets "
+        "more access than the person has. Off by default.",
+        "control": "toggle",
+    },
     "features.semantic_drafter_access": {
         "label": "Show tables the auto-draft sweep cannot read",
         "area": "knowledge",

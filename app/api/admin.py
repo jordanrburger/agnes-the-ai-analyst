@@ -9238,6 +9238,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "point. OFF by default. Takes effect on the next page load."
             ),
         },
+        "agent_chat_setup": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_chat_setup", False),
+            "hint": (
+                "Create agents from chat: a person asks an agent in a live chat to create a new agent for them. "
+                "OFF by default. Takes effect on the next request."
+            ),
+        },
         "semantic_drafter_access": {
             "kind": "bool",
             "default": _flag_default("features", "semantic_drafter_access", False),

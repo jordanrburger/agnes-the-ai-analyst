@@ -23,9 +23,10 @@ from app.auth.access import require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.session_principal import AgentPrincipal
 from app.chat.agent_conversations import new_thread_session_id, require_conversations_enabled
+from src.agent_chat_setup.names import generated_agent_name
+from src.agent_chat_setup.switch import require_enabled
 from src.agent_scope_intersection import identity_ids_for_type, resolve_caller_authority
-from src.chief_of_staff.provisioning import require_enabled
-from src.human_turn import HumanTurnRefused, verified_human_turn
+from src.human_turn import HUMAN_CHAT_SURFACES, HumanTurnRefused, verified_human_turn
 from src.repositories import (
     agent_conversation_repo,
     agents_repo,
@@ -45,7 +46,6 @@ router = APIRouter(
     ],
 )
 
-HUMAN_SURFACES = frozenset({"web"})
 REPLAY_TTL = 86400
 
 
@@ -53,8 +53,8 @@ class ConversationalAgentRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     key: str = Field(min_length=1, max_length=64, pattern=r"^[a-zA-Z0-9_-]+$")
-    name: str = Field(min_length=1, max_length=120)
-    instructions: str = Field(min_length=1, max_length=20000)
+    name: str | None = Field(default=None, max_length=120)
+    instructions: str | None = Field(default=None, max_length=20000)
     description: str | None = Field(default=None, max_length=1000)
     role: str | None = Field(default=None, max_length=1000)
     tone: str | None = Field(default=None, max_length=200)
@@ -63,13 +63,11 @@ class ConversationalAgentRequest(BaseModel):
     connections: list[str] = Field(default_factory=list, max_length=100)
     template_entity_id: str | None = None
 
-    @field_validator("name")
+    @field_validator("name", "instructions")
     @classmethod
-    def require_name(cls, value: str) -> str:
-        name = value.strip()
-        if not name:
-            raise ValueError("Agent name is required")
-        return name
+    def blank_is_unset(cls, value: str | None) -> str | None:
+        stripped = (value or "").strip()
+        return stripped or None
 
 
 class ConversationalAgentOut(BaseModel):
@@ -101,7 +99,7 @@ def _human_owner(principal: tuple[str, str, str]) -> tuple[dict[str, Any], dict[
     ):
         raise _err("not_your_agent", 403)
     try:
-        witness = verified_human_turn(user, session_id, agent_id, HUMAN_SURFACES)
+        witness = verified_human_turn(user, session_id, agent_id, HUMAN_CHAT_SURFACES)
     except HumanTurnRefused as exc:
         raise _err(exc.code, 403) from exc
     return user, witness
@@ -170,9 +168,10 @@ def create_from_conversation(
     authenticated: Any = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict[str, Any]:
-    """Create a ready, selected-scope agent for the original human in their live web conversation.
+    """Create a ready, selected-scope agent for the original human in their live chat (web, Slack or Teams).
 
     The server verifies the current human message and refuses unattended, delegated and shared sessions.
+    `name` and `instructions` are optional: without a name the agent gets a generated one, the same on retry.
     `key` identifies this creation within that human message; an identical retry returns the same agent
     and main conversation. Changed terms under the same key return `409 idempotency_conflict`.
     Requested resources must be available to both the human and the current agent session.
@@ -238,7 +237,11 @@ def create_from_conversation(
         created = prior
     else:
         payload = CreateAgentRequest(
-            **body.model_dump(exclude={"key"}, exclude_unset=True), slug=slug, status="draft", graph_mode="none"
+            **body.model_dump(exclude={"key", "name"}, exclude_unset=True),
+            name=body.name or generated_agent_name(operation),
+            slug=slug,
+            status="draft",
+            graph_mode="none",
         )
         created = create_agent_profile(
             payload,
