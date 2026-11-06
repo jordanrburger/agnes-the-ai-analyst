@@ -123,7 +123,7 @@ before anything else happens:
     - it renders the same prompt, for the same owner and the same model;
     - it is at a current prompt version;
     - it is not marked private, checked again just before the skip;
-    - its facet row is still there.
+    - its facet row is still there and belongs to the session's owner.
     A merge that adds no text therefore costs nothing. An earlier turn, a new
     tool error, a changed model or a new prompt version still changes what is
     checked, and pays for a fresh call. A skipped revision still moves the

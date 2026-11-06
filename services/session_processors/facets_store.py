@@ -77,12 +77,12 @@ def _analyse_store(
     analysed_as = f"{fingerprint}{_TEXT_MARK}{text}"
     facets = session_facets_repo()
     stored = (
-        facets.get("analyst", record.thread_id)
+        facets.rows_for_threads("analyst", [record.thread_id]).get(record.thread_id)
         if _renders_as(session, text, processor.version)
         and not store.private_session_of(session["owner_user_id"], [session["client_session_id"]])
         else None
     )
-    if stored is not None:
+    if stored is not None and stored["user_id"] == session["owner_user_id"]:
         if record.conversation_end is not None:
             facets.refresh_conversation(
                 source="analyst",
