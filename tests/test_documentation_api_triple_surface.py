@@ -1499,6 +1499,26 @@ _COLLAB_SESSIONS_REASON = (
     "guard-rail question, is the lender's approval, which an agent must never give for its person"
 )
 _EXEMPT: dict[str, str] = {
+    "/api/v1/agent-handoffs/{handoff_id}/allow": (
+        "the person's one-time permission for one agent to hand work to another, answered in the chat card. No CLI "
+        "or MCP analogue by design: an agent must never be able to grant its own permission"
+    ),
+    "/api/v1/agent-handoffs/{handoff_id}/deny": (
+        "the person's one-time permission for one agent to hand work to another, answered in the chat card. No CLI "
+        "or MCP analogue by design: an agent must never be able to grant its own permission"
+    ),
+    "/api/v1/agent-handoff-chains": (
+        "the handoff chain line and the agent panel's Handoffs tab in the web chat; agents read their handoffs with "
+        "`agent_handoffs_list` and the CLI with `agnes agent exchange handoffs`"
+    ),
+    "/api/v1/agent-handoff-chains/{chain_id}": (
+        "the handoff chain line and the agent panel's Handoffs tab in the web chat; agents read their handoffs with "
+        "`agent_handoffs_list` and the CLI with `agnes agent exchange handoffs`"
+    ),
+    "/api/v1/agent-handoff-chains/{chain_id}/stop": (
+        "the Stop on the handoff chain line in the web chat, a person's control over agents running for them; an "
+        "agent stopping a chain it is part of is not offered"
+    ),
     "/api/admin/semantic-coverage/drafter-access": (
         "grants the semantic-drafter system group Data Packages; the CLI is `agnes admin semantic coverage "
         "grant-drafter`. No MCP analogue by design: widening data access stays a human-witnessed action"

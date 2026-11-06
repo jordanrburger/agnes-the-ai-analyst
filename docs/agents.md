@@ -439,6 +439,16 @@ the `/agents` builder as clients, and run one-shot with
   agent owner's. Row-level access policies therefore bind to the caller, so a delegation
   cannot widen what the caller sees. Delegation is depth-1 (a delegate cannot delegate) and
   limited to one per turn.
+- **Handoffs and handoff chains.** `hand_off_to_agent` (`POST /api/v1/agent-handoffs`) gives
+  another agent a task to do in the background; the receiving agent runs as a task of the
+  person the work is for, never as either agent's owner. With `agent_handoff_chains` on, the
+  receiving agent may be any agent that person may use (owned or granted), and an agent
+  working on handed-off work may hand part of it on. The first handoff between two agents
+  waits for the person's one-time permission (`agent_handoff_permissions`); a handoff back to
+  an agent already in the chain is refused (`409 handoff_loop`); the chain is capped by
+  `agent_handoffs.max_chain`; and `POST /api/v1/agent-handoff-chains/{id}/stop` cancels every
+  task in the chain. A question to one of your own agents is a handoff whose result is the
+  answer; a question to someone else's agent is an Agent Exchange.
 
 ## Inbound triggers
 

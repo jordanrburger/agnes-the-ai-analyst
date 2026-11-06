@@ -5682,6 +5682,120 @@
         "title": "AgentFindingRules",
         "type": "object"
       },
+      "AgentHandoffCard": {
+        "description": "A permission request or the chain line a handoff post carries.",
+        "properties": {
+          "chain": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentHandoffChain"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "handoff_id": {
+            "title": "Handoff Id",
+            "type": "string"
+          },
+          "permission": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentHandoffPermission"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "handoff_id"
+        ],
+        "title": "AgentHandoffCard",
+        "type": "object"
+      },
+      "AgentHandoffChain": {
+        "description": "The agents a piece of work passed through, in order, and where it stands.",
+        "properties": {
+          "agents": {
+            "items": {
+              "$ref": "#/components/schemas/AgentHandoffChainAgent"
+            },
+            "title": "Agents",
+            "type": "array"
+          },
+          "chain_id": {
+            "title": "Chain Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "stoppable": {
+            "title": "Stoppable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "chain_id",
+          "agents",
+          "status",
+          "stoppable"
+        ],
+        "title": "AgentHandoffChain",
+        "type": "object"
+      },
+      "AgentHandoffChainAgent": {
+        "description": "One agent in a chain of handed-off work; ``openable`` is false for one this reader cannot open.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "openable": {
+            "title": "Openable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "openable"
+        ],
+        "title": "AgentHandoffChainAgent",
+        "type": "object"
+      },
+      "AgentHandoffPermission": {
+        "description": "Whether this reader allowed one agent to hand work to another.",
+        "properties": {
+          "from_agent": {
+            "title": "From Agent",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "to_agent": {
+            "title": "To Agent",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "from_agent",
+          "to_agent"
+        ],
+        "title": "AgentHandoffPermission",
+        "type": "object"
+      },
       "AgentIndexCounts": {
         "properties": {
           "knowledge": {
@@ -6106,7 +6220,8 @@
               "enum": [
                 "about",
                 "schedules",
-                "instructions"
+                "instructions",
+                "handoffs"
               ],
               "type": "string"
             },
@@ -26307,6 +26422,45 @@
         "title": "CertifiedQueryUpdateBody",
         "type": "object"
       },
+      "ChainAgent": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "openable": {
+            "title": "Openable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "openable"
+        ],
+        "title": "ChainAgent",
+        "type": "object"
+      },
+      "ChainListOut": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ChainOut"
+            },
+            "title": "Data",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "ChainListOut",
+        "type": "object"
+      },
       "ChainObservation": {
         "properties": {
           "balance_usd": {
@@ -26355,6 +26509,120 @@
           "observed_at"
         ],
         "title": "ChainObservation",
+        "type": "object"
+      },
+      "ChainOut": {
+        "properties": {
+          "agents": {
+            "items": {
+              "$ref": "#/components/schemas/ChainAgent"
+            },
+            "title": "Agents",
+            "type": "array"
+          },
+          "chain_id": {
+            "title": "Chain Id",
+            "type": "string"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "status": {
+            "enum": [
+              "working",
+              "waiting_for_permission",
+              "done",
+              "failed",
+              "denied",
+              "stopped",
+              "queued"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/ChainStep"
+            },
+            "title": "Steps",
+            "type": "array"
+          },
+          "stoppable": {
+            "title": "Stoppable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "chain_id",
+          "agents",
+          "status",
+          "stoppable",
+          "steps"
+        ],
+        "title": "ChainOut",
+        "type": "object"
+      },
+      "ChainStep": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "from_agent": {
+            "title": "From Agent",
+            "type": "string"
+          },
+          "goal": {
+            "title": "Goal",
+            "type": "string"
+          },
+          "handoff_id": {
+            "title": "Handoff Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "to_agent": {
+            "title": "To Agent",
+            "type": "string"
+          }
+        },
+        "required": [
+          "handoff_id",
+          "from_agent",
+          "to_agent",
+          "goal",
+          "status"
+        ],
+        "title": "ChainStep",
         "type": "object"
       },
       "ChangesOut": {
@@ -28930,6 +29198,16 @@
       "ChatMessage": {
         "description": "One persisted message; ``sources``, ``files`` and ``artifacts`` ride assistant rows only.",
         "properties": {
+          "agent_handoff": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentHandoffCard"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "agent_question": {
             "anyOf": [
               {
@@ -58772,7 +59050,10 @@
             "type": "string"
           },
           "status": {
-            "const": "handed_off",
+            "enum": [
+              "handed_off",
+              "needs_permission"
+            ],
             "title": "Status",
             "type": "string"
           },
@@ -58865,7 +59146,9 @@
               "working",
               "retrying",
               "done",
-              "failed"
+              "failed",
+              "waiting_for_permission",
+              "denied"
             ],
             "title": "Status",
             "type": "string"
@@ -87002,6 +87285,29 @@
           "user_id"
         ],
         "title": "PerUserSecretCoverage",
+        "type": "object"
+      },
+      "PermissionDecisionOut": {
+        "properties": {
+          "changed": {
+            "title": "Changed",
+            "type": "boolean"
+          },
+          "handoff_id": {
+            "title": "Handoff Id",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "handoff_id",
+          "state",
+          "changed"
+        ],
+        "title": "PermissionDecisionOut",
         "type": "object"
       },
       "PermissionRefreshJob": {
@@ -228237,9 +228543,231 @@
         ]
       }
     },
+    "/api/v1/agent-handoff-chains": {
+      "get": {
+        "description": "Your chains of handed-off work, newest first, narrowed to those started in one conversation (`session_id`) or those one agent took part in (`agent_id`): which agents passed the work on (`agents`, in order, with `openable` false for an agent you cannot open), each step and where the chain stands. Needs `agent_handoff_chains`.",
+        "operationId": "list_chains_api_v1_agent_handoff_chains_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "session_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Session Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "agent_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agent Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChainListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Chains",
+        "tags": [
+          "agent-handoffs"
+        ]
+      }
+    },
+    "/api/v1/agent-handoff-chains/{chain_id}": {
+      "get": {
+        "description": "One chain of handed-off work: the agents in order, each step and where it stands. Only the person the chain works for; anyone else gets `404 handoff_chain_not_found`. Needs `agent_handoff_chains`.",
+        "operationId": "get_chain_api_v1_agent_handoff_chains__chain_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chain_id",
+            "required": true,
+            "schema": {
+              "title": "Chain Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChainOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Chain",
+        "tags": [
+          "agent-handoffs"
+        ]
+      }
+    },
+    "/api/v1/agent-handoff-chains/{chain_id}/stop": {
+      "post": {
+        "description": "Stop a whole chain of handed-off work: every agent still working on it or waiting in it stops, handoffs waiting for your permission are dropped, and a note says what was stopped. Only the person the chain works for; anyone else gets `404 handoff_chain_not_found`. Needs `agent_handoff_chains`.",
+        "operationId": "stop_chain_api_v1_agent_handoff_chains__chain_id__stop_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chain_id",
+            "required": true,
+            "schema": {
+              "title": "Chain Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChainOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stop Chain",
+        "tags": [
+          "agent-handoffs"
+        ]
+      }
+    },
     "/api/v1/agent-handoffs": {
       "get": {
-        "description": "Work handed between one person's agents, newest first, with where each stands (`status`: `queued`, `working`, `retrying`, `done` with the `result`, `failed`) and the conversation the result goes to. From an agent's run: the handoffs this agent made or got, for its owner only. With a person's own sign-in: all handoffs between their agents.",
+        "description": "Work handed between one person's agents, newest first, with where each stands (`status`: `queued`, `working`, `retrying`, `done` with the `result`, `failed`, `waiting_for_permission`, `denied`) and the conversation the result goes to. From an agent's run: the handoffs this agent made or got, for its owner only. With a person's own sign-in: all handoffs between their agents.",
         "operationId": "list_handoffs_api_v1_agent_handoffs_get",
         "parameters": [
           {
@@ -228305,7 +228833,7 @@
         ]
       },
       "post": {
-        "description": "Hand work to another agent of the same owner and carry on, from a run of the handing agent. `agent` is the other agent's slug, id or name; `goal` says what to do and what done looks like; `context` is what it needs to know. The other agent works on it in the background as a task, as the owner, and its result is posted into the conversation where it was handed off (the owner's private conversation with the handing agent when that was a channel). From a run that holds a task, or an unattended run, the task waits for the result and continues with it (`waiting: true`): stop the run. Only the owner can hand work off: a turn someone else started is refused (`403 handoff_owner_only`). `404 handoff_agent_not_found` (with `candidates`), `403 handoff_agent_not_yours`, `422 handoff_to_self|goal_required|goal_too_long`, `409 handoff_agent_unavailable|handoff_depth_exceeded|handoff_from_answer_run`, `429 handoff_limit_open|handoff_daily_limit|handoff_budget_exhausted`.",
+        "description": "Hand work to another agent and carry on, from a run of the handing agent. The other agent is one of the same owner, or, with `agent_handoff_chains` on, any agent the person the run works for may use. `agent` is the other agent's slug, id or name; `goal` says what to do and what done looks like; `context` is what it needs to know. The other agent works on it in the background as a task, as the owner, and its result is posted into the conversation where it was handed off (the owner's private conversation with the handing agent when that was a channel). From a run that holds a task, or an unattended run, the task waits for the result and continues with it (`waiting: true`): stop the run. Only the owner can hand work off: a turn someone else started is refused (`403 handoff_owner_only`). `404 handoff_agent_not_found` (with `candidates`), `403 handoff_agent_not_yours`, `422 handoff_to_self|goal_required|goal_too_long`, `409 handoff_agent_unavailable|handoff_depth_exceeded|handoff_from_answer_run`, `429 handoff_limit_open|handoff_daily_limit|handoff_budget_exhausted`. With `agent_handoff_chains` on: the target may be any agent the person may use, handed-off work may be handed on, a first handoff between two agents answers `status: needs_permission` until the person allows it, and `409 handoff_loop|handoff_chain_too_long|handoff_chain_stopped`.",
         "operationId": "hand_off_api_v1_agent_handoffs_post",
         "parameters": [
           {
@@ -228364,6 +228892,136 @@
           }
         },
         "summary": "Hand Off",
+        "tags": [
+          "agent-handoffs"
+        ]
+      }
+    },
+    "/api/v1/agent-handoffs/{handoff_id}/allow": {
+      "post": {
+        "description": "Allow, once, an agent to hand work to another agent you use; this handoff starts now and later ones between the same two agents start without asking. Only the person the handoff works for, with their own sign-in; anyone else gets `404 handoff_not_found`. A handoff already decided answers `changed: false`. `409 handoff_agent_unavailable` when you can no longer use the receiving agent. Needs `agent_handoff_chains`.",
+        "operationId": "allow_handoff_api_v1_agent_handoffs__handoff_id__allow_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "handoff_id",
+            "required": true,
+            "schema": {
+              "title": "Handoff Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PermissionDecisionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Allow Handoff",
+        "tags": [
+          "agent-handoffs"
+        ]
+      }
+    },
+    "/api/v1/agent-handoffs/{handoff_id}/deny": {
+      "post": {
+        "description": "Refuse a handoff that waits for your permission; nothing is handed over, and an agent task waiting for it continues without it. Only the person the handoff works for; anyone else gets `404 handoff_not_found`. Needs `agent_handoff_chains`.",
+        "operationId": "deny_handoff_api_v1_agent_handoffs__handoff_id__deny_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "handoff_id",
+            "required": true,
+            "schema": {
+              "title": "Handoff Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PermissionDecisionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Deny Handoff",
         "tags": [
           "agent-handoffs"
         ]

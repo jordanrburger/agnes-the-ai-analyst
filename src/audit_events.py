@@ -1154,6 +1154,21 @@ CATALOG: dict[str, AuditEvent] = {
         "system",
         "Work one agent handed to another agent of the same owner finished, and the result went back to the first.",
     ),
+    "agent.handoff.allow": AuditEvent(
+        "agent.handoff.allow",
+        "mutation",
+        "A person allowed one agent to hand work to another agent they use, once for that pair of agents.",
+    ),
+    "agent.handoff.deny": AuditEvent(
+        "agent.handoff.deny",
+        "mutation",
+        "A person refused a handoff from one agent to another that waited for their permission.",
+    ),
+    "agent.handoff.stop": AuditEvent(
+        "agent.handoff.stop",
+        "mutation",
+        "A person stopped a whole chain of work agents had handed to one another.",
+    ),
     "broker_exchange_answer_write_rejected": AuditEvent(
         "broker_exchange_answer_write_rejected",
         "system",
