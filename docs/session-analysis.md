@@ -108,6 +108,19 @@ before anything else happens:
     first, so a steady stream of new sessions cannot keep an older one
     waiting forever. Unowned sessions wait until an admin assigns their
     client identity.
+  - **Prompt logging off.** With prompt logging off, the client still sends
+    the prompt and reply events, with a placeholder for the text: Claude Code
+    (measured on 2.1.318) sends `<REDACTED>` for the prompt and the reply,
+    and Codex (0.166.0) sends `[REDACTED]` for the prompt. The store pass
+    treats either value as no text, so a session made only of placeholders
+    holds no conversation and costs no call.
+  - **Claimed owners feed no organization memory.** A session attributed on
+    the client's own word (`owner_source = 'client'`: a shared token and the
+    client's `user.email`) gets facets, but its knowledge signals are dropped
+    before the row is stored and no memory signal is captured from it.
+    Memory comes only from an owner a token, an upload, an admin assignment
+    or `agnes.user` vouches for. When such an owner later arrives, the
+    session's revision changes and the next pass captures its signals.
   - **Ledger.** `session_processor_state` under the processor name
     `facets-store`, keyed by `legacy_key`, with the fingerprint
     `r<revision>:<owner>` and the facets `version` inside it. Any write to
@@ -123,7 +136,9 @@ before anything else happens:
     telemetry and has that very file merged in (`has_file`, and the
     session's `legacy_key` is the file's key). A file the merge refused, for
     example because another person's verified telemetry holds the session
-    id, is analysed by the file driver as before. After a merge the store holds the union of both producers,
+    id, is analysed by the file driver under its own `<directory>/<file>`
+    key rather than the session id, so it cannot replace the facet row of the
+    person whose session the store holds. After a merge the store holds the union of both producers,
     with the file's full text. A file that lands after telemetry replaces the
     telemetry rows' timestamps, so `conversation_end` can move by a few
     seconds and the conversation is re-extracted once, on the merged

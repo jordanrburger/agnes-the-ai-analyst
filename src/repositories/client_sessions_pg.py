@@ -1138,8 +1138,8 @@ class ClientSessionsPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        "select s.id, s.client, s.client_session_id, s.legacy_key, s.owner_user_id, s.revision, "
-                        "s.has_file "
+                        "select s.id, s.client, s.client_session_id, s.legacy_key, s.owner_user_id, s.owner_source, "
+                        "s.revision, s.has_file "
                         "from client_sessions s left join session_processor_state p "
                         "on p.processor_name = :ledger and p.session_file = s.legacy_key "
                         "where s.has_telemetry and s.legacy_key is not null and s.owner_user_id is not null "

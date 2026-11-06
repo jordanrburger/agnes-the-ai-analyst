@@ -33,11 +33,20 @@ QUIET_PERIOD = timedelta(minutes=30)
 _FAILED_PREFIX = "failed:"
 _UPLOAD_ONLY_PREFIX = "upload-only:"
 _COUNTERS = ("scanned", "processed", "skipped", "capped", "errors", "items_extracted")
+_LOGGING_OFF_PLACEHOLDERS = frozenset({"<REDACTED>", "[REDACTED]"})
+_CLAIMED_BY_CLIENT = "client"
+
+
+def _logged(row: Mapping[str, Any]) -> Mapping[str, Any]:
+    content = row.get("content")
+    if isinstance(content, str) and content.strip() in _LOGGING_OFF_PLACEHOLDERS:
+        return {**row, "content": None}
+    return row
 
 
 def record_from_store(session: Mapping[str, Any], rows: Sequence[Mapping[str, Any]]) -> ConversationRecord:
     turns = legacy_turns(
-        rows,
+        [_logged(row) for row in rows],
         client_session_id=session["client_session_id"],
         include_agents=False,
         client=session["client"],
@@ -75,6 +84,10 @@ def _store_holds_more(
     return any(count > said[message] for message, count in telemetry.items())
 
 
+def _feeds_memory(session: Mapping[str, Any]) -> bool:
+    return session.get("owner_source") != _CLAIMED_BY_CLIENT
+
+
 def _analyse_upload(
     processor: FacetsProcessor, session: Mapping[str, Any], path: Path, store: Any, ledger: Any, username: str
 ) -> tuple[ProcessorResult, str]:
@@ -105,7 +118,10 @@ def _analyse_upload(
 
     try:
         result = processor.analyse(
-            record, force=not analysed, arrived_at=datetime.fromtimestamp(path.stat().st_mtime, UTC)
+            record,
+            force=not analysed,
+            arrived_at=datetime.fromtimestamp(path.stat().st_mtime, UTC),
+            capture_memory=_feeds_memory(session),
         )
     except MemoryCaptureIncomplete:
         record_file_read(1)
@@ -167,7 +183,11 @@ def run_store_sessions(
             token = TICK_DEADLINE.set(deadline)
             try:
                 if upload is None:
-                    result = processor.analyse(record_from_store(session, store.events(session["id"])), force=True)
+                    result = processor.analyse(
+                        record_from_store(session, store.events(session["id"])),
+                        force=True,
+                        capture_memory=_feeds_memory(session),
+                    )
                 else:
                     result, fingerprint = _analyse_upload(processor, session, upload, store, ledger, username)
             except Exception as exc:

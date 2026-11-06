@@ -54,6 +54,13 @@ def store_owns_file(session_key: str, file_name: str, turns: Sequence[Mapping[st
     return bool(session["has_telemetry"] and session["has_file"] and session["legacy_key"] == session_key)
 
 
+def held_by_another_owner(client_session_id: str, user_id: str | None) -> bool:
+    if not repositories.use_pg():
+        return False
+    owners = repositories.client_sessions_repo().owners_by_client_session_id([client_session_id])
+    return any(owner is not None and owner != user_id for owner in owners.get(client_session_id, ()))
+
+
 def uploaded_file_path(session_key: str) -> Path | None:
     directory, _, name = session_key.rpartition("/")
     if not directory or "/" in directory or not name:

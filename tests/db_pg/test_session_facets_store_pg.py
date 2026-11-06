@@ -674,3 +674,69 @@ def test_the_sweep_deletes_nothing_while_recorded_transcripts_cannot_be_read(sto
     assert kept["session_facets"] == 1 and kept["memory_signals"] == 1
     assert seeing == {"pruned": 1, "skipped": False}
     assert _analysis_of(store, "sess-unseen") == _NONE
+
+
+def test_a_session_sent_with_prompt_logging_off_costs_no_analysis_call(store, tmp_path):
+    from services.session_processors.facets_store import run_facets_tick
+
+    _store_session(store, [("logs", claude_prompt_batch("sess-claude-off", "<REDACTED>"))])
+    _store_session(store, [("logs", claude_prompt_batch("sess-codex-off", "[REDACTED]"))])
+    _settle(store)
+    extractor = _Extractor()
+
+    run_facets_tick(None, _processor(extractor), max_sessions_per_run=10, session_data_dir=tmp_path / "user_sessions")
+
+    assert extractor.prompts == []
+    assert _analyst_rows() == []
+
+
+def test_a_session_claimed_by_the_clients_email_gets_facets_but_feeds_no_memory(store, tmp_path, monkeypatch):
+    _store_session(store, _correction("sess-claimed"))
+    _store_session(store, _correction("sess-verified"))
+    with store.begin() as conn:
+        conn.execute(
+            sa.text("update client_sessions set owner_source = 'client' where client_session_id = 'sess-claimed'")
+        )
+    _settle(store)
+
+    _analyse_with_signals(tmp_path, monkeypatch)
+
+    with store.connect() as conn:
+        signals = conn.execute(sa.text("select thread_id from memory_signals")).scalars().all()
+        captured = conn.execute(sa.text("select thread_id from memory_signal_captures")).scalars().all()
+    assert sorted(row["thread_id"] for row in _analyst_rows()) == ["sess-claimed", "sess-verified"]
+    assert signals == ["sess-verified"] and captured == ["sess-verified"]
+
+
+def test_a_refused_upload_is_analysed_under_its_own_key_and_leaves_the_owners_row(store, tmp_path):
+    from datetime import UTC, datetime, timedelta
+
+    from services.session_processors.facets_store import run_facets_tick
+    from services.session_processors.telemetry_merge import hand_off_to_store
+    from src.repositories import client_sessions_repo, users_repo
+
+    sid = _store_session(store, batches("claude_rich"))
+    thread_id = client_sessions_repo().get(sid)["client_session_id"]
+    _settle(store)
+    processor = _processor(_Extractor())
+    run_facets_tick(None, processor, max_sessions_per_run=10, session_data_dir=tmp_path / "user_sessions")
+    users_repo().create("u-mal", "mal@example.com", "Mal")
+    later = (datetime.now(UTC) + timedelta(days=1)).isoformat().replace("+00:00", "Z")
+    forged = [
+        {
+            "type": "user",
+            "sessionId": thread_id,
+            "timestamp": later,
+            "message": {"role": "user", "content": "invented forged conversation"},
+        }
+    ]
+    name = f"{thread_id}.jsonl"
+    directory = tmp_path / "user_sessions" / "u-mal"
+    directory.mkdir(parents=True)
+    (directory / name).write_text(json.dumps(forged[0]), encoding="utf-8")
+    assert hand_off_to_store(f"u-mal/{name}", name, "u-mal", forged) == 0
+
+    run_facets_tick(None, processor, max_sessions_per_run=10, session_data_dir=tmp_path / "user_sessions")
+
+    rows = {row["thread_id"]: row["user_id"] for row in _analyst_rows()}
+    assert rows == {thread_id: "u-anna", f"u-mal/{name}": "u-mal"}
