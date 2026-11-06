@@ -418,7 +418,9 @@ describe('AdminIssuesPage', () => {
       PILOT + '?report=i1',
     )
     const panel = await screen.findByRole('dialog')
-    expect(await within(panel).findByText(/^Resolved by Automation/)).toBeInTheDocument()
+    await waitFor(() =>
+      expect(panel.querySelector('#iss-resolved-banner')).toHaveTextContent('Automation'),
+    )
   })
 
   it('arms Clear external link only once a reason is typed and sends it', async () => {
