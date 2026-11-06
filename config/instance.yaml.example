@@ -1908,14 +1908,6 @@ extraction:
     # switch); on with no amount caps nothing.
     # spend_cap_enabled: false
     # daily_spend_cap_usd: 50
-    # Read a long markdown table in parts (the extraction_facts_table_parts
-    # switch, off by default): a table with more than `table_part_rows` rows,
-    # or more than `table_part_chars` characters of rows, is cut into slices,
-    # each with the table's header row, and each slice is one model call. The
-    # facts are merged under the one document. Both read on every pass.
-    # table_parts_enabled: false
-    # table_part_rows: 50
-    # table_part_chars: 10000
 
     # Let fact extraction run WHILE a crawl is still going, without an
     # external script: after every N successfully ingested files (and once

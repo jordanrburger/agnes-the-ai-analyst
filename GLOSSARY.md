@@ -143,6 +143,10 @@ _Avoid_: Extraction (unqualified), facts extraction, knowledge extraction
 One execution of Claim Extraction over a set of Documents.
 _Avoid_: Facts pass, run, job
 
+**Table Part**:
+One slice of a long table in a Document, read by its own Claim Extraction call: a run of the table's rows, preceded by the Document's opening text and the table's header row. The Claims of every Table Part belong to the one Document.
+_Avoid_: Chunk, slice, page, batch
+
 **Claim Producer**:
 Anything that sends Claims to Graph Ingest: Agnes's own Claim Extraction or an external pipeline.
 _Avoid_: Producer (unqualified), caller, crawler

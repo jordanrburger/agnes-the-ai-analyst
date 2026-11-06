@@ -26,6 +26,7 @@ class TablePart(NamedTuple):
     total: int
     custom_id: str
     cache_suffix: str
+    limits: tuple[int, int]
 
 
 def _positive_setting(key: str, default: int) -> int:
@@ -157,6 +158,7 @@ def with_table_parts(work: _Work, *, text: str, metadata: dict[str, Any], limits
                 total=count,
                 custom_id=f"{work.file_id}__p{index}",
                 cache_suffix=f"part:{index}/{count}:" + hashlib.sha256(part_text.encode("utf-8")).hexdigest(),
+                limits=limits,
             ),
         )
         for index, part_text in enumerate(texts)
@@ -227,6 +229,9 @@ def note_submitted(work: _Work, entry: dict[str, Any], retry_parts: list[tuple[_
     if not work.parts:
         return
     entry["parts"] = len(work.parts)
+    first = work.parts[0].part
+    if first is not None:
+        entry["part_limits"] = list(first.limits)
     if retry_parts is not None:
         entry["retry_parts"] = {str(part.part.position): len(failures) for part, failures in retry_parts if part.part}
 
@@ -343,7 +348,8 @@ class SplitBatchCollector:
         requeue: Callable[..., None],
         sync_retry: Callable[..., str],
         record_message: Callable[[str, Any], str],
-        load_work: Callable[[str], tuple[_Work, bool] | None],
+        load_work: Callable[[str, tuple[int, int] | None], tuple[_Work, bool] | None],
+        limits: tuple[int, int] | None,
         pending_retries: list[PendingRetry],
         docs_state: dict[str, Any],
         batch_attempts: dict[str, int],
@@ -361,6 +367,7 @@ class SplitBatchCollector:
         self.sync_retry = sync_retry
         self.record_message = record_message
         self.load_work = load_work
+        self.limits = limits
         self.pending_retries = pending_retries
         self.docs_state = docs_state
         self.batch_attempts = batch_attempts
@@ -397,7 +404,9 @@ class SplitBatchCollector:
         if failure is not None:
             self.requeue(file_id, reason=failure[0], permanent=failure[1])
             return "failed" if failure[1] else "requeued"
-        loaded = self.load_work(file_id)
+        recorded = entry.get("part_limits")
+        limits = (int(recorded[0]), int(recorded[1])) if isinstance(recorded, list) and len(recorded) == 2 else None
+        loaded = self.load_work(file_id, limits or self.limits)
         if loaded is None:
             self.docs_state.pop(file_id, None)
             self.batch_attempts.pop(file_id, None)
