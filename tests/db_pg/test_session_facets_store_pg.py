@@ -471,3 +471,41 @@ def test_switched_off_a_merged_file_with_an_earlier_turn_is_read_though_the_end_
 
     assert len(extractor.prompts) == 2
     assert "EARLIER-TURN" in extractor.prompts[1]
+
+
+_INVENTED_JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJpbnZlbnRlZCJ9.c2lnbmF0dXJlLWludmVudGVk"
+
+
+def test_a_token_in_telemetry_content_is_scrubbed_before_it_is_stored_or_analysed(store, tmp_path):
+    from services.session_processors.facets_store import run_facets_tick
+    from src.session_telemetry.claude_code import events_from_spans
+    from src.session_telemetry.otlp import Span
+
+    _store_session(store, [("logs", claude_prompt_batch("sess-secret", f"please use token {_INVENTED_JWT} now"))])
+    _settle(store)
+    extractor = _Extractor()
+    run_facets_tick(None, _processor(extractor), max_sessions_per_run=10, session_data_dir=tmp_path / "user_sessions")
+    with store.connect() as conn:
+        stored = (
+            conn.execute(sa.text("select coalesce(content, '') || attrs::text from client_session_events"))
+            .scalars()
+            .all()
+        )
+    call, _ = events_from_spans(
+        [
+            Span(
+                service="claude-code",
+                resource={},
+                name="claude_code.tool",
+                attrs={"session.id": "s1", "tool_use_id": "t1", "full_command": f"curl -H 'Bearer {_INVENTED_JWT}'"},
+                start_ns=1_000_000_000,
+                end_ns=2_000_000_000,
+                events=(),
+            )
+        ]
+    )
+
+    assert len(extractor.prompts) == 1 and _INVENTED_JWT not in extractor.prompts[0]
+    assert "[REDACTED-JWT]" in extractor.prompts[0]
+    assert stored and not any(_INVENTED_JWT in row for row in stored)
+    assert call.attrs["command"] == "curl -H 'Bearer [REDACTED-JWT]'"
