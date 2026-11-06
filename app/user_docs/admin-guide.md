@@ -906,7 +906,10 @@ Permanently deleting an account deletes the telemetry sessions it owns.
 Sessions follow the transcript retention window
 (`retention.session_transcripts_days` in
 [Instance settings](/admin/server-config)), counted from the last data
-received for a session; raw received batches are kept for 7 days.
+received for a session; raw received batches are kept for 7 days. A
+session's analysis (its facets, memory signals and proposal evidence) is
+deleted with it, unless another session or uploaded transcript still holds
+the same session id.
 
 ### Where telemetry sessions appear
 

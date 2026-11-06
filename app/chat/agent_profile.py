@@ -126,6 +126,29 @@ Write American English in every reply and every document you produce —
 default. This is a platform convention, not a per-persona choice.
 """
 
+RESPONSE_STYLE_RAILS = """
+
+---
+
+## How to answer
+
+Agnes adds this section to every agent; it holds regardless of the persona
+above.
+
+- Lead with the answer in one or two sentences. No preamble, no restating the question.
+- Keep it under about 120 words unless the user asks for detail or the task needs a table, code or a list of records.
+- Don't narrate your process ("Let me check…"). The steps are shown separately.
+- Don't repeat in prose what a table or chart already shows. One line of interpretation is enough.
+- At most one caveat, and only when it changes how to read the result.
+- No closing summary and no generic offers of more help. An offer another section asks for, such as reporting an issue or checking a definition, still belongs in the answer.
+"""
+
+
+def _response_style_rails() -> str:
+    from app.switches import switch_value
+
+    return RESPONSE_STYLE_RAILS if switch_value("short_answers") else ""
+
 #: Open-period date-bound rail (TEAG-221), appended right after
 #: :data:`WRITING_LOCALE_RAILS`, ungated for the same reason that one is:
 #: a named agent's persona REPLACES the workspace CLAUDE.md
@@ -1071,6 +1094,7 @@ def build_profile(
     claude_md = system_prompt + _tone_and_greeting(agent_row, surface) + _self_setup_section(agent_row)
     claude_md += DATA_ACCESS_RAILS
     claude_md += WRITING_LOCALE_RAILS
+    claude_md += _response_style_rails()
     claude_md += PERIOD_BOUND_RAILS
     if graph_enabled_for(agent_row):
         claude_md += FACTS_ACCESS_RAILS

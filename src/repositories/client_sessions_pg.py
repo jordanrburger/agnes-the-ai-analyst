@@ -1148,8 +1148,8 @@ class ClientSessionsPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        "select s.id, s.client, s.client_session_id, s.legacy_key, s.owner_user_id, s.revision, "
-                        "s.has_file "
+                        "select s.id, s.client, s.client_session_id, s.legacy_key, s.owner_user_id, s.owner_source, "
+                        "s.revision, s.has_file "
                         + _ANALYSIS_PENDING
                         + "order by greatest(s.last_received_at, coalesce(p.processed_at, s.last_received_at)), s.id"
                     ),
@@ -1969,7 +1969,7 @@ class ClientSessionsPgRepository:
                 ).scalars()
             )
 
-    def purge_owner(self, user_id: str, email: str | None = None) -> int:
+    def purge_owner(self, user_id: str, email: str | None = None, *, removed: list[str] | None = None) -> int:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
@@ -1995,7 +1995,10 @@ class ClientSessionsPgRepository:
                     {"ids": personal},
                 )
             sessions = conn.execute(
-                sa.text("delete from client_sessions where owner_user_id = :u returning id, part, legacy_key"),
+                sa.text(
+                    "delete from client_sessions where owner_user_id = :u "
+                    "returning id, part, legacy_key, client_session_id"
+                ),
                 {"u": user_id},
             ).all()
             _delete_session_events(conn, [(row.id, row.part) for row in sessions])
@@ -2005,9 +2008,13 @@ class ClientSessionsPgRepository:
             conn.execute(sa.text("delete from telemetry_batches where owner_user_id = :u"), {"u": user_id})
             conn.execute(sa.text("delete from otlp_inbox where user_id = :u"), {"u": user_id})
             conn.execute(sa.text("delete from private_client_sessions where user_id = :u"), {"u": user_id})
+        if removed is not None:
+            removed.extend(row.client_session_id for row in sessions)
         return len(sessions)
 
-    def prune_sessions(self, retention_days: int, *, now: datetime | None = None) -> int:
+    def prune_sessions(
+        self, retention_days: int, *, now: datetime | None = None, removed: list[str] | None = None
+    ) -> int:
         if retention_days <= 0:
             return 0
         cutoff = _utc(now) - timedelta(days=retention_days)
@@ -2017,9 +2024,13 @@ class ClientSessionsPgRepository:
                 {"cutoff": cutoff},
             ).scalars()
             parts = list(months)
-        removed = sum(self._prune_month(part, cutoff) for part in parts)
+        pruned: list[str] = []
+        for part in parts:
+            pruned.extend(self._prune_month(part, cutoff))
         self._drop_months_ended_before(cutoff.date())
-        return removed
+        if removed is not None:
+            removed.extend(pruned)
+        return len(pruned)
 
     def drop_batches_before(self, day: date) -> int:
         return sum(
@@ -2028,12 +2039,12 @@ class ClientSessionsPgRepository:
             if lower < day
         )
 
-    def _prune_month(self, part: date, cutoff: datetime) -> int:
+    def _prune_month(self, part: date, cutoff: datetime) -> list[str]:
         with self._engine.begin() as conn:
             deleted = conn.execute(
                 sa.text(
                     "delete from client_sessions where part = :p and last_received_at < :cutoff "
-                    "returning id, legacy_key, has_file"
+                    "returning id, legacy_key, has_file, client_session_id"
                 ),
                 {"p": part, "cutoff": cutoff},
             ).all()
@@ -2048,7 +2059,7 @@ class ClientSessionsPgRepository:
             ).scalar_one()
             if remaining or _month(part)[1] > cutoff.date():
                 _delete_session_events(conn, [(sid, part) for sid in ids])
-        return len(ids)
+        return [row.client_session_id for row in deleted]
 
     def _drop_months_ended_before(self, day: date) -> None:
         for lower in self._partitions("client_session_events"):

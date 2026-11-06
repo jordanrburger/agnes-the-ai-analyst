@@ -113,6 +113,26 @@ ignores period and qualifier, so read `period_kept` and `qualifier_kept` next to
 prompt's size, without touching a stack or a provider. `truncated_replies` and `truncated_documents` in the build's output
 and manifest name the documents whose facts ran past extraction's output cap.
 
+**Finding out why facts were lost.** The build saves only the facts that survive, not the replies or the quotes the product's
+quote check dropped. `sample-extraction` extracts a list of documents again on the same stack, with the pinned build's
+ontology. It refuses if the extraction prompt's fingerprint differs from the build's. It keeps every raw reply and names each
+failed quote's kind:
+
+- `in_text_but_rejected`: the quote is in the text but the check refused it, such as a table row starting with `|` or a bare
+  `$120`.
+- `spacing_changed`: the quote matches once runs of whitespace are collapsed, pipes kept.
+- `pipes_changed`: the quote matches only once pipes are ignored too, such as a pipe left out or added at a cell edge.
+  The product's repair step treats whitespace as flexible but a pipe as exact, so these are what it can't rescue.
+- `not_in_text`: a paraphrase.
+
+It also gives each truth fact of the document one of three outcomes: `kept`, `emitted_then_dropped` or `not_emitted`.
+`--documents` is a file with one document id per line. `--plan-only` prints the estimate first. A stopped run resumes from
+`sample.jsonl`.
+
+```bash
+.venv/bin/python -m scripts.eval.run_eval sample-extraction --lock <pinned lock> --documents <ids.txt> --provider scripted --max-usd 0 --base-url http://127.0.0.1:8775 --instance-dir .bench-runs/stub/instance --out <dir>
+```
+
 **On a stack.** `prove` uploads and indexes every document on the stub stack, then times search. It's the check that the
 stack can take this size:
 

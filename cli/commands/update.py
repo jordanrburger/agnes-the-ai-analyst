@@ -807,7 +807,7 @@ def _step_grok_bot_skills(*, report: list[dict]) -> None:
     from cli.profile import DEFAULT_PROFILE, active_profile
 
     library = grok_bot_skills.library_dir()
-    if library is None or GROK_BOT_SKILLS not in cached_server_features():
+    if library is None or not grok_bot_skills.opted_in() or GROK_BOT_SKILLS not in cached_server_features():
         return
     profile = active_profile()
     if profile != DEFAULT_PROFILE:

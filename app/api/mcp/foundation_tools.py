@@ -968,6 +968,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "my_schedule_set",
     "my_schedule_delete",
     "my_task_start",
+    "create_agent_from_conversation",
     "my_settings_get",
     "my_settings_update",
     "my_settings_undo",
@@ -2280,6 +2281,12 @@ def feature_hidden_tool_names() -> frozenset[str]:
 
     if not chief_of_staff_enabled():
         hidden.update(CHIEF_OF_STAFF_TOOLS)
+    from app.chat.agent_conversations import conversations_enabled
+    from app.instance_config import get_agent_profiles_enabled
+    from src.agent_chat_setup.switch import enabled as agent_chat_setup_enabled
+
+    if not agent_chat_setup_enabled() or not conversations_enabled() or not get_agent_profiles_enabled():
+        hidden.add("create_agent_from_conversation")
     try:
         from src.agent_exchanges.settings import enabled as agent_exchanges_enabled
 
@@ -4669,6 +4676,58 @@ def register_foundation_tools(
                 if detail.get(key):
                     denied[key] = detail[key]
         return denied
+
+    @tool(read_only=False, idempotent=True)
+    async def create_agent_from_conversation(
+        key: str,
+        name: str = "",
+        instructions: str = "",
+        knowledge: list[str] | None = None,
+        plugins: list[str] | None = None,
+        connections: list[str] | None = None,
+        description: str = "",
+        role: str = "",
+        tone: str = "",
+        template_entity_id: str = "",
+    ) -> dict:
+        """Create the lasting agent the person asks for in this live chat (web, Slack or Teams). Use only
+        for an explicit request to create an agent. `name` is its display name; leave it empty when the
+        person gave none and the agent gets a generated one they can rename. `instructions` describes
+        its continuing responsibility and may stay empty. Choose a short stable `key` for this creation
+        and reuse it on retry.
+
+        Resolve named knowledge with `library_list(tab="knowledge", query=...)` and confirm its kind and
+        id with `library_show(kind=..., item_id=...)`; pass only confirmed ids. Pass specific knowledge,
+        plugin and connection ids the person may use; omitted lists give it no resources. A template
+        supplies defaults through `template_entity_id`. The server derives the owner from the verified
+        human turn, checks each resource against that person's access and this session's current scope,
+        and saves a ready agent with selected scope and its lasting conversation. Return the agent's
+        name and a link to its conversation: `web_url` (absolute, needed in Slack and Teams) when present,
+        else `url`. This creates no schedule or unattended
+        approvals. Scheduled, delegated, co-session and non-human turns are refused.
+
+        Mirrors ``POST /api/v1/conversational-agents``.
+        """
+        payload: dict[str, Any] = {"key": key}
+        for field, value in (("knowledge", knowledge), ("plugins", plugins), ("connections", connections)):
+            if value is not None:
+                payload[field] = value
+        for field, value in (
+            ("name", name),
+            ("instructions", instructions),
+            ("description", description),
+            ("role", role),
+            ("tone", tone),
+            ("template_entity_id", template_entity_id),
+        ):
+            if value.strip():
+                payload[field] = value
+        status, data = await _wallet_call("POST", "/api/v1/conversational-agents", json_body=payload)
+        if status in (200, 201):
+            return {"status": "created" if data.get("created") else "existing", **data}
+        detail = data.get("detail") if isinstance(data, dict) else None
+        reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
+        return {"status": "denied", "reason": reason or f"http_{status}", "detail": detail}
 
     @tool(read_only=True)
     async def my_settings_get() -> dict:

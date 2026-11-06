@@ -241,6 +241,45 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="short_answers",
+        purpose="rollout",
+        issue=6725,
+        introduced="2026-11-06",
+        config_keys=("features", "short_answers"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The shipped workspace prompt gains a \"How to answer\" section: the default chat agent leads with the "
+            "answer, stays under about 120 words unless asked for detail, and drops process narration, repeated "
+            "table contents and closing summaries. Agents with their own instructions get the same rule appended. "
+            "Off: neither is added."
+        ),
+    ),
+    Switch(
+        name="agent_chat_setup",
+        purpose="rollout",
+        issue=6753,
+        introduced="2026-11-06",
+        config_keys=("features", "agent_chat_setup"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A person can ask an agent in a live chat (web, Slack or Teams) to create a new agent for them: "
+            "the `create_agent_from_conversation` MCP tool and `POST /api/v1/conversational-agents`. The new "
+            "agent is ready, owned by the person, never reaches beyond the person's and the current agent's "
+            "access, and gets a generated name when none is given. Scheduled, delegated and shared turns are "
+            "refused. Off: the tool is hidden and the route answers 404."
+        ),
+    ),
+    Switch(
         name="semantic_drafter_access",
         purpose="rollout",
         issue=6583,
@@ -258,6 +297,26 @@ SWITCHES: tuple[Switch, ...] = (
             "POST /api/admin/semantic-coverage/drafter-access lets an admin grant the 'Semantic drafter' system "
             "group those packages, so the next auto-draft sweep drafts the tables. Off: coverage rows carry no "
             "drafter_access and the grant route answers 404; the sweep still skips tables it cannot read."
+        ),
+    ),
+    Switch(
+        name="mcp_edge_identity",
+        purpose="rollout",
+        issue=6723,
+        introduced="2026-11-06",
+        config_keys=("features", "mcp_edge_identity"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The streamable MCP endpoint trusts a signed identity assertion from an identity-aware edge proxy "
+            "(for example Cloudflare Access): a request carrying an assertion for the configured "
+            "mcp_edge_identity audience runs as the matching active user, through a short-lived token of the "
+            "edge client, which sees only allowlisted read-only tools; every call is audited. Off: the "
+            "assertion header is ignored and the endpoint accepts only its own OAuth tokens and PATs."
         ),
     ),
     Switch(
@@ -3972,11 +4031,13 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "On a Grok Bot computer, `agnes update` copies the skills of the person's marketplace plugins into the "
-            "Bot's own skill folder (`~/agent-data/workflows/`), refreshes them on every run and removes the ones it "
-            "wrote that the person no longer has. Off: nothing is written there. Advertised to the CLI as the "
-            "`grok-bot-skills` token of the `X-Agnes-Accepts` header; the CLI applies it on its next `agnes update`. "
-            "Also shows the Grok Bot tile and its setup prompt under *Which agent are you using?* on Home."
+            "Rollout gate for Grok Bot. Shows the Grok Bot tile and its setup prompt under *Which agent are you using?* "
+            "on Home and advertises the `grok-bot-skills` token of the `X-Agnes-Accepts` header. A Bot copies skills only "
+            "when it was set up with the *Copy my skills into the Bot* option, which makes it opt itself in with "
+            "`~/.agnes/grok-bot-skills`; for such a Bot `agnes update` copies the skills of the person's marketplace "
+            "plugins into its skill folder (`~/agent-data/workflows/`), refreshes them on every run and removes the ones "
+            "it wrote that the person no longer has. Any other Bot's skill folder is left alone. Off: no tile and "
+            "nothing is written there."
         ),
     ),
     Switch(
@@ -4674,6 +4735,25 @@ SWITCHES: tuple[Switch, ...] = (
             "graph can pass the time limit), and corrections and ingest reports narrow to what the admin can read. "
             "Turning it off does not undo that "
             "until `agnes admin graph records remove` has run for both kinds."
+        ),
+    ),
+    Switch(
+        name="everyone_plugins_automatic",
+        purpose="rollout",
+        issue=6669,
+        introduced="2026-11-05",
+        config_keys=("features", "everyone_plugins_automatic"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A marketplace plugin granted to Everyone is in every account's stack, so the agents of every account "
+            "(a Grok Bot, Claude Code) get it without the person turning on Agents use it in the Library. A grant to "
+            "any narrower group keeps the opt-in. Off: a plugin granted to Everyone at the Optional tier waits for "
+            "each person to add it, as before. Read on every request."
         ),
     ),
 )

@@ -2772,3 +2772,18 @@ studio:
 # /admin/server-config, read on every call.
 # session_telemetry:
 #   required_for_groups: ["Contractors"]
+
+
+# Identity from an identity-aware edge proxy (e.g. Cloudflare Access) in front
+# of the streamable MCP endpoint. Inert unless the `mcp_edge_identity` switch
+# (features.mcp_edge_identity) is on and jwks_url, issuer, audience and
+# allowed_email_domains are all set. Read on every request. See
+# docs/auth-mcp-edge-identity.md.
+# mcp_edge_identity:
+#   header: Cf-Access-Jwt-Assertion
+#   request_id_header: Cf-Ray
+#   jwks_url: https://<team>.cloudflareaccess.com/cdn-cgi/access/certs
+#   issuer: https://<team>.cloudflareaccess.com
+#   audience: <application AUD tag>
+#   allowed_email_domains: [example.com]
+#   tool_allowlist: [whoami]
