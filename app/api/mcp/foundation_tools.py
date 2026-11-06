@@ -4694,7 +4694,8 @@ def register_foundation_tools(
         supplies defaults through `template_entity_id`. The server derives the owner from the verified
         human turn, checks each resource against that person's access and this session's current scope,
         and saves a ready agent with selected scope and its lasting conversation. Return the agent's
-        name and `url` so the person can continue with it. This creates no schedule or unattended
+        name and a link to its conversation: `web_url` (absolute, needed in Slack and Teams) when present,
+        else `url`. This creates no schedule or unattended
         approvals. Scheduled, delegated, co-session and non-human turns are refused.
 
         Mirrors ``POST /api/v1/conversational-agents``.

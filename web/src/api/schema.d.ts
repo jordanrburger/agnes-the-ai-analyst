@@ -49713,6 +49713,8 @@ export interface components {
             slug: string;
             /** Url */
             url: string;
+            /** Web Url */
+            web_url?: string | null;
         };
         /** ConversationalAgentRequest */
         ConversationalAgentRequest: {

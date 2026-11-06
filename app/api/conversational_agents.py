@@ -82,6 +82,7 @@ class ConversationalAgentOut(BaseModel):
     name: str
     conversation_id: str
     url: str
+    web_url: str | None = None
     created: bool
 
 
@@ -164,6 +165,13 @@ def _validate_scope(
                 or (not purchased and source_id not in allowed_connections)
             ):
                 raise scope_item_refused("connection", source_id)
+
+
+def _web_url(path: str) -> str | None:
+    from app.auth.public_url import shareable_origin
+
+    origin = shareable_origin()
+    return f"{origin}{path}" if origin else None
 
 
 def _inherited_policy(source_agent_id: str, connections: list[str]) -> dict[str, Any]:
@@ -334,6 +342,7 @@ def create_from_conversation(
             "name": created["name"],
             "conversation_id": conversation.id,
             "url": f"/chat?session={quote(conversation.id, safe='')}",
+            "web_url": _web_url(f"/chat?session={quote(conversation.id, safe='')}"),
             "created": True,
         }
         _hold_lease(replay, key, owner_id, witness["agent_id"], lease)
