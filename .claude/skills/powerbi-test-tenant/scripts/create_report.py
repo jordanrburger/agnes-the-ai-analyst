@@ -60,14 +60,7 @@ def report_json(visuals: dict[str, list[str]]) -> dict:
     }
 
 
-def ensure_report(fc, ws_id: str, model_id: str, report: dict) -> str:
-    existing = [
-        r
-        for r in fc.get(f"{pbi.FABRIC_API}/workspaces/{ws_id}/reports").json()["value"]
-        if r["displayName"] == report["name"]
-    ]
-    if existing:
-        return existing[0]["id"]
+def report_definition(model_id: str, report: dict) -> dict:
     pbir = {
         "version": "1.0",
         "datasetReference": {
@@ -81,16 +74,26 @@ def ensure_report(fc, ws_id: str, model_id: str, report: dict) -> str:
             }
         },
     }
-    body = {
-        "displayName": report["name"],
-        "definition": {
-            "parts": [
-                {"path": "definition.pbir", "payload": enc(pbir), "payloadType": "InlineBase64"},
-                {"path": "report.json", "payload": enc(report_json(report["visuals"])), "payloadType": "InlineBase64"},
-            ]
-        },
+    return {
+        "parts": [
+            {"path": "definition.pbir", "payload": enc(pbir), "payloadType": "InlineBase64"},
+            {"path": "report.json", "payload": enc(report_json(report["visuals"])), "payloadType": "InlineBase64"},
+        ]
     }
-    r = wait_lro(fc, fc.post(f"{pbi.FABRIC_API}/workspaces/{ws_id}/reports", json=body))
+
+
+def ensure_report(fc, ws_id: str, model_id: str, report: dict) -> str:
+    reports = f"{pbi.FABRIC_API}/workspaces/{ws_id}/reports"
+    existing = [r for r in fc.get(reports).json()["value"] if r["displayName"] == report["name"]]
+    body = {"definition": report_definition(model_id, report)}
+    if existing:
+        report_id = existing[0]["id"]
+        r = wait_lro(fc, fc.post(f"{reports}/{report_id}/updateDefinition", json=body))
+        if r.status_code >= 300:
+            sys.exit(f"update report {report['name']}: HTTP {r.status_code} {r.text[:500]}")
+        print(f"report {report['name']}: definition applied from the spec")
+        return report_id
+    r = wait_lro(fc, fc.post(reports, json={"displayName": report["name"], **body}))
     print(f"create report {report['name']}: {r.status_code} {r.text[:500]}")
     if r.status_code >= 300:
         sys.exit(1)
@@ -102,6 +105,7 @@ def export_pbix(c, ws_id: str, report_id: str, name: str) -> None:
     r = c.get(url, params={"downloadType": "IncludeModel"}, follow_redirects=True)
     r.raise_for_status()
     out = pbi.HOME / "model" / f"{name}.pbix"
+    out.parent.mkdir(parents=True, exist_ok=True)
     out.write_bytes(r.content)
     print(f"wrote {out} ({len(r.content)} bytes)")
 

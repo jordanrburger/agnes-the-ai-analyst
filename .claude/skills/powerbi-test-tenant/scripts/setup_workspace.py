@@ -19,7 +19,7 @@ def wait_lro(c, resp):
             sys.exit(f"LRO failed: {c.get(loc).text[:1000]}")
         if status == "Succeeded":
             result = c.get(loc + "/result")
-            return result if result.status_code != 404 else c.get(loc)
+            return result if result.status_code == 200 else c.get(loc)
     sys.exit("LRO timeout")
 
 
@@ -50,11 +50,21 @@ def access_body(entry: dict) -> dict:
 
 def ensure_access(c, ws_id: str, ws: dict, creator: str) -> None:
     users = f"{pbi.PBI_API}/groups/{ws_id}/users"
+    live = c.get(users).json()["value"]
     have: dict[str, str] = {}
-    for u in c.get(users).json()["value"]:
+    for u in live:
         for key in (u["identifier"], u.get("graphId", "")):
             if key:
                 have[key.lower()] = u["groupUserAccessRight"]
+    wanted = {access_body(e)["identifier"].lower() for e in ws["access"]}
+    wanted.add(f"{creator}@{pbi.DOMAIN}".lower())
+    for u in live:
+        if not {u["identifier"].lower(), u.get("graphId", "").lower()} & wanted:
+            target = u.get("graphId") if u["principalType"] == "App" else u["identifier"]
+            r = c.delete(f"{users}/{target}")
+            if r.status_code != 200:
+                sys.exit(f"remove {u['identifier']}: HTTP {r.status_code} {r.text[:300]}")
+            print(f"{u['identifier']}: removed (not in the spec)")
     for entry in ws["access"]:
         if entry.get("user") == creator:
             continue
@@ -95,13 +105,18 @@ def ensure_model(c, fc, ws_id: str, m: dict) -> tuple[str, bool]:
         return r.json()["id"], True
     model_id = found[0]["id"]
     if spec.shape(live_definition(fc, ws_id, model_id)) == spec.shape(spec.model_bim(m)):
-        return model_id, False
+        return model_id, not last_refresh_completed(c, ws_id, model_id)
     url = f"{pbi.FABRIC_API}/workspaces/{ws_id}/semanticModels/{model_id}/updateDefinition"
     r = wait_lro(fc, fc.post(url, json={"definition": definition(m)}))
     if r.status_code >= 300:
         sys.exit(f"update {m['name']}: HTTP {r.status_code} {r.text[:500]}")
     print(f"model {m['name']} updated from the spec")
     return model_id, True
+
+
+def last_refresh_completed(c, ws_id: str, ds: str) -> bool:
+    h = c.get(f"{pbi.PBI_API}/groups/{ws_id}/datasets/{ds}/refreshes", params={"$top": 1}).json()["value"]
+    return bool(h) and h[0]["status"] == "Completed"
 
 
 def refresh(c, ws_id: str, ds: str) -> None:

@@ -117,6 +117,7 @@ def shape(bim: dict) -> dict:
             (
                 f"{r['fromTable']}.{r['fromColumn']}",
                 f"{r['toTable']}.{r['toColumn']}",
+                r.get("crossFilteringBehavior", "oneDirection"),
                 r.get("securityFilteringBehavior", "oneDirection"),
             )
             for r in m.get("relationships", [])

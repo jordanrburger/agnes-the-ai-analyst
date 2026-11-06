@@ -69,8 +69,11 @@ def groups(s: dict) -> None:
         gid = d["groups"][g["name"]]
         ids = {u: d["users"][u] for u in g["members"].get("users", [])}
         ids.update({a: d["apps"][a]["spObjectId"] for a in g["members"].get("apps", [])})
-        got = sorted(name for name, oid in ids.items() if is_member(oid, gid))
-        check(f"group {g['name']} members", got, sorted(ids))
+        got = {name for name, oid in ids.items() if is_member(oid, gid)}
+        names = {oid: name for name, oid in ids.items()}
+        url = f"https://graph.microsoft.com/v1.0/groups/{gid}/members?$select=id,displayName"
+        got |= {names.get(m["id"], m.get("displayName") or m["id"]) for m in graph(url)["value"]}
+        check(f"group {g['name']} members", sorted(got), sorted(ids))
 
 
 def is_member(object_id: str, group_id: str) -> bool:

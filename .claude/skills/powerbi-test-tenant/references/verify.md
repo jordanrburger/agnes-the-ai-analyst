@@ -1,7 +1,7 @@
 # Verify the tenant against the spec
 
 ```bash
-(cd $S && ../../../../.venv/bin/python verify.py) | tee "$PBI_HOME/verify.txt"
+set -o pipefail; (cd $S && ../../../../.venv/bin/python verify.py) | tee "$PBI_HOME/verify.txt"
 ```
 
 It needs the m365 CLI signed into the tenant (Graph reads), `PBI_ADMIN_UPN`, and
@@ -12,7 +12,7 @@ difference(s)` and the exit code is non-zero on any difference.
 | Check | Source |
 |---|---|
 | Licence quantity, trial flag, end date | Graph `directory/subscriptions` |
-| Group members | Graph `directoryObjects/<id>/memberOf` per member (a group's member list hides service principals from the CLI app) |
+| Group members, nothing more and nothing less | Graph `groups/<id>/members` for users and groups, plus `directoryObjects/<id>/memberOf` for each listed app: the member list hides service principals from the m365 CLI app, so an unlisted service principal in a group is not detected |
 | Tenant settings: enabled, groups | Fabric `GET /v1/admin/tenantsettings` as the service principal |
 | Workspace access list | `GET /groups/<id>/users` as the workspace creator |
 | Each model's tables, columns, Power Query expression, relationships (with security filtering), role filters | Fabric `getDefinition` (TMSL) as the service principal, compared with the model built from the spec |
