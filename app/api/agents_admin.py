@@ -52,7 +52,11 @@ from app.auth.access import (
     require_agent_profiles_enabled,
     unrestricted_admin_reaches,
 )
-from app.auth.agent_management import require_agent_creator, require_agent_editor
+from app.auth.agent_management import (
+    refuse_restricted_control_fields,
+    require_agent_creator,
+    require_agent_editor,
+)
 from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
 from app.auth.jwt import create_access_token
 from app.auth.super_admin import admin_reaches_item
@@ -1108,6 +1112,7 @@ async def create_agent(
     user: dict = Depends(require_agent_creator),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
+    refuse_restricted_control_fields(user, set(payload.model_dump(exclude_unset=True)))
     return await run_in_threadpool(create_agent_profile, payload, user, conn)
 
 
@@ -2051,6 +2056,7 @@ async def update_agent(
     supplied = payload.model_dump(exclude_unset=True)
     if "slug" in supplied:
         raise _err(400, "slug_immutable", "slug cannot be changed after creation")
+    refuse_restricted_control_fields(user, set(supplied))
 
     # Builder-shape wire fields (Task C1.1): `instructions` aliases the
     # canonical `system_prompt` column (an explicit `system_prompt` in the

@@ -10523,14 +10523,9 @@ def register_foundation_tools(
         plugins: list[str] | None = None,
         connections: list[str] | None = None,
         template_entity_id: str | None = None,
-        model: str | None = None,
-        token_budget_monthly: int | None = None,
         graph_mode: str | None = None,
         runtime: str | None = None,
-        run_review: str | None = None,
         surfaces: dict[str, bool] | None = None,
-        sign_in_modes: dict[str, str] | None = None,
-        action_policy: dict[str, dict[str, Any]] | None = None,
     ) -> dict:
         """Create an agent for the person you are working for, when they ask for one.
 
@@ -10561,14 +10556,9 @@ def register_foundation_tools(
             "plugins": plugins,
             "connections": connections,
             "template_entity_id": template_entity_id,
-            "model": model,
-            "token_budget_monthly": token_budget_monthly,
             "graph_mode": graph_mode,
             "runtime": runtime,
-            "run_review": run_review,
             "surfaces": surfaces,
-            "sign_in_modes": sign_in_modes,
-            "action_policy": action_policy,
         }
         body.update({key: value for key, value in optional.items() if value is not None})
         async with _self_call_client() as c:
@@ -10589,19 +10579,9 @@ def register_foundation_tools(
         plugins: list[str] | None = None,
         connections: list[str] | None = None,
         status: str | None = None,
-        model: str | None = None,
-        token_budget_monthly: int | None = None,
-        plugins_mode: str | None = None,
-        connections_mode: str | None = None,
-        tables_mode: str | None = None,
-        memory_mode: str | None = None,
-        memory_write_mode: str | None = None,
         graph_mode: str | None = None,
         runtime: str | None = None,
-        run_review: str | None = None,
         surfaces: dict[str, bool] | None = None,
-        sign_in_modes: dict[str, str] | None = None,
-        action_policy: dict[str, dict[str, Any]] | None = None,
     ) -> dict:
         """Change fields of an agent the person owns, when they ask for it. Saved at once.
 
@@ -10609,7 +10589,8 @@ def register_foundation_tools(
         and ``connections`` replace the whole list, so start from ``agent_list``. Anything
         added must be something the person can use themselves (``scope_item_not_accessible``).
         Only the owner can edit (``agent_not_found`` otherwise), and only a person: an agent
-        run is refused (``person_credential_required``).
+        run is refused (``person_credential_required``). Budget, model, review, sign-in modes,
+        the action policy and scope modes are set in the web app or with a full-surface token.
 
         Args:
             agent_id: The agent's id (from ``agent_list``).
@@ -10628,19 +10609,9 @@ def register_foundation_tools(
             "plugins": plugins,
             "connections": connections,
             "status": status,
-            "model": model,
-            "token_budget_monthly": token_budget_monthly,
-            "plugins_mode": plugins_mode,
-            "connections_mode": connections_mode,
-            "tables_mode": tables_mode,
-            "memory_mode": memory_mode,
-            "memory_write_mode": memory_write_mode,
             "graph_mode": graph_mode,
             "runtime": runtime,
-            "run_review": run_review,
             "surfaces": surfaces,
-            "sign_in_modes": sign_in_modes,
-            "action_policy": action_policy,
         }
         body = {key: value for key, value in fields.items() if value is not None}
         if not body:
