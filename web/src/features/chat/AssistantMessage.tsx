@@ -66,6 +66,7 @@ export const AssistantMessage = ({
   citations,
   paneErrored,
   pinToHome,
+  onRunDetails,
 }: {
   message: ChatMessage
   identity: AssistantIdentity
@@ -84,6 +85,7 @@ export const AssistantMessage = ({
   citations: Citations | undefined
   paneErrored: ReadonlySet<string>
   pinToHome: PinToHome | undefined
+  onRunDetails?: () => void
 }) => {
   const next = useLookNext()
   const live = message.streaming === true
@@ -138,6 +140,8 @@ export const AssistantMessage = ({
               createdAt={message.createdAt}
               copyText={copyText}
               question={question}
+              canMakeAgent={!message.producerRunId}
+              onRunDetails={message.producerRunId && onRunDetails ? onRunDetails : undefined}
               turnId={message.turnId}
               onFeedback={onFeedback}
               onAskAgain={onAskAgain}

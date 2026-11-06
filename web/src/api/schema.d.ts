@@ -30040,8 +30040,8 @@ export interface paths {
          *     `payments` lists what the run's turn bought: `paid` (settled),
          *     `remaining_exposure` (signed, not yet settled), `reserved` and `refused`;
          *     amounts are shown to the person who funded them and to an Admin, counts
-         *     to everyone else. `409 feature_disabled` while the `agent_run_cancel`
-         *     switch is off; `501` on a DuckDB app-state instance.
+         *     to everyone else. `409 feature_disabled` when run cancellation is disabled
+         *     for ordinary runs; `501` on a DuckDB app-state instance.
          */
         post: operations["cancel_agent_run_api_v1_agent_runs__run_id__cancel_post"];
         delete?: never;
@@ -40540,6 +40540,16 @@ export interface components {
              * @default false
              */
             content_withheld: boolean;
+            /**
+             * Cost Accounting
+             * @description Recorded sums committed call prices; partial is only the measured portion; unavailable has no measured cost and cost_usd is null. Null preserves legacy accounting. These are estimates, not invoices.
+             */
+            cost_accounting?: ("recorded" | "partial" | "unavailable") | null;
+            /**
+             * Cost Complete
+             * @description Whether every selected model call has complete priced usage. Null for legacy accounting; a stopped run can still have incomplete cost.
+             */
+            cost_complete?: boolean | null;
             /** Cost Usd */
             cost_usd?: number | null;
             /** Duration Ms */
@@ -40615,7 +40625,7 @@ export interface components {
              */
             context_exhausted: boolean;
             /** Engine */
-            engine?: ("claude-code" | "kai-agent" | "agnes-tools") | null;
+            engine?: ("claude-code" | "copilot" | "kai-agent" | "agnes-tools") | null;
             /** Is Error */
             is_error?: boolean | null;
             /** Local Cause */
@@ -40687,6 +40697,16 @@ export interface components {
              * @default false
              */
             content_withheld: boolean;
+            /**
+             * Cost Accounting
+             * @description Recorded sums committed call prices; partial is only the measured portion; unavailable has no measured cost and cost_usd is null. Null preserves legacy accounting. These are estimates, not invoices.
+             */
+            cost_accounting?: ("recorded" | "partial" | "unavailable") | null;
+            /**
+             * Cost Complete
+             * @description Whether every selected model call has complete priced usage. Null for legacy accounting; a stopped run can still have incomplete cost.
+             */
+            cost_complete?: boolean | null;
             /** Cost Usd */
             cost_usd?: number | null;
             /** Duration Ms */
@@ -41258,7 +41278,7 @@ export interface components {
             is_admin: boolean;
             /**
              * Run Cancel Enabled
-             * @description Whether a running agent run can be stopped on this instance (the `agent_run_cancel` switch).
+             * @description Whether a running agent run can be stopped on this instance.
              * @default false
              */
             run_cancel_enabled: boolean;
@@ -47351,8 +47371,25 @@ export interface components {
             cache_read_tokens: number;
             /** Cache Recorded Messages */
             cache_recorded_messages: number;
+            /**
+             * Cost Accounting
+             * @default recorded
+             * @enum {string}
+             */
+            cost_accounting: "unavailable" | "partial" | "recorded";
+            /**
+             * Cost Complete
+             * @default true
+             */
+            cost_complete: boolean;
+            /**
+             * Cost Source
+             * @default message_tokens
+             * @enum {string}
+             */
+            cost_source: "call_ledger" | "message_tokens";
             /** Cost Usd */
-            cost_usd: number;
+            cost_usd: number | null;
             /** Input Tokens */
             input_tokens: number;
             /** Last Message At */
@@ -47367,9 +47404,14 @@ export interface components {
             messages: number;
             /** Model */
             model?: string | null;
+            /**
+             * Models
+             * @default []
+             */
+            models: string[];
             /** Output Tokens */
             output_tokens: number;
-            priced_as: components["schemas"]["ChatCostPricedAs"];
+            priced_as?: components["schemas"]["ChatCostPricedAs"] | null;
             /** Session Id */
             session_id?: string | null;
             /**
@@ -47396,8 +47438,19 @@ export interface components {
             cache_recorded_messages: number;
             /** Cached Input Share */
             cached_input_share?: number | null;
+            /**
+             * Cost Accounting
+             * @default recorded
+             * @enum {string}
+             */
+            cost_accounting: "unavailable" | "partial" | "recorded";
+            /**
+             * Cost Complete
+             * @default true
+             */
+            cost_complete: boolean;
             /** Cost Usd */
-            cost_usd: number;
+            cost_usd: number | null;
             /** Input Tokens */
             input_tokens: number;
             /** Llm Calls */
@@ -64854,6 +64907,7 @@ export interface components {
         };
         /** MessageTextPart */
         MessageTextPart: {
+            steering?: components["schemas"]["SteeringOutcome"] | null;
             /** Text */
             text: string;
             /**
@@ -71481,6 +71535,8 @@ export interface components {
         };
         /** RunCard */
         RunCard: {
+            /** Background Updates */
+            background_updates?: components["schemas"]["RunCardBackgroundUpdate"][];
             /** Body */
             body?: string | null;
             /**
@@ -71525,6 +71581,27 @@ export interface components {
             /** Superseded By Run Id */
             superseded_by_run_id?: string | null;
             task?: components["schemas"]["RunCardTask"] | null;
+        };
+        /** RunCardBackgroundUpdate */
+        RunCardBackgroundUpdate: {
+            /** Child Turn Id */
+            child_turn_id?: string | null;
+            /**
+             * Phase
+             * @enum {string}
+             */
+            phase: "queued" | "initial" | "running";
+            /** Reason */
+            reason?: ("too_late" | "owner_changed" | "delivery_unconfirmed" | "unavailable" | "outcome_not_recorded" | "update_stopped") | null;
+            /** Run Id */
+            run_id: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "requested" | "delivered" | "rejected" | "unconfirmed";
+            /** Update Id */
+            update_id: string;
         };
         /** RunCardError */
         RunCardError: {
@@ -71842,6 +71919,16 @@ export interface components {
              * @default false
              */
             content_withheld: boolean;
+            /**
+             * Cost Accounting
+             * @description Recorded sums committed call prices; partial is only the measured portion; unavailable has no measured cost and cost_usd is null. Null preserves legacy accounting. These are estimates, not invoices.
+             */
+            cost_accounting?: ("recorded" | "partial" | "unavailable") | null;
+            /**
+             * Cost Complete
+             * @description Whether every selected model call has complete priced usage. Null for legacy accounting; a stopped run can still have incomplete cost.
+             */
+            cost_complete?: boolean | null;
             /** Cost Usd */
             cost_usd?: number | null;
             /** Duration Ms */
@@ -77423,6 +77510,20 @@ export interface components {
             /** Ws Url */
             ws_url: string;
         };
+        /** SteeringOutcome */
+        SteeringOutcome: {
+            /** Client Msg Id */
+            client_msg_id: string;
+            /** Reason */
+            reason?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "requested" | "delivered" | "rejected" | "unconfirmed";
+            /** Turn Id */
+            turn_id: string;
+        };
         /** StoreCredentialsBody */
         StoreCredentialsBody: {
             /** Access Key */
@@ -80337,7 +80438,7 @@ export interface components {
          * @description One tracked turn of a conversation when durable chat turns are on.
          *     `state` is `queued`, `running`, `stale` (its owner stopped renewing),
          *     `quiescing` (its sandbox is being stopped before input is accepted) or the
-         *     turn's outcome (`completed`, `failed`, `interrupted`, `not_answered`);
+         *     turn's outcome (`completed`, `stopped`, `failed`, `interrupted`, `not_answered`);
          *     `exec_state` and `evidence` are the execution lifecycle and completion
          *     proof that the outcome is separate from. `stop` is `requested` once a Stop
          *     was asked for, `confirmed` only when the turn's execution is proven over and

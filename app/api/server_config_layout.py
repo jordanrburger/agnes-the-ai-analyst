@@ -4128,6 +4128,114 @@ FIELDS: dict[str, _Field] = {
         "help": "Which engine runs chat conversations: the built-in agent or Docker. Needs a "
         "restart. Only shows if already set.",
     },
+    "chat.harness": {
+        "label": "Sandbox chat engine",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Which engine runs inside Docker sandboxes: claude-code or copilot. Copilot requires its "
+        "conversation rollout and durable-run prerequisites on Postgres. Changing the engine needs a restart.",
+    },
+    "chat.copilot.conversation.model": {
+        "label": "Copilot conversation model",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Model for interactive Copilot conversations. Read at each turn; an agent's pinned model wins.",
+    },
+    "chat.copilot.conversation.reasoning_effort": {
+        "label": "Copilot conversation reasoning effort",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Reasoning effort for interactive Copilot conversations: low, medium, high or max. "
+        "Read at each turn; an agent's pinned model determines its effort.",
+    },
+    "chat.copilot.work.model": {
+        "label": "Copilot work model",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Model for unattended and delegated Copilot work. Read at each turn; an agent's pinned model wins.",
+    },
+    "chat.copilot.work.reasoning_effort": {
+        "label": "Copilot work reasoning effort",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Reasoning effort for unattended and delegated Copilot work: low, medium, high or max. "
+        "Read at each turn; an agent's pinned model determines its effort.",
+    },
+    "chat.copilot.background_run_budget_usd": {
+        "label": "Copilot background run budget",
+        "area": "costs",
+        "group": "Chat limits",
+        "tier": "advanced",
+        "unit": "USD",
+        "control": "money",
+        "help": "Observed-spend limit for one conversation background run. Must be positive and finite. "
+        "Read at admission and dispatch; smaller agent and conversation limits still apply. "
+        "Increasing it does not enlarge an admitted run. This is not an invoice guarantee.",
+    },
+    "chat.copilot.routing.max_changes": {
+        "label": "Copilot tier changes per turn",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "control": "number",
+        "help": "Most accepted model-tier requests in one turn, from 1 to 32. Read on every provider attempt.",
+    },
+    "chat.copilot.routing.light.model": {
+        "label": "Copilot light model",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "control": "text",
+        "help": "Model for the light Copilot tier. Read on every provider attempt; an agent's pinned model wins.",
+    },
+    "chat.copilot.routing.light.reasoning_effort": {
+        "label": "Copilot light reasoning effort",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "control": "text",
+        "help": "Reasoning effort for the light Copilot tier: low, medium, high or max. "
+        "Read on every provider attempt; an agent's pinned model determines its effort.",
+    },
+    "chat.copilot.routing.standard.model": {
+        "label": "Copilot standard model",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "control": "text",
+        "help": "Model for the standard Copilot tier. Read on every provider attempt; an agent's pinned model wins.",
+    },
+    "chat.copilot.routing.standard.reasoning_effort": {
+        "label": "Copilot standard reasoning effort",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "control": "text",
+        "help": "Reasoning effort for the standard Copilot tier: low, medium, high or max. "
+        "Read on every provider attempt; an agent's pinned model determines its effort.",
+    },
+    "chat.copilot.routing.heavy.model": {
+        "label": "Copilot heavy model",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "control": "text",
+        "help": "Model for the heavy Copilot tier. Read on every provider attempt; an agent's pinned model wins.",
+    },
+    "chat.copilot.routing.heavy.reasoning_effort": {
+        "label": "Copilot heavy reasoning effort",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "control": "text",
+        "help": "Reasoning effort for the heavy Copilot tier: low, medium, high or max. "
+        "Read on every provider attempt; an agent's pinned model determines its effort.",
+    },
     "access_policies.native_preview_enabled": {
         "label": "Preview policies on BigQuery",
         "area": "access",
@@ -5249,6 +5357,15 @@ FIELDS: dict[str, _Field] = {
         },
         "control": "radio",
         "essential": 32,
+    },
+    "features.copilot_conversations": {
+        "label": "Copilot conversations",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Enables the selected Docker Copilot engine with automatic lightweight replies and independent "
+        "background work. Requires Postgres, durable chat turns, durable agent jobs and run "
+        "cancellation. Turning it off refuses new Copilot model calls while keeping Stop and history available.",
     },
     "features.chat_durable_turns": {
         "label": "Recover answers after a restart",

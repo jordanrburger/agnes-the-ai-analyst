@@ -30,7 +30,7 @@ def env(pg_engine_at_head, monkeypatch, tmp_path):
 
     db_pg.dispose()
     reset_coordination_for_tests()
-    from app.chat import agent_usage, webhook_delivery
+    from app.chat import webhook_delivery
     from app.chat.persistence import ChatRepository
     from app.worker import kinds
     from src.repositories.agent_job_protocol_pg import AgentJobProtocolPgRepository
@@ -43,7 +43,6 @@ def env(pg_engine_at_head, monkeypatch, tmp_path):
 
     monkeypatch.setattr(webhook_delivery, "_job_event_targets", _targets)
     monkeypatch.setattr(kinds, "_flush_usage_accumulator", lambda: None)
-    monkeypatch.setattr(agent_usage, "usage_for_session", lambda a, c: {"input": 3, "output": 4})
     monkeypatch.setattr(agent_job_turns, "admission", agent_job_turns.Admission(8))
 
     repo = ChatRepository(_open_duckdb(":memory:"))
@@ -212,15 +211,87 @@ def test_a_settlement_on_the_runners_own_end_refuses_the_cancel_and_an_unverifie
     assert decision["state"] == expected
 
 
-def test_a_cancel_before_the_answer_settles_the_run_cancelled_with_its_partial_answer(env):
+def test_a_cancel_before_the_answer_settles_the_run_cancelled_with_its_partial_answer(env, shared_app):
+    from fastapi.testclient import TestClient
+
+    from app.auth.dependencies import get_current_user
+    from cli.commands.agent import _fmt_run_cost
+    from src.observability.llm_context import LlmCallContext
+    from src.observability.llm_record import build_record
+    from src.repositories import (
+        agents_repo,
+        llm_calls_repo,
+        resource_grants_repo,
+        user_group_members_repo,
+        user_groups_repo,
+        users_repo,
+    )
+    from tests.db_pg.test_llm_calls_pg import _routing_intent
+
+    user = {"id": "u_owner", "email": "owner@example.com", "is_admin": False}
+    users_repo().create(id=user["id"], email=user["email"], name="Owner")
+    agents_repo().create(id="ag_1", owner_user_id=user["id"], name="Helper", slug="helper")
+    group = user_groups_repo().create(name="Run readers")
+    user_group_members_repo().add_member(user["id"], group["id"], source="test")
+    resource_grants_repo().create(group["id"], "chat", "chat", assigned_by=user["id"])
+    shared_app.dependency_overrides[get_current_user] = lambda: user
+    client = TestClient(shared_app)
+    url = "/api/v1/agents/helper/runs/run_1"
+
     async def run():
-        job_id, _binding, live = await _dispatched(env)
+        job_id, binding, live = await _dispatched(env)
+        with env.engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO chat_sessions (id, user_email, surface, started_at) "
+                    "VALUES (:id, :email, 'api', now()) ON CONFLICT (id) DO NOTHING"
+                ),
+                {"id": binding["chat_id"], "email": user["email"]},
+            )
+        record = build_record(
+            kind="generation",
+            context=LlmCallContext(
+                session_id=binding["chat_id"], turn_id=binding["turn_id"], job_id=job_id, agent_id="ag_1"
+            ),
+            provider="anthropic",
+            upstream="anthropic",
+            model_requested="claude-opus-5-5",
+            model_response="claude-opus-5-5",
+            usage={"input_tokens": 7, "output_tokens": 11, "cache_read_tokens": 20000, "cache_creation_tokens": 2300},
+            latency_ms=31,
+            status="incomplete",
+            stream_complete=False,
+        ).to_row()
+        record["cost_usd"] = 0.016789
+        _routing_intent(env.engine, binding["chat_id"], binding["turn_id"], record["id"], "fixed")
         first = await _cancel()
         live.handle.emit({"type": "assistant_message", "content": "half an answer"})
         live.handle.emit({"type": "done"})
         await _wait_until(lambda: env.jobs.get(job_id)["status"] == "failed", timeout=10)
         job = env.jobs.get(job_id)
         run_row = dict(env.runs.get("run_1"))
+        before = await asyncio.to_thread(client.get, url)
+        assert before.status_code == 200, before.text
+        assert before.json()["cost_usd"] is None
+        assert before.json()["cost_accounting"] == "unavailable"
+        assert before.json()["cost_complete"] is False
+        assert _fmt_run_cost(before.json()) == "unavailable"
+        decoys = []
+        for field in ("job_id", "session_id", "turn_id", "agent_id"):
+            decoy = {**record, "id": f"decoy-{field}", field: "other", "cost_usd": 99}
+            decoys.append(decoy)
+        llm_calls_repo().insert_batch([record, *decoys])
+        after = await asyncio.to_thread(client.get, url)
+        assert after.status_code == 200, after.text
+        assert after.json()["cost_usd"] == 0.016789
+        assert after.json()["cost_accounting"] == "partial"
+        assert after.json()["cost_complete"] is False
+        assert _fmt_run_cost(after.json()) == "$0.0168 (partial)"
+        assert after.json()["usage"] == {"input": 7, "output": 11, "cache_read": 20000, "cache_creation": 2300}
+        listing = await asyncio.to_thread(client.get, "/api/v1/agents/helper/runs")
+        assert listing.status_code == 200, listing.text
+        assert listing.json()["data"][0]["cost_usd"] == after.json()["cost_usd"]
+        assert listing.json()["data"][0]["cost_accounting"] == "partial"
         await _shutdown(env)
         return first, job, run_row
 

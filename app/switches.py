@@ -1070,6 +1070,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="copilot_conversations",
+        purpose="rollout",
+        issue=6338,
+        introduced="2026-11-05",
+        config_keys=("features", "copilot_conversations"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Enables the Copilot conversation engine with automatic lightweight replies and bounded "
+            "background work. Requires Docker, the selected Copilot harness, Postgres, durable chat turns, "
+            "durable agent jobs and run cancellation. Those switches remain independent; "
+            "this rollout does not override them. Off: no new Copilot model dispatch or background work. "
+            "Enable only after every gateway and worker runs the compatible release."
+        ),
+    ),
+    Switch(
         name="chat_durable_turns",
         purpose="rollout",
         introduced="2026-10-09",
@@ -3100,8 +3120,8 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Team channel answers without the agent's lead-in note: a single line of at most 120 characters "
-            "that starts like an announcement of what the agent is about to do (\"Let me check\", \"I'll look "
-            "at the data\") and is written right before a tool call is left out of the answer posted to the "
+            'that starts like an announcement of what the agent is about to do ("Let me check", "I\'ll look '
+            'at the data") and is written right before a tool call is left out of the answer posted to the '
             "channel; an answer that would be empty without it is posted unchanged. Off: the whole answer is "
             "posted, as before. Read on every tool call."
         ),

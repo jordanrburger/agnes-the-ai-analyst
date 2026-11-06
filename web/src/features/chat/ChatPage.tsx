@@ -1,5 +1,5 @@
 import { DecisionView, type DecisionHandlers } from './DecisionView'
-import { ChatDock, chatColumn } from '../../patterns'
+import { ChatDock, chatColumn, SidePanel } from '../../patterns'
 import { Button, ChatNotice, useFileDropTarget } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -36,6 +36,7 @@ import {
   type PreviewTarget,
 } from './sessionFiles'
 import { replyHeadline } from './runCards'
+import { RunCard } from '../agent-conversation/RunCard'
 import { useAgentConversation } from './useAgentConversation'
 import { useAppPreview } from './useAppPreview'
 import { useWorkflowBridge } from './useWorkflowBridge'
@@ -48,7 +49,7 @@ import { useVoiceFrames } from './useVoiceFrames'
 import { useVoiceRefresh } from './useVoiceRefresh'
 import { VoiceCallBar } from './VoiceCallBar'
 import { callTarget } from './voiceAgent'
-import { useAgentPage } from './useAgentPage'
+import { openAgentRunDetails, useAgentPage } from './useAgentPage'
 import { useTopicFirstShowRun } from './useTopicFirstShowRun'
 import {
   shownSession,
@@ -89,7 +90,7 @@ import { acceptBody, type ComposerSeed } from './nextActions'
 import { findMainConversation, useAgentLink } from './useAgentLink'
 import { useAgentPick, type AgentPick } from './useAgentPick'
 import { seededDraft, useBootHandoffs } from './useBootHandoffs'
-import { chatApi, errorCode, errorStatus, type SessionFile } from './api'
+import { chatApi, errorCode, errorStatus, type PickerAgent, type SessionFile } from './api'
 import { PublishFileDialog } from './PublishFileDialog'
 import { sessionFileOf } from './sessionFiles'
 import { addSubject, runAddCommand } from './addCommand'
@@ -97,7 +98,6 @@ import { Composer } from './Composer'
 import { EMPTY_TAKEN } from './attachments'
 import type { MediaUpload } from './mediaAccept'
 import { createJourneys } from './journeys'
-import { ReachLineView } from './ReachLineView'
 import type { UploadAction } from './PlusMenu'
 import { RenameTopicDialog } from './RenameTopicDialog'
 import { ConversationFilesPanel, FilesPanelButton } from './ConversationFiles'
@@ -143,7 +143,7 @@ import { landingApi } from './landingApi'
 import { useViewportRest } from './useViewportRest'
 import { AutoNoted } from './AutoNoted'
 import { flushDeletes } from './userNotes'
-import { FILE_ACTION_MESSAGE, RUN_DETAILS_MESSAGE, statusLine } from '../agent-conversation/model'
+import { FILE_ACTION_MESSAGE, statusLine } from '../agent-conversation/model'
 import { isRecipient, rowStatus } from '../agents-list/model'
 import { StatusMark } from '../../patterns'
 import { ConversationHistory } from './ConversationHistory'
@@ -163,6 +163,8 @@ export interface ChatPageProps {
   embeddedAgent: string | null
   agentProfiles: boolean
   agentConversations: boolean
+  conversationPrewarm?: boolean
+  backgroundRuns?: boolean
   link: DiscussSearch
   workflow?: string
   readerOrigin: string
@@ -183,6 +185,62 @@ export interface ChatPageProps {
   onNewChat: () => void
 }
 
+export const usePaneMainConversation = ({
+  client,
+  chatId,
+  agentRef,
+  enabled,
+  profilePending,
+  profile,
+  onOpen,
+}: {
+  client: Pick<ReturnType<typeof chatApi>, 'rail' | 'agents' | 'ensureMainConversation'>
+  chatId: string | null
+  agentRef: string | null
+  enabled: boolean
+  profilePending: boolean
+  profile: PickerAgent | undefined
+  onOpen: (id: string) => void
+}) => {
+  const [looked, setLooked] = useState<string | null>(null)
+  const looking = agentRef !== null && enabled && chatId === null && looked !== agentRef
+  const open = useRef(onOpen)
+  useEffect(() => {
+    open.current = onOpen
+  })
+  useEffect(() => {
+    if (!looking || agentRef === null) return
+    let cancelled = false
+    findMainConversation(client, agentRef)
+      .then((sessionId) => {
+        if (sessionId) return { session_id: sessionId }
+        if (
+          cancelled ||
+          profilePending ||
+          profile?.is_default !== false ||
+          isAgentPaused(profile) ||
+          profile.status === 'paused'
+        )
+          return null
+        return client.ensureMainConversation(agentRef)
+      })
+      .then(
+        (main) => {
+          if (cancelled) return
+          if (main || !profilePending) setLooked(agentRef)
+          if (main) open.current(main.session_id)
+        },
+        () => {
+          if (!cancelled) setLooked(agentRef)
+        },
+      )
+    return () => {
+      cancelled = true
+    }
+  }, [looking, agentRef, client, profilePending, profile])
+  return looking
+}
+
 const greetingFor = (brand: string) =>
   `Hi, I'm **${brand}** \`icon:hand\` I'll answer using the company knowledge in your Stack, and I'll always say where an answer came from.`
 
@@ -200,6 +258,8 @@ export const ChatPage = ({
   embeddedAgent,
   agentProfiles,
   agentConversations,
+  conversationPrewarm = false,
+  backgroundRuns = false,
   link,
   workflow,
   readerOrigin,
@@ -237,6 +297,7 @@ export const ChatPage = ({
   const [renaming, setRenaming] = useState(false)
   const [tool, setTool] = useState<UploadAction | null>(null)
   const sidePane = useSidePane()
+  const { open: openSidePane, close: closeSidePane } = sidePane
   const [preview, setPreview] = useState<PreviewTarget | null>(null)
   const deckPane = useDeckPane(chatId, sidePane)
   const citationPane = useCitationPane(client, chatId, sidePane)
@@ -333,6 +394,7 @@ export const ChatPage = ({
 
   const participants = useParticipants(chatId)
 
+  const prepareConversation = conversationPrewarm && !workflow && !landingPreview && !link.artifact
   const session = useChatSession({
     api,
     chatId,
@@ -341,6 +403,8 @@ export const ChatPage = ({
     newestFirst: threadKnown ? newestFirst : null,
     embeddedAgent,
     agentConversations,
+    conversationPrewarm: prepareConversation,
+    backgroundRuns,
     journeys,
     onCreated: (id) => {
       createdHere.current = id
@@ -366,8 +430,33 @@ export const ChatPage = ({
       appPreview.onFrame(frame)
       workflowBridge(frame)
       participants.onFrame(frame)
+      if (
+        backgroundRuns &&
+        frame.type === 'tool_result' &&
+        !frame.is_error &&
+        (frame.tool === 'BackgroundRun' || frame.tool === 'BackgroundRunUpdate')
+      ) {
+        const id = session.currentChatId()
+        void queryClient.invalidateQueries({
+          queryKey: ['chat', 'agent-runs'],
+          predicate: (query) => query.queryKey[3] === id,
+        })
+      }
     },
   })
+
+  const preparing = session.preparationPending || session.line?.origin === 'startup'
+  const visibleLine =
+    prepareConversation && session.line?.origin === 'startup' ? null : session.line
+  const invalidatePreparation = session.invalidatePreparation
+  const chooseAgent = agentPick.pick
+  const pickAgent = useCallback(
+    (id: string | null, key: string | null) => {
+      invalidatePreparation()
+      chooseAgent(id, key)
+    },
+    [invalidatePreparation, chooseAgent],
+  )
 
   const attachments = useComposerAttachments({
     api,
@@ -450,7 +539,17 @@ export const ChatPage = ({
   useEffect(() => {
     memoryRef.current = memory
   })
-  const agentId = row?.agent_id ?? railRow?.agent_id ?? topic.data?.agent_id ?? undefined
+  const freshMemoryOff = memory.wantsOff()
+  const prewarm = session.prewarm
+  useEffect(() => {
+    if (prepareConversation) prewarm()
+  }, [prepareConversation, agentPick.key, freshMemoryOff, prewarm])
+  const agentId =
+    row?.agent_id ??
+    railRow?.agent_id ??
+    topic.data?.agent_id ??
+    (backgroundRuns ? session.toolsNote?.agent_id : undefined) ??
+    undefined
   const agentRef = pickerAgent?.slug ?? agentId ?? null
   const panelAgent = resolvePanelAgent({
     threadAgentId: agentId,
@@ -460,6 +559,32 @@ export const ChatPage = ({
     artifactBound: isArtifactBound(row),
   })
   const conversationAgent = panelAgent && !isTopic && threadKnown ? agentRef : null
+  const runsAgent = backgroundRuns && chatId ? agentRef : conversationAgent
+  const [detailRunId, setDetailRunId] = useState<string | null>(null)
+  const runDetail = useQuery({
+    queryKey: ['chat', 'run-card', runsAgent, detailRunId],
+    queryFn: () => client.runCard(runsAgent ?? '', detailRunId ?? ''),
+    enabled: backgroundRuns && !!runsAgent && !!detailRunId && sidePane.isOpen('run'),
+    retry: false,
+    meta: { errorShownInline: true },
+    refetchInterval: (query) => (query.state.data?.live ? 5000 : false),
+  })
+  useEffect(() => {
+    setDetailRunId(null)
+    closeSidePane('run')
+  }, [chatId, closeSidePane])
+  useEffect(() => {
+    if (!backgroundRuns || !sidePane.isOpen('run')) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      const overlay = Array.from(
+        document.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="menu"]'),
+      ).some((node) => node.getClientRects().length > 0)
+      if (!overlay) closeSidePane('run')
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [backgroundRuns, sidePane, closeSidePane])
   const parentPanel = useAgentPage(embeddedAgent !== null && window.parent !== window)
   const panelInParent = embeddedAgent !== null && window.parent !== window
   const paneAgent = agentPanel ? panelAgent : null
@@ -482,25 +607,27 @@ export const ChatPage = ({
   const earlier = conversation.readOnly && startedHere.current !== chatId
   const openRunDetails = useCallback(
     (runId: string, inChat = false) => {
-      window.dispatchEvent(new CustomEvent(RUN_DETAILS_MESSAGE, { detail: { runId, inChat } }))
-      if (window.parent !== window) {
-        window.parent.postMessage(
-          { type: RUN_DETAILS_MESSAGE, runId, inChat },
-          window.location.origin,
-        )
-      } else if (panelAgent) {
-        window.location.assign(`/agents?open=${encodeURIComponent(panelAgent)}`)
+      if (backgroundRuns) {
+        setDetailRunId(runId)
+        openSidePane('run')
+        return
       }
+      openAgentRunDetails(panelAgent, runId, inChat)
     },
-    [panelAgent],
+    [panelAgent, backgroundRuns, openSidePane],
   )
   const openRunFacts = useCallback((runId: string) => openRunDetails(runId, true), [openRunDetails])
   const runCards = useRunCards({
     client,
-    agentRef: conversationAgent,
+    agentRef: runsAgent,
     sessionId: chatId,
     live: !earlier,
     admin,
+    transcript: session.state.items,
+    turnInFlight: session.state.turnInFlight,
+    backgroundRuns,
+    detailRun: runDetail.data,
+    reconcile: session.reconcile,
     onAsk: (item) => {
       composerContext.setRun({ runId: item.run_id, headline: replyHeadline(item) })
       textareaRef.current?.focus()
@@ -516,7 +643,7 @@ export const ChatPage = ({
   )
   const showRunHere = useTopicFirstShowRun({
     topicAgent: isTopic && panelAgent ? agentRef : null,
-    runsReady: conversationAgent !== null,
+    runsReady: runsAgent !== null,
     showRun: runCards.showRun,
     liveSession,
     openSession: onCreated,
@@ -753,33 +880,18 @@ export const ChatPage = ({
   const mode = landingMode({ workflow, embeddedAgent, started })
   const showLanding = mode !== 'none'
 
-  const [mainLooked, setMainLooked] = useState<string | null>(null)
-  const lookingForMain =
-    embeddedAgent !== null && agentConversations && chatId === null && mainLooked !== embeddedAgent
-  const openCreated = useRef(onCreated)
-  useEffect(() => {
-    openCreated.current = (id: string) => {
+  const lookingForMain = usePaneMainConversation({
+    client,
+    chatId,
+    agentRef: embeddedAgent,
+    enabled: agentConversations,
+    profilePending: agentsPending,
+    profile: embeddedProfile,
+    onOpen: (id) => {
       draft.claim(id)
       onCreated(id)
-    }
+    },
   })
-  useEffect(() => {
-    if (!lookingForMain || embeddedAgent === null || agentsPending) return
-    let cancelled = false
-    findMainConversation(client, embeddedAgent, agents.data).then(
-      (sessionId) => {
-        if (cancelled) return
-        setMainLooked(embeddedAgent)
-        if (sessionId) openCreated.current(sessionId)
-      },
-      () => {
-        if (!cancelled) setMainLooked(embeddedAgent)
-      },
-    )
-    return () => {
-      cancelled = true
-    }
-  }, [lookingForMain, embeddedAgent, client, agentsPending, agents.data])
 
   const paneAgentId = panelInParent
     ? (embeddedProfile?.id ?? (agentsPending ? null : embeddedAgent))
@@ -981,7 +1093,7 @@ export const ChatPage = ({
     agents: agents.data,
     conversations: agentConversations,
     client,
-    pick: agentPick.pick,
+    pick: pickAgent,
     clear: onClearAgent,
     open: onCreated,
     seedHere: (question) => {
@@ -1092,7 +1204,11 @@ export const ChatPage = ({
       onValueChange={setDraft}
       onSend={submit}
       onStop={session.stop}
+      onSteer={session.canSteer && !participants.coDrive ? session.steer : undefined}
+      steeringPending={session.steeringPending}
       onFocus={session.prewarm}
+      quietPreparation={prepareConversation}
+      preparationPending={preparing}
       onEscape={shortcuts.arm}
       textareaRef={textareaRef}
       streaming={session.state.turnInFlight}
@@ -1109,7 +1225,13 @@ export const ChatPage = ({
       sessions={sessions.data ?? []}
       attachments={attachments}
       context={composerContext}
-      memory={memory}
+      memory={{
+        ...memory,
+        toggle: () => {
+          session.invalidatePreparation()
+          memory.toggle()
+        },
+      }}
       memoryNotes={userMemory?.notes ?? 0}
       slash={slash}
       mediaUpload={mediaUpload}
@@ -1184,7 +1306,8 @@ export const ChatPage = ({
                 (sidePane.isOpen('files') && !(lookNext && panelInParent)) ||
                 (sidePane.isOpen('deck') && deckPane.target !== null) ||
                 (sidePane.isOpen('citation') && citationPane.claim !== null) ||
-                (sidePane.isOpen('app') && appPreview.state !== null)))
+                (sidePane.isOpen('app') && appPreview.state !== null))) ||
+            (backgroundRuns && sidePane.isOpen('run') && detailRunId !== null)
               ? sidePane.active
               : null
           }
@@ -1231,6 +1354,41 @@ export const ChatPage = ({
               {sidePane.isOpen('app') && <AppPreviewPane preview={appPreview} />}
               {sidePane.isOpen('agent') && paneAgent && (
                 <AgentPane api={api} agentId={paneAgent} onClose={() => sidePane.close('agent')} />
+              )}
+              {backgroundRuns && sidePane.isOpen('run') && detailRunId && (
+                <SidePanel
+                  docked
+                  open
+                  title="Run details"
+                  onOpenChange={(open) => {
+                    if (!open) sidePane.close('run')
+                  }}
+                >
+                  {runDetail.isPending ? (
+                    <StateView state="loading" message="Loading run…" />
+                  ) : runDetail.isError ? (
+                    <StateView
+                      state="failed"
+                      message="Could not load this run."
+                      action={
+                        <Button
+                          variant="secondary"
+                          size="small"
+                          onClick={() => void runDetail.refetch()}
+                        >
+                          Try again
+                        </Button>
+                      }
+                    />
+                  ) : runCards.detail ? (
+                    <RunCard
+                      api={api}
+                      card={runCards.detail.card}
+                      on={runCards.detail.handlers}
+                      reveal
+                    />
+                  ) : null}
+                </SidePanel>
               )}
             </>
           }
@@ -1452,20 +1610,11 @@ export const ChatPage = ({
                       brand={brand}
                       selectedId={agentPick.id}
                       refused={agentPick.refused}
-                      onPick={(choice) => agentPick.pick(choice.id, choice.key)}
+                      onPick={(choice) => pickAgent(choice.id, choice.key)}
                     />
                   )
                 }
-                composer={
-                  <>
-                    {landing.view.composerNote && (
-                      <div className="tw:flex tw:justify-center tw:pb-2">
-                        <ReachLineView line={landing.view.composerNote} />
-                      </div>
-                    )}
-                    {composer}
-                  </>
-                }
+                composer={composer}
                 starters={
                   subjectStarters ??
                   (discussing ? null : (
@@ -1508,6 +1657,7 @@ export const ChatPage = ({
               citations={{ onOpen: citationPane.open }}
               paneErrored={appPreview.paneErrored}
               runCards={runCards.views}
+              onRunDetails={openRunFacts}
               pinToHome={pinToHome ? pinHome : undefined}
               artifactCards={{ artifacts: artifactsClient, origin: readerOrigin }}
               scheduleProposals={scheduleProposalsClient}
@@ -1547,9 +1697,9 @@ export const ChatPage = ({
               <NotifyOfferCard nudge={nudge} seed={agent.seed} client={lifecycle} />
             </div>
           )}
-          {session.line && (
+          {visibleLine && (
             <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
-              <ChatNotice tone={session.line.tone}>{session.line.text}</ChatNotice>
+              <ChatNotice tone={visibleLine.tone}>{visibleLine.text}</ChatNotice>
             </div>
           )}
           {earlier && (

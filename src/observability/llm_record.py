@@ -180,6 +180,7 @@ def build_record(
     created_at: datetime | None = None,
     external_rates: bool = False,
     error_reason: str | None = None,
+    call_id: str | None = None,
 ) -> LlmCallRecord:
     """Build (and price) the record for one call.
 
@@ -196,7 +197,7 @@ def build_record(
     priced_model = model_response or model_requested
     cost = round(call_cost_usd(model=priced_model, batch=batch, external_rates=external_rates, **tokens), 6)
     return LlmCallRecord(
-        id=str(uuid4()),
+        id=call_id or str(uuid4()),
         created_at=created_at or datetime.now(UTC),
         kind=kind,
         workload=context.workload,

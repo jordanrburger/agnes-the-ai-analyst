@@ -55,6 +55,26 @@ class AuditEvent:
 # Append-only past this point — see module docstring.
 # ---------------------------------------------------------------------------
 CATALOG: dict[str, AuditEvent] = {
+    "agent.background_run.request": AuditEvent(
+        "agent.background_run.request",
+        "mutation",
+        "An owned conversation admitted background work or recorded a change to its task.",
+    ),
+    "copilot.model_response": AuditEvent(
+        "copilot.model_response",
+        "system",
+        "Bounded provider response metadata was captured for a routed model attempt.",
+    ),
+    "copilot.model_selected": AuditEvent(
+        "copilot.model_selected",
+        "system",
+        "A broker-authorized model selection was committed before a provider attempt.",
+    ),
+    "copilot.runtime_ready": AuditEvent(
+        "copilot.runtime_ready",
+        "system",
+        "An actual runner readiness frame matched the current persisted runner owner.",
+    ),
     # -- auth: login/session/token/bootstrap/cli-auth/identity-linking -----
     "login_success": AuditEvent("login_success", "auth", "A sign-in completed (any provider)."),
     "login_failed": AuditEvent("login_failed", "auth", "A sign-in attempt was rejected."),

@@ -410,6 +410,7 @@ def fake_manager_on_state(co_ws_app):
 
     def _install(send_user_message):
         fake = SimpleNamespace(
+            early_admission_available=lambda: False,
             add_sink=AsyncMock(),
             detach_sink=AsyncMock(),
             turn_buffer_min_seq=lambda _chat_id: None,

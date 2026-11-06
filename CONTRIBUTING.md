@@ -197,6 +197,9 @@ Not comments in this sense, and still allowed:
 - tool directives — `# noqa: <code>`, `# type: ignore[<code>]`,
   `# pragma: no cover`, `# nosec`, `// eslint-disable-next-line <rule>`,
   `@ts-expect-error`, a shebang, an SPDX licence header.
+- machine-readable dependency metadata enforced by tooling, including the
+  release annotations beside pinned GitHub Action SHAs required by
+  `tests/test_workflow_action_pins.py`.
 
 ## New features ship behind a rollout switch
 

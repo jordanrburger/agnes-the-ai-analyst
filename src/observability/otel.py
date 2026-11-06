@@ -52,6 +52,7 @@ defensive, and a failure inside the instrumentation is logged and swallowed.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -687,6 +688,7 @@ class CompletionSummary:
     stream_complete: bool | None = None
     response_bytes: int | None = None
     stream_error_type: str | None = None
+    response_provenance: dict[str, Any] | None = None
 
 
 def describe_completion(
@@ -695,6 +697,7 @@ def describe_completion(
     response_body: bytes | None,
     content_type: str,
     response_truncated: bool = False,
+    capture_response_metadata: bool = False,
 ) -> CompletionSummary:
     """Parse one completion exchange into a :class:`CompletionSummary`.
 
@@ -713,7 +716,10 @@ def describe_completion(
             # in the export.
             out.response_bytes = len(response_body)
         if response_body is not None and not response_truncated:
-            summary = summarize_completion(response_body, content_type)
+            summary = summarize_completion(
+                response_body, content_type, capture_response_metadata=capture_response_metadata
+            )
+            out.response_provenance = summary.get("response_provenance")
             out.model = summary.get("model")
             out.stop_reason = summary.get("stop_reason")
             if "text/event-stream" in (content_type or "").lower():
@@ -958,21 +964,29 @@ def input_messages_from_request(raw: bytes) -> list[dict[str, Any]]:
     return messages
 
 
-def summarize_completion(body: bytes, content_type: str) -> dict[str, Any]:
+def summarize_completion(body: bytes, content_type: str, *, capture_response_metadata: bool = False) -> dict[str, Any]:
     """``{model, stop_reason, blocks}`` from a buffered Messages-API response
     — the JSON shape, or an SSE stream re-assembled block by block. Missing
     or unparseable input yields an empty dict, never an exception."""
     try:
         if "text/event-stream" in (content_type or "").lower():
-            return _summarize_sse(body)
-        data = json.loads(body)
+            return _summarize_sse(body, capture_response_metadata=capture_response_metadata)
+        data, json_valid = _provenance_json(body) if capture_response_metadata else (json.loads(body), True)
         if not isinstance(data, dict):
             return {}
-        return {
+        summary: dict[str, Any] = {
             "model": data.get("model"),
             "stop_reason": data.get("stop_reason"),
             "blocks": data.get("content") if isinstance(data.get("content"), list) else [],
         }
+        if capture_response_metadata:
+            summary["response_provenance"] = _response_provenance(
+                data.get("id"),
+                data.get("model"),
+                data.get("content"),
+                json_valid and data.get("type") == "message" and _stop_reason_valid(data.get("stop_reason")),
+            )
+        return summary
     except Exception:
         logger.debug("otel: unreadable completion body", exc_info=True)
         return {}
@@ -980,6 +994,94 @@ def summarize_completion(body: bytes, content_type: str) -> dict[str, Any]:
 
 _SSE_ERROR_TYPE_TOKEN = re.compile(r"[a-z_]{1,64}")
 UNKNOWN_STREAM_ERROR_TYPE = "unknown"
+RESPONSE_METADATA_MAX_BYTES = 16384
+_RESPONSE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
+_RESPONSE_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.@-]{0,127}")
+_RESPONSE_METADATA_MAX_ITEMS = 32
+_RESPONSE_TEXT_MAX_CHARS = 1024 * 1024
+
+
+def _stop_reason_valid(value: Any) -> bool:
+    return isinstance(value, str) and _SSE_ERROR_TYPE_TOKEN.fullmatch(value) is not None
+
+
+def _provenance_json(body: str | bytes) -> tuple[Any, bool]:
+    valid = True
+
+    def object_pairs(pairs):
+        nonlocal valid
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                valid = False
+            result[key] = value
+        return result
+
+    data = json.loads(body, object_pairs_hook=object_pairs)
+    return data, valid
+
+
+def _response_provenance(message_id: Any, model: Any, blocks: Any, response_complete: bool) -> dict[str, Any]:
+    message_id = message_id if isinstance(message_id, str) and _RESPONSE_ID.fullmatch(message_id) else None
+    model = model if isinstance(model, str) and _RESPONSE_MODEL.fullmatch(model) else None
+    valid = bool(message_id and model and isinstance(blocks, list))
+    tool_ids: list[str] = []
+    text_blocks: list[dict[str, Any]] = []
+    public_hash = hashlib.sha256()
+    public_chars = 0
+    truncated = False
+    for block in blocks if isinstance(blocks, list) else []:
+        if not isinstance(block, dict):
+            valid = False
+            continue
+        kind = block.get("type")
+        if kind == "tool_use":
+            tool_id = block.get("id")
+            if not isinstance(tool_id, str) or not _RESPONSE_ID.fullmatch(tool_id) or tool_id in tool_ids:
+                valid = False
+                continue
+            if len(tool_ids) >= _RESPONSE_METADATA_MAX_ITEMS:
+                truncated = True
+            else:
+                tool_ids.append(tool_id)
+        elif kind == "text":
+            text = block.get("text")
+            if not isinstance(text, str):
+                valid = False
+                continue
+            public_chars += len(text)
+            if public_chars > _RESPONSE_TEXT_MAX_CHARS or len(text_blocks) >= _RESPONSE_METADATA_MAX_ITEMS:
+                truncated = True
+                continue
+            try:
+                encoded = text.encode("utf-8")
+            except UnicodeEncodeError:
+                valid = False
+                continue
+            public_hash.update(encoded)
+            text_blocks.append({"sha256": hashlib.sha256(encoded).hexdigest(), "chars": len(text)})
+        elif not isinstance(kind, str) or kind not in {"thinking", "redacted_thinking"}:
+            valid = False
+    metadata = {
+        "provider_message_id": message_id,
+        "model_response": model,
+        "tool_use_ids": tool_ids,
+        "public_text_blocks": text_blocks,
+        "public_text_sha256": public_hash.hexdigest() if valid and not truncated else None,
+        "public_text_chars": public_chars,
+        "response_complete": bool(response_complete),
+        "provenance_complete": bool(valid and response_complete and not truncated),
+        "metadata_truncated": truncated,
+    }
+    if len(json.dumps(metadata, ensure_ascii=True).encode()) > RESPONSE_METADATA_MAX_BYTES:
+        metadata.update(
+            tool_use_ids=[],
+            public_text_blocks=[],
+            public_text_sha256=None,
+            provenance_complete=False,
+            metadata_truncated=True,
+        )
+    return metadata
 
 
 def _bounded_stream_error_type(data: dict[str, Any]) -> str:
@@ -994,14 +1096,24 @@ def sse_error_type(body: bytes) -> str | None:
     return _summarize_sse(body).get("error_type")
 
 
-def _summarize_sse(body: bytes) -> dict[str, Any]:
-    text = body.decode("utf-8", errors="replace")
+def _summarize_sse(body: bytes, *, capture_response_metadata: bool = False) -> dict[str, Any]:
+    parse_valid = True
+    try:
+        text = body.decode("utf-8", errors="strict" if capture_response_metadata else "replace")
+    except UnicodeDecodeError:
+        text = body.decode("utf-8", errors="replace")
+        parse_valid = False
     model: str | None = None
     stop_reason: str | None = None
     blocks: dict[int, dict[str, Any]] = {}
     partial_json: dict[int, list[str]] = {}
     event_type: str | None = None
     error_type: str | None = None
+    message_id: Any = None
+    message_starts = 0
+    message_stops = 0
+    stopped_blocks: set[int] = set()
+    invalid_text_blocks: set[int] = set()
     for raw_line in text.splitlines():
         line = raw_line.strip()
         if not line:
@@ -1013,20 +1125,51 @@ def _summarize_sse(body: bytes) -> dict[str, Any]:
         if not line.startswith("data:"):
             continue
         try:
-            data = json.loads(line[len("data:") :].strip())
+            if capture_response_metadata:
+                data, json_valid = _provenance_json(line[len("data:") :].strip())
+                parse_valid = parse_valid and json_valid
+            else:
+                data = json.loads(line[len("data:") :].strip())
         except (ValueError, TypeError):
+            parse_valid = False
             continue
         if not isinstance(data, dict):
+            parse_valid = False
             continue
         kind = event_type or data.get("type")
+        if capture_response_metadata and event_type and data.get("type") is not None and data.get("type") != event_type:
+            parse_valid = False
         try:
             if kind == "message_start":
                 message = data.get("message") or {}
+                if capture_response_metadata:
+                    message_starts += 1
+                    initial_content = message.get("content", [])
+                    parse_valid = (
+                        parse_valid
+                        and message_starts == 1
+                        and message_stops == 0
+                        and not blocks
+                        and isinstance(initial_content, list)
+                        and not initial_content
+                    )
+                    message_id = message.get("id") if message_starts == 1 else None
                 model = message.get("model") or model
             elif kind == "content_block_start":
                 index = int(data.get("index", len(blocks)))
+                if capture_response_metadata:
+                    parse_valid = (
+                        parse_valid
+                        and message_starts == 1
+                        and message_stops == 0
+                        and index not in blocks
+                        and type(data.get("index")) is int
+                        and index >= 0
+                    )
                 block = dict(data.get("content_block") or {})
                 if block.get("type") == "text":
+                    if capture_response_metadata and not isinstance(block.get("text", ""), str):
+                        invalid_text_blocks.add(index)
                     block.setdefault("text", "")
                 elif block.get("type") == "tool_use":
                     partial_json[index] = []
@@ -1035,20 +1178,74 @@ def _summarize_sse(body: bytes) -> dict[str, Any]:
                 blocks[index] = block
             elif kind == "content_block_delta":
                 index = int(data.get("index", 0))
+                if capture_response_metadata:
+                    if index not in blocks:
+                        invalid_text_blocks.add(index)
+                    parse_valid = (
+                        parse_valid
+                        and message_starts == 1
+                        and message_stops == 0
+                        and index in blocks
+                        and index not in stopped_blocks
+                        and type(data.get("index")) is int
+                    )
                 delta = data.get("delta") or {}
                 block = blocks.setdefault(index, {"type": "text", "text": ""})
                 if delta.get("type") == "text_delta":
+                    if capture_response_metadata and (
+                        block.get("type") != "text" or not isinstance(delta.get("text"), str)
+                    ):
+                        parse_valid = False
+                        invalid_text_blocks.add(index)
                     block["text"] = str(block.get("text", "")) + str(delta.get("text", ""))
                 elif delta.get("type") == "input_json_delta":
+                    if capture_response_metadata and (
+                        block.get("type") != "tool_use" or not isinstance(delta.get("partial_json"), str)
+                    ):
+                        parse_valid = False
                     partial_json.setdefault(index, []).append(str(delta.get("partial_json", "")))
                 elif delta.get("type") == "thinking_delta":
+                    if capture_response_metadata and block.get("type") != "thinking":
+                        parse_valid = False
                     block["thinking"] = str(block.get("thinking", "")) + str(delta.get("thinking", ""))
+                elif capture_response_metadata:
+                    parse_valid = (
+                        parse_valid and delta.get("type") == "signature_delta" and block.get("type") == "thinking"
+                    )
             elif kind == "message_delta":
                 delta = data.get("delta") or {}
+                if capture_response_metadata:
+                    parse_valid = (
+                        parse_valid
+                        and message_starts == 1
+                        and message_stops == 0
+                        and (
+                            not stop_reason
+                            or delta.get("stop_reason") is None
+                            or delta.get("stop_reason") == stop_reason
+                        )
+                    )
                 stop_reason = delta.get("stop_reason") or stop_reason
+            elif kind == "content_block_stop" and capture_response_metadata:
+                stopped_index = data.get("index")
+                parse_valid = (
+                    parse_valid
+                    and type(stopped_index) is int
+                    and stopped_index in blocks
+                    and stopped_index not in stopped_blocks
+                    and message_stops == 0
+                )
+                if type(stopped_index) is int:
+                    stopped_blocks.add(stopped_index)
+            elif kind == "message_stop" and capture_response_metadata:
+                message_stops += 1
+                parse_valid = parse_valid and message_starts == message_stops == 1 and stopped_blocks == set(blocks)
             elif kind == "error":
                 error_type = _bounded_stream_error_type(data)
+            elif capture_response_metadata and kind != "ping":
+                parse_valid = False
         except (ValueError, TypeError, AttributeError):
+            parse_valid = False
             continue
     for index, chunks in partial_json.items():
         joined = "".join(chunks)
@@ -1058,13 +1255,27 @@ def _summarize_sse(body: bytes) -> dict[str, Any]:
         try:
             block["input"] = json.loads(joined) if joined else {}
         except ValueError:
+            if capture_response_metadata:
+                parse_valid = False
             block["input"] = joined
-    return {
+    summary: dict[str, Any] = {
         "model": model,
         "stop_reason": stop_reason,
         "blocks": [blocks[i] for i in sorted(blocks)],
         "error_type": error_type,
     }
+    if capture_response_metadata:
+        summary["response_provenance"] = _response_provenance(
+            message_id,
+            model if message_starts == 1 else None,
+            [blocks[index] if index not in invalid_text_blocks else {"type": "invalid"} for index in sorted(blocks)],
+            parse_valid
+            and message_starts == message_stops == 1
+            and stopped_blocks == set(blocks)
+            and not error_type
+            and _stop_reason_valid(stop_reason),
+        )
+    return summary
 
 
 # ---------------------------------------------------------------------------

@@ -1,4 +1,5 @@
 import { useEffect, useId, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
+import { useMotionEnv } from './motionEnv'
 
 const claims: string[] = []
 const listeners = new Set<() => void>()
@@ -22,6 +23,7 @@ const subscribe = (fn: () => void) => {
 export interface AiBeamProps {
   active: boolean
   ready?: boolean
+  quiet?: boolean
   radius?: number | string
   inline?: boolean
   className?: string
@@ -31,12 +33,14 @@ export interface AiBeamProps {
 export function AiBeam({
   active,
   ready = false,
+  quiet = false,
   radius = 16,
   inline = false,
   className,
   children,
 }: AiBeamProps) {
   const id = useId()
+  const motion = useMotionEnv()
   useEffect(() => (active ? claim(id) : undefined), [active, id])
   const owner = useSyncExternalStore(
     subscribe,
@@ -46,11 +50,12 @@ export function AiBeam({
   const on = active && owner === id
   const style = {
     '--ai-beam-radius': typeof radius === 'number' ? `${radius}px` : radius,
+    '--ai-beam-play-state': motion.hidden ? 'paused' : 'running',
     display: inline ? 'inline-block' : undefined,
   } as CSSProperties
   return (
     <div
-      className={className ? `ai-beam ${className}` : 'ai-beam'}
+      className={`ai-beam${quiet ? ' ai-beam--quiet' : ''}${className ? ` ${className}` : ''}`}
       data-ai-beam={on ? 'on' : ready ? 'ready' : 'off'}
       style={style}
     >

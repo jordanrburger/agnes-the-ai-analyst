@@ -832,9 +832,7 @@ def _validate_run_review(run_review: str | None, current: str | None) -> None:
     if run_review is None:
         return
     if run_review not in _RUN_REVIEW_VALUES:
-        raise _err(
-            400, "invalid_mode", f"run_review must be one of {sorted(_RUN_REVIEW_VALUES)}, got '{run_review}'"
-        )
+        raise _err(400, "invalid_mode", f"run_review must be one of {sorted(_RUN_REVIEW_VALUES)}, got '{run_review}'")
     if run_review != RUN_REVIEW_OFF and run_review != current and not routing_enabled():
         if not use_pg():
             raise RequiresPostgresBackend("agents.run_review")
@@ -1695,7 +1693,7 @@ class AgentsIndexResponse(BaseModel):
     is_admin: bool = False
     run_cancel_enabled: bool = Field(
         default=False,
-        description="Whether a running agent run can be stopped on this instance (the `agent_run_cancel` switch).",
+        description="Whether a running agent run can be stopped on this instance.",
     )
 
 
@@ -1872,9 +1870,9 @@ def agents_index(
     schedules that need the owner) and whether this caller can chat with them."""
     from app.api.chat import chat_is_available
     from app.auth.access import can_access
+    from app.chat.agent_run_cancel import enabled as run_cancel_enabled
     from app.services.agent_activity import run_health_for_agents, run_states_for_owner
     from app.services.agent_ingredients import knowledge_source_names_for
-    from app.switches import switch_value
 
     is_admin = is_user_admin(user["id"])
     clock = _PhaseClock() if is_admin else None
@@ -1900,7 +1898,7 @@ def agents_index(
             chat_enabled=chat_enabled,
             can_chat=can_chat,
             is_admin=is_admin,
-            run_cancel_enabled=bool(switch_value("agent_run_cancel")),
+            run_cancel_enabled=run_cancel_enabled(getattr(request.app.state, "chat_config", None)),
         )
         _lap("build")
     finally:
@@ -3057,9 +3055,7 @@ _SCOPE_MOVE_REFUSALS = {
 }
 
 
-def _scope_move_refused(
-    actor: str, action: str, memory_id: str, agent_id: str, exc: ScopeMoveRefused
-) -> HTTPException:
+def _scope_move_refused(actor: str, action: str, memory_id: str, agent_id: str, exc: ScopeMoveRefused) -> HTTPException:
     log_safe(
         user_id=actor,
         action=f"agent.memory.{action}",
@@ -3508,7 +3504,9 @@ def _require_promotion() -> None:
     if not _promotion_on():
         raise _err(404, "promotion_unavailable", "Suggesting a note for everyone is not turned on on this instance")
     if not organization_capture_available():
-        raise _err(501, "organization_scope_unavailable", "Suggesting a fact for everyone is not turned on on this instance")
+        raise _err(
+            501, "organization_scope_unavailable", "Suggesting a fact for everyone is not turned on on this instance"
+        )
 
 
 @router.post("/{agent_id}/memories/{memory_id}/promotion-draft", response_model=MemoryPromotionDraft)
