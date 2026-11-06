@@ -541,6 +541,7 @@ def test_retention_takes_a_telemetry_sessions_analysis_with_it(store, tmp_path, 
             )
         )
 
+    (tmp_path / "user_sessions").mkdir()
     result = prune_trail("client_sessions", retention_days=90)
 
     assert result["pruned"] == 1 and "failed" not in result
@@ -629,3 +630,28 @@ def test_the_retention_tick_sweeps_analysis_whose_source_is_already_gone(store, 
     assert _analysis_of(store, "sess-orphan") == _NONE
     for kept in ("sess-fresh-orphan", "sess-file", "sess-named-apart", "sess-live"):
         assert _analysis_of(store, kept)["session_facets"] == 1
+
+
+def test_the_sweep_deletes_nothing_while_it_cannot_read_the_transcript_folder(store, tmp_path, monkeypatch):
+    from src.audit_retention import prune_trail
+
+    _store_session(store, _correction("sess-unseen"))
+    _settle(store)
+    _analyse_with_signals(tmp_path, monkeypatch)
+    with store.begin() as conn:
+        conn.execute(sa.text("delete from usage_session_summary"))
+        conn.execute(sa.text("delete from client_sessions"))
+        conn.execute(sa.text("update session_facets set extracted_at = now() - interval '30 days'"))
+        conn.execute(sa.text("update memory_signals set created_at = now() - interval '30 days'"))
+        conn.execute(sa.text("update memory_signal_captures set updated_at = now() - interval '30 days'"))
+    assert not (tmp_path / "user_sessions").exists()
+
+    blind = prune_trail("session_analysis_orphans", retention_days=7)
+    kept = _analysis_of(store, "sess-unseen")
+    (tmp_path / "user_sessions").mkdir()
+    seeing = prune_trail("session_analysis_orphans", retention_days=7)
+
+    assert blind == {"pruned": 0, "failed": ["transcript_files"], "skipped": False}
+    assert kept["session_facets"] == 1 and kept["memory_signals"] == 1
+    assert seeing == {"pruned": 1, "skipped": False}
+    assert _analysis_of(store, "sess-unseen") == _NONE

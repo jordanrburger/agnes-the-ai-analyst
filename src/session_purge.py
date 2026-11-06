@@ -65,6 +65,18 @@ class PurgeReport:
         return {spec.name: getattr(self, spec.name) for spec in fields(self)}
 
 
+def _upload_root_readable() -> bool:
+    from src.db import _get_data_dir
+
+    root = _get_data_dir() / "user_sessions"
+    try:
+        with os.scandir(root):
+            return True
+    except OSError:
+        logger.warning("session purge: %s is not readable, so no transcript can be shown to be gone", root)
+        return False
+
+
 def session_roots() -> list[Path]:
     from src.db import _get_data_dir
 
@@ -275,6 +287,9 @@ def purge_orphaned_session_analysis(
         repo = session_facets_repo()
     except RequiresPostgresBackend:
         return report
+    if not _upload_root_readable():
+        report.failed.append("transcript_files")
+        return report
     held: set[str] | None = None
     after = ""
     for _ in range(pages):
@@ -299,6 +314,9 @@ def purge_orphaned_session_analysis(
 def _sources_remaining(report: PurgeReport, thread_ids: list[str]) -> set[str] | None:
     from src.repositories import client_sessions_repo, usage_repo
 
+    if not _upload_root_readable():
+        report.failed.append("transcript_files")
+        return None
     try:
         stored = set(client_sessions_repo().owners_by_client_session_id(thread_ids))
         summarised = usage_repo().session_ids_claimed_by_other_files(thread_ids, [])

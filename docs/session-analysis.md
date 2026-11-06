@@ -855,7 +855,10 @@ session-store retention and account purge for a session received over
 telemetry, unless another session, usage summary or transcript file still
 holds its session id, and the daily `retention-prune` sweeps analysis whose
 source is already gone once it is 7 days old (trail
-`session_analysis_orphans`, `src/session_purge.py`). Nothing
+`session_analysis_orphans`, `src/session_purge.py`). Both refuse to delete
+anything, and report `transcript_files` as failed, while the process cannot
+read `<DATA_DIR>/user_sessions`, so a missing or unmounted volume never reads
+as "no transcript holds this session". Nothing
 here is delivered to agents yet; this is the capture stage only.
 
 ## Memory usage attribution
