@@ -1276,4 +1276,15 @@ synced into this sandbox.
 - `.claude/CLAUDE.local.md` — your personal notes + workspace customizations. **Never overwritten by `agnes init --force`.** Uploaded to the server on `agnes push`. Put any local-only Claude instructions, project-specific reminders, or temporary notes here — NOT in CLAUDE.md (this file is regenerated from a template).
 {% endif %}
 
+{% if short_answers.enabled %}
+## How to answer
+
+- Lead with the answer in one or two sentences. No preamble, no restating the question.
+- Keep it under about 120 words unless the user asks for detail or the task needs a table, code or a list of records.
+- Don't narrate your process ("Let me check…"). The steps are shown separately.
+- Don't repeat in prose what a table or chart already shows. One line of interpretation is enough.
+- At most one caveat, and only when it changes how to read the result.
+- No closing summary and no generic offers of more help{% if is_sandbox %}; the follow-up buttons cover that{% endif %}. An offer another section asks for, such as reporting an issue or checking a definition, still belongs in the answer.
+{% endif %}
+
 _Hello {{ user.name or user.email }} — generated {{ today }}._

@@ -60,7 +60,7 @@ def test_a_sample_row_says_which_facts_were_dropped_and_which_never_emitted() ->
         "id": supplier["id"],
         "type": "supplier",
         "attrs": {"name": "Fernhill Mills", "yearly_cost": "$1,250,000"},
-        "evidence": [{"quote": "| Fernhill Mills | Waxed Canvas | FY23 | $1,250,000 |"}],
+        "evidence": [{"quote": "$1,250,000"}],
     }
     kept_nodes = [dict(supplier, evidence=[{"quote": prose}]), dict(material, evidence=[{"quote": prose}])]
     reply = _reply([*kept_nodes, cost], [supplies])

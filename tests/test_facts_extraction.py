@@ -16,6 +16,7 @@ schema itself).
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 import time
@@ -53,6 +54,7 @@ from connectors.sharepoint.facts_prompt import (
     QUOTE_MAX_CHARS,
     resolve_extraction_prompt,
 )
+from connectors.sharepoint.facts_quotes import UNMEANINGFUL_QUOTE_REASON
 
 # ---------------------------------------------------------------------------
 # Fakes
@@ -373,6 +375,20 @@ def test_a_whole_path_component_is_verbatim_but_a_fragment_is_not():
     kwargs = {"chunk_texts": ["unrelated body text"], "filename": "rollout.md", "path": "Projects/rollout.docx"}
     assert quote_is_verbatim("Projects", **kwargs)
     assert not quote_is_verbatim(".docx", **kwargs)
+
+
+def test_table_row_and_heading_quotes_pass_but_punctuation_fragments_still_fail():
+    document = "# Pricing\n\n| Client | Seats |\n| Acme | 1,200 |\n\nSee terms.pdf or /"
+    quotes = ["| Acme | 1,200 |", "# Pricing", " 2024 forecast.pdf", ".pdf", "/", "| .pdf"]
+    reply = "NODES\n" + "\n".join(
+        json.dumps({"id": f"fact:{i}", "type": "t", "evidence": [{"quote": quote}]}) for i, quote in enumerate(quotes)
+    )
+    nodes, _edges, _errors = parse_streams(reply)
+    failures = verbatim_failures(nodes, chunk_texts=[document], filename=" 2024 forecast.pdf", path=None)
+
+    assert [n["evidence"][0]["quote"] for n in nodes[:3]] == ["Acme | 1,200 |", "Pricing", " 2024 forecast.pdf"]
+    assert sorted(fact["id"] for fact, _ in failures) == ["fact:3", "fact:4", "fact:5"]
+    assert fe._retry_message("base", failures).count(UNMEANINGFUL_QUOTE_REASON) == 3
 
 
 def test_an_edge_with_no_evidence_fails():

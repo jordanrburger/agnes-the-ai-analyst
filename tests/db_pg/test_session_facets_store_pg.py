@@ -233,7 +233,7 @@ class _SignalExtractor:
 
     def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, *, timeout_s=None):
         self.calls += 1
-        return dict(_FACETS_WITH_A_SIGNAL if self.calls == 1 else _SIGNAL)
+        return dict(_FACETS_WITH_A_SIGNAL if schema_name == "conversation_facets" else _SIGNAL)
 
 
 def _analyse_with_signals(tmp_path, monkeypatch) -> _SignalExtractor:
@@ -471,3 +471,206 @@ def test_switched_off_a_merged_file_with_an_earlier_turn_is_read_though_the_end_
 
     assert len(extractor.prompts) == 2
     assert "EARLIER-TURN" in extractor.prompts[1]
+
+
+_INVENTED_JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJpbnZlbnRlZCJ9.c2lnbmF0dXJlLWludmVudGVk"
+
+
+def test_a_token_in_telemetry_content_is_scrubbed_before_it_is_stored_or_analysed(store, tmp_path):
+    from services.session_processors.facets_store import run_facets_tick
+    from src.session_telemetry.claude_code import events_from_spans
+    from src.session_telemetry.otlp import Span
+
+    _store_session(store, [("logs", claude_prompt_batch("sess-secret", f"please use token {_INVENTED_JWT} now"))])
+    _settle(store)
+    extractor = _Extractor()
+    run_facets_tick(None, _processor(extractor), max_sessions_per_run=10, session_data_dir=tmp_path / "user_sessions")
+    with store.connect() as conn:
+        stored = (
+            conn.execute(sa.text("select coalesce(content, '') || attrs::text from client_session_events"))
+            .scalars()
+            .all()
+        )
+    call, _ = events_from_spans(
+        [
+            Span(
+                service="claude-code",
+                resource={},
+                name="claude_code.tool",
+                attrs={"session.id": "s1", "tool_use_id": "t1", "full_command": f"curl -H 'Bearer {_INVENTED_JWT}'"},
+                start_ns=1_000_000_000,
+                end_ns=2_000_000_000,
+                events=(),
+            )
+        ]
+    )
+
+    assert len(extractor.prompts) == 1 and _INVENTED_JWT not in extractor.prompts[0]
+    assert "[REDACTED-JWT]" in extractor.prompts[0]
+    assert stored and not any(_INVENTED_JWT in row for row in stored)
+    assert call.attrs["command"] == "curl -H 'Bearer [REDACTED-JWT]'"
+
+
+def _analysis_of(engine, session_id: str) -> dict:
+    tables = ("session_facets", "memory_signals", "memory_signal_captures")
+    with engine.connect() as conn:
+        return {
+            table: conn.execute(
+                sa.text(f"select count(*) from {table} where thread_id = :s"), {"s": session_id}
+            ).scalar()
+            for table in tables
+        }
+
+
+_NONE = {"session_facets": 0, "memory_signals": 0, "memory_signal_captures": 0}
+
+
+def test_retention_takes_a_telemetry_sessions_analysis_with_it(store, tmp_path, monkeypatch):
+    from src.audit_retention import prune_trail
+
+    _store_session(store, _correction("sess-old"))
+    _store_session(store, _correction("sess-recent"))
+    _settle(store)
+    _analyse_with_signals(tmp_path, monkeypatch)
+    assert _analysis_of(store, "sess-old")["memory_signals"] == 1
+    with store.begin() as conn:
+        conn.execute(
+            sa.text(
+                "update client_sessions set last_received_at = now() - interval '400 days' "
+                "where client_session_id = 'sess-old'"
+            )
+        )
+
+    result = prune_trail("client_sessions", retention_days=90)
+
+    assert result["pruned"] == 1 and "failed" not in result
+    assert _analysis_of(store, "sess-old") == _NONE
+    assert _analysis_of(store, "sess-recent") == {
+        **_NONE,
+        "session_facets": 1,
+        "memory_signals": 1,
+        "memory_signal_captures": 1,
+    }
+
+
+def test_account_purge_takes_only_the_purged_persons_telemetry_analysis(store, tmp_path, monkeypatch):
+    from src.repositories import users_repo
+    from src.session_purge import purge_user
+
+    users_repo().create("u-mal", "mal@example.com", "Mal")
+    _store_session(store, _correction("sess-anna"))
+    _store_session(store, _correction("sess-anna-held"))
+    for signal, body in _correction("sess-mal"):
+        ingest(signal, body, token_user={"id": "u-mal", "email": "mal@example.com", "kind": "human"}, token_id="t")
+    with store.connect() as conn:
+        mal = conn.execute(sa.text("select id from client_sessions where client_session_id = 'sess-mal'")).scalar()
+    from src.session_telemetry.projection import project_session
+
+    project_session(mal)
+    _settle(store)
+    _analyse_with_signals(tmp_path, monkeypatch)
+    held = tmp_path / "user_sessions" / "u-mal"
+    held.mkdir(parents=True)
+    (held / "sess-anna-held.jsonl").write_text("{}", encoding="utf-8")
+
+    report = purge_user("u-anna", "anna@example.com", [])
+
+    assert not report.failed
+    assert _analysis_of(store, "sess-anna") == _NONE
+    assert _analysis_of(store, "sess-anna-held")["session_facets"] == 1
+    assert _analysis_of(store, "sess-mal") == {
+        **_NONE,
+        "session_facets": 1,
+        "memory_signals": 1,
+        "memory_signal_captures": 1,
+    }
+    assert report.facets == 1
+
+
+def test_the_retention_tick_sweeps_analysis_whose_source_is_already_gone(store, tmp_path, monkeypatch):
+    from src.audit_retention import prune_trail
+
+    for session_id in ("sess-orphan", "sess-fresh-orphan", "sess-file", "sess-named-apart", "sess-live"):
+        _store_session(store, _correction(session_id))
+    _settle(store)
+    _analyse_with_signals(tmp_path, monkeypatch)
+    _write_file(tmp_path, "sess-file.jsonl", [{"type": "user", "sessionId": "sess-file"}])
+    _write_file(tmp_path, "uploaded.jsonl", [{"type": "user", "sessionId": "sess-named-apart"}])
+    with store.begin() as conn:
+        gone = ["sess-orphan", "sess-fresh-orphan", "sess-file", "sess-named-apart"]
+        conn.execute(
+            sa.text(
+                "delete from usage_session_summary where session_file in "
+                "(select legacy_key from client_sessions where client_session_id = any(:g))"
+            ),
+            {"g": gone},
+        )
+        conn.execute(sa.text("delete from client_sessions where client_session_id = any(:g)"), {"g": gone})
+        aged = ["sess-orphan", "sess-file", "sess-named-apart", "sess-live"]
+        conn.execute(
+            sa.text("update session_facets set extracted_at = now() - interval '30 days' where thread_id = any(:a)"),
+            {"a": aged},
+        )
+        conn.execute(
+            sa.text("update memory_signals set created_at = now() - interval '30 days' where thread_id = any(:a)"),
+            {"a": aged},
+        )
+        conn.execute(
+            sa.text(
+                "update memory_signal_captures set updated_at = now() - interval '30 days' where thread_id = any(:a)"
+            ),
+            {"a": aged},
+        )
+
+    first = prune_trail("session_analysis_orphans", retention_days=7)
+    again = prune_trail("session_analysis_orphans", retention_days=7)
+
+    assert first == {"pruned": 1, "skipped": False} and again == {"pruned": 0, "skipped": False}
+    assert _analysis_of(store, "sess-orphan") == _NONE
+    for kept in ("sess-fresh-orphan", "sess-file", "sess-named-apart", "sess-live"):
+        assert _analysis_of(store, kept)["session_facets"] == 1
+
+
+def test_the_sweep_deletes_nothing_while_recorded_transcripts_cannot_be_read(store, tmp_path, monkeypatch):
+    from src.audit_retention import prune_trail
+
+    def orphan(session_id: str) -> None:
+        _store_session(store, _correction(session_id))
+        _settle(store)
+        _analyse_with_signals(tmp_path, monkeypatch)
+        with store.begin() as conn:
+            conn.execute(sa.text("delete from usage_session_summary where session_file like 'telemetry/%'"))
+            conn.execute(sa.text("delete from client_sessions"))
+            conn.execute(sa.text("update session_facets set extracted_at = now() - interval '30 days'"))
+            conn.execute(sa.text("update memory_signals set created_at = now() - interval '30 days'"))
+            conn.execute(sa.text("update memory_signal_captures set updated_at = now() - interval '30 days'"))
+
+    orphan("sess-telemetry-only")
+    with store.begin() as conn:
+        conn.execute(
+            sa.text(
+                "insert into session_processor_state (processor_name, session_file, username, processed_at) "
+                "values ('usage_rollup', '__rollup__', 'system', now())"
+            )
+        )
+    assert not (tmp_path / "user_sessions").exists()
+    telemetry_only = prune_trail("session_analysis_orphans", retention_days=7)
+
+    orphan("sess-unseen")
+    with store.begin() as conn:
+        conn.execute(
+            sa.text(
+                "insert into session_processor_state (processor_name, session_file, username, processed_at) "
+                "values ('facets', 'uploaded.jsonl', 'anna@example.com', now())"
+            )
+        )
+    blind = prune_trail("session_analysis_orphans", retention_days=7)
+    kept = _analysis_of(store, "sess-unseen")
+    _write_file(tmp_path, "uploaded.jsonl", [{"type": "user", "sessionId": "sess-uploaded"}])
+    seeing = prune_trail("session_analysis_orphans", retention_days=7)
+
+    assert telemetry_only == {"pruned": 1, "skipped": False}
+    assert blind == {"pruned": 0, "failed": ["transcript_files"], "skipped": False}
+    assert kept["session_facets"] == 1 and kept["memory_signals"] == 1
+    assert seeing == {"pruned": 1, "skipped": False}
+    assert _analysis_of(store, "sess-unseen") == _NONE

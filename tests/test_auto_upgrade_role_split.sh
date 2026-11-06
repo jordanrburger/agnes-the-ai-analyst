@@ -116,6 +116,12 @@ if [ "${1:-}" = "compose" ]; then
             exit "${FAKE_MIGRATE_RC:-0}"
             ;;
         ps)
+            if [ "${FAKE_CID_PER_SERVICE:-0}" = "1" ]; then
+                svc="${*: -1}"
+                stopped_var="FAKE_STOPPED_${svc//-/_}"
+                [ "${!stopped_var:-0}" = "1" ] || echo "cid_$svc"
+                exit 0
+            fi
             echo "${FAKE_RUNNING_CID:-runningcid123}"
             exit 0
             ;;
@@ -163,6 +169,13 @@ else
         inspect)
             if [ "${2:-}" = "-f" ] && [ "${3:-}" = "{{.Image}}" ]; then
                 printf '%s\n' ${FAKE_GC_IN_USE:-}
+                exit 0
+            fi
+            cid="${*: -1}"
+            if [ "${cid#cid_}" != "$cid" ]; then
+                image_var="FAKE_IMAGE_${cid#cid_}"
+                image_var="${image_var//-/_}"
+                echo "${!image_var:-${FAKE_RUNNING_IMAGE_ID:-sha256:oldimage000}}"
                 exit 0
             fi
             echo "${FAKE_RUNNING_IMAGE_ID:-sha256:oldimage000}"
@@ -1041,6 +1054,62 @@ run_caddy_scenario S $'# caddyfile current\n'
 grep -qF -- "--force-recreate caddy" "$transcript" \
     && fail "S: a caddy already serving the host Caddyfile must be left alone"
 echo "OK: S — a caddy serving the host Caddyfile is left alone"
+rm -rf "$tmp"
+
+
+run_scenario T
+rc=0
+TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
+    READYZ_STATE_DIR="$readyz_state_dir" \
+    FAKE_TOPOLOGY=role_split \
+    FAKE_API_REPLICA_LIST=api \
+    FAKE_TAG_ID=sha256:sameimage000 \
+    FAKE_RUNNING_IMAGE_ID=sha256:sameimage000 \
+    WEBHOOK_URL="" \
+    PATH="$fake_bin:$PATH" \
+    bash "$sandboxed" || rc=$?
+[ "$rc" -eq 0 ] || fail "T: a no-drift tick must exit 0 (got $rc)"
+grep -qF "docker compose ps -q worker" "$transcript" \
+    || fail "T: without an app service the drift reference must be 'worker'"
+grep -qF "docker compose ps -q app" "$transcript" \
+    && fail "T: an app service the compose config does not define must not be the drift reference"
+grep -qF "docker compose up -d" "$transcript" \
+    && fail "T: nothing may be recreated when the worker already runs the tagged image"
+echo "OK: T — a role split with one api service and no app compares the worker, so a quiet tick stays quiet"
+rm -rf "$tmp"
+
+run_one_api_tick() {
+    rc=0
+    : > "$transcript"
+    TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
+        READYZ_STATE_DIR="$readyz_state_dir" \
+        FAKE_TOPOLOGY=role_split \
+        FAKE_API_REPLICA_LIST=api \
+        FAKE_CID_PER_SERVICE=1 \
+        FAKE_TAG_ID=sha256:sameimage000 \
+        FAKE_IMAGE_worker=sha256:sameimage000 \
+        FAKE_IMAGE_gateway=sha256:sameimage000 \
+        WEBHOOK_URL="" \
+        PATH="$fake_bin:$PATH" \
+        "$@" bash "$sandboxed" || rc=$?
+}
+
+run_scenario U
+run_one_api_tick env FAKE_IMAGE_api=sha256:oldimage000
+[ "$rc" -eq 0 ] || fail "U1: the tick must exit 0 (got $rc)"
+grep -qF "docker compose ps -q api" "$transcript" \
+    || fail "U1: without an app service the api must be compared too"
+grep -qF "docker compose up -d" "$transcript" \
+    || fail "U1: an api left on the old image after a partial upgrade must be recreated"
+
+run_one_api_tick env FAKE_IMAGE_api=sha256:sameimage000 FAKE_STOPPED_api=1
+grep -qF "docker compose up -d" "$transcript" \
+    || fail "U2: a stopped api must be started even when the worker runs the tagged image"
+
+run_one_api_tick env FAKE_IMAGE_api=sha256:sameimage000
+grep -qF "docker compose up -d" "$transcript" \
+    && fail "U3: nothing may be recreated when every app-image service runs the tagged image"
+echo "OK: U — without an app service every app-image service is compared, so a stale or stopped api is repaired"
 rm -rf "$tmp"
 
 run_scenario P

@@ -85,7 +85,7 @@ AGENTS: tuple[Agent, ...] = (
         "grok-bot",
         "Grok Bot",
         "commands",
-        "The Bot runs the setup on its own computer, installs the CLI and keeps your skills current there. Session sync is not part of it.",
+        "The Bot runs the setup on its own computer, installs the CLI and keeps your data current there. Tick the option to have it keep your skills current too. Session sync is not part of it.",
         None,
         switch="grok_bot_skills",
     ),
