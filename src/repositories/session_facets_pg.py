@@ -362,6 +362,35 @@ class SessionFacetsPgRepository:
 
     # -- reads ----------------------------------------------------------
 
+    def refresh_conversation(
+        self,
+        *,
+        source: str,
+        thread_id: str,
+        conversation_start: datetime | None,
+        conversation_end: datetime | None,
+        total_tokens: int | None,
+        total_cost: float | None,
+        expected_extracted_at: datetime,
+    ) -> bool:
+        stmt = (
+            sa.update(SessionFacet)
+            .where(
+                SessionFacet.source == source,
+                SessionFacet.thread_id == thread_id,
+                SessionFacet.extracted_at == expected_extracted_at,
+                sa.or_(SessionFacet.conversation_end.is_(None), SessionFacet.conversation_end <= conversation_end),
+            )
+            .values(
+                conversation_start=conversation_start,
+                conversation_end=conversation_end,
+                total_tokens=total_tokens,
+                total_cost=total_cost,
+            )
+        )
+        with self._engine.begin() as conn:
+            return conn.execute(stmt).rowcount > 0
+
     def rows_for_threads(self, source: str, thread_ids: list[str]) -> dict[str, dict[str, Any]]:
         """Stored rows for an explicit list of thread ids, keyed by thread id.
 
@@ -972,7 +1001,7 @@ class SessionFacetsPgRepository:
             SessionFacet.task_label,
             SessionFacet.task_summary,
             SessionFacet.is_probe,
-        ).order_by(SessionFacet.source, SessionFacet.thread_id)
+        ).where(_not_private()).order_by(SessionFacet.source, SessionFacet.thread_id)
         with self._engine.connect() as conn:
             for r in conn.execute(stmt):
                 yield {"source": r[0], "thread_id": r[1], "task_label": r[2], "task_summary": r[3], "is_probe": r[4]}

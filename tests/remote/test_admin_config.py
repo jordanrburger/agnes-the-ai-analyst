@@ -39,6 +39,7 @@ ARTIFACTS_CHAT: ConfigPath = ("artifacts", "chat", "enabled")
 CUSTOM_SCRIPTS: ConfigPath = ("instance", "custom_scripts")
 SHAREPOINT_FLEET_RUNS = "/api/admin/sharepoint/extraction/runs"
 EXCLUDED_FROM_SWEEP = {
+    "copilot_conversations": "changes live Copilot admissions and requires all durable-turn, early-admission, agent-job and cancellation prerequisites; covered by isolated engine-selection and live conversation acceptance",
     "confluence_import": "its surfaces are routes on the pages of one existing artifact, and the shared instance seeds none",
     "artifact_space_map": (
         "requires seeded Spaces and both parent gates; enabling it exposes direct member titles to existing "

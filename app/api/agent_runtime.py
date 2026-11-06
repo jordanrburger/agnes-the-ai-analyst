@@ -1542,6 +1542,32 @@ async def _conversation_links(user: Any, rows: list[dict[str, Any]]) -> Conversa
     )
 
 
+async def _enrich_run_costs(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    from src.routed_usage import routed_run_usage
+
+    summaries = await asyncio.to_thread(routed_run_usage, rows)
+    result = []
+    for row in rows:
+        summary = summaries.get(str(row["id"]))
+        if summary is None:
+            result.append(row)
+            continue
+        usage = summary["usage"]
+        result.append(
+            {
+                **row,
+                "tokens_input": usage["input_tokens"],
+                "tokens_output": usage["output_tokens"],
+                "tokens_cache_read": usage["cache_read_tokens"],
+                "tokens_cache_creation": usage["cache_creation_tokens"],
+                "cost_usd": summary["cost_usd"],
+                "cost_complete": summary["cost_complete"],
+                "cost_accounting": summary["cost_accounting"],
+            }
+        )
+    return result
+
+
 _WEB_CANCELLABLE_STATUSES = frozenset({"queued", "running"})
 
 
@@ -1552,16 +1578,18 @@ class RunViewer:
     cancel_enabled: bool
     agent_credential: bool = False
     principals: dict[str, str | None] = dataclasses.field(default_factory=dict)
+    existing_copilot_runs: frozenset[str] = frozenset()
 
 
 def run_viewer(user: dict[str, Any], is_admin: bool, request: Request | None = None) -> RunViewer:
-    from app.switches import switch_value
+    from app.chat.agent_run_cancel import enabled
 
     agent_credential = isinstance(user, PRINCIPAL_TYPES) or agent_id_from_request(request) is not None
+    config = getattr(request.app.state, "chat_config", None) if request is not None else None
     return RunViewer(
         user_id=user["id"],
         is_admin=is_admin,
-        cancel_enabled=bool(switch_value(AGENT_RUN_CANCEL_SWITCH)),
+        cancel_enabled=enabled(config),
         agent_credential=agent_credential,
     )
 
@@ -1573,7 +1601,9 @@ def run_cancel_status(row: dict[str, Any]) -> str | None:
 
 
 def run_can_cancel(row: dict[str, Any], viewer: RunViewer | None) -> bool:
-    if viewer is None or not viewer.cancel_enabled or viewer.agent_credential:
+    if viewer is None or viewer.agent_credential:
+        return False
+    if not viewer.cancel_enabled and row.get("id") not in viewer.existing_copilot_runs:
         return False
     if row.get("trigger_kind") == "chat" or row.get("cancel_requested_at") is not None:
         return False
@@ -1624,6 +1654,8 @@ def _serialize_run(
             "cache_creation": row.get("tokens_cache_creation"),
         },
         "cost_usd": row.get("cost_usd"),
+        "cost_complete": row.get("cost_complete"),
+        "cost_accounting": row.get("cost_accounting"),
         "started_at": row["started_at"].isoformat() if row.get("started_at") else None,
         "finished_at": row["finished_at"].isoformat() if row.get("finished_at") else None,
         "duration_ms": row.get("duration_ms"),
@@ -1656,6 +1688,8 @@ _WITHHELD_RUN_FIELDS = (
     "job_id",
     "error_message",
     "cost_usd",
+    "cost_complete",
+    "cost_accounting",
     "cleared_by",
     "fix",
     "url",
@@ -1782,7 +1816,7 @@ class AgentRunEndDetailOut(BaseModel):
     """What the engine reported when the turn ended. Only closed vocabularies and
     counts; never message text, tool names or error strings."""
 
-    engine: Literal["claude-code", "kai-agent", "agnes-tools"] | None = None
+    engine: Literal["claude-code", "copilot", "kai-agent", "agnes-tools"] | None = None
     local_cause: str | None = None
     result_subtype: str | None = None
     stop_reason: str | None = None
@@ -1834,6 +1868,14 @@ class AgentRunOut(BaseModel):
     error_message: str | None = None
     usage: RunUsageOut
     cost_usd: float | None = None
+    cost_complete: bool | None = Field(
+        default=None,
+        description="Whether every selected model call has complete priced usage. Null for legacy accounting; a stopped run can still have incomplete cost.",
+    )
+    cost_accounting: Literal["recorded", "partial", "unavailable"] | None = Field(
+        default=None,
+        description="Recorded sums committed call prices; partial is only the measured portion; unavailable has no measured cost and cost_usd is null. Null preserves legacy accounting. These are estimates, not invoices.",
+    )
     started_at: str | None = None
     finished_at: str | None = None
     duration_ms: int | None = None
@@ -1935,13 +1977,17 @@ async def list_agent_runs(
         before_id=before_id,
     )
     has_more = len(rows) > page_size
-    rows = rows[:page_size]
+    rows = await _enrich_run_costs(rows[:page_size])
     links = await _conversation_links(principal.user, rows)
     sees_all = _caller_sees_all_runs(principal, conn)
     touched = session_audience.repository_touched_ids([str(r["session_id"]) for r in rows if r.get("session_id")])
     by_agent_pat = agent_id_from_request(request) is not None
     cache: dict[str, str | None] = {}
     viewer = run_viewer(principal.user, is_user_admin(principal.user["id"], conn), request)
+    if not viewer.cancel_enabled:
+        from app.chat.agent_run_cancel import existing_copilot_runs
+
+        viewer = dataclasses.replace(viewer, existing_copilot_runs=await asyncio.to_thread(existing_copilot_runs, rows))
     owner_id = principal.agent.get("owner_user_id")
     return {
         "data": [
@@ -1982,8 +2028,15 @@ async def get_agent_run(
     anyone else's run they are `null` and `content_withheld` is true.
     """
     row = _load_own_run(principal.agent, run_id)
+    row = (await _enrich_run_costs([row]))[0]
     links = await _conversation_links(principal.user, [row])
     viewer = run_viewer(principal.user, is_user_admin(principal.user["id"], conn), request)
+    if not viewer.cancel_enabled:
+        from app.chat.agent_run_cancel import existing_copilot_runs
+
+        viewer = dataclasses.replace(
+            viewer, existing_copilot_runs=await asyncio.to_thread(existing_copilot_runs, [row])
+        )
     if not _run_content_readable(
         row,
         principal,
@@ -2233,6 +2286,7 @@ async def acknowledge_agent_run(
             by_user_id=str(principal.user["id"]),
         )
     acknowledged = _load_own_run(principal.agent, run_id)
+    acknowledged = (await _enrich_run_costs([acknowledged]))[0]
     return _serialize_run(acknowledged, await _conversation_links(principal.user, [acknowledged]))
 
 
@@ -2544,6 +2598,7 @@ async def record_agent_run_outcome(
     )
 
     updated = _load_own_run(agent, run_id)
+    updated = (await _enrich_run_costs([updated]))[0]
     return {
         **_serialize_run(updated, await _conversation_links(principal.user, [updated])),
         "outcome": updated.get("outcome_json"),
@@ -2567,6 +2622,7 @@ async def list_agent_run_attention(
         raise HTTPException(status_code=403, detail={"code": "session_required"})
     repo = agent_runs_repo()
     rows = repo.list_attention_for_owner(user["id"], limit=limit)
+    rows = await _enrich_run_costs(rows)
     links = await _conversation_links(user, rows)
     return {"count": repo.count_attention_for_owner(user["id"]), "data": [_serialize_run(r, links) for r in rows]}
 
@@ -2609,6 +2665,7 @@ async def list_recent_agent_runs(
     rows = await asyncio.to_thread(
         lambda: agent_runs_repo().list_recent_for_owner(user["id"], since=moment, limit=limit)
     )
+    rows = await _enrich_run_costs(rows)
     links = await _conversation_links(user, rows)
     return {"since": moment.isoformat(), "data": [_serialize_run(r, links) for r in rows]}
 
@@ -2778,14 +2835,13 @@ async def cancel_agent_run(
     `payments` lists what the run's turn bought: `paid` (settled),
     `remaining_exposure` (signed, not yet settled), `reserved` and `refused`;
     amounts are shown to the person who funded them and to an Admin, counts
-    to everyone else. `409 feature_disabled` while the `agent_run_cancel`
-    switch is off; `501` on a DuckDB app-state instance.
+    to everyone else. `409 feature_disabled` when run cancellation is disabled
+    for ordinary runs; `501` on a DuckDB app-state instance.
     """
     runs = agent_runs_repo()
-    from app.switches import switch_value
+    from app.chat.agent_run_cancel import enabled
 
-    if not switch_value(AGENT_RUN_CANCEL_SWITCH):
-        raise HTTPException(status_code=409, detail={"code": "feature_disabled", "feature": AGENT_RUN_CANCEL_SWITCH})
+    cancel_enabled = enabled(getattr(request.app.state, "chat_config", None))
     audit = {"run_id": run_id}
     if isinstance(user, PRINCIPAL_TYPES) or agent_id_from_request(request) is not None:
         log_safe(user_id=None, action="agent_run.cancel", resource=f"agent_run:{run_id}", params=audit, result="denied")
@@ -2799,6 +2855,13 @@ async def cancel_agent_run(
             user_id=user["id"], action="agent_run.cancel", resource=f"agent_run:{run_id}", params=audit, result="denied"
         )
         raise _cancel_not_found()
+    if not cancel_enabled:
+        from app.chat.agent_run_cancel import existing_copilot_run
+
+        if not await asyncio.to_thread(existing_copilot_run, run_id):
+            raise HTTPException(
+                status_code=409, detail={"code": "feature_disabled", "feature": AGENT_RUN_CANCEL_SWITCH}
+            )
     audit = {"run_id": run_id, "agent_id": run.get("agent_id"), "basis": basis}
     if run.get("trigger_kind") == "chat":
         log_safe(
@@ -2967,7 +3030,9 @@ _FILE_NOT_FOUND_HINT = (
     "(20 by default) per run, is not kept once the sandbox ends."
 )
 
-_LINK_OUTSIDE_OUTPUTS_HINT = "Only files under outputs/ can be linked. Write the file under outputs/ and link that path."
+_LINK_OUTSIDE_OUTPUTS_HINT = (
+    "Only files under outputs/ can be linked. Write the file under outputs/ and link that path."
+)
 
 
 def _file_not_found(hint: str = _FILE_NOT_FOUND_HINT) -> HTTPException:

@@ -155,6 +155,70 @@ def test_an_active_telemetry_session_waits_until_it_goes_quiet(store, tmp_path):
     )
 
 
+def test_a_new_revision_that_renders_the_same_text_makes_no_call(store, tmp_path):
+    from services.session_processors.facets_store import run_facets_tick
+    from src.session_telemetry.projection import project_session
+
+    sid = _store_session(store, [("logs", claude_prompt_batch("same-1", "count the orders placed yesterday"))])
+    _settle(store)
+    extractor = _Extractor()
+    processor = _processor(extractor)
+
+    def tick():
+        return run_facets_tick(None, processor, max_sessions_per_run=10, session_data_dir=tmp_path / "user_sessions")
+
+    assert tick()["store"]["processed"] == 1
+
+    with store.begin() as conn:
+        conn.execute(sa.text("update client_sessions set revision = revision + 1 where id = :i"), {"i": sid})
+    unchanged = tick()["store"]
+
+    assert (unchanged["scanned"], unchanged["processed"], unchanged["skipped"]) == (1, 0, 1)
+    assert len(extractor.prompts) == 1
+    assert tick()["store"]["scanned"] == 0
+
+    [before] = _analyst_rows()
+    with store.begin() as conn:
+        conn.execute(
+            sa.text(
+                "update client_session_events set occurred_at = occurred_at + interval '1 minute' where session_id = :i"
+            ),
+            {"i": sid},
+        )
+        conn.execute(sa.text("update client_sessions set revision = revision + 1 where id = :i"), {"i": sid})
+
+    assert tick()["store"]["processed"] == 0
+    [after] = _analyst_rows()
+    assert len(extractor.prompts) == 1
+    assert after["conversation_end"] > before["conversation_end"]
+
+    later = {"prompt.id": "same-1-p2", "event.timestamp": "2026-10-04T08:05:00Z"}
+    ingest(
+        "logs", claude_prompt_batch("same-1", "now count the refunds", attrs=later), token_user=PERSON, token_id="tok"
+    )
+    project_session(sid)
+    _settle(store)
+
+    assert tick()["store"]["processed"] == 1
+    assert len(extractor.prompts) == 2 and "now count the refunds" in extractor.prompts[1]
+
+    with store.begin() as conn:
+        conn.execute(
+            sa.text("update client_sessions set owner_source = 'client', revision = revision + 1 where id = :i"),
+            {"i": sid},
+        )
+
+    assert tick()["store"]["processed"] == 1
+    assert len(extractor.prompts) == 3
+
+    extractor._model = "another-scripted-model"
+    with store.begin() as conn:
+        conn.execute(sa.text("update client_sessions set revision = revision + 1 where id = :i"), {"i": sid})
+
+    assert tick()["store"]["processed"] == 1
+    assert len(extractor.prompts) == 4
+
+
 def test_the_backlog_counts_what_the_next_pass_would_analyse_and_empties_after_it(store, tmp_path):
     from services.session_processors.facets_store import run_facets_tick, store_backlog
 
@@ -793,3 +857,93 @@ def test_a_refused_upload_is_analysed_under_its_own_key_and_leaves_the_owners_ro
 
     located = _locate_analyst_record(f"u-mal/{name}")
     assert located is not None and located.user_id == "u-mal" and located.thread_id == f"u-mal/{name}"
+
+
+class _MarkingExtractor(_SignalExtractor):
+    def __init__(self, marks: dict[tuple[str, str], str]) -> None:
+        super().__init__()
+        self.marks = marks
+
+    def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, *, timeout_s=None):
+        for (call, phrase), session_id in list(self.marks.items()):
+            if call == schema_name and phrase in prompt:
+                del self.marks[(call, phrase)]
+                _mark_private(session_id)
+        return super().extract_json(prompt, max_tokens, json_schema, schema_name, system, timeout_s=timeout_s)
+
+
+def test_a_mark_that_lands_during_either_llm_call_leaves_no_facet_and_no_signal(store, tmp_path, monkeypatch):
+    from services.session_processors.facets import FacetsProcessor
+    from services.session_processors.facets_store import run_facets_tick
+    from src.repositories import session_facets_repo
+
+    monkeypatch.setattr(
+        "src.corporate_memory.capture.get_memory_config", lambda: {"enabled": True, "approval_policy": "review"}
+    )
+    for session_id in ("sess-facets-race", "sess-signal-race", "sess-open"):
+        _store_session(
+            store,
+            [
+                ("logs", claude_prompt_batch(session_id, f"how many on bench in {session_id}?")),
+                (
+                    "logs",
+                    claude_prompt_batch(
+                        session_id,
+                        "No - bench is the is_bench flag.",
+                        attrs={"prompt.id": f"{session_id}-2", "event.timestamp": "2026-10-04T08:05:00Z"},
+                    ),
+                ),
+            ],
+        )
+    _settle(store)
+    extractor = _MarkingExtractor(
+        {
+            ("conversation_facets", "in sess-facets-race?"): "sess-facets-race",
+            ("memory_signal", "in sess-signal-race?"): "sess-signal-race",
+        }
+    )
+    processor = FacetsProcessor(
+        extractor=extractor, model="scripted-test-model", repo_factory=session_facets_repo, knowledge_signals=True
+    )
+
+    run_facets_tick(None, processor, max_sessions_per_run=20, session_data_dir=tmp_path / "user_sessions")
+
+    with store.connect() as conn:
+        facets = conn.execute(sa.text("select thread_id from session_facets order by 1")).scalars().all()
+        signals = conn.execute(sa.text("select thread_id from memory_signals order by 1")).scalars().all()
+    assert extractor.marks == {}
+    assert facets == ["sess-open"] and signals == ["sess-open"]
+
+
+def test_a_mark_counts_only_for_the_sessions_owner_and_keeps_its_upload_unread(store, tmp_path):
+    from app.api.admin_sessions import _private_files, _private_upload
+    from services.session_processors.facets_store import run_facets_tick
+    from src.repositories import client_sessions_repo, session_facets_repo, users_repo
+
+    users_repo().create("u-mal", "mal@example.com", "Mal")
+    client_sessions_repo().mark_private("sess-hide", "u-mal")
+    _store_session(store, [("logs", claude_prompt_batch("sess-hide", "invented question by anna"))])
+    client_sessions_repo().mark_private("file-marked", "u-anna")
+    turns = [
+        {
+            "type": "user",
+            "sessionId": "file-marked",
+            "timestamp": "2026-10-04T08:00:00Z",
+            "message": {"role": "user", "content": "invented private upload"},
+        }
+    ]
+    _write_file(tmp_path, "file-marked.jsonl", turns)
+    _settle(store)
+    extractor = _Extractor()
+
+    run_facets_tick(None, _processor(extractor), max_sessions_per_run=10, session_data_dir=tmp_path / "user_sessions")
+
+    assert len(extractor.prompts) == 1 and "invented private upload" not in extractor.prompts[0]
+    assert session_facets_repo().get("analyst", "sess-hide") is not None
+    assert [row["thread_id"] for row in session_facets_repo().iter_text_facets()] == ["sess-hide"]
+    assert _private_upload("u-anna", turns) and not _private_upload("u-mal", turns)
+    rows = [
+        {"session_file": "u-anna/file-marked.jsonl", "user_id": "u-anna", "session_id": "file-marked"},
+        {"session_file": "u-mal/other.jsonl", "user_id": "u-mal", "session_id": "file-marked"},
+    ]
+    assert _private_files(rows) == {"u-anna/file-marked.jsonl"}

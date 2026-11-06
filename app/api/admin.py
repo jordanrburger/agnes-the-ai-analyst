@@ -3631,6 +3631,81 @@ def _validate_chat_section(sections: dict[str, dict[str, Any]]) -> None:
         )
 
 
+def _validate_copilot_activation(before: dict, prospective: dict) -> None:
+    from app.chat.config import _resolve_chat_enabled, _resolve_chat_provider
+    from app.chat.copilot_policy import select_model_policy, select_routing_policy
+    from app.instance_config import coerce_flag_value
+    from app.switches import get_switch
+    from src.repositories import agents_repo, use_pg
+
+    names = ("copilot_conversations", "chat_durable_turns", "agent_job_durable_runs", "agent_run_cancel")
+
+    def controls(config: dict) -> dict[str, bool]:
+        features = config.get("features")
+        features = features if isinstance(features, dict) else {}
+        return {name: coerce_flag_value(features.get(name), get_switch(name).default) for name in names}
+
+    previous = before.get("chat")
+    previous = previous if isinstance(previous, dict) else {}
+    chat = prospective.get("chat")
+    chat = chat if isinstance(chat, dict) else {}
+    old_controls, new_controls = controls(before), controls(prospective)
+    old_selection = (_resolve_chat_enabled(previous), _resolve_chat_provider(previous), previous.get("harness"))
+    selection = (_resolve_chat_enabled(chat), _resolve_chat_provider(chat), chat.get("harness"))
+    policy_changed = previous.get("copilot") != chat.get("copilot")
+    selected = selection[0] and selection[2] == "copilot"
+    was_active = old_selection == (True, "docker", "copilot") and all(old_controls.values())
+    will_be_active = selection == (True, "docker", "copilot") and all(new_controls.values())
+    activation = (
+        (not old_controls["copilot_conversations"] and new_controls["copilot_conversations"])
+        or (new_controls["copilot_conversations"] and selected and selection != old_selection)
+        or (will_be_active and (not was_active or policy_changed))
+    )
+    if not activation:
+        return
+
+    def refuse(code: str, field: str, message: str) -> None:
+        raise HTTPException(status_code=422, detail={"error": code, "field": field, "message": message})
+
+    if not selected or selection[1] != "docker":
+        refuse(
+            "copilot_docker_required",
+            "chat.harness",
+            "Copilot activation requires enabled chat with provider docker and harness copilot in the same configuration.",
+        )
+    if not use_pg():
+        refuse("copilot_postgres_required", "chat.harness", "Copilot activation requires Postgres app-state.")
+    for name in names:
+        if not new_controls[name]:
+            refuse(
+                "copilot_prerequisite_required",
+                "features." + name,
+                "Copilot activation requires " + name + "; set its value explicitly in the same save.",
+            )
+    settings = chat.get("copilot", {})
+    try:
+        if not isinstance(settings, dict):
+            raise TypeError("Copilot configuration must be an object")
+        for purpose in ("conversation", "work"):
+            select_model_policy(settings, purpose=purpose)
+        select_routing_policy(settings.get("routing", {}))
+        budget = settings.get("background_run_budget_usd", 0.25)
+        if isinstance(budget, bool) or not isinstance(budget, (int, float)) or not math.isfinite(budget) or budget <= 0:
+            raise ValueError("Background run budget must be a finite positive number")
+    except (TypeError, ValueError, OverflowError) as exc:
+        refuse("copilot_policy_invalid", "chat.copilot", str(exc))
+    for agent in agents_repo().list(include_managed=True):
+        pin = agent.get("model")
+        if agent.get("runtime", "sandbox") != "sandbox" or pin is None or (isinstance(pin, str) and not pin.strip()):
+            continue
+        try:
+            if not isinstance(pin, str):
+                raise TypeError("A pinned model must be a model id")
+            select_model_policy(settings, purpose="conversation", pinned_model=pin)
+        except (TypeError, ValueError) as exc:
+            refuse("copilot_agent_model_incompatible", "agents." + str(agent["id"]) + ".model", str(exc))
+
+
 # --- extraction.* admin-editable config ------------------------------------
 #
 # The connector's on/off state lives on the `sharepoint` switch; the external
@@ -4530,6 +4605,7 @@ _KEY_EFFECT: dict[tuple[str, ...], str] = {
     ("chat", "concurrency_per_user"): "live",
     ("chat", "max_message_chars"): "live",
     ("chat", "vertex_background_model"): "live",
+    ("chat", "copilot"): "live",
     ("chat", "slack_recheck_seconds"): "live",
     ("chat", "companion_copy_stale_after_seconds"): "live",
     ("chat", "sidecar_max_parts"): "live",
@@ -4884,6 +4960,69 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "pinned model must also list it in chat.agent_api_utility_models. Read when a chat "
                 "session starts, so a save applies to the next session without a restart."
             ),
+        },
+        "harness": {
+            "kind": "string",
+            "default": "claude-code",
+            "hint": (
+                "Chat engine inside Docker sandboxes: claude-code or copilot. Copilot requires Postgres, "
+                "the copilot_conversations rollout switch and its durable-turn, agent-job "
+                "and cancellation prerequisites. Changing the engine needs a restart."
+            ),
+        },
+        "copilot": {
+            "kind": "object",
+            "hint": "Live Copilot execution limits and model routes; an agent's pinned model wins.",
+            "fields": {
+                "background_run_budget_usd": {
+                    "kind": "float",
+                    "default": 0.25,
+                    "hint": (
+                        "Finite positive observed-spend limit for a conversation's background run, in USD. "
+                        "Read at admission and dispatch, clamped to smaller agent and conversation limits. "
+                        "Increasing it cannot enlarge an already admitted run; this is not an invoice guarantee."
+                    ),
+                },
+                "routing": {
+                    "kind": "object",
+                    "hint": "Automatic Copilot tier policy, read on every provider attempt.",
+                    "fields": {
+                        "max_changes": {
+                            "kind": "int",
+                            "default": 8,
+                            "hint": "Accepted tier requests per turn, 1 to 32.",
+                        },
+                        **{
+                            tier: {
+                                "kind": "object",
+                                "fields": {
+                                    "model": {"kind": "string", "default": model},
+                                    "reasoning_effort": {"kind": "string", "default": effort},
+                                },
+                            }
+                            for tier, model, effort in (
+                                ("light", "claude-haiku-5-5", "low"),
+                                ("standard", "claude-sonnet-5-5", "medium"),
+                                ("heavy", "claude-opus-5-5", "high"),
+                            )
+                        },
+                    },
+                },
+                **{
+                    purpose: {
+                        "kind": "object",
+                        "hint": hint,
+                        "fields": {
+                            "model": {"kind": "string", "default": model},
+                            "reasoning_effort": {"kind": "string", "default": effort},
+                        },
+                    }
+                    for purpose, model, effort, hint in (
+                        ("conversation", "claude-sonnet-5-5", "low", "Interactive conversation model."),
+                        ("work", "claude-opus-5-5", "high", "Unattended and delegated work model."),
+                    )
+                },
+            },
         },
         "max_message_chars": {
             "kind": "int",
@@ -7032,9 +7171,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "asset_delete_grace_days": {
                     "kind": "int",
                     "default": 7,
-                    "hint": (
-                        "Days an asset nobody uses stays before it is deleted (1 to 365). Read per call."
-                    ),
+                    "hint": ("Days an asset nobody uses stays before it is deleted (1 to 365). Read per call."),
                 },
                 "max_sections_per_revision": {
                     "kind": "int",
@@ -8582,6 +8719,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "features": {
+        **{
+            switch.config_keys[1]: {
+                "kind": "bool",
+                "default": switch.default,
+                "hint": switch.description,
+            }
+            for switch in SWITCHES
+            if switch.editable
+            and switch.kind == "bool"
+            and len(switch.config_keys) == 2
+            and switch.config_keys[0] == "features"
+        },
         "mcp_source_instructions": {
             "kind": "bool",
             "default": _flag_default("features", "mcp_source_instructions", False),
@@ -9434,7 +9583,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "agent_chat_setup", False),
             "hint": (
-                "Create agents from chat: a person asks an agent in a live chat to create a new agent for them. "
+                "A person asks an agent in a live chat to create a new agent for them, and it is created at once. "
                 "OFF by default. Takes effect on the next request."
             ),
         },
@@ -12192,6 +12341,31 @@ async def get_server_config_history(
 
 
 _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
+    ("features", "copilot_harness"): (
+        "it is ignored; select chat.provider=docker and chat.harness=copilot, then enable "
+        "copilot_conversations and its documented prerequisites instead. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "copilot_model_routing"): (
+        "it is ignored; select chat.provider=docker and chat.harness=copilot, then enable "
+        "copilot_conversations and its documented prerequisites instead. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "copilot_fast_conversation"): (
+        "it is ignored; select chat.provider=docker and chat.harness=copilot, then enable "
+        "copilot_conversations and its documented prerequisites instead. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "copilot_conversation_prewarm"): (
+        "it is ignored; select chat.provider=docker and chat.harness=copilot, then enable "
+        "copilot_conversations and its documented prerequisites instead. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "copilot_conversation_background_runs"): (
+        "it is ignored; select chat.provider=docker and chat.harness=copilot, then enable "
+        "copilot_conversations and its documented prerequisites instead. "
+        "Send null to remove a leftover value."
+    ),
     ("data_source", "keboola", "skip_unchanged"): (
         "it was retired in 1.4 and is ignored; skipping unchanged Keboola tables is the per-table "
         "`on_change` refresh mode now. Send null to remove a leftover value."
@@ -12594,6 +12768,7 @@ def update_server_config(
                     detail=f"section '{section}' must be an object, got {type(patch).__name__}",
                 )
         prospective = _effective_config_after(config_path, scrubbed_sections)
+        _validate_copilot_activation(before, prospective)
         _guard_connection_repoint(
             before,
             scrubbed_sections,

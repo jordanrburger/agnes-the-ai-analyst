@@ -176,7 +176,14 @@ def test_sustained_429_is_returned_after_the_retry_budget(broker_app, monkeypatc
     monkeypatch.setattr(
         broker_mod.httpx,
         "AsyncClient",
-        _scripted_client([_FakeResp(429, {"retry-after": "1"})], attempts),
+        _scripted_client(
+            [
+                _FakeResp(
+                    429, {"retry-after": "1", "x-should-retry": "false", "x-agnes-budget-refusal": "budget_exhausted"}
+                )
+            ],
+            attempts,
+        ),
     )
 
     r = _call_broker(broker_app)
@@ -186,6 +193,8 @@ def test_sustained_429_is_returned_after_the_retry_budget(broker_app, monkeypatc
     # The caller still learns when to come back — this header is what the
     # in-sandbox SDK's own backoff reads, and dropping it was the original bug.
     assert r.headers.get("retry-after") == "1"
+    assert "x-should-retry" not in r.headers
+    assert "x-agnes-budget-refusal" not in r.headers
 
 
 def test_a_non_429_error_is_not_retried(broker_app, monkeypatch, fast_retry):
@@ -249,6 +258,7 @@ def test_agnes_own_budget_refusal_never_reaches_the_retry_loop(broker_app, broke
     assert attempts == [], "the budget refusal must not reach the upstream forward"
     assert r.headers.get("retry-after") is None, "a budget exhaustion must never invite an auto-retry"
     assert r.headers["x-should-retry"] == "false"
+    assert r.headers["x-agnes-budget-refusal"] == "budget_exhausted"
     from app.api.broker_agent_policy import consume_budget_refusal, session_budget_refusal
 
     assert consume_budget_refusal(ctx["session_id"]) == "budget_exhausted"

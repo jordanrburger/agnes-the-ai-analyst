@@ -1,5 +1,5 @@
 import { AnswerActions, type AnswerVote } from '@keboola/design'
-import { FilePlus, Pin, Zap } from '@keboola/design/icons'
+import { FilePlus, Info, Pin, Zap } from '@keboola/design/icons'
 import { useState } from 'react'
 import { ChatAnswerActions, formatExact, Timestamp, useLookNext } from '../../patterns'
 import { toast } from '../../patterns/toast'
@@ -18,18 +18,22 @@ export const AnswerFooter = ({
   createdAt,
   copyText,
   question,
+  canMakeAgent = true,
   turnId,
   onFeedback,
   onAskAgain,
   pinToHome,
+  onRunDetails,
 }: {
   createdAt?: string
   copyText: string
   question: string
+  canMakeAgent?: boolean
   turnId: string | undefined
   onFeedback: SendFeedback
   onAskAgain: (() => void) | undefined
   pinToHome: AnswerPin | undefined
+  onRunDetails?: () => void
 }) => {
   const next = useLookNext()
   const [vote, setVote] = useState<AnswerVote | null>(null)
@@ -71,6 +75,9 @@ export const AnswerFooter = ({
         timestamp={next && createdAt ? formatExact(createdAt) : undefined}
         voteStyle={next ? 'quiet' : undefined}
         extraActions={[
+          ...(onRunDetails
+            ? [{ id: 'run-details', label: 'Run details', icon: <Info />, onSelect: onRunDetails }]
+            : []),
           ...(pinToHome
             ? [
                 {
@@ -93,6 +100,10 @@ export const AnswerFooter = ({
                     }
                   },
                 },
+              ]
+            : []),
+          ...(copyText && canMakeAgent
+            ? [
                 {
                   id: 'agent',
                   label: 'Make it an agent',

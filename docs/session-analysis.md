@@ -125,10 +125,30 @@ before anything else happens:
     `facets-store`, keyed by `legacy_key`, with the fingerprint
     `r<revision>:<owner>` and the facets `version` inside it. Any write to
     the session bumps `revision` and re-offers it, and a prompt-version bump
-    re-offers every store session once. A re-offered revision is always
-    extracted again, even when `conversation_end` did not move: a late
-    event or a merged file can add an earlier turn without changing the
-    end, and the conversation cache alone would keep the old facets. Purge, file retraction and key
+    re-offers every store session once. A re-offered revision is rendered
+    again, even when `conversation_end` did not move: a late event or a
+    merged file can add an earlier turn without changing the end, and the
+    conversation cache alone would keep the old facets. After a store
+    session is analysed, its fingerprint also carries `#t<hash>`: a SHA-256
+    of the model, the session's `owner_source` and the exact prompt sent to
+    the model (the platform metadata and the clipped transcript). The owner
+    source is in it because it decides whether the extraction feeds
+    organization memory. A later revision is recorded at no cost, with no
+    call, when all of these hold:
+    - it renders the same prompt, for the same owner, owner source and model;
+    - it is at a current prompt version;
+    - it is not marked private, checked again just before the skip;
+    - its facet row is still there and belongs to the session's owner.
+    A merge that adds no text therefore costs nothing. An earlier turn, a new
+    tool error, a changed model, an owner who becomes verified or a new prompt
+    version still changes what is checked, and pays for a fresh call. A skipped revision still moves the
+    facet row's `conversation_start`, `conversation_end`, `total_tokens` and
+    `total_cost` to the new record's, unless the stored row ends later or was
+    re-extracted after the skip read it, so date windows place a merged
+    session where its file puts it.
+    `ledger_fingerprint` in `facets_store.py` is the one parser of these
+    values. A failed call records no
+    hash, so the next revision is extracted. Purge, file retraction and key
     adoption clear the row through the store's own `legacy_key` cleanup.
   - **One source per conversation.** When the store holds a session, the
     store wins: the file driver returns a free skip for an uploaded file
@@ -142,7 +162,7 @@ before anything else happens:
     with the file's full text. A file that lands after telemetry replaces the
     telemetry rows' timestamps, so `conversation_end` can move by a few
     seconds and the conversation is re-extracted once, on the merged
-    transcript. A file analysed before its telemetry arrived is likewise
+    transcript, unless the merged transcript renders the same prompt. A file analysed before its telemetry arrived is likewise
     re-extracted once by the store pass. Either way there is one row.
   - **Stopping it.** `session_analysis_telemetry_sessions` stops this pass
     from analysing telemetry: see
@@ -695,6 +715,26 @@ server pipeline of its own: the workspace's session-start hook runs the existing
 - **Analysis:** `analysis_candidates` skips a session its owner marked private, so
   it costs no call, not even for a slash command, and leaves no facet row or memory
   signal.
+
+A private mark always wins over analysis that is already under way, for uploads
+and telemetry alike:
+
+- **Before the call.** `FacetsProcessor.analyse` skips a conversation its owner
+  marked private, so an uploaded file of a marked session costs no call either.
+- **During the call.** The facet row and the memory signals are stored while
+  holding the session's private-mark lock, after checking the mark again. A mark
+  that lands during the facets call or the memory call leaves no facet row and no
+  signal; one that lands after the store is erased by the mark's own purge.
+- **Only the owner's mark counts.** A mark hides a conversation only when it was
+  made by the person the conversation is attributed to (its facet row's `user_id`,
+  else the session store's owner). A mark someone else made on a session id they
+  do not own hides nothing.
+- **The file on disk.** A private mark leaves an uploaded file on disk, so every
+  reader of one checks the mark first. The facets driver, the admin
+  re-extraction and the extraction view, `GET
+  /api/admin/sessions/{username}/{session_file}/transcript` and its `download`
+  answer `403 transcript_private`. The sessions search shows no snippet of a
+  marked file, and embeddings (`iter_text_facets`) leave the row out.
 - **How the CLI learns it:** the switch is advertised as the
   `telemetry-honours-content-export` token of `X-Agnes-Accepts`, cached by
   `agnes update`. Without the token (switch off, or an older server) no Claude Code

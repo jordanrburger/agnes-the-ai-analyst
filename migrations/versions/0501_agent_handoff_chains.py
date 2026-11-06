@@ -6,8 +6,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0497_agent_handoff_chains"
-down_revision: str | None = "0496_retire_decision_index"
+revision: str = "0501_agent_handoff_chains"
+down_revision: str | None = "0500_llm_call_intents"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

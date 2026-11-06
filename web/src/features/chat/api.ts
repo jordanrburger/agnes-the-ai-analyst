@@ -381,6 +381,12 @@ export const chatApi = (api: ApiClient) => {
           },
         }),
       ),
+    runCard: (agentRef: string, runId: string) =>
+      call(
+        api.GET('/api/chat/agents/{agent_ref}/runs/{run_id}', {
+          params: { path: { agent_ref: agentRef, run_id: runId } },
+        }),
+      ),
     agentConversations: (agentRef: string) =>
       call(
         api.GET('/api/chat/agents/{agent_ref}/conversations', {

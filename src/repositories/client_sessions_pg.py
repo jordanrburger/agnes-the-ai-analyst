@@ -65,7 +65,7 @@ _ANALYSIS_PENDING = (
     "and not exists (select 1 from private_client_sessions pc "
     "where pc.client_session_id = s.client_session_id and pc.user_id = s.owner_user_id) "
     "and s.last_received_at < :settled and not coalesce("
-    "substring(p.file_hash from '^v[0-9]+:(.*)$') = ('r' || s.revision || ':' || s.owner_user_id) "
+    "substring(p.file_hash from '^v[0-9]+:([^#]*)') = ('r' || s.revision || ':' || s.owner_user_id) "
     "and cast(substring(p.file_hash from '^v([0-9]+):') as integer) >= :version, false) "
 )
 _BEHIND = "revision > coalesce(projected_revision, 0)"
@@ -1149,7 +1149,7 @@ class ClientSessionsPgRepository:
                 conn.execute(
                     sa.text(
                         "select s.id, s.client, s.client_session_id, s.legacy_key, s.owner_user_id, s.owner_source, "
-                        "s.revision, s.has_file "
+                        "s.revision, s.has_file, p.file_hash as analysed_as "
                         + _ANALYSIS_PENDING
                         + "order by greatest(s.last_received_at, coalesce(p.processed_at, s.last_received_at)), s.id"
                     ),
@@ -1217,6 +1217,26 @@ class ClientSessionsPgRepository:
                 ),
                 {"u": user_id, "ids": ids},
             ).scalar()
+
+    def private_pairs(self, pairs: Sequence[tuple[str, str]]) -> set[tuple[str, str]]:
+        wanted = {(user_id, session_id) for user_id, session_id in pairs if user_id and session_id}
+        if not wanted:
+            return set()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "select user_id, client_session_id from private_client_sessions "
+                    "where user_id = any(:u) and client_session_id = any(:s)"
+                ),
+                {"u": sorted({u for u, _ in wanted}), "s": sorted({s for _, s in wanted})},
+            ).all()
+        return {(row.user_id, row.client_session_id) for row in rows} & wanted
+
+    @contextmanager
+    def private_mark_held(self, client_session_id: str, user_id: str) -> Iterator[bool]:
+        with self._engine.begin() as conn:
+            _lock_private_mark(conn, client_session_id)
+            yield user_id in _private_markers(conn, client_session_id)
 
     def find(self, client: str, client_session_id: str) -> dict | None:
         with self._engine.connect() as conn:

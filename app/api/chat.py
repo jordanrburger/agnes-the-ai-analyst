@@ -5,18 +5,25 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import secrets
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
+from concurrent.futures import Future
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
 from sqlalchemy import exc as sa_exc
+from starlette.types import Message
 from starlette.websockets import WebSocketState
+
+if TYPE_CHECKING:
+    from app.chat.artifact_selection_images import SelectionImageStaging
+    from src.repositories.chat_turns_pg import Admission
 
 from app.api.chat_models import (
     ChatCost,
@@ -38,7 +45,7 @@ from app.api.chat_models import (
 from app.api.chat_uploads import attach_uploads_to_new_chat, uploads_for_new_chat
 from app.auth.access import require_chat_access
 from app.auth.dependencies import _get_db, refuse_driving_another_session
-from app.chat import agent_run_cancel, inbound
+from app.chat import agent_run_cancel, early_admission, inbound
 from app.chat.agent_conversations import (
     is_agent_thread,
     is_main_conversation,
@@ -69,6 +76,7 @@ from app.chat.conversation_link import conversation_url
 from app.chat.document_links import attach_document_urls
 from app.chat.durable_turns import ChatOwnedElsewhere, ChatTurnQuiescing, TurnSnapshot, turn_snapshot
 from app.chat.durable_turns import enabled as durable_turns_enabled
+from app.chat.early_admission import AdmissionInterrupted, EarlyAdmissionRefused, request_digest
 from app.chat.frame_seq import stamp_frame
 from app.chat.history_list import answered, curate_history, default_agent_ids, read_heads
 from app.chat.manager import (
@@ -108,6 +116,7 @@ from app.chat.skills_catalog import (
     merged_skills,
 )
 from app.chat.sources import verdict as sources_verdict
+from app.chat.steering_state import history_parts as _steering_history_parts
 from app.chat.turn_context import read_turn
 from app.chat.types import ConversationHead, Surface
 from app.chat.user_memory import chat_user_memory_available
@@ -836,6 +845,20 @@ class RunCardTask(BaseModel):
     outcome: str | None = None
 
 
+class RunCardBackgroundUpdate(BaseModel):
+    update_id: str
+    run_id: str
+    state: Literal["requested", "delivered", "rejected", "unconfirmed"]
+    phase: Literal["queued", "initial", "running"]
+    reason: (
+        Literal[
+            "too_late", "owner_changed", "delivery_unconfirmed", "unavailable", "outcome_not_recorded", "update_stopped"
+        ]
+        | None
+    ) = None
+    child_turn_id: str | None = None
+
+
 class RunCard(BaseModel):
     run_id: str
     schedule_id: str | None = None
@@ -857,6 +880,7 @@ class RunCard(BaseModel):
     can_cancel: bool = False
     cancel_requested: bool = False
     task: RunCardTask | None = None
+    background_updates: list[RunCardBackgroundUpdate] = Field(default_factory=list)
 
 
 class RunCardListResponse(BaseModel):
@@ -902,6 +926,28 @@ def _owned_agent_runs(agent: dict, user: dict) -> bool:
     return str(agent.get("owner_user_id") or "") == str(user.get("id") or "")
 
 
+def _default_background_agent(agent_ref: str, user: dict) -> dict | None:
+    from src.repositories import use_pg
+
+    if not use_pg():
+        return None
+    _reject_restricted_principal(user, "read background runs")
+    agent = agents_repo().get_by_id(_resolve_agent_id(agent_ref, user)) or {}
+    return agent if agent.get("is_default") and _owned_agent_runs(agent, user) else None
+
+
+def _default_background_run(agent_ref: str, run_id: str, user: dict) -> tuple[dict, dict, dict] | None:
+    from app.chat.copilot_background_runs import owned_binding
+
+    agent = _default_background_agent(agent_ref, user)
+    if agent is None:
+        return None
+    background = owned_binding(run_id, agent, user)
+    if background is None:
+        return None
+    return agent, _owned_schedule_run(agent, run_id, user), background
+
+
 RUN_CARD_DETAIL_LIMIT = 30
 
 
@@ -909,6 +955,15 @@ def _owned_schedule_run(agent: dict, run_id: str, user: dict) -> dict:
     from src.repositories import agent_runs_repo
 
     run = agent_runs_repo().get(run_id)
+    from app.chat.copilot_background_runs import owned_binding
+
+    if (
+        run is not None
+        and run.get("agent_id") == agent["id"]
+        and run.get("owner_user_id") == user["id"]
+        and owned_binding(run_id, agent, user) is not None
+    ):
+        return run
     if (
         run is None
         or run["agent_id"] != agent["id"]
@@ -967,10 +1022,10 @@ def _agent_run_cards(
             issue.append(found[0] if found else None)
         return issue[0]
 
-    from app.api.agent_runtime import AGENT_RUN_CANCEL_SWITCH
-    from app.switches import switch_value
+    from app.chat.copilot_background_runs import update_receipts_for_runs
 
-    cancel_enabled = bool(switch_value(AGENT_RUN_CANCEL_SWITCH))
+    cancel_enabled = agent_run_cancel.enabled()
+    background_updates = update_receipts_for_runs([row["id"] for row in rows], agent["id"], user["email"])
     task_links = _run_task_links([row["id"] for row in rows])
     items: list[dict] = []
     for row in rows:
@@ -998,8 +1053,12 @@ def _agent_run_cards(
                 task=task_links.get(row["id"]),
             )
         )
-        items[-1]["can_cancel"] = cancel_enabled and items[-1]["live"] and row.get("cancel_requested_at") is None
+        may_cancel = cancel_enabled
+        if not may_cancel and items[-1]["live"] and row.get("cancel_requested_at") is None:
+            may_cancel = row["id"] in background_updates
+        items[-1]["can_cancel"] = may_cancel and items[-1]["live"] and row.get("cancel_requested_at") is None
         items[-1]["cancel_requested"] = items[-1]["live"] and row.get("cancel_requested_at") is not None
+        items[-1]["background_updates"] = background_updates.get(row["id"], [])
     return items
 
 
@@ -1028,11 +1087,34 @@ async def list_agent_conversation_runs(
     from src.repositories import agent_runs_repo
 
     _reject_restricted_principal(user, "list agent runs")
+    if session_id is not None:
+        default_agent = await asyncio.to_thread(_default_background_agent, agent_ref, user)
+        if default_agent is not None:
+            from app.chat.copilot_background_runs import owned_parent, repository
+
+            parent = await asyncio.to_thread(owned_parent, session_id, default_agent, user)
+            if parent is not None:
+                runs = await asyncio.to_thread(
+                    repository().list_for_parent, session_id, user["id"], default_agent["id"]
+                )
+                items = await asyncio.to_thread(_agent_run_cards, default_agent, runs, user)
+                return {"items": items, "live": not parent.archived}
     agent, _repo, rows = await asyncio.to_thread(_agent_conversations, agent_ref, request, user)
+    background_rows = []
+    bound_parent = None
+    if session_id is not None:
+        from app.chat.copilot_background_runs import owned_parent, repository
+
+        bound_parent = await asyncio.to_thread(owned_parent, session_id, agent, user)
+        if bound_parent is not None:
+            background_rows = await asyncio.to_thread(repository().list_for_parent, session_id, user["id"], agent["id"])
     live = _live_conversation(rows)
     live_id = live.id if live is not None else None
     windows = _conversation_windows(rows)
     if session_id is not None and session_id not in windows:
+        if bound_parent is not None:
+            items = await asyncio.to_thread(_agent_run_cards, agent, background_rows, user)
+            return {"items": items, "live": not bound_parent.archived}
         raise HTTPException(status_code=404, detail={"code": "session_not_found"})
     is_live = session_id is not None and session_id == live_id
     if not _owned_agent_runs(agent, user) or (session_id is None and windows):
@@ -1044,6 +1126,7 @@ async def list_agent_conversation_runs(
     run_rows = await asyncio.to_thread(
         lambda: agent_runs_repo().list_schedule_runs_in_window(str(agent["id"]), str(user["id"]), start=start, end=end)
     )
+    run_rows = [*run_rows, *background_rows]
     items = await asyncio.to_thread(_agent_run_cards, agent, run_rows, user)
     return {"items": items, "live": is_live}
 
@@ -1055,6 +1138,11 @@ async def get_agent_conversation_run(
     user: dict = Depends(require_chat_access),
 ):
     """One scheduled or Run now run of the caller's agent as its result card, with the findings and files."""
+    background = await asyncio.to_thread(_default_background_run, agent_ref, run_id, user)
+    if background is not None:
+        agent, run, _binding = background
+        items = await asyncio.to_thread(_agent_run_cards, agent, [run], user)
+        return items[0]
     agent = await asyncio.to_thread(_conversation_agent, agent_ref, user)
     run = await asyncio.to_thread(_owned_schedule_run, agent, run_id, user)
     items = await asyncio.to_thread(_agent_run_cards, agent, [run], user)
@@ -1071,8 +1159,16 @@ async def get_agent_run_conversation(
     """Which of the caller's conversations with the agent holds this run's card."""
     from app.chat import agent_run_cards
 
+    default_background = await asyncio.to_thread(_default_background_run, agent_ref, run_id, user)
+    if default_background is not None:
+        return {"session_id": default_background[2]["parent_session_id"], "live": True}
     agent, _repo, rows = await asyncio.to_thread(_agent_conversations, agent_ref, request, user)
     run = await asyncio.to_thread(_owned_schedule_run, agent, run_id, user)
+    from app.chat.copilot_background_runs import owned_binding
+
+    background = await asyncio.to_thread(owned_binding, run_id, agent, user)
+    if background is not None:
+        return {"session_id": background["parent_session_id"], "live": True}
     live = _live_conversation(rows)
     live_id = live.id if live is not None else None
     found = agent_run_cards.window_containing(_conversation_windows(rows), agent_run_cards.run_moment(run))
@@ -1707,7 +1803,7 @@ class TurnRecordResponse(BaseModel):
     """One tracked turn of a conversation when durable chat turns are on.
     `state` is `queued`, `running`, `stale` (its owner stopped renewing),
     `quiescing` (its sandbox is being stopped before input is accepted) or the
-    turn's outcome (`completed`, `failed`, `interrupted`, `not_answered`);
+    turn's outcome (`completed`, `stopped`, `failed`, `interrupted`, `not_answered`);
     `exec_state` and `evidence` are the execution lifecycle and completion
     proof that the outcome is separate from. `stop` is `requested` once a Stop
     was asked for, `confirmed` only when the turn's execution is proven over and
@@ -3120,6 +3216,46 @@ def _conversation_tracked(chat_id: str) -> bool:
     return snapshot is not None and snapshot.tracked
 
 
+def _request_socket_turn_cancel(repo: ChatRepository, chat_id: str, user_email: str) -> list[dict[str, Any]] | None:
+    from src.repositories import users_repo
+
+    snapshot = turn_snapshot(chat_id, [])
+    if snapshot is None or not snapshot.tracked:
+        return None
+    session = repo.get_session(chat_id)
+    user = users_repo().get_by_email_ci(user_email)
+    if session is None or user is None or not _is_owner_or_live_participant(repo, session, user):
+        return []
+    if session_audience.hidden_under_view_as(session, user):
+        return []
+    turn_ids = [row["turn_id"] for row in snapshot.records if row["state"] == "running"]
+    if not turn_ids:
+        return []
+    decisions = agent_run_cancel.request_turn_cancel(chat_id, turn_ids, str(user["id"]))
+    log_safe(
+        user_id=str(user["id"]),
+        action="chat.turn.cancel",
+        resource=f"session:{chat_id}",
+        params={"turn_ids": turn_ids, "states": [item["state"] for item in decisions]},
+    )
+    return decisions
+
+
+async def _cancel_on_socket(ws: WebSocket, mgr: ChatManager, chat_id: str, user_email: str) -> str:
+    if durable_turns_enabled():
+        decisions = await asyncio.to_thread(_request_socket_turn_cancel, ws.app.state.chat_repo, chat_id, user_email)
+        if decisions is not None:
+            if not decisions:
+                return "not_running"
+            return {
+                agent_run_cancel.SIGNAL_DELIVERED: "delivered",
+                agent_run_cancel.SIGNAL_FORWARDED: "published",
+                "turn_changed": "turn_changed",
+                "not_running": "not_running",
+            }.get(str(decisions[0].get("signal") or ""), "no_runner")
+    return await mgr.cancel(chat_id, running_only=True)
+
+
 @router.post("/sessions/{chat_id}/turns/cancel", response_model=TurnCancelResponse)
 async def cancel_turns(
     chat_id: str,
@@ -3149,6 +3285,9 @@ async def cancel_turns(
     if session_audience.hidden_under_view_as(s, user):
         raise HTTPException(404)
     durable = durable_turns_enabled()
+    if not durable and body.turn_ids:
+        snapshot = await asyncio.to_thread(turn_snapshot, chat_id, body.turn_ids)
+        durable = snapshot is not None and snapshot.tracked
     if not body.turn_ids:
         if durable and await asyncio.to_thread(_conversation_tracked, chat_id):
             raise HTTPException(422, "turn_ids needs at least one turn id for a conversation with durable turns")
@@ -3166,6 +3305,12 @@ async def cancel_turns(
         )
     if durable:
         decisions = await asyncio.to_thread(agent_run_cancel.request_turn_cancel, chat_id, body.turn_ids, user["id"])
+        for decision in decisions:
+            if decision["state"] == "stopped":
+                try:
+                    await _get_manager(request).publish_admitted_turn_state(chat_id, decision["turn_id"])
+                except Exception:
+                    logger.exception("chat %s: stopped turn notification failed", chat_id)
     else:
         decisions = await asyncio.to_thread(_signal_only_cancel, chat_id, body.turn_ids)
     log_safe(
@@ -3438,6 +3583,41 @@ def _files_by_turn(chat_id: str) -> dict[str, list[dict]]:
     return by_turn
 
 
+def _message_history_parts(message: Any) -> list[dict[str, Any]] | None:
+    from src.repositories.agent_conversations_pg import AGENT_POST_KEY_PREFIX
+
+    parts = _steering_history_parts(message)
+    if not isinstance(parts, list):
+        return parts
+    marker_fields = ("scheduled_run_result", "background_run_result")
+    result = []
+    for part in parts:
+        if not isinstance(part, dict) or not any(field in part for field in marker_fields):
+            result.append(part)
+            continue
+        clean = {key: value for key, value in part.items() if key not in marker_fields}
+        for field in marker_fields:
+            marker = part.get(field)
+            run_id = marker.get("run_id") if isinstance(marker, dict) else None
+            client_key = getattr(message, "client_msg_id", None)
+            if (
+                getattr(message, "role", None) == "assistant"
+                and part.get("type") == "text"
+                and isinstance(marker, dict)
+                and type(marker.get("v")) is int
+                and marker["v"] == 1
+                and isinstance(run_id, str)
+                and re.fullmatch(r"run_[A-Za-z0-9_-]+", run_id)
+                and isinstance(client_key, str)
+                and client_key.startswith(prefix := f"{AGENT_POST_KEY_PREFIX}run:{run_id}:")
+                and len(client_key) > len(prefix)
+                and (field != "background_run_result" or client_key == f"{prefix}background-result-v1")
+            ):
+                clean[field] = {"v": 1, "run_id": run_id}
+        result.append(clean)
+    return result
+
+
 def _message_row(
     m: Any,
     user: dict,
@@ -3460,7 +3640,7 @@ def _message_row(
         # row written before schema v123 — the client falls back to the
         # positionless `tool_calls` above and renders those after the
         # answer, which is all the old row can honestly support.
-        "parts": m.parts,
+        "parts": _message_history_parts(m),
         # The composer reads this for two filters, both of which are dead
         # without it: the ArrowUp prompt-recall stack (a co-drive peer's
         # prompt must not surface under the owner's history) and
@@ -4711,6 +4891,285 @@ async def _deliver_user_msg(
     await _send_answer_frame(ws, chat_id, not_ready)
 
 
+async def _steer_on_socket(ws: WebSocket, mgr: ChatManager, chat_id: str, email: str, frame: dict) -> None:
+    from app.chat.frames import SteerFrame
+    from app.chat.steering import SteeringRefused
+
+    result = {
+        "type": "steer_result",
+        "client_msg_id": str(frame.get("client_msg_id") or "")[:64],
+        "turn_id": str(frame.get("turn_id") or "")[:64],
+    }
+    try:
+        update = SteerFrame.model_validate(frame)
+    except ValidationError:
+        await _send_answer_frame(ws, chat_id, {**result, "status": "rejected", "reason": "invalid_update"})
+        return
+    await _send_answer_frame(ws, chat_id, {**result, "status": "requested"})
+    try:
+        await mgr.steer(chat_id, update.turn_id, update.text, sender_email=email, client_msg_id=update.client_msg_id)
+    except SteeringRefused as exc:
+        await _send_answer_frame(ws, chat_id, {**result, "status": "rejected", "reason": exc.reason})
+    except Exception:
+        logger.exception("steering delivery failed for chat %s", chat_id)
+        await _send_answer_frame(ws, chat_id, {**result, "status": "unconfirmed", "reason": "delivery_unconfirmed"})
+
+
+def _serialized_chat_socket(ws: WebSocket) -> WebSocket:
+    lock = asyncio.Lock()
+
+    async def send(message: Message) -> None:
+        early_admission.mark_admission("socket_lock_wait")
+        async with lock:
+            early_admission.mark_admission("socket_lock_acquired")
+            await ws.send(message)
+            early_admission.mark_admission("socket_send_done")
+
+    serialized = WebSocket(ws.scope, ws.receive, send)
+    serialized.application_state = ws.application_state
+    serialized.client_state = ws.client_state
+    return serialized
+
+
+async def _read_during_attach(
+    attach: Callable[[], Coroutine[Any, Any, None]], reader: Callable[[], Coroutine[Any, Any, None]]
+) -> None:
+    reading = asyncio.create_task(reader())
+    attaching = asyncio.create_task(attach())
+    try:
+        done, _pending = await asyncio.wait({reading, attaching}, return_when=asyncio.FIRST_COMPLETED)
+        if attaching in done:
+            await attaching
+            await reading
+        else:
+            await reading
+    finally:
+        for task in (reading, attaching):
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(reading, attaching, return_exceptions=True)
+
+
+def _release_selection_after_admission(staging: SelectionImageStaging, completion: Future[Admission]) -> None:
+    def close_after_settlement(settled: Future[Admission]) -> None:
+        try:
+            try:
+                receipt = settled.result() if settled.exception() is None else None
+                if receipt is not None and receipt.status == "accepted" and receipt.message_id:
+                    staging.keep()
+            finally:
+                staging.close()
+        except Exception:
+            logger.exception("admission selection cleanup failed")
+
+    def consume_cleanup(cleanup: asyncio.Future[None]) -> None:
+        if not cleanup.cancelled():
+            cleanup.exception()
+
+    def settled_on_worker(settled: Future[Admission]) -> None:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            close_after_settlement(settled)
+        else:
+            cleanup = loop.run_in_executor(None, close_after_settlement, settled)
+            cleanup.add_done_callback(consume_cleanup)
+
+    completion.add_done_callback(settled_on_worker)
+
+
+async def _admit_on_socket(
+    ws: WebSocket,
+    mgr: ChatManager,
+    repo: ChatRepository,
+    chat_id: str,
+    user_email: str,
+    frame: dict[str, Any],
+    *,
+    advertised: bool,
+    budget: _RefusalBudget,
+    received_ns: int | None = None,
+    co_driver: bool = False,
+    foreign_driver: bool = False,
+) -> None:
+    from app.chat.artifact_selection_images import SelectionImageStaging
+    from src.repositories import chat_turns_repo
+
+    raw_id = frame.get("client_msg_id")
+    client_id = raw_id if isinstance(raw_id, str) and 0 < len(raw_id) <= 128 and raw_id.strip() else None
+
+    async def refuse(reason: str) -> None:
+        answer: dict[str, Any] = {"type": "user_message_nack", "reason": reason}
+        if client_id:
+            answer["client_msg_id"] = client_id
+        await _send_answer_frame(ws, chat_id, answer)
+
+    if type(frame.get("admission_protocol")) is not int or frame["admission_protocol"] != 1:
+        await refuse("invalid_submit")
+        return
+    raw_text = frame.get("text")
+    if client_id is None or not isinstance(raw_text, str) or not raw_text:
+        await refuse("invalid_submit")
+        return
+    if not advertised:
+        existing_receipt = (
+            await asyncio.to_thread(chat_turns_repo().get_admission_by_client_id, chat_id, client_id, user_email)
+            if use_pg()
+            else None
+        )
+        if existing_receipt is None:
+            await refuse("early_admission_unavailable")
+            return
+    text: str = raw_text
+    if co_driver and frame.get("selection") is not None:
+        await refuse("selection_unsupported")
+        return
+    from app.chat.context_clear import is_clear_command
+
+    if is_clear_command(text):
+        await _deliver_user_msg(ws, mgr, chat_id, text, sender_email=user_email, client_msg_id=client_id)
+        return
+    dispatch: dict[str, JsonValue] = {
+        key: frame[key] for key in ("artifacts", "selection", "reply_to_run_id", "about") if frame.get(key) is not None
+    }
+    try:
+        digest = request_digest(text, dispatch)
+    except EarlyAdmissionRefused as exc:
+        await refuse(exc.reason)
+        return
+    if foreign_driver:
+        try:
+            await asyncio.to_thread(mark_driven_by_foreign_principal, chat_id)
+        except SourceAccessRefusal:
+            await ws.close(code=4403, reason="session_private")
+            return
+    staging = SelectionImageStaging(user_email, chat_id) if frame.get("selection") is not None else None
+    transferred = False
+    accepted = False
+    saved = False
+    timing_token = early_admission.begin_admission_timing(chat_id, client_id, received_ns)
+
+    try:
+        existing = (
+            await asyncio.to_thread(chat_turns_repo().get_admission_by_client_id, chat_id, client_id, user_email)
+            if dispatch
+            else None
+        )
+        if existing is None:
+            if frame.get("reply_to_run_id"):
+                text = await asyncio.to_thread(
+                    _text_about_run, repo, chat_id, user_email, frame["reply_to_run_id"], text
+                )
+            elif frame.get("about") is not None and frame.get("selection") is None:
+                text = await asyncio.to_thread(_text_about_day, repo, chat_id, user_email, frame["about"], text)
+            composed = await _compose_user_msg(
+                ws,
+                repo,
+                chat_id,
+                user_email,
+                text,
+                frame.get("selection"),
+                client_msg_id=client_id,
+                raw_artifacts=frame.get("artifacts"),
+                budget=budget,
+                images=staging,
+            )
+            if composed is None:
+                return
+            text = composed
+        selection = dispatch.get("selection")
+        if isinstance(selection, dict):
+            dispatch["selection"] = {"target": selection["target"]} if "target" in selection else {}
+        early_admission.mark_admission("compose_done")
+        for attempt in range(_DELIVER_RETRY_ATTEMPTS):
+            try:
+                receipt = await mgr.admit_user_message(
+                    chat_id,
+                    text,
+                    sender_email=user_email,
+                    client_msg_id=client_id,
+                    request_digest=digest,
+                    dispatch_options=dispatch,
+                )
+                break
+            except UserMessageClaimBusy:
+                if attempt + 1 == _DELIVER_RETRY_ATTEMPTS:
+                    await ws.close(code=1013, reason="admission_pending")
+                    return
+                await asyncio.sleep(_DELIVER_RETRY_SLEEP_S)
+        else:
+            return
+        if receipt.status not in {"accepted", "duplicate"}:
+            await refuse(receipt.status)
+            return
+        early_admission.mark_admission("service_returned")
+        saved = True
+        accepted = receipt.status == "accepted" and receipt.message_id is not None
+        if accepted and staging is not None:
+            staging.keep()
+        answer: dict[str, Any] = {
+            "type": "user_message_ack",
+            "client_msg_id": client_id,
+            "state": (
+                receipt.outcome or ("queued" if receipt.exec_state == "pending" else "running")
+                if receipt.exec_state is not None
+                else "saved"
+            ),
+        }
+        if receipt.message_id:
+            answer["message_id"] = receipt.message_id
+        if receipt.turn_id:
+            answer["turn_id"] = receipt.turn_id
+        if receipt.status == "duplicate":
+            answer["duplicate"] = True
+        try:
+            early_admission.mark_admission("ack_begin")
+            await _send_answer_frame(ws, chat_id, answer)
+            early_admission.mark_admission("ack_sent")
+            if accepted and receipt.message_id:
+                try:
+                    await mgr.announce_user_message(
+                        chat_id,
+                        text=text,
+                        sender_email=user_email,
+                        message_id=receipt.message_id,
+                        client_msg_id=client_id,
+                    )
+                except Exception:
+                    logger.warning("user message echo failed for %s", chat_id, exc_info=True)
+        finally:
+            mgr.schedule_pending_dispatch(chat_id)
+    except AdmissionInterrupted as exc:
+        if staging is not None:
+            transferred = True
+            _release_selection_after_admission(staging, exc.completion)
+        raise
+    except EarlyAdmissionRefused as exc:
+        await refuse(exc.reason)
+    except CompanionRefused as exc:
+        await _send_companion_refusal(ws, chat_id, exc)
+        await refuse("companion_access")
+    except JobSessionBusy:
+        await refuse("job_session_busy")
+    except (ChatShuttingDown, ChatTurnQuiescing, ChatOwnedElsewhere):
+        raise
+    except RuntimeError as exc:
+        if str(exc) in SENDER_LIMIT_REASONS:
+            await refuse(str(exc))
+        elif not saved:
+            await _answer_delivery_failed(ws, chat_id, client_msg_id=client_id)
+        else:
+            raise
+    except Exception:
+        if saved:
+            raise
+        await _answer_delivery_failed(ws, chat_id, client_msg_id=client_id)
+    finally:
+        early_admission.end_admission_timing(timing_token)
+        if staging is not None and not transferred:
+            await asyncio.shield(asyncio.to_thread(staging.close))
+
+
 @router.websocket("/sessions/{chat_id}/stream")
 async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0):
     try:
@@ -4725,6 +5184,13 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
 
     await ws.accept()
     mgr: ChatManager = ws.app.state.chat_manager
+    try:
+        admission_advertised = mgr.early_admission_available()
+    except ChatShuttingDown:
+        await ws.close(code=4512, reason="chat_shutting_down")
+        return
+    if admission_advertised:
+        ws = _serialized_chat_socket(ws)
     pause_check = _PausedAgentCheck(getattr(ws.app.state, "chat_repo", None), chat_id_v, user_email)
     await pause_check.paused()
     # CRITICAL fix (2026-07-18): wrap ws in a GapReplayGate and seat the
@@ -4739,8 +5205,22 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
         try:
             while True:
                 frame = await ws.receive_json()
+                received_ns = time.monotonic_ns()
                 kind = frame.get("type")
                 if kind == "user_msg":
+                    if "admission_protocol" in frame:
+                        await _admit_on_socket(
+                            ws,
+                            mgr,
+                            ws.app.state.chat_repo,
+                            chat_id_v,
+                            user_email,
+                            frame,
+                            advertised=admission_advertised,
+                            received_ns=received_ns,
+                            budget=refusal_budget,
+                        )
+                        continue
                     # The client may send ``user_msg`` as soon as the WS is
                     # TCP-open, but ``attach()`` hasn't necessarily finished
                     # ``_spawn_runner`` (sandbox creation can take ~5 s),
@@ -4794,8 +5274,10 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                         raw_artifacts=frame.get("artifacts"),
                         budget=refusal_budget,
                     )
+                elif kind == "steer":
+                    await _steer_on_socket(ws, mgr, chat_id_v, user_email, frame)
                 elif kind == "cancel":
-                    outcome = await mgr.cancel(chat_id_v, running_only=True)
+                    outcome = await _cancel_on_socket(ws, mgr, chat_id_v, user_email)
                     await _send_answer_frame(ws, chat_id_v, {"type": "cancel_result", "outcome": outcome})
                 elif kind == "approval_decision":
                     rid = frame.get("request_id")
@@ -4843,10 +5325,21 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                 return
             raise
 
-    try:
+    async def attach_and_replay() -> None:
         await mgr.attach(chat_id_v, gate)
         await _flush_gap_replay(ws, gate, mgr, chat_id_v, last_seq)
-        await reader_loop()
+        from app.chat.steering import steering_supported
+
+        supported = await asyncio.to_thread(steering_supported, mgr, ws.app.state.chat_repo, chat_id_v, user_email)
+        await _send_answer_frame(ws, chat_id_v, {"type": "ready", "steering_supported": supported})
+
+    try:
+        if admission_advertised:
+            await _send_answer_frame(ws, chat_id_v, {"type": "admission_ready", "protocol": 1})
+            await _read_during_attach(attach_and_replay, reader_loop)
+        else:
+            await attach_and_replay()
+            await reader_loop()
     except SessionRuntimeUnavailable as exc:
         await _close_session_runtime_unavailable(ws, chat_id_v, exc)
     except SessionNotFound:
@@ -4930,6 +5423,13 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
     drives_for_someone_else = joined is None or (joined.user_email or "").lower() != participant_email.lower()
 
     await ws.accept()
+    try:
+        admission_advertised = mgr.early_admission_available()
+    except ChatShuttingDown:
+        await ws.close(code=4512, reason="chat_shutting_down")
+        return
+    if admission_advertised:
+        ws = _serialized_chat_socket(ws)
     # CRITICAL fix (2026-07-18): same seat-before-replay gate as ws_stream
     # (see _flush_gap_replay's docstring), using the verified session_id
     # (consumed[0] already checked == session_id above).
@@ -4943,8 +5443,24 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
         try:
             while True:
                 frame = await ws.receive_json()
+                received_ns = time.monotonic_ns()
                 kind = frame.get("type")
                 if kind == "user_msg":
+                    if "admission_protocol" in frame:
+                        await _admit_on_socket(
+                            ws,
+                            mgr,
+                            repo,
+                            session_id,
+                            participant_email,
+                            frame,
+                            advertised=admission_advertised,
+                            received_ns=received_ns,
+                            budget=refusal_budget,
+                            co_driver=True,
+                            foreign_driver=drives_for_someone_else,
+                        )
+                        continue
                     text = frame.get("text") if isinstance(frame.get("text"), str) else ""
                     # Same per-submit idempotency key as ws_stream (#1973) — a
                     # co-driver's client reloads and reconnects exactly like the
@@ -4992,8 +5508,19 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
                     await _deliver_user_msg(
                         ws, mgr, session_id, composed, sender_email=participant_email, client_msg_id=client_msg_id
                     )
+                elif kind == "steer":
+                    await _send_answer_frame(
+                        ws,
+                        session_id,
+                        {
+                            "type": "steer_result",
+                            "client_msg_id": str(frame.get("client_msg_id") or "")[:64],
+                            "status": "rejected",
+                            "reason": "human_owner_required",
+                        },
+                    )
                 elif kind == "cancel":
-                    outcome = await mgr.cancel(session_id, running_only=True)
+                    outcome = await _cancel_on_socket(ws, mgr, session_id, participant_email)
                     await _send_answer_frame(ws, session_id, {"type": "cancel_result", "outcome": outcome})
                 elif kind == "approval_decision":
                     # Co-drive participants may approve: they can already
@@ -5031,8 +5558,12 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
                     )
         except WebSocketDisconnect:
             return
+        except RuntimeError:
+            if WebSocketState.DISCONNECTED in (ws.application_state, ws.client_state):
+                return
+            raise
 
-    try:
+    async def attach_and_replay() -> None:
         # add_sink appends the gate to live.sinks. SR-9: raises PermissionError
         # if participant left between accept() and add_sink(); close with 4403
         # in that case.
@@ -5052,7 +5583,14 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
         # #2466).
         await mgr.add_sink(session_id, gate, participant_email, replay_history=False, ensure_live=True)
         await _flush_gap_replay(ws, gate, mgr, session_id, last_seq)
-        await joiner_reader_loop()
+
+    try:
+        if admission_advertised:
+            await _send_answer_frame(ws, session_id, {"type": "admission_ready", "protocol": 1})
+            await _read_during_attach(attach_and_replay, joiner_reader_loop)
+        else:
+            await attach_and_replay()
+            await joiner_reader_loop()
     except SessionRuntimeUnavailable as exc:
         await _close_session_runtime_unavailable(ws, session_id, exc)
     except PermissionError:

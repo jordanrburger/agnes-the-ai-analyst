@@ -878,11 +878,48 @@ code follows for marketplace PATs.
 
 ### Upgrades
 
+Choose the immutable application release and check its schema requirements
+before stopping the serving stack. Back up Postgres and rehearse pending DDL on
+a restored copy; [Copilot upgrade and rollback](migrations.md#copilot-upgrade-and-rollback)
+applies even when its rollout is off. Extract the candidate's host bundle and
+prepare its matching sandbox before application adoption, using the private-base
+credentials described under [Chat](#chat).
+
+Automatic upgrades resolve the chat provider from the `AGNES_CHAT_PROVIDER`
+deployment pin first, then the writable `${STATE_DIR}/instance.yaml`, defaulting
+to `kai-agent` when neither specifies a provider. YAML is read in the selected
+application image with a read-only state mount; host Python needs no PyYAML and
+the serving API need not be healthy. An unreadable or invalid configuration,
+unsupported provider, or unavailable parser runtime holds the running release
+and sends the configured upgrade alert with a corrective action.
+
+When an older standard installed updater receives this host bundle through the
+shared compose resolver, it first installs the current driver and ends that
+tick. The serving release, database schema and applied-configuration markers
+remain unchanged. The next allowed scheduled tick runs the current driver and
+prepares the matching sandbox and sidecar before migration. A failed driver
+installation holds the upgrade for a later retry. No manual restart or extra
+configuration switch is needed for this transition.
+
+With the Postgres compose overlays from Phase 2, pull the candidate and run its
+one-shot migration while the previous application still serves:
+
 ```bash
 cd /opt/agnes
 docker compose pull
+docker compose up -d --no-deps --wait apps-runner
+docker compose run --rm --no-deps -T migrate
 docker compose up -d
 ```
+
+Run the sidecar step only when Docker chat or data apps use it, with `apps`
+added to the existing `COMPOSE_PROFILES` list as described under [Chat](#chat). For Docker chat, verify the
+candidate application can read `/sandboxes/probe` with integer
+`container_identity_protocol: 1` before migrating or replacing the gateway. A
+sidecar override must be upgraded too. A failed sandbox preparation, capability
+check or migration stops adoption; retain the serving image and investigate.
+The migration targets the real instance database and cannot be undone by merely
+restoring an image tag.
 
 The managed path runs this from a cron tick every five minutes and refreshes
 its bind-mounted host artifacts — compose overlays, `Caddyfile`, the ops
@@ -1389,7 +1426,10 @@ Prerequisites, all yours to provide:
 1. A Docker daemon on the host running the gateway.
 2. The `apps-runner` sidecar (compose profile `apps`) — the only process that
    touches `/var/run/docker.sock`; the gateway reaches it over a token-gated
-   HTTP API. Needs `APPS_RUNNER_TOKEN` and `DOCKER_GID`.
+   HTTP API. Needs `APPS_RUNNER_TOKEN` and `DOCKER_GID`. Run the sidecar from the
+   matching application release. Every Docker harness requires probe capability
+   `container_identity_protocol: 1`; a custom older sidecar is refused even with
+   Copilot disabled. Update and verify it before replacing the gateway.
 3. The sandbox image matching the chosen application release:
 
    **Ordinary image:** on a source-less host, the host helper extracts the build
@@ -1401,10 +1441,31 @@ Prerequisites, all yours to provide:
    ```
 
    It takes any app-image reference — upstream, a mirror, a tag, or a
-   digest-pinned one. From a source checkout,
-   `docker build -t agnes-chat-sandbox:latest app/initial_workspace_default/docker-sandbox`
-   is equivalent. This build pulls from npm and a Python index, so run it where
-   that works and move the image if your runtime host has no egress.
+   digest-pinned one. The Dockerfile's base is a SHA-256-pinned private Python
+   image in `europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-releases/python`.
+   The build identity needs read access and a Docker credential helper for that
+   registry host, independently of how it reads the application image. For an
+   authorized Artifact Registry identity, configure
+   `gcloud auth configure-docker europe-west1-docker.pkg.dev`; this configures
+   authentication and does not grant access.
+
+   To build without an Agnes-operated registry dependency, publish the equivalent
+   base in your own private registry, authenticate using its normal Docker
+   mechanism, and pass the immutable reference explicitly:
+
+   ```bash
+   /opt/agnes/scripts/ops/agnes-chat-sandbox-image.sh \
+       "$AGNES_IMAGE_REPO:$AGNES_TAG" agnes-chat-sandbox:latest \
+       'registry.example.internal/base/python:3.13-slim@sha256:<64-hex-digest>'
+   ```
+
+   The helper passes this build argument and includes it in the image identity.
+   It refuses unpinned or Docker Hub references. From a source checkout, use
+   `docker build --build-arg AGNES_SANDBOX_BASE_IMAGE=<private-image@sha256:digest> -t agnes-chat-sandbox:latest app/initial_workspace_default/docker-sandbox`.
+   This build also pulls from npm, a Python index and pinned native-runtime release
+   assets, so build where those are permitted and distribute the finished sandbox
+   if the runtime host has no egress. See the [private image
+   contract](container-images.md#keeping-a-version-available-automatically).
 
    **Opt-in bundled release:** retain `deployment-release.json` from the
    [variant build](cloud-chat.md#bundled-native-runtime-releases), install both
@@ -1422,7 +1483,14 @@ Prerequisites, all yours to provide:
    `chat.docker_image` in `/admin/server-config` to that same `sandbox_tag`, and
    keep upgrades manual. The archive loader needs no npm or Python index access.
    Do not pass `agnes-chat-sandbox:latest` for a bundled release: a mismatched tag
-   is refused. Keep enough disk space for both the application and sandbox images.
+   is refused. Supplying a third base-image argument instead builds the shipped
+   context and opts out of the sealed archive; that is a separate custom build,
+   not the verified bundled release. Keep enough disk space for both images.
+
+   After the compatible release is running, an administrator selects Copilot and
+   its existing prerequisites in [one configuration
+   save](CONFIGURATION.md#copilot-model-routing), then applies the returned
+   process restart targets. No VM recreation or per-user model setup is needed.
 4. **A model credential on the Agnes server** — `ANTHROPIC_API_KEY`, or Vertex
    credentials if you set `chat.llm.provider: vertex`. Chat refuses to spawn
    without one. This is server-side, not in the sandbox: the sandbox's only
@@ -1569,6 +1637,7 @@ cannot work for them. Templates are in
 | Gravatar (`secure.gravatar.com`) | browser, on the admin People (`/admin/users`) and Adoption (`/admin/adoption`) pages, and when an admin expands "See people" on an agent share request (`/admin/agents/requests`, `/admin/access` and the share-request notification): one avatar image request per listed person, its URL carrying a SHA-256 hash of that person's trimmed, lowercased email | Block the host. Only the avatar photos are lost: each avatar keeps its generated pattern, with the browser's broken-image mark and the person's name drawn over it, and the pages otherwise work unchanged. There is no setting to turn the requests off. |
 | cdnjs (CodeMirror) | browser, `/admin/prompts` only | No. That editor does not work offline. |
 | npm + package index | sandbox image build only | Build elsewhere, ship the image. |
+| GitHub release assets (`github.com`, `release-assets.githubusercontent.com`) | Pinned Copilot runtime archive and checksum download during both the application image build and sandbox image build, including an application build that uses the default chat engine; conversation execution uses the configured model broker | Build both images on a permitted build host and distribute them through a private registry. Running prebuilt images needs no runtime download. A source build requires these hosts. |
 | W3C (`www.w3.org`) | Never by Agnes itself. The sandbox's `pre_tool_use.py` hook does not refuse a command that contains a `www.w3.org` URL, because SVG and XML namespace names are URLs on this host (`http://www.w3.org/2000/svg`) and a chart script contains them as text. A sandbox command reaches the host only where the enforced egress policy allows it | Yes. Nothing needs the host: no program fetches a namespace name. |
 | Directory / OAuth endpoints | only for the providers you enable | Use `password`. |
 | A workflow owner's run-event receiver (any public HTTPS host the owner sets) | Only with `agent_workflows` on and an owner who set a run-event address in a workflow's Settings: signed `workflow_run.started`, `.waiting` and `.finished` messages for live runs, carrying ids, states, times and counts, never text, outputs, names or emails; sent by the worker's `workflow-event-deliveries` job. Private, loopback and link-local addresses are refused | Yes. Leave `agent_workflows` off, or block outbound HTTPS from the worker except to the receivers you allow; deliveries then fail, retry and stop, and the workflow keeps running. |

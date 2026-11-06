@@ -10,6 +10,13 @@ def enabled() -> bool:
     return bool(switch_value(SWITCH))
 
 
+def available() -> bool:
+    from app.chat.agent_conversations import conversations_enabled
+    from app.instance_config import get_agent_profiles_enabled
+
+    return enabled() and conversations_enabled() and get_agent_profiles_enabled()
+
+
 def require_enabled() -> None:
     from fastapi import HTTPException
 

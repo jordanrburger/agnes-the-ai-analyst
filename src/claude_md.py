@@ -277,6 +277,12 @@ def _short_answers_enabled() -> bool:
     return bool(switch_value("short_answers"))
 
 
+def _agent_chat_setup_enabled() -> bool:
+    from src.agent_chat_setup.switch import available
+
+    return available()
+
+
 def _chief_of_staff_enabled() -> bool:
     from src.chief_of_staff.provisioning import enabled
 
@@ -516,6 +522,7 @@ def build_claude_md_context(
         "graph": {"enabled": graph_enabled and _graph_enabled()},
         "cant_answer_reports": {"enabled": _cant_answer_reports_enabled()},
         "short_answers": {"enabled": _short_answers_enabled()},
+        "agent_chat_setup": {"enabled": _agent_chat_setup_enabled()},
         "chief_of_staff": {"enabled": _chief_of_staff_enabled()},
         "collections": _collections_for_user(conn, user=reader),
         "marketplaces": _marketplaces_for_user(conn, reader),

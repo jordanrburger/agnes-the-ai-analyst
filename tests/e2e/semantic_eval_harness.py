@@ -377,6 +377,7 @@ def render_workspace_prompt(*, has_models: bool) -> str:
         "company_decisions": {"enabled": False},
         "cant_answer_reports": {"enabled": False},
         "short_answers": {"enabled": False},
+        "agent_chat_setup": {"enabled": False},
         "chief_of_staff": {"enabled": False},
         # Referenced unconditionally by the "Documents" section (TEAG-21). The
         # eval has no document corpus, so the inventory is empty — the rule

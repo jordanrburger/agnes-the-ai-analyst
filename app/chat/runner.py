@@ -26,9 +26,12 @@ from __future__ import annotations
 import argparse
 import asyncio
 import glob
+import hashlib
+import importlib.util
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import time
@@ -631,6 +634,7 @@ _POSTING_TOOLS = frozenset(
         "channel_reply_send",
         "channel_thread_wait",
         "agent_schedule_list",
+        "create_agent_from_conversation",
     )
 )
 
@@ -836,6 +840,8 @@ _BUILTIN_GATES: dict[str, ToolGate] = {
     # in both is owned by the specific gate, never by the bulk default.
     "Bash": ToolGate.COMMAND,
     "AskUserQuestion": ToolGate.ELSEWHERE,
+    "BackgroundRun": ToolGate.ELSEWHERE,
+    "BackgroundRunUpdate": ToolGate.ELSEWHERE,
     "EnterPlanMode": ToolGate.PLAN_ENTRY,
     "ExitPlanMode": ToolGate.PLAN,
 }
@@ -1300,7 +1306,9 @@ class ApprovalGate:
         enabled: bool = True,
         timeout_seconds: float = 300.0,
         stop_signal: TurnStopSignal | None = None,
+        policy_shadowed: bool | None = None,
     ) -> None:
+        self._policy_shadowed = policy_shadowed
         self._emit = emit
         self._hook_path = Path(hook_path)
         self._enabled = enabled
@@ -1719,7 +1727,9 @@ class ApprovalGate:
             # then-delete shape; the manager removes the key before any
             # sink sees the frame.
             "arguments": req.arguments,
-            "shadowed": bool(_AUTO_APPROVAL_SHADOWED_BY),
+            "shadowed": self._policy_shadowed
+            if self._policy_shadowed is not None
+            else bool(_AUTO_APPROVAL_SHADOWED_BY),
         }
         for optional in ("plan", "tool_use_id", "arguments", "shadowed"):
             if not frame[optional]:
@@ -2120,47 +2130,88 @@ def _stream_event_delta_text(event: dict) -> str:
     return delta.get("text", "") or ""
 
 
-def _install_agnes_cli() -> None:
-    """Install the agnes CLI from the spawn-uploaded wheel so the agent's
-    ``agnes catalog/query/describe/snapshot`` tool calls resolve on PATH.
+def _preinstalled_cli_matches(expected_sha256: str) -> bool:
+    if not re.fullmatch(r"[a-f0-9]{64}", expected_sha256):
+        return False
+    helper = Path("/opt/agnes-cli/cli_artifact.py")
+    try:
+        for path in (helper, helper.parent):
+            information = path.lstat()
+            if information.st_uid != 0 or information.st_mode & 0o022:
+                return False
+            if path == helper and (not stat.S_ISREG(information.st_mode) or information.st_size > 65536):
+                return False
+            if path == helper.parent and not stat.S_ISDIR(information.st_mode):
+                return False
+        spec = importlib.util.spec_from_file_location("agnes_cli_artifact", helper)
+        if spec is None or spec.loader is None:
+            return False
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.verify_installed(expected_sha256) is True
+    except (OSError, ValueError, TypeError, ImportError, AttributeError, KeyError, RuntimeError):
+        return False
 
-    Without this the sandbox has the CLI's *dependencies* (baked into the
-    template image) but not the ``agnes`` console script itself, so half the
-    cloud-chat data-analysis rails ("Querying Agnes data" in CLAUDE.md) fail
-    with "command not found".
 
-    - ``--no-deps``: every runtime dep is already in the template image;
-      reinstalling the tree would add seconds to every spawn.
-    - NO ``--user``: the console script must land in ``/usr/local/bin`` (the
-      sandbox base image chmods ``/usr/local`` 777, so the non-root sandbox
-      ``user`` can write there). A ``--user`` install lands ``agnes`` in
-      ``~/.local/bin``, which is NOT on the PATH the agent's Bash tool runs
-      with — Claude Code's Bash tool resets PATH to a system default
-      (``/usr/local/bin:/usr/bin:/bin:…``) and does NOT inherit the runner's
-      env, so ``~/.local/bin`` would be invisible and ``agnes`` would still be
-      "command not found".
-    - ``--break-system-packages``: clears the PEP 668 externally-managed guard
-      the Debian/Ubuntu base image sets.
+def _activate_preinstalled_cli() -> None:
+    prefix = Path("/opt/agnes-cli/venv")
+    binary = str(prefix / "bin/python")
+    path = os.environ.get("PATH", "")
+    os.environ["PATH"] = str(prefix / "bin") + os.pathsep + path
+    os.environ["VIRTUAL_ENV"] = str(prefix)
+    if Path(sys.prefix).resolve() != prefix:
+        original = getattr(sys, "orig_argv", None)
+        if not isinstance(original, list) or not original or not all(isinstance(value, str) for value in original):
+            raise RuntimeError("Python invocation metadata is unavailable")
+        os.execv(binary, [binary, *original[1:]])
 
-    Best-effort and silent on stdout: pip's chatter is routed to stderr so it
-    never corrupts the stdout JSON-frame protocol, and a failure here leaves
-    ``agnes`` absent but the chat session otherwise functional — so we log to
-    stderr rather than emit a user-facing error frame.
-    """
+
+def _install_agnes_cli(diagnostics: dict | None = None, *, expected_wheel_sha256: str | None = None) -> None:
+    if expected_wheel_sha256 and _preinstalled_cli_matches(expected_wheel_sha256):
+        _activate_preinstalled_cli()
+        if diagnostics is not None:
+            diagnostics.update(wheel_wait_ms=0, wheel_install_ms=0)
+        return
+    if expected_wheel_sha256 and Path(sys.prefix).resolve() == Path("/opt/agnes-cli/venv"):
+        raise RuntimeError("The activated CLI artifact is no longer valid")
     # Wait for the manager to finish staging the wheel (it writes a ``.ready``
     # sentinel last). Without this barrier we race the upload and glob an empty
     # dir. Bounded — a dev image without a wheel still writes the sentinel, so
     # the normal path returns in milliseconds; the timeout only bites if the
     # upload never happens at all.
+    waiting_ns = time.monotonic_ns()
     ready = Path(_SANDBOX_WHEEL_DIR) / ".ready"
     deadline = time.monotonic() + _WHEEL_WAIT_SECONDS
     while time.monotonic() < deadline and not ready.exists():
-        time.sleep(0.5)
+        time.sleep(0.05)
     # The wheel keeps its PEP 427 name (pip rejects a renamed wheel), so glob
     # the staging dir rather than assuming a fixed filename.
     wheels = sorted(glob.glob(f"{_SANDBOX_WHEEL_DIR}/*.whl"))
+    if diagnostics is not None:
+        diagnostics["wheel_wait_ms"] = _elapsed_ms(waiting_ns)
     if not wheels:
+        if expected_wheel_sha256:
+            raise RuntimeError("The expected CLI artifact was not staged")
         return
+    selected = wheels[-1]
+    if expected_wheel_sha256:
+        matches = []
+        size = 0
+        if not re.fullmatch(r"[a-f0-9]{64}", expected_wheel_sha256) or len(wheels) > 8:
+            raise RuntimeError("The staged CLI artifact identity is invalid")
+        for candidate in wheels:
+            information = Path(candidate).lstat()
+            size += information.st_size
+            if not stat.S_ISREG(information.st_mode) or size > 128 * 1024 * 1024:
+                raise RuntimeError("The staged CLI artifact is not a bounded regular file")
+            with open(candidate, "rb") as stream:
+                actual = hashlib.file_digest(stream, "sha256").hexdigest()
+            if actual == expected_wheel_sha256:
+                matches.append(candidate)
+        if len(matches) != 1:
+            raise RuntimeError("The staged CLI artifact does not match the server")
+        selected = matches[0]
+    installing_ns = time.monotonic_ns()
     try:
         subprocess.run(
             [
@@ -2168,10 +2219,13 @@ def _install_agnes_cli() -> None:
                 "-m",
                 "pip",
                 "install",
+                "--no-index",
+                "--disable-pip-version-check",
                 "--no-deps",
+                "--force-reinstall",
                 "--break-system-packages",
                 "--no-compile",
-                wheels[-1],
+                selected,
             ],
             # stdin MUST be isolated from the parent's fd 0: the runner's
             # asyncio stdin reader has connect_read_pipe'd fd 0 into
@@ -2184,8 +2238,13 @@ def _install_agnes_cli() -> None:
             check=True,
             timeout=120,
         )
-    except Exception as exc:  # noqa: BLE001 — non-fatal; agent still runs
+    except Exception as exc:
         print(f"agnes CLI install failed: {exc}", file=sys.stderr, flush=True)
+        if expected_wheel_sha256:
+            raise RuntimeError("The expected CLI artifact could not be installed") from exc
+    finally:
+        if diagnostics is not None:
+            diagnostics["wheel_install_ms"] = _elapsed_ms(installing_ns)
 
 
 async def _wait_workspace_ready() -> bool:
@@ -3235,6 +3294,8 @@ async def _dispatch_frame(frame: dict, queue: asyncio.Queue[dict]) -> None:
             extra = {"git": frame["git"]} if frame.get("git") else {}
             if frame.get("foundation_mcp"):
                 extra["foundation_mcp"] = frame["foundation_mcp"]
+            if "model" in frame:
+                extra["model"] = frame["model"]
             _relay.set_tickets(frame.get("main", ""), frame.get("mcp", ""), frame.get("data_apps", ""), **extra)
         else:
             # Fake-agent mode starts no relay at boot; keep the latest push
@@ -3336,6 +3397,8 @@ async def _fake_ensure_relay() -> str:
             extra = {"git": pending["git"]} if pending.get("git") else {}
             if pending.get("foundation_mcp"):
                 extra["foundation_mcp"] = pending["foundation_mcp"]
+            if "model" in pending:
+                extra["model"] = pending["model"]
             _relay.set_tickets(pending.get("main", ""), pending.get("mcp", ""), pending.get("data_apps", ""), **extra)
     return f"{os.environ['AGNES_SERVER_BASE']}/agnes-mcp"
 
@@ -5084,11 +5147,17 @@ def _configure_git_broker_env(port: int) -> None:
 DEFAULT_HARNESS = "claude-code"
 
 
+async def _copilot_agent_loop(*args, **kwargs) -> None:
+    from app.chat.copilot_runtime import copilot_agent_loop
+
+    await copilot_agent_loop(*args, **kwargs)
+
+
 def _harness_registry() -> dict:
     """id → session-loop registry (the runner-side half of the
     ``app/chat/harness.py`` seam — this file runs standalone in the
     sandbox, so the registry lives here, not there)."""
-    return {"claude-code": _real_agent_loop}
+    return {"claude-code": _real_agent_loop, "copilot": _copilot_agent_loop}
 
 
 def _select_harness(requested: str | None):
@@ -5112,10 +5181,33 @@ def _select_harness(requested: str | None):
     return loop_fn
 
 
+def _elapsed_ms(started_ns: int) -> float:
+    return round(max(0, time.monotonic_ns() - started_ns) / 1_000_000, 3)
+
+
+def _relay_protocol_version(harness: str, expected: int | None) -> int:
+    from app.chat.copilot_policy import FAST_CONVERSATION_PROTOCOL_VERSION
+    from app.chat.types import COPILOT_ROUTING_PROTOCOL_VERSION, RELAY_PROTOCOL_VERSION
+
+    if expected == FAST_CONVERSATION_PROTOCOL_VERSION:
+        if harness != "copilot":
+            raise ValueError("The fixed conversation contract requires the Copilot engine")
+        return FAST_CONVERSATION_PROTOCOL_VERSION
+    return COPILOT_ROUTING_PROTOCOL_VERSION if harness == "copilot" else RELAY_PROTOCOL_VERSION
+
+
 async def amain() -> None:
+    runner_origin_ns = time.monotonic_ns()
+    copilot_diagnostics: dict[str, int | float] | None = (
+        {"runner_origin_ns": runner_origin_ns, "runner_pid": os.getpid()}
+        if os.environ.get("AGNES_HARNESS") == "copilot"
+        else None
+    )
     parser = argparse.ArgumentParser()
     parser.add_argument("--session-id", required=True)
-    parser.parse_args()  # validates required --session-id; value read from env
+    parser.add_argument("--expected-cli-wheel-sha256")
+    parser.add_argument("--expected-relay-protocol", type=int, choices=(2, 3, 4))
+    arguments = parser.parse_args()
 
     workdir = Path(os.environ.get("AGNES_WORKDIR", os.getcwd()))
 
@@ -5138,19 +5230,30 @@ async def amain() -> None:
         # `pip install --no-deps <uploaded wheel>` — it hits no network and
         # needs no broker. The relay only has to be up before the AGENT
         # subprocess spawns (`claude`, `agnes mcp`), which come further below.
-        _install_agnes_cli()
+        _install_agnes_cli(
+            copilot_diagnostics,
+            expected_wheel_sha256=(
+                arguments.expected_cli_wheel_sha256 if os.environ.get("AGNES_HARNESS") == "copilot" else None
+            ),
+        )
         # Now start the in-sandbox loopback relay and repoint this process's env
         # at it, before any CLI/MCP agent subprocess spawn — the real agent
         # loop's `claude` spawn and `_agnes_mcp_servers()`'s `agnes mcp` spawn
         # must see the rewritten AGNES_SERVER / ANTHROPIC_* env.
+        relay_ns = time.monotonic_ns()
         await _start_relay()
+        if copilot_diagnostics is not None:
+            copilot_diagnostics["relay_start_ms"] = _elapsed_ms(relay_ns)
         # Barrier: the workspace tree must be fully in /work before anything
         # reads or writes it — the marketplace bootstrap writes project-level
         # plugin state a late-finishing workspace extraction would clobber,
         # and the agent CLI (spawned eagerly by _real_agent_loop's `async
         # with`) loads CLAUDE.md/.claude from /work at boot. The wheel install
         # above deliberately does NOT gate on this — it overlaps the upload.
+        workspace_ns = time.monotonic_ns()
         await _wait_workspace_ready()
+        if copilot_diagnostics is not None:
+            copilot_diagnostics["workspace_wait_ms"] = _elapsed_ms(workspace_ns)
         # Register the marketplace the server shipped in the workspace, so the
         # user's stack plugins load with everything they contain — skills,
         # agents, slash commands, hooks, MCP servers. Offline by construction
@@ -5160,13 +5263,27 @@ async def amain() -> None:
         # sandbox deliberately holds no PAT, and the relay routes no marketplace
         # prefix), so it 401'd behind a `check=False` subprocess (#1552). After
         # the CLI install; before the reader attaches, for the same fd-0 reason.
-        installed_plugins = _register_workspace_marketplace(workdir)
+        installed_plugins = (
+            _register_workspace_marketplace(workdir) if os.environ.get("AGNES_HARNESS") != "copilot" else []
+        )
         # Best-effort, detached warm-up of any dependency a just-installed
         # skill declares (#1977) — scheduled, never awaited, so a slow or
         # failed pip resolve cannot delay runner_ready below.
         _warmup_skill_dependencies(workdir, installed_plugins)
 
-    _emit({"type": "runner_ready"})
+    loop_fn = _select_harness(os.environ.get("AGNES_HARNESS")) if not fake_agent else None
+    resolved_harness = next((name for name, fn in _harness_registry().items() if fn is loop_fn), "fake")
+    version = _relay_protocol_version(resolved_harness, arguments.expected_relay_protocol)
+    if copilot_diagnostics is not None:
+        copilot_diagnostics["runner_ready_ms"] = _elapsed_ms(runner_origin_ns)
+    _emit(
+        {
+            "type": "runner_ready",
+            "relay_protocol_version": version,
+            "harness": resolved_harness,
+            **({"copilot_diagnostics": copilot_diagnostics} if resolved_harness == "copilot" else {}),
+        }
+    )
     queue = await _stdin_lines()
 
     per_tool = float(os.environ.get("AGNES_PER_TOOL_CALL_SECONDS", "90"))
@@ -5203,7 +5320,7 @@ async def amain() -> None:
             stop_signal=stop_signal,
         )
     else:
-        loop_fn = _select_harness(os.environ.get("AGNES_HARNESS"))
+        assert loop_fn is not None
         try:
             await loop_fn(
                 queue,
@@ -5212,6 +5329,11 @@ async def amain() -> None:
                 gate=gate,
                 question_gate=question_gate,
                 stop_signal=stop_signal,
+                **(
+                    {"diagnostics": copilot_diagnostics, "fast_conversation": version == 4}
+                    if resolved_harness == "copilot"
+                    else {}
+                ),
             )
         except Exception as exc:
             _emit({"type": "error", "kind": "runner_exception", "message": str(exc)})

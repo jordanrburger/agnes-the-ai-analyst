@@ -23,6 +23,7 @@ import functools
 import hashlib
 import json
 import logging
+import re
 import ssl
 import sys
 from collections.abc import Callable
@@ -179,6 +180,10 @@ def _auth_header_arg(header_name: str | None, header_value: str | None) -> dict[
     if header_name is None or header_value is None:
         raise ValueError("pass `header_name` and `header_value` together")
     return {"name": header_name, "value": header_value}
+
+
+def _markdown_label(text: str) -> str:
+    return re.sub(r"([\\`*_{}\[\]()<>#+!|~])", r"\\\1", text)
 
 
 def _path_segment(value: object) -> str:
@@ -487,6 +492,8 @@ SERVER_INSTRUCTIONS = (
     "Agnes is a self-hosted AI harness for the organization's data, skills, and memory. "
     "Use `catalog` first to discover available tables, then `schema` to "
     "understand columns, `describe` for sample rows, and `query` to run SQL. "
+    'Find named data packages or Collections with `library_list(tab="knowledge", query=...)`, '
+    "then confirm their returned kind and id with `library_show`. "
     "For a business term or metric, read its declared definition first — `glossary_search`, "
     "then `get_semantic_context` — rather than inferring it from table or column names, "
     "and call `validate_semantic_query` before running SQL that touches modeled data. "
@@ -1236,6 +1243,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # sync-only — background mode/waiting-in-one-call has no MCP tool).
     "agent_list",
     "agent_ask",
+    "agent_create",
+    "agent_update",
     # The `/agents` builder conversation's one output channel: the model
     # proposes a configuration patch for the agent being built and the page
     # fills its panel from the call. Chat-only by nature (it addresses the
@@ -1748,6 +1757,8 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
     {
         "agent_list",
         "agent_ask",
+        "agent_create",
+        "agent_update",
         "agent_usage",
         "agent_tools",
         "agent_runs",
@@ -1794,6 +1805,8 @@ RETIRED_TOOL_ALIASES: dict[str, str] = {
     "fact_edges": "graph_edges",
 }
 RETIRED_TOOL_NAMES: frozenset[str] = frozenset(RETIRED_TOOL_ALIASES)
+
+PERSON_AGENT_TOOL_NAMES: frozenset[str] = frozenset({"agent_create", "agent_update", "agent_duplicate"})
 
 INTERACTIVE_SESSION_ONLY_TOOL_NAMES: frozenset[str] = frozenset(
     {
@@ -1942,9 +1955,7 @@ RESPONDER_QUEUE_TOOL_NAMES: frozenset[str] = frozenset(
     {"assigned_issues_list", "resolve_assigned_issue", "assigned_issue_awaiting_reporter", "issue_reassign"}
 )
 
-AWAITING_REPORTER_TOOL_NAMES: frozenset[str] = frozenset(
-    {"issue_await_reporter", "assigned_issue_awaiting_reporter"}
-)
+AWAITING_REPORTER_TOOL_NAMES: frozenset[str] = frozenset({"issue_await_reporter", "assigned_issue_awaiting_reporter"})
 
 PARTICIPANT_TOOL_NAMES: frozenset[str] = frozenset(
     {"shared_issues_list", "issue_participant_add", "issue_participant_remove"}
@@ -2251,9 +2262,9 @@ def feature_hidden_tool_names() -> frozenset[str]:
             "artifact_page_convert_media",
         }
     try:
-        from app.switches import switch_value
+        from app.chat.agent_run_cancel import enabled as run_cancel_enabled
 
-        run_cancel_on = bool(switch_value("agent_run_cancel"))
+        run_cancel_on = run_cancel_enabled()
     except Exception:  # noqa: BLE001
         run_cancel_on = False
     if not run_cancel_on:
@@ -2281,11 +2292,9 @@ def feature_hidden_tool_names() -> frozenset[str]:
 
     if not chief_of_staff_enabled():
         hidden.update(CHIEF_OF_STAFF_TOOLS)
-    from app.chat.agent_conversations import conversations_enabled
-    from app.instance_config import get_agent_profiles_enabled
-    from src.agent_chat_setup.switch import enabled as agent_chat_setup_enabled
+    from src.agent_chat_setup.switch import available as agent_chat_setup_available
 
-    if not agent_chat_setup_enabled() or not conversations_enabled() or not get_agent_profiles_enabled():
+    if not agent_chat_setup_available():
         hidden.add("create_agent_from_conversation")
     try:
         from src.agent_exchanges.settings import enabled as agent_exchanges_enabled
@@ -4690,21 +4699,31 @@ def register_foundation_tools(
         tone: str = "",
         template_entity_id: str = "",
     ) -> dict:
-        """Create the lasting agent the person asks for in this live chat (web, Slack or Teams). Use only
-        for an explicit request to create an agent. `name` is its display name; leave it empty when the
-        person gave none and the agent gets a generated one they can rename. `instructions` describes
-        its continuing responsibility and may stay empty. Choose a short stable `key` for this creation
-        and reuse it on retry.
+        """Create a lasting Agnes agent for the person: it appears in their Agents list, keeps its own
+        conversation and stays after this chat ends. Call it whenever the person asks in this live chat
+        (web, Slack or Teams) to create, make, set up or build an agent, a bot or an assistant ("create an
+        agent", "make me a bot that...", "I need an assistant for..."). That request always means this
+        tool, never a subagent or a task inside this session. It runs without a prompt; when the person
+        gave no details at all, create it at once rather than asking.
+
+        `name`: the name the person gave; otherwise a short name from what they said the agent is for
+        (two or three words, such as "Invoice Summariser" or "Pipeline Watch"). Leave it empty only when
+        they said neither: the agent then gets a generated name they can rename. `instructions`: the
+        agent's continuing responsibility, from the person's words; empty when they gave none. Choose a
+        short stable `key` for this creation and reuse it on retry.
 
         Resolve named knowledge with `library_list(tab="knowledge", query=...)` and confirm its kind and
         id with `library_show(kind=..., item_id=...)`; pass only confirmed ids. Pass specific knowledge,
         plugin and connection ids the person may use; omitted lists give it no resources. A template
         supplies defaults through `template_entity_id`. The server derives the owner from the verified
         human turn, checks each resource against that person's access and this session's current scope,
-        and saves a ready agent with selected scope and its lasting conversation. Return the agent's
-        name and a link to its conversation: `web_url` (absolute, needed in Slack and Teams) when present,
-        else `url`. This creates no schedule or unattended
-        approvals. Scheduled, delegated, co-session and non-human turns are refused.
+        and saves a ready agent with selected scope and its lasting conversation.
+
+        In your reply, refer to the agent only through `link` (its name linking to its conversation),
+        in one short sentence. Never show its id, slug, `conversation_id` or a bare URL. This creates no
+        schedule or unattended approvals. Scheduled, delegated, co-session and non-human turns are
+        refused. `name_from_purpose_required` means the person stated a purpose: call again with a name
+        from it.
 
         Mirrors ``POST /api/v1/conversational-agents``.
         """
@@ -4724,7 +4743,13 @@ def register_foundation_tools(
                 payload[field] = value
         status, data = await _wallet_call("POST", "/api/v1/conversational-agents", json_body=payload)
         if status in (200, 201):
-            return {"status": "created" if data.get("created") else "existing", **data}
+            created = {field: value for field, value in data.items() if field != "slug"}
+            target = data.get("web_url") or data.get("url")
+            return {
+                "status": "created" if data.get("created") else "existing",
+                **created,
+                "link": f"[{_markdown_label(str(data.get('name') or ''))}]({target})",
+            }
         detail = data.get("detail") if isinstance(data, dict) else None
         reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
         return {"status": "denied", "reason": reason or f"http_{status}", "detail": detail}
@@ -6910,7 +6935,10 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def library_list(tab: str = "", query: str = "", limit: int = 0, cursor: str = "") -> dict:
-        """Everything you can draw on, grouped as the Library groups it.
+        """Everything you can draw on, grouped as the Library groups it. Find named data packages or
+        Collections with `tab="knowledge"` and `query`, preserve each row's `kind` and `id`, then confirm
+        its exact name with `library_show(kind=..., item_id=...)`. Data packages use `kind="data_package"`
+        and Collections use `kind="files"`; never substitute a Collection for a requested data package.
 
         The unified view across governed data, documents, memory, recipes,
         apps, skills and plugins (agent templates live on Agents, see
@@ -10516,8 +10544,8 @@ def register_foundation_tools(
         are copied only where you have access yourself; the rest are left out and
         counted in ``dropped_items`` and by kind in ``dropped`` (never by name).
         Schedules, sharing, tokens, memories and sign-in modes are never copied. The default agent cannot be duplicated
-        (``default_agent_not_duplicable``). Needs an interactive session; personal
-        access tokens are refused.
+        (``default_agent_not_duplicable``). Only a person can duplicate: an agent run is refused
+        (``person_credential_required``).
 
         Args:
             agent_id: The agent's id (from ``agent_list``).
@@ -10531,6 +10559,128 @@ def register_foundation_tools(
                 f"{base_url}/api/v1/agents/{_path_segment(agent_id)}/duplicate",
                 headers=headers_fn(),
                 timeout=60,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def agent_create(
+        name: str = "",
+        job: str = "",
+        description: str | None = None,
+        role: str | None = None,
+        tone: str | None = None,
+        greeting: str | None = None,
+        knowledge: list[str] | None = None,
+        plugins: list[str] | None = None,
+        connections: list[str] | None = None,
+        template_entity_id: str | None = None,
+        graph_mode: str | None = None,
+        runtime: str | None = None,
+        surfaces: dict[str, bool] | None = None,
+    ) -> dict:
+        """Create an agent for the person you are working for, when they ask for one.
+
+        Everything is optional. Without ``name`` the agent gets a generated one the person
+        can rename; ``job`` is what it should keep doing (its instructions). The agent is
+        ready at once, owned by the person, and asks for anything else in its own chat.
+        It never reaches data, plugins or connections the person cannot use
+        (``scope_item_not_accessible``). Pass knowledge, plugin and connection ids from
+        ``library_list``; omitted lists give it none. Omitted fields take the same defaults
+        as the web app.
+
+        Only a person can create agents: their Claude connector, their own personal token or
+        the web app. An agent run, chat sandbox or scheduled turn is refused
+        (``person_credential_required``).
+
+        Returns the new agent with ``id``, ``slug``, ``name`` and ``status``. Mirrors
+        ``POST /api/v1/agents`` and ``agnes agent create``.
+        """
+        from src.agent_chat_setup.switch import DISABLED_CODE
+        from src.agent_chat_setup.switch import enabled as agent_chat_setup_enabled
+
+        if not agent_chat_setup_enabled():
+            return {"status": "denied", "reason": DISABLED_CODE}
+        body: dict[str, Any] = {"name": name.strip()}
+        if job.strip():
+            body["instructions"] = job.strip()
+        optional = {
+            "description": description,
+            "role": role,
+            "tone": tone,
+            "greeting": greeting,
+            "knowledge": knowledge,
+            "plugins": plugins,
+            "connections": connections,
+            "template_entity_id": template_entity_id,
+            "graph_mode": graph_mode,
+            "runtime": runtime,
+            "surfaces": surfaces,
+        }
+        body.update({key: value for key, value in optional.items() if value is not None})
+        async with _self_call_client() as c:
+            r = await c.post(f"{base_url}/api/v1/agents", json=body, headers=headers_fn(), timeout=60)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, idempotent=True)
+    async def agent_update(
+        agent_id: str,
+        name: str | None = None,
+        description: str | None = None,
+        instructions: str | None = None,
+        role: str | None = None,
+        tone: str | None = None,
+        greeting: str | None = None,
+        knowledge: list[str] | None = None,
+        plugins: list[str] | None = None,
+        connections: list[str] | None = None,
+        status: str | None = None,
+        graph_mode: str | None = None,
+        runtime: str | None = None,
+        surfaces: dict[str, bool] | None = None,
+    ) -> dict:
+        """Change fields of an agent the person owns, when they ask for it. Saved at once.
+
+        Pass only what changes; an omitted field keeps its value. ``knowledge``, ``plugins``
+        and ``connections`` replace the whole list, so start from ``agent_list``. Anything
+        added must be something the person can use themselves (``scope_item_not_accessible``).
+        Only the owner can edit (``agent_not_found`` otherwise), and only a person: an agent
+        run is refused (``person_credential_required``). Budget, model, review, sign-in modes,
+        the action policy and scope modes are set in the web app or with a full-surface token.
+
+        Args:
+            agent_id: The agent's id (from ``agent_list``).
+
+        Returns the updated agent. Mirrors ``PUT /api/v1/agents/{agent_id}`` and
+        ``agnes agent update``.
+        """
+        fields = {
+            "name": name,
+            "description": description,
+            "instructions": instructions,
+            "role": role,
+            "tone": tone,
+            "greeting": greeting,
+            "knowledge": knowledge,
+            "plugins": plugins,
+            "connections": connections,
+            "status": status,
+            "graph_mode": graph_mode,
+            "runtime": runtime,
+            "surfaces": surfaces,
+        }
+        from src.agent_chat_setup.switch import DISABLED_CODE
+        from src.agent_chat_setup.switch import enabled as agent_chat_setup_enabled
+
+        if not agent_chat_setup_enabled():
+            return {"status": "denied", "reason": DISABLED_CODE}
+        body = {key: value for key, value in fields.items() if value is not None}
+        if not body:
+            return {"status": "denied", "reason": "no_changes"}
+        async with _self_call_client() as c:
+            r = await c.put(
+                f"{base_url}/api/v1/agents/{_path_segment(agent_id)}", json=body, headers=headers_fn(), timeout=60
             )
             _raise_for_status_with_detail(r)
             return r.json()
@@ -11085,6 +11235,12 @@ def register_foundation_tools(
         this was tracked). ``unknown`` means the engine gave no affirmative sign of a normal
         ending, not that the run succeeded.
 
+        Copilot run costs use recorded physical calls, including calls that
+        arrive after Stop. ``cost_accounting`` is recorded, partial or
+        unavailable; ``cost_complete`` qualifies the known amount. Missing
+        cost is null, and a partial amount is not an invoice total. Legacy
+        runs retain null qualification fields.
+
         A run whose answer went through the agent's run review carries
         ``review``: ``status`` (``reviewed``, or ``failed``/``skipped`` when the
         answer was delivered unreviewed), ``verdicts`` (``approve``/``revise``,
@@ -11140,6 +11296,12 @@ def register_foundation_tools(
         tasks), never message text. ``review`` is the run review of its
         answer, as on ``agent_runs``: verdicts, whether it was revised, the
         reviewer model and its cost, never the reviewer's reasons.
+
+        Copilot ``cost_usd`` and token counts reconcile recorded physical
+        calls after settlement. Check ``cost_accounting`` and
+        ``cost_complete`` before treating the amount as complete: partial
+        retains known usage, while unavailable cost is null. A stopped run
+        can still have recorded costs.
 
         The run's ``session_id`` (set once the run reached a session, including
         a scheduled or trigger-fired run) lists and fetches the files it wrote
@@ -11261,7 +11423,7 @@ def register_foundation_tools(
         further purchases are refused at once) or ``already_cancelled``.
         ``409 run_already_finished`` when it finished on its own first,
         ``409 run_is_chat_turn`` for a chat turn, ``409 feature_disabled`` when
-        the ``agent_run_cancel`` switch is off. ``payments`` lists what the run
+        run cancellation is disabled for ordinary runs. ``payments`` lists what the run
         bought: paid, remaining exposure (signed, not settled), reserved,
         refused.
 
@@ -14359,9 +14521,7 @@ def register_foundation_tools(
 
         artifact_id = await _artifact_id(artifact_id)
         async with _self_call_client() as c:
-            r = await c.get(
-                f"{base_url}/api/artifacts/{_path_segment(artifact_id)}", headers=headers_fn(), timeout=30
-            )
+            r = await c.get(f"{base_url}/api/artifacts/{_path_segment(artifact_id)}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
         artifact = r.json()
         if artifact.get("visibility") != "public" or not artifact.get("url"):

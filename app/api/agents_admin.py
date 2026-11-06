@@ -52,6 +52,11 @@ from app.auth.access import (
     require_agent_profiles_enabled,
     unrestricted_admin_reaches,
 )
+from app.auth.agent_management import (
+    refuse_restricted_control_fields,
+    require_agent_creator,
+    require_agent_editor,
+)
 from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
 from app.auth.jwt import create_access_token
 from app.auth.super_admin import admin_reaches_item
@@ -192,7 +197,7 @@ _UPDATABLE_FIELDS = frozenset(
 
 
 class CreateAgentRequest(BaseModel):
-    name: str
+    name: str = ""
     # Optional (Task C1.1): auto-derived from `name` when omitted, the same
     # way `app.api.agents_builder_shared._unique_slug` does for the /agents
     # builder — a caller supplying one explicitly keeps the pre-existing
@@ -826,9 +831,7 @@ def _validate_run_review(run_review: str | None, current: str | None) -> None:
     if run_review is None:
         return
     if run_review not in _RUN_REVIEW_VALUES:
-        raise _err(
-            400, "invalid_mode", f"run_review must be one of {sorted(_RUN_REVIEW_VALUES)}, got '{run_review}'"
-        )
+        raise _err(400, "invalid_mode", f"run_review must be one of {sorted(_RUN_REVIEW_VALUES)}, got '{run_review}'")
     if run_review != RUN_REVIEW_OFF and run_review != current and not routing_enabled():
         if not use_pg():
             raise RequiresPostgresBackend("agents.run_review")
@@ -866,6 +869,58 @@ def _validated_agent_name(value: Any) -> str:
             f"name must be 1 to {AGENT_NAME_MAX} characters of plain text (no line breaks, control or invisible formatting characters)",
         )
     return name
+
+
+def _generated_name(user: dict[str, Any]) -> str:
+    from src.agent_chat_setup.names import generated_agent_name
+    from src.agent_chat_setup.switch import enabled
+
+    return generated_agent_name(f"{user['id']}:{uuid.uuid4()}") if enabled() else ""
+
+
+def _refuse_beyond_creator(
+    user: dict[str, Any], conn: duckdb.DuckDBPyConnection, knowledge: list[str], plugins: list[str]
+) -> None:
+    from app.api.agents_builder_shared import _canonical_plugin_id, _classify_knowledge, scope_item_refused
+    from app.auth.elevation import admin_reach
+    from src.agent_chat_setup.switch import enabled
+
+    if not enabled() or not (knowledge or plugins) or admin_reach(user, conn):
+        return
+    domains = [item_id for item_type, item_id in _classify_knowledge(knowledge) if item_type == "memory_domain"]
+    if domains:
+        readable = _allowed_ids_for_user(user["id"], ResourceType.MEMORY_DOMAIN.value, conn)
+        for domain_id in domains:
+            if domain_id not in readable:
+                raise scope_item_refused("memory_domain", domain_id)
+    granted_plugins = _allowed_ids_for_user(user["id"], ResourceType.MARKETPLACE_PLUGIN.value, conn)
+    for plugin_id in plugins:
+        if not (plugin_id or "").strip() or _canonical_plugin_id(plugin_id.strip()) in granted_plugins:
+            continue
+        if not _plugin_visible(plugin_id, user, conn):
+            raise scope_item_refused("plugin", plugin_id)
+
+
+def _refuse_new_items_beyond_creator(
+    agent_id: str,
+    before: dict[str, Any],
+    supplied: dict[str, Any],
+    user: dict[str, Any],
+    conn: duckdb.DuckDBPyConnection,
+) -> None:
+    if not (supplied.get("knowledge") or supplied.get("plugins")):
+        return
+    from app.api.agents_builder_shared import _decode, _hydrate_builder_axes
+
+    held_knowledge, held_plugins = _hydrate_builder_axes(
+        agent_id, _decode(before.get("knowledge"), []), _decode(before.get("plugins"), [])
+    )
+    _refuse_beyond_creator(
+        user,
+        conn,
+        [k for k in supplied.get("knowledge") or [] if k not in held_knowledge],
+        [p for p in supplied.get("plugins") or [] if p not in held_plugins],
+    )
 
 
 def _plain_agent_name(value: str, limit: int = AGENT_NAME_MAX) -> str:
@@ -1078,9 +1133,10 @@ def _load_agent(
 @router.post("", status_code=201)
 async def create_agent(
     payload: CreateAgentRequest,
-    user: dict = Depends(require_session_token),
+    user: dict = Depends(require_agent_creator),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
+    refuse_restricted_control_fields(user, set(payload.model_dump(exclude_unset=True)))
     return await run_in_threadpool(create_agent_profile, payload, user, conn)
 
 
@@ -1112,7 +1168,9 @@ def create_agent_profile(
     preset_plan = plan_presets(presets, user["id"])
     connections = merged_connections(preset_plan, payload.connections)
 
-    name = _validated_agent_name(payload.name if payload.name.strip() else _plain_agent_name(prefill.get("name", "")))
+    name = _validated_agent_name(
+        payload.name if payload.name.strip() else _plain_agent_name(prefill.get("name", "")) or _generated_name(user)
+    )
     _validate_description(payload.description)
 
     def _field(key: str, given: str | None, fallback: str = "") -> str:
@@ -1180,6 +1238,7 @@ def create_agent_profile(
 
     if validate_scope is not None:
         validate_scope(payload.knowledge or [], payload.plugins or [], connections or [])
+    _refuse_beyond_creator(user, conn, payload.knowledge or [], payload.plugins or [])
 
     from app.agent_avatar import new_agent_id
 
@@ -1616,7 +1675,7 @@ class AgentsIndexResponse(BaseModel):
     is_admin: bool = False
     run_cancel_enabled: bool = Field(
         default=False,
-        description="Whether a running agent run can be stopped on this instance (the `agent_run_cancel` switch).",
+        description="Whether a running agent run can be stopped on this instance.",
     )
 
 
@@ -1793,9 +1852,9 @@ def agents_index(
     schedules that need the owner) and whether this caller can chat with them."""
     from app.api.chat import chat_is_available
     from app.auth.access import can_access
+    from app.chat.agent_run_cancel import enabled as run_cancel_enabled
     from app.services.agent_activity import run_health_for_agents, run_states_for_owner
     from app.services.agent_ingredients import knowledge_source_names_for
-    from app.switches import switch_value
 
     is_admin = is_user_admin(user["id"])
     clock = _PhaseClock() if is_admin else None
@@ -1821,7 +1880,7 @@ def agents_index(
             chat_enabled=chat_enabled,
             can_chat=can_chat,
             is_admin=is_admin,
-            run_cancel_enabled=bool(switch_value("agent_run_cancel")),
+            run_cancel_enabled=run_cancel_enabled(getattr(request.app.state, "chat_config", None)),
         )
         _lap("build")
     finally:
@@ -2013,7 +2072,7 @@ def list_agent_action_tools(
 async def update_agent(
     agent_id: str,
     payload: UpdateAgentRequest,
-    user: Annotated[dict, Depends(require_session_or_user_pat())],
+    user: Annotated[dict, Depends(require_agent_editor)],
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     before = _load_agent(agent_id, user, conn, require_owner=True)
@@ -2021,6 +2080,10 @@ async def update_agent(
     supplied = payload.model_dump(exclude_unset=True)
     if "slug" in supplied:
         raise _err(400, "slug_immutable", "slug cannot be changed after creation")
+    refuse_restricted_control_fields(user, set(supplied))
+    if before["owner_user_id"] != user["id"] and user.get("credential_surface") not in (None, "all"):
+        raise _err(403, "agent_not_owned", "Only the owner can edit this agent with this credential")
+    _refuse_new_items_beyond_creator(agent_id, before, supplied, user, conn)
 
     # Builder-shape wire fields (Task C1.1): `instructions` aliases the
     # canonical `system_prompt` column (an explicit `system_prompt` in the
@@ -2398,7 +2461,7 @@ class DuplicatedAgentOut(BaseModel):
 @router.post("/{agent_id}/duplicate", status_code=201, response_model=DuplicatedAgentOut)
 async def duplicate_agent(
     agent_id: str,
-    user: dict = Depends(require_session_token),
+    user: dict = Depends(require_agent_creator),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Make your own copy of an agent you can use.
@@ -2466,7 +2529,8 @@ async def duplicate_agent(
         kept_plugins = [p for p in (str(x) for x in plugins) if admin or _plugin_visible(p, user, conn)]
         _leave_out("skill", len(plugins) - len(kept_plugins))
     dropped = sum(left_out.values())
-    created = await create_agent(
+    created = await run_in_threadpool(
+        create_agent_profile,
         CreateAgentRequest(
             name=f"{_plain_agent_name(row['name'] or '', AGENT_NAME_MAX - len(' (copy)'))} (copy)",
             description=(row.get("description") or "")[:DESCRIPTION_MAX] or None,
@@ -2483,8 +2547,8 @@ async def duplicate_agent(
             connections=kept_connections,
             status=status,
         ),
-        user=user,
-        conn=conn,
+        user,
+        conn,
     )
     if stored_run_review(row) != created.get("run_review"):
         agents_repo().update(created["id"], run_review=stored_run_review(row))
@@ -2973,9 +3037,7 @@ _SCOPE_MOVE_REFUSALS = {
 }
 
 
-def _scope_move_refused(
-    actor: str, action: str, memory_id: str, agent_id: str, exc: ScopeMoveRefused
-) -> HTTPException:
+def _scope_move_refused(actor: str, action: str, memory_id: str, agent_id: str, exc: ScopeMoveRefused) -> HTTPException:
     log_safe(
         user_id=actor,
         action=f"agent.memory.{action}",
@@ -3424,7 +3486,9 @@ def _require_promotion() -> None:
     if not _promotion_on():
         raise _err(404, "promotion_unavailable", "Suggesting a note for everyone is not turned on on this instance")
     if not organization_capture_available():
-        raise _err(501, "organization_scope_unavailable", "Suggesting a fact for everyone is not turned on on this instance")
+        raise _err(
+            501, "organization_scope_unavailable", "Suggesting a fact for everyone is not turned on on this instance"
+        )
 
 
 @router.post("/{agent_id}/memories/{memory_id}/promotion-draft", response_model=MemoryPromotionDraft)

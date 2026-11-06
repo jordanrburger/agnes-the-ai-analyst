@@ -36,7 +36,7 @@ from app.chat import inbound, routing
 from app.chat.config import ChatConfig
 from app.chat.manager import ChatManager
 from app.chat.persistence import ChatRepository
-from app.chat.types import SessionState, Surface
+from app.chat.types import RELAY_PROTOCOL_VERSION, SessionState, Surface
 from app.chat.workdir import WorkdirManager
 from app.coordination.factory import reset_coordination_for_tests
 from tests._system_db import migrated_system_db
@@ -633,6 +633,8 @@ def test_memory_mode_never_triggers_takeover_on_reconnect(tmp_path, monkeypatch)
         chat_id, handle = await _spawn_owned_session(mgr)
         this_gw = routing.this_gateway_id()
         assert routing.owner_of(chat_id) == this_gw
+        handle.emit({"type": "runner_ready", "relay_protocol_version": RELAY_PROTOCOL_VERSION})
+        assert await _wait_until(lambda: repo.get_session(chat_id).relay_protocol_version == RELAY_PROTOCOL_VERSION)
 
         # Park the sandbox (pause) so a later resume-from-row can succeed
         # by reconnecting to it — mirrors a real post-restart resume.

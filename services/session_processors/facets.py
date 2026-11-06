@@ -38,8 +38,14 @@ from services.session_pipeline.lib import (
     parse_jsonl,
     thread_id_of,
 )
-from services.session_processors.telemetry_merge import held_by_another_owner, store_owns_file
-from src.corporate_memory.capture import CaptureStatus, capture_memory_signals, pending_captures, retry_capture
+from services.session_processors.telemetry_merge import held_by_another_owner, marked_private, store_owns_file
+from src.corporate_memory.capture import (
+    CaptureStatus,
+    analyst_mark_held,
+    capture_memory_signals,
+    pending_captures,
+    retry_capture,
+)
 from src.corporate_memory.llm_client import build_memory_extractor, configured_memory_model
 from src.session_analysis.extract import FacetExtractionError, extract_facets, provider_refusal
 from src.session_analysis.llm_model import extractor_model
@@ -359,6 +365,14 @@ class FacetsProcessor:
         #: protective ceiling still applies.
         self.max_sessions_per_run = max_sessions_per_run
 
+    @property
+    def knowledge_signals(self) -> bool:
+        return self._knowledge_signals
+
+    @property
+    def model(self) -> str:
+        return extractor_model(self._extractor) or self._model
+
     def process_session(
         self,
         session_path: Path,
@@ -429,6 +443,9 @@ class FacetsProcessor:
         if not record.has_conversation:
             logger.debug("facets: %s holds no conversation, skipping", thread_id)
             return ProcessorResult(items_count=0, free=True)
+        if marked_private(record.user_id, [thread_id]):
+            logger.info("facets: analyst/%s is private, skipping", thread_id)
+            return ProcessorResult(items_count=0, free=True)
 
         repo = self._repo_factory()
         # (conversation_end, prompt_version) — the version half is what makes a
@@ -476,7 +493,11 @@ class FacetsProcessor:
             raise refusal from refusal.cause
         if not capture_memory:
             facets = replace(facets, knowledge_signals=())
-        stored = repo.upsert(facets.to_row())
+        with analyst_mark_held(record) as private:
+            stored = not private and repo.upsert(facets.to_row())
+        if private:
+            logger.info("facets: analyst/%s was marked private during extraction, storing nothing", thread_id)
+            return ProcessorResult(items_count=0)
         if not stored:
             # See SessionFacetsRepositoryPg.upsert: a concurrent pass already
             # stored a newer extraction of this conversation. The stored row

@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, PlainSerializer, WithJsonSchema
 
+from app.chat.steering_state import SteeringOutcome
 from app.serialization import encode_datetime
 
 ChatStamp = (
@@ -155,7 +156,11 @@ class ChatCostSessionRow(BaseModel):
     session_id: str | None = None
     user_email: str | None = None
     model: str | None = None
-    priced_as: ChatCostPricedAs
+    models: list[str] = []
+    priced_as: ChatCostPricedAs | None = None
+    cost_source: Literal["call_ledger", "message_tokens"] = "message_tokens"
+    cost_complete: bool = True
+    cost_accounting: Literal["unavailable", "partial", "recorded"] = "recorded"
     messages: int
     cache_recorded_messages: int
     cache_accounting: Literal["unavailable", "partial", "recorded"]
@@ -163,7 +168,7 @@ class ChatCostSessionRow(BaseModel):
     output_tokens: int
     cache_read_tokens: int
     cache_creation_tokens: int
-    cost_usd: float
+    cost_usd: float | None
     timing_recorded_messages: int
     timing_accounting: Literal["unavailable", "partial", "recorded"]
     llm_calls: int
@@ -181,7 +186,9 @@ class ChatCostTotals(BaseModel):
     output_tokens: int
     cache_read_tokens: int
     cache_creation_tokens: int
-    cost_usd: float
+    cost_usd: float | None
+    cost_complete: bool = True
+    cost_accounting: Literal["unavailable", "partial", "recorded"] = "recorded"
     timing_recorded_messages: int
     llm_calls: int
     llm_duration_ms: int
@@ -358,6 +365,7 @@ class SessionRuntimeUnavailableError(BaseModel):
 class MessageTextPart(_StoredRecord):
     type: Literal["text"]
     text: str
+    steering: SteeringOutcome | None = None
 
 
 class MessageToolPart(_StoredRecord):

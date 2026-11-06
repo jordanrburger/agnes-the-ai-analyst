@@ -1657,6 +1657,10 @@ _EXEMPT: dict[str, str] = {
         "`agnes cos rule`; an agent captures a rule through `remember_standing_instruction`, which keeps its own "
         "confirmation step"
     ),
+    "/api/v1/conversational-agents": (
+        "only a verified human turn inside an owner agent session may create through this route, so it is "
+        "MCP-only (`create_agent_from_conversation`); people create directly with `agnes agent create`"
+    ),
     "/api/v1/own-settings": (
         "only the agent's own session in its owner's live chat may call it, so it is MCP-only "
         "(`my_settings_get`, `my_settings_update`); a CLI or a person token is refused "
@@ -4609,6 +4613,7 @@ _EXEMPT: dict[str, str] = {
     "/api/broker/agnes-api": _BROKER_REASON,
     "/api/broker/agnes-mcp": _BROKER_REASON,
     "/api/broker/agnes-foundation": _BROKER_REASON,
+    "/api/broker/copilot-background": _BROKER_REASON,
     "/api/broker/otlp/v1/{signal}": _BROKER_REASON,
     # Embedded kai-agent turn engine host wiring (app/api/kai.py). Both routes
     # are handshake/credential surfaces for the engine, not analyst features:

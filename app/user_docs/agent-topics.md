@@ -12,6 +12,17 @@ Next to your main conversation with an agent you can keep **topics**: a client, 
 
 You open a topic yourself, or the agent opens one when you ask it to or when it meets a new matter while it works on its own, for example in a schedule. You can have a limited number of open topics with one agent; your administrator sets it, 20 by default. When you reach it, mark a resolved topic done to free a place.
 
+If your administrator enables lightweight conversations, a new private web
+topic with an agent you own can use the smaller model for its conversation.
+An explicitly chosen agent model takes precedence. The topic keeps its history
+across reconnects and runtime changes; see [Automatic model choice](/documentation/chats#automatic-model-choice)
+for how this mode differs from switching tiers during an answer.
+
+Where enabled, a topic can keep
+[background work](/documentation/background-runs) running while you continue
+talking. The result returns to the originating topic, and its run details
+keep the delivery state of task changes.
+
 ## Marking done and reopening
 
 When a matter is resolved, mark its topic done. A done topic leaves your list and the agent never posts into it, but its history is kept and you can find it again and reopen it. A topic cannot be marked done while the agent is answering in it; try again when the answer is done. You cannot write to a done topic until you reopen it, and reopening needs a free place under the limit.
@@ -48,7 +59,7 @@ one list.
 
 ## The agent writes to you
 
-An agent can post a message to you without you typing to it: when a schedule it runs finishes, when a trigger fires, or when you ask it in a chat to put something into another topic. The message goes to your main conversation or to the topic it names, and a new matter can get a new topic of its own. It never goes into a done topic, and never into the conversation the agent is answering, where its reply already is. Posting is limited per run, so one run cannot flood you.
+An agent can post a message to you without you typing to it: when a schedule it runs finishes, when a trigger fires, or when you ask it in a chat to put something into another topic. The message goes to your main conversation or to the topic it names, and a new matter can get a new topic of its own. It never goes into a done topic. A run answering directly in a conversation does not also post a second copy of that answer; separately accepted background work can return its result while you continue another answer. Posting is limited per run, so one run cannot flood you.
 
 The next time you write in that conversation or topic, the agent is shown what it posted since your last message, up to the ten most recent and with long posts shortened, so you can answer a post without repeating it. Say again anything that matters if you suspect it was cut.
 
