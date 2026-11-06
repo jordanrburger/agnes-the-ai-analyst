@@ -2080,9 +2080,9 @@ def test_every_tool_gets_a_plain_sentence_with_the_raw_call_kept(tmp_path, monke
             },
         },
     )
-    assert "echo done ↵ curl" in _sentence(bash) and "↵ rm -rf /data/scratch" in _sentence(bash)
     assert "s3cr3t" not in _sentence(bash)
-    assert bash["preview"]["notes"] == ["The agent describes it as: “List files”"]
+    assert "s3cr3t" not in str(bash["preview"])
+    assert _sentence(bash) == "List files."
     assert bash["reason"] == "r"
 
 
@@ -2094,9 +2094,19 @@ def test_a_tool_without_its_own_wording_is_named_with_its_main_arguments():
         {"config_id": "123", "name": "Nightly load", "password": "hunter2", "dry_run": True},
     )
     sentence = "".join(part["text"] for part in preview["sentence"])
-    assert sentence == "Run job in Keboola: name “Nightly load”, config id “123”, and 2 more details."
+    assert sentence == "Run the job “Nightly load” in Keboola."
+    assert preview["notes"][0] == "Also: config id “123”"
+    assert "hunter2" not in str(preview)
+    from app.chat.approval_plain import build_plain_preview as plain
+
+    def said(tool, args):
+        return "".join(p["text"] for p in plain(tool, args)["sentence"])
+
+    assert said("Bash", {"command": "rm -rf /data/scratch"}) == "Delete the folder /data/scratch and everything in it."
+    assert said("Bash", {"command": "rm -rf /x", "description": "Clean up scratch"}) == "Clean up scratch."
+    assert said("Bash", {"command": "cat a | wc -l"}) == "Run a shell script in your workspace."
     spoofed = build_plain_preview("mcp__other__Bash", {"command": "ls"})
-    assert "".join(part["text"] for part in spoofed["sentence"]) == "Bash in Other: command “ls”."
+    assert "".join(part["text"] for part in spoofed["sentence"]) == "Bash “ls” in Other."
 
 
 def test_a_flat_host_name_is_worded_for_the_source_whose_tool_is_served(seeded_app):

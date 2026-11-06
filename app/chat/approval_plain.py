@@ -11,6 +11,7 @@ SWITCH = "plain_approval_cards"
 
 VALUE_MAX_CHARS = 120
 MAX_MAIN_ARGUMENTS = 3
+DESCRIPTION_MAX_CHARS = 200
 
 _SECRET_NAME = re.compile(
     r"(password|passwd|secret|token|api[-_]?key|authorization|cookie|credential|signature|header)", re.IGNORECASE
@@ -164,15 +165,62 @@ Described = tuple[str, _Sentence]
 Describer = Callable[[dict, str | None], Described]
 
 
+_FLAGS = re.compile(r"^-{1,2}[A-Za-z][\w-]*$")
+_SHELL_OPERATORS = re.compile(r"[;&|<>`$()]|&&|\|\|")
+
+
+def _command_words(command: str) -> list[str]:
+    return [w.strip("\"'") for w in command.split()]
+
+
+def _operands(words: list[str]) -> list[str]:
+    return [w for w in words[1:] if not _FLAGS.match(w)]
+
+
+def _plain_command(command: str) -> str:
+    if _SHELL_OPERATORS.search(command):
+        return "Run a shell script in your workspace"
+    words = _command_words(command)
+    if not words:
+        return "Run a shell script in your workspace"
+    program, operands = words[0], _operands(words)
+    target = _bounded(operands[0], 80) if operands else None
+    flags = [w for w in words[1:] if _FLAGS.match(w)]
+    recursive = any(f == "--recursive" or (not f.startswith("--") and re.search(r"[rR]", f)) for f in flags)
+    if program == "rm" and target:
+        return f"Delete the folder {target} and everything in it" if recursive else f"Delete the file {target}"
+    simple = {
+        "ls": "List the files in",
+        "cat": "Read the file",
+        "head": "Read the start of the file",
+        "tail": "Read the end of the file",
+        "mkdir": "Create the folder",
+        "touch": "Create the file",
+        "cd": "Move into the folder",
+    }
+    if program in simple and target:
+        return f"{simple[program]} {target}"
+    if program in {"mv", "cp"} and len(operands) >= 2:
+        verb = "Move" if program == "mv" else "Copy"
+        return f"{verb} {_bounded(operands[0], 60)} to {_bounded(operands[-1], 60)}"
+    if program in {"curl", "wget"} and target:
+        return f"Download from {target}"
+    if program in {"pip", "pip3", "npm", "pnpm", "uv"} and operands[:1] in (["install"], ["add"]):
+        return f"Install {_bounded(', '.join(operands[1:4]), 80)}" if len(operands) > 1 else "Install packages"
+    if program.startswith("python") and target:
+        return f"Run the Python script {target}"
+    if program == "git" and operands:
+        return f"Run git {_bounded(operands[0], 30)}"
+    return f"Run the program {_bounded(program, 60)} in your workspace"
+
+
 def _bash(args: dict, _source: str | None) -> Described:
     command = _arg(args, "command")
     described = _arg(args, "description")
-    s = _Sentence().strong("Run a command").text(" in your workspace")
-    if command:
-        s.text(": ").quoted(command)
     if described:
-        s.note(f"The agent describes it as: “{_bounded(described)}”")
-    return "Run a command", s
+        text = _sentence_case(_bounded(described, DESCRIPTION_MAX_CHARS).rstrip(".:"))
+        return "Run a command", _Sentence().text(text)
+    return "Run a command", _Sentence().text(_plain_command(command) if command else "Run a command in your workspace")
 
 
 def _send_message(args: dict, source: str | None) -> Described:
@@ -190,12 +238,12 @@ def _send_message(args: dict, source: str | None) -> Described:
 
 def _create_agent(args: dict, _source: str | None) -> Described:
     name = _arg(args, "name")
-    s = _Sentence().strong("Create an agent")
+    s = _Sentence().strong("Create the agent" if name else "Create an agent")
     if name:
-        s.text(" named ").quoted(name)
+        s.text(" ").quoted(name)
     purpose = _arg(args, "description", "role", "instructions")
     if purpose:
-        s.text(" to ").quoted(purpose)
+        s.text(", which will ").quoted(purpose)
     return "Create an agent", s
 
 
@@ -203,30 +251,28 @@ def _agent_change(args: dict, _source: str | None) -> Described:
     agent = _arg(args, "agent_id", "agent", "slug")
     patch = args.get("patch")
     fields = sorted(k for k in patch if isinstance(k, str)) if isinstance(patch, dict) else []
-    s = _Sentence().strong("Propose a change")
-    if fields:
-        s.text(" to ").text(_bounded(", ".join(_humanize(f) for f in fields), 80))
-    s.text(" of the agent")
+    s = _Sentence().strong("Change the agent")
     if agent:
         s.text(" ").quoted(agent)
+    if fields:
+        s.text(": update its ").text(_bounded(", ".join(_humanize(f) for f in fields), 80))
     return "Change an agent", s
 
 
 def _schedule(args: dict, _source: str | None) -> Described:
     when = _arg(args, "cron", "schedule", "every", "when")
     task = _arg(args, "prompt", "task", "name", "title")
-    s = _Sentence().strong("Propose a schedule")
-    if task:
-        s.text(" for ").quoted(task)
+    s = _Sentence().strong("Schedule")
+    s.text(" ").quoted(task) if task else s.text(" a recurring task")
     if when:
-        s.text(", running ").text(_bounded(when, 60))
-    return "Propose a schedule", s
+        s.text(" to run ").text(_bounded(when, 60))
+    return "Schedule a task", s
 
 
 def _ask_agent(args: dict, _source: str | None) -> Described:
     agent = _arg(args, "slug", "agent")
     prompt = _arg(args, "prompt", "text")
-    s = _Sentence().strong("Ask another agent")
+    s = _Sentence().strong("Ask the agent" if agent else "Ask another agent")
     if agent:
         s.text(" ").quoted(agent)
     if prompt:
@@ -245,31 +291,31 @@ def _delete(noun: str) -> Describer:
     return describe
 
 
-def _file(verb: str) -> Describer:
+def _file(headline: str, verb: str) -> Describer:
     def describe(args: dict, _source: str | None) -> Described:
         path = _arg(args, "file_path", "path", "notebook_path")
-        s = _Sentence().strong(f"{verb} a file")
+        s = _Sentence().strong(verb)
         if path:
-            s.text(" ").quoted(path)
-        return f"{verb} a file", s
+            s.text(" ").text(_bounded(path, 100))
+        return headline, s
 
     return describe
 
 
 def _web(args: dict, _source: str | None) -> Described:
     url = _arg(args, "url")
-    s = _Sentence().strong("Open a web page")
+    s = _Sentence().strong("Read the web page")
     if url:
-        s.text(" ").quoted(url)
-    return "Open a web page", s
+        s.text(" ").text(_bounded(url, 100))
+    return "Read a web page", s
 
 
 BUILTIN_WORDINGS: dict[str, Describer] = {
     "Bash": _bash,
-    "Write": _file("Write"),
-    "Edit": _file("Edit"),
-    "MultiEdit": _file("Edit"),
-    "NotebookEdit": _file("Edit"),
+    "Write": _file("Write a file", "Create or overwrite the file"),
+    "Edit": _file("Edit a file", "Change the file"),
+    "MultiEdit": _file("Edit a file", "Change the file"),
+    "NotebookEdit": _file("Edit a file", "Change the notebook"),
     "WebFetch": _web,
 }
 
@@ -298,18 +344,61 @@ def _main_arguments(args: dict) -> tuple[list[tuple[str, str]], int]:
     return [(_humanize(k), _scalar(usable[k]) or "") for k in chosen], omitted
 
 
+_VERBS = {
+    "get": "Look up",
+    "list": "List",
+    "read": "Read",
+    "search": "Search",
+    "find": "Find",
+    "fetch": "Fetch",
+    "query": "Query",
+    "create": "Create",
+    "add": "Add",
+    "update": "Change",
+    "modify": "Change",
+    "edit": "Change",
+    "set": "Change",
+    "delete": "Delete",
+    "remove": "Remove",
+    "trash": "Delete",
+    "send": "Send",
+    "post": "Post",
+    "run": "Run",
+    "call": "Call",
+    "execute": "Run",
+    "trigger": "Trigger",
+    "share": "Share",
+    "publish": "Publish",
+    "deploy": "Deploy",
+    "stop": "Stop",
+    "approve": "Approve",
+}
+_TARGET_KEYS = ("name", "title", "subject", "path", "file_path", "url", "slug", "query", "id")
+
+
 def _generic(name: str, source: str | None, args: dict) -> Described:
-    label = _sentence_case(_humanize(name) or "use a tool")
-    s = _Sentence().strong(label)
+    words = (_humanize(name) or "use a tool").split()
+    verb = _VERBS.get(words[0])
+    noun = " ".join(words[1:] if verb else words)
+    headline = _sentence_case(f"{verb} {noun}".strip() if verb else " ".join(words))
+    s = _Sentence().strong(verb or _sentence_case(words[0]))
+    rest = noun if verb else " ".join(words[1:])
+    if rest:
+        s.text(f" the {rest}" if verb else f" {rest}")
+    target = next((v for k in _TARGET_KEYS if (v := _arg(args, k))), None)
+    if target:
+        s.text(" ").quoted(target)
     service = _source_label(source)
     if service:
         s.text(f" in {service}")
-    main, omitted = _main_arguments(args)
-    for index, (key, value) in enumerate(main):
-        s.text(": " if index == 0 else ", ").text(f"{key} ").quoted(value)
+    others = {k: v for k, v in args.items() if target is None or _scalar(v) != target}
+    main, omitted = _main_arguments(others)
+    details = [f"{key} “{_bounded(value, 60)}”" for key, value in main]
+    if details:
+        s.note(f"Also: {', '.join(details)}")
     if omitted:
-        s.text(f", and {omitted} more {'detail' if omitted == 1 else 'details'}")
-    return label, s
+        s.note(f"{omitted} more {'detail' if omitted == 1 else 'details'} under Details.")
+    return headline, s
 
 
 def _describer(origin: str, source: str | None, name: str) -> Describer | None:
