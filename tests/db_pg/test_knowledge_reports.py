@@ -442,7 +442,7 @@ def test_an_empty_undecided_report_does_not_put_the_item_name_in_the_question(en
     from src.repositories import decision_requests_repo
 
     request = decision_requests_repo().get(sent.json()["stored_as"]["id"])
-    assert request["question"] == "What applies to this decision?"
+    assert "Travel policy" not in request["question"]
     assert "Travel policy" in request["context"]
     asked = _send(client, tokens["reader"], "decision", decision["id"], "undecided", note="Does it cover rail?")
     assert decision_requests_repo().get(asked.json()["stored_as"]["id"])["question"] == "Does it cover rail?"

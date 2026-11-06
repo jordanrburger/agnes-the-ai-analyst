@@ -540,6 +540,7 @@ def for_viewer(
         into.memory = list(dict.fromkeys([*into.memory, *topic.memory]))
         into.related = list(dict.fromkeys([*into.related, *topic.related]))
         into.family = into.family or topic.family
+        into.area = into.area or topic.area
         by_old[old] = into
         shown.remove(topic)
     area_of = {t.id: t.area for t in shown}

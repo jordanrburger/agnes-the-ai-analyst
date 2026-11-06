@@ -743,6 +743,11 @@ def resolve_report(
 ) -> ResolvedOut:
     parsed = _parse_key(rows[0]["event_key"])
     if parsed is not None and parsed[3] == "issue_report" and _close_issue(parsed[4], user):
+        from src.repositories import notifications_inbox_repo
+
+        left = notifications_inbox_repo().open_by_event_prefix(REPORT_KIND, f"{EVENT_PREFIX}{report_id}|")
+        if left:
+            settle_report(left, user["id"])
         return ResolvedOut(resolved=True)
     if not settle_report(rows, user["id"]):
         raise HTTPException(status_code=404, detail={"error": "report_not_found"})

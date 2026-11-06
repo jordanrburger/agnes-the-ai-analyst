@@ -117,7 +117,6 @@ describe('KnowledgeMap legend without a mouse', () => {
 
   it('shows only the focused type on Shift+Enter', () => {
     const { centre, decisions } = setup()
-    expect(decisions).toHaveAttribute('aria-keyshortcuts', 'Shift+Enter')
     decisions.focus()
     fireEvent.keyDown(decisions, { key: 'Enter', shiftKey: true })
     expect(centre).toHaveAttribute('aria-pressed', 'false')

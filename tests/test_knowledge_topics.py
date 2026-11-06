@@ -295,3 +295,39 @@ def test_a_renamed_topic_that_meets_a_visible_one_joins_it_without_a_numbered_ad
     assert shown[0].definitions == ["def:term:Margin"]
     assert shown[0].decisions == ["d1"]
     assert shown[0].related == []
+
+
+def test_two_renamed_topics_that_meet_keep_the_subject_one_of_them_has():
+    from src.knowledge_topics import TopicShape
+
+    definitions = [metric("Secret A"), metric("Secret B"), term("Margin")]
+    decisions = [Decision("d1", "Margin excludes refunds", "Finance")]
+    topics = [
+        TopicShape(
+            id="secret-a",
+            name="Secret A",
+            area=None,
+            family=False,
+            definitions=["def:metric:Secret A", "def:term:Margin"],
+        ),
+        TopicShape(
+            id="secret-b",
+            name="Secret B",
+            area="Finance",
+            family=False,
+            definitions=["def:metric:Secret B", "def:term:Margin"],
+            decisions=["d1"],
+        ),
+    ]
+    shown = for_viewer(
+        topics,
+        definitions,
+        decisions,
+        [],
+        [],
+        definitions_seen={"def:term:Margin"},
+        decisions_seen={"d1"},
+        memory_seen=set(),
+    )
+    assert [(t.id, t.area) for t in shown] == [("margin", "Finance")]
+    assert shown[0].decisions == ["d1"]
