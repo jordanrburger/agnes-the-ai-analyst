@@ -36733,6 +36733,7 @@
             "title": "Model"
           },
           "name": {
+            "default": "",
             "title": "Name",
             "type": "string"
           },
@@ -36880,9 +36881,6 @@
             "title": "Tone"
           }
         },
-        "required": [
-          "name"
-        ],
         "title": "CreateAgentRequest",
         "type": "object"
       },

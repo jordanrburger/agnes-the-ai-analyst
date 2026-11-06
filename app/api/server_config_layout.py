@@ -3937,7 +3937,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Agents",
         "tier": "advanced",
         "help": "A person can ask an agent in a live chat to create a new agent for them, and it is created at once "
-        "without an approval card. The new agent never gets more access than the person has. Off by default.",
+        "without an approval card, or create and edit agents from Claude and the CLI. The new agent never gets "
+        "more access than the person has. Off by default.",
         "control": "toggle",
     },
     "features.approval_levels": {

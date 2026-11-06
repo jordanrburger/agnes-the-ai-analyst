@@ -11347,7 +11347,23 @@ returns `400 invalid_status`. Create (`POST /api/v1/agents`) validates the
 normalized status the same way; omitted, null or blank create status defaults
 to `ready`. `agnes agent create` supports an optional `--slug`, plus
 `--description`, `--role`, `--tone`, `--greeting`, `--status`, `--graph-mode` and `--template`
-(`template_entity_id`).
+(`template_entity_id`). `agnes agent create` and `agnes agent update` also take
+`--instructions`, `--knowledge`, `--plugin`, `--connection` and `--surface NAME=on|off`.
+
+With the `agent_chat_setup` switch on, `name` is optional on create (a
+generated name when it is empty and no template names the agent), and
+`POST /api/v1/agents`, `PUT /api/v1/agents/{agent_id}` and
+`POST /api/v1/agents/{agent_id}/duplicate` accept a person's personal token of
+any surface and their MCP connector token, besides the web session. Every
+credential an agent run holds is refused: `403 person_credential_required` or
+`403 sandbox_credential_not_allowed`. A stack-surface or connector credential
+that sends `model`, `token_budget_monthly`, `run_review`, `action_policy`,
+`sign_in_modes` or a scope mode gets `403 full_surface_credential_required`
+with the refused `fields`. A plugin or memory domain the caller cannot use is
+`403 scope_item_not_accessible`, like a data package, collection or connection.
+The MCP tools `agent_create(name?, job?, ...)` and `agent_update(agent_id, ...)`
+mirror these routes. Switch off: create and duplicate need the web session and
+update a full-surface token, as before.
 
 `name` (create and update) is 1 to 120 characters after trimming, with no line
 breaks, control or invisible formatting characters, or lone Unicode surrogates
