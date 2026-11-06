@@ -5714,7 +5714,9 @@ automation, up to 300 characters, trimmed. It is read only beside status
 `resolved` and ignored, unchecked, beside any other. The first name a report gets is kept: a
 later change that still says `resolved` does not rename it, one carrying a
 name when none was stored fills it, and the report leaving `resolved` clears
-it. A missing key, `null` or a blank string means the sender does not know;
+it. Beside a `declined` that reopens the report, the name is dropped; where
+the key is ignored and the change resolves the report as before, the name is
+kept. A missing key, `null` or a blank string means the sender does not know;
 beside `resolved`, a value that is not a string, or a longer one, refuses the batch with `400
 invalid_payload` (or, with per-change results, that change, as
 `invalid_value` or `name_too_long`). Reports return it as `resolved_by` when no
