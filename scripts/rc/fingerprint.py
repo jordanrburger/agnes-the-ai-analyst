@@ -98,6 +98,13 @@ def build_fingerprint(profile: Any, client: httpx.Client) -> dict[str, Any]:
         "chat_provider": _merged_value(snapshot, "chat.provider"),
         "engine": _merged_value(snapshot, "chat.llm.provider"),
         "leaves": leaves,
+        "locked_switches": locked_switches(snapshot),
+    }
+
+
+def locked_switches(snapshot: Any) -> dict[str, Any]:
+    return {
+        name: row.get("effective") for name, row in sorted(snapshot.flags.items()) if row.get("editable") is not True
     }
 
 
@@ -118,13 +125,18 @@ def _excluded(path: str, unknown: Sequence[str]) -> bool:
 def differing_keys(a: Mapping[str, Any], b: Mapping[str, Any]) -> list[str]:
     unknown = sorted(set(_unknown(a)) | set(_unknown(b)))
     differing: list[str] = []
-    for key in sorted((set(a) | set(b)) - IGNORED_KEYS - {"profile", "leaves", "config_sha256"}):
+    for key in sorted((set(a) | set(b)) - IGNORED_KEYS - {"profile", "leaves", "config_sha256", "locked_switches"}):
         if a.get(key) != b.get(key):
             differing.append(key)
     profile_a = _mapping(a.get("profile"))
     profile_b = _mapping(b.get("profile"))
     if profile_a.get("in_sync") != profile_b.get("in_sync"):
         differing.append("profile.in_sync")
+    locked_a = _mapping(a.get("locked_switches"))
+    locked_b = _mapping(b.get("locked_switches"))
+    for name in sorted(set(locked_a) & set(locked_b)):
+        if locked_a[name] != locked_b[name]:
+            differing.append(f"locked_switch.{name}")
     leaves_a = _mapping(a.get("leaves"))
     leaves_b = _mapping(b.get("leaves"))
     for path in sorted(set(leaves_a) | set(leaves_b)):

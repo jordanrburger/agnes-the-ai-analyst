@@ -120,3 +120,19 @@ def test_compare_ignores_keys_unknown_on_either_release(tmp_path):
     baseline = _capture(tmp_path, "base", older, build_tag="v0")
     assert json.loads(baseline.read_text())["profile"]["unknown_on_release"] == ["features.future_thing"]
     assert fp.main(["compare", str(candidate), str(baseline)]) == fp.EXIT_EQUAL
+
+
+def test_compare_sees_a_locked_switch_that_differs_and_skips_one_a_release_lacks(tmp_path, capsys):
+    def write(name: str, locked: dict) -> Path:
+        out = tmp_path / f"{name}.json"
+        out.write_text(
+            json.dumps({"build_tag": name, "profile": {"in_sync": True}, "leaves": {}, "locked_switches": locked})
+        )
+        return out
+
+    baseline = write("baseline", {"data_apps": True})
+    newer = write("newer", {"data_apps": True, "only_on_newer": False})
+    drifted = write("drifted", {"data_apps": False})
+    assert fp.main(["compare", str(baseline), str(newer)]) == fp.EXIT_EQUAL
+    assert fp.main(["compare", str(baseline), str(drifted)]) == fp.EXIT_DIFFERENT
+    assert "differs: locked_switch.data_apps" in capsys.readouterr().out
