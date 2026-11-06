@@ -27,6 +27,7 @@ _INDIRECTION = re.compile(
     r"\$|`|\beval\b|\b(ba|z|da)?sh\s+-c\b|\bbase64\b|\bxxd\b|\b(python3?|perl|node|ruby)\s+-[ce]\b",
     re.IGNORECASE,
 )
+_QUOTING = re.compile(r"[\\'\"]")
 _REACHES_AGNES = re.compile(r"\bagnes\b|\bcurl\b|\bwget\b|https?://", re.IGNORECASE)
 _SHARE_TOOL = re.compile(r"share|visibility|audience", re.IGNORECASE)
 _AUDIENCE_KEY = re.compile(r"group|audience|sharing|share|everyone|access|recipient", re.IGNORECASE)
@@ -110,10 +111,15 @@ def _default_visibility() -> str:
     return str(artifacts_config()["default_visibility"])
 
 
+def _normalized(text: str) -> str:
+    return _QUOTING.sub("", text)
+
+
 def _text_is_critical(text: str) -> bool:
-    if len(text) >= COMMAND_DISPLAY_LIMIT or _SENSITIVE_TEXT.search(text):
+    flat = _normalized(text)
+    if len(text) >= COMMAND_DISPLAY_LIMIT or _SENSITIVE_TEXT.search(text) or _SENSITIVE_TEXT.search(flat):
         return True
-    return bool(_INDIRECTION.search(text) and _REACHES_AGNES.search(text))
+    return bool(_INDIRECTION.search(text) and _REACHES_AGNES.search(flat))
 
 
 def _file_text(args: dict) -> str:
@@ -130,7 +136,7 @@ def is_critical(tool: Any, arguments: dict | None, command: Any = None) -> bool:
         text = args.get("command") if args and isinstance(args.get("command"), str) else command
         return not isinstance(text, str) or _text_is_critical(text)
     if tool in _FILE_TOOLS:
-        return args is None or bool(_SENSITIVE_TEXT.search(_file_text(args)))
+        return args is None or _text_is_critical(_file_text(args)[: COMMAND_DISPLAY_LIMIT - 1])
     sharing = bool(_SHARE_TOOL.search(name))
     if args is None:
         return sharing
