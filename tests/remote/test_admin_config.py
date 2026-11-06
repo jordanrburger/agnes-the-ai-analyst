@@ -242,6 +242,8 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "extraction_facts": SweptFlag(("extraction", "facts", "enabled")),
     "extraction_facts_spend_cap": SweptFlag(("extraction", "facts", "spend_cap_enabled")),
+    "extraction_facts_table_parts": SweptFlag(("extraction", "facts", "table_parts_enabled")),
+
     "mcp_query_param_token": SweptFlag(
         ("mcp", "allow_query_param_token"),
         (ReasonProbe("anonymous", "/api/mcp/sse?token={slug_prefix}bogus", "no_token"),),
@@ -456,6 +458,7 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "table_retirement": SweptFlag(("features", "table_retirement")),
     "short_answers": SweptFlag(("features", "short_answers")),
+    "inline_agent_output": SweptFlag(("features", "inline_agent_output")),
     "quiet_telemetry": SweptFlag(
         ("features", "quiet_telemetry"),
         (

@@ -124,7 +124,7 @@ Google account, connect yours once. See
 - **Never share a token.** A token lets anyone act as you, with all your
   access. Don't paste it into a chat, a ticket or a shared document. If
   someone needs access, an admin can give them their own account.
-- **Manage your tokens in your settings.** Open [API settings](/settings/api)
+- **Manage your tokens in your settings.** Open [API & CLI](/settings/api)
   (it's also in the account menu) and look under **Personal access
   tokens**. You can see every token you've created, when each was last used
   and when it expires. You can also revoke any token you no longer need.

@@ -26,6 +26,7 @@ from typing import Any
 import pytest
 
 import connectors.sharepoint.facts_extraction as fe
+import connectors.sharepoint.facts_table_parts as table_parts
 from connectors.sharepoint.facts_extraction import (
     FactsExtractionUnavailable,
     _Extractor,
@@ -3027,3 +3028,89 @@ def test_an_entry_with_neither_falls_back_to_what_the_work_item_measured():
     chunks, _overlap = _real_chunks(10_000)
     work = _restore({}, _work(chunk_texts=chunks, sent_chars=111, overlap_chars=22))
     assert (work.sent_chars, work.overlap_chars) == (111, 22)
+
+
+def _price_list(rows: int) -> str:
+    body = "\n".join(f"| SKU-{i:03d} | Widget {i} | {i}.50 EUR |" for i in range(rows))
+    return "Price list, valid from May.\n\n| SKU | Item | Price |\n| --- | --- | --- |\n" + body + "\n\nPrices exclude VAT."
+
+
+def _row_facts_reply(user_message: str) -> str:
+    facts = [{"id": "concept:price-list", "type": "concept", "attrs": {}, "evidence": [{"quote": "SKU | Item | Price"}]}]
+    for line in user_message.splitlines():
+        if line.startswith("| SKU-"):
+            sku = line.split("|")[1].strip()
+            quote = line.strip("| ").strip()
+            facts.append({"id": f"product:{sku.lower()}", "type": "product", "attrs": {}, "evidence": [{"quote": quote}]})
+    return _stream(*facts)
+
+
+def test_a_table_above_the_row_limit_is_split_with_its_header_in_every_part():
+    text = _price_list(7)
+
+    parts = table_parts.split_table_parts(text, max_rows=3, max_chars=10_000)
+
+    assert len(parts) == 3
+    assert all("| SKU | Item | Price |\n| --- | --- | --- |\n| SKU-" in part for part in parts)
+    assert [part.count("| SKU-") for part in parts] == [3, 3, 1]
+    assert all(part.startswith("Price list, valid from May.") for part in parts)
+    assert parts[0].count("Price list") == 1 and parts[-1].endswith("Prices exclude VAT.")
+    assert table_parts.split_table_parts(text, max_rows=7, max_chars=10_000) == [text]
+    assert len(table_parts.split_table_parts(text, max_rows=100, max_chars=80)) == 4
+
+
+def test_merged_parts_of_a_small_table_match_one_call():
+    text = _price_list(7)
+    metadata = {"doc_id": "doc1", "name": "prices.md", "path": "Sales/prices.xlsx", "collection_id": "col_a"}
+    whole = _work(text, user_message=build_user_message(metadata, text))
+    split = table_parts.with_table_parts(
+        _work(text, user_message=build_user_message(metadata, text)), text=text, metadata=metadata, limits=(3, 10_000)
+    )
+
+    single = extract_one(StubExtractor([_row_facts_reply]), whole, retry_mode="off")
+    extractor = StubExtractor([_row_facts_reply])
+    merged = extract_one(extractor, split, retry_mode="off")
+
+    assert len(extractor.seen) == 3
+    assert sorted(map(fe._node_key, merged.nodes)) == sorted(map(fe._node_key, single.nodes))
+    assert len(merged.nodes) == 8
+    assert merged.dropped == single.dropped == 0
+
+
+def test_every_part_carries_the_opening_text_and_a_node_named_in_every_part_comes_back_once():
+    body = "\n".join(f"| SKU-{i:03d} | Widget {i} | {i}.50 EUR |" for i in range(250))
+    text = "Fernhill Mills price list, FY24\n\n| SKU | Item | Price |\n| --- | --- | --- |\n" + body
+    metadata = {"doc_id": "doc1", "name": "prices.md", "path": "Sales/prices.xlsx", "collection_id": "col_a"}
+    split = table_parts.with_table_parts(
+        _work(text, user_message=build_user_message(metadata, text)), text=text, metadata=metadata, limits=(50, 10_000)
+    )
+
+    def reply(user_message: str) -> str:
+        if "Fernhill Mills price list, FY24" not in user_message:
+            return _stream()
+        quote = "Fernhill Mills price list, FY24" if '"part": "1 of' in user_message else "Fernhill Mills price list"
+        facts = [{"id": "client:fernhill-mills", "type": "client", "attrs": {}, "evidence": [{"quote": quote}]}]
+        for line in user_message.splitlines():
+            if line.startswith("| SKU-"):
+                sku = line.split("|")[1].strip().lower()
+                facts.append(
+                    {
+                        "src": f"engagement:{sku}",
+                        "type": "for_client",
+                        "dst": "client:fernhill-mills",
+                        "attrs": {},
+                        "evidence": [{"quote": line.strip("| ").strip()}],
+                    }
+                )
+        return _stream(*facts)
+
+    result = extract_one(StubExtractor([reply]), split, retry_mode="off")
+
+    assert len(split.parts) == 5
+    assert [node["id"] for node in result.nodes] == ["client:fernhill-mills"]
+    assert sorted(entry["quote"] for entry in result.nodes[0]["evidence"]) == [
+        "Fernhill Mills price list",
+        "Fernhill Mills price list, FY24",
+    ]
+    assert len(result.edges) == 250
+    assert any(edge["src"] == "engagement:sku-120" for edge in result.edges)

@@ -3905,7 +3905,10 @@ def _validate_extraction_section(sections: dict[str, dict[str, Any]]) -> None:
             # clamp as `concurrency` above.
             ("concurrency_passes", 1, _FACTS_CONCURRENCY_MAX),
             ("max_documents_per_pass", 0, 10_000_000),
+            ("table_part_rows", 1, 100_000),
+            ("table_part_chars", 1, 10_000_000),
         ):
+
             value = facts.get(key)
             if value is None:
                 continue
@@ -8426,6 +8429,31 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "nothing. Read on every check."
                     ),
                 },
+                "table_parts_enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("extraction", "facts", "table_parts_enabled"), False),
+                    "hint": (
+                        "Reads a long markdown table in table parts, one model call per run of rows, each "
+                        "with the table's header row (the extraction_facts_table_parts switch). Off: one "
+                        "call per document."
+                    ),
+                },
+                "table_part_rows": {
+                    "kind": "int",
+                    "default": 50,
+                    "hint": (
+                        "Most table rows in one part while extraction_facts_table_parts is on. A table "
+                        "with more rows is cut into parts. Read on every pass."
+                    ),
+                },
+                "table_part_chars": {
+                    "kind": "int",
+                    "default": 10000,
+                    "hint": (
+                        "Most characters of table rows in one part while extraction_facts_table_parts "
+                        "is on, so a table of wide rows is cut sooner. Read on every pass."
+                    ),
+                },
                 "concurrency": {
                     "kind": "int",
                     "default": 3,
@@ -9370,6 +9398,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "tools. OFF by default. Takes effect on the next request."
             ),
         },
+        "inline_agent_output": {
+            "kind": "bool",
+            "default": _flag_default("features", "inline_agent_output", False),
+            "hint": (
+                "Agent work in the main chat: one progress line that replaces itself while the agent works and one "
+                "summary line when it is done; your own agent's side panel on the Agents page opens closed with no "
+                "Runs tab. OFF by default. Takes effect on the next page load."
+            ),
+        },
         "short_answers": {
             "kind": "bool",
             "default": _flag_default("features", "short_answers", False),
@@ -9383,7 +9420,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "agent_chat_setup", False),
             "hint": (
-                "Create agents from chat: a person asks an agent in a live chat to create a new agent for them. "
+                "A person asks an agent in a live chat to create a new agent for them, and it is created at once. "
                 "OFF by default. Takes effect on the next request."
             ),
         },

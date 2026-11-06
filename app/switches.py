@@ -241,6 +241,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="inline_agent_output",
+        purpose="rollout",
+        issue=6766,
+        introduced="2026-11-06",
+        config_keys=("features", "inline_agent_output"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agent chat keeps the work in the main column: while the agent works one progress line names the step "
+            "in use and replaces itself, and finished steps collapse into one summary line with no step list or "
+            "\"Ran a command\". On the Agents page the side panel opens closed, has no Runs tab, and run details "
+            "show in the chat; run history stays on the agent's schedules and in admin. Off: the step group and the "
+            "Runs tab work as before."
+        ),
+    ),
+    Switch(
         name="short_answers",
         purpose="rollout",
         issue=6725,
@@ -272,13 +292,17 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "A person can ask an agent in a live chat (web, Slack or Teams) to create a new agent for them: "
-            "the `create_agent_from_conversation` MCP tool and `POST /api/v1/conversational-agents`. The new "
-            "agent is ready, owned by the person, never reaches beyond the person's and the current agent's "
-            "access, and gets a generated name when none is given. Scheduled, delegated and shared turns are "
-            "refused. A person also creates, edits and duplicates agents from Claude and the CLI with their own "
-            "credential; agent runs are refused. Off: the tool is hidden and the route answers 404; creating "
-            "or duplicating needs the web session."
+            "A person can ask an agent in a live chat (web, Slack or Teams) to create a new agent for them. "
+            "The agent creates it at once, without an approval card, through the `create_agent_from_conversation` "
+            "MCP tool (`POST /api/v1/conversational-agents`), and answers with the new agent's name as a link to "
+            "its conversation; the chat's card opens the agent's page. The new agent is ready, owned by the person and never "
+            "reaches beyond the person's and the current agent's access. It is named from its stated purpose, "
+            "and gets a generated name only when the request gives neither a name nor a purpose. Scheduled, "
+            "delegated and shared turns are refused. The workspace prompt tells agents that a request to create "
+            "an agent, bot or assistant means this lasting agent, never a subagent in the session. Off: the tool "
+            "is hidden, the prompt says nothing about it and the route answers 404. A person also creates, edits "
+            "and duplicates agents from Claude and the CLI with their own credential; agent runs are refused. "
+            "Off: creating or duplicating there needs the web session."
         ),
     ),
     Switch(
@@ -2552,6 +2576,28 @@ SWITCHES: tuple[Switch, ...] = (
             "status says so."
         ),
     ),
+    Switch(
+        name="extraction_facts_table_parts",
+        purpose="rollout",
+        introduced="2026-11-06",
+        issue=6756,
+        config_keys=("extraction", "facts", "table_parts_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Fact extraction reads a long table in parts. A markdown table with more rows than "
+            "extraction.facts.table_part_rows, or more characters of rows than "
+            "extraction.facts.table_part_chars, is cut into table parts, each with the table's header "
+            "row, and each table part is its own model call. The facts are merged under the one document, "
+            "and the document counts as done only when every part succeeded. Off: one call per "
+            "document, as before, so a long price list can lose most of its rows to the output limit."
+        ),
+    ),
+
     Switch(
         name="extraction_facts",
         purpose="config",

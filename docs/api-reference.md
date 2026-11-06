@@ -1864,7 +1864,10 @@ the page that printed it.
 `identity`, `subagent_tokens` and `os_type` (the client's `os.type` resource
 attribute, `darwin`, `linux` or `windows`; `null` unless the session arrived as
 telemetry and the client sent it). `transcript`, `download` and `search` read
-a telemetry session from the session store when no file exists. The
+a telemetry session from the session store when no file exists. An uploaded
+file whose session its owner marked private is not shown: `transcript` and
+`download` answer `403 transcript_private`, and `search` shows no snippet from
+it. The
 `client-session-projection` job builds these rows from the received events.
 An unassigned session is listed and counted by the sessions browser but is
 excluded from adoption and digest reads, which require an owner.
@@ -2108,6 +2111,19 @@ finding and returns it, audited as `session_analysis.finding.dismiss`;
 Both routes answer `404` (`session_analysis_topic_findings_disabled`) while
 the `session_analysis_topic_findings` switch is off, and the MCP tool then
 reports `findings` as `{"available": false}`.
+
+`GET /api/admin/session-analysis/status` returns the feature's state:
+`enabled`, `corpora`, `model`, `interval_minutes`, `interval_label`,
+`max_conversations_per_run`, `max_concurrent`, `analyzed_count`,
+`last_analyst_run`, `last_failure`, `telemetry_sessions` and `hierarchy`.
+`waiting_count` is the number of session-store sessions that are quiet for 30
+minutes and not yet analysed at their latest revision, and `oldest_waiting_at`
+is the latest event time of the one that has waited longest. While the
+`session_analysis_telemetry_sessions` switch is off, only sessions with a
+readable merged file count, and not those an upload-only pass already covered.
+Both are `null` while the analyst corpus is off or the backend is DuckDB. It needs Transcript
+access. CLI: `agnes admin session-analysis status`. MCP:
+`admin_session_analysis_status`.
 
 - /api/admin/session-analysis/summary
 - /api/admin/session-analysis/facets
@@ -12144,7 +12160,7 @@ CLI: `agnes agent schedule list|add|edit|run|remove|enable|disable <slug> ...` (
 
 ### `/api/v1/conversational-agents` — an agent creates an agent for the person in chat
 
-`POST /api/v1/conversational-agents` — `{key, name?, instructions?, description?, role?, tone?, knowledge?: [str], plugins?: [str], connections?: [str], template_entity_id?}` → `201 {agent_id, slug, name, conversation_id, url, web_url, created: true}` (`url` is relative; `web_url` is the absolute link from the configured public URL, `null` when none is set); a retry with the same `key` in the same human message returns `200` with the same agent and `created: false`. Called by the `create_agent_from_conversation` tool with the credential of a live chat session; the owner is the person of the verified open human turn of their own agent's chat on the web, Slack or Teams (`403 not_your_agent`; `403 human_turn_required` for a scheduled, triggered, delegated, API or shared turn). The new agent is `ready`, scoped to `selected` items only, and each knowledge, plugin and connection id must be reachable by both the person and the current session (`403 scope_item_not_accessible`). Without `name` it gets a generated name, the same on retry. `409 idempotency_conflict` for the same `key` with different terms, `409 creation_in_progress` while another request works on the same creation, `409 creation_requires_recovery` / `agent_no_longer_available` when the agent from an earlier attempt was changed or deleted. Behind the `agent_chat_setup` switch (`404 agent_chat_setup_disabled`). No CLI command: a person creates an agent from the CLI with `agnes agent create`. Audited as `agent.create`.
+`POST /api/v1/conversational-agents` — `{key, name?, instructions?, description?, role?, tone?, knowledge?: [str], plugins?: [str], connections?: [str], template_entity_id?}` → `201 {agent_id, slug, name, conversation_id, url, web_url, created: true}` (`url` is relative; `web_url` is the absolute link from the configured public URL, `null` when none is set); a retry with the same `key` in the same human message returns `200` with the same agent and `created: false`. Called by the `create_agent_from_conversation` tool with the credential of a live chat session; the owner is the person of the verified open human turn of their own agent's chat on the web, Slack or Teams (`403 not_your_agent`; `403 human_turn_required` for a scheduled, triggered, delegated, API or shared turn). The new agent is `ready`, scoped to `selected` items only, and each knowledge, plugin and connection id must be reachable by both the person and the current session (`403 scope_item_not_accessible`). A request that states the agent's purpose (`instructions`, `description` or `role`) without `name` or `template_entity_id` answers `422 name_from_purpose_required`, so the caller names it from that purpose; with neither, it gets a generated name, the same on retry. `409 idempotency_conflict` for the same `key` with different terms, `409 creation_in_progress` while another request works on the same creation, `409 creation_requires_recovery` / `agent_no_longer_available` when the agent from an earlier attempt was changed or deleted. Behind the `agent_chat_setup` switch (`404 agent_chat_setup_disabled`). No CLI command: a person creates an agent from the CLI with `agnes agent create`. Audited as `agent.create`.
 
 - /api/v1/conversational-agents
 

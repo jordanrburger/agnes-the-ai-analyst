@@ -8,11 +8,11 @@ import {
   rememberPanelChoice,
 } from './model'
 
-export function useAgentPanel() {
+export function useAgentPanel(startsOpen = true) {
   const docked = useNarrow(useLookNext() ? PANEL_DOCK_QUERY_NEXT : PANEL_DOCK_QUERY)
   const [choice, setChoice] = useState<boolean | null>(readPanelChoice)
   const [sheet, setSheet] = useState(false)
-  const open = docked ? (choice ?? true) : sheet
+  const open = docked ? (choice ?? startsOpen) : sheet
   const set = useCallback(
     (next: boolean | 'toggle') => {
       const value = next === 'toggle' ? !open : next

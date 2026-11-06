@@ -1,3 +1,4 @@
+import { agentHref } from '../../chrome/history/model'
 import { SERVERS, bareName } from './artifactResult'
 import type { ToolPart } from './model'
 import { unwrapped } from './toolText'
@@ -28,7 +29,11 @@ export const createdAgentOf = (part: ToolPart): CreatedAgentResult | null => {
     typeof out.created !== 'boolean'
   )
     return null
-  const href = `/chat?session=${encodeURIComponent(out.conversation_id)}`
-  if (out.url !== href) return null
-  return { agentId: out.agent_id, name: out.name, conversationId: out.conversation_id, href }
+  if (out.url !== `/chat?session=${encodeURIComponent(out.conversation_id)}`) return null
+  return {
+    agentId: out.agent_id,
+    name: out.name,
+    conversationId: out.conversation_id,
+    href: agentHref(out.agent_id),
+  }
 }

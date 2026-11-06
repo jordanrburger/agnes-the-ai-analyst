@@ -972,7 +972,7 @@ def search_sessions(
     by_key: dict[str, dict] = {}
     stored: dict[str, dict] = {}
     unresolved = 0
-    withheld = _withheld_chat_files(rows)
+    withheld = _withheld_chat_files(rows) | _private_files(rows)
     for d in rows:
         name_hay = f"{d.get('session_id') or ''} {d.get('session_file') or ''}".casefold()
         if folded in name_hay:
@@ -1815,6 +1815,35 @@ def _repository_withheld(session_file: str | None) -> bool:
     return chat_id is not None and repository_touched(chat_id)
 
 
+_TRANSCRIPT_PRIVATE = {
+    "code": "transcript_private",
+    "message": "Its owner marked this session private, so its messages are not shown to admins.",
+}
+
+
+def _private_upload(session_dir: str, turns: list[dict]) -> bool:
+    from services.session_pipeline.lib import thread_id_of
+    from services.session_pipeline.runner import resolve_user_id
+    from services.session_processors.telemetry_merge import marked_private
+
+    return marked_private(resolve_user_id(session_dir), [thread_id_of(turns)])
+
+
+def _private_files(rows: list[dict]) -> set[str]:
+    from src.repositories import RequiresPostgresBackend, client_sessions_repo
+
+    pairs = {
+        str(row["session_file"]): (str(row.get("user_id") or ""), str(row.get("session_id") or ""))
+        for row in rows
+        if row.get("session_file") and not row.get("origin")
+    }
+    try:
+        marked = client_sessions_repo().private_pairs(list(pairs.values()))
+    except RequiresPostgresBackend:
+        return set()
+    return {name for name, pair in pairs.items() if pair in marked}
+
+
 def _withheld_chat_files(rows: list[dict]) -> set[str]:
     from src.source_access.session_audience import repository_touched_ids
 
@@ -2256,6 +2285,11 @@ def download(
             media_type="application/x-ndjson",
             headers={"Content-Disposition": f'attachment; filename="{session_file}"'},
         )
+
+    from services.session_pipeline.lib import parse_jsonl
+
+    if _private_upload(session_dir, parse_jsonl(path)):
+        raise HTTPException(status_code=403, detail=_TRANSCRIPT_PRIVATE)
 
     def _iter():
         with path.open("rb") as fh:
@@ -2726,6 +2760,8 @@ def transcript(
     if stored_turns is None:
         raw = path.read_text(encoding="utf-8")
         turns = parse_jsonl_text(raw, source=path)
+        if _private_upload(session_dir, turns):
+            raise HTTPException(status_code=403, detail=_TRANSCRIPT_PRIVATE)
         freshness_note = _chat_transcript_freshness_note(chat_freshness, served=raw) if chat_id is not None else None
     else:
         turns = stored_turns
