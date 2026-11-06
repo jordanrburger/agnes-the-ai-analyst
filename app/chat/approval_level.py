@@ -21,7 +21,7 @@ _CRITICAL_TOOLS = frozenset({"agent_delete", "delete_agent", "agents_delete", "E
 _FILE_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
 _SENSITIVE_TEXT = re.compile(
     r"share|sharing|visibility|everyone|\bpublic\b|--group|--audience|--access"
-    r"|agents?\b[^\n|;&]{0,200}\b(delete|rm|remove)\b|-X\s*DELETE|--request[=\s]+DELETE|/api/(v1/)?agents/",
+    r"|agents?\b[^\n|;&]{0,2000}\b(delete|rm|remove)\b|-X\s*DELETE|--request[=\s]+DELETE|/api/(v1/)?agents/",
     re.IGNORECASE,
 )
 _INDIRECTION = re.compile(
