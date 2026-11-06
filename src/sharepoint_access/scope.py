@@ -1149,8 +1149,15 @@ class ReadScope:
         readable = self._readable_edges()
         membership = self.acl_membership_visible("m")
         audience = self.audience_claims_visible("ac")
+        anchored = self.anchored_claims_visible("an")
         revealed = self.revealed_with_evidence("TRUE", "rv.fact_id = r.subject_id")
         typed = "" if types_bind is None else " AND {} IN (SELECT id FROM typed_nodes)"
+        anchored_union = (
+            ""
+            if anchored.text == "FALSE"
+            else f" UNION SELECT an.fact_id FROM claims an WHERE an.fact_id IS NOT NULL AND {anchored.text}"
+            + typed.format("an.fact_id")
+        )
         typed_cte = (
             ""
             if types_bind is None
@@ -1166,6 +1173,7 @@ class ReadScope:
             f" CROSS JOIN LATERAL (VALUES (e.src), (e.dst)) AS x(subject_id) WHERE TRUE{typed.format('x.subject_id')}"
             f" UNION SELECT m.fact_id FROM node_collection_acl_membership m WHERE {membership.text}{typed.format('m.fact_id')}"
             f" UNION SELECT ac.fact_id FROM claims ac WHERE ac.fact_id IS NOT NULL AND {audience.text}{typed.format('ac.fact_id')}"
+            f"{anchored_union}"
             f" UNION SELECT r.subject_id FROM revealed_ids r WHERE {revealed}{typed.format('r.subject_id')}),"
             " visible AS MATERIALIZED (SELECT ev.subject_id,"
             " (ev.subject_id IN (SELECT subject_id FROM revealed_ids)) AS is_revealed FROM evidenced ev"
@@ -1174,7 +1182,7 @@ class ReadScope:
             " AND EXISTS (SELECT 1 FROM graph_collection_stats))"
             " OR (EXISTS (SELECT 1 FROM claims nc WHERE nc.fact_id = ev.subject_id)"
             " AND NOT EXISTS (SELECT 1 FROM graph_collection_stats))))",
-            merge_params(readable, membership, audience),
+            merge_params(readable, membership, audience, anchored),
         )
 
     def ranked_facets(self, visible: Sql) -> Sql:
