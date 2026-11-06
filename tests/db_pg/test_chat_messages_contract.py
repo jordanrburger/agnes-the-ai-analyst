@@ -76,6 +76,12 @@ class _PgChatFacade:
     def has_message(self, session_id, message_id, **kwargs):
         return self._messages.has_message(session_id, message_id, **kwargs)
 
+    def delete_message(self, session_id, message_id):
+        return self._messages.delete_message(session_id, message_id)
+
+    def get_session(self, session_id):
+        return self._sessions.get_session(session_id)
+
     def list_messages_for_turn(self, session_id, turn_id, *, after_id=None, limit=500):
         return self._messages.list_messages_for_turn(session_id, turn_id, after_id=after_id, limit=limit)
 
@@ -365,3 +371,25 @@ def test_turn_has_message_vouches_only_for_the_turns_own_messages(repo, request)
     assert repo.turn_has_message(s.id, "t1", mine.id) is on_postgres
     assert repo.turn_has_message(s.id, "t1", other.id) is False
     assert repo.turn_has_message("", "t1", mine.id) is False
+
+
+def test_delete_message_removes_only_that_message_and_restores_the_session_summary(repo):
+    mine = repo.create_session(user_email="a@test.com", surface=Surface.WEB)
+    other = repo.create_session(user_email="b@test.com", surface=Surface.WEB)
+    first = repo.append_message(session_id=mine.id, role="user", content="hello")
+    marker = repo.append_message(session_id=mine.id, role="system", content="/clear")
+    kept = repo.append_message(session_id=other.id, role="user", content="hi")
+    before = repo.get_session(mine.id)
+
+    repo.delete_message(other.id, marker.id)
+    assert [m.id for m in repo.list_messages(mine.id)] == [first.id, marker.id]
+
+    repo.delete_message(mine.id, marker.id)
+
+    assert [m.id for m in repo.list_messages(mine.id)] == [first.id]
+    assert [m.id for m in repo.list_messages(other.id)] == [kept.id]
+    after = repo.get_session(mine.id)
+    assert before.message_count == 2
+    assert after.message_count == 1
+    assert after.last_message_at.replace(tzinfo=None) == first.created_at.replace(tzinfo=None)
+    assert repo.get_session(other.id).message_count == 1

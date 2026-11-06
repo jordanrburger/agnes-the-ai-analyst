@@ -2929,6 +2929,48 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="chat_clear_command",
+        purpose="rollout",
+        issue=5158,
+        introduced="2026-10-27",
+        config_keys=("features", "chat_clear_command_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Clear context in chat: a message that is exactly `/clear` (web chat, `agnes chat`, "
+            "`/api/v1/sessions/{id}/messages`) is not sent to the model. Agnes starts the conversation's "
+            "sandbox afresh, marks the point with a divider, and from then on gives the agent only the "
+            "messages after it. Web chat hides the messages above the divider behind Show earlier messages; "
+            "nothing is deleted. The composer's slash menu offers `/clear`. "
+            "Off: `/clear` is sent to the agent as ordinary text, as before. Dividers already in a "
+            "conversation keep applying. Read on every message."
+        ),
+    ),
+    Switch(
+        name="channel_answer_scratch_filter",
+        purpose="rollout",
+        issue=5757,
+        introduced="2026-11-06",
+        config_keys=("features", "channel_answer_scratch_filter_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Team channel answers without the agent's lead-in note: a single line of at most 120 characters "
+            "that starts like an announcement of what the agent is about to do (\"Let me check\", \"I'll look "
+            "at the data\") and is written right before a tool call is left out of the answer posted to the "
+            "channel; an answer that would be empty without it is posted unchanged. Off: the whole answer is "
+            "posted, as before. Read on every tool call."
+        ),
+    ),
+    Switch(
         name="autonomous_agent",
         purpose="rollout",
         introduced="2026-10-19",
@@ -4013,6 +4055,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="chat_merge_follow_ups",
+        purpose="rollout",
+        issue=5724,
+        introduced="2026-10-27",
+        config_keys=("features", "chat_merge_follow_ups_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "One answer to messages sent while the agent is answering: in the web chat, a message that arrives "
+            "during an answer stops that answer at the next safe point (never in the middle of a tool call), its "
+            "unfinished text disappears, and the agent answers the earlier and the new messages together in one "
+            "reply; messages waiting behind an answer are answered together too. The stopped answer's token usage "
+            "is counted in the merged answer and the stopped turn is recorded as stopped, not failed. Scheduled, "
+            "topic and API turns never merge. Native runner only. Off: every message gets its own answer, one "
+            "after another. Read on every message."
+        ),
+    ),
+    Switch(
         name="inprocess_llm_runtime",
         purpose="rollout",
         issue=5658,
@@ -4090,6 +4154,30 @@ SWITCHES: tuple[Switch, ...] = (
             "job result says which path it took and why (`projection`, `fallback`). Sessions with an uploaded "
             "transcript merged in always project in full. Off: every run projects the whole session, as before. "
             "Postgres only. Read on every job."
+        ),
+    ),
+    Switch(
+        name="chat_tool_search",
+        purpose="rollout",
+        issue=5755,
+        introduced="2026-10-27",
+        config_keys=("features", "chat_tool_search"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Tool search in the docker chat sandbox: the agent's MCP tool definitions are no longer all sent "
+            "to the model on every call. The agent sees the tool names and loads a tool's full definition "
+            "with `ToolSearch` when it needs it, so every model call carries fewer input tokens. The data "
+            "tools (`catalog`, `schema`, `describe`, `query`, `get_semantic_context`, `metric_get`), `whoami`, "
+            "the posting and task tools, and any tool named in `chat.tool_search_always_load` stay loaded on "
+            "the `agnes-foundation` server, and the sandbox workspace prompt tells the agent to prefer those "
+            "data tools over the `agnes` CLI. Off: every tool definition is sent on every call, as before. "
+            "Read by the chat manager at each session spawn and by the foundation MCP server on every tool "
+            "listing; a running session keeps the mode it started with."
         ),
     ),
     Switch(
