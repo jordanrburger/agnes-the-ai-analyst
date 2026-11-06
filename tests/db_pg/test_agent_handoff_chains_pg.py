@@ -42,6 +42,7 @@ def world(state_backend, seeded_app_both, monkeypatch):
     }
     monkeypatch.setattr(switches, "switch_value", lambda name: flags[name] if name in flags else real(name))
     monkeypatch.setattr(agent_jobs, "durable_runs_enabled", lambda: True)
+    monkeypatch.setenv("AGNES_CHAT_ENABLED", "true")
     users_repo().create(id="sharer1", email="sharer@test.com", name="Sharer")
     everyone = next(g for g in user_groups_repo().list_all() if g["name"] == "Everyone")
     for uid in (PERSON, "sharer1"):
