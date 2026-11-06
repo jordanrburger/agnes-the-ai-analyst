@@ -47,8 +47,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "handoff_start": "I handed this to **{agent}**: {goal}\n\nIt works on it in the background; its result will appear here when it lands.",
         "handoff_result": "**{agent}** finished what I handed it:\n\n{content}",
         "handoff_failed": "**{agent}** could not finish what I handed it ({goal}): {reason}.",
-        "handoff_permission": "Allow **{from_agent}** to message **{agent}**? It wants to hand over: {goal}\n\nYou "
-        "decide once; after that {from_agent} messages {agent} on its own.",
+        "handoff_permission": "**{from_agent}** wants to hand work to **{agent}**: {goal}",
         "handoff_denied": "You did not allow **{from_agent}** to message **{agent}**, so nothing was handed over.",
         "handoff_stopped": "Stopped: {chain}.",
         "thread_approved": "_Approved by {owner}._",
@@ -99,8 +98,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "handoff_start": "Předal jsem to agentovi **{agent}**: {goal}\n\nPracuje na tom na pozadí, výsledek se objeví tady.",
         "handoff_result": "**{agent}** dokončil, co jsem mu předal:\n\n{content}",
         "handoff_failed": "**{agent}** nedokončil, co jsem mu předal ({goal}): {reason}.",
-        "handoff_permission": "Povolit agentovi **{from_agent}** psát agentovi **{agent}**? Chce mu předat: {goal}\n\n"
-        "Rozhodnete jednou, potom už {from_agent} píše agentovi {agent} sám.",
+        "handoff_permission": "**{from_agent}** chce předat práci agentovi **{agent}**: {goal}",
         "handoff_denied": "Agentovi **{from_agent}** jste nepovolili psát agentovi **{agent}**, nic se nepředalo.",
         "handoff_stopped": "Zastaveno: {chain}.",
         "thread_approved": "_Se souhlasem: {owner}._",

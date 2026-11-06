@@ -1,7 +1,7 @@
-import { useQuery } from '@tanstack/react-query'
 import { StateView } from '../../patterns'
-import { handoffKeys, type HandoffsApi } from './api'
+import type { HandoffsApi } from './api'
 import { HandoffChainSection } from './HandoffChainSection'
+import { useAgentChains } from './useAgentChains'
 
 export const HandoffsTab = ({
   api,
@@ -12,12 +12,7 @@ export const HandoffsTab = ({
   agentId: string
   active: boolean
 }) => {
-  const query = useQuery({
-    queryKey: handoffKeys.forAgent(agentId),
-    queryFn: () => api.forAgent(agentId),
-    enabled: active,
-    retry: false,
-  })
+  const query = useAgentChains(api, agentId, active)
   if (query.isPending) return <StateView state="loading" message="Loading handoffs…" />
   if (query.error)
     return <StateView state="failed" message="Couldn’t load the handoffs. Try again." />
