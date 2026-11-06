@@ -255,7 +255,8 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "The shipped workspace prompt gains a \"How to answer\" section: the default chat agent leads with the "
             "answer, stays under about 120 words unless asked for detail, and drops process narration, repeated "
-            "table contents and closing summaries. Off: the section is not rendered."
+            "table contents and closing summaries. Agents with their own instructions get the same rule appended. "
+            "Off: neither is added."
         ),
     ),
     Switch(
@@ -296,6 +297,26 @@ SWITCHES: tuple[Switch, ...] = (
             "POST /api/admin/semantic-coverage/drafter-access lets an admin grant the 'Semantic drafter' system "
             "group those packages, so the next auto-draft sweep drafts the tables. Off: coverage rows carry no "
             "drafter_access and the grant route answers 404; the sweep still skips tables it cannot read."
+        ),
+    ),
+    Switch(
+        name="mcp_edge_identity",
+        purpose="rollout",
+        issue=6723,
+        introduced="2026-11-06",
+        config_keys=("features", "mcp_edge_identity"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The streamable MCP endpoint trusts a signed identity assertion from an identity-aware edge proxy "
+            "(for example Cloudflare Access): a request carrying an assertion for the configured "
+            "mcp_edge_identity audience runs as the matching active user, through a short-lived token of the "
+            "edge client, which sees only allowlisted read-only tools; every call is audited. Off: the "
+            "assertion header is ignored and the endpoint accepts only its own OAuth tokens and PATs."
         ),
     ),
     Switch(
