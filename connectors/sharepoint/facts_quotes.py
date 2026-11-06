@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import re
 
-_LEADING_TABLE_HEADING_BLOCKQUOTE_MARKS = re.compile(r"^[|#>\s]+")
+_LEADING_TABLE_HEADING_BLOCKQUOTE_MARKS = re.compile(r"^\s*[|#>][|#>\s]*")
 
 UNMEANINGFUL_QUOTE_REASON = (
     "too fragmentary to count as evidence: a quote must be at least two characters and start "
