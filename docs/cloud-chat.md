@@ -2625,8 +2625,8 @@ source build, use
 `docker build -t agnes-chat-sandbox:latest app/initial_workspace_default/docker-sandbox`.
 Confirm the resulting contract with
 `docker inspect -f '{{ index .Config.Labels "agnes.chat-sandbox.contract" }}' agnes-chat-sandbox:latest`;
-the current image carries contract `11`. Keep the matching application, sidecar
-and sandbox release together.
+After building, confirm the contract label reads `11`. Keep the matching
+application, sidecar and sandbox release together.
 
 ### Per-user workspace size
 
