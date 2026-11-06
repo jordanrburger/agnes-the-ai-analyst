@@ -1,0 +1,2 @@
+### Changed
+- Before your first number, Home's **Your numbers** leads with up to three suggestions that read as numbers: a readable name ("KPI summary", not "Kpi summary"), the current value and change, and **Pin**. Queries that don't give one number or a period series are left out, and no more than two come from the same artifact. Without chat, the **Add numbers** dialog keeps **Ask … to track a number…** visible but inactive and says building a new number needs chat. Behind the `home_numbers_guided_add` switch.
