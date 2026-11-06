@@ -1308,7 +1308,10 @@ function AgentsRoute() {
         duplicating={duplicate.isPending}
         runsTab={!inlineOutput}
         onManageSchedules={() =>
-          window.location.assign(`${builderHref(openAgent)}&section=schedules`)
+          void navigate({
+            to: '/agents/build',
+            search: { open: openAgent.id, section: 'schedules' },
+          })
         }
       />
     ) : null
