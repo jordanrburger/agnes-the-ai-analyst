@@ -875,6 +875,13 @@ def _caller_graph_disabled() -> bool:
     return token_graph_disabled(access.token)
 
 
+def _caller_is_person() -> bool:
+    from app.auth.agent_management import is_person_agent_token
+
+    access = get_access_token()
+    return access is not None and is_person_agent_token(access.token)
+
+
 def _register_dynamic_tools(mcp: MCPServer) -> None:
     try:
         from app.api.mcp.tools_generator import install_passthrough, install_tool_call_audit
@@ -894,6 +901,7 @@ def _register_dynamic_tools(mcp: MCPServer) -> None:
             caller_may_search_fn=_caller_may_search_conversations,
             caller_may_read_repository_fn=_caller_may_read_repository,
             caller_has_shared_notes_fn=_caller_has_shared_notes,
+            caller_is_person_fn=_caller_is_person,
         )
     except Exception:
         logger.exception("Streamable MCP: passthrough tool serving install failed")

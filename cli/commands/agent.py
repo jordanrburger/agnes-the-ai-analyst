@@ -9,7 +9,9 @@ with either a session token or an agent PAT scoped to that agent). READ-only
 management routes (`list`, `show`, `schedule list`, `memory list`) accept a
 user PAT as well as a session token (`require_session_or_user_pat`) so a
 normally-logged-in analyst can discover their own agents without a fresh
-interactive session. ``update`` also accepts a full-surface user PAT.
+interactive session. ``update`` also accepts a full-surface user PAT. With
+the ``agent_chat_setup`` switch on, ``create``, ``update`` and ``duplicate``
+accept any personal token of a person, never an agent's.
 
 Each subcommand maps 1:1 to one HTTP endpoint:
 
@@ -527,8 +529,9 @@ def duplicate_agent(
     """Make your own copy of an agent you can use, including one shared with you.
 
     Keeps the role, instructions, tone, greeting and the data you have access to.
-    Schedules and sharing are never copied. Needs an interactive (web) sign-in;
-    the server refuses personal access tokens.
+    Schedules and sharing are never copied. Works with your own personal token
+    when the instance has chat agent setup on; otherwise it needs an
+    interactive (web) sign-in.
     """
     agent_ref = _resolve_runtime_ref(slug)
     rows = _list_accessible_agents() or []
@@ -720,6 +723,25 @@ def delete_agent_template(
     typer.echo(f"Deleted template {template_id}")
 
 
+def _parsed_surfaces(entries: list[str]) -> dict[str, bool]:
+    surfaces: dict[str, bool] = {}
+    for entry in entries:
+        key, _, value = entry.partition("=")
+        if not key.strip() or value.strip().lower() not in {"on", "off"}:
+            typer.echo(f"Error: --surface takes NAME=on or NAME=off, got '{entry}'.", err=True)
+            raise typer.Exit(2)
+        surfaces[key.strip()] = value.strip().lower() == "on"
+    return surfaces
+
+
+def _scope_lists(knowledge: list[str], plugins: list[str], connections: list[str], surfaces: list[str]) -> dict:
+    lists = {"knowledge": knowledge, "plugins": plugins, "connections": connections}
+    out: dict = {key: value for key, value in lists.items() if value}
+    if surfaces:
+        out["surfaces"] = _parsed_surfaces(surfaces)
+    return out
+
+
 def _read_prompt_file(prompt_file: str) -> str:
     if prompt_file == "-":
         return sys.stdin.read().strip()
@@ -732,7 +754,7 @@ def _read_prompt_file(prompt_file: str) -> str:
 
 @agent_app.command("create", rich_help_panel=_SECTION_AGENTS)
 def create_agent(
-    name: str = typer.Argument(..., help="Display name"),
+    name: str = typer.Argument("", help="Display name (a generated one when omitted)"),
     slug: str | None = typer.Option(None, "--slug", help="Lowercase kebab-case unique id (auto-derived when omitted)"),
     description: str | None = typer.Option(None, "--description", help="Agent description"),
     prompt_file: str | None = typer.Option(None, "--prompt-file", help="System prompt file (- reads stdin)"),
@@ -760,15 +782,22 @@ def create_agent(
         "--run-review",
         help="Review answers before delivery: off (default), background (runs nobody waits for) or always",
     ),
+    instructions: str | None = typer.Option(None, "--instructions", help="What the agent should keep doing"),
+    knowledge: list[str] = typer.Option([], "--knowledge", help="Data package, collection or memory domain id"),
+    plugin: list[str] = typer.Option([], "--plugin", help="Plugin id (repeatable)"),
+    connection: list[str] = typer.Option([], "--connection", help="Connection id (repeatable)"),
+    surface: list[str] = typer.Option([], "--surface", help="Surface switch as NAME=on|off (repeatable)"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Create a new agent.
 
-    New agents default all four scope modes (plugins/connections/tables/
-    memory) to `selected` server-side — use `agnes agent scope set` to grant
-    specific resources.
+    Only a name is needed, and even that is optional: without one the agent
+    gets a generated name you can change. New agents default all four scope
+    modes (plugins/connections/tables/memory) to `selected` server-side and
+    never reach anything you cannot use yourself.
 
-    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    Works with your own personal token when the instance has chat agent
+    setup on; otherwise it needs an interactive (web) sign-in.
     """
     payload: dict = {"name": name}
     fields = {
@@ -784,8 +813,10 @@ def create_agent(
         "graph_mode": graph_mode,
         "runtime": runtime,
         "run_review": run_review,
+        "instructions": instructions,
     }
     payload.update({key: value for key, value in fields.items() if value is not None})
+    payload.update(_scope_lists(knowledge, plugin, connection, surface))
     if prompt_file is not None:
         payload["system_prompt"] = _read_prompt_file(prompt_file)
 
@@ -833,11 +864,20 @@ def update_agent(
         "--run-review",
         help="Review answers before delivery: off, background (runs nobody waits for) or always",
     ),
+    instructions: str | None = typer.Option(None, "--instructions", help="What the agent should keep doing"),
+    knowledge: list[str] = typer.Option(
+        [], "--knowledge", help="Data package, collection or memory domain id; replaces the list"
+    ),
+    plugin: list[str] = typer.Option([], "--plugin", help="Plugin id; replaces the list"),
+    connection: list[str] = typer.Option([], "--connection", help="Connection id; replaces the list"),
+    surface: list[str] = typer.Option([], "--surface", help="Surface switch as NAME=on|off (repeatable)"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Update an agent's settings.
+    """Update an agent's settings. Changes save at once.
 
-    Works with an interactive session or your own full-surface personal token.
+    Works with an interactive session or your own personal token.
+    Sign-in modes and the action policy have their own commands:
+    `agnes agent sign-ins` and `agnes agent action-policy`.
     """
     for value, clear, option in ((model, clear_model, "model"), (budget, clear_budget, "budget")):
         if value is not None and clear:
@@ -860,8 +900,10 @@ def update_agent(
         "graph_mode": graph_mode,
         "runtime": runtime,
         "run_review": run_review,
+        "instructions": instructions,
     }
     payload = {key: value for key, value in fields.items() if value is not None}
+    payload.update(_scope_lists(knowledge, plugin, connection, surface))
     if description == "":
         payload["description"] = None
     if clear_model:
@@ -874,7 +916,8 @@ def update_agent(
         typer.echo(
             "Error: supply at least one change: --name, --description, --prompt-file, --model, --clear-model, "
             "--budget, --clear-budget, --role, --tone, --greeting, --status, --memory-write-mode, "
-            "--plugins-mode, --connections-mode, --tables-mode, --memory-mode, --graph-mode, --runtime, --run-review.",
+            "--plugins-mode, --connections-mode, --tables-mode, --memory-mode, --graph-mode, --runtime, --run-review, "
+            "--instructions, --knowledge, --plugin, --connection, --surface.",
             err=True,
         )
         raise typer.Exit(2)

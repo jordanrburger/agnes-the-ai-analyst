@@ -52,6 +52,7 @@ from app.auth.access import (
     require_agent_profiles_enabled,
     unrestricted_admin_reaches,
 )
+from app.auth.agent_management import require_agent_creator, require_agent_editor
 from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
 from app.auth.jwt import create_access_token
 from app.auth.super_admin import admin_reaches_item
@@ -192,7 +193,7 @@ _UPDATABLE_FIELDS = frozenset(
 
 
 class CreateAgentRequest(BaseModel):
-    name: str
+    name: str = ""
     # Optional (Task C1.1): auto-derived from `name` when omitted, the same
     # way `app.api.agents_builder_shared._unique_slug` does for the /agents
     # builder — a caller supplying one explicitly keeps the pre-existing
@@ -868,6 +869,32 @@ def _validated_agent_name(value: Any) -> str:
     return name
 
 
+def _generated_name(user: dict[str, Any]) -> str:
+    from src.agent_chat_setup.names import generated_agent_name
+    from src.agent_chat_setup.switch import enabled
+
+    return generated_agent_name(f"{user['id']}:{uuid.uuid4()}") if enabled() else ""
+
+
+def _refuse_beyond_creator(
+    user: dict[str, Any], conn: duckdb.DuckDBPyConnection, knowledge: list[str], plugins: list[str]
+) -> None:
+    from app.api.agents_builder_shared import _classify_knowledge, scope_item_refused
+    from src.agent_chat_setup.switch import enabled
+
+    if not enabled() or not (knowledge or plugins) or is_user_admin(user["id"], conn):
+        return
+    domains = [item_id for item_type, item_id in _classify_knowledge(knowledge) if item_type == "memory_domain"]
+    if domains:
+        readable = _allowed_ids_for_user(user["id"], ResourceType.MEMORY_DOMAIN.value, conn)
+        for domain_id in domains:
+            if domain_id not in readable:
+                raise scope_item_refused("memory_domain", domain_id)
+    for plugin_id in plugins:
+        if (plugin_id or "").strip() and not _plugin_visible(plugin_id, user, conn):
+            raise scope_item_refused("plugin", plugin_id)
+
+
 def _plain_agent_name(value: str, limit: int = AGENT_NAME_MAX) -> str:
     return to_plain_text(value or "").strip()[:limit].strip()
 
@@ -1078,7 +1105,7 @@ def _load_agent(
 @router.post("", status_code=201)
 async def create_agent(
     payload: CreateAgentRequest,
-    user: dict = Depends(require_session_token),
+    user: dict = Depends(require_agent_creator),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     return await run_in_threadpool(create_agent_profile, payload, user, conn)
@@ -1112,7 +1139,9 @@ def create_agent_profile(
     preset_plan = plan_presets(presets, user["id"])
     connections = merged_connections(preset_plan, payload.connections)
 
-    name = _validated_agent_name(payload.name if payload.name.strip() else _plain_agent_name(prefill.get("name", "")))
+    name = _validated_agent_name(
+        payload.name if payload.name.strip() else _plain_agent_name(prefill.get("name", "")) or _generated_name(user)
+    )
     _validate_description(payload.description)
 
     def _field(key: str, given: str | None, fallback: str = "") -> str:
@@ -1180,6 +1209,7 @@ def create_agent_profile(
 
     if validate_scope is not None:
         validate_scope(payload.knowledge or [], payload.plugins or [], connections or [])
+    _refuse_beyond_creator(user, conn, payload.knowledge or [], payload.plugins or [])
 
     from app.agent_avatar import new_agent_id
 
@@ -2013,7 +2043,7 @@ def list_agent_action_tools(
 async def update_agent(
     agent_id: str,
     payload: UpdateAgentRequest,
-    user: Annotated[dict, Depends(require_session_or_user_pat())],
+    user: Annotated[dict, Depends(require_agent_editor)],
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     before = _load_agent(agent_id, user, conn, require_owner=True)
@@ -2231,6 +2261,12 @@ async def update_agent(
             _decode(before.get("knowledge"), []),
             _decode(before.get("plugins"), []),
         )
+        _refuse_beyond_creator(
+            user,
+            conn,
+            [k for k in supplied.get("knowledge") or [] if k not in held_knowledge],
+            [p for p in supplied.get("plugins") or [] if p not in held_plugins],
+        )
         _sync_builder_scope(
             agent_id,
             supplied.get("knowledge", held_knowledge),
@@ -2398,7 +2434,7 @@ class DuplicatedAgentOut(BaseModel):
 @router.post("/{agent_id}/duplicate", status_code=201, response_model=DuplicatedAgentOut)
 async def duplicate_agent(
     agent_id: str,
-    user: dict = Depends(require_session_token),
+    user: dict = Depends(require_agent_creator),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Make your own copy of an agent you can use.

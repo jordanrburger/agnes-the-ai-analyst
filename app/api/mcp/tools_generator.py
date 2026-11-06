@@ -639,6 +639,28 @@ def _interactive_session_hidden_tool_names(caller_has_interactive_session_fn: Op
     return set(INTERACTIVE_SESSION_ONLY_TOOL_NAMES)
 
 
+def _person_agent_tools_open(caller_is_person_fn: Callable[[], bool] | None) -> bool:
+    from src.agent_chat_setup.switch import enabled
+
+    try:
+        return enabled() and caller_is_person_fn is not None and caller_is_person_fn()
+    except Exception:
+        logger.exception("person agent tools/list filtering failed; hiding agent_create and agent_update")
+        return False
+
+
+def _person_agent_hidden_tool_names(
+    caller_has_interactive_session_fn: Callable[[], bool] | None,
+    caller_is_person_fn: Callable[[], bool] | None,
+) -> set[str]:
+    from app.api.mcp.foundation_tools import PERSON_AGENT_TOOL_NAMES
+
+    session_hidden = _interactive_session_hidden_tool_names(caller_has_interactive_session_fn)
+    if _person_agent_tools_open(caller_is_person_fn):
+        return session_hidden - PERSON_AGENT_TOOL_NAMES
+    return session_hidden | (PERSON_AGENT_TOOL_NAMES - {"agent_duplicate"})
+
+
 def _request_headers(context: Any) -> Any:
     try:
         headers = context.transport.headers
@@ -698,6 +720,7 @@ def _foundation_hidden(
     caller_may_read_repository_fn: Optional[Callable[[], bool]] = None,
     caller_has_interactive_session_fn: Optional[Callable[[], bool]] = None,
     caller_has_shared_notes_fn: Optional[Callable[[], bool]] = None,
+    caller_is_person_fn: Callable[[], bool] | None = None,
 ) -> set[str]:
     try:
         caller_user_id = caller_id_fn() if caller_id_fn else None
@@ -720,7 +743,7 @@ def _foundation_hidden(
     hidden |= _shared_knowledge_hidden_tool_names(caller_has_shared_notes_fn)
     hidden |= _delegation_hidden_tool_names(caller_in_artifact_chat_fn)
     hidden |= _graph_hidden_tool_names(caller_graph_disabled_fn)
-    hidden |= _interactive_session_hidden_tool_names(caller_has_interactive_session_fn)
+    hidden |= _person_agent_hidden_tool_names(caller_has_interactive_session_fn, caller_is_person_fn)
     return hidden
 
 
@@ -737,6 +760,7 @@ def install_passthrough(
     caller_may_read_repository_fn: Optional[Callable[[], bool]] = None,
     caller_has_interactive_session_fn: Optional[Callable[[], bool]] = None,
     caller_has_shared_notes_fn: Optional[Callable[[], bool]] = None,
+    caller_is_person_fn: Callable[[], bool] | None = None,
 ) -> Callable[[], Any]:
     sdk_list_tools = mcp_instance.__dict__.setdefault(_SDK_LIST_TOOLS_ATTR, mcp_instance.list_tools)
     sdk_call_tool = mcp_instance.__dict__.setdefault(
@@ -786,6 +810,7 @@ def install_passthrough(
             caller_may_read_repository_fn,
             caller_has_interactive_session_fn,
             caller_has_shared_notes_fn,
+            caller_is_person_fn,
         )
 
     def _visible(tools: list[Any]) -> list[Any]:

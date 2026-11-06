@@ -1235,6 +1235,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # sync-only — background mode/waiting-in-one-call has no MCP tool).
     "agent_list",
     "agent_ask",
+    "agent_create",
+    "agent_update",
     # The `/agents` builder conversation's one output channel: the model
     # proposes a configuration patch for the agent being built and the page
     # fills its panel from the call. Chat-only by nature (it addresses the
@@ -1747,6 +1749,8 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
     {
         "agent_list",
         "agent_ask",
+        "agent_create",
+        "agent_update",
         "agent_usage",
         "agent_tools",
         "agent_runs",
@@ -1793,6 +1797,8 @@ RETIRED_TOOL_ALIASES: dict[str, str] = {
     "fact_edges": "graph_edges",
 }
 RETIRED_TOOL_NAMES: frozenset[str] = frozenset(RETIRED_TOOL_ALIASES)
+
+PERSON_AGENT_TOOL_NAMES: frozenset[str] = frozenset({"agent_create", "agent_update", "agent_duplicate"})
 
 INTERACTIVE_SESSION_ONLY_TOOL_NAMES: frozenset[str] = frozenset(
     {
@@ -10486,8 +10492,8 @@ def register_foundation_tools(
         are copied only where you have access yourself; the rest are left out and
         counted in ``dropped_items`` and by kind in ``dropped`` (never by name).
         Schedules, sharing, tokens, memories and sign-in modes are never copied. The default agent cannot be duplicated
-        (``default_agent_not_duplicable``). Needs an interactive session; personal
-        access tokens are refused.
+        (``default_agent_not_duplicable``). Only a person can duplicate: an agent run is refused
+        (``person_credential_required``).
 
         Args:
             agent_id: The agent's id (from ``agent_list``).
@@ -10501,6 +10507,147 @@ def register_foundation_tools(
                 f"{base_url}/api/v1/agents/{_path_segment(agent_id)}/duplicate",
                 headers=headers_fn(),
                 timeout=60,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def agent_create(
+        name: str = "",
+        job: str = "",
+        description: str | None = None,
+        role: str | None = None,
+        tone: str | None = None,
+        greeting: str | None = None,
+        knowledge: list[str] | None = None,
+        plugins: list[str] | None = None,
+        connections: list[str] | None = None,
+        template_entity_id: str | None = None,
+        model: str | None = None,
+        token_budget_monthly: int | None = None,
+        graph_mode: str | None = None,
+        runtime: str | None = None,
+        run_review: str | None = None,
+        surfaces: dict[str, bool] | None = None,
+        sign_in_modes: dict[str, str] | None = None,
+        action_policy: dict[str, dict[str, Any]] | None = None,
+    ) -> dict:
+        """Create an agent for the person you are working for, when they ask for one.
+
+        Everything is optional. Without ``name`` the agent gets a generated one the person
+        can rename; ``job`` is what it should keep doing (its instructions). The agent is
+        ready at once, owned by the person, and asks for anything else in its own chat.
+        It never reaches data, plugins or connections the person cannot use
+        (``scope_item_not_accessible``). Pass knowledge, plugin and connection ids from
+        ``library_list``; omitted lists give it none. Omitted fields take the same defaults
+        as the web app.
+
+        Only a person can create agents: their Claude connector, their own personal token or
+        the web app. An agent run, chat sandbox or scheduled turn is refused
+        (``person_credential_required``).
+
+        Returns the new agent with ``id``, ``slug``, ``name`` and ``status``. Mirrors
+        ``POST /api/v1/agents`` and ``agnes agent create``.
+        """
+        body: dict[str, Any] = {"name": name.strip()}
+        if job.strip():
+            body["instructions"] = job.strip()
+        optional = {
+            "description": description,
+            "role": role,
+            "tone": tone,
+            "greeting": greeting,
+            "knowledge": knowledge,
+            "plugins": plugins,
+            "connections": connections,
+            "template_entity_id": template_entity_id,
+            "model": model,
+            "token_budget_monthly": token_budget_monthly,
+            "graph_mode": graph_mode,
+            "runtime": runtime,
+            "run_review": run_review,
+            "surfaces": surfaces,
+            "sign_in_modes": sign_in_modes,
+            "action_policy": action_policy,
+        }
+        body.update({key: value for key, value in optional.items() if value is not None})
+        async with _self_call_client() as c:
+            r = await c.post(f"{base_url}/api/v1/agents", json=body, headers=headers_fn(), timeout=60)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, idempotent=True)
+    async def agent_update(
+        agent_id: str,
+        name: str | None = None,
+        description: str | None = None,
+        instructions: str | None = None,
+        role: str | None = None,
+        tone: str | None = None,
+        greeting: str | None = None,
+        knowledge: list[str] | None = None,
+        plugins: list[str] | None = None,
+        connections: list[str] | None = None,
+        status: str | None = None,
+        model: str | None = None,
+        token_budget_monthly: int | None = None,
+        plugins_mode: str | None = None,
+        connections_mode: str | None = None,
+        tables_mode: str | None = None,
+        memory_mode: str | None = None,
+        memory_write_mode: str | None = None,
+        graph_mode: str | None = None,
+        runtime: str | None = None,
+        run_review: str | None = None,
+        surfaces: dict[str, bool] | None = None,
+        sign_in_modes: dict[str, str] | None = None,
+        action_policy: dict[str, dict[str, Any]] | None = None,
+    ) -> dict:
+        """Change fields of an agent the person owns, when they ask for it. Saved at once.
+
+        Pass only what changes; an omitted field keeps its value. ``knowledge``, ``plugins``
+        and ``connections`` replace the whole list, so start from ``agent_list``. Anything
+        added must be something the person can use themselves (``scope_item_not_accessible``).
+        Only the owner can edit (``agent_not_found`` otherwise), and only a person: an agent
+        run is refused (``person_credential_required``).
+
+        Args:
+            agent_id: The agent's id (from ``agent_list``).
+
+        Returns the updated agent. Mirrors ``PUT /api/v1/agents/{agent_id}`` and
+        ``agnes agent update``.
+        """
+        fields = {
+            "name": name,
+            "description": description,
+            "instructions": instructions,
+            "role": role,
+            "tone": tone,
+            "greeting": greeting,
+            "knowledge": knowledge,
+            "plugins": plugins,
+            "connections": connections,
+            "status": status,
+            "model": model,
+            "token_budget_monthly": token_budget_monthly,
+            "plugins_mode": plugins_mode,
+            "connections_mode": connections_mode,
+            "tables_mode": tables_mode,
+            "memory_mode": memory_mode,
+            "memory_write_mode": memory_write_mode,
+            "graph_mode": graph_mode,
+            "runtime": runtime,
+            "run_review": run_review,
+            "surfaces": surfaces,
+            "sign_in_modes": sign_in_modes,
+            "action_policy": action_policy,
+        }
+        body = {key: value for key, value in fields.items() if value is not None}
+        if not body:
+            return {"status": "denied", "reason": "no_changes"}
+        async with _self_call_client() as c:
+            r = await c.put(
+                f"{base_url}/api/v1/agents/{_path_segment(agent_id)}", json=body, headers=headers_fn(), timeout=60
             )
             _raise_for_status_with_detail(r)
             return r.json()
