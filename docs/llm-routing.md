@@ -1107,9 +1107,10 @@ chat:
   and named providers use, which whoever runs the server sets. It carries no
   user name, password, query or fragment. It is read on every call.
 - **The key.** The gateway's key is its own vault row,
-  `chat/llm_gateway/api_key`, set with `agnes admin ai-key set --chat-gateway`
-  or `PUT /api/admin/ai/chat-gateway/key` (a super admin while super admin mode
-  is on), and read on every call. The broker sends it both as a bearer token
+  `chat/llm_gateway/api_key`, set on the **Chat key** card under Connections in
+  the Chat area of `/admin/server-config`, with `agnes admin ai-key set
+  --chat-gateway` or with `PUT /api/admin/ai/chat-gateway/key` (a super admin
+  while super admin mode is on), and read on every call. The broker sends it both as a bearer token
   (`Authorization: Bearer`) and as `x-api-key`; the server's own calls through
   the Anthropic SDK send it as a bearer token, so the gateway must accept one.
   It is never part of the configuration, and chat never falls back to

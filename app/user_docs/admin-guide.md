@@ -686,18 +686,21 @@ pinned to another model also needs this model listed in
 
 Chat can also run through an LLM gateway your organization runs, such as a
 LiteLLM proxy, so nothing goes to the AI company directly. Whoever runs the
-server first allows the gateway's address. Then turn on the
-`chat_llm_gateway` switch in [Instance settings](/admin/server-config), store
-the gateway's key with `agnes admin ai-key set --chat-gateway` (a super admin;
-the key is never shown again), and apply `chat.llm.provider: gateway` with the
-gateway's address in `chat.llm.gateway.base_url` through
+server first allows the gateway's address. Then turn on **Chat through your LLM
+gateway** under **Chat → Advanced settings** in
+[Instance settings](/admin/server-config), and apply `chat.llm.provider:
+gateway` with the gateway's address in `chat.llm.gateway.base_url` through
 `agnes admin config apply`. A gateway your instance does not use yet receives
 customer data, so {{ brand }} asks you to confirm it as a new subprocessor
-before it saves. Chat moves to the gateway after {{ brand }} restarts; from then
-on chats, their titles and **Test chat** go there, with the gateway's own key.
-The chat card then reads **Uses your LLM gateway** and lists anything still
-missing. The gateway must answer to the Claude model names chat uses. With the
-switch off, chat on a gateway stops working rather than going to the AI company.
+before it saves. Add the gateway's key on the **Chat key** card under
+**Connections** in the Chat area, or with `agnes admin ai-key set
+--chat-gateway`; the key is never shown again. Chat moves to the gateway after
+{{ brand }} restarts; from then on chats, their titles and **Test chat** go
+there, with the gateway's own key. The card reads **Uses your LLM gateway** once
+the switch, the address and the key are in place, and says what to do for each
+one that is missing. The gateway must answer to the Claude model names chat
+uses. With the switch off, chat on a gateway stops working rather than going to
+the AI company.
 
 Each chat's agent works in its own chat sandbox. A sandbox the chat is not
 using is paused and kept, so the next message resumes it where it left off,

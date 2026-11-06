@@ -1,6 +1,12 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import type { ConnectionTone } from '../../../patterns/ConnectionCard'
-import { CHAT_READINESS_QUERY_KEY, OVERVIEW_QUERY_KEY, type ServerConfigApi } from '../api'
+import type { ConnectionKey, ConnectionTone } from '../../../patterns/ConnectionCard'
+import {
+  CHAT_READINESS_QUERY_KEY,
+  OVERVIEW_QUERY_KEY,
+  type ChatReadiness,
+  type ServerConfigApi,
+  type SettingsResponse,
+} from '../api'
 import { fingerprint, Loading, TrackedConnectionCard, type ConnectionModule } from './shared'
 
 const CHAT_NEEDS: Record<string, string> = {
@@ -12,10 +18,6 @@ const CHAT_NEEDS: Record<string, string> = {
   vertex_project_id: 'the Google Cloud project for chat',
   vertex_region: 'the Google Cloud region for chat',
   google_credentials: 'Google Cloud credentials on the server',
-  chat_llm_gateway_switch: 'the chat_llm_gateway switch turned on',
-  chat_gateway_base_url:
-    'the LLM gateway address (chat.llm.gateway.base_url), with its host on the allowlist',
-  chat_gateway_api_key: 'the LLM gateway key (agnes admin ai-key set --chat-gateway)',
 }
 
 const GATEWAY_NEEDS = new Set([
@@ -23,6 +25,23 @@ const GATEWAY_NEEDS = new Set([
   'chat_gateway_base_url',
   'chat_gateway_api_key',
 ])
+
+const GATEWAY_SWITCH_KEY = 'features.chat_llm_gateway_enabled'
+
+const GATEWAY_FAILURE: Record<string, { status: string; text: string }> = {
+  auth_invalid: {
+    status: 'Key turned down',
+    text: 'Your LLM gateway turned the key down: it is wrong, expired or lacks permission.',
+  },
+  credit_exhausted: {
+    status: 'Account out of credit',
+    text: 'Your LLM gateway says the AI company account behind it has run out of credit.',
+  },
+  provider_error: {
+    status: 'AI service problem',
+    text: 'Your LLM gateway had an outage or rate-limited chat. It usually clears by itself.',
+  },
+}
 
 const CHAT_FAILURE: Record<string, { status: string; text: string }> = {
   auth_invalid: {
@@ -39,7 +58,142 @@ const CHAT_FAILURE: Record<string, { status: string; text: string }> = {
   },
 }
 
-function ChatKeyConnection({ client }: { client: ServerConfigApi }) {
+function ChatGatewayConnection({
+  r,
+  client,
+  switchLabel,
+}: {
+  r: ChatReadiness
+  client: ServerConfigApi
+  switchLabel: string
+}) {
+  const queryClient = useQueryClient()
+  const switchOn = !!r.secrets.chat_llm_gateway_switch?.set
+  const addressSet = !!r.secrets.chat_gateway_base_url?.set
+  const keySet = !!r.secrets.chat_gateway_api_key?.set
+  const ready = switchOn && addressSet && keySet
+  const otherNeeds = r.missing.filter((m) => !GATEWAY_NEEDS.has(m)).map((m) => CHAT_NEEDS[m] ?? m)
+  const failure = r.llm_runtime
+    ? (GATEWAY_FAILURE[r.llm_runtime.reason] ?? GATEWAY_FAILURE.provider_error)
+    : null
+  const turnOn = `Turn on “${switchLabel}” under Advanced settings below.`
+  const firstStep = !switchOn
+    ? turnOn
+    : !addressSet
+      ? 'Set the gateway address first.'
+      : !keySet
+        ? "Add the gateway's key first."
+        : undefined
+  let status: { tone: ConnectionTone; text: string }
+  if (r.enabled && (!ready || otherNeeds.length))
+    status = { tone: 'bad', text: 'Chat is missing something' }
+  else if (!ready) status = { tone: 'off', text: 'Not set up' }
+  else if (failure)
+    status = {
+      tone: failure.status === 'AI service problem' ? 'warn' : 'bad',
+      text: failure.status,
+    }
+  else status = { tone: r.enabled ? 'ok' : 'off', text: 'Uses your LLM gateway' }
+  const notes = [
+    "Chat runs through your LLM gateway here, with the gateway's own key, so it doesn't use an Anthropic key.",
+    !switchOn && turnOn,
+    !addressSet &&
+      'Set the gateway address, chat.llm.gateway.base_url, with agnes admin config apply. Whoever runs the server adds its host to AGNES_LLM_BASE_URL_HOST_ALLOWLIST.',
+    switchOn && !keySet && "Add the gateway's key below.",
+    otherNeeds.length > 0 &&
+      `Chat also needs ${otherNeeds.join(', ')}. That is set on the server; ask whoever runs it.`,
+    ready &&
+      !r.enabled &&
+      'Next: turn on Web chat in Essentials above and save. Chat starts after Agnes restarts.',
+    failure && `${failure.text} The note clears once the gateway answers chat again.`,
+  ].filter(Boolean) as string[]
+  const gatewayKey: ConnectionKey = {
+    label: 'LLM gateway key',
+    stored: keySet,
+    placeholder: keySet ? 'Paste a new key to replace it' : 'The key your gateway issued for Agnes',
+    hint: 'Chat uses a new key from its next call.',
+    lockedReason: switchOn ? undefined : turnOn,
+    onSave: async (value) => {
+      await client.saveChatGatewayKey(value)
+      await queryClient.invalidateQueries({ queryKey: ['server-config'] })
+      return 'Saved. Testing it now…'
+    },
+    onRemove: keySet
+      ? async () => {
+          await client.removeChatGatewayKey()
+          await queryClient.invalidateQueries({ queryKey: ['server-config'] })
+          return "Removed. Chat on the gateway can't answer until a new key is added."
+        }
+      : undefined,
+    removeNote: "Chat on the gateway can't answer until a new key is added.",
+  }
+  const anthropicKey = r.secrets.anthropic_api_key?.set
+    ? anthropicKeyField(r, client, () =>
+        queryClient.invalidateQueries({ queryKey: ['server-config'] }),
+      )
+    : undefined
+  return (
+    <TrackedConnectionCard
+      id="card-chat-section"
+      ready={ready}
+      config={fingerprint(r.llm_provider, r.provider, switchOn, addressSet, keySet)}
+      title="Chat key"
+      about="Chat sends its model calls to your LLM gateway with the gateway's own key, separate from the main AI key that powers summaries and checks."
+      status={status}
+      note={notes.map((n) => (
+        <p key={n}>{n}</p>
+      ))}
+      keyFields={anthropicKey ? [gatewayKey, anthropicKey] : [gatewayKey]}
+      test={{
+        label: 'Test chat',
+        blockedReason: firstStep,
+        run: () => client.testChatKey(true),
+      }}
+    />
+  )
+}
+
+function anthropicKeyField(
+  r: ChatReadiness,
+  client: ServerConfigApi,
+  refresh: () => Promise<void>,
+): ConnectionKey {
+  const set = !!r.secrets.anthropic_api_key?.set
+  return {
+    label: 'Anthropic key for chat',
+    stored: set,
+    placeholder: set ? 'Paste a new key to replace it' : 'sk-ant-…',
+    hint: 'Chat starts using a new key after Agnes restarts.',
+    validate: (v) =>
+      v.startsWith('sk-ant-')
+        ? undefined
+        : "That isn't an Anthropic key. Anthropic keys start with sk-ant-.",
+    lockedReason:
+      r.anthropic_api_key_source === 'server'
+        ? 'Set on the server (ANTHROPIC_API_KEY). Ask whoever runs it to change it.'
+        : undefined,
+    onRemove:
+      r.anthropic_api_key_source === 'page'
+        ? async () => {
+            await client.removeChatKey()
+            await refresh()
+            return r.anthropic_api_key_server_fallback
+              ? "Removed. Chat goes back to the server's own key."
+              : "Removed. Chat can't answer until a new key is added."
+          }
+        : undefined,
+    removeNote: r.anthropic_api_key_server_fallback
+      ? 'Chat goes back to the key the server has of its own.'
+      : "Chat can't answer until a new key is added.",
+    onSave: async (value) => {
+      await client.saveChatKey(value)
+      await refresh()
+      return 'Saved. Testing it now…'
+    },
+  }
+}
+
+function ChatKeyConnection({ client, data }: { client: ServerConfigApi; data: SettingsResponse }) {
   const queryClient = useQueryClient()
   const readiness = useQuery({ queryKey: CHAT_READINESS_QUERY_KEY, queryFn: client.chatReadiness })
   const overview = useQuery({ queryKey: OVERVIEW_QUERY_KEY, queryFn: client.overview })
@@ -53,6 +207,17 @@ function ChatKeyConnection({ client }: { client: ServerConfigApi }) {
         onRetry={() => void readiness.refetch()}
       />
     )
+  if (r.llm_provider === 'gateway')
+    return (
+      <ChatGatewayConnection
+        r={r}
+        client={client}
+        switchLabel={
+          data.settings.find((s) => s.key === GATEWAY_SWITCH_KEY)?.label ??
+          'Chat through your LLM gateway'
+        }
+      />
+    )
   const key = r.secrets.anthropic_api_key ?? { set: false, required: false }
   const pendingChange = !keyPending
     ? null
@@ -62,19 +227,17 @@ function ChatKeyConnection({ client }: { client: ServerConfigApi }) {
         ? 'server'
         : 'saved'
   const usesGoogle = r.llm_provider === 'vertex'
-  const usesGateway = r.llm_provider === 'gateway'
-  const keyless = usesGoogle || usesGateway || (r.enabled && !key.required)
+  const keyless = usesGoogle || (r.enabled && !key.required)
   const otherNeeds = r.missing
-    .filter((m) => m !== 'anthropic_api_key' && !GATEWAY_NEEDS.has(m))
+    .filter((m) => m !== 'anthropic_api_key')
     .map((m) => CHAT_NEEDS[m] ?? m)
-  const gatewayNeeds = r.missing.filter((m) => GATEWAY_NEEDS.has(m)).map((m) => CHAT_NEEDS[m] ?? m)
   const failure = r.llm_runtime
     ? (CHAT_FAILURE[r.llm_runtime.reason] ?? CHAT_FAILURE.provider_error)
     : null
   let status: { tone: ConnectionTone; text: string }
   if (r.enabled && r.missing.includes('anthropic_api_key'))
     status = { tone: 'bad', text: "Missing, chat can't answer" }
-  else if (r.enabled && (otherNeeds.length || gatewayNeeds.length))
+  else if (r.enabled && otherNeeds.length)
     status = { tone: 'bad', text: 'Chat is missing something' }
   else if (failure)
     status = {
@@ -89,7 +252,6 @@ function ChatKeyConnection({ client }: { client: ServerConfigApi }) {
           ? 'Saved, applies after restart'
           : 'Removed, applies after restart',
     }
-  else if (usesGateway) status = { tone: r.enabled ? 'ok' : 'off', text: 'Uses your LLM gateway' }
   else if (keyless) status = { tone: r.enabled ? 'ok' : 'off', text: 'No key needed' }
   else if (key.set) status = { tone: 'off', text: 'Key saved, not tested' }
   else status = { tone: 'off', text: 'Not set up' }
@@ -97,10 +259,7 @@ function ChatKeyConnection({ client }: { client: ServerConfigApi }) {
     keyless &&
       (usesGoogle
         ? "Chat runs through Google Cloud here, so it doesn't need a key of its own."
-        : usesGateway
-          ? "Chat runs through your LLM gateway here, with the gateway's own key, so it doesn't use an Anthropic key."
-          : "Chat signs in to the AI company with the server's own identity here, so it needs no key."),
-    gatewayNeeds.length > 0 && `Chat on the LLM gateway also needs ${gatewayNeeds.join(', ')}.`,
+        : "Chat signs in to the AI company with the server's own identity here, so it needs no key."),
     otherNeeds.length > 0 &&
       `Chat also needs ${otherNeeds.join(', ')}. That is set on the server; ask whoever runs it.`,
     pendingChange === 'saved' &&
@@ -125,40 +284,11 @@ function ChatKeyConnection({ client }: { client: ServerConfigApi }) {
       status={status}
       note={notes.length ? notes.map((n) => <p key={n}>{n}</p>) : undefined}
       keyField={
-        usesGateway || (keyless && !key.set)
+        keyless && !key.set
           ? undefined
-          : {
-              label: 'Anthropic key for chat',
-              stored: key.set,
-              placeholder: key.set ? 'Paste a new key to replace it' : 'sk-ant-…',
-              hint: 'Chat starts using a new key after Agnes restarts.',
-              validate: (v) =>
-                v.startsWith('sk-ant-')
-                  ? undefined
-                  : "That isn't an Anthropic key. Anthropic keys start with sk-ant-.",
-              lockedReason:
-                r.anthropic_api_key_source === 'server'
-                  ? 'Set on the server (ANTHROPIC_API_KEY). Ask whoever runs it to change it.'
-                  : undefined,
-              onRemove:
-                r.anthropic_api_key_source === 'page'
-                  ? async () => {
-                      await client.removeChatKey()
-                      await queryClient.invalidateQueries({ queryKey: ['server-config'] })
-                      return r.anthropic_api_key_server_fallback
-                        ? "Removed. Chat goes back to the server's own key."
-                        : "Removed. Chat can't answer until a new key is added."
-                    }
-                  : undefined,
-              removeNote: r.anthropic_api_key_server_fallback
-                ? 'Chat goes back to the key the server has of its own.'
-                : "Chat can't answer until a new key is added.",
-              onSave: async (value) => {
-                await client.saveChatKey(value)
-                await queryClient.invalidateQueries({ queryKey: ['server-config'] })
-                return 'Saved. Testing it now…'
-              },
-            }
+          : anthropicKeyField(r, client, () =>
+              queryClient.invalidateQueries({ queryKey: ['server-config'] }),
+            )
       }
       test={{
         label: 'Test chat',
@@ -173,6 +303,6 @@ export const chatModules: ConnectionModule[] = [
   {
     area: 'chat',
     replaces: ['chat-section'],
-    render: ({ client }) => <ChatKeyConnection client={client} />,
+    render: ({ client, data }) => <ChatKeyConnection client={client} data={data} />,
   },
 ]
