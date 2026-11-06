@@ -115,11 +115,15 @@ def _normalized(text: str) -> str:
     return _QUOTING.sub("", text)
 
 
-def _text_is_critical(text: str) -> bool:
+def _mentions_critical(text: str) -> bool:
     flat = _normalized(text)
-    if len(text) >= COMMAND_DISPLAY_LIMIT or _SENSITIVE_TEXT.search(text) or _SENSITIVE_TEXT.search(flat):
+    if _SENSITIVE_TEXT.search(text) or _SENSITIVE_TEXT.search(flat):
         return True
     return bool(_INDIRECTION.search(text) and _REACHES_AGNES.search(flat))
+
+
+def _text_is_critical(text: str) -> bool:
+    return len(text) >= COMMAND_DISPLAY_LIMIT or _mentions_critical(text)
 
 
 def _file_text(args: dict) -> str:
@@ -136,7 +140,7 @@ def is_critical(tool: Any, arguments: dict | None, command: Any = None) -> bool:
         text = args.get("command") if args and isinstance(args.get("command"), str) else command
         return not isinstance(text, str) or _text_is_critical(text)
     if tool in _FILE_TOOLS:
-        return args is None or _text_is_critical(_file_text(args)[: COMMAND_DISPLAY_LIMIT - 1])
+        return args is None or _mentions_critical(_file_text(args))
     sharing = bool(_SHARE_TOOL.search(name))
     if args is None:
         return sharing
