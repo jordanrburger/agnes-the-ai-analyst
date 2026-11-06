@@ -208,6 +208,10 @@ task — not how to query data.
 Then test it in Preview with the questions real users will ask, including
 one it should refuse.
 
+When an admin has turned on shorter chat answers, {{ brand }} also tells the
+agent to lead with the answer and keep it under about 120 words unless the
+person asks for detail or the task needs a table, code or a list of records.
+
 Each earlier version of the instructions is kept, and you can restore one. See
 [Instruction history](/documentation/instruction-history).
 
