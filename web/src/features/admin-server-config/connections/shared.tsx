@@ -98,6 +98,8 @@ interface Tests {
 
 const TestsContext = createContext<Tests>({ results: {}, record: () => undefined })
 
+export const useRecordedTest = (connection: string) => useContext(TestsContext).results[connection]
+
 export function ConnectionTestsProvider({
   client,
   children,

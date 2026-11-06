@@ -7,7 +7,15 @@ import {
   type ServerConfigApi,
   type SettingsResponse,
 } from '../api'
-import { fingerprint, Loading, TrackedConnectionCard, type ConnectionModule } from './shared'
+import {
+  fingerprint,
+  Loading,
+  text,
+  TrackedConnectionCard,
+  useRecordedTest,
+  valueOf,
+  type ConnectionModule,
+} from './shared'
 
 const CHAT_NEEDS: Record<string, string> = {
   anthropic_api_key: 'the chat key',
@@ -27,6 +35,8 @@ const GATEWAY_NEEDS = new Set([
 ])
 
 const GATEWAY_SWITCH_KEY = 'features.chat_llm_gateway_enabled'
+const PROVIDER_KEY = 'chat.llm.provider'
+const GATEWAY_ADDRESS_KEY = 'chat.llm.gateway.base_url'
 
 const GATEWAY_FAILURE: Record<string, { status: string; text: string }> = {
   auth_invalid: {
@@ -62,10 +72,12 @@ function ChatGatewayConnection({
   r,
   client,
   switchLabel,
+  pending,
 }: {
   r: ChatReadiness
   client: ServerConfigApi
   switchLabel: string
+  pending: boolean
 }) {
   const queryClient = useQueryClient()
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['server-config'] })
@@ -73,9 +85,12 @@ function ChatGatewayConnection({
   const addressSet = !!r.secrets.chat_gateway_base_url?.set
   const keySet = !!r.secrets.chat_gateway_api_key?.set
   const ready = switchOn && addressSet && keySet
-  const otherNeeds = r.missing.filter((m) => !GATEWAY_NEEDS.has(m)).map((m) => CHAT_NEEDS[m] ?? m)
+  const otherNeeds = r.missing
+    .filter((m) => m !== 'anthropic_api_key' && !GATEWAY_NEEDS.has(m))
+    .map((m) => CHAT_NEEDS[m] ?? m)
+  const failureCopy = pending ? CHAT_FAILURE : GATEWAY_FAILURE
   const failure = r.llm_runtime
-    ? (GATEWAY_FAILURE[r.llm_runtime.reason] ?? GATEWAY_FAILURE.provider_error)
+    ? (failureCopy[r.llm_runtime.reason] ?? failureCopy.provider_error)
     : null
   const turnOn = `Turn on “${switchLabel}” under Advanced settings below.`
   const firstStep = !switchOn
@@ -84,9 +99,15 @@ function ChatGatewayConnection({
       ? 'Set the gateway address first.'
       : !keySet
         ? "Add the gateway's key first."
-        : undefined
+        : pending
+          ? 'Chat uses your LLM gateway only after Agnes restarts.'
+          : undefined
   let status: { tone: ConnectionTone; text: string }
-  if (r.enabled && (!ready || otherNeeds.length))
+  if (pending)
+    status = ready
+      ? { tone: 'warn', text: 'Saved, applies after restart' }
+      : { tone: 'off', text: 'Not set up' }
+  else if (r.enabled && (!ready || otherNeeds.length))
     status = { tone: 'bad', text: 'Chat is missing something' }
   else if (!ready) status = { tone: 'off', text: 'Not set up' }
   else if (failure)
@@ -96,17 +117,22 @@ function ChatGatewayConnection({
     }
   else status = { tone: r.enabled ? 'ok' : 'off', text: 'Uses your LLM gateway' }
   const notes = [
-    "Chat runs through your LLM gateway here, with the gateway's own key, so it doesn't use an Anthropic key.",
+    pending
+      ? 'Chat moves to your LLM gateway after Agnes restarts: use the banner at the top of the page. Until then it keeps calling the AI company directly.'
+      : "Chat runs through your LLM gateway here, with the gateway's own key, so it doesn't use an Anthropic key.",
     !switchOn && turnOn,
     !addressSet &&
-      'Set the gateway address, chat.llm.gateway.base_url, with agnes admin config apply. Whoever runs the server adds its host to AGNES_LLM_BASE_URL_HOST_ALLOWLIST.',
+      'Enter the LLM gateway address under Advanced settings below. Whoever runs the server adds its host to AGNES_LLM_BASE_URL_HOST_ALLOWLIST.',
     switchOn && !keySet && "Add the gateway's key below.",
     otherNeeds.length > 0 &&
       `Chat also needs ${otherNeeds.join(', ')}. That is set on the server; ask whoever runs it.`,
     ready &&
       !r.enabled &&
       'Next: turn on Web chat in Essentials above and save. Chat starts after Agnes restarts.',
-    failure && `${failure.text} The note clears once the gateway answers chat again.`,
+    failure &&
+      (pending
+        ? failure.text
+        : `${failure.text} The note clears once the gateway answers chat again.`),
   ].filter(Boolean) as string[]
   const gatewayKey: ConnectionKey = {
     label: 'LLM gateway key',
@@ -117,7 +143,7 @@ function ChatGatewayConnection({
     onSave: async (value) => {
       await client.saveChatGatewayKey(value)
       await refresh()
-      return addressSet ? 'Saved. Testing it now…' : 'Saved.'
+      return addressSet && !pending ? 'Saved. Testing it now…' : 'Saved.'
     },
     onRemove: keySet
       ? async () => {
@@ -128,8 +154,11 @@ function ChatGatewayConnection({
       : undefined,
     removeNote: "Chat on the gateway can't answer until a new key is added.",
   }
-  const anthropicKey: ConnectionKey | undefined =
-    r.anthropic_api_key_source === 'page'
+  const anthropicKey: ConnectionKey | undefined = pending
+    ? r.secrets.anthropic_api_key?.set
+      ? anthropicKeyField(r, client, refresh)
+      : undefined
+    : r.anthropic_api_key_source === 'page'
       ? {
           ...anthropicKeyField(r, client, refresh),
           hint: 'Not used while chat runs through your LLM gateway.',
@@ -150,7 +179,7 @@ function ChatGatewayConnection({
   return (
     <TrackedConnectionCard
       id="card-chat-section"
-      ready={ready}
+      ready={ready && !pending}
       config={fingerprint(r.llm_provider, r.provider, switchOn, addressSet, keySet)}
       title="Chat key"
       about="Chat sends its model calls to your LLM gateway with the gateway's own key, separate from the main AI key that powers summaries and checks."
@@ -213,6 +242,7 @@ function ChatKeyConnection({ client, data }: { client: ServerConfigApi; data: Se
   const readiness = useQuery({ queryKey: CHAT_READINESS_QUERY_KEY, queryFn: client.chatReadiness })
   const overview = useQuery({ queryKey: OVERVIEW_QUERY_KEY, queryFn: client.overview })
   const keyPending = !!overview.data?.restart.pending.some((p) => p.key === 'card:chat-section')
+  const recorded = useRecordedTest('card-chat-section')
   const r = readiness.data
   if (!r)
     return (
@@ -222,11 +252,20 @@ function ChatKeyConnection({ client, data }: { client: ServerConfigApi; data: Se
         onRetry={() => void readiness.refetch()}
       />
     )
-  if (r.llm_provider === 'gateway')
+  const pending =
+    r.llm_provider !== 'gateway' && text(valueOf(data, PROVIDER_KEY)).toLowerCase() === 'gateway'
+  if (r.llm_provider === 'gateway' || pending)
     return (
       <ChatGatewayConnection
+        key={fingerprint(
+          pending,
+          r.secrets.chat_llm_gateway_switch?.set,
+          text(valueOf(data, GATEWAY_ADDRESS_KEY)),
+          recorded?.stale === true,
+        )}
         r={r}
         client={client}
+        pending={pending}
         switchLabel={
           data.settings.find((s) => s.key === GATEWAY_SWITCH_KEY)?.label ??
           'Chat through your LLM gateway'

@@ -60,6 +60,9 @@ _CARD_ACTIONS: dict[str, tuple[str, str]] = {
     "process.restart.request": ("server", "Restart requested"),
 }
 
+_RESOURCE_CARD_ACTIONS: dict[tuple[str, str], tuple[str, str]] = {
+    ("ai.key.update", "chat.llm.gateway"): ("chat", "LLM gateway key: updated"),
+}
 HISTORY_ACTIONS: list[str] = [_CONFIG_UPDATE, *_CARD_ACTIONS]
 
 
@@ -337,6 +340,9 @@ def _chat_enabled(merged: dict[str, Any]) -> tuple[bool, SimpleNamespace]:
     return enabled, cfg
 
 
+_GATEWAY_READINESS = ("chat_llm_gateway_switch", "chat_gateway_base_url", "chat_gateway_api_key")
+
+
 def _chat_needs_key(cfg: SimpleNamespace) -> bool:
     if cfg.llm_provider == "gateway":
         return True
@@ -346,8 +352,10 @@ def _chat_needs_key(cfg: SimpleNamespace) -> bool:
 def _chat_key_set(cfg: SimpleNamespace) -> bool:
     from app.chat.readiness import secret_status
 
-    name = "chat_gateway_api_key" if cfg.llm_provider == "gateway" else "anthropic_api_key"
-    return bool(secret_status(cfg)["secrets"][name]["set"])
+    secrets = secret_status(cfg)["secrets"]
+    if cfg.llm_provider == "gateway":
+        return all(secrets[name]["set"] for name in _GATEWAY_READINESS)
+    return bool(secrets["anthropic_api_key"]["set"])
 
 
 def _slack_connected() -> bool:
@@ -624,12 +632,15 @@ def build_overview_response() -> ServerConfigOverviewResponse:
             )
         )
     if chat_no_key:
+        gateway = chat_cfg.llm_provider == "gateway"
         attention.append(
             AttentionItem(
                 id="chat_no_key",
                 severity="warn",
-                text="Chat is on but has no AI key.",
-                action="Add the chat key",
+                text="Chat is set to use an LLM gateway that is not set up yet."
+                if gateway
+                else "Chat is on but has no AI key.",
+                action="Finish the gateway setup" if gateway else "Add the chat key",
                 area="chat",
                 target=_CHAT_KEY_ITEM,
             )
@@ -692,7 +703,12 @@ def build_overview_response() -> ServerConfigOverviewResponse:
             summary="Off. Needs its own AI key before it can work" if needs_key and not chat_key_set else "Off",
         )
     elif chat_no_key:
-        areas["chat"] = AreaStatus(status="warn", summary="On, but has no key")
+        areas["chat"] = AreaStatus(
+            status="warn",
+            summary="On, but the LLM gateway is not set up"
+            if chat_cfg.llm_provider == "gateway"
+            else "On, but has no key",
+        )
     elif chat_model and not chat_model.current:
         areas["chat"] = AreaStatus(status="warn", summary=f"On, last turn on {chat_model.name}, not a current model")
     elif chat_model:
@@ -850,6 +866,9 @@ def _row_items(row: dict[str, Any]) -> list[tuple[str, str]]:
     action = row.get("action")
     if action == _CONFIG_UPDATE:
         return [(_area_for_path(i["path"]), _diff_sentence(i)) for i in _diff_items(row)]
+    on_resource = _RESOURCE_CARD_ACTIONS.get((str(action), str(row.get("resource") or "")))
+    if on_resource:
+        return [on_resource]
     if action in _CARD_ACTIONS:
         area, sentence = _CARD_ACTIONS[str(action)]
         if action == "process.restart.request":

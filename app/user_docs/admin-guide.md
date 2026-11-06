@@ -693,11 +693,12 @@ go**, enter the **LLM gateway address** and save (`agnes admin config apply`
 sets the same `chat.llm.provider` and `chat.llm.gateway.base_url`). A gateway
 your instance does not use yet receives
 customer data, so {{ brand }} asks you to confirm it as a new subprocessor
-before it saves. Add the gateway's key on the **Chat key** card under
-**Connections** in the Chat area, or with `agnes admin ai-key set
---chat-gateway`; the key is never shown again. Chat moves to the gateway after
-{{ brand }} restarts; from then on chats, their titles and **Test chat** go
-there, with the gateway's own key. The card reads **Uses your LLM gateway** once
+before it saves. Then add the gateway's key on the **Chat key** card under
+**Connections** in the Chat area, which shows a row for it as soon as the
+gateway is saved, or with `agnes admin ai-key set --chat-gateway`; the key is
+never shown again. Chat moves to the gateway when {{ brand }} restarts, so add
+the key first; from then on chats, their titles and **Test chat** go there,
+with the gateway's own key. The card reads **Uses your LLM gateway** once
 the switch, the address and the key are in place, and says what to do for each
 one that is missing. The gateway must answer to the Claude model names chat
 uses. With the switch off, chat on a gateway stops working rather than going to

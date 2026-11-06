@@ -126,11 +126,11 @@ def secret_status(chat_config: Any) -> dict:
 
 
 def _gateway_secrets(llm_provider: str, enabled: bool) -> dict:
-    from app.chat.llm_gateway import PROVIDER, readiness
+    from app.chat.llm_gateway import PROVIDER, readiness, saved_provider
 
-    configured = llm_provider == PROVIDER
-    needed = enabled and configured
-    state = readiness() if configured else {"switch": False, "base_url": False, "key": False}
+    needed = enabled and llm_provider == PROVIDER
+    shown = llm_provider == PROVIDER or saved_provider() == PROVIDER
+    state = readiness() if shown else {"switch": False, "base_url": False, "key": False}
     return {
         "chat_llm_gateway_switch": {"set": state["switch"], "required": needed},
         "chat_gateway_base_url": {"set": state["base_url"], "required": needed},

@@ -45,6 +45,14 @@ def configured_base_url(llm: object = None) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
+def saved_provider() -> str:
+    from app.instance_config import get_value
+
+    llm = get_value("chat", "llm", default={})
+    value = llm.get("provider") if isinstance(llm, dict) else None
+    return value.strip().lower() if isinstance(value, str) else ""
+
+
 def base_url_problem(base_url: object) -> str | None:
     if not isinstance(base_url, str) or not base_url.strip():
         return f"{BASE_URL_FIELD} is not set"
