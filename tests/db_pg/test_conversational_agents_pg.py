@@ -16,7 +16,7 @@ BODY = {"key": "invoice-helper", "name": "Invoice Helper", "instructions": "Chec
 @pytest.fixture
 def creation_world(schedule_world, monkeypatch):
     monkeypatch.setenv("AGNES_CHAT_ENABLED", "true")
-    schedule_world.flags["chief_of_staff"] = True
+    schedule_world.flags["agent_chat_setup"] = True
     return schedule_world
 
 
@@ -177,13 +177,41 @@ def test_legacy_interrupted_creation_exposes_owned_conflict_without_overwriting_
     assert repeated.status_code == 409 and repeated.json() == replayed.json()
 
 
-@pytest.mark.parametrize("kind", ["delegated", "co-session", "scheduled", "no-turn"])
+def test_resume_after_the_profile_was_written_keeps_the_owners_edits(creation_world, monkeypatch):
+    from fastapi import HTTPException
+
+    from src.repositories import agent_conversation_repo, agents_repo
+
+    world = creation_world
+    session = _live_turn(world)
+    repo_type = type(agent_conversation_repo())
+    original = repo_type.ensure_main
+
+    def interrupted(*args, **kwargs):
+        raise HTTPException(status_code=503, detail="interrupted")
+
+    monkeypatch.setattr(repo_type, "ensure_main", interrupted)
+    assert _create(world, session).status_code == 503
+    monkeypatch.setattr(repo_type, "ensure_main", original)
+    draft = next(agent for agent in agents_repo().list_for_user("owner1") if agent["status"] == "draft")
+    agents_repo().update(draft["id"], name="Owner's own name", system_prompt="Owner's own instructions")
+    resumed = _create(world, session)
+    assert resumed.status_code == 200, resumed.text
+    agent = agents_repo().get_by_id(draft["id"])
+    assert (agent["name"], agent["system_prompt"], agent["status"]) == (
+        "Owner's own name",
+        "Owner's own instructions",
+        "ready",
+    )
+
+
+@pytest.mark.parametrize("kind", ["delegated", "co-session", "scheduled", "no-turn", "api"])
 def test_unattended_or_shared_turn_cannot_create_agent(creation_world, kind):
     from src.repositories import agent_runs_repo, chat_session_repo
 
     world = creation_world
     extra = {"delegated_from": "parent-chat"} if kind == "delegated" else {}
-    session = _live_turn(world, **extra)
+    session = _live_turn(world, surface="api" if kind == "api" else "web", **extra)
     if kind == "co-session":
         import sqlalchemy as sa
 
@@ -264,13 +292,29 @@ def test_creation_requires_current_human_turn_and_enabled_feature(creation_world
     forged = _create(world, session, owner_user_id="admin1", tables_mode="all")
     assert forged.status_code == 422, forged.text
     assert {error["loc"][-1] for error in forged.json()["detail"]} == {"owner_user_id", "tables_mode"}
-    blank_template_name = _create(world, session, name=" \t ", template_entity_id="builtin:sql-helper")
-    assert blank_template_name.status_code == 422, blank_template_name.text
-    assert blank_template_name.json()["detail"][0]["loc"][-1] == "name"
-    world.flags["chief_of_staff"] = False
+    world.flags["agent_chat_setup"] = False
     off = _create(world, session)
     assert off.status_code == 404, off.text
-    assert off.json()["detail"]["code"] == "chief_of_staff_disabled"
+    assert off.json()["detail"]["code"] == "agent_chat_setup_disabled"
+
+
+def test_nameless_request_from_a_slack_chat_gets_a_stable_generated_name(creation_world):
+    from app.api.broker import _mint_identity_jwt
+    from src.agent_chat_setup.names import GENERATED_AGENT_NAMES
+    from src.repositories import agents_repo
+
+    world = creation_world
+    session = _live_turn(world, surface="slack_dm")
+
+    headers = _auth(_mint_identity_jwt(session.id))
+    created = world.client.post(PATH, headers=headers, json={"key": "helper", "name": " "})
+    assert created.status_code == 201, created.text
+    agent = agents_repo().get_by_id(created.json()["agent_id"])
+    assert agent["name"] in GENERATED_AGENT_NAMES and agent["status"] == "ready"
+    assert not agent["system_prompt"]
+    replayed = world.client.post(PATH, headers=headers, json={"key": "helper", "name": " "})
+    assert replayed.status_code == 200, replayed.text
+    assert replayed.json()["name"] == agent["name"]
 
 
 @pytest.mark.parametrize("axis", ["knowledge", "plugins", "connections", "template"])
@@ -319,8 +363,21 @@ def test_source_agent_cannot_create_a_target_beyond_its_own_authority(creation_w
     assert refused.json()["detail"]["code"] == "scope_item_not_accessible"
     assert {row["id"] for row in agents_repo().list_for_user("owner1")} == before
     agents_repo().set_scope(world.agent_id, [(item_type, item_id)], granted_by="owner1")
+    if axis == "connections":
+        from src.repositories import agent_action_policy_repo
+
+        mcp_sources_repo().upsert(
+            id=item_id, name="Finance source", transport="http", url="https://example.com/mcp", scope="per_user"
+        )
+        agent_action_policy_repo().replace(world.agent_id, {"other-write": {}}, "owner1")
+        uncovered = _create(world, session, key="connection-outside-source-policy", **terms)
+        assert uncovered.status_code == 403, uncovered.text
+        assert uncovered.json()["detail"]["code"] == "scope_item_not_accessible"
+        agent_action_policy_repo().replace(world.agent_id, {"finance-read": {}, "other-write": {}}, "owner1")
     allowed = _create(world, session, key="allowed-after-source-grant", **terms)
     assert allowed.status_code == 201, allowed.text
     assert [(row["item_type"], row["item_id"]) for row in agents_repo().get_scope(allowed.json()["agent_id"])] == [
         (item_type, item_id)
     ]
+    if axis == "connections":
+        assert agent_action_policy_repo().policy_for_agent(allowed.json()["agent_id"]) == {"finance-read": {}}

@@ -1620,6 +1620,80 @@ def _validate_retention_section(sections: dict[str, dict[str, Any]]) -> None:
         )
 
 
+_EDGE_AUDIENCE_RE = re.compile(r"^[A-Za-z0-9._:/@+=-]{1,256}$")
+
+
+def _edge_https_url(label: str, value: str, *, allow_path: bool) -> Any:
+    from urllib.parse import urlsplit
+
+    try:
+        parts = urlsplit(value)
+        host = parts.hostname
+        _ = parts.port
+    except ValueError:
+        raise HTTPException(
+            status_code=422, detail=f"mcp_edge_identity.{label} must be an absolute https URL"
+        ) from None
+    if parts.scheme != "https" or not host:
+        raise HTTPException(status_code=422, detail=f"mcp_edge_identity.{label} must be an absolute https URL")
+    if parts.username is not None or parts.password is not None or "@" in parts.netloc:
+        raise HTTPException(status_code=422, detail=f"mcp_edge_identity.{label} must not carry credentials")
+    if parts.query or parts.fragment or "?" in value or "#" in value:
+        raise HTTPException(status_code=422, detail=f"mcp_edge_identity.{label} must not carry a query or fragment")
+    if not allow_path and parts.path not in ("", "/"):
+        raise HTTPException(status_code=422, detail=f"mcp_edge_identity.{label} must not carry a path")
+    try:
+        _ipaddress.ip_address(host)
+    except ValueError:
+        return parts
+    raise HTTPException(status_code=422, detail=f"mcp_edge_identity.{label} must use a host name, not an IP address")
+
+
+def _validate_mcp_edge_identity_section(sections: dict[str, dict[str, Any]]) -> None:
+    patch = sections.get("mcp_edge_identity")
+    if not isinstance(patch, dict):
+        return
+    from app import instance_config
+    from app.auth import mcp_edge_identity as edge
+
+    def effective(key: str) -> str:
+        if key in patch:
+            return str(patch[key] or "").strip()
+        return str(instance_config.get_value(edge.SECTION, key, default="") or "").strip()
+
+    for key in ("header", "request_id_header"):
+        name = effective(key)
+        if name and not edge.header_name(name):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"mcp_edge_identity.{key} must be an HTTP header name of 1-64 letters, digits and "
+                    "! # $ % & ' * + - . ^ _ ` | ~, other than Authorization, Proxy-Authorization or Cookie"
+                ),
+            )
+    jwks_url = effective("jwks_url")
+    if not jwks_url:
+        return
+    _edge_https_url("jwks_url", jwks_url, allow_path=True)
+    issuer = effective("issuer")
+    if not issuer:
+        raise HTTPException(status_code=422, detail="mcp_edge_identity.issuer is required with jwks_url")
+    _edge_https_url("issuer", issuer, allow_path=False)
+    audience = effective("audience")
+    if not _EDGE_AUDIENCE_RE.match(audience):
+        raise HTTPException(
+            status_code=422,
+            detail="mcp_edge_identity.audience must be 1-256 characters of letters, digits and . _ : / @ + = -",
+        )
+    try:
+        edge._fetch_jwks(jwks_url)
+    except edge.EdgeAssertionError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=f"mcp_edge_identity.jwks_url did not return a usable RSA key set ({exc})",
+        ) from None
+
+
 _BACKUP_SCHEDULE_MAX_LENGTH = 64
 _BACKUP_SCHEDULE_RE = re.compile(r"^[A-Za-z0-9*,:/~. _-]+$")
 _BACKUP_TABLE_LIST_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:[, ]+[A-Za-z_][A-Za-z0-9_]*)*$")
@@ -4150,6 +4224,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "issue_triage",
     "jira",
     "group_sources",
+    "mcp_edge_identity",
     # `retention` carries the opt-in retention-sweep windows
     # (`retention.<trail>_days`, `src/audit_retention.py`). Only
     # `web_journeys_days` is declared in `_KNOWN_FIELDS` (so the panel
@@ -4493,6 +4568,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "observability": "live",  # its one editable leaf, otlp.endpoint, is read per span and per export batch (src/observability/otel.py::configured_endpoint -> get_value), and the exporter rebuilds itself when it changed
     "jira": "live",
     "group_sources": "live",
+    "mcp_edge_identity": "live",
     "query": "live",
     "upload": "live",
     "agent_runtime": "live",
@@ -5521,6 +5597,45 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": "Only Entra groups whose mail (or display name, for a group without mail) starts with this are mirrored. Empty mirrors all.",
                 },
             },
+        },
+    },
+    "mcp_edge_identity": {
+        "header": {
+            "kind": "string",
+            "default": "Cf-Access-Jwt-Assertion",
+            "hint": "Request header in which the edge proxy forwards its signed identity assertion.",
+        },
+        "request_id_header": {
+            "kind": "string",
+            "default": "Cf-Ray",
+            "hint": "Request header carrying the edge's request id, recorded on each audited tool call.",
+        },
+        "jwks_url": {
+            "kind": "string",
+            "default": "",
+            "hint": "https URL of the edge's signing keys, e.g. https://<team>.cloudflareaccess.com/cdn-cgi/access/certs.",
+        },
+        "issuer": {
+            "kind": "string",
+            "default": "",
+            "hint": "Expected iss of the assertion, e.g. https://<team>.cloudflareaccess.com.",
+        },
+        "audience": {
+            "kind": "string",
+            "default": "",
+            "hint": "Expected aud of the assertion: the edge application in front of the MCP endpoint. Only assertions for this audience are trusted.",
+        },
+        "allowed_email_domains": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": "Email domains an assertion may name. The account must already exist and be active; none is created.",
+        },
+        "tool_allowlist": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": "MCP tools the edge client may list and call. Only read-only tools on this list are served.",
         },
     },
     "jira": {
@@ -8726,6 +8841,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "rejects such a PDF as a scan."
             ),
         },
+        "everyone_plugins_automatic": {
+            "kind": "bool",
+            "default": _flag_default("features", "everyone_plugins_automatic", False),
+            "hint": (
+                "A marketplace plugin granted to Everyone is in every account's stack and reaches their agents "
+                "without Agents use it in the Library. OFF keeps the opt-in for an Optional grant to Everyone."
+            ),
+        },
         "open_counts": {
             "kind": "bool",
             "default": _flag_default("features", "open_counts", False),
@@ -9279,9 +9402,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "grok_bot_skills", False),
             "hint": (
-                "On a Grok Bot computer, agnes update copies the skills of the person's "
-                "marketplace plugins into the Bot's own skill folder and keeps them current. "
-                "OFF by default: nothing is written there. The CLI learns the value from the "
+                "Rollout gate for Grok Bot: shows its tile and setup prompt on Home. A Bot copies "
+                "skills only when set up with the Copy my skills into the Bot option. "
+                "OFF by default: no tile and nothing is written. The CLI learns the value from the "
                 "X-Agnes-Accepts header on its next agnes update."
             ),
         },
@@ -9387,6 +9510,32 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "point. OFF by default. Takes effect on the next page load."
             ),
         },
+        "mcp_edge_identity": {
+            "kind": "bool",
+            "default": _flag_default("features", "mcp_edge_identity", False),
+            "hint": (
+                "The streamable MCP endpoint trusts a signed identity assertion from an identity-aware edge proxy "
+                "(configured in the mcp_edge_identity section) and serves that caller only allowlisted read-only "
+                "tools. OFF by default. Takes effect on the next request."
+            ),
+        },
+        "short_answers": {
+            "kind": "bool",
+            "default": _flag_default("features", "short_answers", False),
+            "hint": (
+                "Shorter chat answers: the default agent and agents with their own instructions lead with the answer "
+                "and stay under about 120 words unless asked for detail. OFF by default. Takes effect on the next "
+                "chat session."
+            ),
+        },
+        "agent_chat_setup": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_chat_setup", False),
+            "hint": (
+                "Create agents from chat: a person asks an agent in a live chat to create a new agent for them. "
+                "OFF by default. Takes effect on the next request."
+            ),
+        },
         "semantic_drafter_access": {
             "kind": "bool",
             "default": _flag_default("features", "semantic_drafter_access", False),
@@ -9474,6 +9623,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "A reply on an issue report whose support ticket was closed opens a follow-up ticket "
                 "instead of being refused. OFF by default. Turn it on only once the support intake "
                 "answers op rebind. Takes effect on the next reply."
+            ),
+        },
+        "memory_defined_term_guard": {
+            "kind": "bool",
+            "default": _flag_default("features", "memory_defined_term_guard", False),
+            "hint": (
+                "Knowledge naming an agreed metric or glossary term waits for a person, is not proposed to everyone, "
+                "and is offered to the metric's owner as a suggested change. OFF by default. Takes effect on the "
+                "next run of the improvement agent."
             ),
         },
         "memory_group_scoped_knowledge": {
@@ -12445,6 +12603,7 @@ def update_server_config(
 
     _validate_retention_section(request.sections)
     _validate_backup_section(request.sections)
+    _validate_mcp_edge_identity_section(request.sections)
     _validate_graph_section(request.sections)
     _validate_search_section(request.sections)
     _validate_certified_queries_section(request.sections)

@@ -112,31 +112,6 @@ export AGNES_TAG STATE_DIR COMPOSE_FILE SCHEDULER_API_TOKEN COMPOSE_PROFILES AGN
 
 STATE_DIR="${STATE_DIR:-/data/state}"
 
-if ! CHAT_PROVIDER=$(python3 - "$CHAT_PROVIDER" "$STATE_DIR/instance.yaml" <<'PY'
-import sys
-from pathlib import Path
-
-try:
-    provider = sys.argv[1].strip()
-    path = Path(sys.argv[2])
-    if not provider and path.exists():
-        import yaml
-
-        document = yaml.safe_load(path.read_text()) or {}
-        chat = document.get("chat", {}) or {}
-        value = chat.get("provider")
-        provider = value.strip() if isinstance(value, str) else ""
-    if provider and provider not in {"docker", "kai-agent"}:
-        raise ValueError("Invalid provider")
-    print(provider or "kai-agent")
-except Exception:
-    sys.exit(1)
-PY
-); then
-    logger -t agnes-auto-upgrade "cannot resolve chat provider from the deployment pin and writable configuration; keeping the running release"
-    exit 1
-fi
-
 # Per-instance upgrade freeze (TCRD-238). An admin sets it through
 # POST /api/admin/upgrade-freeze, which writes a UTC epoch into this marker
 # on the shared state disk — the same channel instance.yaml already rides,
@@ -170,6 +145,17 @@ fi
 # Used below when a role-split rolling recreate has to abort mid-rollout.
 [ -f /etc/agnes-watchdog.env ] && . /etc/agnes-watchdog.env
 WEBHOOK_URL="${WEBHOOK_URL:-}"
+
+send_rollout_alert() {
+    local msg="$1"
+    logger -t agnes-auto-upgrade "$msg"
+    [ -n "$WEBHOOK_URL" ] || return 0
+    local esc
+    esc=$(printf '%s' "$msg" | sed 's/\\/\\\\/g; s/"/\\"/g' | awk '{printf "%s\\n", $0}')
+    curl -sf -m 10 -X POST -H 'Content-Type: application/json' \
+        -d "{\"text\": \"$esc\"}" "$WEBHOOK_URL" >/dev/null 2>&1 \
+        || logger -t agnes-auto-upgrade "webhook send failed"
+}
 
 # Fail-fast guard: if the VM has a config disk attached, it MUST be
 # mounted at $STATE_DIR before any container action. Otherwise the
@@ -429,6 +415,75 @@ hash_config_files() {
 # the tick-level equivalent of the old fetch's network-blip fallback.
 docker pull "$IMAGE" >/dev/null 2>&1 \
   || logger -t agnes-auto-upgrade "WARN: docker pull $IMAGE failed — refreshing host artifacts from the locally available image"
+CHAT_PROVIDER=$(printf '%s' "$CHAT_PROVIDER" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+PROVIDER_ERROR=""
+if [ -z "$CHAT_PROVIDER" ]; then
+    if ! CHAT_PROVIDER=$(docker run --rm --network none -i \
+        --mount "type=bind,src=$STATE_DIR,dst=$STATE_DIR,readonly" \
+        --entrypoint python "$IMAGE" - "$STATE_DIR/instance.yaml" 2>/dev/null <<'PY'
+import sys
+from pathlib import Path
+
+def refuse(reason):
+    print(reason)
+    sys.exit(1)
+
+try:
+    import yaml
+except ImportError:
+    refuse("dependency")
+
+path = Path(sys.argv[1])
+try:
+    document = yaml.safe_load(path.read_text())
+except FileNotFoundError:
+    if path.is_symlink():
+        refuse("unreadable")
+    document = None
+except OSError:
+    refuse("unreadable")
+except (yaml.YAMLError, UnicodeError):
+    refuse("invalid")
+
+if document is None:
+    document = {}
+if not isinstance(document, dict):
+    refuse("invalid")
+chat = document.get("chat")
+if chat is None:
+    chat = {}
+if not isinstance(chat, dict):
+    refuse("invalid")
+provider = chat.get("provider")
+if provider is None:
+    provider = ""
+if not isinstance(provider, str):
+    refuse("invalid")
+provider = provider.strip()
+if provider and provider not in {"docker", "kai-agent"}:
+    refuse("unsupported")
+print(provider or "kai-agent")
+PY
+    ); then
+        PROVIDER_ERROR="$CHAT_PROVIDER"
+        [ -n "$PROVIDER_ERROR" ] || PROVIDER_ERROR=runtime
+    fi
+fi
+if [ -z "$PROVIDER_ERROR" ]; then
+    case "$CHAT_PROVIDER" in docker|kai-agent) ;; *) PROVIDER_ERROR=unsupported ;; esac
+fi
+if [ -n "$PROVIDER_ERROR" ]; then
+    case "$PROVIDER_ERROR" in
+        dependency) PROVIDER_ERROR="application image is missing the PyYAML dependency; restore the supported application image" ;;
+        unreadable) PROVIDER_ERROR="writable instance.yaml is unreadable; verify the state mount and application-user read permissions" ;;
+        invalid) PROVIDER_ERROR="writable instance.yaml is invalid; correct its YAML mapping and chat.provider string" ;;
+        unsupported) PROVIDER_ERROR="chat provider is unsupported; set the deployment pin or writable chat.provider to docker or kai-agent" ;;
+        *) PROVIDER_ERROR="provider runtime could not start; verify the pinned application image, Docker daemon and read-only state mount" ;;
+    esac
+    send_rollout_alert "agnes-auto-upgrade: $PROVIDER_ERROR; keeping the running release"
+    exit 1
+fi
+
 EXTRACT_CID=$(docker create "$IMAGE" 2>/dev/null || true)
 if [ -n "$EXTRACT_CID" ]; then
   # The container lives until the end of the tick — the self-update at
@@ -967,20 +1022,6 @@ wait_for_readyz() {
     done
 }
 
-# send_rollout_alert: same shared webhook config + JSON-escaping as
-# agnes-watchdog.sh / agnes-db-backup.sh (Slack/Google-Chat compatible
-# `{"text": "..."}` POST). Always logs; only POSTs when WEBHOOK_URL is set.
-send_rollout_alert() {
-    local msg="$1"
-    logger -t agnes-auto-upgrade "$msg"
-    [ -n "$WEBHOOK_URL" ] || return 0
-    local esc
-    esc=$(printf '%s' "$msg" | sed 's/\\/\\\\/g; s/"/\\"/g' | awk '{printf "%s\\n", $0}')
-    curl -sf -m 10 -X POST -H 'Content-Type: application/json' \
-        -d "{\"text\": \"$esc\"}" "$WEBHOOK_URL" >/dev/null 2>&1 \
-        || logger -t agnes-auto-upgrade "webhook send failed"
-}
-
 # recreate_role_split: worker + gateway recreate together first (they sit
 # behind no load balancer, so no readyz gate buys anything for them); the
 # api replicas passed as args then recreate ONE AT A TIME, each gated on
@@ -1100,23 +1141,35 @@ if [ "${#API_REPLICAS[@]}" -ge 1 ]; then
     # them is a valid drift reference; `worker` is never gated behind the
     # tls/gcplogs profile logic above, unlike `app` itself under mtier
     # (profiles: ["standalone"], never started there).
-    DRIFT_REF_SERVICE=worker
+    DRIFT_REF_SERVICES=(worker)
 else
     ROLE_SPLIT=0
-    DRIFT_REF_SERVICE=app
+    DRIFT_REF_SERVICES=(app)
+    _services=$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} config --services 2>/dev/null || true)
+    if ! grep -qx app <<<"$_services" && grep -qx worker <<<"$_services"; then
+        DRIFT_REF_SERVICES=()
+        while IFS= read -r _ref_svc; do
+            [ -n "$_ref_svc" ] && DRIFT_REF_SERVICES+=("$_ref_svc")
+        done < <(grep -xE 'api|gateway|worker|worker-[a-z0-9-]+' <<<"$_services" || true)
+    fi
 fi
 
 TAG_ID=$(docker images --no-trunc --format '{{.ID}}' "$IMAGE" | head -1)
-RUNNING_CID=$(docker compose ps -q "$DRIFT_REF_SERVICE" 2>/dev/null | head -1)
-RUNNING_ID=""
-if [ -n "$RUNNING_CID" ]; then
-    RUNNING_ID=$(docker inspect --format '{{.Image}}' "$RUNNING_CID" 2>/dev/null || true)
-fi
 # No local tag image (pull failed on a fresh host) → nothing to compare,
 # skip. No running reference container → recreate (compose up starts it).
 IMAGE_DRIFT=0
-if [ -n "$TAG_ID" ] && [ "$RUNNING_ID" != "$TAG_ID" ]; then
-    IMAGE_DRIFT=1
+if [ -n "$TAG_ID" ]; then
+    for _ref_svc in "${DRIFT_REF_SERVICES[@]}"; do
+        RUNNING_CID=$(docker compose ps -q "$_ref_svc" 2>/dev/null | head -1)
+        RUNNING_ID=""
+        if [ -n "$RUNNING_CID" ]; then
+            RUNNING_ID=$(docker inspect --format '{{.Image}}' "$RUNNING_CID" 2>/dev/null || true)
+        fi
+        if [ "$RUNNING_ID" != "$TAG_ID" ]; then
+            IMAGE_DRIFT=1
+            break
+        fi
+    done
 fi
 
 # Config drift had the same lost-defer hole — the re-fetch above already

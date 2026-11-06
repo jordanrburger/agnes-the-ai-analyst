@@ -32845,9 +32845,10 @@ export interface paths {
         put?: never;
         /**
          * Create From Conversation
-         * @description Create a ready, selected-scope agent for the original human in their live web conversation.
+         * @description Create a ready, selected-scope agent for the original human in their live chat (web, Slack or Teams).
          *
          *     The server verifies the current human message and refuses unattended, delegated and shared sessions.
+         *     `name` and `instructions` are optional: without a name the agent gets a generated one, the same on retry.
          *     `key` identifies this creation within that human message; an identical retry returns the same agent
          *     and main conversation. Changed terms under the same key return `409 idempotency_conflict`.
          *     Requested resources must be available to both the human and the current agent session.
@@ -49765,6 +49766,8 @@ export interface components {
             slug: string;
             /** Url */
             url: string;
+            /** Web Url */
+            web_url?: string | null;
         };
         /** ConversationalAgentRequest */
         ConversationalAgentRequest: {
@@ -49773,13 +49776,13 @@ export interface components {
             /** Description */
             description?: string | null;
             /** Instructions */
-            instructions: string;
+            instructions?: string | null;
             /** Key */
             key: string;
             /** Knowledge */
             knowledge?: string[];
             /** Name */
-            name: string;
+            name?: string | null;
             /** Plugins */
             plugins?: string[];
             /** Role */
@@ -155040,6 +155043,15 @@ export interface operations {
             };
         };
         responses: {
+            /** @description An earlier creation under the same key, replayed or resumed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationalAgentOut"];
+                };
+            };
             /** @description Successful Response */
             201: {
                 headers: {

@@ -36219,6 +36219,17 @@
           "url": {
             "title": "Url",
             "type": "string"
+          },
+          "web_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Web Url"
           }
         },
         "required": [
@@ -36256,10 +36267,16 @@
             "title": "Description"
           },
           "instructions": {
-            "maxLength": 20000,
-            "minLength": 1,
-            "title": "Instructions",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 20000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instructions"
           },
           "key": {
             "maxLength": 64,
@@ -36277,10 +36294,16 @@
             "type": "array"
           },
           "name": {
-            "maxLength": 120,
-            "minLength": 1,
-            "title": "Name",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
           },
           "plugins": {
             "items": {
@@ -36327,9 +36350,7 @@
           }
         },
         "required": [
-          "key",
-          "name",
-          "instructions"
+          "key"
         ],
         "title": "ConversationalAgentRequest",
         "type": "object"
@@ -240598,7 +240619,7 @@
     },
     "/api/v1/conversational-agents": {
       "post": {
-        "description": "Create a ready, selected-scope agent for the original human in their live web conversation.\n\nThe server verifies the current human message and refuses unattended, delegated and shared sessions.\n`key` identifies this creation within that human message; an identical retry returns the same agent\nand main conversation. Changed terms under the same key return `409 idempotency_conflict`.\nRequested resources must be available to both the human and the current agent session.\nNo owner, scope modes, model policy, credentials, approvals or unattended permissions are accepted.",
+        "description": "Create a ready, selected-scope agent for the original human in their live chat (web, Slack or Teams).\n\nThe server verifies the current human message and refuses unattended, delegated and shared sessions.\n`name` and `instructions` are optional: without a name the agent gets a generated one, the same on retry.\n`key` identifies this creation within that human message; an identical retry returns the same agent\nand main conversation. Changed terms under the same key return `409 idempotency_conflict`.\nRequested resources must be available to both the human and the current agent session.\nNo owner, scope modes, model policy, credentials, approvals or unattended permissions are accepted.",
         "operationId": "create_from_conversation_api_v1_conversational_agents_post",
         "parameters": [
           {
@@ -240629,6 +240650,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationalAgentOut"
+                }
+              }
+            },
+            "description": "An earlier creation under the same key, replayed or resumed"
+          },
           "201": {
             "content": {
               "application/json": {

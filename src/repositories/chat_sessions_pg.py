@@ -978,7 +978,7 @@ class ChatSessionPgRepository:
             lock_privacy_on(conn, exclusive=True)
             session_ids = list(
                 conn.execute(
-                    sa.text("SELECT id FROM chat_sessions WHERE lower(user_email)=lower(:ue)"), {"ue": user_email}
+                    sa.text("SELECT id FROM chat_sessions WHERE user_email = :ue"), {"ue": user_email}
                 ).scalars()
             )
             scrub_bindings_on(conn, session_ids=session_ids)

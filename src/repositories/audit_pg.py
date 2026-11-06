@@ -465,6 +465,7 @@ class AuditPgRepository:
         self,
         resources: List[str],
         limit: int = 100,
+        actions: Optional[List[str]] = None,
     ) -> List[Dict[str, Any]]:
         if not resources:
             return []
@@ -474,7 +475,15 @@ class AuditPgRepository:
             k = f"resource_{i}"
             in_keys.append(f":{k}")
             params[k] = r
-        sql = f"SELECT * FROM audit_log WHERE resource IN ({','.join(in_keys)}) ORDER BY timestamp DESC LIMIT :limit"
+        action_clause = ""
+        if actions:
+            action_keys: List[str] = []
+            for i, a in enumerate(actions):
+                k = f"action_{i}"
+                action_keys.append(f":{k}")
+                params[k] = a
+            action_clause = f" AND action IN ({','.join(action_keys)})"
+        sql = f"SELECT * FROM audit_log WHERE resource IN ({','.join(in_keys)}){action_clause} ORDER BY timestamp DESC LIMIT :limit"
         with self._engine.connect() as conn:
             result = conn.execute(sa.text(sql), params)
             return [dict(r._mapping) for r in result]

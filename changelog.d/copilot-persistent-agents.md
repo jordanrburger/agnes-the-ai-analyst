@@ -25,3 +25,5 @@
 - Queued questions, Stop controls, history refreshes and task updates remain consistent after connection interruptions.
 - Permanent conversation or account deletion removes background-work text while preserving accounting totals. Temporary rollout pauses retain result delivery without exhausting its attempts.
 - Native sandbox and matching sidecar readiness are checked before adopting a gateway that depends on their runtime contract; private base overrides support customer registries.
+- Automatic upgrades resolve writable chat configuration through the supported application image and report actionable failures, without requiring a YAML library on the host.
+- Opportunistic cleanup of abandoned background work no longer aborts ordinary result delivery on lock contention. Permanent deletion keeps scrubbing and deletion scoped to the same account, including legacy case-variant accounts.

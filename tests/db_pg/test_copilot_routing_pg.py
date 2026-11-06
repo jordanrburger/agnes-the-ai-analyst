@@ -4094,3 +4094,62 @@ def test_broker_enforces_routing_transitions_and_rejects_ungoverned_batches(rout
         assert [item["model"] for item in observed] == ["claude-haiku-5-5", "claude-opus-5-5", "claude-opus-5-5"]
 
     asyncio.run(run())
+
+
+def test_account_session_deletion_preserves_the_case_variant_accounts_background_binding(fixed_app):
+    from app.chat.persistence import ChatRepository
+    from app.chat.types import Surface
+    from src.models.copilot_background_runs import CopilotBackgroundRun
+    from src.repositories import copilot_background_runs_repo
+
+    _app, parent, _settings, engine = fixed_app
+    sibling_email = parent.user_email.replace("route", "Route")
+    users_repo().create("case-sibling", sibling_email, "Case sibling")
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO agents(id,owner_user_id,name,slug) "
+                "VALUES ('case-agent','case-sibling','Case sibling','case-sibling')"
+            )
+        )
+    sibling = chat_session_repo().create_session(user_email=sibling_email, surface=Surface.WEB, agent_id="case-agent")
+    chats = ChatRepository(None)
+    for label, session, actor, agent in (
+        ("target", parent, "route-owner", "route-agent"),
+        ("sibling", sibling, "case-sibling", "case-agent"),
+    ):
+        chats.append_message(session_id=session.id, role="user", content=f"Private {label} message")
+        with engine.begin() as conn:
+            conn.execute(
+                sa.insert(CopilotBackgroundRun).values(
+                    job_id=f"case-{label}-job",
+                    run_id=f"case-{label}-run",
+                    parent_session_id=session.id,
+                    parent_turn_id=f"case-{label}-turn",
+                    actor_user_id=actor,
+                    agent_id=agent,
+                    invocation_id=f"case-{label}-invocation",
+                    goal_digest="a" * 64,
+                    owner_gateway="route-gateway",
+                    owner_generation=1,
+                    sandbox_id=f"case-{label}-sandbox",
+                    runner_pid=42,
+                    limits={"max_turns": 2},
+                    current_session_id=session.id,
+                    session_ids=[session.id],
+                    updates=[{"text": f"Private {label} instructions"}],
+                )
+            )
+    bindings = copilot_background_runs_repo()
+    sibling_before = bindings.get_for_job("case-sibling-job")
+    assert chat_session_repo().hard_delete_user_sessions(parent.user_email) == 1
+    assert chat_session_repo().get_session(parent.id) is None
+    assert chats.list_messages(parent.id) == []
+    target_after = bindings.get_for_job("case-target-job")
+    assert target_after["actor_user_id"] == ""
+    assert target_after["updates"] == []
+    assert target_after["stop_requested_at"] is not None
+    assert chat_session_repo().get_session(sibling.id).user_email == sibling_email
+    assert [message.content for message in chats.list_messages(sibling.id)] == ["Private sibling message"]
+    assert bindings.get_for_job("case-sibling-job") == sibling_before
+    assert users_repo().get_by_id("case-sibling")["email"] == sibling_email

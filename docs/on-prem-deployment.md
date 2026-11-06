@@ -885,6 +885,14 @@ applies even when its rollout is off. Extract the candidate's host bundle and
 prepare its matching sandbox before application adoption, using the private-base
 credentials described under [Chat](#chat).
 
+Automatic upgrades resolve the chat provider from the `AGNES_CHAT_PROVIDER`
+deployment pin first, then the writable `${STATE_DIR}/instance.yaml`, defaulting
+to `kai-agent` when neither specifies a provider. YAML is read in the selected
+application image with a read-only state mount; host Python needs no PyYAML and
+the serving API need not be healthy. An unreadable or invalid configuration,
+unsupported provider, or unavailable parser runtime holds the running release
+and sends the configured upgrade alert with a corrective action.
+
 With the Postgres compose overlays from Phase 2, pull the candidate and run its
 one-shot migration while the previous application still serves:
 
@@ -1629,6 +1637,7 @@ cannot work for them. Templates are in
 | Stripe MCP (`mcp.stripe.com`) and OAuth (`access.stripe.com`) | only for a configured Stripe MCP source: discovery, client registration, token exchange and refresh, tool discovery and tool calls; calls use the signed-in user's credential and send the tool's arguments | Leave the Stripe source unconfigured or disabled. |
 | Intercom MCP and OAuth (`mcp.intercom.com` for US workspaces, `mcp.eu.intercom.com` for EU workspaces) | only for a configured Intercom MCP source: discovery, client registration, token exchange and refresh, tool discovery and tool calls; calls use the signed-in user's credential and send the tool's arguments | Leave the Intercom source unconfigured or disabled. Allow the host for the selected workspace region only. |
 | Google OAuth token endpoint (`oauth2.googleapis.com`) and BigQuery API (`bigquery.googleapis.com`), per person | only with a BigQuery source in `passthrough` enforcement mode: each person's token exchange, refresh and revocation, and their queries | Use `service` mode, or no BigQuery source. |
+| The signing keys of an identity-aware edge proxy (the host in `mcp_edge_identity.jwks_url`, for Cloudflare Access `<team>.cloudflareaccess.com`) | Only with the `mcp_edge_identity` switch on and a key URL set: the API process fetches the public signing keys over HTTPS, caches them for five minutes and refetches on an unknown key id; and once when an admin saves the `mcp_edge_identity` section. Never the assertion or any user data | Leave the switch off. |
 | Your Okta org (`https://<your-okta-domain>`) | only when the Okta group source is turned on; about one token request an hour; one or more API calls per active user every 15 minutes | Leave the group source off. |
 | Microsoft Graph (`graph.microsoft.com`) | only when Entra group sync is on (`auth.microsoft.group_sync_enabled` for the `microsoft` provider, `auth.sso.group_sync_enabled` for the `sso` provider's `entra` preset): one `GET /me/transitiveMemberOf` call, paged, per sign-in, with the signed-in user's delegated token | Leave both group-sync switches off; groups are then assigned by an admin. |
 | Microsoft Graph (`graph.microsoft.com`) and the Microsoft token endpoint (`login.microsoftonline.com`) | only when the Entra group source is turned on: one token request an hour, and per active user every 15 minutes one user lookup plus one group listing request per 999 groups, all against your own tenant | Leave the group source off. |

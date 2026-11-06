@@ -787,6 +787,50 @@ def test_delivery_lease_is_exclusive_and_recoverable(env):
     assert row["status"] == "delivered" and row["delivered_at"] is not None and row["claim_token"] is None
 
 
+@pytest.mark.parametrize("contention", ["privacy", "binding"])
+def test_delivery_lease_continues_while_orphan_cleanup_is_contended(env, contention):
+    from src.repositories.copilot_background_runs_pg import lock_privacy_on
+
+    background, authority, orphan = _background_admitted(env)
+    background.add_update(authority, "private_update", "Private background instructions")
+    _seed_delivery(env)
+    with env.engine.begin() as conn:
+        conn.execute(
+            sa.text("DELETE FROM chat_sessions WHERE id=:parent"),
+            {"parent": authority["parent_session_id"]},
+        )
+    with env.engine.begin() as held:
+        if contention == "privacy":
+            lock_privacy_on(held)
+        else:
+            held.execute(
+                sa.text("SELECT job_id FROM copilot_background_runs WHERE job_id=:job FOR UPDATE"),
+                {"job": orphan["id"]},
+            )
+        leased = env.repo.lease_due_deliveries(10, 60)
+        assert [(row["id"], row["attempts"]) for row in leased] == [("d_wh_1", 1)]
+        assert leased[0]["claim_token"]
+        retained = background.get_for_job(orphan["id"])
+        assert retained["parent_session_id"] == authority["parent_session_id"]
+        assert retained["updates"][0]["text"] == "Private background instructions"
+    assert env.repo.lease_due_deliveries(10, 60) == []
+    retained = background.get_for_job(orphan["id"])
+    assert retained["parent_session_id"] == "deleted:" + orphan["id"]
+    assert (retained["actor_user_id"], retained["agent_id"], retained["updates"], retained["limits"]) == (
+        "",
+        "",
+        [],
+        {},
+    )
+    with env.engine.connect() as conn:
+        delivery = conn.execute(sa.text("SELECT * FROM agent_job_deliveries WHERE id='d_wh_1'")).mappings().one()
+    assert (delivery["status"], delivery["attempts"], delivery["claim_token"]) == (
+        "pending",
+        1,
+        leased[0]["claim_token"],
+    )
+
+
 def test_delivery_retry_and_dead_are_token_fenced(env):
     _seed_delivery(env)
     leased = env.repo.lease_due_deliveries(10, 60)[0]

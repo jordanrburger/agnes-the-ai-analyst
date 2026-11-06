@@ -222,23 +222,30 @@ def test_fulfill_is_equivalent_to_put(repo):
     assert row["status_code"] == 201
 
 
-def test_operation_receipt_keeps_the_first_hash_and_progress_until_fulfilled(repo):
-    progress = '{"agent_id":"stable-agent","phase":"creating"}'
-    first = repo.reserve_operation("create", "owner", "source", "first-hash", progress)
-    competing = repo.reserve_operation("create", "owner", "source", "changed-hash", '{"agent_id":"other"}')
-    assert first == competing
-    assert first["response_body"] == progress and first["request_hash"] == "first-hash"
-    assert first["expires_at"] is None
-    assert repo.purge_expired() == 0
-    repo.fulfill("create", "owner", "source", "first-hash", '{"agent_id":"stable-agent"}', 201, 60)
-    completed = repo.reserve_operation("create", "owner", "source", "first-hash", progress)
-    assert completed["status_code"] == 201 and completed["expires_at"] is not None
-
-
-def test_operation_receipt_recovers_only_a_matching_unfulfilled_reservation(repo):
-    assert repo.reserve("interrupted", "owner", "source", "original-hash")
-    refused = repo.reserve_operation("interrupted", "owner", "source", "changed-hash", "new", "recovering")
-    assert refused["request_hash"] == "original-hash" and refused["response_body"] is None
-    recovered = repo.reserve_operation("interrupted", "owner", "source", "original-hash", "new", "recovering")
-    assert recovered["request_hash"] == "original-hash" and recovered["response_body"] == "recovering"
-    assert recovered["expires_at"] is None
+def test_reserve_operation_admits_one_writer_until_released_or_expired(repo):
+    args = ("op-1", "owner-1", "agent-1", "hash-1")
+    first = repo.reserve_operation(*args, '{"claim": "a"}', '{"claim": "recovered"}', 120)
+    assert first["claimed"] and first["response_body"] == '{"claim": "a"}'
+    overlapping = repo.reserve_operation(*args, '{"claim": "b"}', '{"claim": "recovered"}', 120)
+    assert not overlapping["claimed"] and overlapping["response_body"] == '{"claim": "a"}'
+    other_terms = repo.reserve_operation("op-1", "owner-1", "agent-1", "hash-2", "{}", "{}", 120)
+    assert not other_terms["claimed"] and other_terms["request_hash"] == "hash-1"
+    repo.release_operation("op-1", "owner-1", "agent-1", first["claim"])
+    resumed = repo.reserve_operation(*args, '{"claim": "c"}', '{"claim": "recovered"}', 120)
+    assert resumed["claimed"] and resumed["response_body"] == '{"claim": "a"}'
+    assert repo.renew_operation("op-1", "owner-1", "agent-1", first["claim"], 120) is None
+    renewed = repo.renew_operation("op-1", "owner-1", "agent-1", resumed["claim"], 120, '{"claim": "written"}')
+    assert renewed is not None
+    assert repo.reserve_operation(*args, "{}", "{}", 120)["response_body"] == '{"claim": "written"}'
+    resumed = {**resumed, "claim": renewed}
+    repo.release_operation("op-1", "owner-1", "agent-1", first["claim"])
+    assert not repo.reserve_operation(*args, "{}", "{}", 120)["claimed"]
+    stale = repo.reserve_operation("op-2", "owner-1", "agent-1", "hash-1", "{}", "{}", -1)
+    taken_over = repo.reserve_operation("op-2", "owner-1", "agent-1", "hash-1", "{}", "{}", 120)
+    assert taken_over["claimed"]
+    repo.release_operation("op-2", "owner-1", "agent-1", stale["claim"])
+    assert not repo.reserve_operation("op-2", "owner-1", "agent-1", "hash-1", "{}", "{}", 120)["claimed"]
+    repo.fulfill(*args, '{"done": true}', 201, 3600)
+    repo.release_operation("op-1", "owner-1", "agent-1", resumed["claim"])
+    done = repo.reserve_operation(*args, "{}", "{}", 120)
+    assert not done["claimed"] and done["status_code"] == 201 and done["response_body"] == '{"done": true}'

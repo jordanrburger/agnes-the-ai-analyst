@@ -59,6 +59,7 @@ set -euo pipefail
 
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
 script=$repo_root/scripts/ops/agnes-auto-upgrade.sh
+runtime_python=$(command -v python3)
 
 fail() {
     echo "FAIL: $*"
@@ -85,6 +86,9 @@ line_num() {
 build_fake_bin() {
     local dir=$1
     mkdir -p "$dir"
+    printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$runtime_python" > "$dir/runtime-python"
+    printf '#!/usr/bin/env bash\nexec %q -S "$@"\n' "$runtime_python" > "$dir/python3"
+    chmod +x "$dir/python3" "$dir/runtime-python"
 
     cat > "$dir/docker" <<'FAKE'
 #!/usr/bin/env bash
@@ -120,6 +124,12 @@ if [ "${1:-}" = "compose" ]; then
             exit "${FAKE_MIGRATE_RC:-0}"
             ;;
         ps)
+            if [ "${FAKE_CID_PER_SERVICE:-0}" = "1" ]; then
+                svc="${*: -1}"
+                stopped_var="FAKE_STOPPED_${svc//-/_}"
+                [ "${!stopped_var:-0}" = "1" ] || echo "cid_$svc"
+                exit 0
+            fi
             echo "${FAKE_RUNNING_CID:-runningcid123}"
             exit 0
             ;;
@@ -155,6 +165,43 @@ if [ "${1:-}" = "compose" ]; then
     esac
 else
     case "${1:-}" in
+        run)
+            [ "${FAKE_PROVIDER_RUNTIME_RC:-0}" = 0 ] || exit "$FAKE_PROVIDER_RUNTIME_RC"
+            state_path=""
+            while [ "$#" -gt 0 ]; do
+                case "$1" in
+                    --mount)
+                        state_mount="${2#type=bind,src=}"
+                        state_path="${state_mount%%,dst=*}"
+                        state_mount="${state_mount#*,dst=}"
+                        state_mount="${state_mount%,readonly}"
+                        shift 2
+                        ;;
+                    -) shift; break ;;
+                    *) shift ;;
+                esac
+            done
+            if [ -n "$state_path" ]; then
+                case "${1:-}" in
+                    "$state_mount"/*) config_path="$state_path${1#"$state_mount"}" ;;
+                    *) exit 125 ;;
+                esac
+                if [ -L "$config_path" ]; then
+                    link_target=$(readlink "$config_path")
+                    case "$link_target" in
+                        "$state_mount"/*) config_path="$state_path${link_target#"$state_mount"}" ;;
+                        /*)
+                            config_path="$READYZ_STATE_DIR/unmounted-instance.yaml"
+                            ln -s "$READYZ_STATE_DIR/unmounted-target.yaml" "$config_path"
+                            ;;
+                    esac
+                fi
+                python_args=()
+                [ "${FAKE_PROVIDER_MISSING_YAML:-0}" = 1 ] && python_args+=(-S)
+                exec "$(dirname "$0")/runtime-python" "${python_args[@]}" - "$config_path"
+            fi
+            exit 0
+            ;;
         images)
             echo "${FAKE_TAG_ID:-sha256:newimage000}"
             exit 0
@@ -167,6 +214,13 @@ else
         inspect)
             if [ "${2:-}" = "-f" ] && [ "${3:-}" = "{{.Image}}" ]; then
                 printf '%s\n' ${FAKE_GC_IN_USE:-}
+                exit 0
+            fi
+            cid="${*: -1}"
+            if [ "${cid#cid_}" != "$cid" ]; then
+                image_var="FAKE_IMAGE_${cid#cid_}"
+                image_var="${image_var//-/_}"
+                echo "${!image_var:-${FAKE_RUNNING_IMAGE_ID:-sha256:oldimage000}}"
                 exit 0
             fi
             echo "${FAKE_RUNNING_IMAGE_ID:-sha256:oldimage000}"
@@ -1050,6 +1104,62 @@ grep -qF -- "--force-recreate caddy" "$transcript" \
 echo "OK: S — a caddy serving the host Caddyfile is left alone"
 rm -rf "$tmp"
 
+
+run_scenario T
+rc=0
+TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
+    READYZ_STATE_DIR="$readyz_state_dir" \
+    FAKE_TOPOLOGY=role_split \
+    FAKE_API_REPLICA_LIST=api \
+    FAKE_TAG_ID=sha256:sameimage000 \
+    FAKE_RUNNING_IMAGE_ID=sha256:sameimage000 \
+    WEBHOOK_URL="" \
+    PATH="$fake_bin:$PATH" \
+    bash "$sandboxed" || rc=$?
+[ "$rc" -eq 0 ] || fail "T: a no-drift tick must exit 0 (got $rc)"
+grep -qF "docker compose ps -q worker" "$transcript" \
+    || fail "T: without an app service the drift reference must be 'worker'"
+grep -qF "docker compose ps -q app" "$transcript" \
+    && fail "T: an app service the compose config does not define must not be the drift reference"
+grep -qF "docker compose up -d" "$transcript" \
+    && fail "T: nothing may be recreated when the worker already runs the tagged image"
+echo "OK: T — a role split with one api service and no app compares the worker, so a quiet tick stays quiet"
+rm -rf "$tmp"
+
+run_one_api_tick() {
+    rc=0
+    : > "$transcript"
+    TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
+        READYZ_STATE_DIR="$readyz_state_dir" \
+        FAKE_TOPOLOGY=role_split \
+        FAKE_API_REPLICA_LIST=api \
+        FAKE_CID_PER_SERVICE=1 \
+        FAKE_TAG_ID=sha256:sameimage000 \
+        FAKE_IMAGE_worker=sha256:sameimage000 \
+        FAKE_IMAGE_gateway=sha256:sameimage000 \
+        WEBHOOK_URL="" \
+        PATH="$fake_bin:$PATH" \
+        "$@" bash "$sandboxed" || rc=$?
+}
+
+run_scenario U
+run_one_api_tick env FAKE_IMAGE_api=sha256:oldimage000
+[ "$rc" -eq 0 ] || fail "U1: the tick must exit 0 (got $rc)"
+grep -qF "docker compose ps -q api" "$transcript" \
+    || fail "U1: without an app service the api must be compared too"
+grep -qF "docker compose up -d" "$transcript" \
+    || fail "U1: an api left on the old image after a partial upgrade must be recreated"
+
+run_one_api_tick env FAKE_IMAGE_api=sha256:sameimage000 FAKE_STOPPED_api=1
+grep -qF "docker compose up -d" "$transcript" \
+    || fail "U2: a stopped api must be started even when the worker runs the tagged image"
+
+run_one_api_tick env FAKE_IMAGE_api=sha256:sameimage000
+grep -qF "docker compose up -d" "$transcript" \
+    && fail "U3: nothing may be recreated when every app-image service runs the tagged image"
+echo "OK: U — without an app service every app-image service is compared, so a stale or stopped api is repaired"
+rm -rf "$tmp"
+
 run_scenario P
 run_premigrate_tick() {
     rc=0
@@ -1099,13 +1209,62 @@ grep -qF "docker compose up -d" "$transcript" \
 echo "OK: P — a failed pre-migration holds the running stack, alerts once, and a new image retries"
 rm -rf "$tmp"
 
+for provider_case in absolute-state-symlink kai default pin-kai malformed unreadable unsupported invalid-shape invalid-type missing-yaml runtime-unavailable; do
+    run_scenario "provider-$provider_case"
+    provider_error=""
+    case "$provider_case" in
+        absolute-state-symlink)
+            printf 'chat:\n  provider: kai-agent\n' > "$tmp/opt/agnes/state/config.yaml"
+            ln -s "$tmp/opt/agnes/state/config.yaml" "$tmp/opt/agnes/state/instance.yaml"
+            ;;
+        kai|missing-yaml|runtime-unavailable) printf 'chat:\n  provider: " kai-agent "\n' > "$tmp/opt/agnes/state/instance.yaml" ;;
+        default) printf 'chat: {}\n' > "$tmp/opt/agnes/state/instance.yaml" ;;
+        pin-kai)
+            printf 'AGNES_CHAT_PROVIDER=" kai-agent "\n' >> "$tmp/opt/agnes/.env"
+            printf 'chat:\n  provider: docker\n' > "$tmp/opt/agnes/state/instance.yaml"
+            ;;
+        malformed) printf 'chat: [secret-sentinel\n' > "$tmp/opt/agnes/state/instance.yaml"; provider_error=invalid ;;
+        unreadable) mkdir "$tmp/opt/agnes/state/instance.yaml"; provider_error=unreadable ;;
+        unsupported) printf 'chat:\n  provider: secret-sentinel\n' > "$tmp/opt/agnes/state/instance.yaml"; provider_error=unsupported ;;
+        invalid-shape) printf 'chat: [secret-sentinel]\n' > "$tmp/opt/agnes/state/instance.yaml"; provider_error=invalid ;;
+        invalid-type) printf 'chat:\n  provider: 123\n' > "$tmp/opt/agnes/state/instance.yaml"; provider_error=invalid ;;
+    esac
+    missing_yaml=0
+    runtime_rc=0
+    if [ "$provider_case" = missing-yaml ]; then missing_yaml=1; provider_error=dependency; fi
+    if [ "$provider_case" = runtime-unavailable ]; then runtime_rc=125; provider_error=runtime; fi
+    rc=0
+    TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
+        READYZ_STATE_DIR="$readyz_state_dir" FAKE_TOPOLOGY=single \
+        FAKE_PROVIDER_MISSING_YAML="$missing_yaml" FAKE_PROVIDER_RUNTIME_RC="$runtime_rc" \
+        WEBHOOK_URL="http://hook.invalid/x" PATH="$fake_bin:$PATH" \
+        bash "$sandboxed" || rc=$?
+    if [ -z "$provider_error" ]; then
+        [ "$rc" -eq 0 ] || fail "provider-$provider_case: Kai must upgrade without host PyYAML"
+        grep -qF "docker compose up -d" "$transcript" || fail "provider-$provider_case: application must adopt"
+        grep -qF -- "--profile apps" "$transcript" && fail "provider-$provider_case: Kai must not select Docker chat"
+        [ ! -s "$curl_called_file" ] || fail "provider-$provider_case: valid provider must not alert"
+        if [ "$provider_case" = pin-kai ]; then
+            grep -qF -- "--mount" "$transcript" && fail "provider-pin-kai: pin must bypass writable Docker config"
+        fi
+    else
+        [ "$rc" -ne 0 ] || fail "provider-$provider_case: invalid config must stop adoption"
+        grep -qF "docker compose up -d" "$transcript" && fail "provider-$provider_case: serving release must remain"
+        [ "$(wc -l < "$curl_called_file" | tr -d ' ')" = 1 ] || fail "provider-$provider_case: failure must alert once"
+        grep -qiF "$provider_error" "$transcript" || fail "provider-$provider_case: alert must identify the failure"
+        grep -qF secret-sentinel "$transcript" && fail "provider-$provider_case: logs must not expose config contents"
+    fi
+    printf 'OK: provider-%s\n' "$provider_case"
+    rm -rf "$tmp"
+done
+
 for native_case in build-failed old-sidecar ready overlay-build-failed overlay-old-sidecar overlay-ready; do
     run_scenario "native-$native_case"
     if [[ "$native_case" == overlay-* ]]; then
-        printf 'COMPOSE_PROFILES=apps\n' >> "$tmp/opt/agnes/.env"
         printf 'chat:\n  provider: " docker "\n' > "$tmp/opt/agnes/state/instance.yaml"
     else
         printf 'AGNES_CHAT_PROVIDER=docker\n' >> "$tmp/opt/agnes/.env"
+        printf 'chat: [secret-sentinel\n' > "$tmp/opt/agnes/state/instance.yaml"
     fi
     native_helper="$tmp/opt/agnes/scripts/ops/agnes-chat-sandbox-image.sh"
     cat > "$native_helper" <<'NATIVE'
@@ -1128,6 +1287,8 @@ NATIVE
         bash "$sandboxed" || rc=$?
     if [[ "$native_case" == *ready ]]; then
         [ "$rc" -eq 0 ] || fail "native-ready: compatible stack must adopt"
+        grep -qF -- "--profile apps up -d --no-deps --wait" "$transcript" \
+            || fail "native-ready: Docker chat must preserve the apps profile"
         sidecar_line=$(line_num "up -d --no-deps --wait --wait-timeout")
         migrate_line=$(line_num "run --rm --no-deps -T migrate")
         gateway_line=$(line_num "up -d --no-deps worker gateway")

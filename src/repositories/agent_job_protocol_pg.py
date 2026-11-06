@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import secrets
 import threading
 import uuid
@@ -33,6 +34,8 @@ from src.repositories.agent_runs_pg import (
 )
 from src.repositories.chat_messages_pg import insert_message_on
 from src.repositories.jobs_pg import decode_job_row, insert_job_row, notify_job_waiters, select_live_job_by_key
+
+logger = logging.getLogger(__name__)
 
 DURABLE_AGENT_JOB_KIND = "agent_run"
 
@@ -1155,11 +1158,17 @@ class AgentJobProtocolPgRepository:
     def lease_due_deliveries(
         self, limit: int, lease_seconds: int, max_attempts: int | None = None
     ) -> list[dict[str, Any]]:
+        from src.repositories.copilot_background_runs_pg import scrub_orphans_on
+
+        try:
+            with self._engine.begin() as conn:
+                scrub_orphans_on(conn)
+        except sa.exc.OperationalError as exc:
+            if getattr(exc.orig, "sqlstate", None) != "55P03":
+                raise
+            logger.warning("Background orphan cleanup hit lock contention; retrying on the next delivery tick")
         now = _now()
         with self._engine.begin() as conn:
-            from src.repositories.copilot_background_runs_pg import scrub_orphans_on
-
-            scrub_orphans_on(conn)
             if max_attempts is not None:
                 conn.execute(
                     sa.text(

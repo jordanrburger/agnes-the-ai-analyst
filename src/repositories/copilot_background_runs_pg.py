@@ -99,8 +99,11 @@ def scrub_orphans_on(conn: Connection, limit: int = 50) -> None:
     )
     if not candidates:
         return
+    if not conn.execute(
+        sa.text("SELECT pg_try_advisory_xact_lock(hashtext('copilot-background-privacy'))")
+    ).scalar_one():
+        return
     conn.execute(sa.text("SET LOCAL lock_timeout=2000"))
-    lock_privacy_on(conn, exclusive=True)
     current = list(
         conn.execute(
             sa.text("SELECT b.job_id FROM copilot_background_runs b WHERE b.job_id=ANY(:jobs) AND " + predicate),

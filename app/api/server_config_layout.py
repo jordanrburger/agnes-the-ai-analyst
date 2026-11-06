@@ -2989,6 +2989,75 @@ FIELDS: dict[str, _Field] = {
         "help": "Re-checks an MCP source's address every time it is called with "
         "a credential, not only when saved. On by default.",
     },
+    "features.mcp_edge_identity": {
+        "label": "Trust an edge proxy's identity",
+        "area": "integrations",
+        "group": "Edge identity",
+        "tier": "advanced",
+        "help": "Lets a cloud agent reach MCP through an identity-aware edge proxy, such as "
+        "Cloudflare Access, which signs each request with the person's identity. The agent then "
+        "works as that person with only the read-only tools allowed below. Off by default.",
+    },
+    "mcp_edge_identity.header": {
+        "label": "Assertion header",
+        "area": "integrations",
+        "group": "Edge identity",
+        "tier": "advanced",
+        "control": "text",
+        "help": "Request header in which the edge proxy forwards its signed identity assertion. "
+        "Default Cf-Access-Jwt-Assertion. Authorization, Proxy-Authorization and Cookie are refused.",
+    },
+    "mcp_edge_identity.request_id_header": {
+        "label": "Request id header",
+        "area": "integrations",
+        "group": "Edge identity",
+        "tier": "advanced",
+        "control": "text",
+        "help": "Request header carrying the edge's request id, recorded on each audited tool call. Default Cf-Ray.",
+    },
+    "mcp_edge_identity.jwks_url": {
+        "label": "Signing keys address",
+        "area": "integrations",
+        "group": "Edge identity",
+        "tier": "advanced",
+        "control": "text",
+        "help": "https address where the edge proxy publishes its signing keys. Saving checks that "
+        "it answers with a usable key.",
+    },
+    "mcp_edge_identity.issuer": {
+        "label": "Issuer",
+        "area": "integrations",
+        "group": "Edge identity",
+        "tier": "advanced",
+        "control": "text",
+        "help": "The exact issuer the edge proxy puts in its assertions, an https address without a path.",
+    },
+    "mcp_edge_identity.audience": {
+        "label": "Audience",
+        "area": "integrations",
+        "group": "Edge identity",
+        "tier": "advanced",
+        "control": "text",
+        "help": "The audience tag of the edge proxy's application. Assertions for any other audience are ignored.",
+    },
+    "mcp_edge_identity.allowed_email_domains": {
+        "label": "Allowed email domains",
+        "area": "integrations",
+        "group": "Edge identity",
+        "tier": "advanced",
+        "control": "chips",
+        "help": "Only people whose email address is at one of these domains, and who already have "
+        "an active account, are let in. No account is ever created.",
+    },
+    "mcp_edge_identity.tool_allowlist": {
+        "label": "Tools the agent may use",
+        "area": "integrations",
+        "group": "Edge identity",
+        "tier": "advanced",
+        "control": "chips",
+        "help": "Tool names the agent may list and call. Only read-only tools on this list are "
+        "served; an empty list serves none.",
+    },
     "instance.theme": {
         "label": "Colours",
         "area": "look",
@@ -3128,6 +3197,15 @@ FIELDS: dict[str, _Field] = {
             "groups": ["Groups", "The instance's groups"],
             "directory": ["Directory", "Each person's unit from the imported directory"],
         },
+    },
+    "features.everyone_plugins_automatic": {
+        "label": "Plugins granted to Everyone reach agents",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "A marketplace plugin granted to Everyone is in every account's stack and reaches their agents "
+        "without Agents use it in the Library. Off, an Optional grant to Everyone waits for each person to add it.",
+        "control": "toggle",
     },
     "features.activity_skills": {
         "label": "Show skills on the leaderboard",
@@ -3681,6 +3759,15 @@ FIELDS: dict[str, _Field] = {
         "such as data rooms, and an admin can remove the facts those folders already produced. Off by default.",
         "control": "toggle",
     },
+    "features.memory_defined_term_guard": {
+        "label": "Keep changes to agreed definitions out of automatic approval",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Knowledge naming an agreed metric or glossary term waits for a person, is not proposed to everyone, "
+        "and is offered to the metric's owner as a suggested change. Off by default.",
+        "control": "toggle",
+    },
     "features.memory_group_scoped_knowledge": {
         "label": "Let groups keep their own knowledge",
         "area": "knowledge",
@@ -3797,6 +3884,25 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "requests",
         "help": "How many decision requests one person, or their agents, may file a minute. Between 1 and 120.",
+    },
+    "features.short_answers": {
+        "label": "Shorter chat answers",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Chat agents, including agents with their own instructions, lead with the answer and keep it under "
+        "about 120 words unless asked for detail. An instance with its own saved workspace prompt keeps it for the "
+        "default agent. Off by default.",
+        "control": "toggle",
+    },
+    "features.agent_chat_setup": {
+        "label": "Create agents from chat",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "A person can ask an agent in a live chat to create a new agent for them. The new agent never gets "
+        "more access than the person has. Off by default.",
+        "control": "toggle",
     },
     "features.semantic_drafter_access": {
         "label": "Show tables the auto-draft sweep cannot read",
@@ -6119,6 +6225,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("knowledge.retrieval.",), {"key": "features.knowledge_search_relevance_floor", "values": [True]}),
     (("search.",), {"key": "features.better_search", "values": [True]}),
     (("wallet.",), {"key": "wallet.enabled", "values": [True]}),
+    (("mcp_edge_identity.",), {"key": "features.mcp_edge_identity", "values": [True]}),
     (("instance.activity_leaderboard_teams",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("features.activity_skills",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("session_telemetry.quiet_after_hours",), {"key": "features.quiet_telemetry", "values": [True]}),
