@@ -5081,7 +5081,7 @@ def register_foundation_tools(
 
     @tool(read_only=False, idempotent=False)
     async def hand_off_to_agent(agent: str, goal: str, context: str = "") -> dict:
-        """Hand work to another of your owner's own agents and carry on: it works on it in the background as your owner, and its result is posted into this conversation when it lands (in a run that holds a task, your task waits and continues with the result: stop at once). Use it when your owner asks you to have another of their agents do something that takes longer than this reply ("ask my data agent to prepare the weekly numbers"); use `delegate_to_agent` only when you need the answer within this reply. `agent` is the other agent's name, slug or id (several or none matching come back as `candidates`); `goal` says what to do and what done looks like; `context` is what it needs to know. Only your owner can hand work off: in a turn someone else started it is refused (`handoff_owner_only`); work handed to you cannot be handed on. After `status: handed_off`, tell your owner in one line and do not offer to check back. Runs without a prompt.
+        """Hand work to another of your owner's own agents and carry on: it works on it in the background as your owner, and its result is posted into this conversation when it lands (in a run that holds a task, your task waits and continues with the result: stop at once). Use it when your owner asks you to have another of their agents do something that takes longer than this reply ("ask my data agent to prepare the weekly numbers"); use `delegate_to_agent` only when you need the answer within this reply. `agent` is the other agent's name, slug or id (several or none matching come back as `candidates`); `goal` says what to do and what done looks like; `context` is what it needs to know. Only your owner can hand work off: in a turn someone else started it is refused (`handoff_owner_only`). Where agent chains are on, you may also hand work to an agent shared with your owner and hand on work handed to you, but never back to an agent already in the chain (`handoff_loop`); otherwise work handed to you cannot be handed on. The first handoff to a given agent returns `status: needs_permission`: your owner allows it once in a card, so tell them in one line and stop. After `status: handed_off`, tell your owner in one line and do not offer to check back. Runs without a prompt.
 
         Args:
             agent: The other agent of your owner, by name, slug or id.
@@ -5110,7 +5110,7 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def agent_handoffs_list(limit: int = 20) -> dict:
-        """Where the work handed between your owner's agents stands, newest first: which agent got what (`goal`), `status` (`queued`, `working`, `retrying`, `done` with the `result`, `failed`) and `status_text`. Use it when your owner asks how handed-off work is going. Free and read-only.
+        """Where the work handed between your owner's agents stands, newest first: which agent got what (`goal`), `status` (`queued`, `working`, `retrying`, `done` with the `result`, `failed`, `waiting_for_permission`, `denied`) and `status_text`. Use it when your owner asks how handed-off work is going. Free and read-only.
 
         Args:
             limit: How many to return, at most 200.

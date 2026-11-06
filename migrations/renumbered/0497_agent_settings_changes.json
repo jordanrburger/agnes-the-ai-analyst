@@ -3,7 +3,8 @@
     "0497_chat_early_admission",
     "0498_copilot_background_runs",
     "0499_copilot_gateway_foreground",
-    "0500_llm_call_intents"
+    "0500_llm_call_intents",
+    "0501_agent_handoff_chains"
   ],
-  "stamp": "0501_agent_settings_changes"
+  "stamp": "0502_agent_settings_changes"
 }

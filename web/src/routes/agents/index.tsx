@@ -1,3 +1,4 @@
+import { handoffsApi } from '../../features/agent-handoffs/api'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { runReadingOn } from '../../patterns/runReading'
 import { createFileRoute, useRouter } from '@tanstack/react-router'
@@ -214,6 +215,7 @@ function AgentsRoute() {
     }
   }
   const client = useMemo(() => agentsListApi(api), [api])
+  const handoffs = useMemo(() => handoffsApi(api), [api])
   const queryClient = useQueryClient()
   const brand = bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'
   const userId = bootstrap.user.id ?? bootstrap.user.email ?? ''
@@ -1296,6 +1298,7 @@ function AgentsRoute() {
         client={client}
         runStopping={runStopping}
         scheduleClient={scheduleClient}
+        handoffs={handoffs}
         onSchedulesChanged={() => {
           badgeTouched.current = true
           void queryClient.invalidateQueries({ queryKey: SCHEDULES_KEY })

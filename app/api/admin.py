@@ -6040,6 +6040,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 12,
             "hint": "Hours a task that handed work off waits for the result before it continues without it. Read on every call.",
         },
+        "max_chain": {
+            "kind": "int",
+            "default": 5,
+            "hint": "How many agents one chain of handed-off work may pass through, the first included (at least 2). Used when `agent_handoff_chains` is on. Read on every call.",
+        },
     },
     "chat_channels": {
         "max_members": {
@@ -9027,6 +9032,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "An agent hands work to another agent of the same owner and gets the result back where it handed "
                 "it off. Needs autonomous agents. OFF answers 404 agent_handoffs_disabled and hides the tools. "
                 "Read on every request."
+            ),
+        },
+        "agent_handoff_chains": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_handoff_chains", False),
+            "hint": (
+                "Agents pass work along in chains: an agent hands work to any agent the person uses and that agent "
+                "may hand part of it on; the person allows each pair once and can stop a whole chain. Needs agent "
+                "handoffs. OFF answers 404 agent_handoff_chains_disabled. Read on every request."
             ),
         },
         "agent_topics_enabled": {

@@ -3275,6 +3275,29 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="agent_handoff_chains",
+        purpose="rollout",
+        issue=5721,
+        introduced="2026-11-06",
+        config_keys=("features", "agent_handoff_chains"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agents pass work along in chains: an agent hands work to any agent the person may use, not only the "
+            "owner's own, and an agent that got work may hand part of it on. The first time one agent hands work to "
+            "another, the person allows it once in a card in the conversation; after that it runs on its own. A "
+            "handoff back to an agent already in the chain is refused (`409 handoff_loop`), a chain is at most "
+            "`agent_handoffs.max_chain` agents long, and the chain shows as one line in the chat with a Stop that "
+            "stops every agent in it. Needs `agent_handoffs`. Off (the default): handoffs stay between the owner's "
+            "own agents, cannot be handed on, and the chain routes answer 404 `agent_handoff_chains_disabled`. "
+            "Postgres only. Read on every request."
+        ),
+    ),
+    Switch(
         name="agent_panel",
         purpose="rollout",
         introduced="2026-10-19",

@@ -1,7 +1,7 @@
 """agent settings changes: changes made from chat, applied with an undo or proposed for the owner
 
-Revision ID: 0501_agent_settings_changes
-Revises: 0500_llm_call_intents
+Revision ID: 0502_agent_settings_changes
+Revises: 0501_agent_handoff_chains
 Create Date: 2026-11-06
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision: str = "0501_agent_settings_changes"
-down_revision: str | Sequence[str] | None = "0500_llm_call_intents"
+revision: str = "0502_agent_settings_changes"
+down_revision: str | Sequence[str] | None = "0501_agent_handoff_chains"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

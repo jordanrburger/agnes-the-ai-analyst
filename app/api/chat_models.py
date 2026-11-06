@@ -486,6 +486,39 @@ class AgentQuestionCard(BaseModel):
     exchange: AgentExchangeCard | None = None
 
 
+class AgentHandoffPermission(BaseModel):
+    """Whether this reader allowed one agent to hand work to another."""
+
+    state: str
+    from_agent: str
+    to_agent: str
+
+
+class AgentHandoffChainAgent(BaseModel):
+    """One agent in a chain of handed-off work; ``openable`` is false for one this reader cannot open."""
+
+    id: str
+    name: str
+    openable: bool
+
+
+class AgentHandoffChain(BaseModel):
+    """The agents a piece of work passed through, in order, and where it stands."""
+
+    chain_id: str
+    agents: list[AgentHandoffChainAgent]
+    status: str
+    stoppable: bool
+
+
+class AgentHandoffCard(BaseModel):
+    """A permission request or the chain line a handoff post carries."""
+
+    handoff_id: str
+    permission: AgentHandoffPermission | None = None
+    chain: AgentHandoffChain | None = None
+
+
 class StandingInstructionEvent(BaseModel):
     """A standing instruction this user message added, changed or removed."""
 
@@ -512,6 +545,7 @@ class ChatMessage(BaseModel):
     sources: MessageSources | None = None
     files: list[MessageFile] | None = None
     agent_question: AgentQuestionCard | None = None
+    agent_handoff: AgentHandoffCard | None = None
     artifacts: list[ConversationArtifact] | None = None
     standing_instruction_events: list[StandingInstructionEvent] | None = None
 

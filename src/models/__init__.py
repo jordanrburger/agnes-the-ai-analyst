@@ -14,7 +14,7 @@ from src.models.admin_queue_notification_state import AdminQueueNotificationStat
 from src.models.agent_notify_outbox import AgentNotifyOutbox
 from src.models.agent_credentials import AgentCredential
 from src.models.agent_exchanges import AgentChannel, AgentExchange, AgentExchangePolicy, AgentThreadWatch
-from src.models.agent_handoffs import AgentHandoff
+from src.models.agent_handoffs import AgentHandoff, AgentHandoffPermission
 from src.models.agent_execution_profiles import AgentExecutionProfile
 from src.models.agent_avatars import AgentAvatar
 from src.models.agent_instruction_revisions import AgentInstructionRevision
@@ -386,6 +386,7 @@ __all__ = [
     "AgentExchange",
     "AgentExchangePolicy",
     "AgentHandoff",
+    "AgentHandoffPermission",
     "AgentThreadWatch",
     "AgentExecutionProfile",
     "AgentContact",
