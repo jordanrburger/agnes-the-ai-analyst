@@ -1,0 +1,23 @@
+import type { JsonValue } from '../../api/chatFrames'
+import { SERVERS, bareName } from './artifactResult'
+import type { ToolPart } from './model'
+import { unwrapped } from './toolText'
+
+const TOOLS = new Set([
+  'agent_settings_update',
+  'agent_settings_undo',
+  'my_settings_update',
+  'my_schedule_set',
+])
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+export const settingsChangeOf = (part: ToolPart): string | null => {
+  if (part.state !== 'output-available' || part.result === undefined) return null
+  if (!SERVERS.some((prefix) => part.tool.startsWith(prefix))) return null
+  if (!TOOLS.has(bareName(part.tool))) return null
+  const out: JsonValue = unwrapped(part.result)
+  if (!isRecord(out) || out.confirm_in_chat !== true || !Array.isArray(out.changes)) return null
+  return typeof out.id === 'string' && out.id ? out.id : null
+}

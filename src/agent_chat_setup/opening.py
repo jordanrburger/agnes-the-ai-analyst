@@ -9,7 +9,7 @@ SETUP_FENCE = "setup_choices"
 
 def opening_text(name: str, *, ask_job: bool) -> str:
     choices = "\n".join(f"{index}. {text[0].upper()}{text[1:]}" for index, text in enumerate(CHECK_BEFORE.values(), 1))
-    keys = "\n".join(f"- {choice}" for choice in CHECK_BEFORE)
+    keys = "\n".join(f"- {choice}: {text[0].upper()}{text[1:]}" for choice, text in CHECK_BEFORE.items())
     intro = f"Hi, I'm **{name}**. Before I start:" if ask_job else f"Hi, I'm **{name}**. One question before I start:"
     job = "**What should I do for you?** Tell me in a sentence or two.\n\n" if ask_job else ""
     return (

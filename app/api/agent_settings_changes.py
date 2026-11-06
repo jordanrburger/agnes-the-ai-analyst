@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
@@ -70,7 +71,7 @@ def _err(status: int, code: str, **extra: Any) -> HTTPException:
     return HTTPException(status_code=status, detail={"code": code, "message": MESSAGES.get(code, code), **extra})
 
 
-class ScheduleItem(BaseModel):
+class AgentSettingsScheduleItem(BaseModel):
     name: str
     schedule_local: str
     prompt: str
@@ -91,7 +92,7 @@ class AgentSettingsPatch(BaseModel):
     surfaces: dict[str, bool] | None = None
     sign_in_modes: dict[str, str] | None = None
     action_policy: dict[str, dict[str, Any] | None] | None = None
-    schedules: list[ScheduleItem] | None = None
+    schedules: list[AgentSettingsScheduleItem] | None = None
     timezone: str | None = None
     check_before: Literal["writes", "outside", "deletes", "every_step"] | None = None
 
@@ -215,13 +216,13 @@ def _target_agent(agent_id: str, owner_id: str) -> dict[str, Any]:
     return agent
 
 
-async def apply_values(agent: dict[str, Any], values: dict[str, Any], owner: dict[str, Any], conn: Any) -> None:
+def apply_values(agent: dict[str, Any], values: dict[str, Any], owner: dict[str, Any], conn: Any) -> None:
     from app.api.agent_self_settings import _replace_schedules
     from app.api.agents_admin import UpdateAgentRequest, update_agent
 
     fields = {key: values[key] for key in AGENT_FIELDS if key in values}
     if fields:
-        await update_agent(str(agent["id"]), UpdateAgentRequest(**fields), owner, conn)
+        asyncio.run(update_agent(str(agent["id"]), UpdateAgentRequest(**fields), owner, conn))
     if "priorities" in values:
         agent_settings_versions_repo().set_priorities(str(agent["id"]), values["priorities"] or "")
     if "schedules" in values:
@@ -372,7 +373,7 @@ def propose_change(
     )
 
 
-async def record_change(
+def record_change(
     *,
     agent: dict[str, Any],
     owner: dict[str, Any],
@@ -387,7 +388,7 @@ async def record_change(
         return propose_change(
             agent=agent, owner_id=owner_id, session_id=session_id, values=values, current=current, human=human
         )
-    await apply_values(agent, values, owner, conn)
+    apply_values(agent, values, owner, conn)
     return _record(
         agent=agent,
         owner_id=owner_id,
@@ -414,7 +415,7 @@ def own_setup_proposal(session_id: str, agent: dict[str, Any], owner_id: str, va
 
 
 @router.post("", response_model=AgentSettingsChangeOut, status_code=201)
-async def change_agent_settings(
+def change_agent_settings(
     body: AgentSettingsChangeRequest,
     principal: tuple[str, str, str] = Depends(require_posting_session),
     authenticated: Any = Depends(get_current_user),
@@ -432,7 +433,7 @@ async def change_agent_settings(
     if not [key for key in values if not key.startswith("_")]:
         raise _err(400, "nothing_to_change", ignored=ignored)
     _validate_reach(owner_id, session_id, authenticated, values, current)
-    row = await record_change(
+    row = record_change(
         agent=agent,
         owner=owner,
         session_id=session_id,
@@ -455,7 +456,7 @@ def _unchanged_since(row: dict[str, Any], current: dict[str, Any], expected: dic
     return all(_same(key, current.get(key), expected.get(key)) for key in row["before"] if key != "check_before")
 
 
-async def _undo(change_id: str, user_id: str, conn: Any) -> dict[str, Any]:
+def _undo(change_id: str, user_id: str, conn: Any) -> dict[str, Any]:
     row = _owned_change(change_id, user_id)
     if row["status"] != "applied":
         raise _err(409, "change_not_applied")
@@ -469,7 +470,7 @@ async def _undo(change_id: str, user_id: str, conn: Any) -> dict[str, Any]:
         raise _err(409, "change_not_applied")
     restore = {key: value for key, value in row["before"].items() if key != "check_before"}
     try:
-        await apply_values(agent, restore, _owner(user_id), conn)
+        apply_values(agent, restore, _owner(user_id), conn)
     except Exception:
         repo.restore_status(change_id, "applied")
         raise
@@ -484,17 +485,17 @@ def get_settings_change(change_id: str, user: dict = Depends(require_human_crede
 
 
 @router.post("/{change_id}/undo", response_model=AgentSettingsChangeOut, dependencies=[Depends(require_session_token)])
-async def undo_settings_change(
+def undo_settings_change(
     change_id: str,
     user: dict = Depends(require_human_credential),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
     """Undo an applied settings change from the owner's browser: the changed fields return to their values before it. `409 changed_since` when one of them was changed again afterwards, `409 change_not_applied` for a change that is pending, declined or already undone."""
-    return await _undo(change_id, str(user["id"]), conn)
+    return _undo(change_id, str(user["id"]), conn)
 
 
 @router.post("/{change_id}/undo-in-chat", response_model=AgentSettingsChangeOut)
-async def undo_settings_change_in_chat(
+def undo_settings_change_in_chat(
     change_id: str,
     principal: tuple[str, str, str] = Depends(require_posting_session),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -503,13 +504,13 @@ async def undo_settings_change_in_chat(
     session_id, owner_id, _email = principal
     if not _human_turn(session_id, _owner(owner_id)):
         raise _err(403, "human_turn_required")
-    return await _undo(change_id, owner_id, conn)
+    return _undo(change_id, owner_id, conn)
 
 
 @router.post(
     "/{change_id}/confirm", response_model=AgentSettingsChangeOut, dependencies=[Depends(require_session_token)]
 )
-async def confirm_settings_change(
+def confirm_settings_change(
     change_id: str,
     user: dict = Depends(require_human_credential),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -528,7 +529,7 @@ async def confirm_settings_change(
     if claimed is None:
         raise _err(409, "change_not_pending")
     try:
-        await apply_values(agent, claimed["patch"].get("values", {}), _owner(user_id), conn)
+        apply_values(agent, claimed["patch"].get("values", {}), _owner(user_id), conn)
     except Exception:
         repo.restore_status(change_id, "pending")
         raise

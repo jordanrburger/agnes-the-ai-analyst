@@ -303,6 +303,11 @@ SWITCHES: tuple[Switch, ...] = (
             "is hidden, the prompt says nothing about it and the route answers 404. A person also creates, edits "
             "and duplicates agents from Claude and the CLI with their own credential; agent runs are refused. "
             "Off: creating or duplicating there needs the web session."
+            " A new agent's conversation opens with its setup questions (what to do, what to check before acting), "
+            "and a person changes any agent they own from chat with `agent_settings_update` "
+            "(`POST /api/v1/agent-settings-changes`): applied at once with an Undo in their own live turn, a proposal "
+            "they confirm on a card otherwise and for a critical change; `my_settings_update` and `my_schedule_set` "
+            "outside the owner's turn also become proposals."
         ),
     ),
     Switch(

@@ -19,6 +19,11 @@ import { createdAgentOf } from './createdAgentResult'
 import { CreatedAgentLink } from './CreatedAgentLink'
 import { ScheduleProposalCard } from '../schedule-proposals/ScheduleProposalCard'
 import type { ScheduleProposalsClient } from '../schedule-proposals/api'
+import { SettingsChangeCard } from '../settings-changes/SettingsChangeCard'
+import type { SettingsChangesClient } from '../settings-changes/api'
+import { settingsChangeOf } from './settingsChangeResult'
+import { SetupChoices } from './SetupChoices'
+import { setupChoicesOf } from './setupAnswers'
 import type { ArtifactsApi } from './artifactsApi'
 import { DecisionView, type DecisionHandlers } from './DecisionView'
 import type { ChatMessage, DecisionCard } from './model'
@@ -56,6 +61,7 @@ export const AssistantMessage = ({
   suggest,
   artifactCards,
   scheduleProposals,
+  settingsChanges,
   fileChips,
   citations,
   paneErrored,
@@ -73,6 +79,7 @@ export const AssistantMessage = ({
   suggest: Suggest | undefined
   artifactCards: ArtifactCards | undefined
   scheduleProposals?: ScheduleProposalsClient
+  settingsChanges?: SettingsChangesClient
   fileChips: FileChipsContext | undefined
   citations: Citations | undefined
   paneErrored: ReadonlySet<string>
@@ -102,8 +109,15 @@ export const AssistantMessage = ({
         )
       : null
   const copyText = live ? '' : stripTrailerFences(messageText(message.parts)).trim()
+  const setup = suggest && latest && !live ? setupChoicesOf(messageText(message.parts)) : []
   const suggestions =
-    suggest && actions.length > 0 ? (
+    suggest && setup.length > 0 ? (
+      <SetupChoices
+        choices={setup}
+        disabled={suggest.disabled}
+        onPick={(text) => suggest.onPick(text, message.turnId ?? null)}
+      />
+    ) : suggest && actions.length > 0 ? (
       <ChatSuggestions
         items={actions}
         disabled={suggest.disabled || live}
@@ -186,6 +200,19 @@ export const AssistantMessage = ({
                       client={scheduleProposals}
                       proposalId={proposal.id}
                       confirmUrl={proposal.confirmUrl}
+                    />,
+                  ]
+                : []
+            })}
+          {settingsChanges &&
+            steps.flatMap((part) => {
+              const changeId = settingsChangeOf(part)
+              return changeId
+                ? [
+                    <SettingsChangeCard
+                      key={part.tool_use_id}
+                      client={settingsChanges}
+                      changeId={changeId}
                     />,
                   ]
                 : []
