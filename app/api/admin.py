@@ -8696,6 +8696,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "release that carries it."
             ),
         },
+        "chat_llm_gateway_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_llm_gateway_enabled", False),
+            "hint": (
+                "Chat through an LLM gateway the instance's owner runs: with chat.llm.provider: gateway, every chat "
+                "completion and token count goes to chat.llm.gateway.base_url, whose host must be on "
+                "AGNES_LLM_BASE_URL_HOST_ALLOWLIST, with the gateway's own key (agnes admin ai-key set "
+                "--chat-gateway), and nothing goes to Anthropic directly. Off: chat.llm.provider: gateway cannot be "
+                "saved, and a gateway already set is refused on every call. Read on every call; changing "
+                "chat.llm.provider itself needs a restart."
+            ),
+        },
         "otlp_store_first": {
             "kind": "bool",
             "default": _flag_default("features", "otlp_store_first", False),

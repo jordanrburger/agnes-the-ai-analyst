@@ -349,6 +349,17 @@ FIELDS: dict[str, _Field] = {
         "help": "Skills people added from the Store show up in chat's / menu.",
         "control": "toggle",
     },
+    "features.chat_llm_gateway_enabled": {
+        "label": "Chat through your LLM gateway",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Lets chat send its model calls to an LLM gateway your organization runs, such as a LiteLLM proxy, "
+        "instead of the AI company: set chat.llm.provider to gateway and chat.llm.gateway.base_url, and store the "
+        "gateway's key with agnes admin ai-key set --chat-gateway. Whoever runs the server must allow the gateway's "
+        "address. Off by default.",
+        "control": "toggle",
+    },
     "chat.vertex_background_model": {
         "label": "Model for chat background work on Vertex AI",
         "area": "chat",
