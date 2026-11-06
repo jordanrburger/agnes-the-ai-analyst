@@ -246,6 +246,7 @@ SWEEP: dict[str, SweptFlag] = {
     "improvement_five_tabs": SweptFlag(("features", "improvement_five_tabs"), inert_while_off=("corporate_memory_v2",)),
     "activity_skills": SweptFlag(("features", "activity_skills")),
     "chat_user_message_echo": SweptFlag(("features", "chat_user_message_echo")),
+    "everyone_plugins_automatic": SweptFlag(("features", "everyone_plugins_automatic")),
     "agent_memory_capture": SweptFlag(("features", "agent_memory_capture"), inert_while_off=("corporate_memory_v2",)),
     "agent_panel": SweptFlag(
         ("features", "agent_panel_enabled"),

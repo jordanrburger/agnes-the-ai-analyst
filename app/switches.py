@@ -4295,6 +4295,25 @@ SWITCHES: tuple[Switch, ...] = (
             "the conversation is reloaded, as before. Read on every message."
         ),
     ),
+    Switch(
+        name="everyone_plugins_automatic",
+        purpose="rollout",
+        issue=6669,
+        introduced="2026-11-05",
+        config_keys=("features", "everyone_plugins_automatic"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A marketplace plugin granted to Everyone is in every account's stack, so the agents of every account "
+            "(a Grok Bot, Claude Code) get it without the person turning on Agents use it in the Library. A grant to "
+            "any narrower group keeps the opt-in. Off: a plugin granted to Everyone at the Optional tier waits for "
+            "each person to add it, as before. Read on every request."
+        ),
+    ),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}

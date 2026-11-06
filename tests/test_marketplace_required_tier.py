@@ -111,6 +111,31 @@ class TestMyStackView:
         assert entry["is_required"] is False
 
 
+    def test_a_grant_to_everyone_is_automatic_only_while_its_switch_is_on(self, web_client, tmp_path):
+        import app.instance_config as ic
+        from tests.test_marketplace_plugin_reach import _carrier_group_id
+
+        _seed_marketplace_with_plugin()
+        _seed_marketplace_with_plugin(plugin="beta")
+        user_id, cookies = _create_user(web_client, "user@x.com")
+        engineers = _add_group("engineers")
+        _add_member(user_id, engineers)
+        _grant(_carrier_group_id(), requirement="available")
+        _grant(engineers, plugin="beta", requirement="available")
+
+        def enabled() -> dict[str, bool]:
+            curated = web_client.get("/api/my-stack", cookies=cookies).json()["curated"]
+            return {entry["plugin_name"]: entry["enabled"] for entry in curated}
+
+        assert enabled() == {"alpha": False, "beta": False}
+        (tmp_path / "state" / "instance.yaml").write_text("features:\n  everyone_plugins_automatic: true\n")
+        ic.reset_cache()
+        try:
+            assert enabled() == {"alpha": True, "beta": False}
+        finally:
+            ic.reset_cache()
+
+
 class TestGuards:
     def test_unsubscribe_required_plugin_refused(self, web_client):
         _, cookies = _seed_required_for(web_client)
