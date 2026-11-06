@@ -212,7 +212,7 @@ class TestEditFeature:
 class TestRestoreVersion:
     @pytest.mark.parametrize("baked_name_length", [65, 64])
     def test_restore_checks_historical_plugin_name(self, web_client, baked_name_length):
-        from src.repositories.store_submissions import StoreSubmissionsRepository
+        from src.repositories import store_entities_repo, store_submissions_repo
 
         _, cookies = _create_user(web_client, "legacyowner@x.com")
         bundles = []
@@ -247,17 +247,13 @@ class TestRestoreVersion:
         data["name"] = baked_name
         manifest.write_text(json.dumps(data))
         before_tree = {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*") if p.is_file()}
-        conn = get_system_db()
-        before_entity = StoreEntitiesRepository(conn).get(eid)
-        before_submission = StoreSubmissionsRepository(conn).latest_for_entity(eid)
-        conn.close()
+        before_entity = store_entities_repo().get(eid)
+        before_submission = store_submissions_repo().latest_for_entity(eid)
         assert before_entity["synthetic_name"] == "short-by-legacyowner"
 
         response = web_client.post(f"/api/store/entities/{eid}/versions/1/restore", cookies=cookies)
-        conn = get_system_db()
-        after_entity = StoreEntitiesRepository(conn).get(eid)
-        after_submission = StoreSubmissionsRepository(conn).latest_for_entity(eid)
-        conn.close()
+        after_entity = store_entities_repo().get(eid)
+        after_submission = store_submissions_repo().latest_for_entity(eid)
         if baked_name_length > 64:
             assert response.status_code == 400, response.text
             assert response.json()["detail"]["code"] == "plugin_name_too_long"
