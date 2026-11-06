@@ -5682,6 +5682,13 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "An agent hands work to another of its owner's agents and gets the result back where it handed it off. Off by default.",
     },
+    "features.agent_handoff_chains": {
+        "label": "Let agents pass work along in chains",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "An agent hands work to any agent the person uses and that agent may hand part of it on; the person allows each pair of agents once and can stop a whole chain. Needs agent handoffs. Off by default.",
+    },
     "agent_exchanges.checkin_minutes": {
         "label": "Minutes before an asking agent first reports back",
         "area": "server",
@@ -5730,6 +5737,13 @@ FIELDS: dict[str, _Field] = {
         "group": "AI",
         "tier": "advanced",
         "help": "Handoffs one agent may start in 24 hours.",
+    },
+    "agent_handoffs.max_chain": {
+        "label": "Agents in one handoff chain",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "How many agents one chain of handed-off work may pass through, the first included. At least 2.",
     },
     "agent_handoffs.wait_hours": {
         "label": "Hours a task waits for handed-off work",

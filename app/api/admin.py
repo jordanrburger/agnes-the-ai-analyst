@@ -5901,6 +5901,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 12,
             "hint": "Hours a task that handed work off waits for the result before it continues without it. Read on every call.",
         },
+        "max_chain": {
+            "kind": "int",
+            "default": 5,
+            "hint": "How many agents one chain of handed-off work may pass through, the first included (at least 2). Used when `agent_handoff_chains` is on. Read on every call.",
+        },
     },
     "chat_channels": {
         "max_members": {

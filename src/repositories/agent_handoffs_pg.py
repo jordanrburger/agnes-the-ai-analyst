@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import datetime
 from typing import Any
@@ -9,10 +10,20 @@ from sqlalchemy.engine import Connection, Engine
 
 _COLUMNS = (
     "id, owner_user_id, from_agent_id, to_agent_id, origin, goal, context, parent_session_id, from_run_id, "
-    "from_task_id, to_task_id, topic_session_id, state, result_message_id, created_at, finished_at"
+    "from_task_id, to_task_id, topic_session_id, state, result_message_id, created_at, finished_at, chain_id, "
+    "chain_agent_ids, permission_message_id"
 )
-_UPDATABLE = {"from_task_id", "to_task_id", "topic_session_id", "state", "result_message_id", "finished_at"}
+_UPDATABLE = {
+    "from_task_id",
+    "to_task_id",
+    "topic_session_id",
+    "state",
+    "result_message_id",
+    "finished_at",
+    "permission_message_id",
+}
 OPEN_STATE = "working"
+AWAITING_STATE = "awaiting_permission"
 
 
 def _row(row: Any) -> dict[str, Any] | None:
@@ -34,8 +45,9 @@ class AgentHandoffsPgRepository:
             conn.execute(
                 sa.text(
                     "INSERT INTO agent_handoffs (id, owner_user_id, from_agent_id, to_agent_id, origin, goal, context, "
-                    "parent_session_id, from_run_id, from_task_id, to_task_id, topic_session_id) VALUES (:id, :o, :fa, "
-                    f":ta, :origin, :goal, :ctx, :ps, :fr, :ft, :tt, :ts) RETURNING {_COLUMNS}"
+                    "parent_session_id, from_run_id, from_task_id, to_task_id, topic_session_id, state, chain_id, "
+                    "chain_agent_ids) VALUES (:id, :o, :fa, :ta, :origin, :goal, :ctx, :ps, :fr, :ft, :tt, :ts, :st, "
+                    f":ch, CAST(:chain AS jsonb)) RETURNING {_COLUMNS}"
                 ),
                 {
                     "id": handoff_id,
@@ -50,6 +62,9 @@ class AgentHandoffsPgRepository:
                     "ft": fields.get("from_task_id"),
                     "tt": fields.get("to_task_id"),
                     "ts": fields.get("topic_session_id"),
+                    "st": fields.get("state") or OPEN_STATE,
+                    "ch": fields.get("chain_id"),
+                    "chain": json.dumps(fields["chain_agent_ids"]) if fields.get("chain_agent_ids") else None,
                 },
             )
             .mappings()
@@ -76,6 +91,105 @@ class AgentHandoffsPgRepository:
                 .mappings()
                 .first()
             )
+
+    @staticmethod
+    def get_on(conn: Connection, handoff_id: str, *, lock: bool = False) -> dict[str, Any] | None:
+        suffix = " FOR UPDATE" if lock else ""
+        return _row(
+            conn.execute(sa.text(f"SELECT {_COLUMNS} FROM agent_handoffs WHERE id = :id{suffix}"), {"id": handoff_id})
+            .mappings()
+            .first()
+        )
+
+    def handoff_id_for_session(self, session_id: str) -> str | None:
+        with self._engine.connect() as conn:
+            subject = conn.execute(
+                sa.text(
+                    "SELECT t.subject_id FROM agent_runs r JOIN agent_task_runs tr ON tr.run_id = r.id "
+                    "JOIN agent_tasks t ON t.id = tr.task_id WHERE r.session_id = :s "
+                    "AND t.subject_id LIKE 'handoff:%' ORDER BY r.started_at DESC LIMIT 1"
+                ),
+                {"s": session_id},
+            ).scalar()
+        return str(subject).split(":", 1)[1] if subject else None
+
+    def permitted(self, owner_user_id: str, from_agent_id: str, to_agent_id: str) -> bool:
+        with self._engine.connect() as conn:
+            return (
+                conn.execute(
+                    sa.text(
+                        "SELECT 1 FROM agent_handoff_permissions WHERE owner_user_id = :o AND from_agent_id = :f "
+                        "AND to_agent_id = :t"
+                    ),
+                    {"o": owner_user_id, "f": from_agent_id, "t": to_agent_id},
+                ).first()
+                is not None
+            )
+
+    @staticmethod
+    def permit_on(conn: Connection, owner_user_id: str, from_agent_id: str, to_agent_id: str) -> None:
+        conn.execute(
+            sa.text(
+                "INSERT INTO agent_handoff_permissions (owner_user_id, from_agent_id, to_agent_id) "
+                "VALUES (:o, :f, :t) ON CONFLICT DO NOTHING"
+            ),
+            {"o": owner_user_id, "f": from_agent_id, "t": to_agent_id},
+        )
+
+    def chain(self, chain_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT h.*, t.state AS task_state, t.failures AS task_failures, t.end_code AS task_end_code, "
+                        "m.content AS result_text FROM agent_handoffs h "
+                        "LEFT JOIN agent_tasks t ON t.id = h.to_task_id "
+                        "LEFT JOIN chat_messages m ON m.id = COALESCE(h.result_message_id, t.result_message_id) "
+                        "WHERE h.chain_id = :c ORDER BY h.created_at, h.id"
+                    ),
+                    {"c": chain_id},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    @staticmethod
+    def chain_on(conn: Connection, chain_id: str) -> list[dict[str, Any]]:
+        rows = (
+            conn.execute(
+                sa.text(f"SELECT {_COLUMNS} FROM agent_handoffs WHERE chain_id = :c ORDER BY created_at FOR UPDATE"),
+                {"c": chain_id},
+            )
+            .mappings()
+            .all()
+        )
+        return [dict(r) for r in rows]
+
+    def get_many(self, handoff_ids: list[str], owner_user_id: str) -> dict[str, dict[str, Any]]:
+        if not handoff_ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(f"SELECT {_COLUMNS} FROM agent_handoffs WHERE id = ANY(:ids) AND owner_user_id = :o"),
+                    {"ids": list(handoff_ids), "o": owner_user_id},
+                )
+                .mappings()
+                .all()
+            )
+        return {str(r["id"]): dict(r) for r in rows}
+
+    def chains_for_session(self, session_id: str, owner_user_id: str, *, limit: int = 20) -> list[str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT chain_id FROM agent_handoffs WHERE owner_user_id = :o AND chain_id IS NOT NULL "
+                    "AND parent_session_id = :s GROUP BY chain_id ORDER BY MAX(created_at) DESC LIMIT :n"
+                ),
+                {"o": owner_user_id, "s": session_id, "n": int(limit)},
+            ).all()
+        return [str(r[0]) for r in rows]
 
     def count_open_from(self, from_agent_id: str) -> int:
         with self._engine.connect() as conn:

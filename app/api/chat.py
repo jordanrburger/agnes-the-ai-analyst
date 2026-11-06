@@ -3558,6 +3558,27 @@ def _agent_question_cards(rows: list[Any], user: dict) -> dict[str, dict]:
     }
 
 
+def _handoff_cards(rows: list[Any], user: dict) -> dict[str, dict]:
+    from src.repositories import use_pg
+
+    if not use_pg():
+        return {}
+    keys = {
+        str(m.id): str(getattr(m, "client_msg_id", None) or "")
+        for m in rows
+        if getattr(m, "role", None) == "assistant" and "handoff_" in str(getattr(m, "client_msg_id", None) or "")
+    }
+    if not keys:
+        return {}
+    try:
+        from src.agent_handoffs.service import message_cards
+
+        return message_cards(keys, str(user["id"]))
+    except Exception:
+        logger.warning("agent handoff cards could not be read", exc_info=True)
+        return {}
+
+
 def _exchange_card(question_id: str, user: dict) -> dict | None:
     try:
         from src.agent_exchanges.service import card_view
@@ -3620,6 +3641,7 @@ def _message_rows(
     user_text: str | None = None
     instruction_events = _standing_instruction_events(rows)
     question_cards = _agent_question_cards(rows, user)
+    handoff_cards = _handoff_cards(rows, user)
     for m in rows:
         out.append(
             _message_row(
@@ -3639,6 +3661,8 @@ def _message_rows(
             out[-1]["standing_instruction_events"] = instruction_events[m.id]
         if m.id in question_cards:
             out[-1]["agent_question"] = question_cards[m.id]
+        if str(m.id) in handoff_cards:
+            out[-1]["agent_handoff"] = handoff_cards[str(m.id)]
         extend_tool_history(m, prior_tool_calls, prior_tool_results)
         if m.role == "user":
             user_text = m.content

@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from app.api.agent_exchanges import require_asking_principal
 from app.api.agent_topics import require_posting_session
 from app.auth.access import require_agent_profiles_enabled
+from app.auth.dependencies import require_human_credential
 from src.agent_handoffs import service, settings
 from src.agent_tasks.commands import TaskRefusal
 
@@ -38,7 +39,7 @@ class HandoffBody(BaseModel):
 
 
 class HandoffOut(BaseModel):
-    status: Literal["handed_off"]
+    status: Literal["handed_off", "needs_permission"]
     handoff_id: str
     agent: str
     session_id: str
@@ -91,5 +92,87 @@ def list_handoffs(
         if session_id:
             return {"data": service.list_for_session(session_id, caller_user_id, limit=limit)}
         return {"data": service.list_for_user(caller_user_id, limit=limit)}
+    except TaskRefusal as exc:
+        raise _refuse(exc) from exc
+
+
+class PermissionDecisionOut(BaseModel):
+    handoff_id: str
+    state: str
+    changed: bool
+
+
+class ChainAgent(BaseModel):
+    id: str
+    name: str
+    openable: bool
+
+
+class ChainStep(BaseModel):
+    handoff_id: str
+    from_agent: str
+    to_agent: str
+    goal: str
+    status: str
+    created_at: str | None = None
+    finished_at: str | None = None
+
+
+class ChainOut(BaseModel):
+    chain_id: str
+    agents: list[ChainAgent]
+    status: Literal["working", "waiting_for_permission", "done", "failed", "denied", "stopped", "queued"]
+    stoppable: bool
+    session_id: str | None = None
+    steps: list[ChainStep]
+
+
+class ChainListOut(BaseModel):
+    data: list[ChainOut]
+
+
+@router.post("/agent-handoffs/{handoff_id}/allow", response_model=PermissionDecisionOut)
+def allow_handoff(handoff_id: str, user: dict = Depends(require_human_credential)) -> dict:
+    """Allow, once, an agent to hand work to another agent you use; this handoff starts now and later ones between the same two agents start without asking. Only the person the handoff works for, with their own sign-in; anyone else gets `404 handoff_not_found`. A handoff already decided answers `changed: false`. `409 handoff_agent_unavailable` when you can no longer use the receiving agent. Needs `agent_handoff_chains`."""
+    try:
+        return service.decide_permission(handoff_id, str(user["id"]), allow=True)
+    except TaskRefusal as exc:
+        raise _refuse(exc) from exc
+
+
+@router.post("/agent-handoffs/{handoff_id}/deny", response_model=PermissionDecisionOut)
+def deny_handoff(handoff_id: str, user: dict = Depends(require_human_credential)) -> dict:
+    """Refuse a handoff that waits for your permission; nothing is handed over, and an agent task waiting for it continues without it. Only the person the handoff works for; anyone else gets `404 handoff_not_found`. Needs `agent_handoff_chains`."""
+    try:
+        return service.decide_permission(handoff_id, str(user["id"]), allow=False)
+    except TaskRefusal as exc:
+        raise _refuse(exc) from exc
+
+
+@router.get("/agent-handoff-chains", response_model=ChainListOut)
+def list_chains(
+    session_id: str = Query(min_length=1, max_length=200), user: dict = Depends(require_human_credential)
+) -> dict:
+    """The chains of handed-off work started in one of your conversations, newest first: which agents passed the work on (`agents`, in order, with `openable` false for an agent you cannot open), each step and where the chain stands. Needs `agent_handoff_chains`."""
+    try:
+        return {"data": service.chains_for_session(session_id, str(user["id"]))}
+    except TaskRefusal as exc:
+        raise _refuse(exc) from exc
+
+
+@router.get("/agent-handoff-chains/{chain_id}", response_model=ChainOut)
+def get_chain(chain_id: str, user: dict = Depends(require_human_credential)) -> dict:
+    """One chain of handed-off work: the agents in order, each step and where it stands. Only the person the chain works for; anyone else gets `404 handoff_chain_not_found`. Needs `agent_handoff_chains`."""
+    try:
+        return service.chain_view(chain_id, str(user["id"]))
+    except TaskRefusal as exc:
+        raise _refuse(exc) from exc
+
+
+@router.post("/agent-handoff-chains/{chain_id}/stop", response_model=ChainOut)
+def stop_chain(chain_id: str, user: dict = Depends(require_human_credential)) -> dict:
+    """Stop a whole chain of handed-off work: every agent still working on it or waiting in it stops, handoffs waiting for your permission are dropped, and a note says what was stopped. Only the person the chain works for; anyone else gets `404 handoff_chain_not_found`. Needs `agent_handoff_chains`."""
+    try:
+        return service.stop_chain(chain_id, str(user["id"]))
     except TaskRefusal as exc:
         raise _refuse(exc) from exc
