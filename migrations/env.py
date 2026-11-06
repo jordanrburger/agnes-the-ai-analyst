@@ -34,8 +34,8 @@ if config.config_file_name is not None and config.attributes.get("configure_logg
 # populated by importing src.models (which imports every model module
 # so each table is attached to Base.metadata before autogenerate runs).
 try:
-    from src.db_pg import Base, compare_column_type
     import src.models  # noqa: F401 — side-effect import to register models
+    from src.db_pg import Base, compare_column_type
 
     target_metadata = Base.metadata
     compare_type = compare_column_type
@@ -68,6 +68,7 @@ def run_migrations_offline() -> None:
         dialect_opts={"paramstyle": "named"},
         compare_type=compare_type,
         compare_server_default=True,
+        transaction_per_migration=True,
     )
     with context.begin_transaction():
         context.run_migrations()
@@ -83,6 +84,7 @@ def run_migrations_online() -> None:
             target_metadata=target_metadata,
             compare_type=compare_type,
             compare_server_default=True,
+            transaction_per_migration=True,
         )
         with context.begin_transaction():
             context.run_migrations()
