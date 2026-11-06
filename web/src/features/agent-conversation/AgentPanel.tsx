@@ -3,7 +3,7 @@ import { SidePanel } from '../../patterns'
 import { useAsideWidth } from '../../patterns/AsideWidth'
 import type { HandoffsApi } from '../agent-handoffs/api'
 import { HandoffsTab } from '../agent-handoffs/HandoffsTab'
-import { useAgentChains } from '../agent-handoffs/useAgentChains'
+import { shownChains, useAgentChains } from '../agent-handoffs/useAgentChains'
 import type { AgentSchedulesApi } from '../agent-schedules/api'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentRun, AgentsListApi } from '../agents-list/api'
@@ -65,7 +65,7 @@ export function AgentPanel({
 }) {
   const recipient = isRecipient(agent)
   const chains = useAgentChains(handoffs, agent.id)
-  const handoffsTab = handoffs !== undefined && (chains.data?.length ?? 0) > 0
+  const handoffsTab = handoffs !== undefined && shownChains(chains).length > 0
   const ownRuns = useRunHistory(client, agent.slug ?? '', recipient)
   const [picked, setTab] = useState<PanelTab | null>(!runsTab ? 'about' : recipient ? null : 'runs')
   const asideWidth = useAsideWidth()

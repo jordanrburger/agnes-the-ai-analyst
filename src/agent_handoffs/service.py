@@ -783,10 +783,19 @@ def _cancel_task_on(conn: Any, task_id: str, person_id: str, now: datetime, flag
 
 
 def message_cards(message_keys: dict[str, str], person_id: str) -> dict[str, dict[str, Any]]:
-    from src.repositories.agent_conversations_pg import AGENT_POST_KEY_PREFIX
+    from src.request_memo import active, request_memo
 
     if not settings.chains_enabled():
         return {}
+    if active():
+        return _message_cards(message_keys, person_id)
+    with request_memo():
+        return _message_cards(message_keys, person_id)
+
+
+def _message_cards(message_keys: dict[str, str], person_id: str) -> dict[str, dict[str, Any]]:
+    from src.repositories.agent_conversations_pg import AGENT_POST_KEY_PREFIX
+
     wanted: dict[str, tuple[str, str]] = {}
     for message_id, key in message_keys.items():
         for kind in (PERMISSION_KEY, "handoff_start"):

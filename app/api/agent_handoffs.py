@@ -11,6 +11,7 @@ from app.auth.access import require_agent_profiles_enabled
 from app.auth.dependencies import require_human_credential
 from src.agent_handoffs import service, settings
 from src.agent_tasks.commands import TaskRefusal
+from src.request_memo import request_memo_scope
 
 
 def require_agent_handoffs_enabled() -> None:
@@ -149,7 +150,7 @@ def deny_handoff(handoff_id: str, user: dict = Depends(require_human_credential)
         raise _refuse(exc) from exc
 
 
-@router.get("/agent-handoff-chains", response_model=ChainListOut)
+@router.get("/agent-handoff-chains", response_model=ChainListOut, dependencies=[Depends(request_memo_scope)])
 def list_chains(
     session_id: str | None = Query(default=None, min_length=1, max_length=200),
     agent_id: str | None = Query(default=None, min_length=1, max_length=200),
@@ -162,7 +163,7 @@ def list_chains(
         raise _refuse(exc) from exc
 
 
-@router.get("/agent-handoff-chains/{chain_id}", response_model=ChainOut)
+@router.get("/agent-handoff-chains/{chain_id}", response_model=ChainOut, dependencies=[Depends(request_memo_scope)])
 def get_chain(chain_id: str, user: dict = Depends(require_human_credential)) -> dict:
     """One chain of handed-off work: the agents in order, each step and where it stands. Only the person the chain works for; anyone else gets `404 handoff_chain_not_found`. Needs `agent_handoff_chains`."""
     try:

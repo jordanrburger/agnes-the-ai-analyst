@@ -2,7 +2,7 @@ import { Button } from '@keboola/design'
 import { StateView } from '../../patterns'
 import type { HandoffsApi } from './api'
 import { HandoffChainSection } from './HandoffChainSection'
-import { useAgentChains } from './useAgentChains'
+import { shownChains, switchedOff, useAgentChains } from './useAgentChains'
 
 export const HandoffsTab = ({
   api,
@@ -15,7 +15,8 @@ export const HandoffsTab = ({
 }) => {
   const query = useAgentChains(api, agentId, active)
   if (query.isPending) return <StateView state="loading" message="Loading handoffs…" />
-  if (query.error && !query.data)
+  const chains = shownChains(query)
+  if (query.error && !query.data && !switchedOff(query.error))
     return (
       <StateView
         state="failed"
@@ -27,7 +28,7 @@ export const HandoffsTab = ({
         }
       />
     )
-  if (query.data.length === 0)
+  if (chains.length === 0)
     return (
       <StateView
         state="empty"
@@ -36,7 +37,7 @@ export const HandoffsTab = ({
     )
   return (
     <>
-      {query.data.map((chain) => (
+      {chains.map((chain) => (
         <HandoffChainSection key={chain.chain_id} chain={chain} api={api} />
       ))}
     </>
