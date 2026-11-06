@@ -373,6 +373,9 @@ GOOD_SECTION = {"jwks_url": JWKS_URL, "issuer": ISSUER, "audience": AUDIENCE}
         {"issuer": "https://team.example.cloudflareaccess.com/path"},
         {"audience": ""},
         {"audience": "bad aud\n"},
+        {"header": "身份"},
+        {"header": "Bad Header"},
+        {"request_id_header": "身份"},
     ],
 )
 def test_config_save_refuses_unsafe_values(seeded_app, monkeypatch, override):
@@ -406,3 +409,28 @@ def test_config_save_without_key_url_does_not_fetch(seeded_app, monkeypatch):
     monkeypatch.setattr(edge, "_fetch_jwks", boom)
     r = _save_edge(seeded_app, jwks_url="", audience="x")
     assert r.status_code == 200, r.text
+
+
+def test_unusable_header_name_leaves_the_endpoint_untouched(seeded_app_fresh, monkeypatch, signing_key):
+    from app import instance_config
+
+    values = {
+        ("mcp_edge_identity", "header"): "身份",
+        ("mcp_edge_identity", "request_id_header"): "身份",
+        ("mcp_edge_identity", "jwks_url"): JWKS_URL,
+        ("mcp_edge_identity", "issuer"): ISSUER,
+        ("mcp_edge_identity", "audience"): AUDIENCE,
+        ("mcp_edge_identity", "allowed_email_domains"): ["test.com"],
+    }
+    real = instance_config.get_value
+    monkeypatch.setattr(
+        instance_config, "get_value", lambda *keys, default=None: values.get(keys, real(*keys, default=default))
+    )
+    monkeypatch.setattr(edge, "switched_on", lambda: True)
+    cfg = edge.load()
+    assert (cfg.header, cfg.request_id_header) == ("", "")
+    assert edge.active_config() is None
+    with seeded_app_fresh["client"] as client:
+        r = _post(client, _sign(signing_key))
+    assert r.status_code == 401
+    assert "invalid_edge_assertion" not in r.text

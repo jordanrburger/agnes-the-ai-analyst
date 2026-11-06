@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import threading
 import time
 import uuid
@@ -51,6 +52,13 @@ def _items(raw: object) -> tuple[str, ...]:
     return tuple(seen)
 
 
+HEADER_NAME_RE = re.compile(r"^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}$")
+
+
+def header_name(value: str) -> str:
+    return value if HEADER_NAME_RE.match(value) else ""
+
+
 def load() -> EdgeIdentityConfig:
     from app import instance_config
 
@@ -58,8 +66,8 @@ def load() -> EdgeIdentityConfig:
         return str(instance_config.get_value(SECTION, key, default=default) or default).strip()
 
     return EdgeIdentityConfig(
-        header=text("header", DEFAULT_HEADER),
-        request_id_header=text("request_id_header", DEFAULT_REQUEST_ID_HEADER),
+        header=header_name(text("header", DEFAULT_HEADER)),
+        request_id_header=header_name(text("request_id_header", DEFAULT_REQUEST_ID_HEADER)),
         jwks_url=text("jwks_url"),
         issuer=text("issuer").rstrip("/"),
         audience=text("audience"),

@@ -779,11 +779,9 @@ def install_passthrough(
         names = {sid: str(source.get("name") or sid) for sid, source in catalog.sources.items()}
         return mcp_source_instructions.block_for(mcp_source_instructions.visible_sources(rows, names, prefixed=False))
 
-    def _list(all_tools: list[Any]) -> list[Any]:
-        if _edge_call_is_active():
-            return [tool for tool in all_tools if _edge_profile_allows(mcp_instance, tool.name)]
+    def _visible(tools: list[Any]) -> list[Any]:
         return _foundation_visible(
-            all_tools,
+            tools,
             caller_id_fn,
             caller_may_remember_fn,
             admin_closed_fn,
@@ -793,7 +791,15 @@ def install_passthrough(
             caller_may_read_repository_fn,
             caller_has_interactive_session_fn,
             caller_has_shared_notes_fn,
-        ) + (_passthrough_tools())
+        )
+
+    def _edge_visible(tools: list[Any]) -> list[Any]:
+        return [tool for tool in _visible(tools) if _edge_profile_allows(mcp_instance, tool.name)]
+
+    def _list(all_tools: list[Any]) -> list[Any]:
+        if _edge_call_is_active():
+            return _edge_visible(all_tools)
+        return _visible(all_tools) + (_passthrough_tools())
 
     async def _filtered_list_tools() -> list[Any]:
         return await asyncio.to_thread(_list, await sdk_list_tools())
@@ -824,7 +830,7 @@ def install_passthrough(
             raise UnexpectedToolError(f"Error executing tool {name}") from exc
 
     async def _call_tool(name: str, arguments: Dict[str, Any], context: Any = None) -> Any:
-        if _edge_call_is_active() and not _edge_profile_allows(mcp_instance, name):
+        if _edge_call_is_active() and not await asyncio.to_thread(_edge_visible, [SimpleNamespace(name=name)]):
             raise EdgeToolNotAllowed("This tool is not available to this client.")
         if _is_foundation(name):
             return await sdk_call_tool(name, arguments, context)
@@ -849,20 +855,7 @@ def install_passthrough(
         edge = _edge_call_is_active()
 
         def _hide(tools: list[Any]) -> list[Any]:
-            if edge:
-                return [tool for tool in tools if _edge_profile_allows(mcp_instance, tool.name)]
-            return _foundation_visible(
-                tools,
-                caller_id_fn,
-                caller_may_remember_fn,
-                admin_closed_fn,
-                caller_in_artifact_chat_fn,
-                caller_graph_disabled_fn,
-                caller_may_search_fn,
-                caller_may_read_repository_fn,
-                caller_has_interactive_session_fn,
-                caller_has_shared_notes_fn,
-            )
+            return _edge_visible(tools) if edge else _visible(tools)
 
         if isinstance(result, ListToolsResult):
             return result.model_copy(update={"tools": await asyncio.to_thread(_hide, result.tools)})

@@ -160,3 +160,18 @@ def test_edge_profile_drops_admin_tools_and_source_instructions(seeded_app, monk
     assert edge_names == {"read_thing"}
     assert edge_instructions == "base"
     assert "SOURCE BLOCK" in other_instructions
+
+
+def test_edge_profile_keeps_the_normal_visibility_filters(seeded_app, edge_config, monkeypatch):
+    from app.api.mcp import foundation_tools
+
+    monkeypatch.setattr(foundation_tools, "feature_hidden_tool_names", lambda: {"read_thing"})
+    mcp, listing = _build()
+    reset = _as_client(edge.EDGE_CLIENT_ID)
+    try:
+        names = {tool.name for tool in asyncio.run(listing())}
+        with pytest.raises(Exception, match="not available to this client"):
+            asyncio.run(mcp.call_tool("read_thing", {}, _context()))
+    finally:
+        auth_context_var.reset(reset)
+    assert "read_thing" not in names

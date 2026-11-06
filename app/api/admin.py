@@ -1661,6 +1661,13 @@ def _validate_mcp_edge_identity_section(sections: dict[str, dict[str, Any]]) -> 
             return str(patch[key] or "").strip()
         return str(instance_config.get_value(edge.SECTION, key, default="") or "").strip()
 
+    for key in ("header", "request_id_header"):
+        name = effective(key)
+        if name and not edge.HEADER_NAME_RE.match(name):
+            raise HTTPException(
+                status_code=422,
+                detail=f"mcp_edge_identity.{key} must be an HTTP header name: 1-64 letters, digits and ! # $ % & ' * + - . ^ _ ` | ~",
+            )
     jwks_url = effective("jwks_url")
     if not jwks_url:
         return
