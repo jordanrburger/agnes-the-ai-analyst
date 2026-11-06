@@ -2361,7 +2361,7 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Fact extraction",
         "tier": "advanced",
-        "help": "Reads a long table a slice of rows at a time, each slice with the table's "
+        "help": "Reads a long table one table part at a time, each with the table's "
         "header row, so a long price list keeps its facts.",
         "control": "toggle",
     },

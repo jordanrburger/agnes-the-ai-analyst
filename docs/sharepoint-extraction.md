@@ -1064,9 +1064,9 @@ default) reads such a table in parts:
 
 - A markdown table with more than `extraction.facts.table_part_rows` rows
   (default 50), or more than `extraction.facts.table_part_chars` characters
-  of rows (default 10000), is cut into slices of rows. Text before the table
-  goes with the first slice and text after it with the last.
-- Every slice after the first starts with the document's opening text (what
+  of rows (default 10000), is cut into table parts, each a run of rows. Text before the table
+  goes with the first table part and text after it with the last.
+- Every table part after the first starts with the document's opening text (what
   comes before its first table, up to 1,500 characters) and then the table's
   header row and separator, all copied from the document, so each call knows
   whose table it is and what the columns are. The metadata row says which part

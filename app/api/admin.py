@@ -8433,7 +8433,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "bool",
                     "default": _flag_default_path(("extraction", "facts", "table_parts_enabled"), False),
                     "hint": (
-                        "Reads a long markdown table in parts, one model call per slice of rows, each "
+                        "Reads a long markdown table in table parts, one model call per run of rows, each "
                         "with the table's header row (the extraction_facts_table_parts switch). Off: one "
                         "call per document."
                     ),
