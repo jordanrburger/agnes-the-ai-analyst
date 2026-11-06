@@ -9,5 +9,5 @@ export const useAgentChains = (api: HandoffsApi | undefined, agentId: string, en
     queryFn: () => (api ? api.forAgent(agentId) : Promise.resolve([])),
     enabled: enabled && api !== undefined,
     retry: false,
-    refetchInterval: (query) => ((query.state.data?.length ?? 0) > 0 ? CHAIN_REFRESH_MS : false),
+    refetchInterval: (query) => (query.state.status === 'success' ? CHAIN_REFRESH_MS : false),
   })
