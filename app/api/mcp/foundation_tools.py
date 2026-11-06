@@ -1779,6 +1779,8 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
         # Same router gate: `/api/agents/*` carries require_agent_profiles_enabled.
         "agent_builder_propose",
         "agent_schedule_propose",
+        "agent_settings_update",
+        "agent_settings_undo",
         "agent_exchanges_list",
         "agent_exchange_get",
         "agent_exchange_answer",
