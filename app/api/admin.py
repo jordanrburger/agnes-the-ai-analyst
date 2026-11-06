@@ -9374,7 +9374,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "short_answers", False),
             "hint": (
-                "Shorter chat answers: the shipped workspace prompt tells the default agent to lead with the answer "
+                "Shorter chat answers: the default agent and agents with their own instructions lead with the answer "
                 "and stay under about 120 words unless asked for detail. OFF by default. Takes effect on the next "
                 "chat session."
             ),
