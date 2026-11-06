@@ -1,8 +1,8 @@
-import { InlineStepLabel } from '@keboola/design'
+import { ChatNotice, InlineStepLabel } from '@keboola/design'
 import type { ToolPart } from './model'
 import { StepNotes } from './StepNotes'
 import { progressLine, runVariant } from './steps'
-import { notConnectedTarget, errorLine } from './toolText'
+import { errorLine, notConnectedTarget, semanticWarnings } from './toolText'
 import { useNow } from './useNow'
 
 export const ProgressLine = ({
@@ -17,6 +17,9 @@ export const ProgressLine = ({
   const running = live && parts.some((p) => p.state === 'input-available')
   const now = useNow(running)
   const label = progressLine(parts, live, now, recovered)
+  const warnings = live
+    ? []
+    : [...new Set(parts.map((p) => semanticWarnings(p.result)).filter(Boolean))]
   const reasons = live
     ? []
     : [
@@ -38,6 +41,11 @@ export const ProgressLine = ({
         <p key={reason} className="tw:m-0 tw:text-sm tw:text-muted-foreground">
           {reason}
         </p>
+      ))}
+      {warnings.map((warning) => (
+        <ChatNotice key={warning} tone="warn">
+          {warning}
+        </ChatNotice>
       ))}
       <StepNotes parts={parts} live={live} recovered={recovered} running={running} />
     </div>
