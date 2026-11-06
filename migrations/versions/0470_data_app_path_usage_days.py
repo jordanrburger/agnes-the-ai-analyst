@@ -34,6 +34,7 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("app_id", "day", "user_id", "path"),
     )
+    op.create_index("ix_data_app_path_usage_days_app_path", "data_app_path_usage_days", ["app_id", "path"])
 
 
 def downgrade() -> None:

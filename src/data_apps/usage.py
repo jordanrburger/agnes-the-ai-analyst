@@ -18,7 +18,7 @@ _ID_SEGMENT = re.compile(
 )
 _SAFE_SEGMENT = re.compile(r"^[a-z0-9._~-]+$")
 MAX_PATH_LENGTH = 200
-MAX_PATH_SEGMENTS = 6
+MAX_PATH_SEGMENTS = 1
 
 
 def path_usage_enabled() -> bool:
@@ -26,10 +26,10 @@ def path_usage_enabled() -> bool:
 
 
 def _normalize_segment(segment: str) -> str:
-    if _ID_SEGMENT.match(segment):
+    if _ID_SEGMENT.fullmatch(segment):
         return ":id"
     segment = segment.lower()
-    return segment if _SAFE_SEGMENT.match(segment) else ":other"
+    return segment if _SAFE_SEGMENT.fullmatch(segment) else ":other"
 
 
 def normalize_path(path: str) -> str:

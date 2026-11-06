@@ -551,8 +551,8 @@ The record of how often an App was opened and by whom, shown as Usage on the App
 _Avoid_: Telemetry, readership, views, hits, page views
 
 **App Page**:
-One page of an App, identified by its path in the App's address (`/tab-1`), counted in App usage while the instance counts every open. Numbers and ids in the path show as `:id`, characters outside letters, digits and `.-_~` show as `:other`, and an App keeps at most 200 different App Pages. Not an Artifact Page, which is a page within an Artifact.
-_Avoid_: Tab (the browser can switch tabs without the App's server seeing a page), route, screen
+One page of an App, identified by the first part of its path in the App's address (`/tab-1`), counted in App usage while the instance counts every open. Numbers and ids in the path show as `:id`, only the first part of the path counts, so `/customers/acme` is `/customers`, a part with any character outside letters, digits and `.-_~` shows as `:other`, and an App keeps at most 200 different App Pages, replacing the least opened when a new one arrives. Not an Artifact Page, which is a page within an Artifact.
+_Avoid_: Sub-page, tab (the browser can switch tabs without the App's server seeing a page), route, screen
 
 **Open count**:
 How many times an Artifact or an App was opened and by how many different people, without names, shown in the Opens column of the Artifacts list, the Apps list and Admin › Apps. Where the instance counts every open, every item has one and everyone who can see the item sees it; otherwise only items with Access analytics or Usage tracking on have one, and only their owner, managers and Admins see it. Who opened an item is Access analytics for an Artifact and App usage for an App.

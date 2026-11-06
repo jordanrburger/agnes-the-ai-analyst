@@ -2492,7 +2492,7 @@ SWITCHES: tuple[Switch, ...] = (
             "the apps list and the admin apps list. Names stay as today: the Access analytics readers and "
             "the app Usage viewers list only opens recorded while the owner's tracking was on. Off: opens "
             "are recorded only where the owner turned tracking on, and only managers see the counts. "
-            "A hosted app's opens are also counted per sub-page (the normalized path of each page the app's "
+            "A hosted app's opens are also counted per page (the normalized path of each page the app's "
             "server serves, at most 200 per app) and listed in the app's usage report to its owner, "
             "collaborators and admins. Off: no per-page counts are recorded or returned. "
             "Postgres only. Read on every open, every list and every report."

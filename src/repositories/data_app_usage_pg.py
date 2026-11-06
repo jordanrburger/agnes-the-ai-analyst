@@ -158,20 +158,23 @@ class DataAppUsagePgRepository:
             ).first()
             if known is None:
                 conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:app_id))"), {"app_id": app_id})
-                conn.execute(
-                    sa.text(
-                        "DELETE FROM data_app_path_usage_days "
-                        "WHERE app_id = :app_id AND day < (now() AT TIME ZONE 'UTC')::date - :keep"
-                    ),
-                    {"app_id": app_id, "keep": PATH_RETENTION_DAYS},
-                )
                 distinct = conn.execute(
                     sa.text("SELECT COUNT(DISTINCT path) FROM data_app_path_usage_days WHERE app_id = :app_id"),
                     {"app_id": app_id},
                 ).scalar_one()
                 if int(distinct) >= max_paths:
-                    return
-            conn.execute(
+                    conn.execute(
+                        sa.text(
+                            """
+                            DELETE FROM data_app_path_usage_days
+                             WHERE app_id = :app_id AND path = (
+                                SELECT path FROM data_app_path_usage_days WHERE app_id = :app_id
+                                 GROUP BY path ORDER BY SUM(opens), MAX(last_opened_at), path LIMIT 1)
+                            """
+                        ),
+                        {"app_id": app_id},
+                    )
+            inserted = conn.execute(
                 sa.text(
                     """
                     INSERT INTO data_app_path_usage_days
@@ -195,10 +198,19 @@ class DataAppUsagePgRepository:
                       last_opened_at = CASE WHEN data_app_path_usage_days.last_opened_at
                                                  <= now() - make_interval(secs => CAST(:win AS DOUBLE PRECISION))
                                             THEN now() ELSE data_app_path_usage_days.last_opened_at END
+                    RETURNING (xmax = 0) AS inserted
                     """
                 ),
                 {"app_id": app_id, "user_id": user_id, "path": path, "named": 1 if named else 0, "win": window_s},
-            )
+            ).scalar_one()
+            if inserted:
+                conn.execute(
+                    sa.text(
+                        "DELETE FROM data_app_path_usage_days "
+                        "WHERE app_id = :app_id AND day < (now() AT TIME ZONE 'UTC')::date - :keep"
+                    ),
+                    {"app_id": app_id, "keep": PATH_RETENTION_DAYS},
+                )
 
     def paths(self, app_id: str, *, since: date, every_open: bool = True) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:

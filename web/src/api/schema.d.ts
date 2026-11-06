@@ -19450,7 +19450,7 @@ export interface paths {
          *     ``open_counts`` switch is on, otherwise only while ``usage_tracking`` is on; ``viewers``
          *     lists only opens recorded with ``usage_tracking`` on. An open is one signed-in person
          *     loading the app's page, counted at most once per person per 15 minutes. While the
-         *     ``open_counts`` switch is on, ``paths`` lists each sub-page (normalized path) with its
+         *     ``open_counts`` switch is on, ``paths`` lists each page (normalized path) with its
          *     opens, distinct people, share of the app's people and last opened time.
          */
         get: operations["get_data_app_usage_api_data_apps__slug__usage_get"];

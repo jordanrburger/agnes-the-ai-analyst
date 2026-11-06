@@ -10,6 +10,7 @@ from src.db_pg import Base
 
 class DataAppPathUsageDay(Base):
     __tablename__ = "data_app_path_usage_days"
+    __table_args__ = (sa.Index("ix_data_app_path_usage_days_app_path", "app_id", "path"),)
 
     app_id: Mapped[str] = mapped_column(
         sa.String,

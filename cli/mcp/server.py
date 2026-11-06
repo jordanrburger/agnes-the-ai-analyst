@@ -1482,7 +1482,7 @@ def data_app_usage(slug: str, days: int = 30) -> dict:
     last_opened_at}, daily: [{day, opens, unique_viewers}], viewers: [{name,
     email, opens, last_opened_at}]}``; while the instance's ``open_counts``
     switch is on it also has ``paths: [{path, opens, unique_viewers, share,
-    last_opened_at}]``, the app's sub-pages by opens. Mirrors
+    last_opened_at}]``, the app's pages by opens. Mirrors
     ``GET /api/data-apps/{slug}/usage`` and ``agnes app usage``.
     """
     try:
