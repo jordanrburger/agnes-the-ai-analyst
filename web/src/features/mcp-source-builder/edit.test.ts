@@ -1,7 +1,14 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { McpSourceBuilderApi } from './api'
 import { EMPTY_DRAFT } from './draft'
-import { editBlocker, isEdited, loadBaseline, saveEdit, type EditBaseline } from './edit'
+import {
+  editBlocker,
+  isEdited,
+  loadBaseline,
+  memberAccessUnsaved,
+  saveEdit,
+  type EditBaseline,
+} from './edit'
 
 const tool = (name: string, enabled: boolean) => ({
   name,
@@ -119,6 +126,33 @@ describe('saveEdit', () => {
     await expect(loadBaseline(client as unknown as McpSourceBuilderApi, 'crm')).rejects.toThrow(
       'boom',
     )
+  })
+
+  it('a per-user source registered before Member Access saves the groups it shows as its Member Access', async () => {
+    const legacy: EditBaseline = {
+      ...baseline,
+      draft: { ...baseline.draft, auth_method: 'oauth', introspected: false, tool_names: [] },
+      tools: [],
+      toolIds: new Map(),
+      groupIds: ['everyone'],
+      hasOAuthClient: true,
+    }
+    const input = { draft: legacy.draft, secret: '', tools: [], groupIds: ['everyone'] }
+    expect(isEdited(legacy, input)).toBe(false)
+    expect(memberAccessUnsaved(legacy, input)).toBe(true)
+    expect(memberAccessUnsaved(baseline, { ...input, draft: baseline.draft })).toBe(false)
+    expect(
+      memberAccessUnsaved(
+        { ...legacy, memberAccess: { ...legacy.memberAccess, enabled: true } },
+        input,
+      ),
+    ).toBe(false)
+    const client = fakeClient()
+    const url = await saveEdit(client as unknown as McpSourceBuilderApi, legacy, input)
+    expect(client.setMemberAccess.mock.calls).toEqual([['crm', ['everyone'], false]])
+    expect(client.revokeGroup).not.toHaveBeenCalled()
+    expect(client.clearMemberAccess).not.toHaveBeenCalled()
+    expect(url).toBe('/api/mcp/sources/crm/oauth/authorize?origin=admin')
   })
 
   it('an untouched source is not edited', () => {
