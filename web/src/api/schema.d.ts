@@ -154940,6 +154940,15 @@ export interface operations {
             };
         };
         responses: {
+            /** @description The same creation, replayed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationalAgentOut"];
+                };
+            };
             /** @description Successful Response */
             201: {
                 headers: {

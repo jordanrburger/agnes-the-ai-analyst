@@ -240357,6 +240357,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationalAgentOut"
+                }
+              }
+            },
+            "description": "The same creation, replayed"
+          },
           "201": {
             "content": {
               "application/json": {

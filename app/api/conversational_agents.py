@@ -172,7 +172,12 @@ def _released_on_failure(replay: Any, key: str, owner_id: str, agent_id: str, cl
         raise
 
 
-@router.post("", status_code=201, response_model=ConversationalAgentOut)
+@router.post(
+    "",
+    status_code=201,
+    response_model=ConversationalAgentOut,
+    responses={200: {"model": ConversationalAgentOut, "description": "The same creation, replayed"}},
+)
 def create_from_conversation(
     body: ConversationalAgentRequest,
     response: Response,
