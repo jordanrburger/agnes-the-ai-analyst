@@ -155,8 +155,8 @@ the current gate exactly in 16 of 16 runs.
 - **The order to turn them on:** #6704's switch turns the type-first read on with it, and its text says to leave it off until
   #6705 is released. Turning it on for an instance is Jordan's call.
 
-**Still open:** an endpoint-filtered `edges` read in collection mode (`led`, person to engagement) takes about 29 s on main for a
-reader on one collection. #6713 extends the type-first read to collection mode for readers who lack a collection and for record
+**Collection mode:** an endpoint-filtered `edges` read in collection mode (`led`, person to engagement) took about 29 s for a
+reader on one collection. #6713, merged on 6 Nov, extends the type-first read to collection mode for readers who lack a collection and for record
 types. On synthetic data its answers matched main on all 2,955 reads, and that read fell to about 1 to 3 s. Readers who can
 open almost everything pay 2.3 to 4.7 s on some reads main answers in under 0.5 s, and one read that matches nothing stays at
 about 29 s. Choosing the plan by how selective the filter is would fix both, and that follow-up is recorded on #6500.
