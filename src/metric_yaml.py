@@ -116,7 +116,7 @@ def _row_from_entry(data: dict[str, Any], directory: str) -> dict[str, Any] | No
     return {
         "id": f"{category}/{name}",
         "name": name,
-        "display_name": data.get("display_name") or readable_name(name),
+        "display_name": data.get("display_name") or readable_name(str(name)),
         "category": category,
         "sql": data.get("sql", ""),
         "description": data.get("description"),
