@@ -208,18 +208,10 @@ def store_backlog(*, knowledge_signals: bool, now: datetime | None = None) -> di
     version = facets_prompt_version(knowledge_signals=knowledge_signals)
     if switch_value("session_analysis_telemetry_sessions"):
         return store.analysis_backlog(settled, ledger=LEDGER_NAME, version=version)
-    ledger = session_processor_state_repo()
     waiting = [
         session
-        for session in store.analysis_candidates(settled, ledger=LEDGER_NAME, version=version)
-        if _readable_upload(session, store) is not None
-        and not ledger.is_processed(
-            LEDGER_NAME,
-            session["legacy_key"],
-            f"{_UPLOAD_ONLY_PREFIX}{_fingerprint(session)}",
-            version=version,
-            accept_newer=True,
-        )
+        for session in store.analysis_backlog_files(settled, ledger=LEDGER_NAME, version=version)
+        if uploaded_file_path(session["legacy_key"]) is not None
     ]
     return {"count": len(waiting), "oldest": min((s["last_received_at"] for s in waiting), default=None)}
 
