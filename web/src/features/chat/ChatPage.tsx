@@ -809,6 +809,7 @@ export const ChatPage = ({
       draft.setValue(text)
       textareaRef.current?.focus()
     },
+    onSend: (text: string) => submit(text),
   }
 
   const recordAccept = (sent: string) => {

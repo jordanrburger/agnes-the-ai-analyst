@@ -16,21 +16,25 @@ export function SetupChoices({
   onPick: (text: string) => void
 }) {
   const group = useRef<HTMLDivElement>(null)
-  const pick = useRef(onPick)
-  pick.current = onPick
+  const latest = useRef({ choices, onPick })
+  latest.current = { choices, onPick }
+  const signature = choices.map((choice) => choice.key).join(',')
+  useEffect(() => {
+    if (!disabled) group.current?.focus()
+  }, [signature, disabled])
   useEffect(() => {
     if (disabled) return
-    group.current?.focus()
     const onKey = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey || editable(event.target)) return
-      const index = choiceIndexOfKey(event.key, choices.length)
+      const current = latest.current
+      const index = choiceIndexOfKey(event.key, current.choices.length)
       if (index === undefined) return
       event.preventDefault()
-      pick.current(setupAnswer(choices, index))
+      current.onPick(setupAnswer(current.choices, index))
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [choices, disabled])
+  }, [signature, disabled])
   return (
     <div
       ref={group}

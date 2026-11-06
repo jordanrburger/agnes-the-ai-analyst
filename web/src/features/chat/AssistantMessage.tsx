@@ -47,6 +47,7 @@ export interface ArtifactCards {
 export interface Suggest {
   disabled: boolean
   onPick: (text: string, turnId: string | null) => void
+  onSend?: (text: string) => void
 }
 
 export const AssistantMessage = ({
@@ -117,7 +118,9 @@ export const AssistantMessage = ({
       <SetupChoices
         choices={setup}
         disabled={suggest.disabled}
-        onPick={(text) => suggest.onPick(text, message.turnId ?? null)}
+        onPick={(text) =>
+          suggest.onSend ? suggest.onSend(text) : suggest.onPick(text, message.turnId ?? null)
+        }
       />
     ) : suggest && actions.length > 0 ? (
       <ChatSuggestions
