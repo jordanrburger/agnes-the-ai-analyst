@@ -524,8 +524,9 @@ export const ChatPage = ({
     isDefault,
   }
   const titlePending = session.loading || (chatId !== null && sessions.isPending)
-  const title =
-    session.state.title ?? topic.data?.title ?? row?.title ?? (titlePending ? '' : 'Untitled chat')
+  const knownTitle = session.state.title ?? topic.data?.title ?? row?.title
+  const title = knownTitle ?? 'Untitled chat'
+  const headerTitle = knownTitle ?? (titlePending ? '' : title)
   const topicClosed = isTopic && !!topic.data?.closed_at
   const history = useMemo(() => lastUserText(session.state), [session.state])
   const hasTurns = session.state.items.some((item) => item.kind === 'message')
@@ -1399,7 +1400,7 @@ export const ChatPage = ({
                 workflow,
                 chatId,
                 embeddedAgent,
-                title,
+                title: headerTitle,
                 agentLabel: agent.label,
               })}
               showChip={chatId !== null && !embeddedAgent && workflow === undefined}
