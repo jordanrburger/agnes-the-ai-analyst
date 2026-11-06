@@ -496,6 +496,7 @@ def test_post_message_accepts_response_format_without_error(env, monkeypatch):
 
 
 def test_post_message_keeps_the_clear_command_exact_when_a_response_format_is_sent(env, monkeypatch):
+    monkeypatch.setattr("app.chat.context_clear.clear_command_enabled", lambda: True)
     session_id = _create_session(env, monkeypatch)
     manager = FakeManager()
     _patch_manager(monkeypatch, manager)
