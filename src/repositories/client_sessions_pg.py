@@ -1218,6 +1218,26 @@ class ClientSessionsPgRepository:
                 {"u": user_id, "ids": ids},
             ).scalar()
 
+    def private_pairs(self, pairs: Sequence[tuple[str, str]]) -> set[tuple[str, str]]:
+        wanted = {(user_id, session_id) for user_id, session_id in pairs if user_id and session_id}
+        if not wanted:
+            return set()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "select user_id, client_session_id from private_client_sessions "
+                    "where user_id = any(:u) and client_session_id = any(:s)"
+                ),
+                {"u": sorted({u for u, _ in wanted}), "s": sorted({s for _, s in wanted})},
+            ).all()
+        return {(row.user_id, row.client_session_id) for row in rows} & wanted
+
+    @contextmanager
+    def private_mark_held(self, client_session_id: str, user_id: str) -> Iterator[bool]:
+        with self._engine.begin() as conn:
+            _lock_private_mark(conn, client_session_id)
+            yield user_id in _private_markers(conn, client_session_id)
+
     def find(self, client: str, client_session_id: str) -> dict | None:
         with self._engine.connect() as conn:
             row = (

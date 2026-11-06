@@ -972,7 +972,7 @@ class SessionFacetsPgRepository:
             SessionFacet.task_label,
             SessionFacet.task_summary,
             SessionFacet.is_probe,
-        ).order_by(SessionFacet.source, SessionFacet.thread_id)
+        ).where(_not_private()).order_by(SessionFacet.source, SessionFacet.thread_id)
         with self._engine.connect() as conn:
             for r in conn.execute(stmt):
                 yield {"source": r[0], "thread_id": r[1], "task_label": r[2], "task_summary": r[3], "is_probe": r[4]}
