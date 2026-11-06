@@ -3795,7 +3795,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Chat",
         "tier": "advanced",
         "help": "The default chat agent leads with the answer and keeps it under about 120 words unless asked for "
-        "detail. Agents with their own instructions are unchanged. Off by default.",
+        "detail. Agents with their own instructions, and an instance with its own saved workspace prompt, are "
+        "unchanged. Off by default.",
         "control": "toggle",
     },
     "features.semantic_drafter_access": {
