@@ -661,6 +661,7 @@ from app.api.admin_processes import router as admin_processes_router
 from app.api.admin_product_events import router as admin_product_events_router
 from app.api.admin_push_secrets import router as admin_push_secrets_router
 from app.api.admin_reports import router as admin_reports_router
+from app.api.admin_route_compare import router as admin_route_compare_router
 from app.api.admin_service_accounts import router as admin_service_accounts_router
 from app.api.admin_session_analysis import router as admin_session_analysis_router
 from app.api.admin_session_taxonomy import router as admin_session_taxonomy_router
@@ -681,6 +682,7 @@ from app.api.admin_usage import router as admin_usage_router
 from app.api.admin_usage_summary import router as admin_usage_summary_router
 from app.api.admin_user_memory import router as admin_user_memory_router
 from app.api.admin_user_sessions import router as admin_user_sessions_router
+from app.api.admin_search_key import router as admin_search_key_router
 from app.api.admin_voice_secrets import router as admin_voice_secrets_router
 from app.api.admin_wallet_secrets import router as admin_wallet_secrets_router
 from app.api.admin_workflow_reply_mailbox import router as admin_workflow_reply_mailbox_router
@@ -724,6 +726,7 @@ from app.api.artifact_content_grants import router as artifact_content_grants_ro
 from app.api.artifact_decisions import router as artifact_decisions_router
 from app.api.artifact_editor_assistant import router as artifact_editor_assistant_router
 from app.api.artifact_follows import router as artifact_follows_router
+from app.api.artifact_assets import router as artifact_assets_router
 from app.api.artifact_pages import router as artifact_pages_router
 from app.api.artifact_starters import router as artifact_starters_router
 from app.api.artifact_watches import router as artifact_watches_router
@@ -751,6 +754,7 @@ from app.api.certification_requests import router as certification_requests_rout
 from app.api.certified_queries import admin_router as certified_queries_admin_router
 from app.api.certified_queries import router as certified_queries_router
 from app.api.chat import router as chat_router
+from app.api.chat_channel_contributions import router as chat_channel_contributions_router
 from app.api.chat_channels import admin_router as chat_channels_admin_router
 from app.api.chat_channels import agent_router as chat_channels_agent_router
 from app.api.chat_channels import router as chat_channels_router
@@ -761,6 +765,9 @@ from app.api.chat_uploads import router as chat_uploads_router
 from app.api.claude_md import router as claude_md_router
 from app.api.cli_artifacts import router as cli_artifacts_router
 from app.api.cli_auth import router as cli_auth_router
+from app.api.collaborative_artifact import router as collaborative_artifact_router
+from app.api.collaborative_seat import router as collaborative_seat_router
+from app.api.collaborative_sessions import router as collaborative_sessions_router
 from app.api.collection_folder_reindex import router as collection_folder_reindex_router
 from app.api.collections import router as collections_router
 from app.api.company_decisions import router as company_decisions_router
@@ -813,9 +820,13 @@ from app.api.jobs import router as jobs_router
 from app.api.kai import router as kai_router
 from app.api.keboola_semantic_layer_refresh import router as keboola_semantic_layer_refresh_router
 from app.api.knowledge_digests import router as knowledge_digests_router
+from app.api.knowledge_memory import router as knowledge_memory_router
+from app.api.knowledge_topics import router as knowledge_topics_router
+from app.api.knowledge_reports import router as knowledge_reports_router
 from app.api.knowledge_repository import admin_router as knowledge_repository_admin_router
 from app.api.knowledge_repository import router as knowledge_repository_router
 from app.api.knowledge_repository_git import router as knowledge_repository_git_router
+from app.api.shared_knowledge import router as shared_knowledge_router
 from app.api.knowledge_search import router as knowledge_search_router
 from app.api.library import router as library_router
 from app.api.library_collection import router as library_collection_router
@@ -3903,6 +3914,10 @@ def create_app() -> FastAPI:
     app.include_router(chat_channels_router)
     app.include_router(chat_channels_agent_router)
     app.include_router(chat_channels_admin_router)
+    app.include_router(chat_channel_contributions_router)
+    app.include_router(collaborative_sessions_router)
+    app.include_router(collaborative_artifact_router)
+    app.include_router(collaborative_seat_router)
     app.include_router(standing_instructions_router)
     app.include_router(agent_delegation_router)
     app.include_router(agent_webhooks_router)
@@ -3946,6 +3961,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_data_apps_router)
     app.include_router(admin_ai_key_router)
     app.include_router(admin_voice_secrets_router)
+    app.include_router(admin_search_key_router)
     app.include_router(admin_push_secrets_router)
     app.include_router(me_phone_numbers_router)
     app.include_router(push_devices_router)
@@ -3996,6 +4012,9 @@ def create_app() -> FastAPI:
     app.include_router(sharing_router)
     app.include_router(share_requests_admin_router)
     app.include_router(knowledge_search_router)
+    app.include_router(knowledge_memory_router)
+    app.include_router(knowledge_topics_router)
+    app.include_router(knowledge_reports_router)
     app.include_router(stack_router)
     app.include_router(stack_views_router)
     app.include_router(initial_workspace_router)
@@ -4095,6 +4114,7 @@ def create_app() -> FastAPI:
     app.include_router(artifact_spaces_router)
     app.include_router(artifact_content_grants_router)
     app.include_router(artifact_pages_router)
+    app.include_router(artifact_assets_router)
     app.include_router(artifacts_access_requests_router)
     app.include_router(artifact_working_copies_router)
     app.include_router(artifact_editor_assistant_router)
@@ -4152,6 +4172,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_session_taxonomy_health_router)
     app.include_router(admin_session_taxonomy_findings_router)
     app.include_router(admin_usage_router)
+    app.include_router(admin_route_compare_router)
     app.include_router(admin_usage_summary_router)
     app.include_router(conversations_export_router)
     app.include_router(admin_reports_router)
@@ -4193,6 +4214,7 @@ def create_app() -> FastAPI:
     app.include_router(knowledge_repository_git_router)
     app.include_router(knowledge_repository_router)
     app.include_router(knowledge_repository_admin_router)
+    app.include_router(shared_knowledge_router)
 
     # Control-plane REST for hosted data apps: CRUD, deploy, stop, delete,
     # secrets, logs, readiness, admin reap-idle. See app/api/data_apps.py.

@@ -8,9 +8,9 @@
     "title": "Apps",
     "chrome": "admin",
     "admin": true,
-    "guard": "app_opens_telemetry"
+    "guard": "open_counts"
   },
   "gate": {
-    "skip": "Raises 404 unless the app_opens_telemetry switch is on; the gate server runs the default config."
+    "skip": "Raises 404 unless the open_counts switch is on; the gate server runs the default config."
   }
 }

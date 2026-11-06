@@ -98,6 +98,15 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "notification_inbox_seen": ["user_id"],
     "chat_broker_tickets": ["token"],
     "chat_owner": ["chat_id"],
+    "artifact_search_sections": ["artifact_id", "page_id", "ordinal"],
+    "artifact_page_aliases": ["artifact_id", "alias"],
+    "artifact_revision_link_scans": ["page_id", "revision"],
+    "artifact_revision_links": ["page_id", "revision", "ordinal"],
+    "artifact_assets": ["artifact_id", "sha256"],
+    "artifact_asset_refs": ["artifact_id", "sha256", "holder_kind", "holder_id", "revision"],
+    "artifact_asset_leases": ["artifact_id", "sha256", "holder"],
+    "artifact_revision_outlines": ["page_id", "revision"],
+    "artifact_media_conversions": ["page_id", "publish_token"],
     "chat_turns": ["chat_id", "turn_id"],
     "client_session_events": ["part", "session_id", "event_key"],
     "client_session_projections": ["session_id"],
@@ -327,6 +336,12 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "sp_walk_reads": ["connection_id", "drive_id", "epoch", "item_id"],
     "artifact_follows": ["user_id", "artifact_id"],
     "personal_agent_settings": ["user_id"],
+    "chat_channel_context_blocks": ["channel_id", "kind", "ref_id"],
+    "chat_channel_context_policy": ["channel_id"],
+    "chat_channel_member_guard_rails": ["channel_id", "user_id"],
+    "chat_channel_contribution_guard_rails": ["contribution_id", "position"],
+    "chat_channel_contribution_uses": ["contribution_id", "turn_id"],
+    "chat_channel_artifact_grants": ["channel_id", "user_id", "artifact_id"],
 }
 
 

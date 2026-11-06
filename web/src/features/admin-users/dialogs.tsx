@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { FormGroup, Checkbox, Label, PasswordInput, Select, TextInput } from '@keboola/design'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ConfirmAction, CopyValue, Note, ResultDialog, StateView } from '../../patterns'
@@ -159,7 +160,7 @@ export function CreateServiceAccountDialog({
       body={
         <>
           Headless identity for CI and integrations. Give it access to data in{' '}
-          <a href="/admin/access">Access</a>.
+          <AppLink href="/admin/access">Access</AppLink>.
         </>
       }
 

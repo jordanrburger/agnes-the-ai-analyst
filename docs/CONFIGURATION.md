@@ -341,10 +341,13 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Show the "What Agnes knows" map of the Knowledge Graph at the top of the Library's All view. Needs `graph` on; hides itself while the graph is empty. UI only. See [`feature-flags.md`](feature-flags.md) | — | `features.library_knowledge_map` | `false` | `get_library_knowledge_map_enabled()` |
 | Fold Apps into Artifacts: `/apps` opens Artifacts filtered to apps, the Apps sidebar row hides, and Artifacts gets Kind and Hosting filters. Needs Artifacts and data apps on. Off: `/apps` keeps its own page. See [`feature-flags.md`](feature-flags.md) | — | `features.artifacts_apps_merged_enabled` | `false` | `get_artifacts_apps_merged_enabled()` |
 | Show the Plugins page for skills, plugins and connections, with the Library keeping data and knowledge; old Library and `/marketplace` links open Plugins. Ignored while `named_browse_destinations` is on. Off: `/plugins` opens the Library. See [`feature-flags.md`](feature-flags.md) | — | `features.plugins_destination_enabled` | `false` | `get_plugins_destination_enabled()` |
+| Show Knowledge in the menu, with definitions, decisions and company memory in one place and the Library slimmed to data and files; old Decisions, Memory and Semantic layer links open the matching tab. Off: `/knowledge` is not reachable. See [`feature-flags.md`](feature-flags.md) | — | `features.knowledge_enabled` | `false` | `get_knowledge_enabled()` |
 | Resolve Inbox items in place with Undo and keyboard keys, show a Today digest of agent runs (`GET /api/v1/agent-runs/recent`) and offer one-click fixes on a failed run card. Off: Inbox and Agents behave as before and the recent-runs endpoint answers 404. See [`feature-flags.md`](feature-flags.md) | — | `features.agents_inbox_next_enabled` | `false` | `get_agents_inbox_next_enabled()` |
 | Show the "Discuss in Agnes" header menu item on a hosted data app's detail page and gate the matching `data-app-discuss` chat profile. Off: the menu item is hidden and the profile 404s. See [`feature-flags.md`](feature-flags.md) | — | `features.data_app_discuss_chat_enabled` | `false` | `get_data_app_discuss_chat_enabled()` |
 | Ask before a dialog or side panel with typed input is dismissed (Escape, a click outside, its close button) or the browser tab closes. Off: they close at once. See [`feature-flags.md`](feature-flags.md) | — | `features.unsaved_changes_guard` | `false` | `get_unsaved_changes_guard_enabled()` |
 | Confirm an action whose success the page declares (`meta.success` on a mutation) with a short success message. Off: no message, as before. See [`feature-flags.md`](feature-flags.md) | — | `features.mutation_success_toast` | `false` | `get_mutation_success_toast_enabled()` |
+| Show an app's state in Admin → Apps with the shared status marks; a running app stays unmarked. Off: the coloured state badges. See [`feature-flags.md`](feature-flags.md) | — | `features.admin_apps_status_marks` | `false` | `get_admin_apps_status_marks_enabled()` |
+| Let people edit their watch channels: Edit on My watches, and a new receiver URL for a URL channel through the API, CLI and MCP (the channel keeps its id, watches and signing secret). Off: no Edit, and a new URL answers `409 watch_channel_edit_disabled`. See [`feature-flags.md`](feature-flags.md) | — | `features.watch_channel_edit` | `false` | `get_watch_channel_edit_enabled()` |
 | Expose the Agnes features pages — what Agnes can do and what is new, reached from the Help menu — and their API (`/api/agnes-features*`). **Off by default.** Off: the pages and the API answer 404 and the Help menu keeps pointing at the documentation and the changelog | — | `features.agnes_features` | `false` | `get_agnes_features_enabled()` |
 | Expose agent profiles (`/agents` builder, `/api/v1/agents*` management + runtime API, `agnes agent`/`agnes chat` CLI). `false` hides the nav/palette entries, redirects `/agents` home, and 403s the API with `agent_profiles_disabled`; internal mechanisms (default-agent seeding, chat attribution, broker agent policy) keep running and data survives re-enabling. Deliberately not writable via the `/admin/server-config` editor — set the env var (or hand-edit the static `instance.yaml`) and restart | `AGNES_AGENT_PROFILES_ENABLED` | `agent_profiles.enabled` | `true` | `get_agent_profiles_enabled()` |
 | Answer the public inbound agent-trigger endpoint (`POST /api/v1/triggers/{trigger_id}/fire`), which starts an unattended agent run from a signed webhook without any session credential. **Off by default** for that reason; while off every fire URL answers `404`, and owners can still create and manage triggers. Needs the Postgres app-state backend and `AGNES_VAULT_KEY`. See [`agents.md`](agents.md) → *Inbound triggers* | `AGNES_AGENT_INBOUND_TRIGGERS_ENABLED` | `agents.inbound_triggers.enabled` | `false` | `get_agent_inbound_triggers_enabled()` |
@@ -447,6 +450,41 @@ term to prefilter on is refused with a `422 search_query_too_broad` rather
 than silently ranking an arbitrary `LIMIT`-sized slice. At or under the cap,
 behavior is unchanged. `0` has no "unlimited" meaning here (unlike the
 retention knobs below) — a non-positive value clamps to `1`.
+
+### Artifact search models
+
+Semantic artifact search (rollout switch `better_search`, see
+[`artifacts.md`](artifacts.md)) calls two model servers, typically vLLM on the
+instance's own network. All keys live in the `search:` section, are editable in
+`/admin/server-config` (Integrations → Artifact search) and are read on every
+call through `src/artifacts/search_models.py`. With `search.embeddings.url` or
+`.model` empty, search stays word matching. Both URLs must name a host in
+`AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, the allowlist `ai.base_url` uses, checked
+on save and before every call. The `vector` extension is optional: the
+migration creates it when it can; without it the section vectors are stored as
+arrays and each app process ranks them in memory, up to
+`search.memory_max_sections`.
+
+| Knob | `instance.yaml` path | Default |
+|------|----------------------|---------|
+| Embeddings endpoint (OpenAI shape: `POST {model, input: [str]}` answers `data[].embedding`) | `search.embeddings.url` | empty |
+| Embedding model, for example `BAAI/bge-m3` | `search.embeddings.model` | empty |
+| Optional label of the model's weights; change it when new weights are served under the same name | `search.embeddings.model_revision` | empty |
+| Vector length; changing it, the model, the endpoint address or the revision re-indexes every artifact | `search.embeddings.dimensions` | `1024` |
+| Wait for a query's embedding, milliseconds | `search.embeddings.timeout_ms` | `300` |
+| Sections per embeddings request while indexing | `search.embeddings.batch` | `32` |
+| Rerank endpoint (vLLM/Jina shape: `POST {model, query, documents: [str]}` answers `results: [{index, relevance_score}]`); empty skips re-ranking | `search.reranker.url` | empty |
+| Rerank model, for example `BAAI/bge-reranker-v2-m3` or `Qwen/Qwen3-Reranker-4B` | `search.reranker.model` | empty |
+| Prompt wrapping: `none`, or `qwen3` for Qwen3 rerankers | `search.reranker.prompt_template` | `none` |
+| Wait for re-ranking, milliseconds | `search.reranker.timeout_ms` | `800` |
+| Results re-ranked | `search.reranker.top_n` | `20` |
+| Longest passage of each result sent to re-ranking, characters: the title and best section, plus the second-best section when both together fit in this length | `search.reranker.passage_chars` | `1200` |
+| Whole semantic search budget, milliseconds; past it the search answers with word matching | `search.deadline_ms` | `1500` |
+| Most sections held in the app's memory to rank by meaning on a database without the `vector` extension; above it the search answers with word matching | `search.memory_max_sections` | `200000` |
+
+The optional API key both servers receive as `Authorization: Bearer` is the
+vault row `search/api_key`, set with `agnes admin search-key set` (or
+`PUT /api/admin/search/api-key`) and read on every call.
 
 ### SQL text size
 
@@ -576,6 +614,8 @@ and `agent_scope_snapshots` is pruned while the `agents` rows are not.
 | `llm_calls` retention (days, `0` = keep forever) | `retention.llm_calls_days` | `0` | `get_llm_calls_retention_days()` |
 | `chat_message_feedback` retention (days, `0` = keep forever) | `retention.chat_feedback_days` | `0` | `get_chat_feedback_retention_days()` |
 | `usage_events` retention (days, `0` = keep forever) — `USAGE_EVENTS_RETENTION_DAYS` env var wins when set; pruned by its own `POST /api/admin/telemetry/prune` job, not the sweep (on the DuckDB app-state backend at most 50,000 rows per run) | `retention.usage_events_days` | `0` | `get_usage_events_retention_days()` |
+| `artifact_visits` retention (days, `0` = keep forever), by close or, for a visit stranded open, last report | `retention.artifact_visits_days` | `365` | `get_artifact_visits_retention_days()` |
+| Time and scroll measuring on public links (`docs/artifacts.md`) | `artifacts.engagement.idle_seconds`, `report_seconds`, `close_minutes`, `min_active_seconds`, `max_new_visits_per_hour` | `60`, `15`, `15`, `10`, `500` | `src.artifacts.engagement.settings()` |
 | `web_journey_samples` retention (days, `0` = keep forever) — the one trail here defaulting ON, since its rows carry no content and no user id (#2951) | `retention.web_journeys_days` | `90` | `get_web_journey_retention_days()` |
 | Daily state-backup retention (number of dated backups kept, the new one included, at least `1`; unlike the trails above `0` never means forever) — the nightly `agnes-db-backup.sh` job on a VM deployed with the Terraform module; covers the `system.duckdb` copy and the Postgres side-car `pg_dump`. See [`DEPLOYMENT.md`](DEPLOYMENT.md) → *Ops tooling* | `retention.daily_backups_days` | `8` | read by the host script on every run |
 | When the nightly backup and its quick restore check run, as a systemd calendar expression — see [`DEPLOYMENT.md`](DEPLOYMENT.md) → *Ops tooling* | `backup.daily_schedule` | `*-*-* 03:17:00` | re-read by the host every 5 minutes |
@@ -903,6 +943,20 @@ start when it was switched off. Read on every call, so a save in
 [`session-telemetry-managed-machines.md`](session-telemetry-managed-machines.md)
 → *People without a managed machine*.
 
+### Telemetry inbox limit: `session_telemetry.inbox_limit_mib`
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| Telemetry inbox limit, in MiB | `session_telemetry.inbox_limit_mib` | `512` (valid 64 to 32768) | `src.session_telemetry.inbox.inbox_limit_bytes()` |
+
+While the batches waiting in the telemetry inbox add up to more than the limit,
+the store-first receiver answers `503` with `Retry-After: 1`. An unset value, a
+value outside the range or one that is not a whole number means 512. The
+receiver refreshes it together with its pending-total read (at most every two
+seconds), so a save in `/admin/server-config` applies without a restart.
+
+---
+
 ### Super admin mode: `access.super_admins` and `access.super_admin_enabled`
 
 | Knob | `instance.yaml` path | Default | Read by |
@@ -946,6 +1000,36 @@ the switch off and the app logs one error per reason:
 changes, who can do what and the checklist to follow before enabling it are in
 [`RBAC.md`](RBAC.md#super-admin-mode); the switch row is in
 [`feature-flags.md`](feature-flags.md).
+
+### Collaborative Sessions guard rails
+
+In a Collaborative Session (switch `channel_shared_context`, see
+[`feature-flags.md`](feature-flags.md)) every use of a member's lent harness
+is decided against that member's guard rails before it runs: allow, refuse,
+or ask the member. The decision is made by the instance's own configured
+model through `connectors/llm`; no other decision service is called. The key
+below is in the AI group of `/admin/server-config` and is read on every call,
+so a save applies to the next use without a restart. User guide:
+`app/user_docs/collaborative-sessions.md`.
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| The model the decision function calls on the instance's provider: a tier (`haiku`, `sonnet`, `opus`) or a model id; unset means the instance's configured model | `chat_channels.guard_rail_classifier_model` | unset | `src.chat_channels.config.guard_rail_classifier_model()` |
+
+Fixed rules run first: a lent harness only reads, and a call that would
+change something, or a tool named for deleting, granting, sending or
+administering, is refused before the model is asked. When the model is not
+configured, errors, times out (10 seconds) or gives an answer that cannot be
+read, the use is refused with `403 guard_rail_classifier_unavailable` and a
+`reason`: `llm_not_configured`, `llm_failed` or `unparseable`. With no model
+configured, nothing lent can be used by other members;
+`GET /api/v1/me/harness-options` reports it as `decision_function_ready: false`
+and the lending form says so.
+
+`python scripts/dev/guard_rail_eval.py`, run in the app container, sends a
+fixed set of cases through the decision function and reports its answers, so
+a model can be checked before members rely on it. It calls the configured
+model, so it costs model tokens.
 
 ## Annotated `instance.yaml` examples
 

@@ -19,22 +19,35 @@ TABLE_ANCHOR_COLLECTION = f"{ANCHOR_COLLECTION_PREFIX}table"
 MAX_READABLE_ANCHORS = 10_000
 RECORD_CITATION_LABEL = "record"
 SEARCH_KEY_SUFFIX = ":~"
-CORE_NODE_TYPES = ("table", "metric", "artifact")
+CORE_NODE_TYPES = ("table", "metric", "artifact", "skill", "memory")
+SKILLS_AND_MEMORY = frozenset({"skill", "memory"})
+MEMORY_ANCHOR_COLLECTION = f"{ANCHOR_COLLECTION_PREFIX}memory"
+PLUGIN_SKILL_PREFIX = "curated/"
+STORE_SKILL_PREFIX = "flea/"
+MEMORY_NAME_LENGTH = 80
 CORE_EDGE_TYPES: frozenset[tuple[str, str, str]] = frozenset(
     {
         ("artifact", "uses", "table"),
         ("artifact", "uses", "metric"),
         ("metric", "computed_from", "table"),
+        ("skill", "mentions", "table"),
+        ("skill", "mentions", "metric"),
+        ("memory", "mentions", "table"),
+        ("memory", "mentions", "metric"),
     }
 )
 _SOURCE_PAGES = {
     "artifact": "/artifacts/",
     "metric": "/metric-catalog/",
     "table": "/catalog/t/",
+    "skill": "/marketplace/",
+    "memory": "/memory/items#",
 }
+_SAFE_IN_PAGE = {"skill": "/"}
+_CITATION_LABELS = {"memory": "memory"}
 DOCUMENT_MODE_REFUSAL = (
-    "Source anchors stay off while the SharePoint read model is document: reads on anchor-only relationship "
-    "types do not fit the graph's time limit in that mode, so anchored claims are hidden from everyone."
+    "Source anchors stay off while the SharePoint read model is document, unless "
+    "graph.source_anchors_document_mode is on too: until then anchored claims are hidden from everyone."
 )
 
 
@@ -59,6 +72,10 @@ class InternalTableAnchorRefused(ValueError):
 
 
 class OffCoreRelationship(ValueError):
+    pass
+
+
+class NotOrganisationalMemory(ValueError):
     pass
 
 
@@ -91,7 +108,31 @@ def anchors_enabled() -> bool:
     from app.switches import switch_value
     from src.sharepoint_access import read_model
 
-    return bool(switch_value("graph_source_anchors")) and read_model.current() != "document"
+    if not switch_value("graph_source_anchors"):
+        return False
+    return read_model.current() != "document" or bool(switch_value("graph_source_anchors_document_mode"))
+
+
+def skills_and_memory_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("graph_record_skills_memory"))
+
+
+def kind_writable(kind: str) -> bool:
+    return anchors_enabled() and (kind not in SKILLS_AND_MEMORY or skills_and_memory_enabled())
+
+
+def plugin_skill_source_id(marketplace_id: str, plugin: str, skill: str) -> str:
+    return f"{PLUGIN_SKILL_PREFIX}{marketplace_id}/{plugin}/skill/{skill}"
+
+
+def plugin_skill_prefix(marketplace_id: str, plugin: str) -> str:
+    return f"{PLUGIN_SKILL_PREFIX}{marketplace_id}/{plugin}/"
+
+
+def store_skill_source_id(entity_id: str) -> str:
+    return f"{STORE_SKILL_PREFIX}{entity_id}"
 
 
 def refuse_anchor_grant(resource_type: str, resource_id: str) -> None:
@@ -119,7 +160,7 @@ def without_source_node_keys(natural_keys: Iterable[str]) -> list[str]:
 
 
 def source_page(kind: str, source_id: str) -> str:
-    return f"{_SOURCE_PAGES[kind]}{quote(source_id, safe='')}"
+    return f"{_SOURCE_PAGES[kind]}{quote(source_id, safe=_SAFE_IN_PAGE.get(kind, ''))}"
 
 
 def openable_url(corpus_id: str, source_url: str | None) -> str | None:
@@ -141,7 +182,7 @@ def source_record_citation(corpus_id: str, source_url: str | None) -> dict[str, 
         "kind": kind,
         "id": unquote(source_url[len(page) :]),
         "url": openable_url(corpus_id, source_url),
-        "label": RECORD_CITATION_LABEL,
+        "label": _CITATION_LABELS.get(kind, RECORD_CITATION_LABEL),
     }
 
 
@@ -191,9 +232,56 @@ def refuse_anchor_target(corpus_id: str) -> None:
         raise ValueError(f"claims cannot move into {corpus_id}")
 
 
+def is_organisational_scope(scope: object) -> bool:
+    from src.corporate_memory.scope import Scope
+
+    try:
+        return Scope.parse(str(scope or "")).organisational
+    except ValueError:
+        return False
+
+
+def _organisational_item(conn: Any, source_id: str) -> dict[str, Any]:
+    from src.corporate_memory.scope import MemoryReader
+    from src.repositories import memory_items_repo
+
+    item = memory_items_repo().get(source_id, conn=conn, reader=MemoryReader.organisation())
+    if item is None or item.get("status") != "active" or not is_organisational_scope(item.get("scope")):
+        raise NotOrganisationalMemory(source_id)
+    return item
+
+
+def refuse_memory_anchor(conn: Any, source_id: str) -> None:
+    _organisational_item(conn, source_id)
+
+
+def memory_record_name(item: dict[str, Any]) -> str:
+    return str(item.get("title") or "") or str(item.get("statement") or "")[:MEMORY_NAME_LENGTH]
+
+
+def _refuse_memory_claim(
+    conn: Any, corpus_file_id: str, edge_id: str | None, quote_text: str, attrs: dict | None
+) -> None:
+    source_id = conn.execute(
+        sa.text(
+            "SELECT source_stable_id FROM corpus_file_sources "
+            "WHERE corpus_file_id = :file_id AND corpus_id = :corpus_id"
+        ),
+        {"file_id": corpus_file_id, "corpus_id": MEMORY_ANCHOR_COLLECTION},
+    ).scalar()
+    if source_id is None or attrs:
+        raise NotOrganisationalMemory(corpus_file_id)
+    item = _organisational_item(conn, source_id)
+    if quote_text != (memory_record_name(item) if edge_id is not None else item.get("statement")):
+        raise NotOrganisationalMemory(source_id)
+
+
 def refuse_row_text(
     conn: Any, corpus_id: str, corpus_file_id: str, edge_id: str | None, quote_text: str, attrs: dict | None
 ) -> None:
+    if corpus_id == MEMORY_ANCHOR_COLLECTION:
+        _refuse_memory_claim(conn, corpus_file_id, edge_id, quote_text, attrs)
+        return
     if corpus_id != TABLE_ANCHOR_COLLECTION:
         return
     source_id = conn.execute(
@@ -241,9 +329,43 @@ def _metric_reader(principal: Any) -> frozenset[str] | None:
     )
 
 
+def _skill_readable(source_id: str, plugins: frozenset[tuple[str, str]], store: frozenset[str]) -> bool:
+    if source_id.startswith(STORE_SKILL_PREFIX):
+        return source_id[len(STORE_SKILL_PREFIX) :] in store
+    if not source_id.startswith(PLUGIN_SKILL_PREFIX):
+        return False
+    marketplace_id, _, rest = source_id[len(PLUGIN_SKILL_PREFIX) :].partition("/")
+    plugin, _, _ = rest.partition("/")
+    return (marketplace_id, plugin) in plugins
+
+
+def _skill_reader(principal: Any) -> frozenset[str] | None:
+    from app.store_audience import readable_store_entity_ids
+    from src.marketplace_filter import readable_plugin_keys
+    from src.repositories import source_anchors_repo
+
+    if not skills_and_memory_enabled():
+        return frozenset()
+    plugins = readable_plugin_keys(principal)
+    store = readable_store_entity_ids(principal, "skill")
+    return frozenset(s for s in source_anchors_repo().anchor_hashes("skill") if _skill_readable(s, plugins, store))
+
+
+def _memory_reader(principal: Any) -> frozenset[str] | None:
+    from src.corporate_memory.delivery import audience_for, delivery_enabled, select_items
+
+    if not skills_and_memory_enabled() or not delivery_enabled():
+        return frozenset()
+    return frozenset(
+        item["id"] for item in select_items(audience_for(principal)) if is_organisational_scope(item.get("scope"))
+    )
+
+
 _READERS: dict[str, Callable[[Any], frozenset[str] | None]] = {
     "artifact": _artifact_reader,
+    "memory": _memory_reader,
     "metric": _metric_reader,
+    "skill": _skill_reader,
     "table": _table_reader,
 }
 
@@ -327,7 +449,10 @@ class SourceAnchorGate:
 
 
 def _anchor_collections(conn: Any) -> list[str]:
-    query = sa.text(f"SELECT id FROM file_corpora WHERE starts_with(id, '{ANCHOR_COLLECTION_PREFIX}')")
+    query = sa.text(
+        f"SELECT c.id FROM file_corpora c WHERE starts_with(c.id, '{ANCHOR_COLLECTION_PREFIX}') "
+        "AND EXISTS (SELECT 1 FROM corpus_files f WHERE f.corpus_id = c.id)"
+    )
     return [row[0] for row in conn.execute(query).all()]
 
 

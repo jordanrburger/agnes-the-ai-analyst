@@ -94,7 +94,7 @@ Generalises `mcp_user_oauth_tokens` + `connectors/mcp/oauth_client.py`:
 `source_user_credentials(user_id, connection_id, access_token_enc, refresh_token_enc,
 scopes, expires_at, generation, status)`, Fernet-encrypted with `AGNES_VAULT_KEY`,
 refresh under the existing lock + lease + cooldown pattern. Connect flow per source
-(incremental consent for Google). A missing or dead credential means **deny + prompt
+(for Google, each flow names the scopes it needs; no incremental consent). A missing or dead credential means **deny + prompt
 to reconnect** — never the service identity
 ([15 §2](../maps/source-permissions/issues/15-non-interactive-principals.md)).
 Customer prerequisite documented per source (e.g. Google: mark the Agnes client

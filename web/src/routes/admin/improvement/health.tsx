@@ -43,8 +43,12 @@ function termSearch(raw: Record<string, unknown>): { q?: string } {
   return typeof raw.q === 'string' && raw.q !== '' ? { q: raw.q } : {}
 }
 
+function validateSearch(raw: Record<string, unknown>): { days?: number; q?: string } {
+  return { ...windowSearch(raw), ...termSearch(raw) }
+}
+
 export const Route = createFileRoute('/admin/improvement/health')({
-  validateSearch: (raw: Record<string, unknown>) => ({ ...windowSearch(raw), ...termSearch(raw) }),
+  validateSearch,
   component: HealthRoute,
 })
 
@@ -52,7 +56,8 @@ function HealthRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => improvementApi(api), [api])
   const navigate = Route.useNavigate()
-  const search = Route.useSearch()
+  const routed = Route.useSearch()
+  const search = useMemo(() => validateSearch(routed), [routed])
   const merged = fiveTabsOn(bootstrap)
   const defaultDays = merged ? MERGED_DAYS : HEALTH_DAYS
   const days = search.days ?? defaultDays

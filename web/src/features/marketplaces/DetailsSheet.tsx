@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { StatusMark } from '../../patterns/StatusMark'
 import { Badge, ToggleGroup } from '@keboola/design'
 import { useEffect, useState, type ReactNode } from 'react'
@@ -37,9 +38,9 @@ function PluginItem({
   const homepage = safeHttpUrl(plugin.homepage)
   if (homepage)
     meta.push(
-      <a href={homepage} target="_blank" rel="noopener noreferrer">
-        homepage ↗
-      </a>,
+      <AppLink href={homepage} external>
+        homepage
+      </AppLink>,
     )
 
   const badges = (

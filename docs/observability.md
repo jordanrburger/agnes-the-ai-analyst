@@ -79,6 +79,7 @@ Retention, per trail:
 | `sync_history` | `retention.sync_history_days` | 0 = forever | daily `retention-prune` |
 | `llm_usage` | `retention.llm_usage_days` | 0 = forever | daily `retention-prune` |
 | `llm_calls` | `retention.llm_calls_days` | 0 = forever | daily `retention-prune` |
+| `artifact_visits` (by `closed_at`, or `last_report_at` when stranded open) | `retention.artifact_visits_days` | 365 days | daily `retention-prune`, batched |
 | `agent_scope_snapshots` | `retention.agent_scope_snapshots_days` | 0 = forever | daily `retention-prune` |
 | `usage_events` | `retention.usage_events_days` (or `USAGE_EVENTS_RETENTION_DAYS` env, which wins when set) | 0 = forever | own job, `POST /api/admin/telemetry/prune` (`agnes admin telemetry prune`); on the DuckDB app-state backend at most 50,000 rows per run |
 | `chat_messages` | — | no policy | — (privacy decision, deliberately out of scope) |
@@ -809,6 +810,11 @@ agnes admin telemetry feedback --verdict down            # the thumbs-down queue
   workload and purpose routes to, and an estimate of what one would cost on
   another model from its recorded token mix; see
   [Cost preview](llm-routing.md#cost-preview).
+- `POST /api/admin/telemetry/route-compare` and `.../route-compare/{job_id}`
+  (`agnes admin telemetry route-compare`) — replays a purpose's stored answers
+  on another model and reports agreement and cost; its calls are in the ledger
+  as purpose `shadow_compare`, see
+  [Comparing before routing](llm-routing.md#comparing-before-routing).
 - `/admin/telemetry` has an "LLM cost" section reading `llm-cost` by
   workload with a window selector, and the `agnes_llm_calls` table in the
   `agnes-usage` data package (own rows for a non-admin grantee, everything
@@ -1860,7 +1866,7 @@ catalog`, `agnes schema <table>`) and in `connectors/internal/access.py`.
 
 | Family | Tables | What they hold |
 |---|---|---|
-| Daily totals | `llm_daily`, `sessions_daily`, `actions_daily`, `active_users_daily`, `mcp_errors_daily`, `extraction_runs_daily`, `issues_daily` | one row per UTC day (last 90 days) and a few labelled dimensions: LLM calls, the four token kinds (input, output, cache read, cache write), USD cost with its estimated cache share, provider, batch-priced calls and latency percentiles; session, tool and MCP counts; audited-action counts with distinct people; extraction and issue counts |
+| Daily totals | `llm_daily`, `sessions_daily`, `actions_daily`, `active_users_daily`, `mcp_errors_daily`, `extraction_runs_daily`, `issues_daily`, `turn_outcomes_daily` | one row per UTC day (last 90 days) and a few labelled dimensions: LLM calls, the four token kinds (input, output, cache read, cache write), USD cost with its estimated cache share, provider, batch-priced calls and latency percentiles; session, tool and MCP counts; audited-action counts with distinct people; extraction and issue counts; `turn_outcomes_daily` counts chat turns per day by how they ended, with the turns that had a failed call and their cost, so totals do not depend on the window of `turn_outcomes_recent` |
 | People | `users_summary` | one row: counts of people (human accounts: active, admins, new, pulled recently) and one total of all accounts |
 | Recent lists | `llm_errors_recent`, `llm_error_links_recent`, `llm_calls_recent`, `turn_outcomes_recent`, `audit_errors_recent`, `sessions_recent` | the most recent calls, failures, chat turns and sessions, one row each, with opaque trace, span, turn, session, correlation and job ids; `llm_error_links_recent` joins a failed call to its turn and counts the calls of the same purpose around it, `turn_outcomes_recent` gives each turn's outcome and total call cost (private conversations left out); no account, prompt or response |
 | Analysed conversations | `facets_daily`, `facets_by_category`, `facets_by_failure_type`, `facets_by_sentiment`, `facets_by_source` | counts of conversations session analysis has analysed over the last 30 days, by task category, failure type, sentiment and source; no conversation text |

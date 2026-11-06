@@ -5,6 +5,7 @@ import type { ApiClient } from '../../api/client'
 import { AppLink, ConfirmAction, Note, StateView } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { WatchChannelDialog, WebhookGuideDialog } from '../artifacts-filters/WatchChannelDialog'
+import type { ChannelKind } from '../artifacts-filters/watchChannelApi'
 import {
   KEYS,
   type ArtifactDetailApi,
@@ -15,21 +16,48 @@ import {
 import { WatchRow } from './WatchRow'
 import { WebhookForm } from './WebhookForm'
 import { WebhookRow } from './WebhookRow'
+import { humanError } from '../../api/errorMessages'
 
 export interface WebhooksSectionProps {
   client: ArtifactDetailApi
   apiClient: ApiClient
   artifact: { id: string; title: string }
   trashed: boolean
+  finalEventsEnabled?: boolean
 }
 
 type Removing = { kind: 'webhook'; row: Webhook } | { kind: 'watch'; row: ArtifactWatch }
 
-export function WebhooksSection({ client, apiClient, artifact, trashed }: WebhooksSectionProps) {
+const WATCHED_TOAST: Record<ChannelKind, string> = {
+  agent: 'Your agent now hears about this artifact',
+  url: 'Changes to this artifact now go to your URL',
+}
+
+function removeCopy(removing: Removing): { title: string; body: string } {
+  if (removing.kind === 'webhook')
+    return { title: 'Remove this webhook?', body: 'It stops receiving change notifications.' }
+  if (removing.row.target_kind === 'url')
+    return {
+      title: 'Stop sending to this URL?',
+      body: 'The channel stays in My watches; only this artifact stops using it.',
+    }
+  return {
+    title: 'Stop sending to your agent?',
+    body: 'Your agent setup stays; only this artifact stops using it.',
+  }
+}
+
+export function WebhooksSection({
+  client,
+  apiClient,
+  artifact,
+  trashed,
+  finalEventsEnabled = false,
+}: WebhooksSectionProps) {
   const queryClient = useQueryClient()
   const [guide, setGuide] = useState<{ secret: string; title: string } | null>(null)
   const [removing, setRemoving] = useState<Removing | null>(null)
-  const [agentOpen, setAgentOpen] = useState(false)
+  const [channelOpen, setChannelOpen] = useState(false)
   const webhooks = useQuery({
     queryKey: KEYS.webhooks(artifact.id),
     queryFn: () => client.webhooks(artifact.id),
@@ -104,20 +132,23 @@ export function WebhooksSection({ client, apiClient, artifact, trashed }: Webhoo
       )}
       {!trashed && (
         <>
+          <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+            <Button variant="secondary" size="small" onClick={() => setChannelOpen(true)}>
+              Use a saved watch channel
+            </Button>
+            <span className="tw:text-muted-foreground">
+              Send changes to your agent or a URL you already saved, or set up a new one.
+            </span>
+          </div>
           <WebhookForm
+            finalEventsEnabled={finalEventsEnabled}
             busy={create.isPending}
-            error={create.error ? `Could not create the webhook: ${create.error.message}` : null}
+            error={
+              create.error ? `Could not create the webhook: ${humanError(create.error)}` : null
+            }
             onTestUrl={(url, header) => client.testWebhookUrl(artifact.id, url, header)}
             onAdd={(body, reset) => create.mutate({ body, reset })}
           />
-          <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-            <Button variant="secondary" size="small" onClick={() => setAgentOpen(true)}>
-              Send to my agent
-            </Button>
-            <span className="tw:text-muted-foreground">
-              Your agent reads what happened and tells you what it means.
-            </span>
-          </div>
         </>
       )}
       <p className="tw:m-0 tw:text-muted-foreground">
@@ -125,13 +156,13 @@ export function WebhooksSection({ client, apiClient, artifact, trashed }: Webhoo
         <AppLink href="/artifacts">Artifacts</AppLink>.
       </p>
       <WatchChannelDialog
-        open={agentOpen}
-        onOpenChange={setAgentOpen}
+        open={channelOpen}
+        onOpenChange={setChannelOpen}
         client={apiClient}
         artifact={artifact}
-        onWatched={() => {
-          setAgentOpen(false)
-          toast.success('Your agent now hears about this artifact')
+        canManage
+        onWatched={(_channelId, _madeDefault, _events, kind) => {
+          toast.success(WATCHED_TOAST[kind])
           refresh()
         }}
       />
@@ -144,17 +175,10 @@ export function WebhooksSection({ client, apiClient, artifact, trashed }: Webhoo
         <ConfirmAction
           open
           tone="danger"
-          title={
-            removing.kind === 'webhook' ? 'Remove this webhook?' : 'Stop sending to your agent?'
-          }
-          body={
-            removing.kind === 'webhook'
-              ? 'It stops receiving change notifications.'
-              : 'Your agent setup stays; only this artifact stops using it.'
-          }
+          {...removeCopy(removing)}
           confirmLabel="Remove"
           busy={remove.isPending}
-          error={remove.error?.message}
+          error={remove.error ? humanError(remove.error) : undefined}
           onCancel={() => setRemoving(null)}
           onConfirm={() => remove.mutate(removing)}
         />

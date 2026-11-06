@@ -1298,16 +1298,34 @@ def get_unsaved_changes_guard_enabled() -> bool:
     return bool(switch_value("unsaved_changes_guard"))
 
 
+def get_admin_apps_status_marks_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("admin_apps_status_marks"))
+
+
 def get_mutation_success_toast_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("mutation_success_toast"))
 
 
+def get_watch_channel_edit_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("watch_channel_edit"))
+
+
 def get_plugins_destination_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("plugins_destination"))
+
+
+def get_knowledge_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("knowledge"))
 
 
 def get_agents_inbox_next_enabled() -> bool:
@@ -3161,6 +3179,22 @@ def get_llm_calls_retention_days() -> int:
         return 0
 
 
+def get_artifact_visits_retention_days() -> int:
+    """How many days to keep ``artifact_visits`` rows before the daily
+    ``retention-prune`` scheduler job deletes them.
+
+    Reads ``retention.artifact_visits_days``. Default **365**, the same as
+    ``audit.retention_days``: a visit carries a label that may point at one
+    person, so it does not stay forever by default. ``0`` keeps rows forever.
+    Postgres-only table.
+    """
+    val = get_value("retention", "artifact_visits_days", default=365)
+    try:
+        return max(int(val), 0)
+    except (TypeError, ValueError):
+        return 365
+
+
 def get_web_journey_retention_days() -> int:
     """How many days to keep ``web_journey_samples`` rows (client-measured
     web-chat journey timings, #2951 phase 1) before the daily
@@ -3531,6 +3565,18 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     "max_working_copy_bytes": 31457280,
     "max_transfer_bytes": 536870912,
     "max_transfer_manifest_bytes": 134217728,
+    "max_link_rewrite_bytes": 2097152,
+    "max_concurrent_imports": 4,
+    "max_pages_per_new_document": 30,
+    "max_links_per_revision": 500,
+    "max_asset_bytes": 209715200,
+    "max_asset_bytes_per_artifact": 5368709120,
+    "max_assets_per_artifact": 5000,
+    "max_concurrent_asset_uploads": 8,
+    "asset_delete_grace_days": 7,
+    "max_sections_per_revision": 2000,
+    "max_media_conversions_per_call": 200,
+    "max_concurrent_media_conversions": 2,
     # Live data (wave 2, spec §2.4). `max_rows_per_query` is the instance
     # default a query's own `max_rows` is clamped to; the hard ceiling no
     # setting can raise lives in `src/artifacts/queries.py`.

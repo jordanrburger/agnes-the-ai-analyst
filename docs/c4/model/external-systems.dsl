@@ -66,6 +66,10 @@ openaiCompat = softwareSystem "OpenAI-compatible endpoint" "LiteLLM, OpenRouter,
     tags "Vendor" "AI"
 }
 
+searchModels = softwareSystem "Search model server" "Embedding and re-ranking models, typically vLLM on the instance's own network, that artifact search reaches by the URLs in the search settings." {
+    tags "Vendor" "AI"
+}
+
 llmDispatcher = softwareSystem "LLM dispatcher" "Optional proxy the broker forwards /v1/messages to instead of Anthropic." {
     tags "Vendor" "AI"
 }

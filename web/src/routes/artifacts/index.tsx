@@ -1,5 +1,5 @@
 import { createFileRoute, useLocation } from '@tanstack/react-router'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { ArtifactsFiltersPage } from '../../features/artifacts-filters/ArtifactsFiltersPage'
 import {
   nextSearch,
@@ -14,9 +14,12 @@ export const Route = createFileRoute('/artifacts/')({
 
 function ArtifactsFiltersRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const raw = Route.useSearch()
-  const search =
-    raw.view === 'instance' && !bootstrap.user.is_admin ? { ...raw, view: undefined } : raw
+  const routed = Route.useSearch()
+  const isAdmin = bootstrap.user.is_admin
+  const search = useMemo(() => {
+    const valid = validateSearch(routed)
+    return valid.view === 'instance' && !isAdmin ? { ...valid, view: undefined } : valid
+  }, [routed, isAdmin])
   const navigate = Route.useNavigate()
   const params = new URLSearchParams(useLocation().searchStr)
   const legacy =

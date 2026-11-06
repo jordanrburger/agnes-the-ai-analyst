@@ -63,6 +63,8 @@ def test_artifact_tools_registered():
         "artifact_refresh",
         "artifact_data_settings",
         "artifact_reads",
+        "artifact_visits",
+        "artifact_utm_link",
         "artifact_links",
         "artifact_link_add",
         "artifact_link_remove",

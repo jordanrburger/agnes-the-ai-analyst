@@ -110,7 +110,7 @@ def test_sidebar_row_and_its_page_agree_on_the_name(seeded_app, monkeypatch, lab
     monkeypatch.setattr(
         switches,
         "switch_value",
-        lambda name: True if name in ("wallet", "app_opens_telemetry") else real_switch(name),
+        lambda name: True if name in ("wallet", "open_counts") else real_switch(name),
     )
     monkeypatch.setattr("src.repositories.wallet_repo", lambda: object())
 

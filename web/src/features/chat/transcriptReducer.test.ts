@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ServerFrame } from '../../api/chatFrames'
+import { readOnlyCopy } from './errorCopy'
 import { emptyTranscript, type ChatMessage, type TranscriptState } from './model'
 import { transcriptReducer, type TranscriptAction } from './transcriptReducer'
 
@@ -111,6 +112,25 @@ describe('transcript reducer', () => {
     expect(state.turnInFlight).toBe(false)
   })
 
+  it('shows a question another tab sent, and does not repeat the one this tab sent', () => {
+    const other = run([
+      frame({
+        type: 'user_msg',
+        content: 'TWOTABS',
+        sender_email: 'a@example.com',
+        client_msg_id: 'm9',
+        message_id: 'msg-9',
+      }),
+    ])
+    expect(messages(other).map((m) => m.parts)).toEqual([[{ type: 'text', text: 'TWOTABS' }]])
+    const own = run([
+      { type: 'send', clientMsgId: 'm1', text: 'hi', at: 'now' },
+      frame({ type: 'user_msg', content: 'hi', client_msg_id: 'm1', message_id: 'msg-1' }),
+      frame({ type: 'user_message_ack', client_msg_id: 'm1', message_id: 'msg-1' }),
+    ])
+    expect(messages(own)).toHaveLength(1)
+  })
+
   it('marks a refused submit as failed and lets it be resent or discarded', () => {
     const sent = run([
       { type: 'send', clientMsgId: 'm1', text: 'hi', at: 'now' },
@@ -133,21 +153,26 @@ describe('transcript reducer', () => {
     expect(state.turnInFlight).toBe(false)
   })
 
-  it('goes read-only on session_plugins_changed without a second notice from the close', () => {
-    const state = run([
-      { type: 'send', clientMsgId: 'm1', text: 'hi', at: 'now' },
-      frame({
-        type: 'error',
-        kind: 'session_plugins_changed',
-        client_msg_id: 'm1',
-        persisted: false,
-      }),
-      { type: 'readOnly', text: 'read only' },
-    ])
-    expect(state.readOnly).toBe(true)
-    expect(notices(state)).toHaveLength(1)
-    expect(messages(state)[0]?.status).toBe('failed')
-  })
+  it.each(['session_plugins_changed', 'session_awaiting_import'])(
+    'goes read-only on %s without a second notice from the close',
+    (kind) => {
+      const state = run([
+        { type: 'send', clientMsgId: 'm1', text: 'hi', at: 'now' },
+        frame({
+          type: 'error',
+          kind,
+          client_msg_id: 'm1',
+          persisted: false,
+        }),
+        { type: 'readOnly', text: 'read only' },
+      ])
+      expect(state.readOnly).toBe(true)
+      expect(notices(state)).toEqual([
+        expect.objectContaining({ text: readOnlyCopy(kind), retry: false }),
+      ])
+      expect(messages(state)[0]?.status).toBe('failed')
+    },
+  )
 
   it('says a stopped answer was stopped', () => {
     const state = run([frame({ type: 'token', text: 'half' }), frame({ type: 'cancelled' })])
@@ -155,6 +180,37 @@ describe('transcript reducer', () => {
       expect.objectContaining({ tone: 'info', text: 'This answer was stopped.' }),
     ])
     expect(state.turnInFlight).toBe(false)
+  })
+
+  it('drops an answer cut short by a follow-up and keeps only the merged answer', () => {
+    const state = run([
+      frame({ type: 'token', text: 'half an answer', turn_id: 'a' }),
+      frame({ type: 'turn_merged', turn_id: 'a' }),
+      frame({ type: 'done', turn_id: 'a' }),
+      frame({ type: 'token', text: 'both answered', turn_id: 'b' }),
+      frame({ type: 'assistant_message', content: 'both answered', turn_id: 'b' }),
+      frame({ type: 'done', turn_id: 'b' }),
+    ])
+    expect(messages(state).map((m) => m.parts)).toEqual([[{ type: 'text', text: 'both answered' }]])
+    expect(notices(state)).toEqual([])
+  })
+
+  it('drops the cut-short answer when the follow-up was sent while it was still being written', () => {
+    const state = run([
+      { type: 'send', clientMsgId: 'm1', text: 'first', at: 'now' },
+      frame({ type: 'token', text: 'half an answer', turn_id: 'a' }),
+      { type: 'send', clientMsgId: 'm2', text: 'second', at: 'now' },
+      frame({ type: 'turn_merged', turn_id: 'a' }),
+      frame({ type: 'done', turn_id: 'a' }),
+      frame({ type: 'token', text: 'both answered', turn_id: 'b' }),
+      frame({ type: 'assistant_message', content: 'both answered', turn_id: 'b' }),
+      frame({ type: 'done', turn_id: 'b' }),
+    ])
+    expect(
+      messages(state)
+        .filter((m) => m.role === 'assistant')
+        .map((m) => m.parts),
+    ).toEqual([[{ type: 'text', text: 'both answered' }]])
   })
 
   it('keeps undelivered submits across a history reload unless the server has them', () => {
@@ -238,11 +294,38 @@ describe('transcript reducer', () => {
 
   it('replaces the restart notice when the server gives up', () => {
     const state = run([
+      frame({ type: 'token', text: 'Looking' }),
       frame({ type: 'error', kind: 'server_restarting' }),
       frame({ type: 'error', kind: 'subprocess_crashed' }),
     ])
     expect(notices(state).some((n) => n.id === 'restarting')).toBe(false)
     expect(notices(state)).toHaveLength(1)
+  })
+
+  it('reports no failed answer when the sandbox stops while nothing is running', () => {
+    const state = run([
+      frame({ type: 'ready', turn_in_flight: false }),
+      frame({ type: 'error', kind: 'subprocess_crashed', auto_respawn: false }),
+    ])
+    expect(notices(state)).toHaveLength(0)
+  })
+
+  it('clears the restart notice when an idle chat restarts and the server gives up', () => {
+    const state = run([
+      frame({ type: 'ready', turn_in_flight: false }),
+      frame({ type: 'error', kind: 'server_restarting', auto_respawn: true }),
+      frame({ type: 'error', kind: 'subprocess_crashed', auto_respawn: false }),
+    ])
+    expect(notices(state)).toHaveLength(0)
+  })
+
+  it('reports a failed answer when the sandbox stops while a question is being sent', () => {
+    const state = run([
+      { type: 'send', clientMsgId: 'q1', text: 'Revenue by region?', at: '2026-11-05T09:00:00Z' },
+      frame({ type: 'error', kind: 'subprocess_crashed', auto_respawn: false }),
+    ])
+    expect(notices(state)).toHaveLength(1)
+    expect(state.turnInFlight).toBe(false)
   })
 
   it('turns interrupted and cancelled marker rows into a note, never an empty step', () => {
@@ -262,7 +345,121 @@ describe('transcript reducer', () => {
       },
     ])
     expect(messages(state)).toEqual([])
-    expect(notices(state)).toHaveLength(1)
+    expect(notices(state).map((n) => n.text)).toContain('This answer was stopped.')
+    expect(notices(state)).toHaveLength(2)
+  })
+
+  it('shows the stopped notice after the partial answer it belongs to', () => {
+    const state = run([
+      {
+        type: 'history',
+        brand: 'Agnes',
+        messages: [
+          { id: 'u1', role: 'user', content: 'count' },
+          { id: 'a1', role: 'assistant', content: '', tool_calls: [{ cancelled: true }] },
+          { id: 'a2', role: 'assistant', content: 'one two' },
+          { id: 'u2', role: 'user', content: 'again' },
+        ],
+      },
+    ])
+    expect(
+      state.items.map((i) =>
+        i.kind === 'message' ? i.message.id : i.kind === 'notice' ? i.notice.text : i.kind,
+      ),
+    ).toEqual(['u1', 'a2', 'This answer was stopped.', 'u2'])
+  })
+
+  it('keeps the stopped notice with its answer when the marker ends an older page', () => {
+    const state = run([
+      {
+        type: 'history',
+        brand: 'Agnes',
+        messages: [
+          { id: 'a2', role: 'assistant', content: 'one two' },
+          { id: 'u2', role: 'user', content: 'again' },
+        ],
+      },
+      {
+        type: 'prepend',
+        brand: 'Agnes',
+        messages: [
+          { id: 'u1', role: 'user', content: 'count' },
+          { id: 'a1', role: 'assistant', content: '', tool_calls: [{ cancelled: true }] },
+        ],
+      },
+    ])
+    expect(
+      state.items.map((i) =>
+        i.kind === 'message' ? i.message.id : i.kind === 'notice' ? i.notice.id : i.kind,
+      ),
+    ).toEqual(['u1', 'a2', 'stopped-a1', 'u2'])
+  })
+
+  it('keeps the stopped notice of older messages when the newest page refreshes', () => {
+    const state = run([
+      {
+        type: 'history',
+        brand: 'Agnes',
+        messages: [
+          { id: 'u2', role: 'user', content: 'again' },
+          { id: 'a3', role: 'assistant', content: 'done' },
+        ],
+      },
+      {
+        type: 'prepend',
+        brand: 'Agnes',
+        messages: [
+          { id: 'u1', role: 'user', content: 'count' },
+          { id: 'a1', role: 'assistant', content: '', tool_calls: [{ cancelled: true }] },
+          { id: 'a2', role: 'assistant', content: 'one two' },
+        ],
+      },
+      {
+        type: 'history',
+        brand: 'Agnes',
+        messages: [
+          { id: 'u2', role: 'user', content: 'again' },
+          { id: 'a3', role: 'assistant', content: 'done' },
+          { id: 'u3', role: 'user', content: 'more' },
+        ],
+      },
+    ])
+    expect(notices(state).map((n) => n.id)).toEqual(['stopped-a1'])
+  })
+
+  it('keeps a stopped notice placed after the first answer of the newest page on refresh', () => {
+    const state = run([
+      {
+        type: 'history',
+        brand: 'Agnes',
+        messages: [
+          { id: 'a2', role: 'assistant', content: 'one two' },
+          { id: 'u2', role: 'user', content: 'again' },
+        ],
+      },
+      {
+        type: 'prepend',
+        brand: 'Agnes',
+        messages: [
+          { id: 'u1', role: 'user', content: 'count' },
+          { id: 'a1', role: 'assistant', content: '', tool_calls: [{ cancelled: true }] },
+        ],
+      },
+      {
+        type: 'history',
+        brand: 'Agnes',
+        messages: [
+          { id: 'a2', role: 'assistant', content: 'one two' },
+          { id: 'u2', role: 'user', content: 'again' },
+          { id: 'u3', role: 'user', content: 'more' },
+        ],
+      },
+    ])
+    expect(
+      state.items.map((i) =>
+        i.kind === 'message' ? i.message.id : i.kind === 'notice' ? i.notice.id : i.kind,
+      ),
+    ).toEqual(['u1', 'a2', 'stopped-a1', 'u2', 'u3'])
   })
 
   it('keeps the text an interrupted answer had already written', () => {

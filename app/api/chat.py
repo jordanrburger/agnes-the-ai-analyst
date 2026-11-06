@@ -64,6 +64,7 @@ from app.chat.artifact_sources import (
     read_uses,
 )
 from app.chat.audit import write_audit
+from app.chat.context_clear import ContextClearRefused, builtin_commands
 from app.chat.conversation_link import conversation_url
 from app.chat.document_links import attach_document_urls
 from app.chat.durable_turns import ChatOwnedElsewhere, ChatTurnQuiescing, TurnSnapshot, turn_snapshot
@@ -2879,7 +2880,7 @@ async def list_skills(
     delivery = marketplace_delivery(_chat_config_for_delivery(request))
     return {
         "skills": merged_skills(BUNDLED_TEMPLATE_DIR, conn, user, delivery=delivery),
-        "commands": merged_commands(conn, user, delivery=delivery),
+        "commands": builtin_commands() + merged_commands(conn, user, delivery=delivery),
     }
 
 
@@ -4547,6 +4548,24 @@ async def _deliver_user_msg(
                     {"type": "user_message_nack", "client_msg_id": client_msg_id, "reason": "job_session_busy"},
                 )
             return
+        except ContextClearRefused as refused:
+            clear_error: dict[str, Any] = {
+                "type": "error",
+                "kind": "context_clear_refused",
+                "reason": refused.code,
+                "persisted": False,
+                "message": str(refused),
+            }
+            if client_msg_id:
+                clear_error["client_msg_id"] = client_msg_id
+            await _send_answer_frame(ws, chat_id, clear_error)
+            if client_msg_id:
+                await _send_answer_frame(
+                    ws,
+                    chat_id,
+                    {"type": "user_message_nack", "client_msg_id": client_msg_id, "reason": "context_clear_refused"},
+                )
+            return
         except ConcurrencyCapHit:
             # TEAG-214: `send_user_message` refused to resume an idle/
             # awaiting-answer conversation into a running turn because the
@@ -4632,6 +4651,17 @@ async def _deliver_user_msg(
             # after all): acknowledged, but nothing new is on screen for it.
             ack["duplicate"] = True
         await _send_answer_frame(ws, chat_id, ack)
+        if message_id:
+            try:
+                await mgr.announce_user_message(
+                    chat_id,
+                    text=text,
+                    sender_email=sender_email,
+                    message_id=message_id,
+                    client_msg_id=client_msg_id,
+                )
+            except Exception:
+                logger.warning("user message echo failed for %s", chat_id, exc_info=True)
         return
     # Out of budget — while waiting on the runner or on another producer's claim.
     if waiting_on == "claim":

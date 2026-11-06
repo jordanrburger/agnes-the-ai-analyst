@@ -63,6 +63,7 @@ from src.collection_sources import collection_source, collection_sources, connec
 from src.corpus_allowlist import classify
 from src.file_storage import delete_corpus_file, store_corpus_bytes, store_corpus_file
 from src.ingest.member_identity import is_reserved_member_stable_id
+from src.ingest.tabular import file_id_suffix
 from src.registry_view_name import collection_label, renamed_upload_description
 from src.repositories import (
     corpus_chunks_repo,
@@ -546,6 +547,17 @@ async def search_collections(
     holding every client's documents, so ``corpus_id`` alone could not
     express "only this engagement's folder".
     """
+    from starlette.concurrency import run_in_threadpool
+
+    from src.chat_channels.guard_rail_gate import gate_data_tool
+
+    await run_in_threadpool(
+        gate_data_tool,
+        user,
+        "collections_search",
+        {"collection_id": corpus_id},
+        description="A search across the collections this member can read.",
+    )
     from src.ingest.retrieval import (
         BROAD_CORPUS_HINT,
         SearchQueryTooBroad,
@@ -719,6 +731,14 @@ def get_collection(
     whole thing or a preview of it. A caller that needs the rest, or wants to
     search/paginate/filter, uses ``GET /{collection_id}/files``.
     """
+    from src.chat_channels.guard_rail_gate import gate_data_tool
+
+    gate_data_tool(
+        user,
+        "collection_get",
+        {"collection_id": collection_id},
+        description="One collection this member can read: its files and preview.",
+    )
     payload = collection_detail_payload(collection_id, user, None)
     if payload is None:
         raise HTTPException(status_code=404, detail="collection_not_found")
@@ -746,28 +766,30 @@ def _remove_derived_tables(source_name: str, table_ids: list[str]) -> None:
     from src.db import _get_data_dir
     from src.orchestrator import SyncOrchestrator, drop_extract_tables, rebuild_mutex
 
-    data_dir = _get_data_dir() / "extracts" / source_name / "data"
-    ext_db = _get_data_dir() / "extracts" / source_name / "extract.duckdb"
+    extracts_dir = _get_data_dir() / "extracts"
+    parquets = [p for table_id in table_ids for p in extracts_dir.glob(f"collection_*/data/{table_id}.parquet")]
+    source_names = {source_name} | {p.parent.parent.name for p in parquets}
 
     with rebuild_mutex():
-        for table_id in table_ids:
-            parquet = data_dir / f"{table_id}.parquet"
-            if parquet.exists():
-                try:
-                    parquet.unlink()
-                except OSError as exc:
-                    logger.warning("could not remove parquet %s: %s", parquet, exc)
-
-        if ext_db.exists():
+        for parquet in parquets:
             try:
-                drop_extract_tables(ext_db, table_ids)
-            except Exception as exc:
-                logger.warning("could not clean extract.duckdb for %s: %s", source_name, exc)
+                parquet.unlink(missing_ok=True)
+            except OSError as exc:
+                logger.warning("could not remove parquet %s: %s", parquet, exc)
 
-    try:
-        SyncOrchestrator().rebuild_source(source_name)
-    except Exception as exc:
-        logger.warning("rebuild_source(%s) after derived-table purge failed: %s", source_name, exc)
+        for name in source_names:
+            ext_db = extracts_dir / name / "extract.duckdb"
+            if ext_db.exists():
+                try:
+                    drop_extract_tables(ext_db, table_ids)
+                except Exception as exc:
+                    logger.warning("could not clean extract.duckdb for %s: %s", name, exc)
+
+    for name in source_names:
+        try:
+            SyncOrchestrator().rebuild_source(name)
+        except Exception as exc:
+            logger.warning("rebuild_source(%s) after derived-table purge failed: %s", name, exc)
 
     from app.api.v2_catalog import invalidate_for_table
 
@@ -810,6 +832,46 @@ def _schedule_derived_purge(corpus_id: str, file_id: str | None = None) -> None:
     )
 
 
+def _relabel_moved_tables(table_ids: list[str], source_id: str, target_id: str) -> None:
+    if not table_ids:
+        return
+    from app.api.v2_catalog import invalidate_for_table
+
+    try:
+        corpora = file_corpora_repo()
+        source = corpora.get(source_id, include_deleted=True) or {}
+        target = corpora.get(target_id) or {}
+        old_labels = (collection_label(str(source.get("name") or ""), source_id), source_id)
+        label = collection_label(str(target.get("name") or ""), target_id)
+        _relabel_descriptions(table_registry_repo().get_many(table_ids), old_labels, label)
+    except Exception as exc:
+        logger.warning("move_file: could not relabel derived tables %s: %s", table_ids, exc)
+    for table_id in table_ids:
+        invalidate_for_table(table_id)
+
+
+def _relabel_descriptions(rows: list[dict], old_labels: tuple[str, str], label: str) -> None:
+    from app.api.v2_catalog import invalidate_for_table
+
+    repo = table_registry_repo()
+    for row in rows:
+        renamed = renamed_upload_description(row.get("description") or "", old_labels, label)
+        if renamed is not None:
+            repo.set_description(row["id"], renamed)
+            invalidate_for_table(row["id"])
+
+
+def _derived_rows_for_file(corpus_id: str, file_id: str) -> list[dict]:
+    fid_suffix = file_id_suffix(file_id)
+    if not fid_suffix:
+        return []
+    return [
+        r
+        for r in table_registry_repo().list_by_source("collection")
+        if r.get("bucket") == corpus_id and r.get("id", "").endswith(fid_suffix)
+    ]
+
+
 def _policied_derived_rows_for_file(corpus_id: str, file_id: str) -> list[dict]:
     """The derived ``table_registry`` rows for ``file_id`` that carry a SQL
     access policy.
@@ -819,32 +881,18 @@ def _policied_derived_rows_for_file(corpus_id: str, file_id: str) -> list[dict]:
     actually destroy. An empty ``fid_suffix`` matches nothing (``endswith("")``
     is true for every row — it would otherwise report the whole corpus).
     """
-    fid_suffix = file_id.replace("cf_", "")[:8]
-    if not fid_suffix:
-        return []
-    rows = table_registry_repo().list_by_source("collection")
-    return [
-        r
-        for r in rows
-        if r.get("bucket") == corpus_id
-        and r.get("id", "").endswith(fid_suffix)
-        and (r.get("access_policy_sql") or "").strip()
-    ]
+    return [r for r in _derived_rows_for_file(corpus_id, file_id) if (r.get("access_policy_sql") or "").strip()]
 
 
 def _rename_upload_descriptions(corpus_id: str, old_name: str, new_name: str) -> None:
-    from app.api.v2_catalog import invalidate_for_table
 
     old_labels = (collection_label(old_name, corpus_id), corpus_id)
     label = collection_label(new_name, corpus_id)
-    repo = table_registry_repo()
-    for r in repo.list_by_source("collection"):
-        if r.get("bucket") != corpus_id:
-            continue
-        renamed = renamed_upload_description(r.get("description") or "", old_labels, label)
-        if renamed is not None:
-            repo.set_description(r["id"], renamed)
-            invalidate_for_table(r["id"])
+    _relabel_descriptions(
+        [r for r in table_registry_repo().list_by_source("collection") if r.get("bucket") == corpus_id],
+        old_labels,
+        label,
+    )
 
 
 def _refuse_reingest_of_policied_file(corpus_id: str, file_id: str) -> None:
@@ -892,10 +940,8 @@ def _purge_derived_tabular_row_for_file(corpus_id: str, file_id: str) -> None:
     registry directly for the row whose ``source_table`` ends with the
     fid_suffix, which is a unique-enough discriminator for a given corpus.
     """
-    fid_suffix = file_id.replace("cf_", "")[:8]
     source_name = f"collection_{corpus_id}"
-    rows = table_registry_repo().list_by_source("collection")
-    matching = [r for r in rows if r.get("bucket") == corpus_id and r.get("id", "").endswith(fid_suffix)]
+    matching = _derived_rows_for_file(corpus_id, file_id)
     if not matching:
         return  # non-tabular file or not yet indexed — nothing to purge
     for row in matching:
@@ -2205,6 +2251,14 @@ def list_files(
     ``limit``/``offset`` — the number of matches a caller paging through
     ``q`` can trust, not the collection's whole file count.
     """
+    from src.chat_channels.guard_rail_gate import gate_data_tool
+
+    gate_data_tool(
+        user,
+        "collection_files",
+        {"collection_id": collection_id},
+        description="The files of one collection this member can read.",
+    )
     corpus = file_corpora_repo().get(collection_id)
     if not corpus:
         raise HTTPException(status_code=404, detail="collection_not_found")
@@ -2237,7 +2291,7 @@ class MoveFileBody(BaseModel):
     target_collection_id: str = Field(min_length=1)
 
 
-def _undo_content_move(file_id: str, source_corpus_id: str, attempted_corpus_id: str) -> None:
+def _undo_content_move(file_id: str, source_corpus_id: str, attempted_corpus_id: str, table_ids: list[str]) -> None:
     """Put a file's chunks (and claims) back under ``source_corpus_id``.
 
     Compensation for a move whose final file-row write failed after the
@@ -2278,6 +2332,18 @@ def _undo_content_move(file_id: str, source_corpus_id: str, attempted_corpus_id:
         logger.error(
             "move_file: INCONSISTENT — claims for file_id=%s may still be under %s while the file row is in %s "
             "(restore failed: %s)",
+            file_id,
+            attempted_corpus_id,
+            source_corpus_id,
+            e,
+        )
+    try:
+        table_registry_repo().reassign_collection_tables(table_ids, attempted_corpus_id, source_corpus_id)
+    except Exception as e:
+        logger.error(
+            "move_file: INCONSISTENT — derived tables %s of file_id=%s may still be under %s while the file row is "
+            "in %s (restore failed: %s)",
+            table_ids,
             file_id,
             attempted_corpus_id,
             source_corpus_id,
@@ -2391,6 +2457,8 @@ def _move_file_serialized(collection_id: str, file_id: str, target_id: str, user
     if fc_repo.get(target_id) is None:
         raise HTTPException(status_code=404, detail="target_not_found")
 
+    derived_ids = [r["id"] for r in _derived_rows_for_file(collection_id, file_id)]
+
     # Two columns are denormalized from `corpus_files.corpus_id` and do not
     # follow the file on their own: `corpus_chunks.corpus_id` (what body
     # search scopes candidates on — `search_with_meta` → `search_candidates`)
@@ -2439,6 +2507,12 @@ def _move_file_serialized(collection_id: str, file_id: str, target_id: str, user
     except Exception as e:
         logger.warning("move_file: could not repoint claims for %s: %s", file_id, e)
 
+    try:
+        moved_tables = table_registry_repo().reassign_collection_tables(derived_ids, collection_id, target_id)
+    except Exception:
+        _undo_content_move(file_id, collection_id, target_id, [])
+        raise
+
     # The content is already under the target; the file row is the last write.
     # If it fails, put the content back rather than leaving the request's
     # visible effect half-applied: this direction is the benign one (the
@@ -2449,7 +2523,7 @@ def _move_file_serialized(collection_id: str, file_id: str, target_id: str, user
     try:
         moved = cf_repo.move_to_corpus(file_id, target_id, expected_corpus_id=collection_id)
     except Exception:
-        _undo_content_move(file_id, collection_id, target_id)
+        _undo_content_move(file_id, collection_id, target_id, moved_tables)
         raise
     if not moved:
         # Either the file is gone, or a CONCURRENT move of it committed while
@@ -2462,9 +2536,9 @@ def _move_file_serialized(collection_id: str, file_id: str, target_id: str, user
         # lost rather than report a success we did not achieve.
         current = cf_repo.get(file_id)
         if current is None:
-            _undo_content_move(file_id, collection_id, target_id)
+            _undo_content_move(file_id, collection_id, target_id, moved_tables)
             raise HTTPException(status_code=404, detail="file_not_found")
-        _undo_content_move(file_id, current["corpus_id"], target_id)
+        _undo_content_move(file_id, current["corpus_id"], target_id, moved_tables)
         logger.info(
             "corpus_file move lost a race file_id=%s wanted=%s actual=%s",
             file_id,
@@ -2472,6 +2546,8 @@ def _move_file_serialized(collection_id: str, file_id: str, target_id: str, user
             current["corpus_id"],
         )
         raise _move_conflict(current["corpus_id"], user)
+
+    _relabel_moved_tables(moved_tables, collection_id, target_id)
 
     source_emptied = False
     try:
@@ -2960,6 +3036,17 @@ async def preview_file(
     know which extensions are streamable, which are text and which are only
     previewable once ingestion has run.
     """
+    from starlette.concurrency import run_in_threadpool
+
+    from src.chat_channels.guard_rail_gate import gate_data_tool
+
+    await run_in_threadpool(
+        gate_data_tool,
+        user,
+        "collection_file_preview",
+        {"collection_id": collection_id},
+        description="The content of one file in a collection this member can read.",
+    )
     offset = _clamp_preview_offset(offset)
     limit = _clamp_preview_limit(limit)
     row = _readable_file_or_404(collection_id, file_id, user)

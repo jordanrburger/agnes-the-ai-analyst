@@ -355,6 +355,9 @@ entries; foreign hook entries and a custom statusLine are preserved):
   content-export policy + pull; it never uploads session content, and a CLI it
   upgrades takes effect in the next session), plus a synchronous `agnes statusline --session-start`
   that tells Claude when the previous update run failed, so it tells the user.
+  While the server advertises `telemetry-honours-content-export`, also
+  `agnes hook content-policy`, which starts a detached `agnes mark-private` when
+  the workspace's export policy is off.
 - **SessionEnd** → detached `agnes push --client claude-code` (only Claude Code
   sessions; Codex runs these hooks too and uploads its own sessions from its
   own SessionEnd hook). What it uploads is governed by the workspace policy in

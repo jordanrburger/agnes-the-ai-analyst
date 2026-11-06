@@ -228,7 +228,9 @@ compute anything, so this step pays off quickly.
   source stays until then.
 - **Semantic layer health.** [Semantic layer](/admin/semantic-layer) shows
   how complete and healthy the definitions are, for example which sources
-  are still missing metrics or a glossary, and whether any sync failed.
+  are still missing metrics or a glossary, and whether any sync failed. Tables
+  the auto-draft sweep cannot read are covered in [Admin guide: tables the
+  auto-draft sweep cannot read](/documentation/admin-semantic-drafter).
 - **What analysts see.** [Definitions](/semantic-layer) is the page
   everyone uses to read metrics, glossary terms and models.
 
@@ -439,10 +441,12 @@ instance in the instance's configuration, not in the settings page.
 ### See and tidy every app
 
 [Apps](/admin/apps) in the Content menu lists every app on the instance, whoever
-owns it, with its state, when it was last used, how often it was opened (for every
+owns it, with its state (with **Show app states as status marks** on, a running
+app shows no mark and only apps that are deploying, sleeping, stopped or failed
+carry one), when it was last used, how often it was opened (for every
 hosted app when **Count opens of artifacts and apps** is on, otherwise only when
-its owner switched on usage tracking) and whose data it reads. When **Show app
-usage in the Activity center** is on, **Apps** in the Activity menu shows opens,
+its owner switched on usage tracking) and whose data it reads. When **Count opens
+of artifacts and apps** is on, **Apps** in the Activity menu shows opens,
 different people and last opened for every app, for the window you pick at the top
 (today since midnight UTC, or the last 7, 30, 90 or 365 days). Search it by name, slug or owner, filter by owner
 or by opened and not opened, and order it from **Display**; it shows counts, not
@@ -803,6 +807,74 @@ because it assumes the new model gets the same tokens. It says so when the targe
 that reads most of its input from the cache can then cost more on a model with
 a lower list price, and when the target has no price yet.
 
+#### Compare a model on real work (technical)
+
+A price estimate cannot say whether a cheaper model answers the same way. With
+**Route AI calls by task** on, a super admin runs `agnes admin telemetry
+route-compare --purpose session_facets --model claude-haiku-5-5 --sample 50`
+to replay the most recent stored session analyses on that model and compare the
+answers with the stored ones. `--dry-run` only prices the run and calls no
+model. `--yes` starts the real run, which spends money on your AI provider,
+waits for it and prints the result; `--job ID` shows the result of a run later.
+A run compares at most 500 conversations and never changes a stored analysis.
+
+The result shows, for each compared field (task category, outcome, the model's
+own task-completed verdict and the reconciled success verdict), how often the
+other model gave the stored answer. It also shows how many conversations were
+compared and how many skipped and why, the conversations that disagreed by id
+with the fields that differed (never their text), and what the run cost on the
+other model next to what the task cost in the last 30 days. Agreement shows how
+often the two models give the same answer, not which one is right, and a model
+does not always repeat itself: run the comparison once with the model that gave
+the stored answers to see that ceiling, then read a few of the disagreeing
+conversations before you route the task. Only `session_facets`
+can be compared.
+
+## Merge duplicate entities in the knowledge graph
+
+The knowledge graph can hold one client under several spellings, or fuse two
+different things into one entity. With **Knowledge Graph merge tools** on in
+**Server configuration**, you can repair both by hand. A merge keeps every name,
+quote and relationship, and each person still sees only what their collections
+allow.
+
+1. Build a list to review on the server (technical):
+   `scripts/facts_merge_plan.py --out plan.json --csv plan.csv`. It only reads,
+   and only uses strict name matches. Add `--anchors <file>`, a list of your real
+   entities, to keep just the groups that match exactly one of them.
+2. Review it. Remove anything that is not the same entity. Each merge says
+   whether the two entities' documents sit in disjoint collections: a wrong merge
+   there joins data from different permission groups, so it stays refused until
+   you set `allow_disjoint` to `true` on that merge.
+3. Try it: `agnes admin graph merge --plan plan.json --dry-run` shows what each
+   merge would move and what it refuses, and changes nothing.
+4. Stop your extraction workers, then apply it without `--dry-run`. You can stop
+   and run it again; merges already done are skipped. It refuses to start while a
+   facts-extraction pass or submitted batch is running, and if one starts part way
+   through, it stops at the next merge and tells you how many are left.
+
+`agnes admin graph merges` lists past merges and `agnes admin graph undo <id>`
+reverses one, newest first. The entity comes back with a new id. Quotes from a
+document removed, replaced or extracted again since the merge cannot come back;
+undo tells you how many. So undo works best before those documents are next
+extracted.
+
+Merge after your last planned re-extraction. A later extraction with another
+model or prompt can name an entity differently, which creates a new entity to
+review, or stop naming it, which removes the entity and the merge with it. After
+any such change, build and review a new list.
+
+To pull apart an entity that fused two things, use `agnes admin graph separate
+<node> --alias <name> --file-glob '<pattern>'` (or `--claim-id`). Quotes on its
+relationships stay on the original, and the command reports how many.
+
+Two entities linked by a relationship are refused, since that suggests they are
+different things; so are entities with different admin corrections, because a
+merge would change what the correction covers. If the same quote gives the two
+entities different values for one attribute, the merge is also refused until you
+set `keep_canonical_attr_values` to `true` on it; the other value comes back on
+undo.
+
 ## SharePoint
 
 How to connect SharePoint, which folders to index, the read model and how
@@ -897,20 +969,26 @@ telemetry inbox.
   they take, how long the oldest has waited, and the batches that failed,
   by reason. A waiting time that keeps growing means the background worker is
   not keeping up or is not running.
-- The inbox holds about 512 MiB of waiting batches. Above that the server
-  asks the client to retry a second later until the worker catches up. The
+- The inbox holds about 512 MiB of waiting batches by default; change the
+  limit (64 to 32768 MiB) with `session_telemetry.inbox_limit_mib` in
+  [Instance settings](/admin/server-config), which applies within seconds.
+  Above it the server asks the client to retry a second later until the worker catches up. The
   telemetry health report counts these requests as *Refused, inbox full*.
   Claude Code keeps nothing, so a batch whose retries are also refused is lost.
 - A batch that cannot be read is answered like any other and kept as failed
   for 7 days, so it shows here instead of in a client's log. A failed batch
   is tried once more after each update of the server. Failed batches do not
-  count toward the 512 MiB.
+  count toward the limit.
 - A session marked private while its batch is still waiting is stored the
   same way as later telemetry for it: its content is erased and no raw copy
   is kept. Permanently deleting an account also deletes its waiting batches.
 - Turning the switch off sends requests back to processing while the client
   waits; batches still in the inbox are processed anyway, so nothing is
   left behind.
+- With the `otlp_grouped_drain` switch also on, the background worker
+  processes up to 32 waiting batches at a time instead of one, so it keeps up
+  with many more clients. The sessions it stores are the same; a group that
+  fails is tried again or processed one batch at a time.
 
 ### People whose telemetry went quiet
 
@@ -1081,6 +1159,14 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   in [Instance settings](/admin/server-config) raises that, up to 24 hours: a conversation that pauses and resumes is then analysed
   once instead of once per burst, and a fresh chat shows up in this page, and
   yields memory signals, that much later.
+  Turn off **Analyse telemetry sessions** under Session analysis in
+  [Instance settings](/admin/server-config) to stop analysing sessions received as
+  telemetry, with no restart: they cost no AI call and give no facets or memory
+  signals, and the page shows **Telemetry sessions: Not analysed**. Uploaded
+  sessions and chat conversations are still analysed, and a session with an uploaded
+  file is analysed from the file alone. This stops new analysis only and erases
+  nothing: to remove a session's analysis, mark it private or purge it. Turned back
+  on, sessions that waited are analysed.
 - [Issue reports](/admin/issues): problems people reported, their
   conversation, status and who holds each one. How reports reach your teams
   or a support team, which settings to turn on and what to agree with your

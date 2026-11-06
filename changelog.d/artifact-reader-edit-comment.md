@@ -1,0 +1,2 @@
+### Added
+- **Edit is in the reader menu of a Page, and selecting text offers Comment.** On the latest revision of a Page, an Editor now sees **Edit** in the document menu, and it opens that Page in the editor (or with the assistant for an HTML Page) rather than the homepage. Selecting text in a document you may comment on shows a small **Comment** button that opens the review page of the version you are reading with the passage already in the composer; if the passage is not in that version, the page says so. Both appear only where Spaces are turned on.

@@ -28,7 +28,13 @@ is possible and stated as `review only` where it is not.
    - CI guard: a test that fails on a violation, with fixtures proving the
      detector, and an exemption ratchet in `web/ux-exemptions.json` (the model
      is `web/src/patterns/ux-list-quick-filter.test.ts`). The test names the
-     slug so `tests/test_ux_principles.py` can tie it to the entry.
+     slug so `tests/test_ux_principles.py` can tie it to the entry. The
+     detector lives in `web/src/patterns/ux-detectors/<name>.ts` with no
+     relative imports, exporting `PRINCIPLE`, `SCANNED`, `FILES` and
+     `findings(source, file)`; the guard `ux-<name>.test.ts` imports it, and
+     the post-edit hook runs it on each edited file
+     (`web/scripts/ux-check-file.ts`, about 0.2 s), so a violation shows up
+     at edit time, not in CI.
    - `review only`: say so for the surface, and list the surface under
      `**Known gaps:**`.
 4. **Inventory existing violations.** Fix them when small. Otherwise freeze

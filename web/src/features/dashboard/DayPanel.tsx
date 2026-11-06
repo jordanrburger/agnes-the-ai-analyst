@@ -1,5 +1,5 @@
 import { Button, ButtonInline, Skeleton } from '@keboola/design'
-import { ExternalLink, RefreshCw, Sparkles } from '@keboola/design/icons'
+import { RefreshCw, Sparkles } from '@keboola/design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createContext, useContext, useState, type ReactNode } from 'react'
 import { ApiError } from '../../api/errors'
@@ -384,8 +384,7 @@ function DayPanel({
         <div className="tw:flex tw:flex-wrap tw:justify-end tw:gap-2">
           {open && (
             <Button asChild variant="secondary">
-              <AppLink href={open} target="_blank" rel="noopener noreferrer">
-                <ExternalLink size={14} aria-hidden />
+              <AppLink href={open} external>
                 Open in {SOURCE_WORD[item.kind]}
               </AppLink>
             </Button>
@@ -399,8 +398,7 @@ function DayPanel({
           </Button>
           {join && (
             <Button asChild>
-              <AppLink href={join.href} target="_blank" rel="noopener noreferrer">
-                <ExternalLink size={14} aria-hidden />
+              <AppLink href={join.href} external>
                 Join
               </AppLink>
             </Button>

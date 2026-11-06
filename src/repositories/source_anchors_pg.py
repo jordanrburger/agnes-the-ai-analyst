@@ -14,12 +14,23 @@ from src.source_anchors import (
     RecordEdge,
     SourceAnchorsDisabled,
     anchor_collection_id,
-    anchors_enabled,
+    kind_writable,
+    refuse_memory_anchor,
     refuse_off_core_relationship,
     refuse_table_anchor,
     source_node_key,
     source_page,
     source_search_key,
+)
+
+
+_COLLECTION_ROLLUPS = (
+    "node_alias_sources",
+    "node_collection_membership",
+    "node_collection_acl_membership",
+    "edge_collection_membership",
+    "node_collection_type_counts",
+    "graph_collection_stats",
 )
 
 
@@ -36,7 +47,7 @@ class SourceAnchorsPgRepository:
         source_hash: str,
     ) -> dict[str, str]:
         corpus_id = anchor_collection_id(kind)
-        if not anchors_enabled():
+        if not kind_writable(kind):
             raise SourceAnchorsDisabled(kind)
         with self._engine.begin() as conn:
             return _ensure_anchor(conn, corpus_id, kind, source_id, name, source_hash)
@@ -54,6 +65,20 @@ class SourceAnchorsPgRepository:
             graph_repo()._delete_file_evidence(conn, [file_id])
             conn.execute(sa.text("DELETE FROM corpus_files WHERE id = :id"), {"id": file_id})
         return True
+
+    def remove_kind(self, *, kind: str) -> dict[str, Any]:
+        corpus_id = anchor_collection_id(kind)
+        removed = sum(self.delete_source_anchor(kind=kind, source_id=s) for s in self.anchor_hashes(kind))
+        with self._engine.begin() as conn:
+            found = conn.execute(
+                sa.text("SELECT id FROM file_corpora WHERE id = :id FOR UPDATE"), {"id": corpus_id}
+            ).first()
+            if found is None:
+                return {"anchors_removed": removed, "collection_removed": False}
+            for table in _COLLECTION_ROLLUPS:
+                conn.execute(sa.text(f"DELETE FROM {table} WHERE corpus_id = :id"), {"id": corpus_id})
+            conn.execute(sa.text("DELETE FROM file_corpora WHERE id = :id"), {"id": corpus_id})
+        return {"anchors_removed": removed, "collection_removed": True}
 
     def ensure_source_node(self, *, kind: str, source_id: str, name: str, corpus_file_id: str) -> str:
         corpus_id = anchor_collection_id(kind)
@@ -78,11 +103,12 @@ class SourceAnchorsPgRepository:
         source_hash: str,
         document_date: date | None = None,
         edges: tuple[RecordEdge, ...] = (),
+        quote: str | None = None,
     ) -> str:
         from src.repositories import graph_repo
 
         corpus_id = anchor_collection_id(kind)
-        if not anchors_enabled():
+        if not kind_writable(kind):
             raise SourceAnchorsDisabled(kind)
         for edge in edges:
             refuse_off_core_relationship(kind, edge.type, edge.dst_kind)
@@ -105,7 +131,7 @@ class SourceAnchorsPgRepository:
                 "document_date": document_date,
                 "conn": conn,
             }
-            graph.add_claim(fact_id=fact_id, **claim)
+            graph.add_claim(fact_id=fact_id, **{**claim, "quote": name if quote is None else quote})
             for edge in edges:
                 resolved = graph._resolve_alias(conn, source_node_key(edge.dst_kind, edge.dst_id), edge.dst_kind)
                 if resolved["fact_id"] is None:
@@ -122,6 +148,8 @@ def _ensure_anchor(
         raise ValueError(f"not a usable source id: {source_id!r}")
     if kind == "table":
         refuse_table_anchor(conn, source_id, name)
+    if kind == "memory":
+        refuse_memory_anchor(conn, source_id)
     source_url = source_page(kind, source_id)
     conn.execute(
         sa.text(

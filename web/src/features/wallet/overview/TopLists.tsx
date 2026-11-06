@@ -1,3 +1,4 @@
+import { AppLink } from '../../../patterns/AppLink'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import { SectionCard } from '../../../patterns/SectionCard'
@@ -73,7 +74,7 @@ function TopList({
           <li key={who?.id ?? i}>
             <div className="tw:flex tw:flex-wrap tw:items-baseline tw:justify-between tw:gap-x-3">
               {who ? (
-                <a
+                <AppLink
                   href={filteredPurchasesHref([
                     [param, who.id],
                     ['since', top.since],
@@ -83,7 +84,7 @@ function TopList({
                   aria-label={who.label}
                 >
                   {who.label}
-                </a>
+                </AppLink>
               ) : (
                 <span style={MUTED}>{`Unknown ${title.toLowerCase()}`}</span>
               )}
@@ -171,7 +172,9 @@ function LargestPurchases({ period }: { period: SpendPeriod }) {
             {rows.map((p) => (
               <li key={p.id}>
                 <div className="tw:flex tw:flex-wrap tw:items-baseline tw:justify-between tw:gap-x-3">
-                  <a href={`/wallet/purchases/${encodeURIComponent(p.id)}`}>{purchaseLabel(p)}</a>
+                  <AppLink href={`/wallet/purchases/${encodeURIComponent(p.id)}`}>
+                    {purchaseLabel(p)}
+                  </AppLink>
                   <strong>{money(p.amount_usd)}</strong>
                 </div>
                 <div className="tw:flex tw:flex-wrap tw:gap-x-3 tw:text-sm" style={MUTED}>
@@ -189,9 +192,9 @@ function LargestPurchases({ period }: { period: SpendPeriod }) {
       ) : (
         <StateView state="loading" message="Loading the largest purchases…" />
       )}
-      <a href={allHref} className="tw:text-sm">
+      <AppLink href={allHref} className="tw:text-sm">
         View all purchases by amount
-      </a>
+      </AppLink>
     </section>
   )
 }

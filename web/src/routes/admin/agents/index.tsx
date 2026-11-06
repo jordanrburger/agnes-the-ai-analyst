@@ -1,3 +1,4 @@
+import { AppLink } from '../../../patterns/AppLink'
 import { createFileRoute, useLocation } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
@@ -37,6 +38,7 @@ import {
 import type { AdminAgentRow } from '../../../features/admin-agents/types'
 import { pluralWord, pluralize } from '../../../patterns/pluralize'
 import { humanError } from '../../../api/errorMessages'
+import { useUrlSearchTerm } from '../../../patterns/listState'
 
 const SUBTITLE =
   "Every agent on this instance: what people built, then the platform's own. An agent works within its owner's access, plus anything an admin granted it directly, so this is where to see what a person's agents reach, who can use them, and what to do when that person leaves."
@@ -105,7 +107,7 @@ function AdminAgentsRoute() {
   const { owner, pending: pendingOnly } = Route.useSearch()
   const { hash } = useLocation()
   const targetId = hash.startsWith('agent-') ? hash.slice('agent-'.length) : ''
-  const [term, setTerm] = useState('')
+  const { term, setTerm } = useUrlSearchTerm()
   const [selection, setSelection] = useState<FacetSelection>({
     ...(owner === 'left' ? LEAVERS_ONLY : {}),
     ...(pendingOnly ? WAITING_ONLY : {}),
@@ -236,8 +238,9 @@ function AdminAgentsRoute() {
         <p className="apg-sec-desc">
           An agent reaches what its owner can, narrowed to what the owner attached, plus anything an
           admin granted it directly. Someone it's shared with gets answers with their own access,
-          limited to the agent's. Change who can use an agent on <a href="/admin/access">Access</a>;
-          the agent itself is edited by its owner on their own Agents page.
+          limited to the agent's. Change who can use an agent on{' '}
+          <AppLink href="/admin/access">Access</AppLink>; the agent itself is edited by its owner on
+          their own Agents page.
         </p>
       }
       sections={

@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -13,13 +14,14 @@ import {
 } from '../../features/semantic-sources/columns'
 import type { SemanticSource } from '../../features/semantic-sources/types'
 import { humanError } from '../../api/errorMessages'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 const SUBTITLE = (
   <>
     Where semantic-layer documents come from — a git repo, an upload, or a data-source
     connection&rsquo;s own native models (Keboola Metastore, Snowflake semantic views, Databricks
     Unity Catalog metric views). Each source can be synced independently; see the imported result at{' '}
-    <a href="/semantic-layer">Semantic models</a>.
+    <AppLink href="/semantic-layer">Semantic models</AppLink>.
   </>
 )
 
@@ -43,7 +45,7 @@ function SemanticSourcesRoute() {
   const queryClient = useQueryClient()
   const [deleting, setDeleting] = useState<SemanticSource | null>(null)
   const [creating, setCreating] = useState(false)
-  const [filter, setFilter] = useState('')
+  const { term: filter, setTerm: setFilter } = useUrlSearchTerm()
   const [writing, setWriting] = useState<readonly string[]>([])
   const beginWrite = useCallback((target: string) => {
     setWriting((current) => [...current, target])

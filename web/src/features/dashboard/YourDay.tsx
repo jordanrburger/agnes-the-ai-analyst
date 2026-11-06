@@ -126,7 +126,7 @@ function ActionButton({ action, name }: { action: DayAction; name: string }) {
         <AppLink
           href={action.href}
           aria-label={`${action.label}: ${name}`}
-          {...(isExternal(action.href) ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
+          external={isExternal(action.href)}
         >
           {action.label}
         </AppLink>
@@ -597,12 +597,7 @@ function BacklogLink({ group }: { group: DayGroup }) {
   if (group.state !== 'ready' || !group.backlog) return null
   const words = `${group.backlog} more in Backlog`
   return group.more ? (
-    <AppLink
-      href={group.more}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="landing-card__more landing-day__later"
-    >
+    <AppLink href={group.more} external className="landing-card__more landing-day__later">
       {words}
     </AppLink>
   ) : (

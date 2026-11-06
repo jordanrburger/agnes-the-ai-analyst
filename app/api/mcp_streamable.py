@@ -36,11 +36,13 @@ not ride in on it).
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import logging
 import os
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
+from typing import Any
 
 from mcp.server.auth.handlers.revoke import RevocationHandler, RevocationRequest
 from mcp.server.auth.middleware.auth_context import get_access_token
@@ -259,6 +261,15 @@ def _caller_may_read_repository() -> bool:
     return caller_may_read_repository(access.token)
 
 
+def _caller_has_shared_notes() -> bool:
+    access = get_access_token()
+    if access is None or not access.token:
+        return False
+    from app.api.shared_knowledge import caller_has_shared_notes
+
+    return caller_has_shared_notes(access.token)
+
+
 def _caller_in_artifact_chat() -> bool:
     access = get_access_token()
     if access is None or not access.token:
@@ -294,7 +305,7 @@ class _PublicClientRevocationHandler(RevocationHandler):
     provider: AgnesMCPOAuthProvider
 
     async def handle(self, request: Request) -> Response:
-        from collections.abc import Awaitable, Callable
+        from collections.abc import Awaitable
         from functools import partial
 
         from mcp.server.auth.errors import stringify_pydantic_error
@@ -806,6 +817,7 @@ def _register_dynamic_tools(mcp: MCPServer) -> None:
             caller_graph_disabled_fn=_caller_graph_disabled,
             caller_may_search_fn=_caller_may_search_conversations,
             caller_may_read_repository_fn=_caller_may_read_repository,
+            caller_has_shared_notes_fn=_caller_has_shared_notes,
         )
     except Exception:
         logger.exception("Streamable MCP: passthrough tool serving install failed")
@@ -815,3 +827,20 @@ def _register_dynamic_tools(mcp: MCPServer) -> None:
         install_tool_call_audit(mcp, caller_id_fn=_current_passthrough_caller)
     except Exception:
         logger.exception("Streamable MCP: tool-call audit install failed")
+    mcp.middleware.append(_mark_always_loaded_tools)
+
+
+async def _mark_always_loaded_tools(ctx: Any, call_next: Callable[[Any], Any]) -> Any:
+    result = await call_next(ctx)
+    if getattr(ctx, "method", None) != "tools/list" or _transport_label() != "native":
+        return result
+    from app.chat import tool_search
+
+    try:
+        if not await asyncio.to_thread(tool_search.tool_search_enabled):
+            return result
+        names = await asyncio.to_thread(tool_search.always_loaded_tool_names)
+        return tool_search.mark_always_loaded(result, names)
+    except Exception:
+        logger.exception("Streamable MCP: always-loaded tool marking failed; listing tools unmarked")
+        return result

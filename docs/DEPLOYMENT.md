@@ -244,10 +244,12 @@ The Postgres side-car check needs a monitoring role inside each container. A
 root-owned timer (`agnes-datadog-pg-role.timer`, every 15 min) creates a
 `datadog` role with `pg_monitor`, renders the check config with its password,
 and re-converges after a side-car volume is recreated. Verify a VM with
-`sudo datadog-agent status`. The check attributes its series to the side-car's
-container IP rather than the VM host, so the module renders `env:` and the
-VM's tag list into the check's instance tags — scope Postgres monitors by
-`env` and `compose_service`, never by `host`.
+`sudo datadog-agent status`. The check reports under the VM's own hostname
+(`exclude_hostname: true`), not under the side-car's container IP: that IP
+(`172.18.0.3`) is the same on every VM of the fleet, so series attributed to
+it mixed several instances' databases. The module also renders `env:` and the
+VM's tag list into the check's instance tags. Scope Postgres monitors by `env`
+and tell the side-cars apart by `compose_service`.
 
 ### VM capacity during a replacement
 

@@ -1,3 +1,4 @@
+import { AppLink } from '../../../patterns/AppLink'
 import { ButtonInline } from '@keboola/design'
 import { useState, type ReactNode } from 'react'
 import type { Column } from '../../../patterns'
@@ -58,9 +59,9 @@ function Settlement({ purchase }: { purchase: FinancePurchase }) {
   const label = shortHash(purchase.tx_hash)
   if (!href) return <code title={purchase.tx_hash}>{label}</code>
   return (
-    <a href={href} target="_blank" rel="noopener noreferrer" title={purchase.tx_hash}>
+    <AppLink href={href} external title={purchase.tx_hash}>
       {label}
-    </a>
+    </AppLink>
   )
 }
 

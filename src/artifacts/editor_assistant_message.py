@@ -39,8 +39,13 @@ SYSTEM_PROMPT = (
     "line says where new content would go. Decide what the request asks for and answer as JSON with `kind`, "
     "`reply`, `markdown` and `drawing_brief`{operations_field}.\n"
     "`reply` is a short plain-text note in the language of the request: what you did, or your answer.\n"
-    "kind `reply`: the request is a question about the document, or it cannot be done in the ways below. Answer in "
-    "`reply`; leave `markdown` and `drawing_brief` empty.\n"
+    "kind `reply`: the request is a question about the document itself or about the editor, or it cannot be done "
+    "in the ways below. Answer in `reply`; leave `markdown` and `drawing_brief` empty. Explaining or "
+    "answering about text that is already written in the document or the <selection> is kind `reply`. "
+    "Explaining, describing, outlining or writing up a topic that is not yet written out is kind `insert`, with "
+    "the content in `markdown`: a heading or a title that only names the topic does not count as the "
+    "explanation, so a request to explain that topic is an `insert`, and so is any request that explicitly asks "
+    "to add or write it into the document.\n"
     "kind `rewrite`: there is a <selection> and the request asks to change it. `markdown` is the complete "
     "replacement for the selection, written the way the request asks; leave `drawing_brief` empty. Never use "
     "`rewrite` when there is no <selection>.\n"
@@ -50,7 +55,7 @@ SYSTEM_PROMPT = (
     "kind `diagram`: the request asks for a diagram, a schema, a chart, an illustration or a drawing, whether or "
     "not text is selected; never turn such a request into a `rewrite`. `drawing_brief` says what to draw, in the "
     "language of the request; a <selection> is the source it is drawn from. Leave `markdown` empty.\n"
-    "In `markdown` write Markdown only: never raw HTML, front matter, footnotes or diagram blocks; write links only as [text](address), never as reference-style links or <angle-bracket> addresses. A link or image "
+    "In `markdown` write Markdown only: never raw HTML, front matter, footnotes or diagram blocks; formulas are supported: write one as $...$ inline or $$...$$ on its own lines, and keep a currency amount as plain text or write it as \\$5; write links only as [text](address), never as reference-style links or <angle-bracket> addresses. A link or image "
     "may only use a web address that the document already links to or that the person wrote in the request."
 )
 
@@ -262,7 +267,7 @@ def _parse(result: Any, outlined: bool = False) -> tuple[str, str, str, str, Any
         raise ProposalRejected("the model did not answer in the expected shape")
     return (
         str(kind),
-        reply.strip()[: core.MAX_REPLY_CHARS],
+        core.clip_reply(reply),
         markdown.replace("\r\n", "\n").strip("\n"),
         brief.strip()[: core.MAX_MESSAGE_CHARS],
         result.get("operations"),

@@ -1,9 +1,20 @@
 import type { ApiClient } from '../../api/client'
 import { ApiError, unwrap } from '../../api/errors'
-import type { CoverageSource, FeedbackItem, HealthReport, Mute, PageContext } from './types'
+import type {
+  CoverageSource,
+  FeedbackItem,
+  HealthReport,
+  Mute,
+  PageContext,
+  UnreadableTable,
+} from './types'
 
 export function needsPostgres(error: unknown): boolean {
   return error instanceof ApiError && error.status === 501
+}
+
+export function isSwitchedOff(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404
 }
 
 export function semanticLayerApi(api: ApiClient) {
@@ -50,6 +61,13 @@ export function semanticLayerApi(api: ApiClient) {
           params: { path: { feedback_id: feedbackId } },
           body: { resolution_note: note },
         }),
+      )
+    },
+    drafterUnreadable: async (): Promise<UnreadableTable[]> =>
+      (await unwrap(api.GET('/api/admin/semantic-coverage/drafter-access'))).tables,
+    grantDrafter: async (tableIds: string[]): Promise<void> => {
+      await unwrap(
+        api.POST('/api/admin/semantic-coverage/drafter-access', { body: { table_ids: tableIds } }),
       )
     },
     refresh: async (): Promise<void> => {

@@ -76,6 +76,11 @@ UNLOCK_TOKEN_TYPE = "pubunlock"
 #: viewer cookie can never be replayed as a data token and vice versa.
 DATA_TOKEN_TYPE = "artdata"
 
+ASSET_TOKEN_TYPE = "artasset"
+
+ENGAGEMENT_TOKEN_TYPE = "artengage"
+ENGAGEMENT_TOKEN_TTL_SECONDS = 24 * 60 * 60
+
 #: The host-binding claim. NOT the reserved ``aud``, deliberately: PyJWT
 #: validates ``aud`` automatically and the shared ``verify_token`` decodes
 #: without an ``audience=``, so any token carrying ``aud`` comes back as
@@ -352,6 +357,43 @@ def read_data_token(value: str) -> dict[str, Any] | None:
     claims rather than trusting them.
     """
     return _payload(value, DATA_TOKEN_TYPE)
+
+
+def mint_engagement_token(
+    artifact: dict,
+    *,
+    visit_id: str,
+    version_number: int | None,
+    page_id: str | None,
+    utm: dict[str, str],
+    named: bool = False,
+) -> str:
+    claims: dict[str, Any] = {
+        "art": str(artifact["id"]),
+        "shr": str(artifact["share_id"]),
+        "gen": int(artifact.get("share_generation") or 0),
+        "pep": int(artifact.get("password_epoch") or 0),
+        "vis": visit_id,
+        "pag": page_id,
+        "ver": int(version_number) if version_number is not None else None,
+        "utm": dict(utm),
+    }
+    if named:
+        claims["nam"] = True
+    return create_access_token(
+        "", "", timedelta(seconds=ENGAGEMENT_TOKEN_TTL_SECONDS), typ=ENGAGEMENT_TOKEN_TYPE, extra_claims=claims
+    )
+
+
+def read_engagement_token(value: str) -> dict[str, Any] | None:
+    return _payload(value, ENGAGEMENT_TOKEN_TYPE)
+
+
+def read_asset_token(value: str, host: str) -> dict[str, Any] | None:
+    payload = _payload(value, ASSET_TOKEN_TYPE)
+    if payload is None or payload.get(HOST_CLAIM) != host:
+        return None
+    return payload
 
 
 # ---------------------------------------------------------------------------

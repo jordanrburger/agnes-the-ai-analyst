@@ -543,7 +543,11 @@ def build_overview_response() -> ServerConfigOverviewResponse:
                 target="auth.allowed_domain",
             )
         )
-    if switch_value("graph_source_anchors") and read_model.current() == "document":
+    if (
+        switch_value("graph_source_anchors")
+        and read_model.current() == "document"
+        and not switch_value("graph_source_anchors_document_mode")
+    ):
         attention.append(
             AttentionItem(
                 id="source_anchors_document_mode",
@@ -572,7 +576,8 @@ def build_overview_response() -> ServerConfigOverviewResponse:
                 id="email_relay",
                 severity="warn",
                 text="Agnes can't send email, so invitations and reminders won't arrive. "
-                "The mail server is set up by whoever runs the server.",
+                "Whoever runs the server needs to set SMTP_HOST, plus SMTP_USER and SMTP_PASSWORD "
+                "if the mail server asks for a login.",
                 action="See what's needed",
                 area="integrations",
                 target="email.from_address",
@@ -707,11 +712,11 @@ def build_overview_response() -> ServerConfigOverviewResponse:
         summary="Session analysis on" if analysis_on else "Session analysis off",
     )
 
-    parts = (["Slack connected"] if slack else []) + ([] if email_ready else ["Email can't send"])
-    if parts:
+    parts = (["Slack connected"] if slack else []) + (["Email relay set up"] if email_ready else ["Email can't send"])
+    if slack or not email_ready:
         areas["integrations"] = AreaStatus(status="ok" if slack and email_ready else "warn", summary=", ".join(parts))
     else:
-        areas["integrations"] = AreaStatus(status="off", summary="Email works, nothing else connected")
+        areas["integrations"] = AreaStatus(status="off", summary="Email relay set up, nothing else connected")
 
     days = get_value("retention", "session_transcripts_days", default=0)
     try:

@@ -894,6 +894,7 @@ def test_artifacts_page_data_reads_the_instance_settings(
 
     assert page_data.artifacts_page_data(PLAIN_USER) == {
         "space_reader_enabled": reader_on,
+        "confluence_import_enabled": False,
         "web_editor": False,
         "editor_assistant": {"enabled": False, "configured": False},
         "edit_prompt": EDIT_PROMPT_TEMPLATE,
@@ -948,7 +949,8 @@ def test_home_page_data_tells_home_which_features_it_can_show(monkeypatch: pytes
 
     monkeypatch.setattr(spa, "_artifacts_available", lambda: False)
     monkeypatch.setattr(spa, "get_agent_profiles_enabled", lambda: True)
-    assert page_data.home_page_data(PLAIN_USER) == {"artifacts": False, "agents": True}
+    monkeypatch.setattr(spa, "_home_guided_add_enabled", lambda: False)
+    assert page_data.home_page_data(PLAIN_USER) == {"artifacts": False, "agents": True, "guided_add": False}
     monkeypatch.setattr(spa, "_artifacts_available", lambda: (_ for _ in ()).throw(RuntimeError("down")))
     assert page_data.home_page_data(PLAIN_USER)["artifacts"] is False
 

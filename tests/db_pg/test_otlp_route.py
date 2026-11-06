@@ -1,5 +1,8 @@
 import asyncio
+import contextlib
 import gzip
+import threading
+import time
 
 import pytest
 import sqlalchemy as sa
@@ -351,11 +354,39 @@ def test_store_first_refuses_with_a_one_second_retry_only_while_the_inbox_is_ful
     from src.session_telemetry import inbox
 
     signal, body = _logs_body()
-    monkeypatch.setattr(inbox, "MAX_PENDING_BYTES", len(body) + 10)
+    monkeypatch.setattr(inbox, "inbox_limit_bytes", lambda: len(body) + 10)
     assert _post(otlp_client, signal, body, telemetry_token).status_code == 200
     refused = _post(otlp_client, signal, body, telemetry_token)
     assert refused.status_code == 503 and refused.headers["retry-after"] == "1"
     assert len(_inbox(pg_engine)) == 1
+
+
+def test_the_receiver_refuses_once_pending_bytes_pass_the_configured_inbox_limit(
+    monkeypatch, otlp_client, telemetry_token, store_first, pg_engine
+):
+    from app import instance_config
+    from src.session_telemetry import inbox
+
+    config = instance_config.load_instance_config()
+    monkeypatch.setattr(
+        instance_config, "_instance_config", {**config, "session_telemetry": {"inbox_limit_mib": 64}}
+    )
+    with pg_engine.begin() as conn:
+        row_id = conn.execute(
+            sa.text(
+                "insert into otlp_inbox (received_at, signal, user_id, body, size_bytes, next_attempt_at) "
+                "values (now(), 'logs', 'analyst1', :body, :size, now()) returning id"
+            ),
+            {"body": b"x", "size": 60 * inbox.MIB},
+        ).scalar_one()
+    signal, body = _logs_body()
+    assert _post(otlp_client, signal, body, telemetry_token).status_code == 200
+
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("update otlp_inbox set size_bytes = :size where id = :id"), {"size": 65 * inbox.MIB, "id": row_id})
+    monkeypatch.setattr(inbox, "_pending_checked_at", float("-inf"))
+    refused = _post(otlp_client, signal, body, telemetry_token)
+    assert refused.status_code == 503 and refused.headers["retry-after"] == "1"
 
 
 def test_an_undecodable_batch_is_answered_200_kept_as_failed_and_tried_again_after_a_deploy(
@@ -505,7 +536,7 @@ def test_a_full_inbox_reads_the_pending_total_once_per_interval_and_again_after_
             raise OperationalError(statement, {}, Exception("connection lost"))
 
     sa.event.listen(engine, "before_cursor_execute", count_reads)
-    monkeypatch.setattr(inbox, "MAX_PENDING_BYTES", 1)
+    monkeypatch.setattr(inbox, "inbox_limit_bytes", lambda: 1)
     monkeypatch.setattr(inbox, "_NEAR_CAP_CHECK_SECONDS", 3600)
     monkeypatch.setattr(inbox, "_pending", 2)
     monkeypatch.setattr(inbox, "_pending_checked_at", float("-inf"))
@@ -561,3 +592,209 @@ def test_a_shared_token_batch_resolves_its_owner_on_one_connection(otlp_client, 
     assert result.changed_sessions and peak[0] == 1
     owner = client_sessions_repo().get(result.changed_sessions[0])["owner_user_id"]
     assert owner == users_repo().get_by_email_ci("analyst@test.com")["id"]
+
+
+def test_the_grouped_drain_stores_what_the_one_by_one_drain_stores(
+    monkeypatch, otlp_client, telemetry_token, store_first, pg_engine
+):
+    from app import switches
+    from app.worker import otlp_inbox_drain
+    from src.repositories import client_sessions_repo, users_repo
+
+    users_repo().create_service_account(id="svc-group", email="svc-group@test.com", name="Svc")
+    shared = mint_pat("svc-group", "svc-group@test.com", CreateTokenRequest(name="svc", expires_in_days=30)).token
+    other = mint_pat("admin1", "admin@test.com", CreateTokenRequest(name="other", expires_in_days=30)).token
+    grouped = {"on": False}
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: name == "otlp_grouped_drain" and grouped["on"] or real(name)
+    )
+    repo = client_sessions_repo()
+
+    def send(prefix):
+        shared_attrs = {"user.email": "analyst@test.com", "user.account_uuid": f"{prefix}-acct"}
+        for token, body in (
+            (other, claude_prompt_batch(f"{prefix}-c", "first owner")),
+            (telemetry_token, claude_prompt_batch(f"{prefix}-a", "first")),
+            (telemetry_token, claude_prompt_batch(f"{prefix}-a", "second", attrs={"prompt.id": f"{prefix}-a-p2"})),
+            (other, claude_prompt_batch(f"{prefix}-a", "not theirs", attrs={"prompt.id": f"{prefix}-a-p3"})),
+            (telemetry_token, b"\xff\x00junk"),
+            (telemetry_token, claude_prompt_batch(f"{prefix}-c", "second", attrs={"prompt.id": f"{prefix}-c-p2"})),
+            (telemetry_token, claude_prompt_batch(f"{prefix}-a", "again")),
+            (shared, claude_prompt_batch(f"{prefix}-s", "hi", attrs=shared_attrs)),
+            (telemetry_token, claude_prompt_batch(f"{prefix}-p", "secret")),
+            (shared, claude_prompt_batch(f"{prefix}-t", "later", attrs=shared_attrs)),
+        ):
+            assert _post(otlp_client, "logs", body, token).status_code == 200
+        assert repo.mark_private(f"{prefix}-p", "analyst1") is not None
+        with pg_engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "update otlp_inbox set attempts = 1 "
+                    "where id = (select min(id) from otlp_inbox where state = 'pending')"
+                )
+            )
+            return conn.execute(
+                sa.text(
+                    "update otlp_inbox set received_at = received_at + interval '6 minutes' "
+                    "where id = (select max(id) from otlp_inbox where state = 'pending') returning received_at"
+                )
+            ).scalar_one()
+
+    def last_seen(prefix):
+        with pg_engine.connect() as conn:
+            return conn.execute(
+                sa.text("select last_seen_at from client_identities where kind = 'account' and value = :v"),
+                {"v": f"{prefix}-acct"},
+            ).scalar_one()
+
+    def stored(prefix):
+        sessions = {suffix: repo.find("claude_code", f"{prefix}-{suffix}") for suffix in ("a", "c", "s", "p", "t")}
+        assert all(session["events"] == len(repo.events(session["id"])) for session in sessions.values())
+        return [
+            (
+                _shape(f"{prefix}-{suffix}"),
+                session["events"],
+                session["owner_source"],
+                session["first_event_at"],
+                session["last_event_at"],
+            )
+            for suffix, session in sessions.items()
+        ]
+
+    latest_one = send("one")
+    while otlp_inbox_drain.drain_once():
+        pass
+    batches_one = _count(pg_engine, "telemetry_batches")
+    grouped["on"] = True
+    latest_group = send("group")
+    assert otlp_inbox_drain.drain_once() == 10
+    assert (last_seen("one"), last_seen("group")) == (latest_one, latest_group)
+    assert [row["failed_reason"] for row in _inbox(pg_engine)] == ["undecodable", "undecodable"]
+    assert stored("group") == stored("one")
+    assert _shape("group-c")[0] == "admin1"
+    assert _count(pg_engine, "telemetry_batches") - batches_one == batches_one
+
+
+@pytest.fixture
+def grouped_drain(monkeypatch, store_first):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == "otlp_grouped_drain" or real(name))
+
+
+def _wait_for(condition):
+    deadline = time.monotonic() + 30
+    pause = threading.Event()
+    while not condition():
+        assert time.monotonic() < deadline
+        pause.wait(0.02)
+
+
+def _waiting_on_a_mark(engine):
+    with engine.connect() as conn:
+        waiting = conn.execute(
+            sa.text(
+                "select pid from pg_locks where locktype = 'advisory' and not granted "
+                "and database = (select oid from pg_database where datname = current_database())"
+            )
+        )
+        return waiting.scalars().all()
+
+
+@contextlib.contextmanager
+def _mark_held(engine, client_session_id):
+    from src.repositories import client_sessions_repo
+
+    with engine.connect() as conn, conn.begin():
+        client_sessions_repo().lock_private_marks_in(conn, [client_session_id])
+        yield
+
+
+def test_a_group_whose_claim_is_taken_over_stores_nothing_and_its_other_rows_are_stored_once(
+    otlp_client, telemetry_token, grouped_drain, pg_engine
+):
+    from app.worker import otlp_inbox_drain
+    from src.repositories import client_sessions_repo, otlp_inbox_repo
+    from src.session_telemetry import inbox
+
+    for n in range(3):
+        assert _post(otlp_client, "logs", claude_prompt_batch(f"s-lost-{n}", "hi"), telemetry_token).status_code == 200
+    lost = _inbox(pg_engine)[1]["id"]
+    drain = threading.Thread(target=otlp_inbox_drain.drain_once)
+    with _mark_held(pg_engine, "s-lost-1"):
+        drain.start()
+        _wait_for(lambda: _waiting_on_a_mark(pg_engine))
+        with pg_engine.begin() as conn:
+            conn.execute(
+                sa.text("update otlp_inbox set claimed_until = now() - interval '1 second' where id = :id"),
+                {"id": lost},
+            )
+        [taken] = otlp_inbox_repo().claim(limit=1, lease_seconds=120)
+    drain.join(timeout=60)
+    repo = client_sessions_repo()
+    assert not drain.is_alive() and [row["id"] for row in _inbox(pg_engine)] == [taken.id] == [lost]
+    assert repo.find("claude_code", "s-lost-1") is None and _count(pg_engine, "telemetry_batches") == 2
+
+    inbox.process(taken)
+    sessions = [repo.find("claude_code", f"s-lost-{n}") for n in range(3)]
+    assert [s["events"] for s in sessions] == [len(repo.events(s["id"])) for s in sessions] == [1, 1, 1]
+    assert _inbox(pg_engine) == [] and _count(pg_engine, "telemetry_batches") == 3
+
+
+def test_a_group_whose_connection_drops_is_stored_by_one_more_try_as_a_group(
+    otlp_client, telemetry_token, grouped_drain, pg_engine
+):
+    from app.worker import otlp_inbox_drain
+    from src.repositories import client_sessions_repo
+
+    for prompt in ("first", "second"):
+        body = claude_prompt_batch("s-drop", prompt, attrs={"prompt.id": f"s-drop-{prompt}"})
+        assert _post(otlp_client, "logs", body, telemetry_token).status_code == 200
+    drain = threading.Thread(target=otlp_inbox_drain.drain_once)
+    with _mark_held(pg_engine, "s-drop"):
+        drain.start()
+        _wait_for(lambda: _waiting_on_a_mark(pg_engine))
+        [dropped] = _waiting_on_a_mark(pg_engine)
+        with pg_engine.connect() as conn:
+            assert conn.execute(sa.text("select pg_terminate_backend(:pid)"), {"pid": dropped}).scalar()
+        _wait_for(lambda: (waiting := _waiting_on_a_mark(pg_engine)) and dropped not in waiting)
+    drain.join(timeout=60)
+    session = client_sessions_repo().find("claude_code", "s-drop")
+    assert not drain.is_alive() and _inbox(pg_engine) == []
+    assert (session["revision"], session["events"], _count(pg_engine, "telemetry_batches")) == (1, 2, 2)
+
+
+def test_concurrent_grouped_drains_store_every_event_once(otlp_client, telemetry_token, grouped_drain, pg_engine):
+    from app.worker import otlp_inbox_drain
+    from src.repositories import client_sessions_repo
+
+    for n in range(96):
+        session = f"s-busy-{n % 4}"
+        body = claude_prompt_batch(session, f"prompt {n}", attrs={"prompt.id": f"{session}-p{n // 4 % 12}"})
+        assert _post(otlp_client, "logs", body, telemetry_token).status_code == 200
+    drains = [threading.Thread(target=otlp_inbox_drain.drain_once) for _ in range(3)]
+    for drain in drains:
+        drain.start()
+    for drain in drains:
+        drain.join(timeout=120)
+    while otlp_inbox_drain.drain_once():
+        pass
+    repo = client_sessions_repo()
+    sessions = [repo.find("claude_code", f"s-busy-{n}") for n in range(4)]
+    assert [s["events"] for s in sessions] == [len(repo.events(s["id"])) for s in sessions] == [12] * 4
+    assert _inbox(pg_engine) == [] and _count(pg_engine, "telemetry_batches") == 96
+
+
+def test_a_grouped_claim_stops_at_the_byte_cap_but_always_takes_one_row(
+    otlp_client, telemetry_token, store_first, pg_engine
+):
+    from src.repositories import otlp_inbox_repo
+
+    for n in range(3):
+        assert _post(otlp_client, "logs", claude_prompt_batch(f"s-cap-{n}", "hi"), telemetry_token).status_code == 200
+    rows = _inbox(pg_engine)
+    capped = otlp_inbox_repo().claim(limit=32, lease_seconds=120, max_bytes=rows[0]["size_bytes"] + 1)
+    assert [row.id for row in capped] == [row["id"] for row in rows[:2]]
+    assert [row.id for row in otlp_inbox_repo().claim(limit=32, lease_seconds=120, max_bytes=1)] == [rows[2]["id"]]

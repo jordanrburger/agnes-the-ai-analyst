@@ -1,3 +1,4 @@
+import { shortDate, toDate } from '../../patterns/moment'
 import type { CommentThread } from './api'
 import { pluralize } from '../../patterns/pluralize'
 
@@ -37,10 +38,36 @@ export const commentStatusText = (row: CommentThread) =>
       ? 'Dismissed'
       : 'Open'
 
-export const commentMeta = (row: CommentThread) => {
+export const originallyLabel = (row: {
+  imported_author_name?: string | null
+  imported_created_at?: string | null
+}): string | null => {
+  const name = row.imported_author_name?.trim()
+  const at = toDate(row.imported_created_at)
+  const parts = [name, at ? shortDate(at) : ''].filter(Boolean)
+  return parts.length ? `Originally ${parts.join(', ')}` : null
+}
+
+const importedLead = (row: {
+  imported_author_name?: string | null
+  imported_created_at?: string | null
+}): string | null => {
+  const name = row.imported_author_name?.trim()
+  const at = toDate(row.imported_created_at)
+  const parts = [name, at ? shortDate(at) : ''].filter(Boolean)
+  return parts.length ? parts.join(', ') : null
+}
+
+export const commentMeta = (row: CommentThread, importedFirst = false) => {
   const replies = (row.replies ?? []).length
+  const original = importedFirst ? importedLead(row) : null
   return [
-    row.author_name || 'a reader',
+    ...(original
+      ? [original, `imported by ${row.author_name || 'a reader'}`]
+      : [
+          row.author_name || 'a reader',
+          ...(originallyLabel(row) ? [originallyLabel(row) as string] : []),
+        ]),
     `on v${row.version_number ?? '?'}`,
     ...(replies ? [pluralize(replies, 'reply', 'replies')] : []),
   ].join(' · ')

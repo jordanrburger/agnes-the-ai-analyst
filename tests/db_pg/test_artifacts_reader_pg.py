@@ -850,9 +850,38 @@ def test_space_root_navigation_and_document_menu_are_independent(
     assert bool(contextual.select('script[src="/_static/reader-menu.js"]')) == menu
 
 
+def test_a_reader_passage_comment_with_a_page_and_no_version_anchors_on_that_pages_head(
+    client, published, reader_space, pg_engine_at_head, monkeypatch
+):
+    from src.artifacts.pages import ArtifactPagesService
+    from src.repositories.artifact_pages_pg import ArtifactPagesPgRepository
+
+    member = published["artifact"]
+    pages_repo = ArtifactPagesPgRepository(pg_engine_at_head)
+    monkeypatch.setattr("src.repositories.artifact_pages_repo", lambda: pages_repo)
+    monkeypatch.setattr("src.artifacts.pages.artifact_pages_repo", lambda: pages_repo)
+    page = ArtifactPagesService(published["service"], pages_repo).create(
+        actor={"id": OWNER}, artifact_id=member["id"], title="Appendix", markdown=f"# Appendix\n\n{QUOTE}"
+    )
+    assert member["head_version"] is not None
+    created = client.post(
+        f"/p/{member['share_id']}/comments",
+        headers=published["commenter"],
+        json={"page_id": page["id"], "exact": QUOTE, "body": "which segment?"},
+    )
+    assert created.status_code == 201, created.text
+    with pg_engine_at_head.connect() as conn:
+        row = conn.execute(
+            sa.text("SELECT page_id, version_number FROM artifact_comment_threads WHERE artifact_id = :id"),
+            {"id": member["id"]},
+        ).one()
+    assert tuple(row) == (page["id"], 1)
+
+
 def test_html_page_reader_uses_page_versions_and_never_parent_capabilities(
     client, published, reader_space, pg_engine_at_head, monkeypatch
 ):
+    _flow_switch(monkeypatch, True)
     from bs4 import BeautifulSoup
 
     from src.artifacts.pages import ArtifactPagesService
@@ -896,6 +925,7 @@ def test_html_page_reader_uses_page_versions_and_never_parent_capabilities(
     assert menu["data-copy-path"] == base + "/v/1"
     assert not any(menu.has_attr(name) for name in ("data-ask", "data-discuss", "data-numbers", "data-edit"))
     assert menu["data-may-comment"] == "0"
+    assert not menu.has_attr("data-open-comments")
     assert not document.select(
         'script[src="/_static/agnes-artifact.js"],script[data-token],script[data-public-snapshot],script[data-form-responses]'
     )
@@ -946,6 +976,47 @@ def test_html_page_reader_uses_page_versions_and_never_parent_capabilities(
     assert [link.get_text() for link in trail] == [parent["title"], member["title"]]
     home = client.get(f"/p/{member['share_id']}/pages/home/v/1", follow_redirects=False)
     assert home.headers["location"] == f"/p/{member['share_id']}/v/1"
+    from src.artifacts.pages import home_page_id
+
+    canonical_home = client.get(
+        f"/p/{member['share_id']}/pages/{home_page_id(member['id'])}/v/1", follow_redirects=False
+    )
+    assert (
+        canonical_home.status_code == home.status_code
+        and canonical_home.headers["location"] == home.headers["location"]
+    )
+    canonical_raw = client.get(
+        f"/p/{member['share_id']}/pages/{home_page_id(member['id'])}/raw", follow_redirects=False
+    )
+    assert canonical_raw.headers["location"] == f"/p/{member['share_id']}/raw"
+    alias = "ap_" + "c" * 32
+    with repo.engine.begin() as conn:
+        repo.add_aliases(conn, member["id"], page["id"], [alias])
+    share = member["share_id"]
+    for tail, query in (
+        ("", ""),
+        ("/v/1", ""),
+        ("/raw", "?version=1"),
+        ("/v/1/raw", ""),
+        ("/export/markdown", "?version=1"),
+        ("/versions", "?format=json"),
+    ):
+        moved = client.get(f"/p/{share}/pages/{alias}{tail}{query}", follow_redirects=False)
+        assert moved.status_code == 302, tail
+        assert moved.headers["location"] == f"/p/{share}/pages/{page['id']}{tail}{query}"
+    assert client.get(f"/p/{share}/pages/{alias}/v/1", follow_redirects=True).status_code == 200
+    assert moved.headers["cache-control"] == "private, no-store"
+    for missing in ("/v/999", "/v/999/raw", "/raw?version=999", "/export/markdown?version=999"):
+        assert client.get(f"/p/{share}/pages/{alias}{missing}", follow_redirects=False).status_code == 404, missing
+        assert client.get(f"/p/{share}/pages/{page['id']}{missing}", follow_redirects=False).status_code == 404
+    repo.trash(member["id"], page["id"], trashed=True)
+    assert client.get(f"/p/{share}/pages/{alias}", follow_redirects=False).status_code == 404
+    repo.trash(member["id"], page["id"], trashed=False)
+    assert client.get(f"/p/{share}/pages/{alias}", follow_redirects=False).status_code == 302
+    with monkeypatch.context() as off:
+        off.setattr("app.api.artifacts_reader.space_reader_enabled", lambda: False)
+        assert client.get(f"/p/{share}/pages/{alias}", follow_redirects=False).status_code == 404
+    assert client.get(f"/p/{share}/pages/{alias}", follow_redirects=False).status_code == 302
     other = service.create(
         actor={"id": OWNER},
         title="Other",
@@ -965,3 +1036,138 @@ def test_html_page_reader_uses_page_versions_and_never_parent_capabilities(
     repo.trash(member["id"], page["id"], trashed=False)
     service.set_visibility(actor={"id": OWNER}, artifact_id=member["id"], visibility="instance")
     assert client.get(base, headers={"Accept": "application/json"}).status_code == 401
+    assert (
+        client.get(
+            f"/p/{member['share_id']}/pages/{home_page_id(member['id'])}", headers={"Accept": "application/json"}
+        ).status_code
+        == 401
+    )
+    monkeypatch.setattr(
+        reader_auth,
+        "_viewer_user",
+        lambda request, host: (
+            {"id": "revoked"} if request.headers.get("x-test-user") == "revoked" else previous_viewer(request, host)
+        ),
+    )
+    monkeypatch.setattr(
+        reader_auth,
+        "reader_level",
+        lambda user, artifact: None if user.get("id") == "revoked" else previous_level(user, artifact),
+    )
+    revoked = {"x-test-user": "revoked", "Accept": "application/json"}
+    document = client.get(f"/p/{member['share_id']}", headers=revoked)
+    canonical = client.get(f"/p/{member['share_id']}/pages/{home_page_id(member['id'])}", headers=revoked)
+    assert document.status_code == 404
+    assert canonical.status_code == 404
+
+
+def _flow_switch(monkeypatch, on: bool) -> None:
+    from app import switches
+
+    real_switch = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: on if name == "artifact_comment_flow" else real_switch(name)
+    )
+
+
+def _passage(client, published, body: str) -> str:
+    share = published["artifact"]["share_id"]
+    created = client.post(
+        f"/p/{share}/comments",
+        headers=published["commenter"],
+        json={"version": 2, "exact": QUOTE, "body": body},
+    )
+    assert created.status_code == 201, created.text
+    return created.json()["id"]
+
+
+def _menu_tag(client, published, headers=None) -> str:
+    share = published["artifact"]["share_id"]
+    text = client.get(f"/p/{share}", headers=headers or {}).text
+    return text[text.index('<script src="/_static/reader-menu.js"') :]
+
+
+def test_menu_counts_open_comments(client, published, monkeypatch):
+    _flow_switch(monkeypatch, True)
+    share = published["artifact"]["share_id"]
+    _passage(client, published, "one")
+    _passage(client, published, "two")
+    closed = _passage(client, published, "three")
+    published["service"].set_comment_status(
+        actor={"id": OWNER, "level": "owner"},
+        artifact_id=published["artifact"]["id"],
+        thread_id=closed,
+        status="dismissed",
+    )
+    assert client.get(f"/p/{share}/comments").status_code == 200
+    assert 'data-open-comments="2"' in _menu_tag(client, published)
+
+
+def test_a_failing_comment_read_still_serves_the_document(client, published, monkeypatch):
+    from app.api import artifacts_reader
+
+    _flow_switch(monkeypatch, True)
+    monkeypatch.setattr(artifacts_reader, "_visible_threads", lambda ctx: (_ for _ in ()).throw(RuntimeError("boom")))
+    share = published["artifact"]["share_id"]
+    response = client.get(f"/p/{share}")
+    assert response.status_code == 200
+    assert "data-open-comments" not in _menu_tag(client, published)
+
+
+def test_menu_count_respects_hidden_comments(client, published, monkeypatch):
+    _flow_switch(monkeypatch, True)
+    _passage(client, published, "someone else's")
+    published["service"].update_settings(
+        actor={"id": OWNER, "level": "owner"},
+        artifact_id=published["artifact"]["id"],
+        comments_visible=False,
+    )
+    assert 'data-open-comments="0"' in _menu_tag(client, published)
+
+
+def test_menu_count_leaves_out_form_answers(client, published, monkeypatch):
+    _flow_switch(monkeypatch, True)
+    published["service"].create_comment(
+        actor={"id": OWNER, "level": "owner"},
+        artifact_id=published["artifact"]["id"],
+        body="answer",
+        origin="form",
+    )
+    assert 'data-open-comments="0"' in _menu_tag(client, published)
+
+
+def test_page_review_carries_the_comment_flow(client, published, reader_space, pg_engine_at_head, monkeypatch):
+    from src.artifacts.pages import ArtifactPagesService
+    from src.repositories.artifact_pages_pg import ArtifactPagesPgRepository
+
+    member = published["artifact"]
+    pages_repo = ArtifactPagesPgRepository(pg_engine_at_head)
+    monkeypatch.setattr("src.repositories.artifact_pages_repo", lambda: pages_repo)
+    monkeypatch.setattr("src.artifacts.pages.artifact_pages_repo", lambda: pages_repo)
+    page = ArtifactPagesService(published["service"], pages_repo).create(
+        actor={"id": OWNER}, artifact_id=member["id"], title="Appendix", markdown=f"# Appendix\n\n{QUOTE}"
+    )
+    _flow_switch(monkeypatch, True)
+    review = client.get(f"/p/{member['share_id']}/pages/{page['id']}/review", headers=published["commenter"])
+    assert review.status_code == 200, review.text
+    assert 'data-comment-flow="1"' in review.text
+    assert f'data-page="{page["id"]}"' in review.text
+
+
+def test_menu_count_absent_when_switch_off(client, published, monkeypatch):
+    _flow_switch(monkeypatch, False)
+    _passage(client, published, "one")
+    assert "data-open-comments" not in _menu_tag(client, published)
+
+
+def test_menu_count_absent_when_comment_row_is_hidden(client, published, monkeypatch):
+    _flow_switch(monkeypatch, True)
+    _passage(client, published, "one")
+    published["service"].update_settings(
+        actor={"id": OWNER, "level": "owner"},
+        artifact_id=published["artifact"]["id"],
+        reader_menu_hidden=["comment"],
+    )
+    tag = _menu_tag(client, published)
+    assert 'data-hide="comment"' in tag
+    assert "data-open-comments" not in tag

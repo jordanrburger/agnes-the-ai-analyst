@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Button, Tooltip } from '@keboola/design'
 import type { MouseEvent, ReactNode } from 'react'
 import type { NotificationItem } from './api'
@@ -33,17 +34,17 @@ export function PageLink({
     return (
       <Tooltip tooltip="Open full page" triggerAsChild>
         <Button asChild variant="invisible" size="icon-sm" style={ICON_STYLE}>
-          <a href={href} onClick={onClick} aria-label="Open full page">
+          <AppLink href={href} onClick={onClick} aria-label="Open full page">
             {children}
-          </a>
+          </AppLink>
         </Button>
       </Tooltip>
     )
   return (
     <Button asChild variant={primary ? 'primary' : 'secondary'} size="small">
-      <a href={href} onClick={onClick}>
+      <AppLink href={href} onClick={onClick}>
         {children}
-      </a>
+      </AppLink>
     </Button>
   )
 }
