@@ -28271,7 +28271,10 @@
             "type": "string"
           },
           "source": {
-            "const": "marketplace",
+            "enum": [
+              "marketplace",
+              "builtin"
+            ],
             "title": "Source",
             "type": "string"
           }
@@ -28886,6 +28889,7 @@
                 "items": {
                   "discriminator": {
                     "mapping": {
+                      "context_cleared": "#/components/schemas/MessageContextClearedPart",
                       "text": "#/components/schemas/MessageTextPart",
                       "tool": "#/components/schemas/MessageToolPart"
                     },
@@ -28897,6 +28901,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/MessageToolPart"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MessageContextClearedPart"
                     }
                   ]
                 },
@@ -29042,6 +29049,10 @@
           "media_upload": {
             "$ref": "#/components/schemas/MediaUpload"
           },
+          "merge_follow_ups": {
+            "title": "Merge Follow Ups",
+            "type": "boolean"
+          },
           "pin_to_home": {
             "title": "Pin To Home",
             "type": "boolean"
@@ -29069,7 +29080,8 @@
           "media_upload",
           "pin_to_home",
           "voice",
-          "stream_block_sealing"
+          "stream_block_sealing",
+          "merge_follow_ups"
         ],
         "title": "ChatPageData",
         "type": "object"
@@ -29654,7 +29666,7 @@
         "type": "object"
       },
       "ChatSkillsCatalog": {
-        "description": "The composer's slash menu: invokable skills and the stack plugins' slash commands.",
+        "description": "The composer's slash menu: invokable skills, the stack plugins' slash commands and ``/clear`` when on.",
         "properties": {
           "commands": {
             "items": {
@@ -78003,6 +78015,55 @@
           "claims_gone"
         ],
         "title": "MergeUndoResult",
+        "type": "object"
+      },
+      "MessageContextClearedPart": {
+        "additionalProperties": true,
+        "description": "The mark `/clear` leaves at its position: what the agent sees starts after it.",
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message Id"
+          },
+          "sender_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sender Email"
+          },
+          "type": {
+            "const": "context_cleared",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "MessageContextClearedPart",
         "type": "object"
       },
       "MessageEdit": {
