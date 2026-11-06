@@ -2640,7 +2640,7 @@ def _stale_policy_snapshot_names(workspace: Path, manifest: dict) -> set[str]:
         return set()
 
     current = _manifest_policy_fingerprints(manifest)
-    listed = manifest.get("tables")
+    granted = _manifest_table_keys(manifest) if "data_packages" in manifest else None
     stale: set[str] = set()
     for meta in list_snapshots(snapshots_dir):
         policy_table_id = meta.policy_table_id
@@ -2648,7 +2648,7 @@ def _stale_policy_snapshot_names(workspace: Path, manifest: dict) -> set[str]:
         if source_table in current:
             is_stale = meta.policy_fingerprint != current[source_table]
         else:
-            is_stale = bool(policy_table_id) and isinstance(listed, dict) and policy_table_id not in listed
+            is_stale = bool(policy_table_id) and granted is not None and policy_table_id not in granted
         if is_stale:
             stale.add(meta.name)
     return stale

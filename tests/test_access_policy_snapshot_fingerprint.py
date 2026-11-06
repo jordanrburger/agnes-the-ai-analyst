@@ -1132,12 +1132,19 @@ class TestStalenessNeedsAResolvableSourceTable:
     @pytest.mark.parametrize(
         ("manifest", "expected"),
         [
-            ({"tables": {}, "data_packages": []}, {"q_snap"}),
-            ({"tables": {"line_items": {}}, "data_packages": []}, {"q_snap"}),
-            ({"tables": {"orders": {}}, "data_packages": []}, set()),
-            ({"data_packages": []}, set()),
+            ({"data_packages": []}, {"q_snap"}),
+            ({"data_packages": [{"tables": [{"id": "line_items", "name": "line_items"}]}]}, {"q_snap"}),
+            ({"data_packages": [], "tables": {"orders": {}}}, {"q_snap"}),
+            ({"data_packages": [], "direct_tables": [{"id": "orders", "name": "orders"}]}, set()),
+            ({}, set()),
         ],
-        ids=["revoked", "revoked-other-tables-listed", "still-listed-outside-stack", "older-server-no-tables-key"],
+        ids=[
+            "revoked",
+            "revoked-other-tables-listed",
+            "flat-table-named-like-the-revoked-id",
+            "still-granted-directly",
+            "older-server-no-data-packages",
+        ],
     )
     def test_a_snapshot_whose_recorded_source_left_the_manifest_stays_withheld(self, tmp_path, manifest, expected):
         from cli.lib.pull import _stale_policy_snapshot_names
