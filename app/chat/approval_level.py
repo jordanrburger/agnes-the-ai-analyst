@@ -22,12 +22,12 @@ _DELETE_AGENT_COMMAND = re.compile(
     re.IGNORECASE,
 )
 _SHARE_EVERYONE_COMMAND = re.compile(
-    r"--everyone\b|--visibility[=\s]+['\"]?public\b|--(group|groups|audience)[=\s]+['\"]?everyone\b",
+    r"--everyone\b|--visibility[=\s]+['\"]?public\b|--(group|groups|audience|access)[=\s]+['\"]?everyone\b",
     re.IGNORECASE,
 )
-_SHARE_COMMAND = re.compile(r"\bshare\b|--group|--visibility", re.IGNORECASE)
+_SHARE_COMMAND = re.compile(r"\bshare\b|--group|--visibility|--audience|--access", re.IGNORECASE)
 _SHARE_TOOL = re.compile(r"share|visibility|audience", re.IGNORECASE)
-_AUDIENCE_KEY = re.compile(r"group|audience|sharing|share|everyone", re.IGNORECASE)
+_AUDIENCE_KEY = re.compile(r"group|audience|sharing|share|everyone|access", re.IGNORECASE)
 _NARROW_SHARE_TOOLS = frozenset(
     {
         "artifact_share",
@@ -102,23 +102,34 @@ def _command_reaches_everyone(text: str, everyone_id: str | None) -> bool:
 
 def is_critical(tool: Any, arguments: dict | None, command: Any = None) -> bool:
     name = bare_name(tool)
-    args = arguments if isinstance(arguments, dict) else {}
     if name in _CRITICAL_TOOLS or name == "ExitPlanMode":
+        return True
+    if name == "Bash":
+        args = arguments if isinstance(arguments, dict) else {}
+        text = args.get("command") if isinstance(args.get("command"), str) else command
+        return _command_is_critical(text if isinstance(text, str) else "")
+    sharing = bool(_SHARE_TOOL.search(name))
+    if not isinstance(arguments, dict):
+        return sharing
+    try:
+        everyone_id = _everyone_group_id()
+    except Exception:
+        logger.debug("approval level: Everyone group lookup failed; sharing counts as critical", exc_info=True)
+        return sharing or bool(_audience_values(arguments)) or _reaches_everyone(arguments, None)
+    if _reaches_everyone(arguments, everyone_id):
+        return True
+    return sharing and name not in _NARROW_SHARE_TOOLS
+
+
+def _command_is_critical(text: str) -> bool:
+    if _DELETE_AGENT_COMMAND.search(text):
         return True
     try:
         everyone_id = _everyone_group_id()
     except Exception:
         logger.debug("approval level: Everyone group lookup failed; sharing counts as critical", exc_info=True)
-        everyone_id = None
-        if _SHARE_TOOL.search(name):
-            return True
-    if name == "Bash":
-        text = args.get("command") if isinstance(args.get("command"), str) else command
-        text = text if isinstance(text, str) else ""
-        return bool(_DELETE_AGENT_COMMAND.search(text) or _command_reaches_everyone(text, everyone_id))
-    if _reaches_everyone(args, everyone_id):
-        return True
-    return bool(_SHARE_TOOL.search(name)) and name not in _NARROW_SHARE_TOOLS
+        return bool(_SHARE_COMMAND.search(text) or _SHARE_EVERYONE_COMMAND.search(text))
+    return _command_reaches_everyone(text, everyone_id)
 
 
 _CALL_SHAPE = re.compile(r"\A[\w.\-]+\((?P<args>\{.*\})\)\Z", re.DOTALL)
