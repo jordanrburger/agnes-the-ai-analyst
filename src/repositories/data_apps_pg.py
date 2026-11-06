@@ -107,11 +107,12 @@ class DataAppsPgRepository:
             )
         return dict(row) if row else None
 
-    def get_by_slug(self, slug: str) -> dict[str, Any] | None:
+    def get_by_slug(self, slug: str, *, include_trashed: bool = False) -> dict[str, Any] | None:
+        trashed = "" if include_trashed else " AND trashed_at IS NULL"
         with self._engine.connect() as conn:
             row = (
                 conn.execute(
-                    sa.text("SELECT * FROM data_apps WHERE slug = :slug"),
+                    sa.text(f"SELECT * FROM data_apps WHERE slug = :slug{trashed}"),
                     {"slug": slug},
                 )
                 .mappings()
@@ -126,10 +127,16 @@ class DataAppsPgRepository:
         state: str | None = None,
         include_drafts: bool = True,
         ids: builtins.list[str] | None = None,
+        include_trashed: bool = False,
+        trashed_only: bool = False,
         limit: int = 1000,
     ) -> builtins.list[dict[str, Any]]:
         clauses: list[str] = []
         params: dict[str, Any] = {"limit": limit}
+        if trashed_only:
+            clauses.append("trashed_at IS NOT NULL")
+        elif not include_trashed:
+            clauses.append("trashed_at IS NULL")
         if ids is not None:
             clauses.append("id = ANY(:ids)")
             params["ids"] = builtins.list(ids)
@@ -276,6 +283,28 @@ class DataAppsPgRepository:
             )
         return [dict(r) for r in rows]
 
+    def trash(self, app_id: str, trashed_by: str) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE data_apps SET trashed_at = now(), trashed_by = :by, updated_at = now() "
+                    "WHERE id = :id AND trashed_at IS NULL"
+                ),
+                {"id": app_id, "by": trashed_by},
+            )
+            return (result.rowcount or 0) > 0
+
+    def restore(self, app_id: str) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE data_apps SET trashed_at = NULL, trashed_by = NULL, updated_at = now() "
+                    "WHERE id = :id AND trashed_at IS NOT NULL"
+                ),
+                {"id": app_id},
+            )
+            return (result.rowcount or 0) > 0
+
     def delete(self, app_id: str) -> bool:
         with self._engine.begin() as conn:
             result = conn.execute(
@@ -398,10 +427,13 @@ class DataAppsPgRepository:
         *,
         source_ref_prefix: str | None = None,
         include_hidden: bool = False,
+        include_trashed: bool = False,
         limit: int = 1000,
     ) -> builtins.list[dict[str, Any]]:
         clauses = ["repo_mode = 'linked'"]
         params: dict[str, Any] = {"limit": limit}
+        if not include_trashed:
+            clauses.append("trashed_at IS NULL")
         if not include_hidden:
             clauses.append("state = 'linked'")
         if source_ref_prefix is not None:

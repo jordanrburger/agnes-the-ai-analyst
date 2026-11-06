@@ -940,6 +940,7 @@ class LinkedProjectionSummary(BaseModel):
     updated: int = 0
     hidden: int = 0
     skipped: int = 0
+    slug_conflicts: int = 0
     columns: list[str] = []
     projection_map: dict[str, str] | None = None
 
@@ -2800,6 +2801,7 @@ async def materialize_mcp_source(
                 # The wizard needs both to explain a zero: how many rows it
                 # could not read, and which columns it had to choose from.
                 "skipped": proj.skipped,
+                "slug_conflicts": proj.slug_conflicts,
                 "columns": list(proj.columns),
                 "projection_map": projection_map,
             }

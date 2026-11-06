@@ -60799,6 +60799,11 @@ export interface components {
              */
             skipped: number;
             /**
+             * Slug Conflicts
+             * @default 0
+             */
+            slug_conflicts: number;
+            /**
              * Updated
              * @default 0
              */

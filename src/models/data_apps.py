@@ -74,6 +74,8 @@ class DataApp(Base):
     # on — never an enforcement boundary, see module docstring.
     data_package_ids: Mapped[list] = mapped_column(JSONB, server_default=text("'[]'::jsonb"), nullable=False)
     size: Mapped[str | None] = mapped_column(String, nullable=True)
+    trashed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    trashed_by: Mapped[str | None] = mapped_column(String, nullable=True)
     usage_tracking: Mapped[bool] = mapped_column(Boolean, server_default=text("false"), nullable=False)
     files_cache_ttl_s: Mapped[int] = mapped_column(Integer, server_default=text("0"), nullable=False)
     # Neither the DuckDB DDL nor the alembic migration marks these NOT NULL

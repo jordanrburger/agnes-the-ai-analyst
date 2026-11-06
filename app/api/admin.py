@@ -9191,6 +9191,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "OFF by default: staged before every instance gets it."
             ),
         },
+        "data_app_trash_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "data_app_trash_enabled", False),
+            "hint": (
+                "Move to trash for apps: move an app to trash instead of deleting it, restore it, or delete "
+                "it permanently, over the web, REST, the CLI and MCP. Needs a Postgres-backed instance. "
+                "OFF by default: staged before every instance gets it."
+            ),
+        },
         "unsaved_changes_guard": {
             "kind": "bool",
             "default": _flag_default("features", "unsaved_changes_guard", False),

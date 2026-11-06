@@ -2738,6 +2738,16 @@ FIELDS: dict[str, _Field] = {
         "page labels. Needs a Postgres-backed instance. Off by default.",
         "control": "toggle",
     },
+    "features.data_app_trash_enabled": {
+        "label": "Move apps to trash",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Lets an owner or admin move an app to trash instead of deleting it, restore it, or delete it "
+        "permanently. A trashed app is stopped, keeps its code and keeps its slug reserved. Needs a "
+        "Postgres-backed instance. Off by default.",
+        "control": "toggle",
+    },
     "features.review_status_column": {
         "label": "Review list worked out for each reviewer",
         "area": "knowledge",

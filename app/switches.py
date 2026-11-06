@@ -1689,6 +1689,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="data_app_trash",
+        purpose="rollout",
+        issue=6609,
+        introduced="2026-11-06",
+        config_keys=("features", "data_app_trash_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Move to trash for apps: an owner or admin can move an app to trash instead of deleting it, "
+            "restore it, or delete it permanently, over the web, REST, the CLI and MCP. A trashed app is "
+            "stopped, keeps its code and its slug stays reserved. Needs a Postgres-backed instance. "
+            "Off by default: staged before every instance gets it."
+        ),
+    ),
+    Switch(
         name="unsaved_changes_guard",
         purpose="rollout",
         issue=6371,

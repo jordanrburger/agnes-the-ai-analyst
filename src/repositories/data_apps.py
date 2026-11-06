@@ -132,7 +132,7 @@ class DataAppsRepository:
         row = self.conn.execute(f"SELECT {self._SELECT} FROM data_apps WHERE id = ?", [app_id]).fetchone()
         return dict(zip(self._COLS, row)) if row else None
 
-    def get_by_slug(self, slug: str) -> dict[str, Any] | None:
+    def get_by_slug(self, slug: str, *, include_trashed: bool = False) -> dict[str, Any] | None:
         row = self.conn.execute(f"SELECT {self._SELECT} FROM data_apps WHERE slug = ?", [slug]).fetchone()
         return dict(zip(self._COLS, row)) if row else None
 
@@ -143,8 +143,12 @@ class DataAppsRepository:
         state: str | None = None,
         include_drafts: bool = True,
         ids: builtins.list[str] | None = None,
+        include_trashed: bool = False,
+        trashed_only: bool = False,
         limit: int = 1000,
     ) -> builtins.list[dict[str, Any]]:
+        if trashed_only:
+            return []
         clauses: list[str] = []
         params: list[Any] = []
         if ids is not None:
@@ -343,6 +347,7 @@ class DataAppsRepository:
         *,
         source_ref_prefix: str | None = None,
         include_hidden: bool = False,
+        include_trashed: bool = False,
         limit: int = 1000,
     ) -> builtins.list[dict[str, Any]]:
         clauses = ["repo_mode = 'linked'"]

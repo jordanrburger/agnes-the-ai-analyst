@@ -170,6 +170,24 @@ def test_delete_round_trip(repo):
     assert repo.delete(aid) is False
 
 
+def test_trashed_rows_are_hidden_unless_asked(repo, backend):
+    aid = repo.create(slug="binned", name="Binned", owner_user_id="u1")
+    assert repo.get_by_slug("binned", include_trashed=True)["id"] == aid
+    assert [r["slug"] for r in repo.list(include_trashed=True)] == ["binned"]
+    if backend == "duckdb":
+        assert repo.list(trashed_only=True) == []
+        return
+    assert repo.trash(aid, "u2") is True
+    assert repo.trash(aid, "u2") is False
+    assert repo.get_by_slug("binned") is None
+    assert repo.list() == []
+    assert [r["slug"] for r in repo.list(trashed_only=True)] == ["binned"]
+    row = repo.get_by_slug("binned", include_trashed=True)
+    assert row["trashed_by"] == "u2" and row["trashed_at"] is not None
+    assert repo.restore(aid) is True
+    assert repo.get_by_slug("binned")["trashed_at"] is None
+
+
 def test_draft_lifecycle(repo):
     p = repo.create(slug="cp", name="CP", owner_user_id="u1")
     d = repo.create_draft(parent_app_id=p, slug="cp--i", branch="i", owner_user_id="u1")

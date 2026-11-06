@@ -108,10 +108,10 @@ from src.data_apps.packages import (
     declared_package_ids_of,
 )
 from src.data_apps.runner_client import RunnerClient, RunnerError, RunnerUnavailable, plain_text_line, up_timeout
+from src.data_apps.slug_check import slug_conflict, slug_format_refusal
 from src.data_apps.spec import (
     AGNES_INTERNAL_URL,
     EGRESS_PROXY_URL,
-    RESERVED_SLUGS,
     SLUG_RE,
     build_config_json,
     build_container_spec,
@@ -2275,6 +2275,12 @@ class DataAppLogsOut(BaseModel):
     logs: str
 
 
+def _refuse_taken_slug(slug: str, user: dict, repo: Any) -> None:
+    code = slug_conflict(slug, repo=repo, viewer_id=user["id"], viewer_is_admin=is_user_admin(user["id"]))
+    if code:
+        raise HTTPException(status_code=409, detail=code)
+
+
 def _draft_slug(parent_slug: str, branch: str) -> str:
     """Derive the draft's own slug from its parent + branch:
     ``<parent>--<branch>``, lowercased, non-``SLUG_RE`` characters folded to
@@ -2942,10 +2948,9 @@ async def create_data_app(
     and the hosted-only create fields are refused here by name.
     """
     _feature_gate()
-    if not SLUG_RE.match(payload.slug):
-        raise HTTPException(status_code=400, detail="invalid_slug")
-    if payload.slug in RESERVED_SLUGS:
-        raise HTTPException(status_code=400, detail="reserved_slug")
+    format_refusal = slug_format_refusal(payload.slug)
+    if format_refusal:
+        raise HTTPException(status_code=400, detail=format_refusal)
     payload.name = _validated_name(payload.name)
     payload.description = _validated_description(payload.description)
     if payload.repo_mode not in ("internal", "external", "linked"):
@@ -2991,6 +2996,7 @@ async def create_data_app(
                 raise HTTPException(status_code=403, detail="app_quota_exceeded")
 
         repo = data_apps_repo()
+        _refuse_taken_slug(payload.slug, user, repo)
         if linked:
             try:
                 app_id = repo.create_linked(
@@ -3600,6 +3606,7 @@ async def create_draft(
     draft_slug = _draft_slug(slug, payload.branch)
 
     repo = data_apps_repo()
+    _refuse_taken_slug(draft_slug, user, repo)
     try:
         draft_id = repo.create_draft(
             parent_app_id=parent["id"],

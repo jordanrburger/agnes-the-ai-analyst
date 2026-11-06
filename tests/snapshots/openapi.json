@@ -67479,6 +67479,11 @@
             "title": "Skipped",
             "type": "integer"
           },
+          "slug_conflicts": {
+            "default": 0,
+            "title": "Slug Conflicts",
+            "type": "integer"
+          },
           "updated": {
             "default": 0,
             "title": "Updated",
