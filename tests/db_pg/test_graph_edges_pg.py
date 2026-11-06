@@ -322,6 +322,52 @@ def test_edges_extension_is_capped_and_flagged_independently(pg_env, repo):
     assert len([e for e in result["edges"] if e["type"] == "in_industry"]) == 1
 
 
+def test_edges_endpoint_filtered_reads_answer_the_same_on_either_plan(pg_env, repo, monkeypatch):
+    from src.sharepoint_access import scope as scope_mod
+
+    _seed_two_collections()
+    ids = _seed_g1_graph(repo)
+    c3 = repo.create_node(type="client")
+    _claim(repo, fact_id=c3, corpus=CORPUS_B, file_id="cf_b1", quote="c3 exists.")
+    e3 = repo.create_edge(src=c3, type="owned_by", dst=ids["sponsor"])
+    _claim(repo, edge_id=e3, corpus=CORPUS_B, file_id="cf_b1", quote="c3 owned by Acme.")
+    table = repo.create_node(type="table")
+    _claim(repo, fact_id=table, quote="The orders table.")
+    uses = {}
+    for corpus, file_id in ((CORPUS_A, "cf_a2"), (CORPUS_B, "cf_b1")):
+        artifact = repo.create_node(type="artifact")
+        _claim(repo, fact_id=artifact, corpus=corpus, file_id=file_id, quote=f"A report in {corpus}.")
+        uses[corpus] = repo.create_edge(src=artifact, type="uses", dst=table)
+        _claim(repo, edge_id=uses[corpus], corpus=corpus, file_id=file_id, quote="It reads the orders table.")
+    partial = _reader(pg_env, "rex", CORPUS_A)
+    wide = _reader(pg_env, "wanda", CORPUS_A, CORPUS_B)
+    choose = scope_mod._type_first_plan
+
+    def read(user, forced, **kw):
+        chosen = []
+        monkeypatch.setattr(
+            scope_mod,
+            "_type_first_plan",
+            lambda *a: chosen.append(choose(*a) if forced is None else forced) or chosen[-1],
+        )
+        return repo.edges(_scope(user), **kw), chosen
+
+    owned_by, uses_type = {"edge_type": "owned_by"}, {"edge_type": "uses"}
+    cases = [
+        (partial, {**owned_by, "src_type": "client"}, {ids["e_c1_sponsor"], ids["e_c2_sponsor"]}, True),
+        (partial, {**owned_by, "dst_type": "industry"}, set(), True),
+        (partial, {**uses_type, "src_type": "artifact", "dst_type": "table"}, {uses[CORPUS_A]}, True),
+        (wide, {**owned_by, "src_type": "client"}, {ids["e_c1_sponsor"], ids["e_c2_sponsor"], e3}, False),
+        (wide, {**uses_type, "dst_type": "table"}, {uses[CORPUS_A], uses[CORPUS_B]}, True),
+        (partial, owned_by, {ids["e_c1_sponsor"], ids["e_c2_sponsor"]}, False),
+    ]
+    for user, kw, expected, type_first in cases:
+        result, chosen = read(user, None, **kw)
+        assert chosen == [type_first], kw
+        assert {e["id"] for e in result["edges"]} == expected, kw
+        assert result == read(user, False, **kw)[0], kw
+
+
 def test_edges_s5_restricted_agent_principal_sees_its_scoped_subset(pg_env, repo):
     _seed_two_collections()
     ids = _seed_g1_graph(repo)
