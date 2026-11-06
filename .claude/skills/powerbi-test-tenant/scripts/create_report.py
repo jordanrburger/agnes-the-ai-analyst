@@ -3,14 +3,8 @@ import json
 import sys
 
 import pbi
+import spec
 from setup_workspace import wait_lro
-
-REPORT_NAME = "pbi-sales-report"
-VISUALS = {
-    "Sales": ["OrderID", "Customer Name", "Amount", "Region"],
-    "OrderLines": ["LineID", "OrderID", "ProductID", "Quantity"],
-    "Products": ["ProductID", "Product Name", "Category"],
-}
 
 
 def table_visual(idx: int, table: str, cols: list[str]) -> dict:
@@ -46,7 +40,7 @@ def enc(d: dict) -> str:
     return base64.b64encode(json.dumps(d).encode()).decode()
 
 
-def report_json() -> dict:
+def report_json(visuals: dict[str, list[str]]) -> dict:
     return {
         "config": json.dumps({"version": "5.43", "themeCollection": {}, "activeSectionIndex": 0}),
         "layoutOptimization": 0,
@@ -60,66 +54,71 @@ def report_json() -> dict:
                 "height": 720,
                 "filters": "[]",
                 "config": "{}",
-                "visualContainers": [table_visual(i, t, c) for i, (t, c) in enumerate(VISUALS.items())],
+                "visualContainers": [table_visual(i, t, c) for i, (t, c) in enumerate(visuals.items())],
             }
         ],
     }
 
 
-def main() -> None:
-    state = pbi.load_state()
-    ws, ds = state["workspace_id"], state["dataset_id"]
-    fc = pbi.client(pbi.user_token("pbi-owner", pbi.FABRIC))
+def ensure_report(fc, ws_id: str, model_id: str, report: dict) -> str:
     existing = [
         r
-        for r in fc.get(f"{pbi.FABRIC_API}/workspaces/{ws}/reports").json()["value"]
-        if r["displayName"] == REPORT_NAME
+        for r in fc.get(f"{pbi.FABRIC_API}/workspaces/{ws_id}/reports").json()["value"]
+        if r["displayName"] == report["name"]
     ]
     if existing:
-        state["report_id"] = existing[0]["id"]
-    else:
-        pbir = {
-            "version": "1.0",
-            "datasetReference": {
-                "byConnection": {
-                    "connectionString": None,
-                    "pbiServiceModelId": None,
-                    "pbiModelVirtualServerName": "sobe_wowvirtualserver",
-                    "pbiModelDatabaseName": ds,
-                    "name": "EntityDataSource",
-                    "connectionType": "pbiServiceXmlaStyleLive",
-                }
-            },
-        }
-        body = {
-            "displayName": REPORT_NAME,
-            "definition": {
-                "parts": [
-                    {"path": "definition.pbir", "payload": enc(pbir), "payloadType": "InlineBase64"},
-                    {"path": "report.json", "payload": enc(report_json()), "payloadType": "InlineBase64"},
-                ]
-            },
-        }
-        r = wait_lro(fc, fc.post(f"{pbi.FABRIC_API}/workspaces/{ws}/reports", json=body))
-        print(f"create report: {r.status_code} {r.text[:500]}")
-        if r.status_code >= 300:
-            sys.exit(1)
-        state["report_id"] = r.json()["id"]
-    pbi.save_state(state)
-    print(json.dumps(state))
+        return existing[0]["id"]
+    pbir = {
+        "version": "1.0",
+        "datasetReference": {
+            "byConnection": {
+                "connectionString": None,
+                "pbiServiceModelId": None,
+                "pbiModelVirtualServerName": "sobe_wowvirtualserver",
+                "pbiModelDatabaseName": model_id,
+                "name": "EntityDataSource",
+                "connectionType": "pbiServiceXmlaStyleLive",
+            }
+        },
+    }
+    body = {
+        "displayName": report["name"],
+        "definition": {
+            "parts": [
+                {"path": "definition.pbir", "payload": enc(pbir), "payloadType": "InlineBase64"},
+                {"path": "report.json", "payload": enc(report_json(report["visuals"])), "payloadType": "InlineBase64"},
+            ]
+        },
+    }
+    r = wait_lro(fc, fc.post(f"{pbi.FABRIC_API}/workspaces/{ws_id}/reports", json=body))
+    print(f"create report {report['name']}: {r.status_code} {r.text[:500]}")
+    if r.status_code >= 300:
+        sys.exit(1)
+    return r.json()["id"]
 
 
-def export_pbix() -> None:
-    state = pbi.load_state()
-    c = pbi.client(pbi.user_token("pbi-owner"))
-    url = f"{pbi.PBI_API}/groups/{state['workspace_id']}/reports/{state['report_id']}/Export"
+def export_pbix(c, ws_id: str, report_id: str, name: str) -> None:
+    url = f"{pbi.PBI_API}/groups/{ws_id}/reports/{report_id}/Export"
     r = c.get(url, params={"downloadType": "IncludeModel"}, follow_redirects=True)
     r.raise_for_status()
-    out = pbi.HOME / "model" / "pbi-sales.pbix"
+    out = pbi.HOME / "model" / f"{name}.pbix"
     out.write_bytes(r.content)
     print(f"wrote {out} ({len(r.content)} bytes)")
 
 
+def main() -> None:
+    state = pbi.load_state()
+    for ws in spec.workspaces(spec.load()):
+        ws_state = state["workspaces"][ws["name"]]
+        fc = pbi.client(pbi.user_token(ws["created_by"], pbi.FABRIC))
+        c = pbi.client(pbi.user_token(ws["created_by"]))
+        for report in ws.get("reports", []):
+            report_id = ensure_report(fc, ws_state["id"], ws_state["models"][report["model"]], report)
+            ws_state.setdefault("reports", {})[report["name"]] = report_id
+            pbi.save_state(state)
+            export_pbix(c, ws_state["id"], report_id, report["model"])
+    print(json.dumps(state))
+
+
 if __name__ == "__main__":
     main()
-    export_pbix()

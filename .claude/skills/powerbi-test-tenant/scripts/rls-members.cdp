@@ -1,15 +1,33 @@
+import json
 import os
+import subprocess
+from pathlib import Path
 DOMAIN = os.environ["DOMAIN"]
-MEMBERS = {"Customer Acme": "pbi-viewer-acme", "Customer Globex": "pbi-viewer-globex", "Customer Initech": "pbi-viewer-initech"}
-for role, persona in MEMBERS.items():
+MODEL = os.environ["MODEL"]
+scripts = Path(os.environ["PBI_SCRIPTS"])
+members = json.loads(subprocess.run(["python3", str(scripts / "spec.py"), "members", MODEL], capture_output=True, text=True, check=True).stdout)
+groups = {g["name"] for g in json.loads(subprocess.run(["python3", str(scripts / "spec.py"), "groups"], capture_output=True, text=True, check=True).stdout)}
+state = json.loads((Path(os.environ["PBI_HOME"]) / "state.json").read_text())
+ws_id = next(ws["id"] for ws in state["workspaces"].values() if MODEL in ws.get("models", {}))
+await page.goto(f"https://app.powerbi.com/groups/{ws_id}/list", wait_until="domcontentloaded")
+await page.wait_for_timeout(15000)
+row = page.locator("[role=row]").filter(has=page.get_by_text(MODEL, exact=True)).first
+await row.hover()
+await row.get_by_role("button", name="More options").first.click()
+await page.wait_for_timeout(2000)
+await page.get_by_role("menuitem", name="Security").first.click()
+await page.wait_for_timeout(15000)
+for role, names in members.items():
     await page.get_by_text(role, exact=True).first.click()
     await page.wait_for_timeout(2000)
-    if persona not in await page.inner_text("body"):
+    for name in names:
+        if name in await page.inner_text("body"):
+            continue
         inp = page.get_by_placeholder("Enter email addresses")
         await inp.click()
-        await inp.type(f"{persona}@{DOMAIN}", delay=40)
+        await inp.type(name if name in groups else f"{name}@{DOMAIN}", delay=40)
         await page.wait_for_timeout(4000)
-        option = page.locator("[role=option]").filter(has_text=persona)
+        option = page.locator("[role=option]").filter(has_text=name)
         if await option.count():
             await option.first.click()
         else:
@@ -24,9 +42,9 @@ for role, persona in MEMBERS.items():
 await page.reload()
 await page.wait_for_timeout(15000)
 out = []
-for role in MEMBERS:
+for role, names in members.items():
     await page.get_by_text(role, exact=True).first.click()
     await page.wait_for_timeout(2500)
-    lines = (await page.inner_text("body")).splitlines()
-    out.append(role + ": " + ", ".join(line for line in lines if line.startswith("pbi-viewer")))
+    body = await page.inner_text("body")
+    out.append(f"{role}: " + ", ".join(f"{n} {'ok' if n in body else 'MISSING'}" for n in names))
 return "\n".join(out)

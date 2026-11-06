@@ -20,6 +20,7 @@ for p in "${PERSONAS[@]}"; do
   fi
   id=$(m365 entra user get --userName "$upn" --output json | python3 -c 'import json,sys;print(json.load(sys.stdin)["id"])')
   grep -q "^${var%_PASSWORD}_ID=" "$ENV" || echo "${var%_PASSWORD}_ID=$id" >>"$ENV"
+  record users "$p" "\"$id\""
   if m365 entra user license list --userName "$upn" --output json | grep -q "$SKU"; then
     echo "  pro: already"
   else

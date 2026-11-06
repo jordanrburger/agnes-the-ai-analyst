@@ -1,12 +1,14 @@
 # Teardown
 
-Undo in this order, logging each step:
+Undo in this order, logging each step. Object IDs are in `PBI_HOME/directory.json`
+and `state.json`.
 
-1. Workspace: `DELETE https://api.powerbi.com/v1.0/myorg/groups/<workspace_id>` as
-   `pbi-owner` (removes the model, the report and the role members).
-2. Tenant settings: each back to the value recorded before the change.
-3. `m365 entra app remove --appId <appId> --force`; delete `PBI_HOME/secrets/pbi-admin-reader.json`.
-4. `m365 entra group remove --id <pbi-sp-admin-api id> --force`.
+1. Each workspace: `DELETE https://api.powerbi.com/v1.0/myorg/groups/<workspace id>` as
+   its `created_by` persona (removes the models, reports and role members).
+2. Tenant settings: each back to its `before` value in the spec.
+3. For each app: `m365 entra app remove --appId <appId> --force`; delete
+   `PBI_HOME/secrets/<app>.json`.
+4. For each group: `m365 entra group remove --id <group id> --force`.
 5. `m365 entra user remove --userName <upn> --force` for each persona (frees the licence),
    then purge them from deleted users.
 6. Remove the Pro licence from the Global Admin.
