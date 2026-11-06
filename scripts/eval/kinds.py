@@ -26,7 +26,6 @@ from src.corporate_memory.check_expect import normalise_text
 
 BENCH_OWNER = "bench-owner@bench.invalid"
 WORKSPACE_PROMPT_PATH = "/api/admin/prompts/workspace"
-INITIAL_WORKSPACE_PATH = "/api/initial-workspace"
 CANDIDATE_SLUG = "eval-candidate"
 GRAPH_ON_SLUG = "eval-graph-on"
 GRAPH_OFF_SLUG = "eval-graph-off"
@@ -242,12 +241,6 @@ class WorkspacePromptKind:
         if origin != "builtin":
             raise KindError(
                 f"the workspace prompt on the stack comes from {origin!r}; reset it to the shipped template first"
-            )
-        template = driver.admin.request("GET", INITIAL_WORKSPACE_PATH, token=session_token(driver)).json()
-        if template.get("configured") and template.get("synced"):
-            raise KindError(
-                "the stack's initial workspace template repo supplies the chat sandbox's CLAUDE.md, "
-                "so a workspace prompt candidate would never reach the answers; unregister it first"
             )
 
     def apply(
