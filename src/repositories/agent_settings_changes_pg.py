@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -8,12 +9,36 @@ from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
-from sqlalchemy.pool import NullPool
 
 _COLUMNS = (
     "id, agent_id, owner_user_id, session_id, status, origin, critical, patch, before, "
     "created_at, expires_at, decided_at, decided_by_user_id"
 )
+
+
+LOCK_TIMEOUT = "15s"
+LOCK_POOL_SIZE = 4
+LOCK_POOL_WAIT_SECONDS = 2
+_lock_engines: dict[str, Engine] = {}
+_lock_engines_guard = threading.Lock()
+
+
+class AgentLockBusy(Exception):
+    pass
+
+
+def _lock_engine(engine: Engine) -> Engine:
+    key = engine.url.render_as_string(hide_password=False)
+    with _lock_engines_guard:
+        if key not in _lock_engines:
+            _lock_engines[key] = sa.create_engine(
+                engine.url,
+                pool_size=LOCK_POOL_SIZE,
+                max_overflow=0,
+                pool_timeout=LOCK_POOL_WAIT_SECONDS,
+                pool_pre_ping=True,
+            )
+        return _lock_engines[key]
 
 
 def _decode(row: Any, now: datetime) -> dict[str, Any] | None:
@@ -31,21 +56,30 @@ def _decode(row: Any, now: datetime) -> dict[str, Any] | None:
 class AgentSettingsChangesPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
-        self._lock_engine: Engine | None = None
 
     @contextmanager
     def agent_lock(self, agent_id: str) -> Iterator[None]:
         key = {"k": f"settings-changes-apply:{agent_id}"}
-        if self._lock_engine is None:
-            self._lock_engine = sa.create_engine(self._engine.url, poolclass=NullPool)
-        with self._lock_engine.connect() as conn:
-            conn.execute(sa.text("SELECT pg_advisory_lock(hashtext(:k))"), key)
-            conn.commit()
+        try:
+            conn = _lock_engine(self._engine).connect()
+        except sa.exc.TimeoutError as exc:
+            raise AgentLockBusy(agent_id) from exc
+        try:
+            try:
+                conn.execute(sa.text(f"SET lock_timeout = '{LOCK_TIMEOUT}'"))
+                conn.execute(sa.text("SELECT pg_advisory_lock(hashtext(:k))"), key)
+                conn.commit()
+            except sa.exc.OperationalError as exc:
+                conn.rollback()
+                raise AgentLockBusy(agent_id) from exc
             try:
                 yield
             finally:
                 conn.execute(sa.text("SELECT pg_advisory_unlock(hashtext(:k))"), key)
+                conn.execute(sa.text("RESET lock_timeout"))
                 conn.commit()
+        finally:
+            conn.close()
 
     def create(
         self,

@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
@@ -465,7 +467,7 @@ def record_change(
         return propose_change(
             agent=agent, owner_id=owner_id, session_id=session_id, values=values, current=current, human=human
         )
-    with agent_settings_changes_repo().agent_lock(str(agent["id"])):
+    with _agent_lock(str(agent["id"])):
         fresh = current_settings(agent, owner_id)
         if not all(_same(key, fresh.get(key), current.get(key)) for key in _restorable(values)):
             raise _err(409, "changed_since")
@@ -561,6 +563,17 @@ def _owned_change(change_id: str, user_id: str) -> dict[str, Any]:
     return row
 
 
+@contextmanager
+def _agent_lock(agent_id: str) -> Iterator[None]:
+    from src.repositories.agent_settings_changes_pg import AgentLockBusy
+
+    try:
+        with agent_settings_changes_repo().agent_lock(agent_id):
+            yield
+    except AgentLockBusy as exc:
+        raise _err(409, "change_in_progress") from exc
+
+
 def _unchanged_since(row: dict[str, Any], current: dict[str, Any], expected: dict[str, Any]) -> bool:
     changed = _restorable(row["patch"].get("values", {}))
     if not all(_same(key, current.get(key), expected.get(key)) for key in changed):
@@ -573,7 +586,7 @@ def _unchanged_since(row: dict[str, Any], current: dict[str, Any], expected: dic
 
 def _undo(change_id: str, user_id: str, conn: Any, reach: Any = None) -> dict[str, Any]:
     row = _owned_change(change_id, user_id)
-    with agent_settings_changes_repo().agent_lock(str(row["agent_id"])):
+    with _agent_lock(str(row["agent_id"])):
         return _undo_locked(_owned_change(change_id, user_id), user_id, conn, reach)
 
 
@@ -649,7 +662,7 @@ def confirm_settings_change(
     """Apply a proposed settings change, from the owner's own browser session. `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired."""
     user_id = str(user["id"])
     row = _owned_change(change_id, user_id)
-    with agent_settings_changes_repo().agent_lock(str(row["agent_id"])):
+    with _agent_lock(str(row["agent_id"])):
         return _confirm_locked(_owned_change(change_id, user_id), user_id, conn)
 
 
