@@ -1,7 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
+import { ApiError } from '../../api/errors'
 import { handoffKeys, type HandoffsApi } from './api'
 
 const CHAIN_REFRESH_MS = 15_000
+
+const switchedOff = (error: unknown) => error instanceof ApiError && error.status === 404
 
 export const useAgentChains = (api: HandoffsApi | undefined, agentId: string, enabled = true) =>
   useQuery({
@@ -9,5 +12,5 @@ export const useAgentChains = (api: HandoffsApi | undefined, agentId: string, en
     queryFn: () => (api ? api.forAgent(agentId) : Promise.resolve([])),
     enabled: enabled && api !== undefined,
     retry: false,
-    refetchInterval: (query) => (query.state.status === 'success' ? CHAIN_REFRESH_MS : false),
+    refetchInterval: (query) => (switchedOff(query.state.error) ? false : CHAIN_REFRESH_MS),
   })

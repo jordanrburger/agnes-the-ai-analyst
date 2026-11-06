@@ -15,7 +15,7 @@ export const HandoffsTab = ({
 }) => {
   const query = useAgentChains(api, agentId, active)
   if (query.isPending) return <StateView state="loading" message="Loading handoffs…" />
-  if (query.error)
+  if (query.error && !query.data)
     return (
       <StateView
         state="failed"
