@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import re
+import shlex
 from collections.abc import Callable
 from typing import Any
 
@@ -166,51 +167,39 @@ Describer = Callable[[dict, str | None], Described]
 
 
 _FLAGS = re.compile(r"^-{1,2}[A-Za-z][\w-]*$")
-_SHELL_OPERATORS = re.compile(r"[;&|<>`$()]|&&|\|\|")
-
-
-def _command_words(command: str) -> list[str]:
-    return [w.strip("\"'") for w in command.split()]
-
-
-def _operands(words: list[str]) -> list[str]:
-    return [w for w in words[1:] if not _FLAGS.match(w)]
+_PLAIN_COMMAND = re.compile(r"^[\w ./=:,@+%'\"-]+$")
+_SCRIPT_FALLBACK = "Run a shell script in your workspace"
+_SIMPLE_READERS = {
+    "ls": "List the files in",
+    "cat": "Read the file",
+    "head": "Read the start of the file",
+    "tail": "Read the end of the file",
+    "mkdir": "Create the folder",
+    "touch": "Create the file",
+}
 
 
 def _plain_command(command: str) -> str:
-    if _SHELL_OPERATORS.search(command):
-        return "Run a shell script in your workspace"
-    words = _command_words(command)
+    if not _PLAIN_COMMAND.fullmatch(command):
+        return _SCRIPT_FALLBACK
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return _SCRIPT_FALLBACK
     if not words:
-        return "Run a shell script in your workspace"
-    program, operands = words[0], _operands(words)
-    target = _bounded(operands[0], 80) if operands else None
+        return _SCRIPT_FALLBACK
+    program = words[0]
     flags = [w for w in words[1:] if _FLAGS.match(w)]
-    recursive = any(f == "--recursive" or (not f.startswith("--") and re.search(r"[rR]", f)) for f in flags)
-    if program == "rm" and target:
+    operands = [w for w in words[1:] if not _FLAGS.match(w)]
+    if program == "rm" and len(operands) == 1:
+        recursive = any(f == "--recursive" or (not f.startswith("--") and re.search(r"[rR]", f)) for f in flags)
+        target = _bounded(operands[0], 80)
         return f"Delete the folder {target} and everything in it" if recursive else f"Delete the file {target}"
-    simple = {
-        "ls": "List the files in",
-        "cat": "Read the file",
-        "head": "Read the start of the file",
-        "tail": "Read the end of the file",
-        "mkdir": "Create the folder",
-        "touch": "Create the file",
-        "cd": "Move into the folder",
-    }
-    if program in simple and target:
-        return f"{simple[program]} {target}"
-    if program in {"mv", "cp"} and len(operands) >= 2:
+    if program in _SIMPLE_READERS and len(operands) == 1 and not flags:
+        return f"{_SIMPLE_READERS[program]} {_bounded(operands[0], 80)}"
+    if program in {"mv", "cp"} and len(operands) == 2 and not flags:
         verb = "Move" if program == "mv" else "Copy"
-        return f"{verb} {_bounded(operands[0], 60)} to {_bounded(operands[-1], 60)}"
-    if program in {"curl", "wget"} and target:
-        return f"Download from {target}"
-    if program in {"pip", "pip3", "npm", "pnpm", "uv"} and operands[:1] in (["install"], ["add"]):
-        return f"Install {_bounded(', '.join(operands[1:4]), 80)}" if len(operands) > 1 else "Install packages"
-    if program.startswith("python") and target:
-        return f"Run the Python script {target}"
-    if program == "git" and operands:
-        return f"Run git {_bounded(operands[0], 30)}"
+        return f"{verb} {_bounded(operands[0], 60)} to {_bounded(operands[1], 60)}"
     return f"Run the program {_bounded(program, 60)} in your workspace"
 
 

@@ -2106,7 +2106,7 @@ def test_a_tool_without_its_own_wording_is_named_with_its_main_arguments():
     assert said("Bash", {"command": "rm -rf /x", "description": "Clean up scratch"}) == "Clean up scratch."
     assert said("Bash", {"command": "cat a | wc -l"}) == "Run a shell script in your workspace."
     spoofed = build_plain_preview("mcp__other__Bash", {"command": "ls"})
-    assert "".join(part["text"] for part in spoofed["sentence"]) == "Bash “ls” in Other."
+    assert "".join(part["text"] for part in spoofed["sentence"]) == "Bash in Other."
 
 
 def test_a_flat_host_name_is_worded_for_the_source_whose_tool_is_served(seeded_app):
