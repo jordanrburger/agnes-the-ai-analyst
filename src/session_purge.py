@@ -22,6 +22,9 @@ ANALYST_SOURCE = "analyst"
 CHAT_SOURCE = "chat"
 _SESSION_ID_PEEK_LINES = 50
 _BATCH_SIZE = 500
+_ROLLOUT_PREFIX = "rollout-"
+ORPHAN_SWEEP_PAGE = 500
+ORPHAN_SWEEP_PAGES = 20
 
 
 @dataclass
@@ -192,9 +195,11 @@ def purge_user(user_id: str, user_email: str, chat_ids: Sequence[str]) -> PurgeR
     report.agent_scope_snapshots += _attempt(
         report, "agent_scope_snapshots", lambda: agents_repo().scrub_scope_snapshot_caller(user_id)
     )
+    released: list[str] = []
     report.client_sessions += _attempt(
-        report, "client_sessions", lambda: client_sessions_repo().purge_owner(user_id, user_email)
+        report, "client_sessions", lambda: client_sessions_repo().purge_owner(user_id, user_email, removed=released)
     )
+    report.add(purge_released_session_analysis(released))
     report.memory_signals += _attempt(
         report, "memory_signals", lambda: memory_signals_repo().delete_personal_for_owner(user_id)
     )
@@ -247,6 +252,71 @@ def purge_session_analysis(thread_ids: Sequence[str]) -> PurgeReport:
         lambda: improvement_proposals_repo().delete_evidence_for_threads(keys),
     )
     return report
+
+
+def purge_released_session_analysis(client_session_ids: Sequence[str]) -> PurgeReport:
+    report = PurgeReport()
+    ids = [thread_id for thread_id in dict.fromkeys(client_session_ids) if thread_id]
+    if not ids:
+        return report
+    held = _sources_remaining(report, ids)
+    if held is None:
+        return report
+    return report.add(purge_session_analysis([thread_id for thread_id in ids if thread_id not in held]))
+
+
+def purge_orphaned_session_analysis(
+    older_than: datetime, *, page: int = ORPHAN_SWEEP_PAGE, pages: int = ORPHAN_SWEEP_PAGES
+) -> PurgeReport:
+    from src.repositories import session_facets_repo
+
+    report = PurgeReport()
+    try:
+        repo = session_facets_repo()
+    except RequiresPostgresBackend:
+        return report
+    held = set(_listing(report, "transcript_files", lambda: list(_ids_on_disk())))
+    if report.failed:
+        return report
+    after = ""
+    for _ in range(pages):
+        orphans = _listing(
+            report,
+            "session_facets",
+            lambda after=after: repo.orphaned_analyst_threads(before=older_than, limit=page, after=after),
+        )
+        if not orphans:
+            break
+        report.add(purge_session_analysis([thread_id for thread_id in orphans if thread_id not in held]))
+        if len(orphans) < page or report.failed:
+            break
+        after = orphans[-1]
+    return report
+
+
+def _sources_remaining(report: PurgeReport, thread_ids: list[str]) -> set[str] | None:
+    from src.repositories import client_sessions_repo, usage_repo
+
+    try:
+        stored = set(client_sessions_repo().owners_by_client_session_id(thread_ids))
+        summarised = usage_repo().session_ids_claimed_by_other_files(thread_ids, [])
+        on_disk = set(thread_ids) & _ids_on_disk()
+    except Exception:
+        logger.exception("session purge: could not tell which session ids another transcript still holds")
+        report.failed.append("session_facets")
+        return None
+    return stored | summarised | on_disk
+
+
+def _ids_on_disk() -> set[str]:
+    ids: set[str] = set()
+    for root in session_roots():
+        for path in _transcripts_under(root):
+            stem = path.name[: -len(TRANSCRIPT_SUFFIX)]
+            ids.update((_key(path), stem))
+            if stem.startswith(_ROLLOUT_PREFIX):
+                ids.update(stem[i + 1 :] for i, c in enumerate(stem) if c == "-")
+    return ids
 
 
 def purge_expired_transcripts(retention_days: int, *, now: datetime | None = None) -> PurgeReport:
