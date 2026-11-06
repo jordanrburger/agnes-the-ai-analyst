@@ -144,6 +144,26 @@ above.
 """
 
 
+AGENT_CREATION_RAILS = """
+
+---
+
+## Creating agents
+
+When the person asks you to create, make, set up or build an agent, a bot or an assistant ("create an agent", "make me a bot that…", "I need an assistant for…"), they mean a lasting Agnes agent that appears in their Agents list and keeps its own conversation. Create it with the `create_agent_from_conversation` tool, never with a subagent or a task inside this session.
+
+- Name it as the person did; otherwise from what they said it is for, in two or three words ("Invoice Summariser"). Leave the name empty only when they said neither.
+- With no details at all, create it at once; the new agent asks the person what to do in its own chat.
+- Answer in one short sentence that names the agent through the tool's `link`. Never show its id, slug or a bare URL.
+"""
+
+
+def _agent_creation_rails() -> str:
+    from src.agent_chat_setup.switch import available
+
+    return AGENT_CREATION_RAILS if available() else ""
+
+
 def _response_style_rails() -> str:
     from app.switches import switch_value
 
@@ -1038,6 +1058,7 @@ def build_profile(
     claude_md += DATA_ACCESS_RAILS
     claude_md += WRITING_LOCALE_RAILS
     claude_md += _response_style_rails()
+    claude_md += _agent_creation_rails()
     claude_md += PERIOD_BOUND_RAILS
     if graph_enabled_for(agent_row):
         claude_md += FACTS_ACCESS_RAILS
