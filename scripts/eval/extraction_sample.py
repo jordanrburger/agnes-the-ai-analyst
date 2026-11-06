@@ -29,6 +29,7 @@ from src.llm_pricing import call_cost_usd
 
 SAMPLE_FILE = "sample.jsonl"
 SUMMARY_FILE = "summary.json"
+RUN_FILE = "run.json"
 
 
 @dataclass(frozen=True)
@@ -98,6 +99,8 @@ def document_kind(doc_id: str) -> str:
 
 def read_sample_ids(path: Path, documents: Mapping[str, Document]) -> list[str]:
     ids = [line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    if not ids:
+        raise BuildRefused(f"{path} names no document, so there is nothing to sample")
     unknown = [doc_id for doc_id in ids if doc_id not in documents]
     if unknown:
         raise BuildRefused(f"{path} names documents the lock's company lacks: {', '.join(unknown[:5])}")
@@ -166,6 +169,7 @@ def analyse_document(
         "attempts": attempts,
         "dropped": kept["dropped"],
         "repaired": kept["repaired"],
+        "off_ontology_dropped": int(kept.get("off_ontology_dropped") or 0),
         "facts": outcomes,
         "cost_usd": kept["cost_usd"],
     }
@@ -188,6 +192,7 @@ def summarise(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         "documents": len(rows),
         "dropped": sum(int(row["dropped"]) for row in rows),
         "repaired": sum(int(row["repaired"]) for row in rows),
+        "off_ontology_dropped": sum(int(row.get("off_ontology_dropped") or 0) for row in rows),
         "quote_failures": dict(sorted(failures.items())),
         "quote_failures_by_document_kind": {kind: dict(sorted(c.items())) for kind, c in sorted(by_kind.items())},
         "truth_facts": dict(sorted(facts.items())),
@@ -205,7 +210,7 @@ def sample_extraction(
         build_user_message,
         extract_one,
     )
-    from connectors.sharepoint.facts_ontology import render_ontology
+    from connectors.sharepoint.facts_ontology import drop_off_ontology, ontology_vocabulary, render_ontology
     from connectors.sharepoint.facts_prompt import (
         DEFAULT_EXTRACTION_PROMPT,
         prompt_fingerprint,
@@ -269,18 +274,27 @@ def sample_extraction(
         ledger=GenerationLedger(),
         estimates={"extract": 0.0 if scripted else per_document},
     )
+    vocabulary = ontology_vocabulary(models)
     extractor = _Extractor(system_prompt=system, model=call_model, client=GuardedClient(client, require_streams=True))
     facts_by_doc: dict[str, list[Mapping[str, Any]]] = {}
     for fact in fixture.facts:
         for doc in fact.get("docs") or [fact["doc"]]:
             facts_by_doc.setdefault(str(doc), []).append(fact)
     request.out.mkdir(parents=True, exist_ok=True)
+    identity = {
+        "lock_sha256": lock.sha256,
+        "provider": request.provider,
+        "model": extraction_model,
+        "prompt_fingerprint": prompt_fingerprint(system),
+    }
+    run_file = request.out / RUN_FILE
+    if run_file.exists() and json.loads(run_file.read_text(encoding="utf-8")) != identity:
+        raise BuildRefused(f"{request.out} holds a sample of another lock, provider, model or prompt; use a new --out")
+    run_file.write_text(json.dumps(identity, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     path = request.out / SAMPLE_FILE
-    done = (
-        {json.loads(line)["doc_id"] for line in path.read_text(encoding="utf-8").splitlines()}
-        if path.exists()
-        else set()
-    )
+    earlier = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+    done = {str(row["doc_id"]) for row in earlier}
+    budget.settle("extract", 0.0, sum(float(row["cost_usd"]) for row in earlier))
     for index, doc_id in enumerate(ids, 1):
         if doc_id in done:
             continue
@@ -315,7 +329,9 @@ def sample_extraction(
                 cache_creation_tokens=after["cache_creation_input_tokens"] - before["cache_creation_input_tokens"],
             )
             budget.settle("extract", reserved, cost)
+        off_ontology = drop_off_ontology(result, vocabulary)
         kept = {
+            "off_ontology_dropped": off_ontology,
             "nodes": result.nodes,
             "edges": result.edges,
             "dropped": result.dropped,
@@ -326,7 +342,8 @@ def sample_extraction(
         with path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(row, sort_keys=True, ensure_ascii=False) + "\n")
         log(f"sample: {index}/{len(ids)} {doc_id} dropped={result.dropped} spent=${budget.spent():.3f}")
-    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    selected = set(ids)
+    rows = [row for row in map(json.loads, path.read_text(encoding="utf-8").splitlines()) if row["doc_id"] in selected]
     summary = summarise(rows)
     (request.out / SUMMARY_FILE).write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return summary
