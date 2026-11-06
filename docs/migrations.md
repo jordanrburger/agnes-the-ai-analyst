@@ -248,6 +248,18 @@ DATABASE_URL=... alembic revision --autogenerate -m "your message"
 # (then hand-review the file in migrations/versions/)
 ```
 
+Each revision runs and commits in its own transaction
+(`transaction_per_migration` in `migrations/env.py`). An instance that pulls a
+day's image applies dozens of revisions in one run, and sharing one
+transaction let one revision's table rewrite leave Postgres-side work, such
+as deferred foreign-key checks, pending for a later revision's `ALTER TABLE`
+(`cannot ALTER TABLE ... because it has pending trigger events`). A failed run
+therefore stops at the last revision that committed: the application still
+refuses to serve a schema behind its head, and the next run continues from
+there. A single revision stays atomic, so inside one revision that touches a
+table with a `DEFERRABLE INITIALLY DEFERRED` constraint, do every `ALTER TABLE`
+on it before any `UPDATE`, `INSERT` or `DELETE` of its rows.
+
 ## Two pull requests on the same parent
 
 The chain is linear: each revision names the one before it in
