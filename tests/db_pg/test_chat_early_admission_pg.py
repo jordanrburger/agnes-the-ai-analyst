@@ -524,7 +524,20 @@ def test_web_admission_persists_and_stops_before_the_provider_is_ready(
 
         asyncio.run(confirm_paused_runner())
         assert current_ready(repo.get_session(chat.id))
-    client = TestClient(shared_app)
+    socket_finished = Event()
+    socket_returned = Event()
+    socket_path = f"/api/chat/sessions/{chat.id}/stream"
+
+    async def observed_app(scope, receive, send):
+        if scope["type"] != "websocket" or scope["path"] != socket_path:
+            return await shared_app(scope, receive, send)
+        try:
+            await shared_app(scope, receive, send)
+            socket_returned.set()
+        finally:
+            socket_finished.set()
+
+    client = TestClient(observed_app)
     ticket = _issue_ticket(chat.id, "owner@example.com")
     proof_complete = False
     closing = None
@@ -579,6 +592,10 @@ def test_web_admission_persists_and_stops_before_the_provider_is_ready(
                     ws.portal.call(functools.partial(manager.shutdown, budget_s=2))
                 else:
                     closing.result(timeout=10)
+                if startup_stage == "provider" and proof_complete:
+                    ws.close()
+                    assert socket_finished.wait(5)
+                    assert socket_returned.is_set()
     except CancelledError:
         if not proof_complete or closing is None:
             raise
