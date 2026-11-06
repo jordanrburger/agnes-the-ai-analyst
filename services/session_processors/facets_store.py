@@ -76,11 +76,13 @@ def _analyse_store(
     text = rendered_prompt_hash(record, knowledge_signals=processor.knowledge_signals, model=processor.model)
     analysed_as = f"{fingerprint}{_TEXT_MARK}{text}"
     facets = session_facets_repo()
-    if (
-        _renders_as(session, text, processor.version)
+    stored = (
+        facets.get("analyst", record.thread_id)
+        if _renders_as(session, text, processor.version)
         and not store.private_session_of(session["owner_user_id"], [session["client_session_id"]])
-        and facets.get_cache_key("analyst", record.thread_id)
-    ):
+        else None
+    )
+    if stored is not None:
         if record.conversation_end is not None:
             facets.refresh_conversation(
                 source="analyst",
@@ -89,6 +91,7 @@ def _analyse_store(
                 conversation_end=record.conversation_end,
                 total_tokens=record.total_tokens,
                 total_cost=record.total_cost,
+                expected_extracted_at=stored["extracted_at"],
             )
         return ProcessorResult(items_count=0, free=True), analysed_as
     return processor.analyse(record, force=True), analysed_as

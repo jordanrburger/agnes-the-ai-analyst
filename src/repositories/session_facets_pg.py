@@ -354,14 +354,15 @@ class SessionFacetsPgRepository:
         conversation_end: datetime | None,
         total_tokens: int | None,
         total_cost: float | None,
+        expected_extracted_at: datetime,
     ) -> bool:
-        table = SessionFacet.__table__
         stmt = (
-            sa.update(table)
+            sa.update(SessionFacet)
             .where(
-                table.c.source == source,
-                table.c.thread_id == thread_id,
-                sa.or_(table.c.conversation_end.is_(None), table.c.conversation_end <= conversation_end),
+                SessionFacet.source == source,
+                SessionFacet.thread_id == thread_id,
+                SessionFacet.extracted_at == expected_extracted_at,
+                sa.or_(SessionFacet.conversation_end.is_(None), SessionFacet.conversation_end <= conversation_end),
             )
             .values(
                 conversation_start=conversation_start,

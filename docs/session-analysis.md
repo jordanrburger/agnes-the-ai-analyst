@@ -128,8 +128,9 @@ before anything else happens:
     tool error, a changed model or a new prompt version still changes what is
     checked, and pays for a fresh call. A skipped revision still moves the
     facet row's `conversation_start`, `conversation_end`, `total_tokens` and
-    `total_cost` to the new record's, unless the stored row ends later, so
-    date windows place a merged session where its file puts it.
+    `total_cost` to the new record's, unless the stored row ends later or was
+    re-extracted after the skip read it, so date windows place a merged
+    session where its file puts it.
     `ledger_fingerprint` in `facets_store.py` is the one parser of these
     values. A failed call records no
     hash, so the next revision is extracted. Purge, file retraction and key
