@@ -151,3 +151,17 @@ def test_compare_sees_a_pinned_switch_that_differs_and_skips_defaults_and_unknow
     assert fp.main(["compare", str(baseline), str(reselected)]) == fp.EXIT_DIFFERENT
     out = capsys.readouterr().out
     assert "differs: switch.data_apps" in out and "differs: switch.mode" in out
+
+
+def test_compare_covers_a_fingerprint_section_the_profile_does_not_write(tmp_path, capsys):
+    def capture(name: str, cache_seconds: int) -> Path:
+        merged = {**SYNCED, "data_apps": {"query_cache_seconds": cache_seconds}}
+        profile = tmp_path / "profile.yaml"
+        profile.write_text(PROFILE + "fingerprint_sections:\n  - data_apps\n")
+        out = tmp_path / f"{name}.json"
+        transport = _transport(SYNCED, flags=("news", "future"), merged=merged)
+        assert fp.main(["--out", str(out), "--profile", str(profile)], environ=ENV, transport=transport) == 0
+        return out
+
+    assert fp.main(["compare", str(capture("a", 60)), str(capture("b", 0))]) == fp.EXIT_DIFFERENT
+    assert "differs: config.data_apps.query_cache_seconds" in capsys.readouterr().out

@@ -57,7 +57,11 @@ def _secret_shaped(path: str, value: Any, patterns: Sequence[str]) -> bool:
 
 
 def config_leaves(profile: Any, snapshot: Any) -> dict[str, str]:
-    touched = {entry.path[0] for entry in profile.switches} | {entry.path[0] for entry in profile.settings}
+    touched = (
+        {entry.path[0] for entry in profile.switches}
+        | {entry.path[0] for entry in profile.settings}
+        | set(profile.fingerprint_sections)
+    )
     leaves: dict[str, str] = {}
     for section in sorted(touched):
         effective = _flatten({section: _mapping(snapshot.merged.get(section))})
