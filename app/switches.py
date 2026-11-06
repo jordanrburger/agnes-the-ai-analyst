@@ -276,7 +276,9 @@ SWITCHES: tuple[Switch, ...] = (
             "the `create_agent_from_conversation` MCP tool and `POST /api/v1/conversational-agents`. The new "
             "agent is ready, owned by the person, never reaches beyond the person's and the current agent's "
             "access, and gets a generated name when none is given. Scheduled, delegated and shared turns are "
-            "refused. Off: the tool is hidden and the route answers 404."
+            "refused. A person also creates, edits and duplicates agents from Claude and the CLI with their own "
+            "credential; agent runs are refused. Off: the tool is hidden and the route answers 404; creating "
+            "or duplicating needs the web session."
         ),
     ),
     Switch(

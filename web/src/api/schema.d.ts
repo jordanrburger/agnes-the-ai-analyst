@@ -49879,7 +49879,10 @@ export interface components {
             knowledge?: string[] | null;
             /** Model */
             model?: string | null;
-            /** Name */
+            /**
+             * Name
+             * @default
+             */
             name: string;
             /** Plugins */
             plugins?: string[] | null;
