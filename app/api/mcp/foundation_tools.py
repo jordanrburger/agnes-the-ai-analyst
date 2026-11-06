@@ -12240,7 +12240,7 @@ def register_foundation_tools(
 
     @tool(read_only=False, destructive=True)
     async def data_app_delete(
-        slug: str, confirm_slug: str, delete_tables: bool = False, keep_tables: bool = False
+        slug: str, confirm_slug: str, keep_tables: bool = False, delete_tables: bool = False
     ) -> dict:
         """Permanently delete a hosted or linked app - IRREVERSIBLE - owner/Admin only.
 

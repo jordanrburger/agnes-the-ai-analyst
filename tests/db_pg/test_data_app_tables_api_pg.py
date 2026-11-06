@@ -813,8 +813,8 @@ class TestDeployAppliesTablesFile:
 
 class TestLifecycleTablesOnPostgres:
     """Draft teardown purges its own declared tables; app delete leaves
-    tables in the catalog unless asked, and records them for audit (task F's
-    lifecycle hooks)."""
+    tables in the catalog and records them for audit (task F's lifecycle
+    hooks)."""
 
     def test_draft_teardown_purges_its_declared_tables(self, env, fake_runner):
         tables_json = json.dumps({"tables": {"answers": {"columns": [{"name": "q1", "type": "VARCHAR"}]}}})

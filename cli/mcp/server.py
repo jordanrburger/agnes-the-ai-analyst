@@ -2170,7 +2170,7 @@ def data_app_stop(slug: str) -> dict:
 
 
 @tool(read_only=False, destructive=True)
-def data_app_delete(slug: str, confirm_slug: str, delete_tables: bool = False, keep_tables: bool = False) -> dict:
+def data_app_delete(slug: str, confirm_slug: str, keep_tables: bool = False, delete_tables: bool = False) -> dict:
     """Permanently delete a hosted or linked app - IRREVERSIBLE - owner/Admin only.
 
     Stops the container, revokes its credentials, deletes its drafts, files and
