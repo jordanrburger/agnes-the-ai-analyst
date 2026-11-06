@@ -100,6 +100,7 @@ from src.models.data_app_collaborators import DataAppCollaborator
 from src.models.data_app_deployments import DataAppDeployment
 from src.models.data_app_files import DataAppFile
 from src.models.data_app_tables import DataAppTable
+from src.models.data_app_path_usage_days import DataAppPathUsageDay
 from src.models.data_app_usage_days import DataAppUsageDay
 from src.models.data_apps import DataApp
 from src.models.knowledge_repositories import (
@@ -459,6 +460,7 @@ __all__ = [
     "DataAppDeployment",
     "DataAppFile",
     "DataAppTable",
+    "DataAppPathUsageDay",
     "DataAppUsageDay",
     "DataPackage",
     "DataPackageSemanticModel",

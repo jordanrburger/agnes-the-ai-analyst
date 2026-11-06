@@ -370,6 +370,14 @@ everyone who can see an app sees its number of opens and of different people in
 names are kept: **Who opened it** lists only opens counted while tracking was on,
 so nobody is named for opening an app whose tracking was off.
 
+While **Count opens of artifacts and apps** is on, the Usage section and
+`agnes app usage` also list each page of the app (for example `/tab-1` and `/tab-2`) with its opens,
+different people, the share of the app's people who opened it and when it was last opened, so you can
+see which tabs are used and retire the rest. Only pages the app's own server answers are counted: a
+tab that the page switches in the browser, such as `#/tab-2`, is not seen. Query strings and fragments
+are not kept, numbers and ids in a path show as `:id`, a path part with anything other than letters, digits and `.-_~` (an e-mail address, say) shows as `:other`, only the first six parts count, and {{ brand }} keeps at most 200 different pages
+per app, dropping pages not opened for a year. Opens before the switch was turned on are not counted per page.
+
 When your administrator has turned on **Show app usage in the Activity center**,
 they see opens, different people and last opened for every app on the Apps page
 of the Activity center, for the window chosen at the top of it. They can search

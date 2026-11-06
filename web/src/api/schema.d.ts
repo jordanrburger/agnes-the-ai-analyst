@@ -19449,7 +19449,9 @@ export interface paths {
          *     Owner, collaborator or Admin only. Opens are counted for every app while the instance's
          *     ``open_counts`` switch is on, otherwise only while ``usage_tracking`` is on; ``viewers``
          *     lists only opens recorded with ``usage_tracking`` on. An open is one signed-in person
-         *     loading the app's page, counted at most once per person per 15 minutes.
+         *     loading the app's page, counted at most once per person per 15 minutes. While the
+         *     ``open_counts`` switch is on, ``paths`` lists each sub-page (normalized path) with its
+         *     opens, distinct people, share of the app's people and last opened time.
          */
         get: operations["get_data_app_usage_api_data_apps__slug__usage_get"];
         put?: never;
@@ -48854,6 +48856,8 @@ export interface components {
             daily: components["schemas"]["DataAppUsageDay"][];
             /** Days */
             days: number;
+            /** Paths */
+            paths?: components["schemas"]["DataAppUsagePath"][] | null;
             /** Slug */
             slug: string;
             summary: components["schemas"]["DataAppUsageSummary"];
@@ -48861,6 +48865,19 @@ export interface components {
             usage_tracking: boolean;
             /** Viewers */
             viewers: components["schemas"]["DataAppUsageViewer"][];
+        };
+        /** DataAppUsagePath */
+        DataAppUsagePath: {
+            /** Last Opened At */
+            last_opened_at?: string | null;
+            /** Opens */
+            opens: number;
+            /** Path */
+            path: string;
+            /** Share */
+            share: number;
+            /** Unique Viewers */
+            unique_viewers: number;
         };
         /** DataAppUsageSummary */
         DataAppUsageSummary: {

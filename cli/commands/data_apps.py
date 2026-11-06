@@ -1079,6 +1079,13 @@ def usage_app(
     for entry in body["daily"]:
         if entry["opens"]:
             typer.echo(f"{entry['day']:12s} {entry['opens']:>6d} {entry['unique_viewers']:>8d}")
+    if body.get("paths"):
+        typer.echo(f"\n{'PAGE':40s} {'OPENS':>6s} {'VIEWERS':>8s} {'SHARE':>6s} LAST OPENED")
+        for entry in body["paths"]:
+            typer.echo(
+                f"{entry['path']:40s} {entry['opens']:>6d} {entry['unique_viewers']:>8d} "
+                f"{entry['share']:>6.0%} {entry.get('last_opened_at') or '-'}"
+            )
     if not body["viewers"]:
         return
     typer.echo(f"\n{'VIEWER':40s} {'OPENS':>6s} LAST OPENED")

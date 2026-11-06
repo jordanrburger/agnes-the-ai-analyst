@@ -38562,6 +38562,20 @@
             "title": "Days",
             "type": "integer"
           },
+          "paths": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DataAppUsagePath"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paths"
+          },
           "slug": {
             "title": "Slug",
             "type": "string"
@@ -38590,6 +38604,46 @@
           "viewers"
         ],
         "title": "DataAppUsageOut",
+        "type": "object"
+      },
+      "DataAppUsagePath": {
+        "properties": {
+          "last_opened_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Opened At"
+          },
+          "opens": {
+            "title": "Opens",
+            "type": "integer"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "share": {
+            "title": "Share",
+            "type": "number"
+          },
+          "unique_viewers": {
+            "title": "Unique Viewers",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "opens",
+          "unique_viewers",
+          "share"
+        ],
+        "title": "DataAppUsagePath",
         "type": "object"
       },
       "DataAppUsageSummary": {
@@ -184568,7 +184622,7 @@
     },
     "/api/data-apps/{slug}/usage": {
       "get": {
-        "description": "Opens, unique viewers, last opened, a daily series and the viewers of a hosted data app.\n\nOwner, collaborator or Admin only. Opens are counted for every app while the instance's\n``open_counts`` switch is on, otherwise only while ``usage_tracking`` is on; ``viewers``\nlists only opens recorded with ``usage_tracking`` on. An open is one signed-in person\nloading the app's page, counted at most once per person per 15 minutes.",
+        "description": "Opens, unique viewers, last opened, a daily series and the viewers of a hosted data app.\n\nOwner, collaborator or Admin only. Opens are counted for every app while the instance's\n``open_counts`` switch is on, otherwise only while ``usage_tracking`` is on; ``viewers``\nlists only opens recorded with ``usage_tracking`` on. An open is one signed-in person\nloading the app's page, counted at most once per person per 15 minutes. While the\n``open_counts`` switch is on, ``paths`` lists each sub-page (normalized path) with its\nopens, distinct people, share of the app's people and last opened time.",
         "operationId": "get_data_app_usage_api_data_apps__slug__usage_get",
         "parameters": [
           {

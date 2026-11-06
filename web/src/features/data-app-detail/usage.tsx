@@ -50,6 +50,16 @@ function UsageReport({ usage }: { usage: DataAppUsage }) {
       </>
     ),
   }))
+  const paths: Fact[] = (usage.paths ?? []).map((entry) => ({
+    key: entry.path,
+    label: entry.path,
+    value: (
+      <>
+        {pluralOpens(entry.opens)}, {pluralize(entry.unique_viewers, 'person', 'people')} (
+        {Math.round(entry.share * 100)}%), last <Timestamp value={entry.last_opened_at} />
+      </>
+    ),
+  }))
   return (
     <>
       <KpiTiles label="Usage summary" tiles={tiles} columns={3} />
@@ -63,6 +73,12 @@ function UsageReport({ usage }: { usage: DataAppUsage }) {
         height={160}
         empty="No opens recorded in this period."
       />
+      {paths.length > 0 && (
+        <section aria-label="Opens per page" style={{ display: 'grid', gap: 8 }}>
+          <h3 className="tw:m-0 tw:text-sm tw:font-semibold">Pages</h3>
+          <FactList facts={paths} />
+        </section>
+      )}
       {viewers.length > 0 && (
         <section aria-label="Who opened the app" style={{ display: 'grid', gap: 8 }}>
           <h3 className="tw:m-0 tw:text-sm tw:font-semibold">Who opened it</h3>

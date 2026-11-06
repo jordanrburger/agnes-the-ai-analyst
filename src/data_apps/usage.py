@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Mapping
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -12,6 +13,29 @@ MAX_DAYS = 365
 MAX_VIEWERS_LISTED = 100
 
 _DOCUMENT_DESTINATIONS = frozenset({"document", "iframe"})
+_ID_SEGMENT = re.compile(
+    r"^(?:\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,})$", re.IGNORECASE
+)
+_SAFE_SEGMENT = re.compile(r"^[a-z0-9._~-]+$")
+MAX_PATH_LENGTH = 200
+MAX_PATH_SEGMENTS = 6
+
+
+def path_usage_enabled() -> bool:
+    return counts_every_open()
+
+
+def _normalize_segment(segment: str) -> str:
+    if _ID_SEGMENT.match(segment):
+        return ":id"
+    segment = segment.lower()
+    return segment if _SAFE_SEGMENT.match(segment) else ":other"
+
+
+def normalize_path(path: str) -> str:
+    path = path.split("?", 1)[0].split("#", 1)[0]
+    segments = [s for s in path.split("/") if s][:MAX_PATH_SEGMENTS]
+    return ("/" + "/".join(_normalize_segment(s) for s in segments))[:MAX_PATH_LENGTH]
 
 
 def tracking_enabled(row: Mapping[str, Any]) -> bool:
@@ -43,6 +67,19 @@ def record_open(row: Mapping[str, Any], user_id: str, named: bool = True) -> Non
         data_app_usage_repo().record_open(row["id"], user_id, named=named)
     except Exception:
         log.exception("data app usage recording failed for app=%s", row.get("slug"))
+
+
+def record_path_open(row: Mapping[str, Any], user_id: str, path: str, named: bool = True) -> None:
+    try:
+        from src.repositories import data_app_usage_repo
+
+        data_app_usage_repo().record_path_open(row["id"], user_id, normalize_path(path), named=named)
+    except Exception:
+        log.exception("data app path usage recording failed for app=%s", row.get("slug"))
+
+
+def _path_rows(rows: list[dict[str, Any]], app_viewers: int) -> list[dict[str, Any]]:
+    return [{**row, "share": round(row["unique_viewers"] / app_viewers, 4) if app_viewers else 0.0} for row in rows]
 
 
 def _named_viewers(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -89,7 +126,7 @@ def build_report(row: Mapping[str, Any], days: int) -> dict[str, Any]:
     since = today - timedelta(days=days - 1)
     every_open = counts_every_open()
     summary = repo.summary(row["id"], since=since, every_open=every_open)
-    return {
+    report = {
         "slug": row["slug"],
         "usage_tracking": tracking_enabled(row),
         "days": days,
@@ -97,6 +134,11 @@ def build_report(row: Mapping[str, Any], days: int) -> dict[str, Any]:
         "daily": _filled_series(repo.daily(row["id"], since=since, every_open=every_open), since, today),
         "viewers": _named_viewers(repo.viewers(row["id"], since=since, limit=MAX_VIEWERS_LISTED)),
     }
+    if path_usage_enabled():
+        report["paths"] = _path_rows(
+            repo.paths(row["id"], since=since, every_open=every_open), summary["unique_viewers"]
+        )
+    return report
 
 
 def attach_totals(apps: list[dict[str, Any]], user_id: str, is_admin: bool) -> None:

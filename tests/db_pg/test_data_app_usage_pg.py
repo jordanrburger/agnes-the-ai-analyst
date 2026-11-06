@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+from datetime import date
 from types import SimpleNamespace
 
 import httpx
@@ -213,3 +214,60 @@ def test_a_signed_in_visit_under_apps_writes_one_access_row_per_window(world, fr
     fresh_access_window._seen[("owner1", SLUG)] = time.monotonic() - fresh_access_window._SEEN_TTL_S - 1
     assert world.client.get(f"/apps/{SLUG}/page", headers={**world.owner, **DOCUMENT}).status_code == 200
     assert len(access_rows()) == 2
+
+
+@pytest.fixture
+def open_counts_paths(monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "open_counts" else real(name))
+
+
+def _wait_for_paths(world, expected: int) -> dict:
+    deadline = time.monotonic() + 5
+    while True:
+        report = _opens(world)
+        if len(report.get("paths", [])) == expected or time.monotonic() > deadline:
+            return report
+        time.sleep(0.05)
+
+
+def test_normalize_path_drops_query_fragment_and_ids():
+    from src.data_apps.usage import normalize_path
+
+    assert normalize_path("Tab-1/?x=1#top") == "/tab-1"
+    assert normalize_path("orders/123/items/") == "/orders/:id/items"
+    assert normalize_path("") == "/"
+    assert normalize_path("customer/john@acme.com") == "/customer/:other"
+    assert normalize_path("a%1b%0a/b\x00") == "/:other/:other"
+    assert normalize_path("/".join("abcdefgh")) == "/a/b/c/d/e/f"
+
+
+def test_sub_pages_are_counted_separately_while_the_switch_is_on(world, open_counts_paths):
+    world.client.patch(f"/api/data-apps/{SLUG}", json={"usage_tracking": True}, headers=world.owner)
+    for page in ("tab-1", "tab-2", "tab-1?x=1"):
+        assert world.client.get(f"/apps/{SLUG}/{page}", headers={**world.owner, **DOCUMENT}).status_code == 200
+
+    report = _wait_for_paths(world, 2)
+    by_path = {entry["path"]: entry for entry in report["paths"]}
+    assert set(by_path) == {"/tab-1", "/tab-2"}
+    assert by_path["/tab-1"]["opens"] == 1
+    assert by_path["/tab-1"]["unique_viewers"] == 1
+    assert by_path["/tab-1"]["share"] == 1.0
+
+
+def test_the_report_has_no_paths_while_the_switch_is_off(world):
+    world.client.patch(f"/api/data-apps/{SLUG}", json={"usage_tracking": True}, headers=world.owner)
+    assert world.client.get(f"/apps/{SLUG}/tab-1", headers={**world.owner, **DOCUMENT}).status_code == 200
+    assert "paths" not in _wait_for_opens(world, 1)
+
+
+def test_distinct_paths_are_capped_per_app(world):
+    from src.repositories import data_app_usage_repo
+
+    repo = data_app_usage_repo()
+    for index in range(3):
+        repo.record_path_open(world.app_id, "owner1", f"/p{index}", max_paths=2)
+    paths = repo.paths(world.app_id, since=date(2000, 1, 1))
+    assert sorted(p["path"] for p in paths) == ["/p0", "/p1"]
