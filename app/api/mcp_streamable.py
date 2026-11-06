@@ -59,6 +59,7 @@ from app.api.mcp.client_name_capture import McpClientNameCapture
 from app.api.mcp.foundation_tools import MCP_MAX_REQUEST_BODY_SIZE, SERVER_INSTRUCTIONS, register_foundation_tools
 from app.auth.mcp_edge_identity import STATE_KEY as EDGE_STATE_KEY
 from app.auth.mcp_edge_identity import (
+    MAX_ASSERTION_BYTES,
     EdgeAssertionError,
     EdgeIdentity,
     is_edge_client,
@@ -168,13 +169,18 @@ class _EdgeIdentityMiddleware:
             await self.app(scope, receive, send)
             return
         wanted = cfg.header.lower().encode("latin-1")
-        assertion = next((v for k, v in scope["headers"] if k.lower() == wanted), None)
-        if assertion is None:
+        assertions = [v for k, v in scope["headers"] if k.lower() == wanted]
+        if not assertions:
             await self.app(scope, receive, send)
             return
         from starlette.concurrency import run_in_threadpool
         from starlette.responses import JSONResponse
 
+        if len(assertions) > 1 or len(assertions[0]) > MAX_ASSERTION_BYTES:
+            logger.warning("edge identity assertion refused: malformed_header")
+            await JSONResponse({"error": "invalid_edge_assertion"}, status_code=401)(scope, receive, send)
+            return
+        assertion = assertions[0]
         try:
             claims = await run_in_threadpool(verify_assertion, assertion.decode("latin-1").strip(), cfg)
         except EdgeAssertionError as exc:

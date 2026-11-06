@@ -48,6 +48,9 @@ The edge client is served a restricted profile: only tools that are both in `too
 - When an assertion is present, an incoming bearer token is ignored, so an assertion cannot be combined with a more powerful token.
 - Accounts are matched, never created; a service account is never matched.
 - The assertion is never logged or returned.
+- Exactly one assertion header of at most 16 KiB is accepted; a repeated or longer header is refused with `401 invalid_edge_assertion`, as is an assertion whose header carries `jku`, `x5u`, `jwk` or `x5c` or any `alg` other than RS256. Keys come only from the configured `jwks_url`.
+- The key set is read over https with the SSRF guard, at most 256 KiB, and only RSA keys with a `kid` count. If a refresh fails, the last good keys keep serving for up to seven days since the last successful fetch; after that, and when nothing was ever fetched, verification fails closed.
+- Saving the section with a `jwks_url` is validated: the key URL must be an absolute https URL without credentials, query or fragment and with a host name (not an IP address), the issuer an https URL without a path, the audience a plain identifier, and the key URL must answer with at least one usable RSA key, otherwise the save is refused with `422`. Saving with an empty `jwks_url` skips the fetch and leaves the feature inert.
 - Only the edge holds the signing key, so a forged assertion fails verification. Keep the endpoint reachable through the proxy only if you want every caller identified by it: direct requests without an assertion keep their normal authentication.
 
 ## Example: Cloudflare Access

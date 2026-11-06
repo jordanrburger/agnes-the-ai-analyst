@@ -1620,6 +1620,70 @@ def _validate_retention_section(sections: dict[str, dict[str, Any]]) -> None:
         )
 
 
+_EDGE_AUDIENCE_RE = re.compile(r"^[A-Za-z0-9._:/@+=-]{1,256}$")
+
+
+def _edge_https_url(label: str, value: str, *, allow_path: bool) -> Any:
+    from urllib.parse import urlsplit
+
+    try:
+        parts = urlsplit(value)
+        host = parts.hostname
+        _ = parts.port
+    except ValueError:
+        raise HTTPException(
+            status_code=422, detail=f"mcp_edge_identity.{label} must be an absolute https URL"
+        ) from None
+    if parts.scheme != "https" or not host:
+        raise HTTPException(status_code=422, detail=f"mcp_edge_identity.{label} must be an absolute https URL")
+    if parts.username is not None or parts.password is not None or "@" in parts.netloc:
+        raise HTTPException(status_code=422, detail=f"mcp_edge_identity.{label} must not carry credentials")
+    if parts.query or parts.fragment or "?" in value or "#" in value:
+        raise HTTPException(status_code=422, detail=f"mcp_edge_identity.{label} must not carry a query or fragment")
+    if not allow_path and parts.path not in ("", "/"):
+        raise HTTPException(status_code=422, detail=f"mcp_edge_identity.{label} must not carry a path")
+    try:
+        _ipaddress.ip_address(host)
+    except ValueError:
+        return parts
+    raise HTTPException(status_code=422, detail=f"mcp_edge_identity.{label} must use a host name, not an IP address")
+
+
+def _validate_mcp_edge_identity_section(sections: dict[str, dict[str, Any]]) -> None:
+    patch = sections.get("mcp_edge_identity")
+    if not isinstance(patch, dict):
+        return
+    from app import instance_config
+    from app.auth import mcp_edge_identity as edge
+
+    def effective(key: str) -> str:
+        if key in patch:
+            return str(patch[key] or "").strip()
+        return str(instance_config.get_value(edge.SECTION, key, default="") or "").strip()
+
+    jwks_url = effective("jwks_url")
+    if not jwks_url:
+        return
+    _edge_https_url("jwks_url", jwks_url, allow_path=True)
+    issuer = effective("issuer")
+    if not issuer:
+        raise HTTPException(status_code=422, detail="mcp_edge_identity.issuer is required with jwks_url")
+    _edge_https_url("issuer", issuer, allow_path=False)
+    audience = effective("audience")
+    if not _EDGE_AUDIENCE_RE.match(audience):
+        raise HTTPException(
+            status_code=422,
+            detail="mcp_edge_identity.audience must be 1-256 characters of letters, digits and . _ : / @ + = -",
+        )
+    try:
+        edge._fetch_jwks(jwks_url)
+    except edge.EdgeAssertionError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=f"mcp_edge_identity.jwks_url did not return a usable RSA key set ({exc})",
+        ) from None
+
+
 _BACKUP_SCHEDULE_MAX_LENGTH = 64
 _BACKUP_SCHEDULE_RE = re.compile(r"^[A-Za-z0-9*,:/~. _-]+$")
 _BACKUP_TABLE_LIST_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:[, ]+[A-Za-z_][A-Za-z0-9_]*)*$")
@@ -12323,6 +12387,7 @@ def update_server_config(
 
     _validate_retention_section(request.sections)
     _validate_backup_section(request.sections)
+    _validate_mcp_edge_identity_section(request.sections)
     _validate_graph_section(request.sections)
     _validate_search_section(request.sections)
     _validate_certified_queries_section(request.sections)

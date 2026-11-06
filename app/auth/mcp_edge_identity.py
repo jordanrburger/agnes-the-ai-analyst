@@ -108,6 +108,10 @@ class EdgeAssertionError(Exception):
 JWKS_TTL_SECONDS = 300.0
 JWKS_MIN_REFETCH_SECONDS = 30.0
 JWKS_TIMEOUT_SECONDS = 10.0
+JWKS_MAX_BYTES = 256 * 1024
+JWKS_MAX_AGE_SECONDS = 7 * 24 * 3600.0
+MAX_ASSERTION_BYTES = 16 * 1024
+FORBIDDEN_JOSE_HEADERS = ("jku", "x5u", "jwk", "x5c")
 LEEWAY_SECONDS = 30
 TOKEN_REFRESH_MARGIN_SECONDS = 60
 TOKEN_CACHE_MAX = 512
@@ -139,34 +143,55 @@ def _unverified_audiences(token: str) -> list[str]:
     return _audiences(payload.get("aud") if isinstance(payload, dict) else None)
 
 
+def _read_bounded(resp: Any) -> bytes:
+    body = bytearray()
+    for chunk in resp.iter_bytes():
+        body.extend(chunk)
+        if len(body) > JWKS_MAX_BYTES:
+            raise EdgeAssertionError("jwks_too_large")
+    return bytes(body)
+
+
 def _fetch_jwks(url: str) -> dict[str, Any]:
     from src.net.ssrf_safe_client import build_client
 
     try:
-        with build_client(
-            timeout=JWKS_TIMEOUT_SECONDS, https_only=True, private_networks="refuse", follow_redirects=False
-        ) as client:
-            resp = client.get(url)
+        with (
+            build_client(
+                timeout=JWKS_TIMEOUT_SECONDS, https_only=True, private_networks="refuse", follow_redirects=False
+            ) as client,
+            client.stream("GET", url) as resp,
+        ):
             resp.raise_for_status()
-            doc = resp.json()
+            doc = json.loads(_read_bounded(resp))
+    except EdgeAssertionError:
+        raise
     except Exception as exc:
         raise EdgeAssertionError("jwks_unavailable") from exc
-    if not isinstance(doc, dict) or not isinstance(doc.get("keys"), list) or not doc["keys"]:
+    raw_keys = doc.get("keys") if isinstance(doc, dict) else None
+    if not isinstance(raw_keys, list):
         raise EdgeAssertionError("jwks_invalid")
-    return doc
+    keys = [
+        k
+        for k in raw_keys
+        if isinstance(k, dict) and k.get("kty") == "RSA" and isinstance(k.get("kid"), str) and k["kid"]
+    ]
+    if not keys:
+        raise EdgeAssertionError("jwks_invalid")
+    return {"keys": keys}
 
 
 def _kids(doc: dict[str, Any]) -> set[str]:
     return {k["kid"] for k in doc["keys"] if isinstance(k, dict) and isinstance(k.get("kid"), str)}
 
 
-def _try_fetch(url: str, previous: dict[str, Any] | None) -> dict[str, Any]:
+def _refetch(url: str, previous: dict[str, Any] | None, now: float) -> dict[str, Any]:
     try:
-        return _fetch_jwks(url)
+        return {"doc": _fetch_jwks(url), "fetched_at": now, "good_at": now}
     except EdgeAssertionError:
-        if previous is None:
+        if previous is None or now - previous["good_at"] > JWKS_MAX_AGE_SECONDS:
             raise
-        return previous["doc"]
+        return {"doc": previous["doc"], "fetched_at": now, "good_at": previous["good_at"]}
 
 
 def _jwks_for(url: str, kid: str) -> dict[str, Any]:
@@ -175,19 +200,39 @@ def _jwks_for(url: str, kid: str) -> dict[str, Any]:
         now = _clock()
         refetched = False
         if entry is None or now - entry["fetched_at"] >= JWKS_TTL_SECONDS:
-            entry = _jwks_cache[url] = {"doc": _try_fetch(url, entry), "fetched_at": now}
+            entry = _jwks_cache[url] = _refetch(url, entry, now)
             refetched = True
         if kid not in _kids(entry["doc"]) and not refetched and now - entry["fetched_at"] >= JWKS_MIN_REFETCH_SECONDS:
-            entry = _jwks_cache[url] = {"doc": _try_fetch(url, entry), "fetched_at": now}
+            entry = _jwks_cache[url] = _refetch(url, entry, now)
         doc = entry["doc"]
     if kid not in _kids(doc):
         raise EdgeAssertionError("unknown_signing_key")
     return doc
 
 
+def _protected_header(token: str) -> dict[str, Any]:
+    try:
+        segment = token.split(".", 1)[0]
+        header = json.loads(base64.urlsafe_b64decode(segment + "=" * (-len(segment) % 4)))
+    except (ValueError, TypeError):
+        raise EdgeAssertionError("invalid_assertion") from None
+    if not isinstance(header, dict):
+        raise EdgeAssertionError("invalid_assertion")
+    return header
+
+
+def _check_protected_header(token: str) -> None:
+    header = _protected_header(token)
+    if any(name in header for name in FORBIDDEN_JOSE_HEADERS):
+        raise EdgeAssertionError("forbidden_header")
+    if header.get("alg") != "RS256":
+        raise EdgeAssertionError("invalid_assertion")
+
+
 def verify_assertion(token: str, cfg: EdgeIdentityConfig) -> dict[str, Any] | None:
     if cfg.audience not in _unverified_audiences(token):
         return None
+    _check_protected_header(token)
     from authlib.jose import JsonWebKey, JsonWebToken
 
     def signing_key(header: dict[str, Any], payload: Any) -> Any:

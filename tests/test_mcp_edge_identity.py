@@ -259,3 +259,150 @@ def test_edge_caller_sees_and_calls_only_allowlisted_read_only_tools(
     assert (user_id, result) == ("analyst1", "error:tool_not_allowed")
     assert params["edge_subject"] == "edge-subject-1"
     assert params["edge_request_id"] == "ray-refused"
+
+
+def test_duplicate_assertion_header_is_401(seeded_app_fresh, edge_on, signing_key):
+    token = _sign(signing_key)
+    with seeded_app_fresh["client"] as client:
+        r = client.post(
+            MCP_MOUNT,
+            json=INIT,
+            headers=[
+                ("Accept", "application/json, text/event-stream"),
+                (edge.DEFAULT_HEADER, token),
+                (edge.DEFAULT_HEADER, token),
+            ],
+            follow_redirects=True,
+        )
+    assert r.status_code == 401
+    assert r.json() == {"error": "invalid_edge_assertion"}
+
+
+def test_oversized_assertion_header_is_401(seeded_app_fresh, edge_on, signing_key):
+    with seeded_app_fresh["client"] as client:
+        r = _post(client, _sign(signing_key) + "a" * edge.MAX_ASSERTION_BYTES)
+    assert r.status_code == 401
+    assert r.json() == {"error": "invalid_edge_assertion"}
+
+
+@pytest.mark.parametrize("name", ["jku", "x5u", "jwk", "x5c"])
+def test_key_pointer_header_is_refused(seeded_app_fresh, edge_on, signing_key, name):
+    now = int(time.time())
+    claims = {"aud": [AUDIENCE], "iss": ISSUER, "email": "analyst@test.com", "sub": "s", "iat": now, "exp": now + 300}
+    value = ["x"] if name == "x5c" else {"kty": "RSA"} if name == "jwk" else "https://evil.example/keys"
+    raw = JsonWebToken(["RS256"]).encode({"alg": "RS256", "kid": KID, name: value}, claims, signing_key)
+    token = raw.decode() if isinstance(raw, bytes) else raw
+    with seeded_app_fresh["client"] as client:
+        r = _post(client, token)
+    assert r.status_code == 401
+    assert r.json() == {"error": "invalid_edge_assertion"}
+
+
+def _mock_jwks_client(monkeypatch, body, status=200):
+    import httpx
+
+    def build(**kwargs):
+        return httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(status, content=body)))
+
+    monkeypatch.setattr("src.net.ssrf_safe_client.build_client", build)
+
+
+def test_oversized_jwks_fails_closed_when_nothing_cached(monkeypatch, signing_key):
+    import json
+
+    key = signing_key.as_dict(is_private=False)
+    padding = "x" * (edge.JWKS_MAX_BYTES + 1)
+    _mock_jwks_client(monkeypatch, json.dumps({"keys": [key], "pad": padding}).encode())
+    edge._jwks_cache.clear()
+    with pytest.raises(edge.EdgeAssertionError):
+        edge._jwks_for(JWKS_URL, KID)
+
+
+def test_jwks_keeps_only_rsa_keys_with_kid(monkeypatch, signing_key):
+    import json
+
+    good = signing_key.as_dict(is_private=False)
+    body = json.dumps({"keys": [{"kty": "oct", "kid": "a", "k": "x"}, {"kty": "RSA", "n": "1", "e": "AQ"}, good]})
+    _mock_jwks_client(monkeypatch, body.encode())
+    assert [k["kid"] for k in edge._fetch_jwks(JWKS_URL)["keys"]] == [KID]
+    _mock_jwks_client(monkeypatch, json.dumps({"keys": [{"kty": "oct", "kid": "a"}]}).encode())
+    with pytest.raises(edge.EdgeAssertionError):
+        edge._fetch_jwks(JWKS_URL)
+
+
+def test_last_good_keys_expire_after_seven_days(monkeypatch, signing_key):
+    jwks = {"keys": [signing_key.as_dict(is_private=False)]}
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(edge, "_clock", lambda: clock["now"])
+    monkeypatch.setattr(edge, "_fetch_jwks", lambda url: jwks)
+    edge._jwks_cache.clear()
+    assert edge._jwks_for(JWKS_URL, KID) == jwks
+
+    def down(url):
+        raise edge.EdgeAssertionError("jwks_unavailable")
+
+    monkeypatch.setattr(edge, "_fetch_jwks", down)
+    clock["now"] += edge.JWKS_MAX_AGE_SECONDS - 10
+    assert edge._jwks_for(JWKS_URL, KID) == jwks
+    clock["now"] += edge.JWKS_TTL_SECONDS
+    with pytest.raises(edge.EdgeAssertionError):
+        edge._jwks_for(JWKS_URL, KID)
+    edge._jwks_cache.clear()
+
+
+def _save_edge(seeded_app, **section):
+    return seeded_app["client"].post(
+        "/api/admin/server-config",
+        json={"sections": {"mcp_edge_identity": section}},
+        headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+    )
+
+
+GOOD_SECTION = {"jwks_url": JWKS_URL, "issuer": ISSUER, "audience": AUDIENCE}
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"jwks_url": "https://203.0.113.5/certs"},
+        {"jwks_url": "https://[2001:db8::1]/certs"},
+        {"jwks_url": "http://team.example.cloudflareaccess.com/certs"},
+        {"jwks_url": "https://user:pw@team.example.cloudflareaccess.com/certs"},
+        {"jwks_url": "https://team.example.cloudflareaccess.com/certs?x=1"},
+        {"issuer": "http://team.example.cloudflareaccess.com"},
+        {"issuer": "https://team.example.cloudflareaccess.com/path"},
+        {"audience": ""},
+        {"audience": "bad aud\n"},
+    ],
+)
+def test_config_save_refuses_unsafe_values(seeded_app, monkeypatch, override):
+    monkeypatch.setattr(edge, "_fetch_jwks", lambda url: {"keys": [{"kid": KID}]})
+    r = _save_edge(seeded_app, **{**GOOD_SECTION, **override})
+    assert r.status_code == 422, r.text
+
+
+def test_config_save_refuses_when_key_fetch_fails(seeded_app, monkeypatch):
+    def down(url):
+        raise edge.EdgeAssertionError("jwks_unavailable")
+
+    monkeypatch.setattr(edge, "_fetch_jwks", down)
+    r = _save_edge(seeded_app, **GOOD_SECTION)
+    assert r.status_code == 422
+    assert "jwks_unavailable" in r.text
+
+
+def test_config_save_accepts_good_values(seeded_app, monkeypatch):
+    fetched = []
+    monkeypatch.setattr(edge, "_fetch_jwks", lambda url: fetched.append(url) or {"keys": [{"kid": KID}]})
+    r = _save_edge(seeded_app, **GOOD_SECTION)
+    assert r.status_code == 200, r.text
+    assert fetched == [JWKS_URL]
+
+
+def test_config_save_without_key_url_does_not_fetch(seeded_app, monkeypatch):
+    def boom(url):
+        raise AssertionError("fetched")
+
+    monkeypatch.setattr(edge, "_fetch_jwks", boom)
+    r = _save_edge(seeded_app, jwks_url="", audience="x")
+    assert r.status_code == 200, r.text
