@@ -2,7 +2,7 @@
 
 - Experimental Copilot conversations use a lightweight model for everyday questions and a stronger model for independent background work. Agent model choices, access, tool approvals and spending limits remain authoritative. Operators enable the default-off Copilot rollout and its durable-turn prerequisites once; people need no model configuration.
 - Create a scoped agent from a conversation, keep talking while its background task runs, send acknowledged task updates and stop each task independently. Interrupted agent creation resumes from its original operation receipt.
-- Background and scheduled results arrive once in their owner's conversation and retain run details, follow-up context and navigation after reopening.
+- Background results arrive once in their owner's conversation and retain run details, follow-up context and navigation after reopening.
 
 ### Changed
 
@@ -11,7 +11,7 @@
 - Routed costs combine recorded physical calls and retain known usage when accounting is incomplete. Durable dispatch intents preserve partial or unavailable accounting after audit retention and for turns with no assistant reply; exports and the CLI show the same distinction.
 - Saved question receipts follow the normal 30-day completed-turn retention period. A retained original message still prevents duplicate admission; retrying after both its message and expired receipt are deleted has no permanent deduplication guarantee.
 
-- General Copilot deployments run their executors in Docker sandboxes. The separate default-off gateway foreground pilot has no operating-system sandbox and does not yet recover unknown executor references after a gateway restart; general deployments keep it disabled.
+- Native Copilot activation uses one rollout switch and validates the complete configuration before saving it. Existing safety controls remain independent; general deployments run their executors in Docker sandboxes.
 
 ### Fixed
 
@@ -22,3 +22,6 @@
 - Existing background-run history stays readable after agent eligibility changes. Empty run lists remain valid for default agents, and delayed fixed-model accounting reconciles into conversation totals.
 - Background admission and task updates recheck authority without acquiring another pooled connection while holding the root transaction lock.
 - Private image upgrades preserve verified runtime identity, and intervening schema migrations preserve earlier Copilot turns and runs.
+- Queued questions, Stop controls, history refreshes and task updates remain consistent after connection interruptions.
+- Permanent conversation or account deletion removes background-work text while preserving accounting totals. Temporary rollout pauses retain result delivery without exhausting its attempts.
+- Native sandbox and matching sidecar readiness are checked before adopting a gateway that depends on their runtime contract; private base overrides support customer registries.

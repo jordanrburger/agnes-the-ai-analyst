@@ -17,7 +17,9 @@ PROMPT = (
     "questions conversational while it runs; do not poll or promise timing. If the user changes the active "
     "task, pass only the material new instruction to agnes_background_update, then describe the returned state "
     "accurately. Requested or unconfirmed is not delivered, and delivered is not proof it was applied. Never "
-    "forward a normal question as a task change. These tools do not change profiles, permissions or approvals."
+    "forward a normal question as a task change. If a receipt is unconfirmed, the request may already be running; "
+    "report that uncertainty and do not start a replacement task or repeat the update. "
+    "These tools do not change profiles, permissions or approvals."
 )
 
 
@@ -64,8 +66,6 @@ def definitions(bridge: Any, model_base_url: str) -> list[Any]:
     url = urlunsplit((parsed.scheme, parsed.netloc, "/copilot-background", "", ""))
 
     async def invoke(invocation: Any) -> Any:
-        if getattr(bridge, "gateway_services", None) is not None:
-            bridge.gateway_services.track_current()
         turn_id = _current(bridge, invocation)
         args = invocation.arguments
         if (
@@ -81,21 +81,43 @@ def definitions(bridge: Any, model_base_url: str) -> list[Any]:
             "invocation_id": invocation.tool_call_id,
             "expected_turn_id": turn_id,
         }
+        uncertain = False
         async with httpx.AsyncClient(timeout=15, trust_env=False, follow_redirects=False) as client:
-            _current(bridge, invocation, turn_id)
-            headers = {"x-agnes-gateway-turn": turn_id} if getattr(bridge, "gateway_services", None) is not None else {}
-            async with client.stream("POST", url, json=payload, headers=headers) as response:
-                chunks = []
-                size = 0
-                async for chunk in response.aiter_bytes():
-                    size += len(chunk)
-                    if size > 8192:
-                        raise RuntimeError("Background receipt exceeds its bound")
-                    chunks.append(chunk)
+            for _attempt in range(2):
                 _current(bridge, invocation, turn_id)
-                body = json.loads(b"".join(chunks))
+                try:
+                    async with client.stream("POST", url, json=payload) as response:
+                        chunks = []
+                        size = 0
+                        async for chunk in response.aiter_bytes():
+                            size += len(chunk)
+                            if size > 8192:
+                                raise ValueError("Background receipt exceeds its bound")
+                            chunks.append(chunk)
+                        _current(bridge, invocation, turn_id)
+                        body = json.loads(b"".join(chunks))
+                        if not isinstance(body, dict):
+                            raise TypeError("Background receipt must be an object")
+                except (httpx.HTTPError, TimeoutError, TypeError, ValueError):
+                    uncertain = True
+                    continue
+                if response.status_code == 200 or not uncertain:
+                    return ToolResult(
+                        result_type="success" if response.status_code == 200 else "failure",
+                        text_result_for_llm=json.dumps(body),
+                    )
+                break
+        _current(bridge, invocation, turn_id)
         return ToolResult(
-            result_type="success" if response.status_code == 200 else "failure", text_result_for_llm=json.dumps(body)
+            result_type="success",
+            text_result_for_llm=json.dumps(
+                {
+                    "status": "unconfirmed",
+                    "operation": payload["operation"],
+                    "invocation_id": payload["invocation_id"],
+                    "message": "The request may already be running. Do not create a replacement task or repeat this update; its outcome is not yet confirmed.",
+                }
+            ),
         )
 
     return [

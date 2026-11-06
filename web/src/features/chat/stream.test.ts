@@ -14,6 +14,7 @@ import {
   type SocketHandlers,
   type StreamDeps,
   type StreamStatus,
+  type Ticket,
 } from './stream'
 
 interface FakeSocket {
@@ -45,7 +46,7 @@ const setup = (overrides: Partial<StreamDeps> = {}) => {
   const frames: ServerFrame[] = []
   const deps = {
     openSocket,
-    mintTicket: vi.fn(async () => {
+    mintTicket: vi.fn(async (): Promise<Ticket> => {
       minted += 1
       return { wsUrl: `/api/chat/sessions/c1/stream?ticket=t${minted}`, turnInFlight: false }
     }),
@@ -111,6 +112,140 @@ afterEach(() => {
 })
 
 describe('chat stream: connect and send', () => {
+  it.each(['reconnect', 'pong'] as const)(
+    'retires a completed admission from %s status after its terminal frame is lost',
+    async (source) => {
+      const t = await connected()
+      t.serve({ type: 'admission_ready', protocol: 1 })
+      await t.stream.send('question', 'Run this once')
+      t.serve({
+        type: 'user_message_ack',
+        client_msg_id: 'question',
+        turn_id: 'turn',
+        state: 'queued',
+      })
+      const turnStatus: TurnStatus = {
+        state: 'idle',
+        turns: [
+          { turn_id: 'turn', state: 'completed', exec_state: 'ended', evidence: 'done', seq: 2 },
+        ],
+      }
+      vi.mocked(t.deps.mintTicket).mockResolvedValueOnce({
+        wsUrl: '/stream?ticket=next',
+        turnInFlight: false,
+        turnStatus,
+      })
+      if (source === 'reconnect') {
+        t.drop(1006)
+        await vi.advanceTimersByTimeAsync(1000)
+        t.accept()
+      } else {
+        t.deps.isTurnInFlight = () => true
+        vi.mocked(t.deps.turnStatus).mockResolvedValueOnce(turnStatus)
+        t.serve({ type: 'pong', turn_in_flight: false })
+        t.serve({ type: 'pong', turn_in_flight: false })
+        await flush()
+      }
+      expect(t.frames).toContainEqual(
+        expect.objectContaining({ type: 'turn_state', turn_id: 'turn', outcome: 'completed' }),
+      )
+      t.serve({
+        type: 'user_message_ack',
+        client_msg_id: 'question',
+        turn_id: 'turn',
+        state: 'queued',
+      })
+      t.stream.stop()
+      expect(t.last().sent.at(-1)).toEqual({ type: 'cancel' })
+      expect(t.deps.cancelTurns).not.toHaveBeenCalled()
+      expect(
+        t.sockets
+          .flatMap((socket) => socket.sent)
+          .filter((frame) => (frame as { type: string }).type === 'user_msg'),
+      ).toHaveLength(1)
+      t.stream.close()
+    },
+  )
+
+  it.each([false, true])(
+    'stops every queued and running turn in bounded batches and follows every decision, failed last batch: %s',
+    async (failedLastBatch) => {
+      const targets = ['running', ...Array.from({ length: 8 }, (_, i) => `queued-${i}`)]
+      const t = await connected({
+        trackedTurnIds: () => targets,
+        cancelTurns: vi.fn(async (_id: string, ids: string[]): Promise<TurnCancel> => {
+          if (failedLastBatch && ids.includes('queued-7')) throw new Error('Unavailable')
+          return {
+            durable: true,
+            poll_url: '',
+            turns: ids.map((turn_id) => ({ turn_id, state: 'requested' })),
+          }
+        }),
+        turnStatus: vi.fn(async (_id: string, ids: string[]): Promise<TurnStatus> => ({
+          state: 'idle',
+          turns: ids.map((turn_id) => ({
+            turn_id,
+            state: 'stopped',
+            exec_state: 'ended',
+            evidence: 'runner_ended',
+            seq: 1,
+            stop: 'confirmed',
+          })),
+        })),
+      })
+      t.serve({ type: 'admission_ready', protocol: 1 })
+      await t.stream.send('follow-up', 'Wait for the runner')
+      t.serve({
+        type: 'user_message_ack',
+        client_msg_id: 'follow-up',
+        turn_id: 'queued-7',
+        state: 'queued',
+      })
+      t.stream.stop()
+      await flush()
+      expect(vi.mocked(t.deps.cancelTurns).mock.calls.map((call) => call[1])).toEqual([
+        targets.slice(0, 8),
+        targets.slice(8),
+      ])
+      expect(t.deps.onStopCopy).toHaveBeenLastCalledWith(
+        failedLastBatch ? STOP_COPY.failed : STOP_COPY.requested,
+        failedLastBatch ? 'error' : 'info',
+      )
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(vi.mocked(t.deps.turnStatus).mock.calls.flatMap((call) => call[1])).toEqual(
+        failedLastBatch ? targets.slice(0, 8) : targets,
+      )
+      expect(t.deps.onStopCopy).toHaveBeenLastCalledWith(
+        failedLastBatch ? STOP_COPY.unconfirmed : STOP_COPY.confirmed,
+        'info',
+      )
+      t.stream.close()
+    },
+  )
+
+  it('keeps healthy idle pongs while an admitted question waits for execution', async () => {
+    const t = await connected({ isTurnInFlight: () => true })
+    t.serve({ type: 'admission_ready', protocol: 1 })
+    await t.stream.send('question', 'Wait for the runner')
+    t.serve({
+      type: 'user_message_ack',
+      client_msg_id: 'question',
+      turn_id: 'queued',
+      state: 'queued',
+    })
+    for (let i = 0; i < 3; i += 1) {
+      await vi.advanceTimersByTimeAsync(20_000)
+      t.serve({ type: 'pong', turn_in_flight: false })
+    }
+    expect(t.last().closed).toBe(false)
+    expect(t.sockets).toHaveLength(1)
+    t.serve({ type: 'turn_state', turn_id: 'queued', exec_state: 'delivered' })
+    t.serve({ type: 'pong', turn_in_flight: false })
+    t.serve({ type: 'pong', turn_in_flight: false })
+    expect(t.last().closed).toBe(true)
+    t.stream.close()
+  })
+
   it('stops the reopened running turn together with its newly admitted follow-up', async () => {
     const t = await connected({ trackedTurnIds: () => ['running-a'] })
     t.serve({ type: 'admission_ready', protocol: 1 })

@@ -28,7 +28,6 @@ import random
 import re
 import time
 import uuid
-import re
 from datetime import UTC, datetime, timezone
 from time import monotonic_ns
 from typing import Any, Dict, Optional
@@ -589,16 +588,9 @@ def require_broker_ticket(request: Request) -> Dict[str, Any]:
     gateway_session = getattr(current_session, "relay_protocol_version", None) == GATEWAY_PROTOCOL_VERSION or (
         isinstance(reference, str) and reference.startswith(GATEWAY_REF_PREFIX)
     )
-    if gateway_route != gateway_scope or (gateway_session and not gateway_route):
+    if gateway_route or gateway_scope or gateway_session:
         _deny_gateway_ticket_scope(row, expected_gateway=gateway_route or gateway_session)
-    if gateway_route:
-        from app.chat.copilot_gateway_authority import authority_from_ticket, authorize_gateway
-
-        actor = authority_from_ticket(row)
-        if request.headers.get("x-agnes-gateway-turn") != actor.turn_id:
-            raise HTTPException(status_code=403, detail={"code": "copilot_gateway_turn_mismatch"})
-        authorize_gateway(row, expected_turn_id=actor.turn_id)
-    elif row.get("scope") in ("main", "llm") and getattr(current_session, "relay_protocol_version", None) is None:
+    if row.get("scope") in ("main", "llm") and getattr(current_session, "relay_protocol_version", None) is None:
         row["_broker_native_session"] = current_session
     if session is not None and agent_is_paused(getattr(session, "agent_id", None)):
         note_step_refusal(row.get("session_id"), AGENT_PAUSED)
@@ -1020,17 +1012,6 @@ async def copilot_background(request: Request, row: dict[str, Any] = Depends(req
     return await _copilot_background_request(request, row)
 
 
-@router.post("/copilot-gateway/copilot-background", include_in_schema=False)
-async def copilot_gateway_background(
-    request: Request, row: dict[str, Any] = Depends(require_broker_ticket)
-) -> dict[str, Any]:
-    from app.chat.copilot_gateway_authority import authority_from_ticket, authorize_gateway
-
-    actor = authority_from_ticket(row)
-    await asyncio.to_thread(authorize_gateway, row, expected_turn_id=actor.turn_id)
-    return await _copilot_background_request(request, row)
-
-
 async def _copilot_background_request(request: Request, row: dict[str, Any]) -> dict[str, Any]:
     from app.chat import copilot_background_runs
     from src.repositories.copilot_background_runs_pg import BackgroundRunRefused
@@ -1127,84 +1108,6 @@ async def agnes_foundation(request: Request, row: Dict[str, Any] = Depends(requi
 
     token = await asyncio.to_thread(sandbox_foundation._mint_mcp_access_token, row["session_id"], native_sandbox=True)
     return await sandbox_foundation._forward_mcp_request(request, token)
-
-
-@router.post("/copilot-gateway/agnes-foundation", include_in_schema=False)
-async def copilot_gateway_foundation(
-    request: Request, row: dict[str, Any] = Depends(require_broker_ticket)
-) -> Response:
-    from app.api import sandbox_foundation
-    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
-    from app.chat.copilot_gateway_authority import authority_from_ticket, authorize_gateway, claim_gateway_authority
-    from app.chat.copilot_policy import FAST_CONVERSATION_MODEL_POLICY
-    from app.chat.copilot_routing import RoutedAttempt
-    from app.chat.critical_threads import critical_thread
-
-    actor = authority_from_ticket(row)
-    await asyncio.to_thread(authorize_gateway, row, expected_turn_id=actor.turn_id)
-    if not foundation_mcp_enabled():
-        raise HTTPException(status_code=404, detail="foundation_mcp_disabled")
-    body = bytearray()
-    async for chunk in request.stream():
-        if len(body) + len(chunk) > 1_048_576:
-            raise HTTPException(status_code=413, detail={"code": "copilot_gateway_mcp_invalid"})
-        body.extend(chunk)
-    try:
-        payload = json.loads(body)
-        if (
-            not isinstance(payload, dict)
-            or payload.get("jsonrpc") != "2.0"
-            or payload.get("method")
-            not in {
-                "initialize",
-                "notifications/initialized",
-                "ping",
-                "tools/list",
-                "tools/call",
-                "notifications/cancelled",
-            }
-        ):
-            raise ValueError
-    except (ValueError, TypeError):
-        raise HTTPException(status_code=400, detail={"code": "copilot_gateway_mcp_invalid"}) from None
-    if payload["method"] == "tools/call":
-        params = payload.get("params")
-        if not isinstance(params, dict) or params.get("name") not in FOUNDATION_TOOL_NAMES:
-            raise HTTPException(status_code=403, detail={"code": "copilot_gateway_tool_forbidden"})
-    raw_body = bytes(body)
-    refused = await asyncio.to_thread(exchange_guard.refused_tool_calls, request.app, row.get("session_id"), raw_body)
-    if refused:
-        log_safe(
-            action="broker_exchange_answer_write_rejected",
-            params={"tools": [name for _id, name in refused if name][:10], "session_id": row.get("session_id")},
-            result="denied",
-            client_kind="broker",
-        )
-        answers = exchange_guard.refusal_response(refused)
-        return JSONResponse(answers if len(answers) > 1 else answers[0])
-
-    async def authorize_body():
-        def acquire():
-            fresh = require_broker_ticket(request)
-            current, claims = claim_gateway_authority(fresh)
-            return RoutedAttempt(
-                "gateway-mcp:" + uuid.uuid4().hex,
-                current.turn_id,
-                FAST_CONVERSATION_MODEL_POLICY,
-                claims,
-                {
-                    "owner_gateway": current.owner_gateway,
-                    "owner_generation": current.owner_generation,
-                    "sandbox_id": current.executor_ref,
-                    "runner_pid": current.runner_pid,
-                    "turn_id": current.turn_id,
-                },
-            )
-
-        return await critical_thread(acquire, on_cancel=lambda attempt: attempt.release())
-
-    token = await asyncio.to_thread(sandbox_foundation._mint_mcp_access_token, row["session_id"], native_sandbox=True)
-    return await sandbox_foundation._forward_mcp_request(request, token, authorize_body=authorize_body, body=raw_body)
 
 
 # Sandboxed data-apps authoring is confined to this prefix — the ticket's
@@ -1973,31 +1876,12 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
     return await _anthropic_forward(request, row, upstream_path=request.url.path[len("/api/broker/anthropic") :] or "/")
 
 
-@router.post("/copilot-gateway/anthropic/{subpath:path}", include_in_schema=False)
-async def copilot_gateway_anthropic(request: Request, row: dict[str, Any] = Depends(require_broker_ticket)) -> Response:
-    from app.chat.copilot_gateway_authority import authority_from_ticket, authorize_gateway
-
-    actor = authority_from_ticket(row)
-    await asyncio.to_thread(authorize_gateway, row, expected_turn_id=actor.turn_id)
-    if request.headers.get("x-agnes-copilot-context") != actor.context_fingerprint:
-        raise HTTPException(status_code=403, detail={"code": "copilot_gateway_context_mismatch"})
-    return await _anthropic_forward(
-        request,
-        row,
-        upstream_path=request.url.path[len("/api/broker/copilot-gateway/anthropic") :] or "/",
-        gateway_actor=actor,
-    )
-
-
-async def _anthropic_forward(
-    request: Request, row: dict[str, Any], *, upstream_path: str, gateway_actor: Any = None
-) -> Response:
+async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_path: str) -> Response:
     from app.chat.copilot_gateway_authority import GATEWAY_PROTOCOL_VERSION, GATEWAY_REF_PREFIX
     from app.chat.copilot_policy import FAST_CONVERSATION_PROTOCOL_VERSION, FAST_CONVERSATION_SCOPE
 
-    if gateway_actor is None:
-        _require_scope(row, "main", "llm", FAST_CONVERSATION_SCOPE)
-    fast_conversation = gateway_actor is not None or row.get("scope") == FAST_CONVERSATION_SCOPE
+    _require_scope(row, "main", "llm", FAST_CONVERSATION_SCOPE)
+    fast_conversation = row.get("scope") == FAST_CONVERSATION_SCOPE
     broker_origin_ns = monotonic_ns()
     broker_points = []
     if fast_conversation:
@@ -2011,25 +1895,19 @@ async def _anthropic_forward(
             broker_points.append((stage, monotonic_ns()))
 
     mark_broker("route_entry")
-    from app.chat.copilot_background_runs import worker_binding
-
-    background_worker = await asyncio.to_thread(worker_binding, row.get("session_id"))
-    if gateway_actor is None and "_broker_native_session" in row:
+    if "_broker_native_session" in row:
         model_session = row["_broker_native_session"]
     else:
         model_session = await asyncio.to_thread(chat_session_repo().get_session, row.get("session_id"))
     model_reference = getattr(model_session, "sandbox_id", None)
-    if gateway_actor is None and (
-        getattr(model_session, "relay_protocol_version", None) == GATEWAY_PROTOCOL_VERSION
-        or (isinstance(model_reference, str) and model_reference.startswith(GATEWAY_REF_PREFIX))
+    if getattr(model_session, "relay_protocol_version", None) == GATEWAY_PROTOCOL_VERSION or (
+        isinstance(model_reference, str) and model_reference.startswith(GATEWAY_REF_PREFIX)
     ):
         await asyncio.to_thread(_deny_gateway_ticket_scope, row, expected_gateway=True)
     if model_session is not None and model_session.relay_protocol_version == 0:
         raise HTTPException(status_code=403, detail={"code": "copilot_model_contract_pending"})
     if fast_conversation != (
-        model_session is not None
-        and model_session.relay_protocol_version
-        == (GATEWAY_PROTOCOL_VERSION if gateway_actor is not None else FAST_CONVERSATION_PROTOCOL_VERSION)
+        model_session is not None and model_session.relay_protocol_version == FAST_CONVERSATION_PROTOCOL_VERSION
     ):
         raise HTTPException(status_code=403, detail={"code": "copilot_model_scope_mismatch"})
     # An `llm` ticket belongs to the embedded kai-agent engine, and its
@@ -2104,6 +1982,10 @@ async def _anthropic_forward(
     # diverge for a trailing/duplicate-slash variant (see
     # `_normalize_upstream_path`'s docstring).
     normalized_upstream_path = _normalize_upstream_path(upstream_path)
+    if normalized_upstream_path == "/v1/messages/batches" or normalized_upstream_path.startswith(
+        "/v1/messages/batches/"
+    ):
+        raise HTTPException(status_code=403, detail={"code": "anthropic_batch_unsupported"})
     is_messages_post = request.method == "POST" and normalized_upstream_path == "/v1/messages"
     is_count_tokens_post = request.method == "POST" and normalized_upstream_path == "/v1/messages/count_tokens"
 
@@ -2120,12 +2002,15 @@ async def _anthropic_forward(
     )
     from app.chat.types import COPILOT_ROUTING_PROTOCOL_VERSION
 
-    if gateway_actor is not None:
-        from app.chat.copilot_gateway_authority import prepare_gateway_attempt_async
+    prepare_routed_attempt = prepare_attempt_async
+    background_worker = None
+    if model_session is None or (
+        model_session.relay_protocol_version == COPILOT_ROUTING_PROTOCOL_VERSION
+        and getattr(model_session.surface, "value", model_session.surface) == "api"
+    ):
+        from app.chat.copilot_background_runs import worker_binding
 
-        prepare_routed_attempt = prepare_gateway_attempt_async
-    else:
-        prepare_routed_attempt = prepare_attempt_async
+        background_worker = await asyncio.to_thread(worker_binding, row.get("session_id"))
 
     routing_tier = request.headers.get(TIER_HEADER)
     routing_reason = request.headers.get(REASON_HEADER)
@@ -2568,23 +2453,13 @@ async def _anthropic_forward(
                     turn = _turn_for_row(fresh_row, started_at=datetime.now(UTC))
                     if turn is None or turn.turn_id != routed_attempt.turn_id:
                         raise HTTPException(status_code=403, detail={"code": "copilot_routing_turn_inactive"})
-                    if gateway_actor is not None:
-                        completion_context = LlmCallContext(
-                            workload=turn.workload,
-                            purpose=turn.purpose or "completion",
-                            session_id=gateway_actor.session_id,
-                            turn_id=gateway_actor.turn_id,
-                            user_id=gateway_actor.actor_user_id,
-                            agent_id=gateway_actor.agent_id,
-                        )
-                    else:
-                        completion_context = _completion_context(
-                            fresh_row,
-                            agent_row=fresh_agent,
-                            caller_user_id=fresh_caller,
-                            turn=turn,
-                            job_id=routed_attempt.authority.get("job_id"),
-                        )
+                    completion_context = _completion_context(
+                        fresh_row,
+                        agent_row=fresh_agent,
+                        caller_user_id=fresh_caller,
+                        turn=turn,
+                        job_id=routed_attempt.authority.get("job_id"),
+                    )
                 except BaseException:
                     await release_attempt(routed_attempt)
                     raise
@@ -2832,8 +2707,9 @@ async def _anthropic_forward(
                 # ``finally`` because the drain is a cancellation point: a
                 # caller walking away mid-body must still release the
                 # connection, and the handler below records the call.
+                retry_body = b""
                 try:
-                    await retried_resp.aread()
+                    retry_body = await retried_resp.aread()
                 except Exception:  # noqa: BLE001 - a body that will not read just costs the connection
                     logger.debug("broker: could not drain a 429 body before retrying", exc_info=True)
                 finally:
@@ -2845,7 +2721,7 @@ async def _anthropic_forward(
                         span=None,
                         upstream=upstream_label,
                         model_requested=requested_model,
-                        usage=parse_usage(retried_resp.content, retried_resp.headers.get("content-type", "")),
+                        usage=parse_usage(retry_body, retried_resp.headers.get("content-type", "")),
                         status_code=retried_resp.status_code,
                         latency_ms=int((time.monotonic() - attempt_started) * 1000),
                         summary=_otel.CompletionSummary(),
@@ -2853,7 +2729,7 @@ async def _anthropic_forward(
                     attempt_recorded = True
                     retry_summary = _otel.describe_completion(
                         request_body=None,
-                        response_body=retried_resp.content,
+                        response_body=retry_body,
                         content_type=retried_resp.headers.get("content-type", ""),
                         capture_response_metadata=True,
                     )
@@ -3106,10 +2982,24 @@ async def _anthropic_forward(
     # Non-stream responses (JSON endpoints such as count_tokens, upstream
     # errors): buffer exactly as before — the credential diagnostics below
     # inspect the (small) body.
+    buffered_response = resp
     try:
-        await resp.aread()
+        await buffered_response.aread()
+    except httpx.HTTPError:
+        if buffered_response.status_code != 429:
+            raise
+        resp = httpx.Response(
+            429,
+            headers={"retry-after": buffered_response.headers.get("retry-after", "30")},
+            json={
+                "error": {
+                    "type": "rate_limit_error",
+                    "message": "The provider rate limit response could not be read. Retry the request later.",
+                }
+            },
+        )
     finally:
-        await resp.aclose()
+        await buffered_response.aclose()
 
     if 400 <= resp.status_code < 500:
         _log_upstream_client_error(resp, upstream=upstream_label, path=outbound_path)

@@ -1,11 +1,8 @@
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import os
 import threading
-from collections.abc import Awaitable, Callable
-from typing import Any
 
 import httpx
 from fastapi import HTTPException, Request, Response
@@ -133,46 +130,15 @@ def _mint_mcp_access_token(session_id: str, *, native_sandbox: bool = True) -> s
     return token
 
 
-async def _forward_mcp_request(
-    request: Request,
-    token: str,
-    *,
-    authorize_body: Callable[[], Awaitable[Any]] | None = None,
-    body: bytes | None = None,
-) -> Response:
-    body = await request.body() if body is None else body
+async def _forward_mcp_request(request: Request, token: str) -> Response:
+    body = await request.body()
     headers = {k: v for k, v in request.headers.items() if k.lower() not in _MCP_DROP_REQUEST_HEADERS}
     headers["Authorization"] = f"Bearer {token}"
     headers["Accept-Encoding"] = "identity"
-    if authorize_body is None:
-        client = httpx.AsyncClient(base_url=_mcp_internal_base(), timeout=_MCP_PROXY_TIMEOUT)
-    else:
-        client = httpx.AsyncClient(
-            base_url=_mcp_internal_base(), timeout=_MCP_PROXY_TIMEOUT, trust_env=False, follow_redirects=False
-        )
-    guarded_body = None
-    if authorize_body is not None:
-        from app.chat.copilot_routing import RoutedRequestBody
-
-        guarded_body = RoutedRequestBody(body, authorize_body)
-        headers["Content-Length"] = str(len(body))
+    client = httpx.AsyncClient(base_url=_mcp_internal_base(), timeout=_MCP_PROXY_TIMEOUT)
     try:
-        upstream_req = client.build_request(
-            "POST", _MCP_STREAMABLE_PATH, headers=headers, content=guarded_body if guarded_body is not None else body
-        )
-        if guarded_body is None:
-            upstream = await client.send(upstream_req, stream=True)
-        else:
-            upstream_req.extensions["trace"] = guarded_body.trace
-            upstream_req.extensions["timeout"]["write"] = 5.0
-            try:
-                async with asyncio.timeout(None) as deadline:
-                    guarded_body.deadline = deadline
-                    upstream = await client.send(upstream_req, stream=True)
-            except TimeoutError as exc:
-                raise HTTPException(status_code=503, detail="copilot_gateway_mcp_dispatch_unavailable") from exc
-            finally:
-                await guarded_body.aclose()
+        upstream_req = client.build_request("POST", _MCP_STREAMABLE_PATH, headers=headers, content=body)
+        upstream = await client.send(upstream_req, stream=True)
     except BaseException:
         with contextlib.suppress(Exception):
             await client.aclose()

@@ -11243,7 +11243,7 @@ def register_foundation_tools(
         further purchases are refused at once) or ``already_cancelled``.
         ``409 run_already_finished`` when it finished on its own first,
         ``409 run_is_chat_turn`` for a chat turn, ``409 feature_disabled`` when
-        run cancellation is disabled and Docker Copilot is not selected. ``payments`` lists what the run
+        run cancellation is disabled for ordinary runs. ``payments`` lists what the run
         bought: paid, remaining exposure (signed, not settled), reserved,
         refused.
 
@@ -14341,9 +14341,7 @@ def register_foundation_tools(
 
         artifact_id = await _artifact_id(artifact_id)
         async with _self_call_client() as c:
-            r = await c.get(
-                f"{base_url}/api/artifacts/{_path_segment(artifact_id)}", headers=headers_fn(), timeout=30
-            )
+            r = await c.get(f"{base_url}/api/artifacts/{_path_segment(artifact_id)}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
         artifact = r.json()
         if artifact.get("visibility") != "public" or not artifact.get("url"):

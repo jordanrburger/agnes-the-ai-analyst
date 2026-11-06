@@ -269,9 +269,14 @@ export const useChatSession = ({
   const [toolsNotes, setToolsNotes] = useState<Readonly<Record<string, ToolsSnapshot>>>({})
   const [steeringCapability, setSteeringCapability] = useState({ chatId, supported: false })
   const [steeringPending, setSteeringPending] = useState(false)
-  const steering = useRef<{ chatId: string; id: string; text: string; persisted: boolean } | null>(
-    null,
-  )
+  const steering = useRef<{
+    chatId: string
+    id: string
+    text: string
+    turnId: string
+    persisted: boolean
+    unconfirmed?: boolean
+  } | null>(null)
   const live = useRef({
     state,
     brand,
@@ -308,6 +313,30 @@ export const useChatSession = ({
   const olderLoaded = useRef(false)
   const prewarmed = useRef(new Map<string, number>())
   const ownLine = useRef<string | null>(null)
+  const mounted = useRef(true)
+  const historyRequest = useRef(0)
+  const deferred = useRef(new Set<ReturnType<typeof setTimeout>>())
+
+  const defer = useCallback((id: string, run: () => void, delay: number) => {
+    const timer = setTimeout(() => {
+      deferred.current.delete(timer)
+      if (mounted.current && live.current.chatId === id) run()
+    }, delay)
+    deferred.current.add(timer)
+  }, [])
+
+  const readHistory = useCallback(async (id: string) => {
+    const request = ++historyRequest.current
+    const current = () =>
+      mounted.current && live.current.chatId === id && request === historyRequest.current
+    try {
+      const page = await live.current.client.messages(id, live.current.newestFirst === true)
+      return current() ? page : null
+    } catch (error: unknown) {
+      if (current()) throw error
+      return null
+    }
+  }, [])
 
   useEffect(() => {
     live.current = {
@@ -389,12 +418,24 @@ export const useChatSession = ({
   const receiveSteering = useCallback(
     (
       id: string,
-      outcome: Pick<SteeringOutcome, 'client_msg_id' | 'status' | 'reason'>,
+      outcome: Pick<SteeringOutcome, 'client_msg_id' | 'status' | 'reason'> & {
+        message_id?: string | null
+      },
       persisted: boolean,
     ) => {
       const pending = steering.current
       if (!pending || pending.chatId !== id || pending.id !== outcome.client_msg_id) return
       if (persisted) pending.persisted = true
+      const settled =
+        pending.unconfirmed && (outcome.status === 'requested' || outcome.status === 'unconfirmed')
+      if (outcome.status === 'unconfirmed') pending.unconfirmed = true
+      dispatch({
+        type: 'frame',
+        frame: { type: 'steer_result', turn_id: pending.turnId, ...outcome },
+        now: Date.now(),
+        brand: live.current.brand,
+      })
+      if (settled) return
       if (outcome.status === 'requested') {
         setLine({ text: 'Update requested — waiting for the agent', tone: 'info' })
         return
@@ -428,7 +469,8 @@ export const useChatSession = ({
       for (const row of messages) {
         if (row.role !== 'user' || row.client_msg_id !== `steer:${pending.id}`) continue
         for (const part of row.parts ?? []) {
-          if (part.type === 'text' && part.steering) receiveSteering(id, part.steering, true)
+          if (part.type === 'text' && part.steering)
+            receiveSteering(id, { ...part.steering, message_id: row.id }, true)
         }
       }
     },
@@ -481,8 +523,8 @@ export const useChatSession = ({
   const reconcile = useCallback(
     async (id: string): Promise<boolean> => {
       try {
-        const page = await live.current.client.messages(id, live.current.newestFirst === true)
-        if (live.current.chatId !== id) return true
+        const page = await readHistory(id)
+        if (!page) return true
         reconcileSteering(id, page.messages)
         if (historyFingerprint(page.messages) === fingerprint.current) return true
         if (live.current.state.turnInFlight || hasSending(live.current.state)) {
@@ -497,7 +539,7 @@ export const useChatSession = ({
         return false
       }
     },
-    [applyHistory, handleAccess, reconcileSteering],
+    [applyHistory, handleAccess, reconcileSteering, readHistory],
   )
 
   const restorePending = useCallback(
@@ -537,13 +579,13 @@ export const useChatSession = ({
           ownLine.current = HISTORY_RETRY_WAIT
           setLine({ text: HISTORY_RETRY_WAIT, tone: 'info' })
         }
-        setTimeout(() => retryHistory(id, quiet), BUSY_RETRY_MS)
+        defer(id, () => retryHistory(id, quiet), BUSY_RETRY_MS)
         return
       }
       const clearWait = () => setLine((prev) => (prev?.text === HISTORY_RETRY_WAIT ? null : prev))
-      live.current.client.messages(id, live.current.newestFirst === true).then(
+      readHistory(id).then(
         (page) => {
-          if (live.current.chatId !== id) return
+          if (!page) return
           historyFailed.current = null
           clearWait()
           setTopNotice(null)
@@ -562,7 +604,7 @@ export const useChatSession = ({
         },
       )
     },
-    [applyHistory, handleAccess],
+    [applyHistory, handleAccess, defer, readHistory],
   )
 
   const loadOlder = useCallback(() => {
@@ -651,11 +693,14 @@ export const useChatSession = ({
       },
       onRefused: (error) => handlers.current.handleAccess(error),
       onTurnOutcome: (turn) => {
+        const id = live.current.chatId
+        if (id) holder.stream?.noteTurnStatus(id, { state: 'idle', turns: [turn] })
         const copy = turn.stop || turn.state === 'stopped' ? null : TURN_OUTCOME_COPY[turn.state]
         if (copy) setLine({ text: copy, tone: 'info' })
       },
       onStopTurns: (turns, id) => {
         if (live.current.chatId !== id) return
+        holder.stream?.noteTurnStatus(id, { state: 'idle', turns })
         noteStops(stopEntries(turns))
         dispatch({ type: 'turnStatus', turns })
       },
@@ -678,12 +723,19 @@ export const useChatSession = ({
       turnStatus: (id, turnIds) => live.current.client.status(id, turnIds),
       trackedTurnIds: (id) => watcher.trackedIds(id),
       isTurnInFlight: () => live.current.state.turnInFlight,
+      isExecutionInFlight: () =>
+        !!live.current.state.activeTurnId ||
+        live.current.state.items.some(
+          (item) => item.kind === 'message' && item.message.streaming === true,
+        ),
       onFrame: (frame) => handlers.current.onFrame(frame),
       onFullRefresh: () => {
         const id = live.current.chatId
         if (!id) return
-        live.current.client.messages(id, live.current.newestFirst === true).then(
-          (page) => handlers.current.applyHistory(id, page),
+        readHistory(id).then(
+          (page) => {
+            if (page) handlers.current.applyHistory(id, page)
+          },
           (error: unknown) => {
             if (!handlers.current.handleAccess(error)) {
               setLine({ text: `Could not load history: ${errorMessage(error)}`, tone: 'warn' })
@@ -693,6 +745,13 @@ export const useChatSession = ({
       },
       onStatus: (status) => {
         if (status.phase === 'closed' || status.phase === 'failed' || status.phase === 'readOnly') {
+          const pending = steering.current
+          if (pending)
+            receiveSteering(
+              pending.chatId,
+              { client_msg_id: pending.id, status: 'unconfirmed' },
+              false,
+            )
           setPreparationPending(false)
           if (preparationTimer.current !== null) clearTimeout(preparationTimer.current)
           preparationTimer.current = null
@@ -780,6 +839,12 @@ export const useChatSession = ({
           void reconcile(id)
         }
         break
+      case 'context_cleared':
+        historyRequest.current += 1
+        if (id) queryClient.removeQueries({ queryKey: historyKey(id), exact: true })
+        setLoading(false)
+        setRevalidating(false)
+        break
       case 'steer_result': {
         if (id) receiveSteering(id, frame, !!frame.message_id)
         break
@@ -816,19 +881,15 @@ export const useChatSession = ({
         }
         live.current.journeys.cancel('chat_first_token')
         break
+      case 'cancelled':
       case 'done':
         if (steering.current?.chatId === id) {
-          setSteeringPending(false)
-          steering.current = null
-          setLine({
-            text: 'Update not confirmed. Check the answer before sending it again.',
-            tone: 'warn',
-          })
+          receiveSteering(id, { client_msg_id: steering.current.id, status: 'unconfirmed' }, false)
         }
         live.current.journeys.end('chat_first_token')
         void queryClient.invalidateQueries({ queryKey: ['chat', 'sessions'] })
         document.dispatchEvent(new CustomEvent('agnes:turn-end'))
-        if (id && historyFailed.current === id) setTimeout(() => retryHistory(id, true), 1000)
+        if (id && historyFailed.current === id) defer(id, () => retryHistory(id, true), 1000)
         break
       case 'turn_state':
         handleTurnState(frame)
@@ -843,6 +904,12 @@ export const useChatSession = ({
   const handleTurnState = (frame: Extract<ServerFrame, { type: 'turn_state' }>) => {
     const id = live.current.chatId
     if (!id) return
+    if (
+      steering.current?.chatId === id &&
+      steering.current.turnId === frame.turn_id &&
+      (frame.outcome || frame.stop === 'confirmed')
+    )
+      receiveSteering(id, { client_msg_id: steering.current.id, status: 'unconfirmed' }, false)
     if (frame.stop) {
       stream.noteStops([
         { turn_id: frame.turn_id, stop: frame.stop, state: frame.outcome ?? undefined },
@@ -861,7 +928,7 @@ export const useChatSession = ({
         busy: live.current.state.turnInFlight || stream.pendingCount() > 0,
       })
       if (action === 'now') void reconcile(id)
-      if (action === 'defer') setTimeout(attempt, TURN_STATE_DEFER_MS)
+      if (action === 'defer') defer(id, attempt, TURN_STATE_DEFER_MS)
     }
     attempt()
   }
@@ -870,7 +937,17 @@ export const useChatSession = ({
     handlers.current = { reconcile, handleAccess, applyHistory, notice, onFrame }
   })
 
-  useEffect(() => () => stream.close(), [stream])
+  useEffect(() => {
+    mounted.current = true
+    const timers = deferred.current
+    return () => {
+      mounted.current = false
+      historyRequest.current += 1
+      for (const timer of timers) clearTimeout(timer)
+      timers.clear()
+      stream.close()
+    }
+  }, [stream])
 
   useEffect(() => {
     const onBackgroundResult = (event: Event) => {
@@ -926,7 +1003,7 @@ export const useChatSession = ({
           text: HISTORY_COPY.failed,
           action: { label: 'Retry', run: () => retryHistory(id, false) },
         })
-        setTimeout(() => retryHistory(id, true), HISTORY_RETRY_MS)
+        defer(id, () => retryHistory(id, true), HISTORY_RETRY_MS)
         recheck.current = true
         void stream.open(id)
         return
@@ -949,7 +1026,7 @@ export const useChatSession = ({
         RESTORE_COPY.failedToast,
       )
     },
-    [expire, leaveWith, retryHistory, stream],
+    [expire, leaveWith, retryHistory, stream, defer],
   )
 
   const modeKnown = newestFirst !== null
@@ -957,6 +1034,9 @@ export const useChatSession = ({
   useEffect(() => {
     live.current.chatId = chatId
     if (created.current === chatId && chatId !== null) return
+    historyRequest.current += 1
+    for (const timer of deferred.current) clearTimeout(timer)
+    deferred.current.clear()
     dispatch({ type: 'reset' })
     stream.close()
     watcher.stop()
@@ -991,9 +1071,9 @@ export const useChatSession = ({
       setLoading(false)
       setRevalidating(true)
     } else setLoading(true)
-    live.current.client.messages(chatId, live.current.newestFirst === true).then(
+    readHistory(chatId).then(
       (page) => {
-        if (cancelled) return
+        if (cancelled || !page) return
         applyHistory(chatId, page)
         setLoading(false)
         setRevalidating(false)
@@ -1018,6 +1098,7 @@ export const useChatSession = ({
     applyHistory,
     restorePending,
     historyFailure,
+    readHistory,
   ])
 
   const sendRef = useRef<
@@ -1313,7 +1394,13 @@ export const useChatSession = ({
         })
         return false
       }
-      steering.current = { chatId: id, id: clientMsgId, text, persisted: false }
+      steering.current = {
+        chatId: id,
+        id: clientMsgId,
+        text,
+        turnId: steeringTurnId,
+        persisted: false,
+      }
       setSteeringPending(true)
       setLine({ text: 'Update requested — waiting for the agent', tone: 'info' })
       dispatch({

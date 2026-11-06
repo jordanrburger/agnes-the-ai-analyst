@@ -162,11 +162,7 @@ def _model_request_handler(bridge: Any) -> Any:
 
     class ModelRequestHandler(CopilotRequestHandler):
         async def send_request(self, request: Any, context: Any) -> Any:
-            if bridge.gateway_services is not None:
-                bridge.gateway_services.track_current()
             entered_ns = time.monotonic_ns()
-            gateway_turn = bridge.turn_id
-            gateway_context = bridge.context_fingerprint
             trace_at_entry: dict[str, Any] | None = getattr(bridge, "turn_timing", None)
             body = await request.aread()
             relay = urlsplit(bridge.provider_config()["base_url"])
@@ -214,10 +210,6 @@ def _model_request_handler(bridge: Any) -> Any:
                     )
             except (ValueError, UnicodeDecodeError):
                 allowed = False
-            if bridge.gateway_services is not None:
-                request.headers["x-agnes-copilot-context"] = gateway_context
-                request.headers["x-agnes-gateway-turn"] = gateway_turn or ""
-                allowed = allowed and bool(gateway_turn) and gateway_turn == bridge.turn_id
             status = 403
             error_type = "permission_error"
             message = "The model request is outside this turn's authorized provider and model"
@@ -303,11 +295,7 @@ def _model_request_handler(bridge: Any) -> Any:
                 )
 
             eligible = current_request()
-            response = (
-                await bridge.gateway_services.http_client.send(request, stream=True)
-                if bridge.gateway_services is not None
-                else await super().send_request(request, context)
-            )
+            response = await super().send_request(request, context)
             refusal = response.headers.get("x-agnes-budget-refusal")
             if (
                 eligible
@@ -344,7 +332,6 @@ class CopilotBridge:
         self.stop_signal = stop_signal
         self.budget = budget
         self.fast_conversation = fast_conversation
-        self.gateway_services: Any = None
         self.context_fingerprint = ""
         self.background_runs = False
         self.lazy_tools: Any = None
@@ -393,17 +380,17 @@ class CopilotBridge:
         self.maintenance_interrupted = asyncio.Event()
 
     def provider_config(self) -> dict:
-        return self.gateway_services.provider if self.gateway_services is not None else _provider()
+        return _provider()
 
     def configured_servers(self) -> dict:
         from app.chat import runner
 
-        return self.gateway_services.servers if self.gateway_services is not None else runner._agnes_mcp_servers()
+        return runner._agnes_mcp_servers()
 
     def action_mode(self) -> bool:
         from app.chat import runner
 
-        return self.gateway_services is None and runner._action_mode_active()
+        return runner._action_mode_active()
 
     def mark_phase(self, name: str) -> None:
         origin = self.diagnostics.get("runner_origin_ns")
@@ -479,9 +466,7 @@ class CopilotBridge:
         self.approved_calls.clear()
         from app.chat import runner
 
-        self.max_model_calls = (
-            self.gateway_services.max_model_calls if self.gateway_services is not None else runner._max_turns_from_env()
-        )
+        self.max_model_calls = runner._max_turns_from_env()
         self.last_activity = time.monotonic()
         if self.stop_signal is not None:
             self.stop_signal.reset()
@@ -561,8 +546,6 @@ class CopilotBridge:
         )
 
     async def pre_tool(self, data: dict, context: dict) -> dict:
-        if self.gateway_services is not None:
-            self.gateway_services.track_current()
         from app.chat import runner
 
         if data.get("toolName") == _ROUTING_TOOL:
@@ -571,11 +554,6 @@ class CopilotBridge:
             root = root and self.native_session_id is not None and data.get("sessionId") == self.native_session_id
             return {"permissionDecision": "allow" if self.routing_active() and root else "deny"}
         name = canonical_tool(str(data.get("toolName", "")))
-        if self.gateway_services is not None and not self.gateway_services.tool_allowed(str(data.get("toolName", ""))):
-            return {
-                "permissionDecision": "deny",
-                "permissionDecisionReason": "This tool is unavailable in the foreground",
-            }
         if name in {"BackgroundRun", "BackgroundRunUpdate"}:
             root = isinstance(context, dict) and context.get("agent_id", context.get("agentId")) is None
             if (
@@ -659,8 +637,6 @@ class CopilotBridge:
         return PermissionDecisionReject(feedback="Only explicitly gated tools are authorized")
 
     async def ask(self, data: dict, context: dict) -> dict:
-        if self.gateway_services is not None:
-            self.gateway_services.track_current()
 
         if (
             not self.active
@@ -725,8 +701,6 @@ class CopilotBridge:
         self.emit(response)
 
     async def bash(self, invocation: Any) -> Any:
-        if self.gateway_services is not None:
-            raise RuntimeError("Shell execution requires the isolated sandbox")
         from copilot import ToolResult
 
         if self.action_mode():
@@ -796,8 +770,6 @@ class CopilotBridge:
             self.processes.discard(proc)
 
     async def spawn_shell(self, command: str) -> asyncio.subprocess.Process:
-        if self.gateway_services is not None:
-            raise RuntimeError("Shell execution requires the isolated sandbox")
         proc = await asyncio.create_subprocess_exec(
             "bash",
             "-c",
@@ -1240,14 +1212,7 @@ def _session_options(
             **config,
             "type": "local" if config["type"] == "stdio" else config["type"],
             "tools": ["*"],
-            "timeout": int(
-                (
-                    bridge.gateway_services.tool_timeout
-                    if bridge.gateway_services is not None
-                    else float(os.environ.get("AGNES_PER_TOOL_CALL_SECONDS", "90"))
-                )
-                * 1000
-            ),
+            "timeout": int((float(os.environ.get("AGNES_PER_TOOL_CALL_SECONDS", "90"))) * 1000),
         }
         for name, config in configured_servers.items()
     }
@@ -1296,14 +1261,12 @@ def _session_options(
         "hooks": {"on_pre_tool_use": bridge.pre_tool},
         "on_permission_request": bridge.permission,
         "on_user_input_request": None if action_mode else bridge.ask,
-        "tools": [] if action_mode or bridge.gateway_services is not None else [bash],
+        "tools": [] if action_mode else [bash],
         "available_tools": ["mcp:*"]
         if action_mode
         else ["custom:bash", "builtin:ask_user", "builtin:skill", "builtin:tool_search_tool", "mcp:*"],
         "mcp_servers": servers,
-        "working_directory": str(
-            bridge.gateway_services.execution_directory if bridge.gateway_services is not None else workdir
-        ),
+        "working_directory": str(workdir),
         "memory": {"enabled": False},
         "skip_embedding_retrieval": True,
         "enable_session_store": False,
@@ -1325,11 +1288,6 @@ def _session_options(
         "tool_search": {"enabled": not action_mode, "defer_threshold": 20},
         "infinite_sessions": {"enabled": True, "background_compaction_threshold": background_fraction},
     }
-    if bridge.gateway_services is not None:
-        options["available_tools"] = ["custom:*", "builtin:ask_user"]
-        options["enable_skills"] = False
-        options["skill_directories"] = []
-        options["tool_search"] = {"enabled": False}
     if routing is not None:
         options["tools"].append(routing_tool)
         options["available_tools"].append("custom:" + _ROUTING_TOOL)
@@ -1353,17 +1311,13 @@ def _session_options(
                 bridge,
                 configured_servers,
                 options["tools"],
-                timeout=bridge.gateway_services.tool_timeout
-                if bridge.gateway_services is not None
-                else float(os.environ.get("AGNES_PER_TOOL_CALL_SECONDS", "90")),
+                timeout=float(os.environ.get("AGNES_PER_TOOL_CALL_SECONDS", "90")),
             )
         elif bridge.lazy_tools.config != configured_servers["agnes-foundation"]:
             raise RuntimeError("The foundation relay configuration must be refreshed")
         bridge.lazy_tools.base_tools = list(options["tools"])
         options["tools"] = bridge.lazy_tools.definitions()
-        options["available_tools"] = ["custom:*", "builtin:ask_user"] + (
-            [] if bridge.gateway_services is not None else ["builtin:skill"]
-        )
+        options["available_tools"] = ["custom:*", "builtin:ask_user"] + (["builtin:skill"])
         options["mcp_servers"] = {}
         options["tool_search"] = {"enabled": False}
     prompt = [
@@ -1427,12 +1381,8 @@ def _session_context_files(
 ) -> tuple[str, str, list[str]]:
     from app.chat import runner
 
-    restore_path = (
-        bridge.gateway_services.restore_path
-        if bridge.gateway_services is not None
-        else Path(runner._CONTEXT_RESTORE_PATH)
-    )
-    restore_root = workdir if bridge.gateway_services is not None else Path("/tmp")
+    restore_path = Path(runner._CONTEXT_RESTORE_PATH)
+    restore_root = Path("/tmp")
     roots = _context_roots(workdir)
     return (
         _session_instructions(workdir),
@@ -1464,13 +1414,12 @@ async def copilot_agent_loop(
     stop_signal: Any = None,
     diagnostics: dict[str, int | float] | None = None,
     fast_conversation: bool = False,
-    gateway_services: Any = None,
 ) -> None:
     from app.chat import runner
 
     stop_signal = stop_signal or runner.TurnStopSignal()
     bridge = CopilotBridge(
-        gateway_services.emit if gateway_services is not None else runner._emit,
+        runner._emit,
         workdir,
         gate,
         question_gate,
@@ -1478,7 +1427,6 @@ async def copilot_agent_loop(
         tool_calls_per_turn,
         fast_conversation=fast_conversation,
     )
-    bridge.gateway_services = gateway_services
     bridge.diagnostics = dict(diagnostics or {})
     bridge.mark_phase("native_loop_started_ms")
     dropped: set[str | None] = set()
@@ -1500,16 +1448,7 @@ async def copilot_agent_loop(
     state = workdir / ".agnes-runtime" / "copilot"
     state.resolve().relative_to(workdir.resolve())
     state.mkdir(parents=True, exist_ok=True, mode=0o700)
-    session_id = (
-        "agnes-"
-        + hashlib.sha256(
-            (
-                gateway_services.session_id
-                if gateway_services is not None
-                else os.environ.get("AGNES_SESSION_ID", str(workdir))
-            ).encode()
-        ).hexdigest()[:32]
-    )
+    session_id = "agnes-" + hashlib.sha256((os.environ.get("AGNES_SESSION_ID", str(workdir))).encode()).hexdigest()[:32]
     bridge.native_session_id = session_id
     runtime = RuntimeConnection.for_stdio(path=_RUNTIME_PATH) if Path(_RUNTIME_PATH).is_file() else None
     if runtime is None:
@@ -1520,13 +1459,10 @@ async def copilot_agent_loop(
             connection=runtime,
             mode="empty",
             base_directory=str(state),
-            working_directory=str(gateway_services.execution_directory if gateway_services is not None else workdir),
+            working_directory=str(workdir),
             use_logged_in_user=False,
             request_handler=_model_request_handler(bridge),
-            **({"env": gateway_services.environment} if gateway_services is not None else {}),
         )
-        if gateway_services is not None:
-            gateway_services.client_created(owned)
         return owned
 
     client = new_client()
@@ -1554,8 +1490,6 @@ async def copilot_agent_loop(
             clients.push_async_callback(close_client, owned)
 
         await enter_client(client)
-        if gateway_services is not None:
-            gateway_services.client_started(client)
         bridge.diagnostics["sdk_start_ms"] = runner._elapsed_ms(sdk_ns)
         session: Any = None
         preparing: asyncio.Task | None = None
@@ -1669,9 +1603,7 @@ async def copilot_agent_loop(
                         raise RuntimeError("Copilot context policy could not be confirmed")
                     background_fraction = desired
                 if bridge.lazy_tools is not None:
-                    await bridge.lazy_tools.bind(
-                        opened, resumed=exists and gateway_services is None, stop=asyncio.Event()
-                    )
+                    await bridge.lazy_tools.bind(opened, resumed=exists, stop=asyncio.Event())
                 bridge.diagnostics.setdefault("session_open_ms", runner._elapsed_ms(opened_ns))
                 return opened, policy, fingerprint, background_fraction
             except BaseException:
@@ -1734,9 +1666,7 @@ async def copilot_agent_loop(
                     turn_timings.pop(next(iter(turn_timings)))
                 turn_timings[target] = {
                     "kind": "copilot_turn",
-                    "chat_id": gateway_services.session_id
-                    if gateway_services is not None
-                    else os.environ.get("AGNES_SESSION_ID", ""),
+                    "chat_id": os.environ.get("AGNES_SESSION_ID", ""),
                     "turn_id": target,
                     "origin_ns": time.monotonic_ns(),
                     "points_ms": [("frame_accepted", 0)],
@@ -1802,8 +1732,6 @@ async def copilot_agent_loop(
                         continue
                     session, current_policy, prepared_fingerprint, current_background_fraction = preparing.result()
                     preparing = None
-                    if gateway_services is not None:
-                        gateway_services.prepared(session_id)
                     continue
                 if incoming is not None and incoming.done():
                     frame = incoming.result()
@@ -1915,18 +1843,14 @@ async def copilot_agent_loop(
                             (gate is not None and gate.awaiting_approval())
                             or (question_gate is not None and question_gate.awaiting_answer())
                         )
-                        idle = (
-                            gateway_services.idle_seconds
-                            if gateway_services is not None
-                            else float(os.environ.get("AGNES_TURN_IDLE_SECONDS", "300"))
-                        )
+                        idle = float(os.environ.get("AGNES_TURN_IDLE_SECONDS", "300"))
                         if waiting:
                             bridge.last_activity = time.monotonic()
                         elif idle > 0 and time.monotonic() - bridge.last_activity >= idle:
                             await bridge.stop(session, "idle_timeout")
                     await bridge.cleanup_processes()
                     await finalize_turn()
-                    if shutdown_requested or (bridge.retired and gateway_services is not None):
+                    if shutdown_requested:
                         return
                     if bridge.retired:
                         session = None

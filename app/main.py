@@ -330,8 +330,8 @@ def _chat_harness_ok(chat_config) -> bool:
     if harness == "copilot":
         from sqlalchemy.exc import SQLAlchemyError
 
-        from app.chat import agent_jobs, agent_run_cancel, durable_turns, early_admission
-        from app.chat.copilot_policy import copilot_enabled
+        from app.chat import agent_jobs, agent_run_cancel, durable_turns
+        from app.chat.copilot_policy import copilot_enabled, current_model_policy, current_routing_policy
         from src.repositories import agent_job_protocol_repo, chat_turns_repo, copilot_background_runs_repo, use_pg
 
         if getattr(chat_config, "provider", "") != "docker":
@@ -344,12 +344,25 @@ def _chat_harness_ok(chat_config) -> bool:
             (
                 copilot_enabled(chat_config),
                 durable_turns.enabled(chat_config),
-                early_admission.enabled(chat_config),
                 agent_jobs.durable_runs_enabled(chat_config),
                 agent_run_cancel.enabled(chat_config),
             )
         ):
-            logging.getLogger("app.main").error("Copilot chat engine requires its rollout and durable-run prerequisites")
+            logging.getLogger("app.main").error(
+                "Copilot chat engine requires its rollout and durable-run prerequisites"
+            )
+            return False
+        try:
+            from src.repositories import agents_repo
+
+            current_model_policy(purpose="conversation", config=chat_config)
+            current_model_policy(purpose="work", config=chat_config)
+            current_routing_policy(chat_config)
+            for agent in agents_repo().list(include_managed=True):
+                if agent.get("runtime", "sandbox") == "sandbox" and agent.get("model"):
+                    current_model_policy(purpose="work", pinned_model=agent["model"], config=chat_config)
+        except (SQLAlchemyError, RuntimeError, ValueError, TypeError):
+            logging.getLogger("app.main").exception("Copilot model policies and agent pins must be compatible")
             return False
         try:
             chat_turns_repo().get_owner("copilot-startup-readiness")
@@ -526,6 +539,12 @@ async def _chat_docker_sandbox_ok(chat_config) -> bool:
             "ready: %s. Build the image from app/initial_workspace_default/"
             "docker-sandbox/ and set chat.docker_image; refusing to spawn ChatManager",
             result.get("detail", "unknown"),
+        )
+        return False
+    if type(result.get("container_identity_protocol")) is not int or result["container_identity_protocol"] != 1:
+        logging.getLogger("app.main").error(
+            "Docker chat requires apps-runner immutable container identity protocol 1; "
+            "update apps-runner to the matching application release before adopting the gateway"
         )
         return False
     if getattr(chat_config, "harness", "claude-code") == "copilot":

@@ -109,9 +109,13 @@ if [ "${1:-}" = "compose" ]; then
                 printf 'app\nscheduler\n'
             fi
             [ "${FAKE_HAS_MIGRATE:-0}" = "1" ] && printf 'migrate\npostgres\n'
+            [ "${FAKE_HAS_APPS:-0}" = "1" ] && printf 'apps-runner\n'
             exit 0
             ;;
         run)
+            case "$*" in
+                *'gateway python -c'*|*'app python -c'*) exit "${FAKE_NATIVE_PROBE_RC:-0}" ;;
+            esac
             echo "migration-output-marker"
             exit "${FAKE_MIGRATE_RC:-0}"
             ;;
@@ -169,6 +173,9 @@ else
             exit 0
             ;;
         image)
+            if [ "${2:-}" = "inspect" ] && [ "${3:-}" = "agnes-chat-sandbox:latest" ] && [ "${FAKE_SANDBOX_MISSING:-0}" = "1" ]; then
+                exit 1
+            fi
             if [ -n "${FAKE_GC_IMAGES:-}" ]; then
                 last="${*: -1}"
                 case "${2:-} ${3:-} ${4:-}" in
@@ -1090,6 +1097,76 @@ grep -qF "docker compose up -d" "$transcript" \
     || fail "P3: a successful pre-migration must go on to the recreate"
 [ -e "$marker" ] && fail "P3: a successful pre-migration must clear the failure marker"
 echo "OK: P — a failed pre-migration holds the running stack, alerts once, and a new image retries"
+rm -rf "$tmp"
+
+for native_case in build-failed old-sidecar ready overlay-build-failed overlay-old-sidecar overlay-ready; do
+    run_scenario "native-$native_case"
+    if [[ "$native_case" == overlay-* ]]; then
+        printf 'COMPOSE_PROFILES=apps\n' >> "$tmp/opt/agnes/.env"
+        printf 'chat:\n  provider: " docker "\n' > "$tmp/opt/agnes/state/instance.yaml"
+    else
+        printf 'AGNES_CHAT_PROVIDER=docker\n' >> "$tmp/opt/agnes/.env"
+    fi
+    native_helper="$tmp/opt/agnes/scripts/ops/agnes-chat-sandbox-image.sh"
+    cat > "$native_helper" <<'NATIVE'
+#!/bin/bash
+printf 'native-builder\n' >> "$TRANSCRIPT"
+exit "${FAKE_NATIVE_BUILD_RC:-0}"
+NATIVE
+    chmod +x "$native_helper"
+    build_rc=0
+    probe_rc=0
+    [[ "$native_case" == *build-failed ]] && build_rc=1
+    [[ "$native_case" == *old-sidecar ]] && probe_rc=1
+    rc=0
+    TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
+        READYZ_STATE_DIR="$readyz_state_dir" \
+        FAKE_TOPOLOGY=role_split FAKE_API_REPLICA_LIST=$'api1\napi2' \
+        FAKE_HAS_MIGRATE=1 FAKE_HAS_APPS=1 \
+        FAKE_NATIVE_BUILD_RC="$build_rc" FAKE_NATIVE_PROBE_RC="$probe_rc" \
+        WEBHOOK_URL="http://hook.invalid/x" PATH="$fake_bin:$PATH" \
+        bash "$sandboxed" || rc=$?
+    if [[ "$native_case" == *ready ]]; then
+        [ "$rc" -eq 0 ] || fail "native-ready: compatible stack must adopt"
+        sidecar_line=$(line_num "up -d --no-deps --wait --wait-timeout")
+        migrate_line=$(line_num "run --rm --no-deps -T migrate")
+        gateway_line=$(line_num "up -d --no-deps worker gateway")
+        [ -n "$sidecar_line" ] && [ -n "$migrate_line" ] && [ -n "$gateway_line" ] \
+            || fail "native-ready: sidecar, migration and gateway must all run"
+        [ "$sidecar_line" -lt "$migrate_line" ] && [ "$migrate_line" -lt "$gateway_line" ] \
+            || fail "native-ready: validate sidecar before migration and gateway adoption"
+    else
+        [ "$rc" -ne 0 ] || fail "native-$native_case: failed preparation must refuse adoption"
+        grep -qF "up -d --no-deps worker gateway" "$transcript" \
+            && fail "native-$native_case: gateway must keep serving its existing release"
+        grep -qF "run --rm --no-deps -T migrate" "$transcript" \
+            && fail "native-$native_case: failed runtime preparation must not change schema"
+    fi
+    printf 'OK: native-%s\n' "$native_case"
+    rm -rf "$tmp"
+done
+
+run_scenario native-no-drift-missing
+printf 'AGNES_CHAT_PROVIDER=docker\n' >> "$tmp/opt/agnes/.env"
+native_helper="$tmp/opt/agnes/scripts/ops/agnes-chat-sandbox-image.sh"
+cat > "$native_helper" <<'NATIVE'
+#!/bin/bash
+printf 'native-builder\n' >> "$TRANSCRIPT"
+exit 1
+NATIVE
+chmod +x "$native_helper"
+rc=0
+TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
+    READYZ_STATE_DIR="$readyz_state_dir" FAKE_TOPOLOGY=single \
+    FAKE_TAG_ID=sha256:sameimage000 FAKE_RUNNING_IMAGE_ID=sha256:sameimage000 \
+    FAKE_SANDBOX_MISSING=1 WEBHOOK_URL="" PATH="$fake_bin:$PATH" \
+    bash "$sandboxed" || rc=$?
+[ "$rc" -eq 0 ] || fail "native-no-drift-missing: a retry failure must keep the running app"
+grep -qxF native-builder "$transcript" \
+    || fail "native-no-drift-missing: a missing sandbox must retry without image drift"
+grep -qF "docker compose up -d" "$transcript" \
+    && fail "native-no-drift-missing: a retry must not replace the running app"
+echo "OK: native-no-drift-missing"
 rm -rf "$tmp"
 
 echo "OK"

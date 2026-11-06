@@ -34,7 +34,14 @@ from tests.db_pg._schema_replay import url_string
 def admission_service(pg_engine_with_schema, monkeypatch) -> Iterator[tuple[ChatRepository, ChatConfig, dict]]:
     monkeypatch.setenv("DATABASE_URL", url_string(pg_engine_with_schema))
     monkeypatch.delenv("AGNES_DB_URL", raising=False)
-    config = {"features": {"chat_durable_turns": True, "chat_early_admission": True}}
+    config = {
+        "features": {
+            "chat_durable_turns": True,
+            "copilot_conversations": True,
+            "agent_job_durable_runs": True,
+            "agent_run_cancel": True,
+        }
+    }
     monkeypatch.setattr(instance_config, "_instance_config", config)
     db_pg.dispose()
     reset_coordination_for_tests()
@@ -48,7 +55,14 @@ def admission_service(pg_engine_with_schema, monkeypatch) -> Iterator[tuple[Chat
     try:
         yield (
             repo,
-            ChatConfig(enabled=True, rate_messages_per_hour=1, daily_anthropic_spend_usd=0, max_session_tokens=0),
+            ChatConfig(
+                enabled=True,
+                provider="docker",
+                harness="copilot",
+                rate_messages_per_hour=1,
+                daily_anthropic_spend_usd=0,
+                max_session_tokens=0,
+            ),
             config,
         )
     finally:
@@ -147,12 +161,15 @@ def test_saved_question_is_atomic_and_duplicate_does_not_spend_another_message(
 
 
 def test_early_socket_admission_echoes_once_after_ack_to_live_sinks(admission_service, tmp_path):
+    from dataclasses import replace
+
     from app.api.chat import _admit_on_socket, _RefusalBudget
     from tests.chat_fakes import FakeWS
     from tests.test_chat_durable_turns import VerifyingProvider, _manager
 
-    repo, _config, _settings = admission_service
+    repo, _config, settings = admission_service
     manager = _manager(tmp_path, VerifyingProvider(), repo)
+    manager._config = replace(manager._config, harness="copilot")
     chat = repo.create_session(user_email="owner@example.com", surface=Surface.WEB)
 
     async def run():
@@ -185,8 +202,9 @@ def test_early_socket_admission_echoes_once_after_ack_to_live_sinks(admission_se
             ordered = [item["type"] for item in sender.sent if item["type"] in {"user_message_ack", "user_msg"}]
             assert ordered == ["user_message_ack", "user_msg"]
             assert [item for item in sender.sent if item["type"] == "user_msg"] == echoed
+            settings["features"]["copilot_conversations"] = False
             await _admit_on_socket(
-                sender, manager, repo, chat.id, chat.user_email, frame, advertised=True, budget=_RefusalBudget()
+                sender, manager, repo, chat.id, chat.user_email, frame, advertised=False, budget=_RefusalBudget()
             )
             assert [item for item in sender.sent if item["type"] == "user_message_ack"][-1]["duplicate"] is True
             assert [item for item in sender.sent if item["type"] == "user_msg"] == echoed
@@ -241,7 +259,19 @@ def test_live_switch_denies_new_work_but_saved_work_is_revalidated_and_can_settl
             dispatch_options={},
         )
         assert result.status == "accepted"
-        settings["features"]["chat_early_admission"] = False
+        from collections import OrderedDict
+
+        from app.chat.context_clear import ContextClearRefused
+        from app.chat.manager import ChatManager
+
+        manager = ChatManager.__new__(ChatManager)
+        manager._repo = repo
+        manager._live = {}
+        manager._session_locks = OrderedDict()
+        with pytest.raises(ContextClearRefused, match="Wait for the answer"):
+            await manager.clear_context(chat.id, sender_email=chat.user_email)
+        assert chat_turns_repo().get_turn(chat.id, result.turn_id)["exec_state"] == "pending"
+        settings["features"]["copilot_conversations"] = False
         duplicate = await admit_user_message(
             repo,
             config,
@@ -444,6 +474,7 @@ def test_web_admission_persists_and_stops_before_the_provider_is_ready(
 
     provider = StartingProvider()
     manager = _manager(tmp_path, provider, repo)
+    manager._config = replace(manager._config, harness="copilot")
     if startup_stage != "provider":
         settings["features"]["copilot_harness"] = True
         manager._config = replace(manager._config, harness="copilot")

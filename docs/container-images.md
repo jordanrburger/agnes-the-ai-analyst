@@ -12,7 +12,7 @@ rule.
 | Registry | Holds | Filled by |
 |---|---|---|
 | `europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-upstream` | Agnes app builds: channel tags (`stable`, `rapid`, `daily`, `standard`), `stable-YYYY.MM.N`, `vX.Y.Z`, branch builds (`dev`, `dev-YYYY.MM.N`, `dev-<slug>`, `dev-<prefix>-latest`), `sha-*`, and the `image-rich.yml` variants. Tags published before their workflow started mirroring them are not backfilled | `release.yml`, `image-rich.yml`, `promote-daily.yml` and `rollback.yml`, through Workload Identity Federation, while the five `AR_*` repository variables are set ([`RELEASING.md` → *Artifact Registry mirror*](RELEASING.md#artifact-registry-mirror)) |
-| `europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-upstream/python` | The immutable multi-platform Python base used by the native chat sandbox | `release.yml` verifies or mirrors the exact index and its Linux AMD64/ARM64 children before publishing the app image |
+| `europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-releases/python` | The immutable multi-platform Python base used by the native chat sandbox | The fleet release owner publishes the distributed base; application `release.yml` verifies the exact index and Linux AMD64/ARM64 children read-only before publishing an app image that references it |
 | `europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-releases` | Everything a fleet release or platform runs (`agnes`, `kai-agent`, `kai-sandbox`, `data-app-python-js`, `caddy`, `postgres`) under immutable `<release id>` / `<platform id>` tags | The keboola/agnes-fleet release and platform manifests: the merge that adds a manifest copies, by digest, each image not yet published under its `<name>:<manifest id>` tag |
 | Keboola's own private Artifact Registry repositories (for example `keboola-prod-artifacts`) | Images other Keboola teams build (`kai-agent`, `kai-sandbox`, the data-app runtime `data-apps/data-app-python-js`) | Those teams' pipelines; the fleet cut reads them as sources and copies into `agnes-releases` |
 
@@ -54,20 +54,45 @@ registry it is pulled from, in this order of preference:
    pull request when the referenced tag or digest is missing there. Adding
    that workflow is part of the pull request that introduces the image.
 
-The native chat sandbox uses the private Python index pinned in its Dockerfile.
-With the five Artifact Registry variables configured, the application release
-verifies the immutable index and its platform images before publishing the
-application that references it. The source publisher is the private
-`europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-upstream/python`
-repository; another configured private registry receives an automatic copy by
-digest. A new base must already be published there before its reference merges.
-Missing source content fails closed, with no public-registry fallback. An
-existing private image must pass the same identity checks; an authentication or
-ambiguous registry error cannot be treated as absence. This is automatic private
-release delivery. Without that configuration, the workflow reports
-that private-base delivery is unavailable. An on-prem build can set
-`AGNES_SANDBOX_BASE_IMAGE` to its own available private image as a Docker build
-argument; this does not add a runtime setting. The operator supplies that image.
+The native chat sandbox uses the private Python index pinned in its Dockerfile,
+distributed from `agnes-releases/python`. The current identical-digest copy and
+external-reader contract are recorded in
+[fleet PR 624](https://github.com/keboola/agnes-fleet/pull/624); granting external
+readers access to `agnes-upstream` is not the distribution path.
+
+With Artifact Registry authentication configured, application `release.yml`
+runs `scripts/ci/mirror_sandbox_base.py --verify-only`. It derives the canonical
+base registry from the Dockerfile independently of the application mirror target
+and verifies the immutable index and Linux AMD64/ARM64 images. It never copies
+into or obtains writer permission for `agnes-releases`. A future base bump must
+be published by the fleet release owner before its application reference merges;
+add the base to the manifest-owned publisher when changing its delivery rather
+than making app builds a second publisher. Missing content, authentication errors
+and ambiguous registry responses fail verification. There is no public fallback.
+
+A host building the sandbox must authenticate to the base registry as well as
+the application registry. For Artifact Registry, configure
+`gcloud auth configure-docker europe-west1-docker.pkg.dev` for the actual build
+identity and ensure it has read access. Configuring a Docker credential helper
+does not grant IAM permission. On a host with another private registry, use its
+normal Docker authentication and pass a SHA-256-pinned equivalent base as the
+third argument to `agnes-chat-sandbox-image.sh`:
+
+```bash
+/opt/agnes/scripts/ops/agnes-chat-sandbox-image.sh \
+    "$AGNES_IMAGE_REPO:$AGNES_TAG" agnes-chat-sandbox:latest \
+    'registry.example.internal/base/python:3.13-slim@sha256:<64-hex-digest>'
+```
+
+For a source build the equivalent is
+`docker build --build-arg AGNES_SANDBOX_BASE_IMAGE=<private-image@sha256:digest> …`.
+This is a build input, not a new runtime configuration or credential source.
+The source-less helper includes it in the sandbox identity, so changing the base
+requires a rebuild. An operator supplies and authenticates the chosen private
+base, or builds elsewhere and distributes the completed sandbox. With no explicit
+base override, a bundled release uses its verified archive and manifest.
+Supplying the third argument builds the shipped context instead and no longer
+uses the sealed bundle's identity.
 
 The pull request description names which mechanism covers each image it adds
 or bumps.

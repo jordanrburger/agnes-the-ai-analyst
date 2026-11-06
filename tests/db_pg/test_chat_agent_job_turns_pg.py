@@ -226,11 +226,14 @@ def test_unseen_agent_posts_reach_the_next_turn_as_bounded_data_only_after_succe
             await asyncio.wait_for(entered.wait(), timeout=5)
             assert [p.id for p in original_read(chat_id)] == [p.id for p in pending]
             release.set()
-        with pytest.raises(UserMessagePersistedButUndelivered):
+        if failure == "read":
             await send
+        else:
+            with pytest.raises(UserMessagePersistedButUndelivered):
+                await send
         assert [p.id for p in original_read(chat_id)] == [p.id for p in pending]
         if failure == "read":
-            assert _user_msgs(handle) == []
+            assert _user_msgs(handle)[-1]["text"] == "What changed?"
         else:
             try:
                 await asyncio.wait_for(proof_entered.wait(), timeout=5)
@@ -272,12 +275,18 @@ def test_unseen_agent_posts_reach_the_next_turn_as_bounded_data_only_after_succe
     asyncio.run(run())
 
 
-def test_a_bound_final_answer_lands_with_its_outcome_and_is_processed_once_after_done(env):
+@pytest.mark.parametrize(
+    ("answer", "reason"), [("the answer", None), ("", "stopped_by_user"), ("partial", "stopped_by_user")]
+)
+def test_a_bound_final_answer_lands_with_its_outcome_and_is_processed_once_after_done(env, answer, reason):
     async def run():
         chat_id, task, job_id, generation = await _bound_turn_sent(env)
         handle = _handle(env, chat_id)
         assert _user_msgs(handle)[-1]["turn_id"] == "turn-1"
-        handle.emit({"type": "assistant_message", "content": "the answer"})
+        frame = {"type": "assistant_message", "content": answer}
+        if reason:
+            frame["interrupted_reason"] = reason
+        handle.emit(frame)
         await _wait_until(lambda: _outcome(env, chat_id, "turn-1") is not None)
         assert env.processed == []
         handle.emit({"type": "done"})
@@ -290,8 +299,8 @@ def test_a_bound_final_answer_lands_with_its_outcome_and_is_processed_once_after
         return job_id, generation, outcome, rows
 
     job_id, generation, outcome, rows = asyncio.run(run())
-    assert (outcome["kind"], outcome["answer"], outcome["generation"]) == ("final", "the answer", generation)
-    assert rows == [{"content": "the answer", "turn_id": "turn-1"}]
+    assert (outcome["kind"], outcome["answer"], outcome["generation"]) == ("final", answer, generation)
+    assert rows == [{"content": answer, "turn_id": "turn-1"}]
     assert len(env.processed) == 1
     envelope = env.processed[0]
     assert (envelope.job_id, envelope.generation, envelope.kind, envelope.turn_id) == (

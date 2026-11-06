@@ -61,7 +61,6 @@ def routing_app(pg_engine_with_schema, e2e_env, shared_app, monkeypatch, request
         "features": {
             "copilot_conversations": True,
             "chat_durable_turns": True,
-            "chat_early_admission": True,
             "agent_job_durable_runs": True,
             "agent_run_cancel": True,
         },
@@ -350,7 +349,7 @@ def fixed_app(routing_app):
     from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
 
     app, session, settings, engine = routing_app
-    settings["features"].update(copilot_fast_conversation=True, chat_early_admission=True)
+    settings["features"].update(copilot_conversations=True)
     group = user_groups_repo().create("Fixed chat readers")
     resource_grants_repo().create(group["id"], "chat", "chat")
     user_group_members_repo().add_member("route-owner", group["id"], "manual")
@@ -373,7 +372,10 @@ def fixed_app(routing_app):
         "pinned",
         "deleted_queued",
         "deleted_active",
-        pytest.param("gateway", id="TEAG-1411-gateway-second-turn-update"),
+        "deleted_account",
+        "deleted_bound",
+        "deleted_historical",
+        "deleted_child_result_race",
     ],
 )
 def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fixed_app, monkeypatch, boundary):
@@ -385,12 +387,20 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
     app, parent, settings, engine = fixed_app
     monkeypatch.setitem(app.state._state, "chat_repo", ChatRepository(None))
     monkeypatch.setenv("AGNES_CHAT_ENABLED", "true")
-    settings["features"].update(copilot_conversation_background_runs=True, agent_job_durable_runs=True)
+    settings["features"]["agent_job_durable_runs"] = True
     settings["chat"]["copilot"] = {"background_run_budget_usd": 0.09}
     observed = []
 
     async def run():
-        if boundary in ("ordinary", "default", "main", "deleted_queued", "deleted_active"):
+        if boundary in (
+            "ordinary",
+            "default",
+            "main",
+            "deleted_queued",
+            "deleted_active",
+            "deleted_bound",
+            "deleted_historical",
+        ):
             with engine.begin() as conn:
                 conn.execute(
                     sa.text("UPDATE chat_sessions SET agent_thread=:thread WHERE id=:s"),
@@ -400,41 +410,10 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                     conn.execute(sa.text("UPDATE agents SET is_default=TRUE WHERE id='route-agent'"))
         if boundary in ("ordinary", "default"):
             assert copilot_background_runs_repo().unseen_results(parent.id) == []
-        if boundary == "gateway":
-            import shutil
-            from pathlib import Path
-
-            from app.chat.copilot_gateway_authority import (
-                GatewayForegroundAuthority,
-                authority_from_ticket,
-                scope_for_authority,
-            )
-            from app.chat.workdir import session_dir_for
-
-            settings["features"]["copilot_gateway_foreground"] = True
-            directory = session_dir_for(parent.user_email, parent.id)
-            shutil.copytree(Path("app/initial_workspace_default/.claude"), directory / ".claude", dirs_exist_ok=True)
-            reference = "copilot-gateway:" + "d" * 32
-            with engine.begin() as conn:
-                conn.execute(
-                    sa.text("UPDATE chat_sessions SET sandbox_id=:ref, relay_protocol_version=5 WHERE id=:id"),
-                    {"ref": reference, "id": parent.id},
-                )
-                conn.execute(
-                    sa.text("UPDATE chat_turns SET sandbox_id=:ref WHERE chat_id=:id"),
-                    {"ref": reference, "id": parent.id},
-                )
-            actor = GatewayForegroundAuthority(
-                parent.id, "route-turn", reference, 42, "route-gateway", 1, "route-owner", "route-agent"
-            )
-            parent_scope = scope_for_authority(actor)
-            background_path = "/api/broker/copilot-gateway/copilot-background"
-            parent_headers = {"x-agnes-gateway-turn": actor.turn_id}
-        else:
-            await _ready(parent, version=4, expected=4)
-            parent_scope = "main"
-            background_path = "/api/broker/copilot-background"
-            parent_headers = {}
+        await _ready(parent, version=4, expected=4)
+        parent_scope = "main"
+        background_path = "/api/broker/copilot-background"
+        parent_headers = {}
         if boundary == "disabled":
             _select_harness(settings, "claude-code")
         elif boundary == "pinned":
@@ -457,15 +436,119 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                     expected_protocol_version=4,
                 )
                 monkeypatch.setitem(app.state._state, "chat_manager", None)
-                token = create_access_token("route-owner", parent.user_email)
-                deleted = await client.delete(
-                    "/api/chat/sessions/" + parent.id + "/permanent",
-                    headers={"authorization": "Bearer " + token},
+                from decimal import Decimal
+
+                from src.observability.llm_context import LlmCallContext
+                from src.observability.llm_record import build_record
+                from src.repositories import llm_calls_repo
+
+                priced = build_record(
+                    kind="generation",
+                    context=LlmCallContext(session_id=parent.id, turn_id="route-turn", user_id="route-owner"),
+                    provider="anthropic",
+                    upstream="anthropic",
+                    model_requested="claude-haiku-5-5",
+                    model_response=None,
+                    usage={"input_tokens": 100, "output_tokens": 10},
+                    latency_ms=7,
+                    status="ok",
+                ).to_row()
+                priced["cost_usd"] = 0.0137
+                llm_calls_repo().insert_batch([priced])
+                with engine.connect() as conn:
+                    spend = conn.execute(sa.text("SELECT sum(cost_usd) FROM llm_calls")).scalar_one()
+                stale = copilot_background_runs_repo().get_for_job(admitted["job_id"])
+                with engine.begin() as conn:
+                    conn.execute(
+                        sa.text("UPDATE copilot_background_runs SET updates=CAST(:updates AS jsonb) WHERE job_id=:job"),
+                        {
+                            "job": admitted["job_id"],
+                            "updates": json.dumps(
+                                [
+                                    {
+                                        "update_id": "private-update",
+                                        "text": "Private instructions",
+                                        "digest": "f" * 64,
+                                        "parent_turn_id": "route-turn",
+                                        "phase": "queued",
+                                        "state": "requested",
+                                    }
+                                ]
+                            ),
+                        },
+                    )
+                if boundary == "deleted_historical":
+                    settings["features"]["copilot_conversations"] = False
+                    _select_harness(settings, "copilot")
+                    with engine.begin() as conn:
+                        conn.execute(sa.text("UPDATE chat_sessions SET archived=TRUE WHERE id=:id"), {"id": parent.id})
+                    agent_job_protocol_repo().lease_due_deliveries(1, 60)
+                    assert (
+                        copilot_background_runs_repo().get_for_job(admitted["job_id"])["updates"][0]["text"]
+                        == "Private instructions"
+                    )
+                    with engine.begin() as conn:
+                        conn.execute(sa.text("DELETE FROM chat_sessions WHERE id=:id"), {"id": parent.id})
+                    assert (
+                        copilot_background_runs_repo().get_for_job(admitted["job_id"])["updates"][0]["text"]
+                        == "Private instructions"
+                    )
+                    agent_job_protocol_repo().lease_due_deliveries(1, 60)
+                elif boundary == "deleted_account":
+                    from concurrent.futures import ThreadPoolExecutor
+
+                    from tests._wait import wait_until
+
+                    claim = copilot_background_runs_repo().hold_parent_root(parent.id)
+                    with ThreadPoolExecutor(max_workers=1) as pool:
+                        deleting = pool.submit(users_repo().delete, "route-owner")
+
+                        def awaiting_privacy_lock():
+                            with engine.connect() as conn:
+                                return conn.execute(
+                                    sa.text(
+                                        "SELECT EXISTS(SELECT 1 FROM pg_locks l JOIN pg_stat_activity a ON a.pid=l.pid WHERE l.locktype='advisory' AND NOT l.granted AND a.query LIKE '%copilot-background-privacy%')"
+                                    )
+                                ).scalar_one()
+
+                        try:
+                            wait_until(awaiting_privacy_lock, timeout=5)
+                        finally:
+                            claim.release()
+                        deleting.result(timeout=5)
+                    assert users_repo().get_by_id("route-owner") is None
+                else:
+                    token = create_access_token("route-owner", parent.user_email)
+                    deleted = await client.delete(
+                        "/api/chat/sessions/" + parent.id + "/permanent",
+                        headers={"authorization": "Bearer " + token},
+                    )
+                    assert deleted.status_code == 204, deleted.text
+                    assert chat_session_repo().get_session(parent.id) is None
+                from src.repositories.copilot_background_runs_pg import BackgroundRunRefused
+
+                with pytest.raises(BackgroundRunRefused, match="background_parent_inactive"):
+                    copilot_background_runs_repo().append_bound_result(stale["job_id"])
+                copilot_background_runs_repo().settle_initial_updates(
+                    admitted["job_id"], "late-child", "late-turn", "delivered"
                 )
-                assert deleted.status_code == 204, deleted.text
-                assert chat_session_repo().get_session(parent.id) is None
+                copilot_background_runs_repo().reconcile_updates(admitted["job_id"])
+                with engine.connect() as conn:
+                    assert conn.execute(sa.text("SELECT sum(cost_usd) FROM llm_calls")).scalar_one() == spend
+                    assert conn.execute(
+                        sa.text("SELECT cost_usd FROM llm_calls WHERE id=:id"), {"id": priced["id"]}
+                    ).scalar_one() == Decimal(str(priced["cost_usd"]))
                 retained = copilot_background_runs_repo().get_for_job(admitted["job_id"])
-                assert retained is not None and retained["parent_session_id"] == parent.id
+                assert retained is not None and retained["parent_session_id"] != parent.id
+                assert retained["actor_user_id"] == ""
+                assert retained["agent_id"] == ""
+                assert retained["updates"] == []
+                assert retained["limits"] == {}
+                assert all(value.startswith("deleted-session:") for value in retained["session_ids"])
+                assert not set(stale["session_ids"]).intersection(retained["session_ids"])
+                for child_id in stale["session_ids"]:
+                    assert copilot_background_runs_repo().get_for_session(child_id)["job_id"] == admitted["job_id"]
+                assert retained["stop_requested_at"] is not None
                 assert retained["run_id"] == admitted["run_id"]
 
             if boundary == "default":
@@ -529,6 +612,11 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                 )
                 assert owner_job.status_code == 200, owner_job.text
                 assert (owner_job.json()["id"], owner_job.json()["status"]) == (admitted["job_id"], "queued")
+                from app.chat.copilot_background_runs import update_receipts_for_runs
+
+                assert update_receipts_for_runs([admitted["run_id"]], parent.agent_id, parent.user_email) == {
+                    admitted["run_id"]: []
+                }
             replay = await client.post(
                 background_path,
                 json={
@@ -551,110 +639,6 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                 headers={"authorization": "Bearer " + parent_ticket, **parent_headers},
             )
             assert late.status_code == 409
-            if boundary == "gateway":
-                from app.chat.copilot_background_runs import resolve_parent
-                from src.repositories.copilot_background_runs_pg import BackgroundRunRefused
-
-                binding = copilot_background_runs_repo().get_for_job(admitted["job_id"])
-                assert binding["parent_executor_kind"] == "gateway"
-                assert (binding["sandbox_id"], binding["runner_pid"]) == (reference, 42)
-                assert binding["limits"]["model"] == "claude-opus-5-5"
-                assert (
-                    jobs_repo().claim_next(kinds=["agent_run"], worker_id="gateway-worker")["id"] == admitted["job_id"]
-                )
-                child = chat_session_repo().create_session(
-                    user_email=parent.user_email, surface=Surface.API, agent_id=parent.agent_id
-                )
-                copilot_background_runs_repo().bind_session(admitted["job_id"], child.id)
-                assert chat_turns_repo().record_done(
-                    parent.id,
-                    "route-turn",
-                    "route-gateway",
-                    1,
-                    evidence="verified",
-                    evidence_source="run_end",
-                    failure_reason=None,
-                )
-                assert (
-                    chat_turns_repo()
-                    .reserve_turn(parent.id, "update-turn", "route-gateway", 1, reference, parent.user_email, 120)
-                    .status
-                    == "ok"
-                )
-                assert chat_turns_repo().mark_delivered(parent.id, "update-turn", "route-gateway", 1)
-                publish_executing_turn(parent.id, "update-turn")
-                publish_turn(
-                    parent.id,
-                    TurnRecord(
-                        turn_id="update-turn",
-                        trace_id=None,
-                        span_id=None,
-                        started_at=datetime.now(UTC).isoformat(),
-                        user_id="route-owner",
-                        agent_id="route-agent",
-                        surface=Surface.WEB.value,
-                        workload="chat",
-                    ),
-                )
-                actor = dataclasses.replace(actor, turn_id="update-turn")
-                update_ticket = ticket_repo().mint(parent.id, scope_for_authority(actor))
-                updated = await client.post(
-                    background_path,
-                    json={
-                        "operation": "update",
-                        "goal": "Use only US sales and convert at 25 CZK per USD.",
-                        "invocation_id": "gateway-update-1",
-                        "expected_turn_id": actor.turn_id,
-                    },
-                    headers={"authorization": "Bearer " + update_ticket, "x-agnes-gateway-turn": actor.turn_id},
-                )
-                assert updated.status_code == 200, updated.text
-                assert (updated.json()["state"], updated.json()["phase"], updated.json()["run_id"]) == (
-                    "requested",
-                    "running",
-                    admitted["run_id"],
-                )
-                retained = copilot_background_runs_repo().get_for_job(admitted["job_id"])["updates"]
-                assert len(retained) == 1 and retained[0]["parent_turn_id"] == actor.turn_id
-                resolved = ticket_repo().resolve(update_ticket)
-                actor = authority_from_ticket(resolved)
-                authority, _ = resolve_parent(resolved, actor.turn_id)
-                stale_scopes = ["main"] + [
-                    scope_for_authority(stale)
-                    for stale in (
-                        dataclasses.replace(actor, turn_id="route-turn"),
-                        dataclasses.replace(actor, actor_user_id="other-user"),
-                        dataclasses.replace(actor, agent_id="other-agent"),
-                        dataclasses.replace(actor, owner_gateway="other-gateway"),
-                        dataclasses.replace(actor, owner_generation=2),
-                        dataclasses.replace(actor, executor_ref="copilot-gateway:" + "e" * 32),
-                        dataclasses.replace(actor, runner_pid=43),
-                        dataclasses.replace(actor, context_fingerprint="stale-context"),
-                    )
-                ]
-                for index, scope in enumerate(stale_scopes):
-                    stale_ticket = ticket_repo().mint(parent.id, scope)
-
-                    def unlocked_authorization(token=stale_ticket):
-                        with engine.begin() as conn:
-                            assert (
-                                conn.execute(
-                                    sa.text("SELECT pg_try_advisory_xact_lock(hashtext(:key))"),
-                                    {"key": copilot_background_runs_repo().root_key(parent.id)},
-                                ).scalar_one()
-                                is True
-                            )
-                        return ticket_repo().resolve(token)
-
-                    with pytest.raises(BackgroundRunRefused, match="background_parent_inactive"):
-                        copilot_background_runs_repo().add_update(
-                            authority,
-                            "refused-update-" + str(index),
-                            "This must not change the running task.",
-                            authorize_ticket=unlocked_authorization,
-                        )
-                    assert copilot_background_runs_repo().get_for_job(admitted["job_id"])["updates"] == retained
-                return
             if boundary == "deleted_queued":
                 from app.chat.copilot_background_runs import job_binding
                 from app.worker.kinds_agent_run import start_agent_run
@@ -689,6 +673,15 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                 user_email=parent.user_email, surface=Surface.API, agent_id=parent.agent_id
             )
             copilot_background_runs_repo().bind_session(claimed["id"], child.id)
+            if boundary in ("deleted_bound", "deleted_historical"):
+                from app.chat.copilot_background_runs import worker_binding
+                from src.repositories.copilot_background_runs_pg import BackgroundRunRefused
+
+                await delete_parent()
+                assert worker_binding(child.id)["job_id"] == admitted["job_id"]
+                with pytest.raises(BackgroundRunRefused, match="background_parent_inactive"):
+                    copilot_runner_policy("route-agent", surface="api", session_id=child.id)
+                return
             assert chat_turns_repo().acquire_owner(child.id, "route-gateway", 120) == 1
             assert chat_session_repo().compare_and_set_runner_ref(
                 child.id,
@@ -739,7 +732,7 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
             async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as upstream:
                 monkeypatch.setattr(broker, "_upstream_client", lambda: upstream)
                 child_ticket = ticket_repo().mint(child.id, "main")
-                if boundary == "deleted_active":
+                if boundary in ("deleted_active", "deleted_account"):
                     from app.chat.agent_job_turns import BoundTurn, BoundTurns
                     from app.chat.copilot_background_runs import deliver_result, worker_binding
                     from src.repositories.copilot_background_runs_pg import BackgroundRunRefused
@@ -935,6 +928,109 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                         }
                     ]
                     assert "Change the task" not in card.text
+                    if boundary == "default":
+                        from app.chat import copilot_background_runs
+
+                        statements = []
+
+                        def capture_receipts(conn, cursor, statement, parameters, context, executemany):
+                            statements.append(statement)
+
+                        receipt_repo = copilot_background_runs_repo()
+                        sa.event.listen(receipt_repo._engine, "before_cursor_execute", capture_receipts)
+                        try:
+                            batched = copilot_background_runs.update_receipts_for_runs(
+                                [admitted["run_id"], *["ordinary-run-" + str(index) for index in range(20)]],
+                                parent.agent_id,
+                                parent.user_email,
+                            )
+                            assert batched == {admitted["run_id"]: public["background_updates"]}
+                            assert len(statements) == 1
+                            statements.clear()
+                            assert (
+                                copilot_background_runs.update_receipts_for_runs(
+                                    [admitted["run_id"]], parent.agent_id, "foreign@example.test"
+                                )
+                                == {}
+                            )
+                            assert len(statements) == 1
+                        finally:
+                            sa.event.remove(receipt_repo._engine, "before_cursor_execute", capture_receipts)
+                        users_repo().create("classify-peer", "classify-peer@example.test", "Classify peer")
+                        agents_repo().create(
+                            id="classify-agent",
+                            owner_user_id="classify-peer",
+                            name="Peer agent",
+                            slug="classify-agent",
+                            status="ready",
+                        )
+                        peer_parent = chat_session_repo().create_session(
+                            user_email="classify-peer@example.test", surface=Surface.WEB, agent_id="classify-agent"
+                        )
+                        assert chat_turns_repo().acquire_owner(peer_parent.id, "route-gateway", 120) == 1
+                        assert (
+                            chat_turns_repo().reserve_turn(
+                                peer_parent.id,
+                                "peer-turn",
+                                "route-gateway",
+                                1,
+                                "peer-sandbox",
+                                peer_parent.user_email,
+                                120,
+                            )
+                            is not None
+                        )
+                        peer_job = agent_job_protocol_repo().create(
+                            "agent_run",
+                            {"agent_id": "classify-agent"},
+                            run={
+                                "id": "classify-run",
+                                "agent_id": "classify-agent",
+                                "owner_user_id": "classify-peer",
+                                "trigger_kind": "manual",
+                                "prompt": "A peer task",
+                            },
+                        )
+                        with engine.begin() as conn:
+                            conn.execute(
+                                sa.text(
+                                    "INSERT INTO copilot_background_runs SELECT (jsonb_populate_record(NULL::copilot_background_runs,to_jsonb(b)||CAST(:changes AS jsonb))).* FROM copilot_background_runs b WHERE b.job_id=:source"
+                                ),
+                                {
+                                    "source": admitted["job_id"],
+                                    "changes": json.dumps(
+                                        {
+                                            "job_id": peer_job["id"],
+                                            "run_id": "classify-run",
+                                            "parent_session_id": peer_parent.id,
+                                            "parent_turn_id": "peer-turn",
+                                            "actor_user_id": "classify-peer",
+                                            "agent_id": "classify-agent",
+                                            "current_session_id": None,
+                                            "session_ids": [],
+                                            "updates": [],
+                                        }
+                                    ),
+                                },
+                            )
+                        authorized_admin_rows = [
+                            admitted["run_id"],
+                            "classify-run",
+                            *["ordinary-run-" + str(index) for index in range(20)],
+                        ]
+                        statements.clear()
+                        sa.event.listen(receipt_repo._engine, "before_cursor_execute", capture_receipts)
+                        try:
+                            assert receipt_repo.existing_result_run_ids(authorized_admin_rows) == frozenset(
+                                {admitted["run_id"], "classify-run"}
+                            )
+                            assert len(statements) == 1
+                        finally:
+                            sa.event.remove(receipt_repo._engine, "before_cursor_execute", capture_receipts)
+                        users_repo().delete("classify-peer")
+                        assert receipt_repo.existing_result_run_ids(authorized_admin_rows) == frozenset(
+                            {admitted["run_id"]}
+                        )
                     listed = await client.get(
                         "/api/chat/agents/route-agent/runs",
                         params={"session_id": parent.id},
@@ -1067,6 +1163,102 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                         {"j": admitted["job_id"]},
                     ).one()
                 assert tuple(destination) == ("background_topic", "pending")
+                if boundary == "deleted_child_result_race":
+                    import threading
+                    from concurrent.futures import ThreadPoolExecutor
+
+                    from src.repositories.copilot_background_runs_pg import BackgroundRunRefused
+
+                    repo = copilot_background_runs_repo()
+                    stale = repo.get_for_job(admitted["job_id"])
+                    reached = threading.Event()
+                    resume = threading.Event()
+                    publisher_thread = []
+
+                    def before_privacy_lock(conn, cursor, statement, parameters, context, executemany):
+                        if (
+                            publisher_thread
+                            and threading.get_ident() == publisher_thread[0]
+                            and "pg_advisory_xact_lock_shared" in statement
+                        ):
+                            reached.set()
+                            assert resume.wait(5)
+
+                    def publish_result():
+                        publisher_thread.append(threading.get_ident())
+                        return repo.append_bound_result(admitted["job_id"])
+
+                    sa.event.listen(repo._engine, "before_cursor_execute", before_privacy_lock)
+                    try:
+                        with ThreadPoolExecutor(max_workers=1) as pool:
+                            publishing = pool.submit(publish_result)
+                            try:
+                                assert reached.wait(5)
+                                assert chat_session_repo().hard_delete_session(child.id)
+                                assert chat_session_repo().get_session(parent.id) is not None
+                                assert users_repo().get_by_id("route-owner")["active"] is True
+                            finally:
+                                resume.set()
+                            with pytest.raises(BackgroundRunRefused, match="background_parent_inactive"):
+                                publishing.result(timeout=5)
+                    finally:
+                        sa.event.remove(repo._engine, "before_cursor_execute", before_privacy_lock)
+                        unsubscribe()
+                        unsubscribe_foreign()
+                    with engine.connect() as conn:
+                        assert (
+                            conn.execute(
+                                sa.text(
+                                    "SELECT count(*) FROM chat_messages WHERE session_id=:parent AND client_msg_id=:key"
+                                ),
+                                {
+                                    "parent": parent.id,
+                                    "key": "agent_post:run:" + admitted["run_id"] + ":background-result-v1",
+                                },
+                            ).scalar_one()
+                            == 0
+                        )
+                    for callback in (
+                        lambda: repo.validate_result_parent(stale),
+                        lambda: repo.hold_root(stale),
+                        lambda: repo.dispatch_prompt(admitted["job_id"], child.id, "worker-turn", "sensitive prompt"),
+                        lambda: repo.claim_update(admitted["job_id"], "late-update", child.id, "worker-turn", 1),
+                        lambda: repo.bind_session(admitted["job_id"], child.id),
+                    ):
+                        with pytest.raises(BackgroundRunRefused, match="background_parent_inactive"):
+                            callback()
+                    retained = repo.get_for_job(admitted["job_id"])
+                    assert retained["updates"] == [] and retained["actor_user_id"] == ""
+                    assert notices == foreign_notices == []
+                    return
+                if boundary == "current":
+                    from app.chat.copilot_background_runs import deliver_result
+
+                    for flag in (
+                        "copilot_conversations",
+                        "chat_durable_turns",
+                        "agent_job_durable_runs",
+                        "agent_run_cancel",
+                    ):
+                        settings["features"][flag] = False
+                        _select_harness(settings, "copilot")
+                        assert deliver_result({"job_id": admitted["job_id"], "destination_id": parent.id}) == "deferred"
+                        settings["features"][flag] = True
+                    settings["features"]["copilot_conversations"] = False
+                    _select_harness(settings, "copilot")
+                    users_repo().update("route-owner", active=False)
+                    assert deliver_result({"job_id": admitted["job_id"], "destination_id": parent.id}) == "permanent"
+                    users_repo().update("route-owner", active=True)
+                    settings["features"]["copilot_conversations"] = True
+                    _select_harness(settings, "copilot")
+                    from concurrent.futures import ThreadPoolExecutor
+
+                    with ThreadPoolExecutor(max_workers=2) as pool:
+                        posted = list(
+                            pool.map(copilot_background_runs_repo().append_bound_result, [admitted["job_id"]] * 2)
+                        )
+                    assert sorted(result["created"] for result in posted) == [False, True]
+                    assert posted[0]["message_id"] == posted[1]["message_id"]
                 assert (await asyncio.to_thread(run_agent_job_deliveries, {}))["delivered"] == 1
                 assert (await asyncio.to_thread(run_agent_job_deliveries, {}))["delivered"] == 0
                 with engine.connect() as conn:
@@ -1261,11 +1453,22 @@ def test_handler_routes_one_task_and_preserves_opaque_history_and_actual_cost(ro
         assert usage["cost_complete"] is True
         assert len(set(usage["expected_call_ids"])) == len(usage["observed_call_ids"]) == 3
         assert usage["cost_usd"] > 0
+        from src import routed_usage
+
+        hydrated = []
+        actual_usage = routed_usage.routed_turn_usage
+
+        def tracked_usage(*args, **kwargs):
+            hydrated.append(args)
+            return actual_usage(*args, **kwargs)
+
+        monkeypatch.setattr(routed_usage, "routed_turn_usage", tracked_usage)
         manager = ChatManager.__new__(ChatManager)
         live = LiveSession(
             session.id, session.user_email, SessionState.ACTIVE, None, datetime.now(UTC), datetime.now(UTC)
         )
         live.turn_id = "route-turn"
+        live.copilot_routed_turns.add("route-turn")
         frame = {"type": "assistant_message", "model": "claude-haiku-5-5", "content": "42"}
         manager._hydrate_frame_usage(live, frame)
         assert frame["model"] == "mixed" and frame["cost_usd"] == usage["cost_usd"]
@@ -1286,6 +1489,8 @@ def test_handler_routes_one_task_and_preserves_opaque_history_and_actual_cost(ro
         assert saved_run["status"] == "succeeded"
         assert float(saved_run["cost_usd"]) == usage["cost_usd"]
         assert saved_run["tokens_input"] == 3000
+        manager._close_turn(live, {"type": "done"}, turn_id="route-turn")
+        assert hydrated == [(session.id, "route-turn")]
 
     from pathlib import Path
 
@@ -1467,7 +1672,22 @@ def test_untrusted_hint_never_grants_routing_authority(routing_app, monkeypatch,
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("boundary", ["retry", "monthly", "flag", "flag_monthly", "rollout_off", "rollout_off_pinned"])
+@pytest.mark.parametrize(
+    "boundary",
+    [
+        "retry",
+        "malformed_429",
+        "malformed_429_exhausted",
+        "monthly",
+        "flag",
+        "flag_monthly",
+        "rollout_off",
+        "rollout_off_pinned",
+        "chat_durable_turns",
+        "agent_job_durable_runs",
+        "agent_run_cancel",
+    ],
+)
 def test_each_physical_retry_has_an_independent_intent_and_fresh_budget(routing_app, monkeypatch, boundary):
     app, session, settings, _ = routing_app
     seen = []
@@ -1480,13 +1700,23 @@ def test_each_physical_retry_has_an_independent_intent_and_fresh_budget(routing_
 
         async def provider(request):
             seen.append(json.loads(request.content))
-            if len(seen) == 1:
+            if len(seen) == 1 or boundary == "malformed_429_exhausted":
                 if boundary in {"monthly", "flag_monthly"}:
                     agents_repo().update("route-agent", token_budget_monthly=0)
                 if boundary in {"flag", "flag_monthly"}:
                     _select_harness(settings, "claude-code")
                 if boundary in {"rollout_off", "rollout_off_pinned"}:
                     settings["features"]["copilot_conversations"] = False
+                if boundary in {"chat_durable_turns", "agent_job_durable_runs", "agent_run_cancel"}:
+                    settings["features"][boundary] = False
+                if boundary in {"malformed_429", "malformed_429_exhausted"}:
+
+                    class BrokenBody(httpx.AsyncByteStream):
+                        async def __aiter__(self):
+                            yield b"invalid-rate-limit-body"
+                            raise httpx.ReadError("rate limit body truncated")
+
+                    return httpx.Response(429, stream=BrokenBody(), headers={"retry-after": "0"})
                 return httpx.Response(429, json={"error": {"type": "rate_limit_error"}}, headers={"retry-after": "0"})
             return httpx.Response(
                 200,
@@ -1508,13 +1738,31 @@ def test_each_physical_retry_has_an_independent_intent_and_fresh_budget(routing_
                         "X-Agnes-Copilot-Reason": "reasoning",
                     },
                 )
-        exhausted = boundary in {"monthly", "flag_monthly"}
-        refused = boundary in {"flag", "flag_monthly", "rollout_off", "rollout_off_pinned"}
+        exhausted = boundary in {"monthly", "flag_monthly", "malformed_429_exhausted"}
+        refused = boundary in {
+            "flag",
+            "flag_monthly",
+            "rollout_off",
+            "rollout_off_pinned",
+            "chat_durable_turns",
+            "agent_job_durable_runs",
+            "agent_run_cancel",
+        }
         assert response.status_code == (403 if refused else 429 if exhausted else 200), response.text
         usage_accumulator.flush()
         intents, _ = audit_repo().query(action="copilot.model_selected", resource="chat:" + session.id)
-        assert len(seen) == (2 if boundary == "retry" else 1)
-        assert len(intents) == (0 if boundary == "rollout_off_pinned" else 2 if boundary == "retry" else 1)
+        if boundary == "malformed_429_exhausted":
+            assert response.json()["error"]["type"] == "rate_limit_error"
+            assert response.headers["retry-after"] == "0"
+        expected_attempts = (
+            broker._MAX_UPSTREAM_RETRIES + 1
+            if boundary == "malformed_429_exhausted"
+            else 2
+            if boundary in {"retry", "malformed_429"}
+            else 1
+        )
+        assert len(seen) == expected_attempts
+        assert len(intents) == (0 if boundary == "rollout_off_pinned" else expected_attempts)
         assert seen[0]["model"] == "claude-opus-5-5"
         if len(seen) == 2:
             assert seen[1]["model"] == ("claude-haiku-5-5" if boundary == "flag" else "claude-opus-5-5")
@@ -1727,7 +1975,7 @@ def test_routed_call_latencies_exclude_prior_attempts_and_backoff(routing_app, m
 
 
 @pytest.mark.parametrize("ledger_calls", [0, 3])
-def test_partial_routed_usage_preserves_native_and_broker_usage_floor(routing_app, ledger_calls):
+def test_partial_routed_usage_preserves_native_and_broker_usage_floor(routing_app, ledger_calls, monkeypatch):
     from uuid import uuid4
 
     from app.chat.config import ChatConfig
@@ -1794,6 +2042,7 @@ def test_partial_routed_usage_preserves_native_and_broker_usage_floor(routing_ap
     add_turn_timing(session.id, duration_ms=60, ttfb_ms=12)
     live = LiveSession(session.id, session.user_email, SessionState.ACTIVE, None, datetime.now(UTC), datetime.now(UTC))
     live.turn_id = "route-turn"
+    live.copilot_routed_turns.add("route-turn")
     manager = ChatManager.__new__(ChatManager)
     manager._repo = ChatRepository(None)
     frame = {
@@ -1805,6 +2054,16 @@ def test_partial_routed_usage_preserves_native_and_broker_usage_floor(routing_ap
         "cache_read_tokens": 200,
         "cache_creation_tokens": 20,
     }
+    from src import routed_usage
+
+    hydrated = []
+    actual_usage = routed_usage.routed_turn_usage
+
+    def tracked_usage(*args, **kwargs):
+        hydrated.append(args)
+        return actual_usage(*args, **kwargs)
+
+    monkeypatch.setattr(routed_usage, "routed_turn_usage", tracked_usage)
     manager._hydrate_frame_usage(live, frame)
     assert (frame["tokens_in"], frame["tokens_out"], frame["cache_read_tokens"], frame["cache_creation_tokens"]) == (
         60000,
@@ -1872,6 +2131,8 @@ def test_partial_routed_usage_preserves_native_and_broker_usage_floor(routing_ap
     assert live.turn_run is not None
     run_id = live.turn_run.run_id
     manager._close_turn(live, frame)
+    manager._close_turn(live, {"type": "done"}, turn_id="route-turn")
+    assert hydrated == [(session.id, "route-turn")]
     recorded_run = agent_runs_repo().get(run_id)
     assert (recorded_run["tokens_input"], recorded_run["tokens_output"], recorded_run["tokens_cache_creation"]) == (
         60000,
@@ -2087,7 +2348,10 @@ def test_real_job_binding_routes_background_work_and_refuses_revoked_authority(r
     )
 
 
-@pytest.mark.parametrize("boundary", ["budget", "rollout_off", "rollout_off_pinned"])
+@pytest.mark.parametrize(
+    "boundary",
+    ["budget", "rollout_off", "rollout_off_pinned", "chat_durable_turns", "agent_job_durable_runs", "agent_run_cancel"],
+)
 def test_connected_transport_rechecks_budget_before_first_provider_body(routing_app, monkeypatch, boundary):
     app, session, settings, _ = routing_app
     accepted_bodies = []
@@ -3496,7 +3760,7 @@ def test_selected_copilot_requires_rollout_and_honors_each_prerequisite(fixed_ap
     settings["features"]["chat_durable_turns"] = False
     assert not durable_turns.enabled()
     settings["features"]["copilot_conversations"] = True
-    assert copilot_enabled(config)
+    assert not copilot_enabled(config)
     assert not _chat_harness_ok(config)
     assert not any(
         (
@@ -3509,7 +3773,6 @@ def test_selected_copilot_requires_rollout_and_honors_each_prerequisite(fixed_ap
     assert not copilot_background_runs.enabled()
     prerequisites = {
         "chat_durable_turns": durable_turns.enabled,
-        "chat_early_admission": early_admission.enabled,
         "agent_job_durable_runs": agent_jobs.durable_runs_enabled,
         "agent_run_cancel": agent_run_cancel.enabled,
     }
@@ -3576,6 +3839,10 @@ def test_selected_copilot_requires_rollout_and_honors_each_prerequisite(fixed_ap
                 "/api/v1/agent-runs/" + receipt["run_id"] + "/cancel", headers={"authorization": "Bearer " + peer_token}
             )
             assert foreign.status_code == 404 and foreign.json()["detail"]["code"] == "run_not_found"
+            settings["features"]["agent_run_cancel"] = False
+            settings["features"]["copilot_conversations"] = False
+            existing_run = await client.get("/api/v1/agents/route-agent/runs/" + receipt["run_id"], headers=headers)
+            assert existing_run.status_code == 200 and existing_run.json()["can_cancel"] is True
             cancelled = await client.post("/api/v1/agent-runs/" + receipt["run_id"] + "/cancel", headers=headers)
             assert cancelled.status_code == 200, cancelled.text
             assert cancelled.json()["state"] == "stopped" and cancelled.json()["run"]["confirmed"] is True
@@ -3594,35 +3861,16 @@ def test_selected_copilot_requires_rollout_and_honors_each_prerequisite(fixed_ap
         )
     )
     assert not copilot_background_runs.enabled()
-    settings["features"].update(
-        chat_durable_turns=True, chat_early_admission=True, agent_job_durable_runs=True, agent_run_cancel=True
-    )
-    assert all(
-        (
-            durable_turns.enabled(),
-            early_admission.enabled(),
-            agent_jobs.durable_runs_enabled(),
-            agent_run_cancel.enabled(),
-        )
-    )
+    settings["features"].update(chat_durable_turns=True, agent_job_durable_runs=True, agent_run_cancel=True)
+    assert not early_admission.enabled()
+    assert all((durable_turns.enabled(), agent_jobs.durable_runs_enabled(), agent_run_cancel.enabled()))
 
 
-def test_gateway_scope_keeps_original_executor_turn_and_generation(fixed_app, monkeypatch):
-    from app.chat.copilot_gateway_authority import (
-        GatewayForegroundAuthority,
-        prepare_gateway_attempt,
-        scope_for_authority,
-    )
+def test_historical_gateway_reference_never_gets_native_authority_or_unverified_retirement(fixed_app, monkeypatch):
+    from app.chat import routing
+    from app.chat.durable_turns import DurableTurns
 
-    _app, session, settings, engine = fixed_app
-    settings["features"]["copilot_gateway_foreground"] = True
-    import shutil
-    from pathlib import Path
-
-    from app.chat.workdir import session_dir_for
-
-    workspace = session_dir_for(session.user_email, session.id)
-    shutil.copytree(Path("app/initial_workspace_default/.claude"), workspace / ".claude", dirs_exist_ok=True)
+    app, session, _settings, _engine = fixed_app
     repo = chat_session_repo()
     ref = "copilot-gateway:" + "a" * 32
     assert repo.compare_and_set_runner_ref(
@@ -3648,122 +3896,35 @@ def test_gateway_scope_keeps_original_executor_turn_and_generation(fixed_app, mo
     assert repo.bind_gateway_pid(
         session.id, executor_ref=ref, runner_pid=42, owner_gateway="route-gateway", owner_generation=1
     )
-    with engine.begin() as conn:
-        conn.execute(
-            sa.text("UPDATE chat_turns SET sandbox_id=:ref WHERE chat_id=:id AND turn_id='route-turn'"),
-            {"ref": ref, "id": session.id},
-        )
-    actor = GatewayForegroundAuthority(
-        session.id, "route-turn", ref, 42, "route-gateway", 1, "route-owner", "route-agent"
-    )
-    row = {"session_id": session.id, "scope": scope_for_authority(actor)}
-    body = json.dumps(
-        {
-            "model": "claude-haiku-5-5",
-            "thinking": {"type": "adaptive"},
-            "output_config": {"effort": "low"},
-            "messages": [],
-        }
-    ).encode()
-    attempt = prepare_gateway_attempt(row, body, "", "", agents_repo().get_by_id("route-agent"))
-    assert (attempt.turn_id, attempt.policy.model, attempt.authority["sandbox_id"]) == (
-        "route-turn",
-        "claude-haiku-5-5",
-        ref,
-    )
-    attempt.release()
-    observed = []
+    manager = ChatManager.__new__(ChatManager)
+    manager._repo = repo
+    manager._provider = SimpleNamespace(provides_own_credentials=False)
+    manager._config = SimpleNamespace(provider="docker", harness="copilot")
+    manager._live = {}
+    manager._durable = DurableTurns(manager)
+    monkeypatch.setattr(routing, "this_gateway_id", lambda: "route-gateway")
 
-    async def forward():
-        async def provider(request):
-            observed.append(json.loads(request.content))
-            return httpx.Response(
-                200,
-                json={
-                    "id": "msg_gateway",
-                    "type": "message",
-                    "model": "claude-haiku-5-5",
-                    "content": [{"type": "text", "text": "37"}],
-                    "stop_reason": "end_turn",
-                    "usage": {"input_tokens": 19, "output_tokens": 3},
-                },
+    async def run():
+        token = ticket_repo().mint(session.id, "main")
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
+            refused = await client.post(
+                "/api/broker/anthropic/v1/messages",
+                json=_body(),
+                headers={"authorization": "Bearer " + token},
             )
+            assert refused.status_code == 401
+            assert refused.json() == {"detail": "ticket_scope_mismatch"}
+            retired = await client.post("/api/broker/copilot-gateway/anthropic/v1/messages", json=_body())
+            assert retired.status_code in {404, 405}
+        current = repo.get_session(session.id)
+        binding = manager._runtime_for_session(current, fresh=True)
+        assert binding.kind == "copilot-gateway"
+        assert await binding.provider.verify_terminated(sandbox_id=ref) is False
+        assert await manager._retire_fixed_refs(current) is False
+        retained = repo.get_session(session.id)
+        assert (retained.sandbox_id, retained.runner_pid, retained.relay_protocol_version) == (ref, 42, 5)
 
-        from app.chat.copilot_gateway_authority import authority_from_ticket
-
-        current_actor = authority_from_ticket(row)
-        token = ticket_repo().mint(session.id, row["scope"])
-        headers = {
-            "authorization": "Bearer " + token,
-            "x-agnes-gateway-turn": actor.turn_id,
-            "x-agnes-copilot-context": current_actor.context_fingerprint,
-        }
-        async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as upstream:
-            monkeypatch.setattr(broker, "_upstream_client", lambda: upstream)
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(_app), base_url="http://test") as client:
-                response = await client.post(
-                    "/api/broker/copilot-gateway/anthropic/v1/messages", content=body, headers=headers
-                )
-                assert response.status_code == 200, response.text
-                refused = await client.post(
-                    "/api/broker/copilot-gateway/anthropic/v1/messages",
-                    content=body,
-                    headers={**headers, "x-agnes-gateway-turn": "later-turn"},
-                )
-                assert refused.status_code == 403
-                assert refused.json()["detail"]["code"] == "copilot_gateway_turn_mismatch"
-                from app.chat.copilot_background_runs import BackgroundRunRefused
-
-                def exhausted(*args, **kwargs):
-                    raise BackgroundRunRefused("run_budget_exhausted")
-
-                with monkeypatch.context() as budget:
-                    budget.setattr("app.chat.copilot_background_runs.hold_parent_root", exhausted)
-                    refused = await client.post(
-                        "/api/broker/copilot-gateway/anthropic/v1/messages", content=body, headers=headers
-                    )
-                assert refused.status_code == 429, refused.text
-                assert refused.json()["detail"]["code"] == "run_budget_exhausted"
-                assert refused.headers["x-should-retry"] == "false"
-                assert refused.headers["x-agnes-budget-refusal"] == "run_budget_exhausted"
-                assert "retry-after" not in refused.headers
-                from app.api.broker_agent_policy import consume_budget_refusal
-
-                assert consume_budget_refusal(session.id) == "run_budget_exhausted"
-        assert not hasattr(get_current_chat_manager(), "_gateway_provider")
-
-    asyncio.run(forward())
-    assert observed == [{**json.loads(body), "thinking": {"type": "disabled"}}]
-    usage_accumulator.flush()
-    with engine.connect() as conn:
-        ledger = (
-            conn.execute(
-                sa.text("SELECT turn_id, user_id, agent_id, cost_usd FROM llm_calls WHERE session_id=:id"),
-                {"id": session.id},
-            )
-            .mappings()
-            .one()
-        )
-    assert (ledger["turn_id"], ledger["user_id"], ledger["agent_id"]) == (
-        actor.turn_id,
-        actor.actor_user_id,
-        actor.agent_id,
-    )
-    assert ledger["cost_usd"] > 0
-    for stale in (
-        dataclasses.replace(actor, owner_generation=2),
-        dataclasses.replace(actor, turn_id="later-turn"),
-        dataclasses.replace(actor, context_fingerprint="stale-context"),
-    ):
-        with pytest.raises(broker.HTTPException) as denied:
-            prepare_gateway_attempt(
-                {"session_id": session.id, "scope": scope_for_authority(stale)},
-                body,
-                "",
-                "",
-                agents_repo().get_by_id("route-agent"),
-            )
-        assert denied.value.status_code == 403
+    asyncio.run(run())
 
 
 def test_gateway_capacity_retains_preparation_until_verified_cleanup(routing_app):
@@ -3809,194 +3970,127 @@ def test_gateway_capacity_retains_preparation_until_verified_cleanup(routing_app
     assert repo.get_session(retained.id).sandbox_id == refs[admitted]
 
 
-@pytest.mark.parametrize("startup_failure", [False, True])
-def test_gateway_preparation_owns_sdk_child_without_issuing_model_authority(fixed_app, monkeypatch, startup_failure):
-    import shutil
-    import subprocess
-    import sys
-    from pathlib import Path
+def test_admin_copilot_activation_validates_merged_policy_pins_and_independent_controls(routing_app):
+    from fastapi.testclient import TestClient
 
-    import copilot
+    from app.auth.jwt import create_access_token
+    from app.secrets import _state_dir
+    from src.repositories import user_group_members_repo, user_groups_repo
 
-    from app.chat import copilot_runtime, routing
-    from app.chat.copilot_gateway_provider import CopilotGatewayProvider
-    from app.chat.manager import copilot_runner_policy
-    from app.chat.workdir import session_dir_for
-
-    _app, session, settings, engine = fixed_app
-    settings["features"]["copilot_gateway_foreground"] = True
-    repo = chat_session_repo()
-    assert repo.compare_and_set_runner_ref(
-        session.id,
-        sandbox_id=None,
-        runner_pid=None,
-        expected_sandbox_id="route-sandbox",
-        expected_runner_pid=42,
-        owner_gateway="route-gateway",
-        owner_generation=1,
+    app, _, settings, engine = routing_app
+    with engine.begin() as connection:
+        user_groups_repo().create_if_absent("Admin", "System administrators", "system:seed", True, conn=connection)
+    group = user_groups_repo().get_by_name("Admin")
+    user_group_members_repo().add_member("route-owner", group["id"], "system_seed")
+    headers = {"Authorization": "Bearer " + create_access_token("route-owner", "route@example.test")}
+    path = _state_dir() / "instance.yaml"
+    settings["features"]["copilot_conversations"] = False
+    _select_harness(settings, "copilot")
+    client = TestClient(app)
+    payload = {"sections": {"features": {"copilot_conversations": True}}}
+    agents_repo().update("route-agent", model="claude-sonnet-4-6")
+    before = path.read_bytes()
+    refused = client.post("/api/admin/server-config", json=payload, headers=headers)
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["detail"]["error"] == "copilot_agent_model_incompatible"
+    assert refused.json()["detail"]["field"] == "agents.route-agent.model"
+    assert path.read_bytes() == before
+    agents_repo().update("route-agent", model="claude-sonnet-5-5")
+    invalid_policy = {
+        "sections": {
+            "features": {"copilot_conversations": True},
+            "chat": {"copilot": {"routing": {"max_changes": 0}}},
+        }
+    }
+    refused = client.post("/api/admin/server-config", json=invalid_policy, headers=headers)
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["detail"]["error"] == "copilot_policy_invalid"
+    assert path.read_bytes() == before
+    accepted = client.post("/api/admin/server-config", json=payload, headers=headers)
+    assert accepted.status_code == 200, accepted.text
+    assert yaml.safe_load(path.read_text())["features"]["copilot_conversations"] is True
+    paused = client.post(
+        "/api/admin/server-config",
+        json={
+            "sections": {
+                "features": {"chat_durable_turns": False, "agent_job_durable_runs": False},
+                "chat": {"copilot": {"routing": {"max_changes": 0}}},
+            }
+        },
+        headers=headers,
     )
-    session = repo.get_session(session.id)
-    workspace = session_dir_for(session.user_email, session.id)
-    shutil.copytree(Path("app/initial_workspace_default/.claude"), workspace / ".claude", dirs_exist_ok=True)
-    recorded = []
+    assert paused.status_code == 200, paused.text
+    independent = client.post(
+        "/api/admin/server-config",
+        json={"sections": {"features": {"agent_job_durable_runs": True}}},
+        headers=headers,
+    )
+    assert independent.status_code == 200, independent.text
+    from app.chat.copilot_policy import copilot_enabled
 
-    class Session:
-        def __init__(self, options):
-            self.options = options
-            self.rpc = SimpleNamespace(metadata=SimpleNamespace(context_info=self.context_info))
+    assert not copilot_enabled()
+    before = path.read_bytes()
+    refused = client.post(
+        "/api/admin/server-config",
+        json={"sections": {"features": {"chat_durable_turns": True}}},
+        headers=headers,
+    )
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["detail"]["error"] == "copilot_policy_invalid"
+    assert path.read_bytes() == before
+    staged = client.post(
+        "/api/admin/server-config",
+        json={"sections": {"chat": {"copilot": {"routing": {"max_changes": 1}}}}},
+        headers=headers,
+    )
+    assert staged.status_code == 200, staged.text
+    assert not copilot_enabled()
+    enabled = client.post(
+        "/api/admin/server-config",
+        json={"sections": {"features": {"chat_durable_turns": True}}},
+        headers=headers,
+    )
+    assert enabled.status_code == 200, enabled.text
+    assert copilot_enabled()
 
-        async def context_info(self, params, *, timeout):
-            return SimpleNamespace(context_info=None)
 
-        async def disconnect(self):
-            return None
-
-    class Client:
-        def __init__(self, **options):
-            self.options = options
-            self._cli_process = None
-            self.force_stop_calls = 0
-            self.cleanup_entered = asyncio.Event()
-            self.cleanup_release = asyncio.Event()
-            recorded.append(self)
-
-        async def __aenter__(self):
-            if startup_failure:
-                raise RuntimeError("SDK startup failed")
-            self._cli_process = await asyncio.to_thread(
-                subprocess.Popen,
-                [sys.executable, "-c", "import sys; sys.stdin.buffer.read()"],
-                stdin=subprocess.PIPE,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                env=self.options["env"],
-            )
-            return self
-
-        async def __aexit__(self, *args):
-            await self.force_stop()
-
-        async def force_stop(self):
-            self.force_stop_calls += 1
-            if self.force_stop_calls == 2 and not startup_failure:
-                self.cleanup_entered.set()
-                await self.cleanup_release.wait()
-            if self._cli_process is not None and self._cli_process.poll() is None:
-                self._cli_process.stdin.close()
-                await asyncio.to_thread(self._cli_process.wait, timeout=3)
-            return []
-
-        async def list_sessions(self):
-            return []
-
-        async def create_session(self, **options):
-            self.session = Session(options)
-            return self.session
-
-    monkeypatch.setattr(routing, "this_gateway_id", lambda: "route-gateway")
-    monkeypatch.setattr(copilot, "CopilotClient", Client)
-    monkeypatch.setattr(copilot_runtime, "_RUNTIME_PATH", sys.executable)
+def test_broker_enforces_routing_transitions_and_rejects_ungoverned_batches(routing_app, monkeypatch):
+    app, session, settings, _engine = routing_app
+    settings["chat"]["copilot"] = {"routing": {"max_changes": 1}}
+    observed = []
 
     async def run():
-        provider = CopilotGatewayProvider()
-        spawn = provider.spawn_session(
-            session,
-            workspace,
-            owner_gateway="route-gateway",
-            owner_generation=1,
-            config={
-                "agent_id": session.agent_id,
-                "approvals": True,
-                "approval_timeout": 1,
-                "question_timeout": 1,
-                "tool_calls": 4,
-                "tool_timeout": 1,
-                "idle_seconds": 1,
-            },
-        )
-        if startup_failure:
-            with pytest.raises(RuntimeError, match="Copilot foreground startup failed"):
-                await spawn
-            assert repo.get_session(session.id).sandbox_id is None
-            assert provider.handles == {}
-            return
-        handle = await spawn
-        try:
-            assert not provider.owns_ready(handle, owner_gateway="route-gateway", owner_generation=1)
-            row = repo.get_session(session.id)
-            assert (row.sandbox_id, row.runner_pid, row.relay_protocol_version) == (
-                handle.sandbox_id,
-                recorded[0]._cli_process.pid,
-                5,
-            )
-            policy = copilot_runner_policy(session.agent_id, surface="web", session_id=session.id)
-            policy.pop("copilot_routing", None)
-            policy.update(model="claude-haiku-5-5", reasoning_effort="low", copilot_fast_conversation=True)
-            handle.stdin.write((json.dumps({"type": "copilot_prepare", **policy}) + "\n").encode())
-            ready = json.loads(await asyncio.wait_for(handle.stdout.readline(), timeout=3))
-            assert ready["type"] == "runner_ready"
-            assert provider.owns_ready(handle, owner_gateway="route-gateway", owner_generation=1)
-            assert not provider.owns_ready(handle, owner_gateway="route-gateway", owner_generation=2)
-            manager = ChatManager.__new__(ChatManager)
-            manager._repo = repo
-            manager._provider = SimpleNamespace(provides_own_credentials=False)
-            manager._gateway_provider = provider
-            manager._config = _app.state.chat_config
-            retained = repo.get_session(session.id)
-            assert manager._runtime_for_session(retained, fresh=True).kind == "copilot-gateway"
-            assert manager._is_current_protocol(retained) is True
-            native = dataclasses.replace(retained, sandbox_id="native-existing", relay_protocol_version=4)
-            assert manager._runtime_for_session(native, fresh=True).kind == "docker"
-            settings["features"]["copilot_gateway_foreground"] = False
-            assert manager._runtime_for_session(retained).kind == "copilot-gateway"
-            assert manager._runtime_for_session(retained, fresh=True).kind == "docker"
-            assert manager._is_current_protocol(retained) is False
-            options = recorded[0].session.options
-            assert "bash" not in {tool.name for tool in options["tools"]}
-            assert options["enable_skills"] is False
-            assert options["enable_file_hooks"] is False
-            execution_directory = Path(recorded[0].options["working_directory"])
-            assert not execution_directory.is_relative_to(workspace)
-            assert list(execution_directory.iterdir()) == []
-            assert options["working_directory"] == str(execution_directory)
-            assert set(recorded[0].options["env"]) == {"PATH", "HOME", "LANG"}
-            bridge = options["hooks"]["on_pre_tool_use"].__self__
-            with pytest.raises(RuntimeError, match="isolated sandbox"):
-                await bridge.spawn_shell("true")
-            with engine.connect() as conn:
-                assert (
-                    conn.execute(
-                        sa.text("SELECT count(*) FROM chat_broker_tickets WHERE session_id=:id"), {"id": session.id}
-                    ).scalar_one()
-                    == 0
-                )
-        finally:
-            first_stop = asyncio.create_task(provider.destroy(sandbox_id=handle.sandbox_id))
-            await asyncio.wait_for(recorded[0].cleanup_entered.wait(), timeout=3)
-            retry_entered = asyncio.Event()
+        await _ready(session)
+        token = ticket_repo().mint(session.id, "main")
 
-            async def retry_stop():
-                retry_entered.set()
-                await provider.destroy(sandbox_id=handle.sandbox_id)
+        async def provider(request):
+            observed.append(json.loads(request.content))
+            return httpx.Response(200, json={"model": observed[-1]["model"], "usage": {"input_tokens": 2}})
 
-            retry = asyncio.create_task(retry_stop())
-            await retry_entered.wait()
-            retry.cancel()
-            try:
-                with pytest.raises(asyncio.CancelledError):
-                    await retry
-            finally:
-                recorded[0].cleanup_release.set()
-                await first_stop
-            await provider.destroy(sandbox_id=handle.sandbox_id)
-        assert await provider.verify_terminated(sandbox_id=handle.sandbox_id) is True
-        assert recorded[0]._cli_process.poll() == 0
-        manager._gateway_provider = CopilotGatewayProvider()
-        assert await manager._retire_fixed_refs(repo.get_session(session.id)) is False
-        assert repo.get_session(session.id).sandbox_id == handle.sandbox_id
-        manager._gateway_provider = provider
-        assert await manager._retire_fixed_refs(repo.get_session(session.id)) is True
-        assert repo.get_session(session.id).sandbox_id is None
-        assert handle.sandbox_id not in provider.handles
+        async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as upstream:
+            monkeypatch.setattr(broker, "_upstream_client", lambda: upstream)
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
+                for path in ("v1/messages/batches", "v1/messages/batches/result", "v1//messages/batches/"):
+                    denied = await client.post(
+                        "/api/broker/anthropic/" + path,
+                        json=_body(),
+                        headers={"authorization": "Bearer " + token},
+                    )
+                    assert denied.status_code == 403, denied.text
+                    assert denied.json()["detail"]["code"] == "anthropic_batch_unsupported"
+                for tier, status in (("light", 200), ("heavy", 200), ("heavy", 200), ("light", 403)):
+                    result = await client.post(
+                        "/api/broker/anthropic/v1/messages",
+                        json=_body(),
+                        headers={
+                            "authorization": "Bearer " + token,
+                            "X-Agnes-Copilot-Tier": tier,
+                            "X-Agnes-Copilot-Reason": "reasoning",
+                        },
+                    )
+                    assert result.status_code == status, result.text
+                    if status == 403:
+                        assert result.json()["detail"]["code"] == "copilot_routing_change_limit"
+        assert [item["model"] for item in observed] == ["claude-haiku-5-5", "claude-opus-5-5", "claude-opus-5-5"]
 
     asyncio.run(run())

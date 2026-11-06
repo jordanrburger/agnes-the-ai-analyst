@@ -17,6 +17,8 @@ exist), and the Terraform allowlist must track the app's boot allowlist in
 at runtime on the VM.
 """
 
+import json
+import os
 import re
 import shutil
 import subprocess
@@ -92,33 +94,65 @@ def test_docker_provider_provisions_its_own_sandbox_runner():
     assert "\nAGNES_DATA_APPS_ENABLED=" not in block
 
 
-def test_upgrade_tick_rebuilds_a_missing_sandbox_image_without_drift():
-    """A failed boot build must self-heal within one tick, not wait for drift.
-
-    The boot build is best-effort by design — it must not abort a VM boot — so
-    a transient failure leaves the image missing, and the app refuses the
-    ChatManager without it (every chat route 503s). The drift-gated refresh
-    never fires on a no-change tick, so a stable VM would stay chat-less until
-    something unrelated to chat happened to change. Mirrors the kai-agent
-    engine's every-tick down-retry, and is gated the same way — on the image
-    being ABSENT, so a healthy box does not extract the build context out of
-    the app image every five minutes.
-    """
-    body = Path("scripts/ops/agnes-auto-upgrade.sh").read_text()
-    call = '/opt/agnes/scripts/ops/agnes-chat-sandbox-image.sh "$IMAGE"'
-    # Two call sites now: the drift-branch refresh (a context that MOVED, which
-    # an image-presence check cannot see) and this presence-gated self-heal.
-    assert body.count(call) == 2
-    guard = "if ! docker image inspect agnes-chat-sandbox:latest >/dev/null 2>&1; then"
-    assert guard in body
-    # The self-heal runs on EVERY tick, i.e. before the drift branch — which is
-    # the whole point; ordering it after would inherit the gate it exists to
-    # bypass.
-    drift_branch = 'if [ "$IMAGE_DRIFT" = "1" ] || [ "$CONFIG_DRIFT" = "1" ]; then'
-    assert body.index(guard) < body.index(drift_branch)
-    # Both call sites stay best-effort: a failed rebuild must not abort the
-    # tick and leave the config marker unwritten.
-    assert body.count(f"{call} \\\n            || logger -t agnes-auto-upgrade") == 2
+def _check_sandbox_builder_private_base_override(tmp_path, override):
+    digest = "a" * 64
+    default = f"registry.example/base/python@sha256:{digest}"
+    chosen = {
+        "private": f"mirror.example/base/python@sha256:{digest}",
+        "public": f"docker.io/library/python@sha256:{digest}",
+        "unpinned": "mirror.example/base/python:latest",
+    }[override]
+    context = tmp_path / "context"
+    context.mkdir()
+    (context / "Dockerfile").write_text(f"ARG AGNES_SANDBOX_BASE_IMAGE={default}\nFROM ${{AGNES_SANDBOX_BASE_IMAGE}}\n")
+    helper = tmp_path / "agnes-chat-sandbox-image.sh"
+    shutil.copyfile("scripts/ops/agnes-chat-sandbox-image.sh", helper)
+    shutil.copyfile("scripts/ops/agnes-native-runtime-bundle.py", tmp_path / "agnes-native-runtime-bundle.py")
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    docker = fake_bin / "docker"
+    docker.write_text(
+        f"#!{sys.executable}\n"
+        "import json,os,pathlib,shutil,sys\n"
+        "args=sys.argv[1:]\n"
+        "with pathlib.Path(os.environ['DOCKER_LOG']).open('a') as f: f.write(json.dumps(args)+'\\n')\n"
+        "label=pathlib.Path(os.environ['DOCKER_LABEL'])\n"
+        "if args[0]=='create': print('extract-container')\n"
+        "elif args[0]=='cp': shutil.copytree(os.environ['BUILD_CONTEXT'],args[-1],dirs_exist_ok=True)\n"
+        "elif args==['image','inspect','registry.example/agnes:release']: print(json.dumps([{'Config':{'Labels':{}}}]))\n"
+        "elif args[:2]==['image','inspect']:\n"
+        " if not label.exists(): raise SystemExit(1)\n"
+        " print(label.read_text())\n"
+        "elif args[0]=='build': label.write_text(args[args.index('--label')+1].split('=',1)[1])\n"
+    )
+    docker.chmod(0o700)
+    docker_log = tmp_path / "docker.log"
+    env = {
+        **os.environ,
+        "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}",
+        "DOCKER_LOG": str(docker_log),
+        "DOCKER_LABEL": str(tmp_path / "label"),
+        "BUILD_CONTEXT": str(context),
+    }
+    command = ["bash", str(helper), "registry.example/agnes:release", "local-sandbox"]
+    initial = subprocess.run(command, env=env, capture_output=True, text=True, timeout=20, check=False)
+    assert initial.returncode == 0, initial.stderr
+    result = subprocess.run([*command, chosen], env=env, capture_output=True, text=True, timeout=20, check=False)
+    calls = [json.loads(line) for line in docker_log.read_text().splitlines()]
+    builds = [call for call in calls if call[0] == "build"]
+    if override == "private":
+        assert result.returncode == 0, result.stderr
+        assert len(builds) == 2
+        assert f"AGNES_SANDBOX_BASE_IMAGE={default}" in builds[0]
+        assert f"AGNES_SANDBOX_BASE_IMAGE={chosen}" in builds[1]
+        again = subprocess.run([*command, chosen], env=env, capture_output=True, text=True, timeout=20, check=False)
+        assert again.returncode == 0, again.stderr
+        assert sum(json.loads(line)[0] == "build" for line in docker_log.read_text().splitlines()) == 2
+        calls = [json.loads(line) for line in docker_log.read_text().splitlines()]
+        assert sum(call == ["image", "inspect", "registry.example/agnes:release"] for call in calls) == 1
+    else:
+        assert result.returncode == 2
+        assert len(builds) == 1
 
 
 def _extract_shell_function(body: str, name: str) -> str:
@@ -288,12 +322,20 @@ def test_non_docker_providers_get_no_internal_url_line(tmp_path, provider):
         pytest.param(None, id="rendered-boot-syntax"),
         pytest.param("agnes-chat-sandbox-image.sh", id="sandbox-builder-refresh"),
         pytest.param("agnes-native-runtime-bundle.py", id="bundle-loader-refresh"),
+        pytest.param("private", id="private-base-override"),
+        pytest.param("public", id="public-base-refused"),
+        pytest.param("unpinned", id="unpinned-base-refused"),
     ],
 )
 def test_docker_boot_bash_boundary_and_native_builder_refresh(tmp_path, helper):
     bash = shutil.which("bash")
     if not bash:
         pytest.skip("bash unavailable")
+    if helper in {"private", "public", "unpinned"}:
+        if not shutil.which("sha256sum"):
+            pytest.skip("needs coreutils sha256sum")
+        _check_sandbox_builder_private_base_override(tmp_path, helper)
+        return
     if helper is None:
         command = [bash, "-n"]
         rendered = _render(chat_provider="docker")

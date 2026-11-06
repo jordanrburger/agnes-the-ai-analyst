@@ -695,6 +695,15 @@ class AgentConversationPgRepository:
     ) -> ThreadPostResult:
         from src.repositories.agent_pauses_pg import is_paused_on, lock_agent_shared_on
 
+        legacy = conn.execute(
+            sa.text(
+                "SELECT 1 FROM jobs WHERE kind='agent-schedule-result-post' AND idempotency_key=:key "
+                "AND CAST(payload_json AS jsonb)=CAST(:payload AS jsonb)"
+            ),
+            {"key": "agent-schedule-result-post:" + run_id, "payload": json.dumps({"run_id": run_id})},
+        ).first()
+        if legacy is None:
+            raise ScheduledResultNotEligible("scheduled_result_legacy_job_missing")
         agent_id = conn.execute(sa.text("SELECT agent_id FROM agent_runs WHERE id = :id"), {"id": run_id}).scalar()
         if not agent_id:
             raise ScheduledResultNotEligible("scheduled_result_run_missing")

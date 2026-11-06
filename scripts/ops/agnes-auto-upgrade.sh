@@ -84,11 +84,6 @@ COMPOSE_PROFILES="$(_env_get COMPOSE_PROFILES)"
 # flag below (NOT via COMPOSE_PROFILES: compose ignores that env var whenever any
 # --profile flag — e.g. `--profile tls` — is present; the two are not merged).
 DATA_APPS_ENABLED="$(_env_get AGNES_DATA_APPS_ENABLED)"
-# Web chat with chat.provider=docker spawns its sessions through that SAME
-# apps-runner sidecar, so it needs the `apps` profile below even on a VM that
-# runs no data apps. Env pin > instance.yaml (app/chat/config.py), and only
-# the pin is visible from a host script — an instance.yaml-only `docker`
-# provider keeps the sidecar through COMPOSE_PROFILES=apps in .env instead.
 CHAT_PROVIDER="$(_env_get AGNES_CHAT_PROVIDER)"
 # The runtime image data apps actually run. Pre-pulled below so the first
 # deploy on this host isn't a 1.3 GB fetch inside the runner's request.
@@ -116,6 +111,31 @@ esac
 export AGNES_TAG STATE_DIR COMPOSE_FILE SCHEDULER_API_TOKEN COMPOSE_PROFILES AGNES_IMAGE_REPO
 
 STATE_DIR="${STATE_DIR:-/data/state}"
+
+if ! CHAT_PROVIDER=$(python3 - "$CHAT_PROVIDER" "$STATE_DIR/instance.yaml" <<'PY'
+import sys
+from pathlib import Path
+
+try:
+    provider = sys.argv[1].strip()
+    path = Path(sys.argv[2])
+    if not provider and path.exists():
+        import yaml
+
+        document = yaml.safe_load(path.read_text()) or {}
+        chat = document.get("chat", {}) or {}
+        value = chat.get("provider")
+        provider = value.strip() if isinstance(value, str) else ""
+    if provider and provider not in {"docker", "kai-agent"}:
+        raise ValueError("Invalid provider")
+    print(provider or "kai-agent")
+except Exception:
+    sys.exit(1)
+PY
+); then
+    logger -t agnes-auto-upgrade "cannot resolve chat provider from the deployment pin and writable configuration; keeping the running release"
+    exit 1
+fi
 
 # Per-instance upgrade freeze (TCRD-238). An admin sets it through
 # POST /api/admin/upgrade-freeze, which writes a UTC epoch into this marker
@@ -972,6 +992,19 @@ send_rollout_alert() {
 # there (bad image, compose config error, daemon hiccup) must not fall
 # through into recreating api replicas against a worker/gateway pair that
 # never came up — alert and abort before touching any api replica.
+prepare_native_sidecar() {
+    local probe_service=app
+    [ "$ROLE_SPLIT" = "1" ] && probe_service=gateway
+    if ! docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d --no-deps --wait --wait-timeout "$READYZ_POLL_TIMEOUT" apps-runner; then
+        send_rollout_alert "agnes-auto-upgrade: apps-runner did not become ready; serving gateway and api replicas were not replaced"
+        return 1
+    fi
+    if ! docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} run --rm --no-deps -T "$probe_service" python -c 'import asyncio, os, sys; from dataclasses import replace; from app.chat.config import load_chat_config; from app.secrets import _state_dir; from app.main import _chat_docker_sandbox_ok; os.environ.pop("TESTING", None); config = replace(load_chat_config(_state_dir() / "instance.yaml"), enabled=True); sys.exit(0 if asyncio.run(_chat_docker_sandbox_ok(config)) else 1)'; then
+        send_rollout_alert "agnes-auto-upgrade: configured sandbox or apps-runner is not ready; verify its image, Docker socket access and immutable identity support before adopting the gateway"
+        return 1
+    fi
+}
+
 recreate_role_split() {
     if ! docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d --no-deps worker gateway; then
         send_rollout_alert "agnes-auto-upgrade: ABORTED role-split rolling recreate — worker/gateway recreate failed (docker compose up -d --no-deps worker gateway exited non-zero). Api replicas were not touched and remain on the previous image."
@@ -1153,6 +1186,16 @@ if [ "$IMAGE_DRIFT" = "1" ] || [ "$CONFIG_DRIFT" = "1" ]; then
         fi
     fi
 
+    if [ "$CHAT_PROVIDER" = "docker" ]; then
+        if [ ! -x /opt/agnes/scripts/ops/agnes-chat-sandbox-image.sh ] || ! /opt/agnes/scripts/ops/agnes-chat-sandbox-image.sh "$IMAGE"; then
+            send_rollout_alert "agnes-auto-upgrade: sandbox preparation failed; serving containers were not replaced"
+            exit 1
+        fi
+        if ! prepare_native_sidecar; then
+            exit 1
+        fi
+    fi
+
     if [ "$IMAGE_DRIFT" = "1" ] && ! premigrate_new_image; then
         exit 1
     fi
@@ -1190,16 +1233,6 @@ if [ "$IMAGE_DRIFT" = "1" ] || [ "$CONFIG_DRIFT" = "1" ]; then
                 done
             fi
         fi
-    fi
-    # chat.provider=docker: refresh the sandbox image BEFORE the recreate.
-    # Its build context ships inside the app image, so an app upgrade can
-    # change it — and the app probes the image during boot, refusing the
-    # ChatManager when it is missing or unbuildable. The helper is a no-op
-    # unless the context hash actually moved, and best-effort: a failed
-    # build must not abort the tick and leave the config marker unwritten.
-    if [ "$CHAT_PROVIDER" = "docker" ] && [ -x /opt/agnes/scripts/ops/agnes-chat-sandbox-image.sh ]; then
-        /opt/agnes/scripts/ops/agnes-chat-sandbox-image.sh "$IMAGE" \
-            || logger -t agnes-auto-upgrade "WARN: chat sandbox image refresh failed — chat may refuse to start after this recreate"
     fi
     # ${arr[@]+"${arr[@]}"} pattern: expands to nothing when array is
     # empty (vs. plain "${arr[@]}" which trips `set -u` on bash <4.4).

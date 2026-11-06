@@ -27,6 +27,7 @@ const preparationSetup = ({
   deferCreation = false,
   prepareFails = false,
   backgroundRuns = false,
+  deferHistory = false,
   initialChatId = null as string | null,
 } = {}) => {
   const created: { id: string; body: unknown }[] = []
@@ -36,6 +37,8 @@ const preparationSetup = ({
   const events: string[] = []
   const messages: HistoryMessage[] = []
   const historyReads: string[] = []
+  const statusReads: string[] = []
+  const finishHistory: (() => void)[] = []
   const finishCreation = new Map<string, () => void>()
   const finishPrepare = new Map<string, () => void>()
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -44,6 +47,11 @@ const preparationSetup = ({
     if (path === '/api/chat/status/ticket') return response({ ws_url: '/status-stream' })
     if (path.endsWith('/messages')) {
       historyReads.push(path)
+      if (deferHistory && historyReads.length > 1) {
+        const snapshot = structuredClone(messages)
+        await new Promise<void>((resolve) => finishHistory.push(resolve))
+        return response(snapshot)
+      }
       return response(messages)
     }
     if (path === '/api/chat/sessions') {
@@ -68,7 +76,10 @@ const preparationSetup = ({
       tickets.push(id)
       return response({ ws_url: `ws://localhost/${id}?ticket=fresh`, turn_in_flight: false })
     }
-    if (path.endsWith('/status')) return response({ state: 'idle', turns: [] })
+    if (path.endsWith('/status')) {
+      statusReads.push(new URL(request.url).searchParams.get('turn_ids') ?? '')
+      return response({ state: 'idle', turns: [] })
+    }
     throw new Error(`Unexpected request: ${path}`)
   })
   const sockets: {
@@ -143,6 +154,8 @@ const preparationSetup = ({
     queryClient,
     messages,
     historyReads,
+    statusReads,
+    finishHistory,
     finishCreation,
     finishPrepare,
     sockets,
@@ -153,6 +166,193 @@ const preparationSetup = ({
     cleanup,
   }
 }
+
+it('keeps the newer history when full refresh responses arrive out of order', async () => {
+  const t = preparationSetup({ enabled: false, initialChatId: 'c1', deferHistory: true })
+  try {
+    await waitFor(() => expect(t.sockets).toHaveLength(1))
+    t.messages.push({ id: 'older', role: 'assistant', content: 'Older answer' })
+    t.frame(0, { type: 'full_refresh' })
+    await waitFor(() => expect(t.finishHistory).toHaveLength(1))
+    t.messages.push({ id: 'newer', role: 'assistant', content: 'Newer answer' })
+    t.frame(0, { type: 'full_refresh' })
+    await waitFor(() => expect(t.finishHistory).toHaveLength(2))
+    await act(async () => t.finishHistory[1]!())
+    await act(async () => t.finishHistory[0]!())
+    expect(
+      t.result.current.state.items.flatMap((item) =>
+        item.kind === 'message' ? [item.message.persistedId] : [],
+      ),
+    ).toEqual(['older', 'newer'])
+    expect(t.queryClient.getQueryData(['chat', 'history', 'c1'])).toMatchObject({
+      messages: t.messages,
+    })
+  } finally {
+    t.cleanup()
+  }
+})
+
+it('keeps a live context clear when an earlier history refresh resolves afterward', async () => {
+  const t = preparationSetup({ enabled: false, initialChatId: 'c1', deferHistory: true })
+  try {
+    await waitFor(() => expect(t.sockets).toHaveLength(1))
+    t.messages.push({ id: 'old-answer', role: 'assistant', content: 'Before clear' })
+    t.frame(0, { type: 'full_refresh' })
+    await waitFor(() => expect(t.finishHistory).toHaveLength(1))
+    t.frame(0, { type: 'context_cleared', message_id: 'clear-marker' })
+    await act(async () => t.finishHistory[0]!())
+    expect(t.result.current.state.items.filter((item) => item.kind === 'cleared')).toEqual([
+      { kind: 'cleared', cleared: { id: 'clear-marker' } },
+    ])
+    expect(t.queryClient.getQueryData(['chat', 'history', 'c1'])).toBeUndefined()
+    t.messages.push({
+      id: 'clear-marker',
+      role: 'system',
+      parts: [{ type: 'context_cleared' }],
+    })
+    t.frame(0, { type: 'full_refresh' })
+    await waitFor(() => expect(t.finishHistory).toHaveLength(2))
+    await act(async () => t.finishHistory[1]!())
+    expect(t.queryClient.getQueryData(['chat', 'history', 'c1'])).toMatchObject({
+      messages: t.messages,
+    })
+    expect(t.result.current.state.items.filter((item) => item.kind === 'cleared')).toHaveLength(1)
+  } finally {
+    t.cleanup()
+  }
+})
+
+it('settles a lost terminal answer while preserving the queued follow-up and its healthy socket', async () => {
+  const t = preparationSetup({ enabled: false, initialChatId: 'c1' })
+  try {
+    await waitFor(() => expect(t.sockets).toHaveLength(1))
+    t.frame(0, { type: 'admission_ready', protocol: 1 })
+    act(() => t.result.current.send('First question'))
+    await waitFor(() =>
+      expect(t.sockets[0]!.sent.filter((f) => f.type === 'user_msg')).toHaveLength(1),
+    )
+    const first = t.sockets[0]!.sent.find((f) => f.type === 'user_msg')!
+    t.frame(0, {
+      type: 'user_message_ack',
+      client_msg_id: first.client_msg_id,
+      turn_id: 'running-turn',
+      state: 'queued',
+    })
+    t.frame(0, { type: 'token', turn_id: 'running-turn', text: 'Working' })
+    act(() => t.result.current.send('Follow-up question'))
+    await waitFor(() =>
+      expect(t.sockets[0]!.sent.filter((f) => f.type === 'user_msg')).toHaveLength(2),
+    )
+    const second = t.sockets[0]!.sent.filter((f) => f.type === 'user_msg')[1]!
+    t.frame(0, {
+      type: 'user_message_ack',
+      client_msg_id: second.client_msg_id,
+      turn_id: 'queued-turn',
+      state: 'queued',
+    })
+    expect(t.result.current.state.activeTurnId).toBe('running-turn')
+    t.frame(0, {
+      type: 'turn_state',
+      turn_id: 'running-turn',
+      outcome: 'completed',
+      exec_state: 'ended',
+      late: true,
+    })
+    expect(
+      t.result.current.state.items.some(
+        (item) => item.kind === 'message' && item.message.streaming,
+      ),
+    ).toBe(false)
+    expect(t.result.current.state.activeTurnId).toBeUndefined()
+    expect(t.result.current.state.queuedTurnIds).toEqual(['queued-turn'])
+    expect(t.result.current.state.turnInFlight).toBe(true)
+    t.frame(0, { type: 'pong', turn_in_flight: false })
+    t.frame(0, { type: 'pong', turn_in_flight: false })
+    await waitFor(() => expect(t.statusReads).toContain('queued-turn'))
+    expect(t.sockets[0]!.closed).toBe(false)
+    expect(t.sockets[0]!.sent.filter((f) => f.type === 'user_msg')).toHaveLength(2)
+  } finally {
+    t.cleanup()
+  }
+})
+
+it.each(['done', 'cancelled', 'status', 'closed'] as const)(
+  'ends an unacknowledged steering update as unconfirmed without blocking history reconciliation: %s',
+  async (terminal) => {
+    const t = preparationSetup({ enabled: false, initialChatId: 'c1' })
+    try {
+      await waitFor(() => expect(t.sockets).toHaveLength(1))
+      t.frame(0, { type: 'ready', steering_supported: true, turn_in_flight: true })
+      t.frame(0, { type: 'token', text: 'Working', turn_id: 'turn' })
+      act(() => expect(t.result.current.steer('Use euros')).toBe(true))
+      if (terminal === 'closed') act(() => t.sockets[0]!.handlers.onClose(CLOSE.normal, ''))
+      else if (terminal === 'status')
+        t.frame(0, { type: 'turn_state', turn_id: 'turn', outcome: 'interrupted', late: true })
+      else t.frame(0, { type: terminal, turn_id: 'turn' })
+      expect(t.result.current.steeringPending).toBe(false)
+      expect(
+        t.result.current.state.items.flatMap((item) =>
+          item.kind === 'message' && item.message.steering
+            ? [
+                {
+                  status: item.message.status,
+                  steering: item.message.steering.status,
+                  persistedId: item.message.persistedId,
+                },
+              ]
+            : [],
+        ),
+      ).toEqual([{ status: undefined, steering: 'unconfirmed', persistedId: undefined }])
+      t.messages.push({ id: 'saved-answer', role: 'assistant', content: 'Finished' })
+      if (terminal !== 'closed') {
+        await act(async () => expect(await t.result.current.reconcile('c1')).toBe(true))
+        expect(
+          t.result.current.state.items.some(
+            (item) => item.kind === 'message' && item.message.steering?.status === 'unconfirmed',
+          ),
+        ).toBe(true)
+      }
+      if (terminal === 'done') {
+        const sent = t.sockets[0]!.sent.find((frame) => frame.type === 'steer')!
+        t.frame(0, {
+          type: 'steer_result',
+          turn_id: 'turn',
+          client_msg_id: sent.client_msg_id,
+          message_id: 'saved-update',
+          status: 'requested',
+        })
+        expect(t.result.current.line?.text).toBe(
+          'Update not confirmed. Check the answer before sending it again.',
+        )
+        t.frame(0, {
+          type: 'steer_result',
+          turn_id: 'turn',
+          client_msg_id: sent.client_msg_id,
+          message_id: 'saved-update',
+          status: 'delivered',
+        })
+        expect(t.result.current.line?.text).toBe('Update delivered to the current answer')
+      }
+    } finally {
+      t.cleanup()
+    }
+  },
+)
+
+it('cancels a deferred terminal refresh when the chat unmounts while another question is queued', async () => {
+  const t = preparationSetup({ enabled: false, initialChatId: 'c1' })
+  await waitFor(() => expect(t.sockets).toHaveLength(1))
+  vi.useFakeTimers()
+  t.frame(0, { type: 'turn_state', turn_id: 'queued', exec_state: 'pending' })
+  t.frame(0, { type: 'token', turn_id: 'running', text: 'Working' })
+  t.frame(0, { type: 'turn_state', turn_id: 'running', outcome: 'stopped', late: true })
+  expect(t.result.current.state.turnInFlight).toBe(true)
+  t.cleanup()
+  const timers = vi.spyOn(globalThis, 'setTimeout')
+  await act(async () => vi.advanceTimersByTimeAsync(6000))
+  expect(timers).not.toHaveBeenCalled()
+  timers.mockRestore()
+})
 
 it.each(['delivered', 'rejected', 'unconfirmed', 'requested'] as const)(
   'reconciles a steering receipt from history while the answer continues: %s',

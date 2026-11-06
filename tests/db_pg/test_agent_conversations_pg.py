@@ -323,6 +323,11 @@ def test_scheduled_result_retries_coalesce_only_the_identical_explicit_result(wo
             max_posts_per_run=20,
         )
     assert runs.close_run(run_id, "succeeded")
+    from src.repositories import jobs_repo
+
+    jobs_repo().enqueue(
+        "agent-schedule-result-post", {"run_id": run_id}, idempotency_key="agent-schedule-result-post:" + run_id
+    )
 
     def deliver(_):
         with repo.engine.begin() as conn:
@@ -490,6 +495,11 @@ def _completed_scheduled_result(world, *, review=None, content="Sales: 400 USD."
         session_id=source.id, role="assistant", content=content, turn_id="scheduled-turn"
     )
     assert runs.close_run(run_id, "succeeded")
+    from src.repositories import jobs_repo
+
+    jobs_repo().enqueue(
+        "agent-schedule-result-post", {"run_id": run_id}, idempotency_key="agent-schedule-result-post:" + run_id
+    )
     return source, run_id
 
 
@@ -507,9 +517,7 @@ def test_scheduled_result_worker_defers_live_switch_and_pause_then_posts_saved_f
     monkeypatch.setattr(
         switches,
         "switch_value",
-        lambda name: (
-            enabled and name in {"agent_profiles", "agent_conversations", "agent_topics", "agent_schedule_result_posts"}
-        ),
+        lambda name: enabled and name in {"agent_profiles", "agent_conversations", "agent_topics"},
     )
     source, run_id = _completed_scheduled_result(
         world,
@@ -560,6 +568,7 @@ def test_scheduled_result_worker_defers_live_switch_and_pause_then_posts_saved_f
         "review",
         "required_review",
         "interrupted",
+        "legacy_missing",
     ],
 )
 def test_scheduled_result_refuses_ineligible_completed_runs_without_a_canonical_effect(
@@ -573,7 +582,12 @@ def test_scheduled_result_refuses_ineligible_completed_runs_without_a_canonical_
     review = {"status": "reviewed", "verdicts": [{"verdict": "revise"}]} if refusal == "review" else None
     source, run_id = _completed_scheduled_result(world, review=review)
     repo = agent_conversation_repo()
-    if refusal == "owner":
+    if refusal == "legacy_missing":
+        with repo.engine.begin() as conn:
+            conn.execute(
+                sa.text("DELETE FROM jobs WHERE idempotency_key=:key"), {"key": "agent-schedule-result-post:" + run_id}
+            )
+    elif refusal == "owner":
         users_repo().update("owner1", active=False)
     elif refusal == "required_review":
         monkeypatch.setattr(tool_runtime, "reviews_run", lambda *a, **k: True)
@@ -1065,7 +1079,7 @@ def test_scheduled_result_stays_one_in_app_message_without_slack_delivery_or_fal
     monkeypatch.setattr(
         switches,
         "switch_value",
-        lambda name: True if name in {"agent_profiles", "agent_schedule_result_posts"} else current(name),
+        lambda name: True if name in {"agent_profiles"} else current(name),
     )
     if not slack_configured:
         monkeypatch.setattr(watches, "slack_token", lambda: "")

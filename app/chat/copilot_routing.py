@@ -262,7 +262,7 @@ def prepare_attempt(
             timing(stage)
 
     mark("routing_policy_begin")
-    background = copilot_background_runs.worker_binding(row.get("session_id"))
+    background = None
     policy = current_routing_policy() if not fast else None
     protocol = FAST_CONVERSATION_PROTOCOL_VERSION if fast else COPILOT_ROUTING_PROTOCOL_VERSION
     if not fast and (policy is None or (agent and agent.get("model"))):
@@ -271,6 +271,15 @@ def prepare_attempt(
         raise HTTPException(status_code=403, detail={"code": "copilot_routing_capability_required"})
     if fast and (tier or reason):
         raise HTTPException(status_code=400, detail={"code": "copilot_fast_tier_forbidden"})
+    session_id = row.get("session_id")
+    if not isinstance(session_id, str) or not session_id:
+        raise HTTPException(status_code=403, detail={"code": "copilot_routing_capability_required"})
+    session = chat_session_repo().get_session(session_id)
+    if session is None or (
+        session.relay_protocol_version == COPILOT_ROUTING_PROTOCOL_VERSION
+        and getattr(session.surface, "value", session.surface) == "api"
+    ):
+        background = copilot_background_runs.worker_binding(session_id)
     if background is not None and (tier or reason):
         raise HTTPException(status_code=400, detail={"code": "background_fixed_policy"})
     if (
@@ -279,10 +288,6 @@ def prepare_attempt(
         and (policy is None or tier not in policy.tiers or reason not in ROUTING_REASONS)
     ):
         raise HTTPException(status_code=400, detail={"code": "copilot_routing_hint_invalid"})
-    session_id = row.get("session_id")
-    if not isinstance(session_id, str) or not session_id:
-        raise HTTPException(status_code=403, detail={"code": "copilot_routing_capability_required"})
-    session = chat_session_repo().get_session(session_id)
     owner = chat_turns_repo().get_owner(session_id)
 
     def ready(current: Any, current_owner: Any) -> bool:
@@ -407,6 +412,34 @@ def prepare_attempt(
             if expected.authority != authority or expected.policy != selected or expected.turn_id != turn.turn_id:
                 raise HTTPException(status_code=403, detail={"code": "copilot_routing_authority_changed"})
             return RoutedAttempt(expected.call_id, turn.turn_id, selected, claim, authority)
+        if not fast and background is None:
+            assert policy is not None
+            cursor = None
+            newer_tier = tier
+            changes = 0
+            while True:
+                selections, cursor = audit_repo().query(
+                    action="copilot.model_selected",
+                    resource="chat:" + session_id,
+                    correlation_id=turn.turn_id,
+                    cursor=cursor,
+                    limit=100,
+                )
+                for selection in selections:
+                    params = selection.get("params")
+                    if isinstance(params, str):
+                        params = json.loads(params)
+                    prior_tier = params.get("tier") if isinstance(params, dict) else None
+                    if prior_tier not in policy.tiers:
+                        raise HTTPException(status_code=503, detail={"code": "copilot_routing_audit_unavailable"})
+                    changes += newer_tier != prior_tier
+                    newer_tier = prior_tier
+                    if changes > policy.max_changes:
+                        raise HTTPException(status_code=403, detail={"code": "copilot_routing_change_limit"})
+                if cursor is None:
+                    break
+            if changes + (newer_tier != "light") > policy.max_changes:
+                raise HTTPException(status_code=403, detail={"code": "copilot_routing_change_limit"})
         body = json.loads(raw_body)
         if fast:
             select_fast_body(raw_body)
@@ -419,7 +452,7 @@ def prepare_attempt(
             user_id=turn.user_id,
             action="copilot.model_selected",
             resource="chat:" + session_id,
-            correlation_id=str(uuid4()),
+            correlation_id=turn.turn_id,
             client_kind="broker",
             result="success",
             params={

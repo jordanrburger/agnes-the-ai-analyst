@@ -634,9 +634,6 @@ POSTURE: dict[str, str] = {
     # -- app.api.broker --------------------------------------------------------
     "POST /api/broker/agnes-api": "broker_admin_route_rejected",
     "POST /api/broker/copilot-background": "agent.background_run.request",
-    "POST /api/broker/copilot-gateway/copilot-background": "agent.background_run.request",
-    "POST /api/broker/copilot-gateway/agnes-foundation": "broker_ticket_scope_mismatch",
-    "POST /api/broker/copilot-gateway/anthropic/{subpath:path}": "broker_llm_auth_failure",
     "POST /api/broker/agnes-foundation": "broker_ticket_scope_mismatch",
     "POST /api/broker/agnes-mcp": "broker_admin_route_rejected",
     "POST /api/broker/anthropic": "broker_llm_auth_failure",

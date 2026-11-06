@@ -30038,7 +30038,7 @@ export interface paths {
          *     `remaining_exposure` (signed, not yet settled), `reserved` and `refused`;
          *     amounts are shown to the person who funded them and to an Admin, counts
          *     to everyone else. `409 feature_disabled` when run cancellation is disabled
-         *     and Docker Copilot is not selected; `501` on a DuckDB app-state instance.
+         *     for ordinary runs; `501` on a DuckDB app-state instance.
          */
         post: operations["cancel_agent_run_api_v1_agent_runs__run_id__cancel_post"];
         delete?: never;

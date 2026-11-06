@@ -1578,6 +1578,7 @@ class RunViewer:
     cancel_enabled: bool
     agent_credential: bool = False
     principals: dict[str, str | None] = dataclasses.field(default_factory=dict)
+    existing_copilot_runs: frozenset[str] = frozenset()
 
 
 def run_viewer(user: dict[str, Any], is_admin: bool, request: Request | None = None) -> RunViewer:
@@ -1600,7 +1601,9 @@ def run_cancel_status(row: dict[str, Any]) -> str | None:
 
 
 def run_can_cancel(row: dict[str, Any], viewer: RunViewer | None) -> bool:
-    if viewer is None or not viewer.cancel_enabled or viewer.agent_credential:
+    if viewer is None or viewer.agent_credential:
+        return False
+    if not viewer.cancel_enabled and row.get("id") not in viewer.existing_copilot_runs:
         return False
     if row.get("trigger_kind") == "chat" or row.get("cancel_requested_at") is not None:
         return False
@@ -1981,6 +1984,10 @@ async def list_agent_runs(
     by_agent_pat = agent_id_from_request(request) is not None
     cache: dict[str, str | None] = {}
     viewer = run_viewer(principal.user, is_user_admin(principal.user["id"], conn), request)
+    if not viewer.cancel_enabled:
+        from app.chat.agent_run_cancel import existing_copilot_runs
+
+        viewer = dataclasses.replace(viewer, existing_copilot_runs=await asyncio.to_thread(existing_copilot_runs, rows))
     owner_id = principal.agent.get("owner_user_id")
     return {
         "data": [
@@ -2024,6 +2031,12 @@ async def get_agent_run(
     row = (await _enrich_run_costs([row]))[0]
     links = await _conversation_links(principal.user, [row])
     viewer = run_viewer(principal.user, is_user_admin(principal.user["id"], conn), request)
+    if not viewer.cancel_enabled:
+        from app.chat.agent_run_cancel import existing_copilot_runs
+
+        viewer = dataclasses.replace(
+            viewer, existing_copilot_runs=await asyncio.to_thread(existing_copilot_runs, [row])
+        )
     if not _run_content_readable(
         row,
         principal,
@@ -2823,13 +2836,12 @@ async def cancel_agent_run(
     `remaining_exposure` (signed, not yet settled), `reserved` and `refused`;
     amounts are shown to the person who funded them and to an Admin, counts
     to everyone else. `409 feature_disabled` when run cancellation is disabled
-    and Docker Copilot is not selected; `501` on a DuckDB app-state instance.
+    for ordinary runs; `501` on a DuckDB app-state instance.
     """
     runs = agent_runs_repo()
     from app.chat.agent_run_cancel import enabled
 
-    if not enabled(getattr(request.app.state, "chat_config", None)):
-        raise HTTPException(status_code=409, detail={"code": "feature_disabled", "feature": AGENT_RUN_CANCEL_SWITCH})
+    cancel_enabled = enabled(getattr(request.app.state, "chat_config", None))
     audit = {"run_id": run_id}
     if isinstance(user, PRINCIPAL_TYPES) or agent_id_from_request(request) is not None:
         log_safe(user_id=None, action="agent_run.cancel", resource=f"agent_run:{run_id}", params=audit, result="denied")
@@ -2843,6 +2855,13 @@ async def cancel_agent_run(
             user_id=user["id"], action="agent_run.cancel", resource=f"agent_run:{run_id}", params=audit, result="denied"
         )
         raise _cancel_not_found()
+    if not cancel_enabled:
+        from app.chat.agent_run_cancel import existing_copilot_run
+
+        if not await asyncio.to_thread(existing_copilot_run, run_id):
+            raise HTTPException(
+                status_code=409, detail={"code": "feature_disabled", "feature": AGENT_RUN_CANCEL_SWITCH}
+            )
     audit = {"run_id": run_id, "agent_id": run.get("agent_id"), "basis": basis}
     if run.get("trigger_kind") == "chat":
         log_safe(
@@ -3011,7 +3030,9 @@ _FILE_NOT_FOUND_HINT = (
     "(20 by default) per run, is not kept once the sandbox ends."
 )
 
-_LINK_OUTSIDE_OUTPUTS_HINT = "Only files under outputs/ can be linked. Write the file under outputs/ and link that path."
+_LINK_OUTSIDE_OUTPUTS_HINT = (
+    "Only files under outputs/ can be linked. Write the file under outputs/ and link that path."
+)
 
 
 def _file_not_found(hint: str = _FILE_NOT_FOUND_HINT) -> HTTPException:

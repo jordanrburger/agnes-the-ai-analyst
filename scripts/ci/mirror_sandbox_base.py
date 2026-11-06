@@ -69,14 +69,16 @@ def index_children(index: dict) -> dict[str, str]:
     return children
 
 
-def mirror(dockerfile: Path, registry: str) -> dict:
+def mirror(dockerfile: Path, registry: str | None = None, *, verify_only: bool = False) -> dict:
+    source = dockerfile.read_text()
+    defaults = re.findall(r"(?m)^ARG AGNES_SANDBOX_BASE_IMAGE=(\S+)$", source)
+    require(len(defaults) == 1, "Sandbox Dockerfile must declare one private base default")
+    if registry is None:
+        registry = defaults[0].rsplit("/python:", 1)[0]
     require(
         re.fullmatch(r"[a-z0-9-]+-docker\.pkg\.dev/[a-z][a-z0-9-]*/[a-z0-9._-]+", registry),
         "Invalid configured registry",
     )
-    source = dockerfile.read_text()
-    defaults = re.findall(r"(?m)^ARG AGNES_SANDBOX_BASE_IMAGE=(\S+)$", source)
-    require(len(defaults) == 1, "Sandbox Dockerfile must declare one private base default")
     require(
         re.findall(r"(?m)^FROM (\S+)(?:\s+AS\s+\S+)?$", source) == ["${AGNES_SANDBOX_BASE_IMAGE}"],
         "Sandbox Dockerfile must use its private base argument",
@@ -89,9 +91,10 @@ def mirror(dockerfile: Path, registry: str) -> dict:
     digest = matched.group(1)
     target = defaults[0].split("@", 1)[0]
     upstream = "europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-upstream/python@" + digest
-    index = read_document("manifest", target, digest, missing_ok=True)
+    index = read_document("manifest", target, digest, missing_ok=not verify_only)
     copied = index is None
     if copied:
+        require(not verify_only, "Distributed sandbox base is missing; publish it through the release owner")
         original = read_document("manifest", upstream, digest)
         assert original is not None
         index_children(original)
@@ -131,14 +134,15 @@ def mirror(dockerfile: Path, registry: str) -> dict:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Verify or publish the immutable private sandbox Python base")
-    parser.add_argument("--registry", required=True)
+    parser = argparse.ArgumentParser(description="Verify the immutable distributed sandbox Python base")
+    parser.add_argument("--registry")
+    parser.add_argument("--verify-only", action="store_true")
     parser.add_argument(
         "--dockerfile", type=Path, default=Path("app/initial_workspace_default/docker-sandbox/Dockerfile")
     )
     args = parser.parse_args()
     try:
-        print(json.dumps(mirror(args.dockerfile, args.registry), sort_keys=True))
+        print(json.dumps(mirror(args.dockerfile, args.registry, verify_only=args.verify_only), sort_keys=True))
         return 0
     except (OSError, ValueError, subprocess.SubprocessError):
         print("Private sandbox base delivery failed; application publication refused", file=sys.stderr)

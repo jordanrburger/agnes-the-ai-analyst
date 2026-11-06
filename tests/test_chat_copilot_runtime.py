@@ -82,8 +82,13 @@ async def _approved_lazy_invocation(bridge, name, arguments, ident):
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("boundary", ["current", "foreign", "stopped", "late_reply"])
-async def test_background_tool_requires_current_approved_root_and_fences_late_receipt(tmp_path, monkeypatch, boundary):
+@pytest.mark.parametrize(
+    "boundary", ["current", "foreign", "stopped", "late_reply", "timeout_reconciled", "timeout_unknown"]
+)
+@pytest.mark.parametrize("operation", ["start", "update"])
+async def test_background_tool_requires_current_approved_root_and_fences_late_receipt(
+    tmp_path, monkeypatch, boundary, operation
+):
     import json
 
     import httpx
@@ -103,30 +108,42 @@ async def test_background_tool_requires_current_approved_root_and_fences_late_re
         observed.append((str(request.url), json.loads(await request.aread())))
         if boundary == "late_reply":
             bridge.begin("successor-turn", "claude-haiku-5-5", "low")
+        if boundary == "timeout_unknown" or (boundary == "timeout_reconciled" and len(observed) == 1):
+            raise httpx.ReadTimeout("receipt response was lost after admission")
         return httpx.Response(200, json={"status": "admitted", "run_id": "run-1"})
 
     client_type = httpx.AsyncClient
     monkeypatch.setattr(
         httpx, "AsyncClient", lambda **kwargs: client_type(transport=httpx.MockTransport(receive), **kwargs)
     )
-    tool = definitions(bridge, "http://127.0.0.1:8765/anthropic")[0]
+    tool = definitions(bridge, "http://127.0.0.1:8765/anthropic")[0 if operation == "start" else 1]
     invocation = await _approved_lazy_invocation(bridge, tool.name, {"goal": "Analyze completed sales."}, "native-1")
     if boundary == "foreign":
         invocation.agent_id = "untrusted-child"
     elif boundary == "stopped":
         stop.stop_requested.set()
-    if boundary == "current":
+    if boundary in {"current", "timeout_reconciled", "timeout_unknown"}:
         result = await tool.handler(invocation)
-        assert result.result_type == "success" and json.loads(result.text_result_for_llm)["run_id"] == "run-1"
+        body = json.loads(result.text_result_for_llm)
+        assert result.result_type == "success"
+        if boundary == "timeout_unknown":
+            assert (body["status"], body["operation"], body["invocation_id"]) == ("unconfirmed", operation, "native-1")
+            assert "run_id" not in body
+        else:
+            assert body["run_id"] == "run-1"
     else:
         with pytest.raises(RuntimeError, match="no longer authorized"):
             await tool.handler(invocation)
-    assert len(observed) == (1 if boundary in ("current", "late_reply") else 0)
+    assert len(observed) == (
+        2 if boundary.startswith("timeout_") else 1 if boundary in ("current", "late_reply") else 0
+    )
+    if len(observed) == 2:
+        assert observed[0] == observed[1]
     if observed:
         assert observed[0] == (
             "http://127.0.0.1:8765/copilot-background",
             {
-                "operation": "start",
+                "operation": operation,
                 "goal": "Analyze completed sales.",
                 "invocation_id": "native-1",
                 "expected_turn_id": "background-turn",

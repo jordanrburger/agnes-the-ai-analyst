@@ -1352,7 +1352,7 @@ def test_agent_marketplace_delivery_uses_live_selected_scope(
     "mode",
     [
         "pilot",
-        "admission-off",
+        "durable-off",
         "copilot-off",
         "claude-code",
         "engine",
@@ -1364,7 +1364,7 @@ def test_agent_marketplace_delivery_uses_live_selected_scope(
     ],
 )
 def test_single_user_preparation_skips_only_unused_native_pilot_marketplace(tmp_path, monkeypatch, mode):
-    from app.chat import durable_turns, session_context
+    from app.chat import session_context
     from app.chat.config import ChatConfig
     from app.chat.docker_provider import DockerSandboxProvider
     from app.chat.manager import ChatManager
@@ -1386,12 +1386,13 @@ def test_single_user_preparation_skips_only_unused_native_pilot_marketplace(tmp_
     monkeypatch.setattr(
         "app.instance_config.get_value_with_legacy",
         lambda *keys, default=None: {
-            ("features", "chat_early_admission"): mode != "admission-off",
-            ("features", "chat_durable_turns"): True,
+            ("features", "chat_durable_turns"): mode != "durable-off",
+            ("features", "agent_job_durable_runs"): True,
+            ("features", "agent_run_cancel"): True,
             ("features", "copilot_conversations"): mode != "copilot-off",
         }.get(keys, default),
     )
-    monkeypatch.setattr(durable_turns, "use_pg", lambda: True)
+    monkeypatch.setattr("src.repositories.use_pg", lambda: True)
     monkeypatch.setattr(session_context, "_overview_user", lambda *args: None)
     monkeypatch.setattr(session_context, "_data_overview_members", lambda *args: {})
     monkeypatch.setattr(session_context, "_memory_rule_members", lambda *args: {})
@@ -1414,7 +1415,7 @@ def test_single_user_preparation_skips_only_unused_native_pilot_marketplace(tmp_
     assert (
         session_dir / ".claude/agnes-marketplace/plugins/reports/commands/reports-ship.md"
     ).read_text() == "---\n---\nBody."
-    if mode in {"pilot", "admission-off", "copilot-off"}:
+    if mode in {"pilot", "durable-off", "copilot-off"}:
         assert not (session_dir / ".claude").is_symlink()
         assert not (session_dir / ".claude/agnes-marketplace/personal-only.txt").exists()
         mounts = object.__new__(DockerSandboxProvider)._mounts(session_dir)

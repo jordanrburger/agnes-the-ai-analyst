@@ -393,8 +393,9 @@ instead of crashing). `claude-code` uses the Claude Agent SDK. The optional
 `copilot` adapter uses the pinned GitHub Copilot SDK and its native runtime,
 with model requests still passing through the Agnes broker. Select
 `chat.provider: docker` and `chat.harness: copilot`, enable the default-off
-`copilot_conversations` rollout and its independent durable-turn,
-early-admission, durable-agent-job and run-cancellation switches. Copilot
+`copilot_conversations` rollout and the existing independent durable-turn,
+durable-agent-job and run-cancellation switches. Saved questions during startup,
+preparation, model routing and background work belong to this one rollout. Copilot
 requires Postgres with its durable-turn and agent-job schema, plus sandbox
 contract `10` or newer; startup refuses an unsupported or incomplete selection. See
 [the sandbox image contract](#keep-the-sandbox-image-fresh-docker-provider).
@@ -410,59 +411,19 @@ protocol readiness and budgets remain current at their existing boundaries.
 The former `copilot_harness`, `copilot_model_routing`,
 `copilot_fast_conversation`, `copilot_conversation_prewarm` and
 `copilot_conversation_background_runs` rollout settings are retired and
-ignored. The new `copilot_conversations` rollout requires the general
-`chat_durable_turns`, `chat_early_admission`, `agent_job_durable_runs` and
-`agent_run_cancel` switches without overriding any of them. The foundation tool-delivery setting remains independent and is
-never enabled by selecting Copilot.
+ignored. The new `copilot_conversations` rollout requires the existing
+`chat_durable_turns`, `agent_job_durable_runs` and `agent_run_cancel` switches
+without overriding any of them. It adds no separate early-admission or scheduled
+result-posting switch. The foundation tool-delivery setting remains independent
+and is never enabled by selecting Copilot. Use the [single activation
+save](CONFIGURATION.md#copilot-model-routing) after deploying compatible gateway,
+worker and sidecar images.
 
-### Experimental Copilot foreground executor
-
-The default-off `copilot_gateway_foreground` rollout lets eligible fresh private
-Copilot conversations use an SDK child owned by the gateway, without waiting
-for a Docker workspace. Demanding background runs keep their native isolated
-workers. This is a proving path, not a measured latency guarantee. It requires
-compatible gateway and API consumers before enablement.
-
-Runtime and credential handling are selected per session. Existing native
-conversations and explicitly pinned agents keep their native path. Custom
-executable workspace policy or local MCP/settings overrides make a conversation
-ineligible; their policy is preserved through the native runtime. The supported
-foreground reads the authorized operator, persona and memory instructions as
-text, but has only governed foundation tools, task admission/update and the
-normal question/approval channel. Shell, host files, skills and external MCP
-execution are unavailable in this process and belong in a worker.
-
-The live `chat.copilot.max_foreground_sessions` limit defaults to `4` and accepts
-integers from `1` to `32`. A Postgres advisory gate reserves an executor reference
-before starting a process. Preparation, paused and unverified retained references
-count toward capacity; zero, booleans and invalid values refuse new admission.
-Lowering the limit does not evict existing work. No paid inference occurs during
-preparation. The actual SDK child and session must become ready before usable
-model authority is issued.
-
-Opaque per-turn actor tickets bind the exact SDK reference/PID, owner generation,
-caller, agent, turn and context fingerprint. Each inference, foundation call and
-background action rechecks current authority and keeps the turn captured at
-callback entry; a delayed call cannot use the following turn's credentials.
-Gateway tickets and legacy native tickets cannot cross their broker routes.
-Actual model calls use the existing budget, pricing and physical-call ledger.
-
-Stop, pause and replacement settle the owned SDK process, callbacks and HTTP
-transports before confirming retirement. A replacement uses a new reference and
-restores canonical authorized history without replaying uncertain paid work.
-An unreachable previous gateway remains quiescing until termination can be
-verified. Current history and Stop remain available while new gateway authority
-is disabled; switching to another runtime requires verified retirement first.
-Background run receipts retain their original executor kind and independent
-lifecycle. The runtime is baked into the private application image; it performs
-no runtime package download and uses no new model-provider credentials.
-
-This pilot has no operating-system sandbox. Its tool restrictions are
-application gates, so it must remain disabled where Docker isolation is
-required. After a gateway restart, references whose process termination cannot
-be proved remain quiescing and continue to consume pilot capacity; automatic
-recovery of these references is not supported. Keep the pilot off for general
-Copilot deployment. Native Docker conversations do not use this executor.
+Historical experimental gateway references (`copilot-gateway:` or protocol
+`5`) remain protected records. The active foreground experiment is removed;
+these references cannot be resumed as Docker sandboxes or cleared to select
+another runtime without proof that their original executor stopped. Resolve
+such a reference through verified retirement before replacing it.
 
 ### Marketplace plugins in a chat session
 
@@ -2380,8 +2341,8 @@ newer (the runner relies on its hooks and task-stop API) and a Node.js release
 the pinned Claude CLI accepts. Contract `10` adds the pinned Copilot SDK
 and its verified native runtime, downloaded while building the image so a
 chat's first message needs no runtime download. Select it with
-`chat.harness: copilot` on the Docker provider; no additional Copilot rollout
-switches are needed. The existing broker,
+`chat.harness: copilot` on the Docker provider together with the
+`copilot_conversations` rollout and its existing prerequisites. The broker,
 approval and question gates remain in control; executor history stays on
 the session mount and independent SDK memory and cross-session search are
 disabled. Model and reasoning-effort settings under `chat.copilot` remain
@@ -2643,18 +2604,29 @@ addresses `rm` by that immutable ID, with the expected sandbox name in the
 body; the sidecar verifies name confinement and removes that ID. Older
 sidecars reject the ID address instead of ignoring an unknown body field.
 Reusing a conversation's container name therefore cannot make
-an old handle remove its replacement. The gateway checks for this capability
-before creating a sandbox. A sidecar without it is refused before startup;
-missing identity never enables destructive name-based handle cleanup. Deploy
-the gateway and `apps-runner` together. The production compose overlay pins
-both services to the same Agnes image repository and tag; any deployment with
-a sidecar override must upgrade both before relying on this contract.
+an old handle remove its replacement. For every Docker harness, startup
+requires `/sandboxes/probe` to report integer `container_identity_protocol: 1`;
+a missing or incompatible capability refuses ChatManager before the first chat.
+Missing identity never enables destructive name-based handle cleanup.
 
-After upgrading Agnes,
-rebuild the image —
-`docker build -t agnes-chat-sandbox:latest app/initial_workspace_default/docker-sandbox`
-— and confirm the contract label reads `11`:
-`docker inspect -f '{{ index .Config.Labels "agnes.chat-sandbox.contract" }}'`.
+The ordinary upgrade helper builds the required sandbox, updates `apps-runner`
+and probes this capability from the candidate application image before its
+pre-migration and gateway adoption. A failed build or sidecar probe aborts
+adoption; it does not select an arbitrary cached sandbox. The production compose
+overlay pins application and sidecar to the same image repository and tag. A
+sidecar image override must provide the same capability; update it before
+adopting the gateway.
+
+For a source-less ordinary release, run the matching
+`agnes-chat-sandbox-image.sh` from the image's host bundle; the [on-prem
+instructions](on-prem-deployment.md#chat)
+cover private-base credentials and an explicit private-base override. For a
+source build, use
+`docker build -t agnes-chat-sandbox:latest app/initial_workspace_default/docker-sandbox`.
+Confirm the resulting contract with
+`docker inspect -f '{{ index .Config.Labels "agnes.chat-sandbox.contract" }}' agnes-chat-sandbox:latest`;
+the current image carries contract `11`. Keep the matching application, sidecar
+and sandbox release together.
 
 ### Per-user workspace size
 
@@ -2671,16 +2643,19 @@ user's on-host workspace tree.
 
 ## Saved questions during startup
 
-Early admission requires Postgres, durable turns and the independent default-off
-`features.chat_early_admission` switch. Selecting Docker/Copilot does not override
-that switch; Copilot also requires its own rollout switch. A compatible Web
-client can save its question before the runner is ready. The canonical user message and its pending turn
+Saved questions during startup are part of the selected Docker/Copilot engine,
+not a separate rollout. They require Postgres, `copilot_conversations` and its
+existing durable-turn, durable-agent-job and cancellation prerequisites. Other
+engines retain their ordinary send path. A compatible Web client can save its
+question before the runner is ready. The canonical user message and pending turn
 commit together; the private acknowledgement means saved and queued, with the
 same message and turn IDs used for execution. A legacy duplicate is saved
 history and never creates new work.
 
-The gateway reads the pending ledger at startup, after a local wake or an
-inbound hint, and on a bounded two-second fallback poll. At most eight chat
+The gateway performs a bounded startup scan to recover existing pending work,
+even when the rollout is off. While admission is enabled or accepted work remains,
+local wakes, inbound hints and a bounded two-second fallback poll drive dispatch.
+The disabled, empty path stops polling. At most eight chat
 bootstraps run concurrently. Scans page through at most 100 pending rows at a
 time using the pending index, retain each page until its chat IDs have been
 visited, then advance rather than retrying a blocked prefix. A sweep keeps a
@@ -2700,13 +2675,27 @@ ledger-managed questions bypass legacy unanswered-question redelivery.
 History remains visible to the person. Claim commits remain owned through
 cancellation, and startup/dispatch tasks participate in the gateway drain.
 
-When early admission is no longer effectively enabled, new early admissions
-are rejected while saved questions continue through their existing lifecycle.
-Withdrawing durable turns instead settles pending questions without starting a runner; exact managed receipts
-remain available for status and Stop. Deploy the pending-aware repository,
-gateway ingress, lifecycle and client together before enabling admission.
-Disable and drain or settle pending questions before rolling back to code
-that does not understand this lifecycle.
+When the rollout or one of its prerequisites is disabled live, new admissions
+are refused and undispatched accepted questions settle with `admission_disabled`
+without starting a runner. Their saved text, IDs and exact status/Stop receipts
+remain available. A reserved or uncertain write is never returned to pending for
+automatic replay. An already dispatched provider request may finish; subsequent
+model attempts recheck the live controls. Use Stop when execution must be stopped
+and wait for its confirmation.
+
+After a gateway or VM restart, an eligible pending question can be claimed only
+under a current durable owner and before its saved deadline. Expired or disabled
+questions settle without submission. Work with an uncertain dispatch follows
+verified retirement and interrupted-turn recovery; a restart never authorizes
+blind replay. Persisted history, background bindings and delivery receipts survive
+restart. A paused container may need replacement after a Docker daemon restart,
+so an open conversation can require a fresh runner and restored context.
+
+Deploy the pending-aware repository, gateway ingress, lifecycle and client
+together before enabling the rollout. Before an older-schema rollback, drain or
+settle accepted work and follow the [schema and receipt
+procedure](migrations.md#copilot-upgrade-and-rollback); disabling a flag does not
+remove the schema or retire its receipts.
 
 ## Durable turns
 
@@ -2902,10 +2891,14 @@ The worker uses the existing durable agent-job queue and fixed Opus 5.5/high
 policy before API automatic-light or tools-runtime dispatch. A PG-only
 lineage receipt preserves admission deduplication after terminal cleanup,
 retains retry-session identities for cost floors and binds result delivery.
-It retains the original parent identifier after permanent chat deletion.
-A missing parent refuses queued dispatch and later model calls instead of
-letting a retained job fall back to an ordinary worker. Active workers keep
-their identity for cancellation, and results have no replacement destination.
+Permanent chat or account deletion scrubs identifying bindings and update
+text in the deletion transaction. A non-executable anonymous tombstone preserves
+deduplication and child classification without retaining the deleted text.
+Authority-bearing operations reload the binding under the same privacy/root
+locks, so a stale result cannot post after deletion. Missing or deleted parents
+refuse dispatch and later model calls instead of letting a retained child fall
+back to an ordinary worker. Retained spend totals are not rewritten, and results
+have no replacement destination.
 The live `chat.copilot.background_run_budget_usd` default is USD 0.25;
 smaller admitted, profile, remaining root and instance limits win. A later
 increase cannot enlarge an admitted run. The deadline is at most ten
@@ -2933,7 +2926,12 @@ public posting permission. Closed or ineligible destinations are not
 redirected. Result posts carry no duplicate token accounting and can merge
 into the transcript during another active answer without changing its
 Stop target. Run details retain update receipts after canonical delivery;
-unscheduled runs have no Run again action.
+unscheduled runs have no Run again action. Disabling the rollout or an execution
+prerequisite defers an otherwise valid result delivery and refunds its delivery
+attempt; re-enabling resumes the same canonical append without rerunning model
+work. Deleted, revoked or otherwise invalid destinations are permanent refusals.
+Existing legacy scheduled-result jobs have a bounded drain path, but new
+scheduled-result publication is not part of this rollout.
 
 After terminal commit, an eligible background job immediately enqueues the
 existing delivery worker with a per-job active idempotency key. The minute
@@ -2973,13 +2971,21 @@ not by itself prove that an executor was prepared.
 
 ### Applying the Copilot schema
 
-The early-admission and background-delivery revisions validate existing rows and
-build required indexes while holding write-blocking table locks. Their upgrade
-statements use a five-second lock timeout and a 120-second statement timeout;
-these bounds do not make the migration zero-downtime. Before adopting this engine,
-drain active chat work, back up Postgres and apply the exact candidate migrations
-to a restored copy of the instance database. Record its elapsed time and final
-revision. Schedule a maintenance window for larger instances; a timeout requires
-investigation and a planned retry, rather than disabling the required constraints
-or indexes. The new model-call-intent revision creates an empty table without a
-historical data backfill.
+The schema applies when the application is upgraded, even with
+`copilot_conversations` and all prerequisites off. Revisions
+`0497_chat_early_admission` and `0498_copilot_background_runs` validate existing
+rows and build indexes under write-blocking table locks; admission constraint
+validation can also block reads. Their statements use a five-second lock timeout
+and a 120-second statement timeout. These bounds do not make the upgrade
+zero-downtime. The published `0499_copilot_gateway_foreground` schema remains for
+historical references despite removal of the active executor, and
+`0500_llm_call_intents` creates an empty table without a historical backfill.
+
+Before upgrading any affected instance, drain active chat work, back up Postgres
+and apply the exact candidate migrations to a restored copy. Record elapsed time
+and final revision, and schedule a maintenance window for larger instances. The
+normal pre-migration guard uses the actual instance database before switching the
+serving image; it is not a disposable-database dry run. A timeout requires
+investigation and a planned retry, rather than removing constraints or indexes.
+Use the [schema-aware rollback procedure](migrations.md#copilot-upgrade-and-rollback);
+flag-off and a tag change do not reverse DDL.

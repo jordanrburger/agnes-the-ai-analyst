@@ -66,10 +66,6 @@ sandbox = container "Chat sandbox" "One per chat or agent session with the calle
     tags "Ephemeral"
 }
 
-copilotForeground = container "Copilot foreground runtime" "An experimental native SDK process owned by one eligible private conversation on the gateway. It receives scoped instruction text and custom tools through its owning frame task, keeps private SDK history and has no shell, host file, skill or external MCP execution. The gateway owns its actual PID and model transports; readiness and verified retirement are fenced by the current Postgres owner and turn. Bounded instance capacity includes preparations and unverified shutdowns. Demanding background work remains in separate chat sandboxes." "Copilot SDK native runtime" {
-    tags "Ephemeral"
-}
-
 kaiAgent = container "kai-agent engine" "External turn engine deployed next to Agnes and the default chat provider: its own agent loop and conversation store, calling back into Agnes with scoped tickets. services/kai_engine_stub is a development stand-in." "Node.js, external image" {
     tags "Infrastructure"
 }

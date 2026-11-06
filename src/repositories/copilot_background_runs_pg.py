@@ -4,6 +4,7 @@ import hashlib
 import json
 import secrets
 import threading
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -46,16 +47,92 @@ def root_key(session_id: str) -> str:
     return "copilot-background:" + session_id
 
 
+def lock_privacy_on(conn: Connection, *, exclusive: bool = False) -> None:
+    function = "pg_advisory_xact_lock" if exclusive else "pg_advisory_xact_lock_shared"
+    conn.execute(sa.text(f"SELECT {function}(hashtext('copilot-background-privacy'))"))
+
+
+def scrub_bindings_on(
+    conn: Connection, *, session_ids: Sequence[str] = (), actor_id: str | None = None, job_ids: Sequence[str] = ()
+) -> None:
+    lock_privacy_on(conn, exclusive=True)
+    bindings = (
+        conn.execute(
+            sa.text(
+                "SELECT job_id,session_ids FROM copilot_background_runs WHERE parent_session_id=ANY(:sessions) OR session_ids ?| CAST(:sessions AS text[]) OR actor_user_id=:actor OR job_id=ANY(:jobs) FOR UPDATE"
+            ),
+            {"sessions": list(session_ids), "actor": actor_id, "jobs": list(job_ids)},
+        )
+        .mappings()
+        .all()
+    )
+    if not bindings:
+        return
+    conn.execute(
+        sa.text(
+            "UPDATE copilot_background_runs SET parent_session_id='deleted:' || job_id, parent_turn_id='', "
+            "actor_user_id='', agent_id='', invocation_id='', goal_digest=repeat('0',64), owner_gateway='', "
+            "owner_generation=0, sandbox_id='', runner_pid=0, parent_executor_kind='native', limits='{}'::jsonb, "
+            "current_session_id=NULL, session_ids=CAST(:receipts AS jsonb), updates='[]'::jsonb, "
+            "stop_requested_at=COALESCE(stop_requested_at,now()) "
+            "WHERE job_id=:job"
+        ),
+        [
+            {
+                "job": row["job_id"],
+                "receipts": json.dumps(
+                    ["deleted-session:" + hashlib.sha256(value.encode()).hexdigest() for value in row["session_ids"]]
+                ),
+            }
+            for row in bindings
+        ],
+    )
+
+
+def scrub_orphans_on(conn: Connection, limit: int = 50) -> None:
+    predicate = "b.actor_user_id <> '' AND (NOT EXISTS(SELECT 1 FROM chat_sessions s WHERE s.id=b.parent_session_id) OR NOT EXISTS(SELECT 1 FROM users u WHERE u.id=b.actor_user_id))"
+    candidates = list(
+        conn.execute(
+            sa.text("SELECT b.job_id FROM copilot_background_runs b WHERE " + predicate + " LIMIT :limit"),
+            {"limit": limit},
+        ).scalars()
+    )
+    if not candidates:
+        return
+    conn.execute(sa.text("SET LOCAL lock_timeout=2000"))
+    lock_privacy_on(conn, exclusive=True)
+    current = list(
+        conn.execute(
+            sa.text("SELECT b.job_id FROM copilot_background_runs b WHERE b.job_id=ANY(:jobs) AND " + predicate),
+            {"jobs": candidates},
+        ).scalars()
+    )
+    if current:
+        scrub_bindings_on(conn, job_ids=current)
+
+
 def lock_root_on(conn: Connection, session_id: str) -> None:
+    lock_privacy_on(conn)
     conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": root_key(session_id)})
 
 
 def lock_job_root_on(conn: Connection, job_id: str) -> None:
+    lock_privacy_on(conn)
     parent = conn.execute(
         sa.text("SELECT parent_session_id FROM copilot_background_runs WHERE job_id=:j"), {"j": job_id}
     ).scalar()
     if parent is not None:
         lock_root_on(conn, parent)
+
+
+def _binding_on(conn: Connection, job_id: str) -> dict[str, Any] | None:
+    lock_job_root_on(conn, job_id)
+    row = (
+        conn.execute(sa.text("SELECT * FROM copilot_background_runs WHERE job_id=:j FOR UPDATE"), {"j": job_id})
+        .mappings()
+        .first()
+    )
+    return dict(row) if row is not None else None
 
 
 def mark_parent_stop_on(conn: Connection, session_id: str, turn_id: str, user_id: str) -> None:
@@ -103,6 +180,8 @@ def _parent_on(conn: Connection, authority: dict[str, Any], *, admission: bool) 
         .mappings()
         .first()
     )
+    if authority.get("parent_executor_kind", "native") != "native":
+        raise BackgroundRunRefused("background_parent_inactive")
     if row is None or any(
         (
             row["surface"] != "web",
@@ -136,12 +215,7 @@ def _parent_on(conn: Connection, authority: dict[str, Any], *, admission: bool) 
     if turn is None or turn["stop_requested_at"] is not None or turn["outcome"] in ("stopped", "not_answered"):
         raise BackgroundRunRefused("background_parent_inactive")
     if admission:
-        from app.chat.copilot_gateway_authority import gateway_reference
-
-        executor_kind = authority.get("parent_executor_kind", "native")
-        gateway = executor_kind == "gateway" and gateway_reference(authority.get("sandbox_id"))
-        native = executor_kind == "native" and not str(authority.get("sandbox_id", "")).startswith("copilot-gateway:")
-        if not (gateway or native):
+        if str(authority.get("sandbox_id", "")).startswith("copilot-gateway:"):
             raise BackgroundRunRefused("background_parent_inactive")
         owner = (
             conn.execute(
@@ -159,7 +233,7 @@ def _parent_on(conn: Connection, authority: dict[str, Any], *, admission: bool) 
                 owner["quiesce_generation"] is not None,
                 row["sandbox_id"] != authority["sandbox_id"],
                 row["runner_pid"] != authority["runner_pid"],
-                row["relay_protocol_version"] != (5 if gateway else 4),
+                row["relay_protocol_version"] != 4,
                 turn["generation"] != authority["owner_generation"],
                 turn["sandbox_id"] != authority["sandbox_id"],
                 turn["exec_state"] not in ("reserved", "delivered"),
@@ -168,6 +242,34 @@ def _parent_on(conn: Connection, authority: dict[str, Any], *, admission: bool) 
         ):
             raise BackgroundRunRefused("background_parent_inactive")
     return dict(row)
+
+
+def _private_parent_audience() -> tuple[str, dict[str, Any]]:
+    from src.repositories import chat_session_repo
+    from src.source_access.session_audience import (
+        AGENT_TO_AGENT_ORIGINS,
+        _repository_legacy_surfaces,
+        repository_origins,
+    )
+    from src.source_access.session_origin import _LEGACY_SLACK
+
+    eligibility = chat_session_repo()._private_eligibility
+    own = eligibility("cs", refused=True)
+    orphan = eligibility("par", parent_clause=False, refused=True)
+    audience = (
+        own
+        + " OR ("
+        + eligibility("cs", parent_clause=False, refused=True)
+        + " AND cs.delegation_depth <> 0 AND EXISTS (SELECT 1 FROM chat_sessions par WHERE par.id=cs.delegated_from AND par.private_since IS NULL AND par.delegated_from IS NULL AND par.delegation_depth=0 AND "
+        + orphan
+        + "))"
+    ).replace(":uid", "actor.id")
+    return audience, {
+        "allowed": repository_origins(),
+        "legacy_surfaces": _repository_legacy_surfaces(),
+        "legacy_slack": _LEGACY_SLACK,
+        "refused": sorted(AGENT_TO_AGENT_ORIGINS),
+    }
 
 
 class CopilotBackgroundRunsPgRepository:
@@ -193,8 +295,13 @@ class CopilotBackgroundRunsPgRepository:
 
     def get_for_session(self, session_id: str) -> dict[str, Any] | None:
         row = self._one(
-            "current_session_id=:id OR session_ids @> CAST(:needle AS jsonb)",
-            {"id": session_id, "needle": json.dumps([session_id])},
+            "current_session_id=:id OR session_ids @> CAST(:needle AS jsonb) OR session_ids @> CAST(:receipt AS jsonb) "
+            "OR job_id IN (SELECT job_id FROM agent_job_bindings WHERE chat_id=:id)",
+            {
+                "id": session_id,
+                "needle": json.dumps([session_id]),
+                "receipt": json.dumps(["deleted-session:" + hashlib.sha256(session_id.encode()).hexdigest()]),
+            },
         )
         if row is not None:
             row["requested_session_id"] = session_id
@@ -215,6 +322,7 @@ class CopilotBackgroundRunsPgRepository:
         digest: str,
         limits: dict,
     ) -> None:
+        lock_root_on(conn, authority["parent_session_id"])
         _parent_on(conn, authority, admission=True)
         existing = conn.execute(
             sa.text("SELECT 1 FROM copilot_background_runs WHERE parent_session_id=:p AND parent_turn_id=:t"),
@@ -265,17 +373,12 @@ class CopilotBackgroundRunsPgRepository:
             conn.execute(sa.text("SET LOCAL lock_timeout=2000"))
             conn.execute(sa.text("SET LOCAL statement_timeout=2000"))
             conn.execute(sa.text("SET LOCAL idle_in_transaction_session_timeout=60000"))
-            lock_root_on(conn, binding["parent_session_id"])
-            row = (
-                conn.execute(sa.text("SELECT * FROM copilot_background_runs WHERE job_id=:j"), {"j": binding["job_id"]})
-                .mappings()
-                .first()
-            )
+            row = _binding_on(conn, binding["job_id"])
             if row is None or row["run_id"] != binding["run_id"]:
                 raise BackgroundRunRefused("background_binding_changed")
+            _parent_on(conn, dict(row), admission=False)
             if binding.get("requested_session_id", row["current_session_id"]) != row["current_session_id"]:
                 raise BackgroundRunRefused("background_binding_changed")
-            _parent_on(conn, dict(row), admission=False)
             active = conn.execute(
                 sa.text(
                     "SELECT 1 FROM jobs j JOIN agent_runs r ON r.id=:r AND r.job_id=j.id WHERE j.id=:j AND j.status='running' AND r.status IN ('queued','running') AND r.cancel_requested_at IS NULL"
@@ -321,11 +424,10 @@ class CopilotBackgroundRunsPgRepository:
         return [float(v["root_budget_usd"]) for v in limits if v.get("root_budget_usd") is not None]
 
     def bind_session(self, job_id: str, session_id: str) -> None:
-        binding = self.get_for_job(job_id)
-        if binding is None:
-            return
         with self._engine.begin() as conn:
-            lock_root_on(conn, binding["parent_session_id"])
+            binding = _binding_on(conn, job_id)
+            if binding is None:
+                return
             parent = _parent_on(conn, binding, admission=False)
             dispatchable = conn.execute(
                 sa.text(
@@ -335,11 +437,7 @@ class CopilotBackgroundRunsPgRepository:
             ).first()
             if dispatchable is None:
                 raise BackgroundRunRefused("background_child_inactive")
-            row = (
-                conn.execute(sa.text("SELECT * FROM copilot_background_runs WHERE job_id=:j FOR UPDATE"), {"j": job_id})
-                .mappings()
-                .one()
-            )
+            row = binding
             child = (
                 conn.execute(sa.text("SELECT * FROM chat_sessions WHERE id=:s FOR UPDATE"), {"s": session_id})
                 .mappings()
@@ -382,17 +480,12 @@ class CopilotBackgroundRunsPgRepository:
             )
 
     def dispatch_prompt(self, job_id: str, session_id: str, turn_id: str, prompt: str) -> str:
-        binding = self.get_for_job(job_id)
-        if binding is None:
-            return prompt
         with self._engine.begin() as conn:
-            lock_root_on(conn, binding["parent_session_id"])
+            binding = _binding_on(conn, job_id)
+            if binding is None:
+                return prompt
             _parent_on(conn, binding, admission=False)
-            row = (
-                conn.execute(sa.text("SELECT * FROM copilot_background_runs WHERE job_id=:j FOR UPDATE"), {"j": job_id})
-                .mappings()
-                .one()
-            )
+            row = binding
             if row["current_session_id"] != session_id or row["stop_requested_at"] is not None:
                 raise BackgroundRunRefused("background_child_invalid")
             updates = list(row["updates"])
@@ -419,39 +512,7 @@ class CopilotBackgroundRunsPgRepository:
         digest = hashlib.sha256(text.encode()).hexdigest()
         if authorize_ticket is not None:
             ticket = authorize_ticket()
-            if authority.get("parent_executor_kind", "native") == "gateway":
-                from fastapi import HTTPException
-
-                from app.chat.copilot_gateway_authority import authorize_gateway
-
-                try:
-                    actor = authorize_gateway(ticket, expected_turn_id=authority["parent_turn_id"])
-                except HTTPException as exc:
-                    raise BackgroundRunRefused("background_parent_inactive") from exc
-                if (
-                    actor.session_id,
-                    actor.turn_id,
-                    actor.actor_user_id,
-                    actor.agent_id,
-                    actor.executor_ref,
-                    actor.runner_pid,
-                    actor.owner_gateway,
-                    actor.owner_generation,
-                ) != tuple(
-                    authority[key]
-                    for key in (
-                        "parent_session_id",
-                        "parent_turn_id",
-                        "actor_user_id",
-                        "agent_id",
-                        "sandbox_id",
-                        "runner_pid",
-                        "owner_gateway",
-                        "owner_generation",
-                    )
-                ):
-                    raise BackgroundRunRefused("background_parent_inactive")
-            elif ticket.get("session_id") != authority["parent_session_id"] or ticket.get("scope") != "main":
+            if ticket.get("session_id") != authority["parent_session_id"] or ticket.get("scope") != "main":
                 raise BackgroundRunRefused("background_parent_inactive")
         with self._engine.begin() as conn:
             lock_root_on(conn, authority["parent_session_id"])
@@ -503,17 +564,12 @@ class CopilotBackgroundRunsPgRepository:
     def claim_update(
         self, job_id: str, update_id: str, session_id: str, turn_id: str, owner_generation: int
     ) -> dict[str, Any] | None:
-        binding = self.get_for_job(job_id)
-        if binding is None:
-            return None
         with self._engine.begin() as conn:
-            lock_root_on(conn, binding["parent_session_id"])
+            binding = _binding_on(conn, job_id)
+            if binding is None:
+                return None
             _parent_on(conn, binding, admission=False)
-            row = (
-                conn.execute(sa.text("SELECT * FROM copilot_background_runs WHERE job_id=:j FOR UPDATE"), {"j": job_id})
-                .mappings()
-                .one()
-            )
+            row = binding
             active = conn.execute(
                 sa.text(
                     "SELECT b.turn_id FROM agent_job_bindings b JOIN agent_runs r ON r.id=b.run_id WHERE b.job_id=:j AND b.chat_id=:s AND b.turn_id=:t AND b.state IN ('dispatching','running') AND r.cancel_requested_at IS NULL AND r.status IN ('queued','running')"
@@ -542,14 +598,13 @@ class CopilotBackgroundRunsPgRepository:
             return dict(update)
 
     def settle_initial_updates(self, job_id: str, session_id: str, turn_id: str, state: str) -> None:
-        binding = self.get_for_job(job_id)
-        if binding is None or state not in ("delivered", "unconfirmed"):
+        if state not in ("delivered", "unconfirmed"):
             return
         with self._engine.begin() as conn:
-            lock_root_on(conn, binding["parent_session_id"])
-            row = conn.execute(
-                sa.text("SELECT updates FROM copilot_background_runs WHERE job_id=:j FOR UPDATE"), {"j": job_id}
-            ).scalar_one()
+            binding = _binding_on(conn, job_id)
+            if binding is None:
+                return
+            row = binding["updates"]
             updates = list(row)
             for update in updates:
                 if (
@@ -566,11 +621,10 @@ class CopilotBackgroundRunsPgRepository:
             )
 
     def reconcile_updates(self, job_id: str) -> None:
-        binding = self.get_for_job(job_id)
-        if binding is None or not any(u["state"] == "requested" for u in binding["updates"]):
-            return
         with self._engine.begin() as conn:
-            lock_root_on(conn, binding["parent_session_id"])
+            binding = _binding_on(conn, job_id)
+            if binding is None or not any(u["state"] == "requested" for u in binding["updates"]):
+                return
             row = (
                 conn.execute(
                     sa.text(
@@ -622,6 +676,69 @@ class CopilotBackgroundRunsPgRepository:
                 ).mappings()
             ]
 
+    def receipt_bindings_for_runs(self, run_ids: Sequence[str], agent_id: str, user_email: str) -> list[dict[str, Any]]:
+        if not run_ids:
+            return []
+        audience, params = _private_parent_audience()
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT b.run_id,b.updates,j.status AS job_status,COALESCE(receipts.steering_receipts,'{}'::jsonb) AS steering_receipts "
+                        "FROM copilot_background_runs b JOIN users actor ON actor.id=b.actor_user_id "
+                        "JOIN agents a ON a.id=b.agent_id AND a.owner_user_id=actor.id "
+                        "JOIN chat_sessions cs ON cs.id=b.parent_session_id AND cs.agent_id=a.id "
+                        "LEFT JOIN jobs j ON j.id=b.job_id "
+                        "LEFT JOIN LATERAL (SELECT jsonb_object_agg(upd.value->>'update_id',jsonb_build_object('parts',m.parts,'client_msg_id',m.client_msg_id,'turn_id',m.turn_id)) AS steering_receipts "
+                        "FROM jsonb_array_elements(b.updates) upd(value) JOIN chat_messages m ON m.session_id=upd.value->>'session_id' "
+                        "AND m.client_msg_id='steer:' || (upd.value->>'update_id') AND m.role='user') receipts ON TRUE "
+                        "WHERE b.run_id=ANY(:runs) AND b.agent_id=:agent AND actor.active=TRUE AND a.deleted_at IS NULL "
+                        "AND lower(actor.email)=lower(:email) AND lower(cs.user_email)=lower(actor.email) AND ("
+                        + audience
+                        + ")"
+                    ),
+                    {
+                        "runs": list(dict.fromkeys(run_ids)),
+                        "agent": agent_id,
+                        "email": user_email,
+                        **params,
+                    },
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(row) for row in rows]
+
+    def existing_result_run_ids(self, run_ids: Sequence[str]) -> frozenset[str]:
+        if not run_ids:
+            return frozenset()
+        audience, params = _private_parent_audience()
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT b.run_id FROM copilot_background_runs b "
+                        "JOIN users actor ON actor.id=b.actor_user_id AND actor.active=TRUE "
+                        "JOIN agents a ON a.id=b.agent_id AND a.owner_user_id=actor.id AND a.deleted_at IS NULL AND COALESCE(a.model,'')='' "
+                        "JOIN agent_runs r ON r.id=b.run_id AND r.job_id=b.job_id AND r.agent_id=a.id AND r.owner_user_id=actor.id "
+                        "AND r.status IN ('queued','running') AND r.cancel_requested_at IS NULL "
+                        "JOIN chat_sessions cs ON cs.id=b.parent_session_id AND cs.agent_id=a.id AND lower(cs.user_email)=lower(actor.email) "
+                        "JOIN chat_turns t ON t.chat_id=cs.id AND t.turn_id=b.parent_turn_id "
+                        "WHERE b.run_id=ANY(:runs) AND b.parent_executor_kind='native' "
+                        "AND cs.surface='web' AND cs.archived IS NOT TRUE AND cs.is_co_session IS NOT TRUE "
+                        "AND (cs.agent_thread IS NULL OR cs.agent_thread IN ('main','topic')) AND cs.thread_closed_at IS NULL "
+                        "AND cs.profile IS NULL AND cs.profile_context IS NULL AND cs.channel_thread_id IS NULL "
+                        "AND cs.delegated_from IS NULL AND (cs.delegation_depth IS NULL OR cs.delegation_depth=0) "
+                        "AND (cs.origin IS NULL OR cs.origin='session') AND t.stop_requested_at IS NULL "
+                        "AND (t.outcome IS NULL OR t.outcome NOT IN ('stopped','not_answered')) AND (" + audience + ")"
+                    ),
+                    {**params, "runs": list(dict.fromkeys(run_ids))},
+                )
+                .scalars()
+                .all()
+            )
+        return frozenset(rows)
+
     def cost_sessions(self, parent_session_id: str) -> list[str]:
         with self._engine.connect() as conn:
             rows = (
@@ -646,15 +763,21 @@ class CopilotBackgroundRunsPgRepository:
                 ).mappings()
             ]
 
+    def validate_result_parent(self, binding: dict[str, Any]) -> None:
+        with self._engine.begin() as conn:
+            current = _binding_on(conn, binding["job_id"])
+            if current is None or current["run_id"] != binding["run_id"]:
+                raise BackgroundRunRefused("background_binding_changed")
+            _parent_on(conn, current, admission=False)
+
     def append_bound_result(self, job_id: str) -> dict[str, Any] | None:
         from src.repositories import agent_conversation_repo
         from src.repositories.chat_messages_pg import insert_message_on
 
-        binding = self.get_for_job(job_id)
-        if binding is None:
-            return None
         with self._engine.begin() as conn:
-            lock_root_on(conn, binding["parent_session_id"])
+            binding = _binding_on(conn, job_id)
+            if binding is None:
+                return None
             parent = _parent_on(conn, binding, admission=False)
             row = (
                 conn.execute(

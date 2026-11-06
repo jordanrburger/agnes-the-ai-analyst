@@ -289,6 +289,10 @@ class AgentJobProtocolPgRepository:
         now = _now()
         with self._engine.begin() as conn:
             if lock_key is not None:
+                if lock_key.startswith("copilot-background:"):
+                    from src.repositories.copilot_background_runs_pg import lock_privacy_on
+
+                    lock_privacy_on(conn)
                 lock_fn = "pg_advisory_xact_lock_shared" if lock_shared else "pg_advisory_xact_lock"
                 conn.execute(sa.text(f"SELECT {lock_fn}(hashtext(:k))"), {"k": lock_key})
             row = None
@@ -1153,6 +1157,9 @@ class AgentJobProtocolPgRepository:
     ) -> list[dict[str, Any]]:
         now = _now()
         with self._engine.begin() as conn:
+            from src.repositories.copilot_background_runs_pg import scrub_orphans_on
+
+            scrub_orphans_on(conn)
             if max_attempts is not None:
                 conn.execute(
                     sa.text(
@@ -1209,6 +1216,14 @@ class AgentJobProtocolPgRepository:
             claim_token,
             "next_attempt_at = :next, last_error = :error",
             {"next": next_attempt_at, "error": error[:2000]},
+        )
+
+    def mark_deferred(self, delivery_id: str, claim_token: str, next_attempt_at: datetime) -> bool:
+        return self._settle_delivery(
+            delivery_id,
+            claim_token,
+            "next_attempt_at = :next, attempts = GREATEST(attempts - 1, 0), last_error = 'delivery_paused'",
+            {"next": next_attempt_at},
         )
 
     def mark_dead(self, delivery_id: str, claim_token: str, error: str) -> bool:

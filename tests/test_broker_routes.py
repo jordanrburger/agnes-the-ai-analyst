@@ -2792,7 +2792,6 @@ def test_a_stream_that_never_finishes_records_no_completion_timing(
 @pytest.mark.parametrize(
     ("path", "scope", "gateway_session"),
     [
-        ("/api/broker/copilot-gateway/anthropic/v1/messages", "main", False),
         ("/api/broker/anthropic/v1/messages", "copilot_gateway:invalid", False),
         ("/api/broker/agnes-api", "main", True),
     ],

@@ -569,13 +569,13 @@ class ChatMessagePgRepository:
                         "SELECT session_id, model, MAX(created_at) AS last_message_at FROM scoped "
                         "GROUP BY session_id, model ORDER BY last_message_at DESC"
                         + ("" if limit is None else " LIMIT :limit")
-                        + "), marked AS (SELECT m.*, CASE WHEN m.turn_id IS NOT NULL AND EXISTS ("
+                        + "), marked AS (SELECT m.*, CASE WHEN m.turn_id IS NOT NULL AND (m.model IN ('mixed','routed') OR EXISTS ("
                         "SELECT 1 FROM llm_call_intents i WHERE i.session_id = m.session_id AND i.turn_id = m.turn_id "
                         "UNION ALL SELECT 1 FROM audit_log a WHERE a.action = 'copilot.model_selected' "
                         "AND a.resource = 'chat:' || m.session_id AND a.params->>'schema_version' = '1' "
                         "AND a.params->>'session_id' = m.session_id AND a.params->>'turn_id' = m.turn_id "
                         "AND a.params->>'policy_source' IN ('auto', 'fixed') AND COALESCE(a.params->>'call_id', '') <> ''"
-                        ") THEN m.turn_id END AS routed_turn_id FROM scoped m JOIN selected g "
+                        ")) THEN m.turn_id END AS routed_turn_id FROM scoped m JOIN selected g "
                         "ON g.session_id = m.session_id AND g.model IS NOT DISTINCT FROM m.model) "
                         "SELECT m.session_id, m.user_email, m.model, m.routed_turn_id, "
                         "COUNT(*) AS messages, "
@@ -600,9 +600,12 @@ class ChatMessagePgRepository:
                 .mappings()
                 .all()
             )
-            from src.repositories.llm_calls_pg import _routed_turn_calls
+            from src.repositories.llm_calls_pg import _routed_turns_calls
             from src.routed_usage import summarize_routed_usage
 
+            calls = _routed_turns_calls(
+                conn, [(row["session_id"], row["routed_turn_id"]) for row in rows if row["routed_turn_id"] is not None]
+            )
             out: list[dict] = []
             seen: set[tuple[str, str]] = set()
             for raw in rows:
@@ -617,7 +620,7 @@ class ChatMessagePgRepository:
                 if key in seen:
                     continue
                 seen.add(key)
-                routed = summarize_routed_usage(_routed_turn_calls(conn, *key))
+                routed = summarize_routed_usage(calls.get(key, []))
                 if routed is None:
                     routed = {"model": "routed", "models": [], "cost_usd": None, "cost_complete": False, "usage": {}}
                 usage = routed["usage"]

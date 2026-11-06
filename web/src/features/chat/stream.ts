@@ -25,6 +25,8 @@ import {
   stopPollDelay,
   stopSignalCopy,
   STOP_COPY,
+  STOP_MAX_TURNS,
+  PENDING_TURN_STATES,
   type StopEntry,
 } from './turnStatus'
 
@@ -120,6 +122,7 @@ export interface StreamDeps {
   turnStatus: (chatId: string, turnIds: string[]) => Promise<TurnStatus>
   trackedTurnIds: (chatId: string) => string[]
   isTurnInFlight: () => boolean
+  isExecutionInFlight?: () => boolean
   onFrame: (frame: ServerFrame) => void
   onFullRefresh: () => void
   onStatus: (status: StreamStatus) => void
@@ -224,6 +227,8 @@ export const createChatStream = (deps: StreamDeps) => {
   const earlyPending = new Set<string>()
   const resolvedAdmissions = new Set<string>()
   const stopPendingSubmits = new Set<string>()
+  const requestedStops = new Set<string>()
+  let checkingAdmissions = false
 
   const status = (phase: StreamPhase, message?: string) => {
     if (preparation) return
@@ -490,6 +495,34 @@ export const createChatStream = (deps: StreamDeps) => {
     }
   }
 
+  const noteTurnStatus = (id: string, status: TurnStatus) => {
+    if (chatId !== id) return
+    for (const turn of status.turns ?? []) {
+      const admitted = admittedTurns.has(turn.turn_id)
+      const terminal =
+        !PENDING_TURN_STATES.has(turn.state) ||
+        turn.exec_state === 'ended' ||
+        turn.exec_state === 'quiesced' ||
+        turn.stop === 'confirmed'
+      if (terminal) {
+        advanceAdmission(turn.turn_id, true)
+      } else if (turn.exec_state !== 'pending') advanceAdmission(turn.turn_id, false)
+      else continue
+      if (admitted)
+        deps.onFrame({
+          type: 'turn_state',
+          turn_id: turn.turn_id,
+          outcome: terminal ? turn.state : undefined,
+          exec_state: (
+            ['pending', 'reserved', 'delivered', 'ambiguous', 'ended', 'quiesced'] as const
+          ).find((value) => value === turn.exec_state),
+          evidence: turn.evidence,
+          stop: turn.stop,
+          late: terminal,
+        })
+    }
+  }
+
   const noteAccepted = (
     id: string,
     submits: readonly { clientMsgId: string; turnId: string; state?: string }[],
@@ -681,7 +714,26 @@ export const createChatStream = (deps: StreamDeps) => {
     if (frame.type === 'pong') {
       const idle = frame.turn_in_flight === false && deps.isTurnInFlight() && pending.size === 0
       current.idlePongs = idle ? current.idlePongs + 1 : 0
-      if (current.idlePongs >= HEARTBEAT_IDLE_PONGS) dropSocket(current)
+      if (current.idlePongs >= HEARTBEAT_IDLE_PONGS) {
+        const executing =
+          deps.isExecutionInFlight?.() ??
+          [...admittedTurns].some((turnId) => !queuedAdmissions.has(turnId))
+        if (queuedAdmissions.size === 0 || executing) dropSocket(current)
+        else if (!checkingAdmissions) {
+          checkingAdmissions = true
+          current.idlePongs = 0
+          const at = gen
+          Promise.allSettled(
+            turnBatches([...queuedAdmissions]).map((ids) => deps.turnStatus(current.chatId, ids)),
+          ).then((results) => {
+            if (at !== gen) return
+            checkingAdmissions = false
+            if (live !== current) return
+            for (const result of results)
+              if (result.status === 'fulfilled') noteTurnStatus(current.chatId, result.value)
+          })
+        }
+      }
       return
     }
     current.idlePongs = 0
@@ -691,6 +743,7 @@ export const createChatStream = (deps: StreamDeps) => {
   const connect = (id: string, ticket: Ticket) => {
     teardown()
     if (!preparation) {
+      if (ticket.turnStatus) noteTurnStatus(id, ticket.turnStatus)
       deps.onTicket(id, ticket)
       if (pending.size === 0 && admittedTurns.size === 0) deps.onConnected(ticket.turnInFlight)
     }
@@ -778,6 +831,7 @@ export const createChatStream = (deps: StreamDeps) => {
     clearPreparation()
     preparation = prepared
     gen += 1
+    checkingAdmissions = false
     clearRetry()
     settleReopening(false)
     clearStop()
@@ -796,6 +850,7 @@ export const createChatStream = (deps: StreamDeps) => {
       earlyPending.clear()
       resolvedAdmissions.clear()
       stopPendingSubmits.clear()
+      requestedStops.clear()
       quiesce = null
       restart = null
     }
@@ -919,6 +974,11 @@ export const createChatStream = (deps: StreamDeps) => {
     return true
   }
 
+  const turnBatches = (ids: string[]) =>
+    Array.from({ length: Math.ceil(ids.length / STOP_MAX_TURNS) }, (_, index) =>
+      ids.slice(index * STOP_MAX_TURNS, (index + 1) * STOP_MAX_TURNS),
+    )
+
   const pollStop = (id: string, ids: string[], startedAt: number, attempt: number) => {
     clearStopPoll()
     const delay = stopPollDelay(startedAt, Date.now(), attempt)
@@ -926,15 +986,20 @@ export const createChatStream = (deps: StreamDeps) => {
     stopPoll = setTimeout(() => {
       stopPoll = null
       if (chatId !== id) return
-      deps.turnStatus(id, ids).then(
-        (st) => {
+      Promise.allSettled(turnBatches(ids).map((batch) => deps.turnStatus(id, batch))).then(
+        (results) => {
           if (chatId !== id) return
-          const copy = stopLine.merge(stopEntries(st.turns ?? []))
-          if (copy) deps.onStopCopy(copy, 'info')
-          if (stopLine.hasRequested(ids)) pollStop(id, ids, startedAt, attempt + 1)
-        },
-        (error: unknown) => {
-          if (chatId === id && !isFatalStatus(error)) pollStop(id, ids, startedAt, attempt + 1)
+          const entries = results.flatMap((result) => {
+            if (result.status !== 'fulfilled') return []
+            noteTurnStatus(id, result.value)
+            return stopEntries(result.value.turns ?? [])
+          })
+          noteStops(entries)
+          const fatal = results.some(
+            (result) => result.status === 'rejected' && isFatalStatus(result.reason),
+          )
+          if (!fatal && requestedStops.size > 0)
+            pollStop(id, [...requestedStops], startedAt, attempt + 1)
         },
       )
     }, delay)
@@ -942,6 +1007,10 @@ export const createChatStream = (deps: StreamDeps) => {
 
   const noteStops = (entries: readonly StopEntry[]) => {
     const copy = stopLine.merge(entries)
+    for (const entry of entries) {
+      if (stopLine.hasRequested([entry.turn_id])) requestedStops.add(entry.turn_id)
+      else requestedStops.delete(entry.turn_id)
+    }
     if (copy) deps.onStopCopy(copy, 'info')
   }
 
@@ -949,7 +1018,7 @@ export const createChatStream = (deps: StreamDeps) => {
     const ids = new Set(deps.trackedTurnIds(id))
     for (const turnId of admittedTurns) ids.add(turnId)
     if (lastTurnId) ids.add(lastTurnId)
-    return [...ids].slice(0, 8)
+    return [...ids].filter((turnId) => !terminalAdmissions.has(turnId))
   }
 
   const sendFrame = (frame: ClientFrame): boolean => {
@@ -964,40 +1033,51 @@ export const createChatStream = (deps: StreamDeps) => {
   }
 
   const cancelOverHttp = (id: string, targets = stopTargets(id)) => {
-    deps.cancelTurns(id, targets).then(
-      (response) => {
-        if (chatId !== id) return
-        for (const turn of response.turns) {
-          if (turn.state === 'stopped' || turn.state === 'finished') {
-            const queued = admittedTurns.has(turn.turn_id)
-            advanceAdmission(turn.turn_id, true)
-            if (queued)
-              deps.onFrame({
-                type: 'turn_state',
-                turn_id: turn.turn_id,
-                stop: 'confirmed',
-              })
-          }
+    const batches = targets.length ? turnBatches(targets) : [[]]
+    Promise.allSettled(batches.map((batch) => deps.cancelTurns(id, batch))).then((results) => {
+      if (chatId !== id) return
+      const responses = results.flatMap((result) =>
+        result.status === 'fulfilled' ? [result.value] : [],
+      )
+      const turns = responses.flatMap((response) => response.turns)
+      for (const turn of turns) {
+        if (turn.state === 'stopped' || turn.state === 'finished') {
+          const queued = admittedTurns.has(turn.turn_id)
+          advanceAdmission(turn.turn_id, true)
+          if (queued)
+            deps.onFrame({
+              type: 'turn_state',
+              turn_id: turn.turn_id,
+              stop: 'confirmed',
+            })
         }
-        const entries = response.turns.flatMap((t) => {
+      }
+      const entries: StopEntry[] = [
+        ...turns.flatMap((t) => {
           const entry = t.state === 'not_found' ? null : stopEntryFromDecision(t)
           return entry ? [entry] : []
-        })
-        if (entries.length === 0) {
-          deps.onStopCopy(stopSignalCopy(response.signal), 'warn')
-          return
-        }
-        stopLine.follow(entries.map((e) => e.turn_id))
+        }),
+        ...results.flatMap((result, index) =>
+          result.status === 'rejected'
+            ? (batches[index] ?? []).map((turn_id) => ({
+                turn_id,
+                stop: 'unconfirmed' as const,
+              }))
+            : [],
+        ),
+      ]
+      if (entries.length > 0) {
+        stopLine.follow([...new Set([...requestedStops, ...entries.map((e) => e.turn_id)])])
         noteStops(entries)
-        const requested = entries.filter((e) => e.stop === 'requested').map((e) => e.turn_id)
-        if (requested.length > 0) pollStop(id, requested, Date.now(), 0)
-      },
-      (error: unknown) => {
-        if (chatId !== id) return
-        if (isFatalStatus(error)) deps.onRefused(error)
+        if (requestedStops.size > 0) pollStop(id, [...requestedStops], Date.now(), 0)
+      }
+      const failure = results.find((result) => result.status === 'rejected')
+      if (failure?.status === 'rejected') {
+        if (isFatalStatus(failure.reason)) deps.onRefused(failure.reason)
         else deps.onStopCopy(STOP_COPY.failed, 'error')
-      },
-    )
+      } else if (entries.length === 0)
+        deps.onStopCopy(stopSignalCopy(responses.at(-1)?.signal), 'warn')
+    })
   }
 
   const stop = () => {
@@ -1042,6 +1122,7 @@ export const createChatStream = (deps: StreamDeps) => {
     close,
     noteStops,
     noteAccepted,
+    noteTurnStatus,
     sendFrame,
     isLive: () => live !== null && live.socket.isOpen(),
     isRuntimeReady: (id: string) => chatId === id && live?.runnerReady === true,

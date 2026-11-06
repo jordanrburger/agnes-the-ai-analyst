@@ -707,7 +707,15 @@ const notice = (state: TranscriptState, value: ChatNotice): TranscriptItem[] => 
 
 const endTurn = (state: TranscriptState, items: TranscriptItem[]): TranscriptState => ({
   ...state,
-  items,
+  items: mapMessages(
+    items,
+    (message) => message.steering?.status === 'requested',
+    (message) => ({
+      ...message,
+      status: undefined,
+      steering: message.steering ? { ...message.steering, status: 'unconfirmed' } : undefined,
+    }),
+  ),
   turnInFlight: (state.queuedTurnIds?.length ?? 0) > 0,
   activeTurnId: undefined,
   activity: state.queuedTurnIds?.length ? { kind: 'starting', tool: null } : null,
@@ -1181,10 +1189,26 @@ const onFrame = (
         const latestUser = [...state.items]
           .reverse()
           .find((item) => item.kind === 'message' && item.message.role === 'user')
+        const currentAnswer = [...state.items]
+          .reverse()
+          .find(
+            (item) =>
+              item.kind === 'message' &&
+              item.message.role === 'assistant' &&
+              item.message.streaming,
+          )
         const currentTurnId =
           state.activeTurnId ??
+          (currentAnswer?.kind === 'message' ? currentAnswer.message.turnId : undefined) ??
           (latestUser?.kind === 'message' ? latestUser.message.turnId : undefined)
-        return currentTurnId === frame.turn_id ? endTurn(next, [...next.items]) : next
+        const queueEnded =
+          state.queuedTurnIds?.includes(frame.turn_id) &&
+          next.queuedTurnIds?.length === 0 &&
+          !state.activeTurnId &&
+          !currentAnswer
+        return currentTurnId === frame.turn_id || queueEnded
+          ? endTurn(next, closeOpenAssistant(next.items))
+          : next
       }
       if (frame.exec_state === 'reserved' || frame.exec_state === 'delivered')
         return { ...next, activeTurnId: state.activeTurnId ?? frame.turn_id, turnInFlight: true }
@@ -1309,7 +1333,8 @@ const keepUnsent = (
   return items.filter(
     (i) =>
       i.kind === 'message' &&
-      i.message.status !== undefined &&
+      (i.message.status !== undefined ||
+        (!i.message.persistedId && i.message.steering?.status === 'unconfirmed')) &&
       !(i.message.clientMsgId && known.has(i.message.clientMsgId)),
   )
 }
@@ -1659,7 +1684,7 @@ export const transcriptReducer = (
         return {
           ...state,
           turnInFlight: true,
-          activeTurnId: undefined,
+          activeTurnId: state.turnInFlight ? state.activeTurnId : undefined,
           items: setDelivery(state.items, action.clientMsgId, 'sending'),
         }
       return {
@@ -1681,7 +1706,7 @@ export const transcriptReducer = (
             ...(action.about ? { about: action.about } : {}),
           }),
         ],
-        activeTurnId: undefined,
+        activeTurnId: state.turnInFlight ? state.activeTurnId : undefined,
       }
     case 'localExchange':
       return {

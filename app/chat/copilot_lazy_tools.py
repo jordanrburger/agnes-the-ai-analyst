@@ -84,9 +84,8 @@ class LazyMcpClient:
         self._owner: asyncio.Task | None = None
         self._catalog: dict[str, dict[str, Any]] | None = None
         self._closed = False
-        self._bound_turn: str | None = None
 
-    def _http_client(self, turn_id: str | None = None):
+    def _http_client(self):
         import httpx2
 
         class LimitedStream(httpx2.AsyncByteStream):
@@ -125,7 +124,7 @@ class LazyMcpClient:
                 await self.inner.aclose()
 
         return httpx2.AsyncClient(
-            headers={**self.headers, **({"x-agnes-gateway-turn": turn_id} if turn_id is not None else {})},
+            headers=self.headers,
             timeout=httpx2.Timeout(self.timeout),
             follow_redirects=False,
             trust_env=False,
@@ -137,7 +136,7 @@ class LazyMcpClient:
 
         return httpx2.AsyncHTTPTransport(trust_env=False, retries=0)
 
-    async def _serve(self, turn_id: str | None = None) -> None:
+    async def _serve(self) -> None:
         from mcp import types
         from mcp.client.streamable_http import streamable_http_client
 
@@ -146,9 +145,7 @@ class LazyMcpClient:
         pending = None
         try:
             async with AsyncExitStack() as stack:
-                http = await stack.enter_async_context(
-                    self._http_client() if turn_id is None else self._http_client(turn_id)
-                )
+                http = await stack.enter_async_context(self._http_client())
                 read, write = await stack.enter_async_context(
                     streamable_http_client(self.url, http_client=http, max_sse_event_size=MAX_REPLY_BYTES)
                 )
@@ -222,23 +219,16 @@ class LazyMcpClient:
         args: dict | None = None,
         *,
         authorize: Callable[[], Any] | None = None,
-        turn_id: str | None = None,
     ):
         if method not in {"list", "call"} or (method == "call" and authorize is None):
             raise ValueError("A current canonical tool authorization is required")
         async with self._lifecycle_lock:
             if self._closed or stop.is_set():
                 raise asyncio.CancelledError
-            if turn_id != self._bound_turn and self._owner is not None:
-                self._owner.cancel()
-                async with asyncio.timeout(3):
-                    await asyncio.gather(self._owner, return_exceptions=True)
-                self._owner = None
-            self._bound_turn = turn_id
             if self._owner is None or self._owner.done():
                 if self._owner is not None:
                     self._owner.result()
-                self._owner = asyncio.create_task(self._serve() if turn_id is None else self._serve(turn_id))
+                self._owner = asyncio.create_task(self._serve())
             owner = self._owner
         future = asyncio.get_running_loop().create_future()
         stopped = asyncio.create_task(stop.wait())
@@ -317,8 +307,6 @@ class LazyCanonicalTools:
         from copilot import ToolResult
         from mcp.shared.exceptions import MCPError
 
-        if getattr(self.bridge, "gateway_services", None) is not None:
-            self.bridge.gateway_services.track_current()
         turn_id = self._current(invocation)
         if invocation.tool_name != PREFIX + name:
             raise RuntimeError("The canonical tool handler does not match its invocation")
@@ -332,7 +320,6 @@ class LazyCanonicalTools:
                 name,
                 args,
                 authorize=lambda: self._current(invocation, turn_id=turn_id),
-                turn_id=turn_id if getattr(self.bridge, "gateway_services", None) is not None else None,
             )
         except (ExceptionGroup, OSError, RuntimeError, TimeoutError, ValueError, MCPError):
             self._current(invocation, turn_id=turn_id)
@@ -349,8 +336,6 @@ class LazyCanonicalTools:
     async def discover(self, invocation: Any):
         from copilot import ToolResult
 
-        if getattr(self.bridge, "gateway_services", None) is not None:
-            self.bridge.gateway_services.track_current()
         turn_id = self._current(invocation)
         if invocation.tool_name != SEARCH_TOOL:
             raise RuntimeError("The metadata handler does not match its invocation")
@@ -370,7 +355,6 @@ class LazyCanonicalTools:
             "list",
             self.bridge.stop_signal.stop_requested,
             authorize=lambda: self._current(invocation, turn_id=turn_id),
-            turn_id=turn_id if getattr(self.bridge, "gateway_services", None) is not None else None,
         )
         self._current(invocation, turn_id=turn_id)
         words = query.casefold().split()

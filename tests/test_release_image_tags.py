@@ -386,13 +386,21 @@ def sandbox_base_registry(tmp_path, monkeypatch, request):
 
 
 @pytest.mark.parametrize("present", [True, False])
-def test_sandbox_base_mirror_verifies_existing_or_copies_missing(sandbox_base_registry, present):
+@pytest.mark.parametrize("verify_only", [False, True])
+def test_sandbox_base_mirror_verifies_existing_or_copies_missing(sandbox_base_registry, present, verify_only):
     from scripts.ci import mirror_sandbox_base
 
     state = sandbox_base_registry
     if present:
         state["documents"]["manifest", state["target"]] = state["index"]
-    result = mirror_sandbox_base.mirror(state["dockerfile"], state["registry"])
+    if verify_only and not present:
+        with pytest.raises(ValueError, match="could not be verified"):
+            mirror_sandbox_base.mirror(state["dockerfile"], verify_only=True)
+        assert not any(call[1] == "copy" for call in state["calls"])
+        return
+    result = mirror_sandbox_base.mirror(
+        state["dockerfile"], None if verify_only else state["registry"], verify_only=verify_only
+    )
     assert result == {
         "base": state["target"] + "@" + state["digest"],
         "copied": not present,

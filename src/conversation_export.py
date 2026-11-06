@@ -429,7 +429,7 @@ def _totals(calls: Mapping[str, Any] | None, messages: Sequence[Mapping[str, Any
         )
 
     token_bearing = [m for m in messages if m.get("tokens_in") is not None or m.get("tokens_out") is not None]
-    empty = {
+    empty: dict[str, Any] = {
         "llm_run_count": 0,
         "total_prompt_tokens": 0,
         "total_completion_tokens": 0,
@@ -689,14 +689,21 @@ def _messages_to_dicts(rows: Iterable[Any]) -> list[dict[str, Any]]:
 
 
 def _routed_export_calls(repo: Any, session_id: str, messages: list[dict], calls: dict | None) -> dict | None:
-    read = getattr(repo, "routed_turn_calls", None)
+    read = getattr(repo, "routed_session_calls", None)
     if read is None:
         return calls
     from src.routed_usage import summarize_routed_usage
 
-    turns = repo.routed_turn_ids(session_id)
-    routed = [usage for turn_id in turns if (usage := summarize_routed_usage(read(session_id, turn_id))) is not None]
+    routed = [usage for rows in read(session_id).values() if (usage := summarize_routed_usage(rows)) is not None]
     if not routed:
+        if any(message.get("model") in {"mixed", "routed"} for message in messages):
+            transcript, _status = _totals(None, messages)
+            return {
+                **transcript,
+                **(calls or {}),
+                "total_cost": calls.get("total_cost") if calls is not None else None,
+                "routed_cost_complete": False,
+            }
         return calls
     if calls is None:
         costs = [r["cost_usd"] for r in routed if r["cost_usd"] is not None]

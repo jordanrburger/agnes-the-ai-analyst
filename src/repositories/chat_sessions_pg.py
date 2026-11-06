@@ -666,10 +666,14 @@ class ChatSessionPgRepository:
         sql = "DELETE FROM chat_sessions WHERE id = :id AND agent_thread IS NULL"
         if require_archived:
             sql += " AND archived = TRUE"
+        from src.repositories.copilot_background_runs_pg import lock_privacy_on, scrub_bindings_on
+
         with self._engine.begin() as conn:
+            lock_privacy_on(conn, exclusive=True)
             result = conn.execute(sa.text(sql), {"id": chat_id})
             if not result.rowcount:
                 return False
+            scrub_bindings_on(conn, session_ids=[chat_id])
             conn.execute(
                 sa.text("DELETE FROM chat_message_feedback WHERE session_id = :id"),
                 {"id": chat_id},
@@ -968,7 +972,16 @@ class ChatSessionPgRepository:
         return result.rowcount if result.rowcount is not None else 0
 
     def hard_delete_user_sessions(self, user_email: str) -> int:
+        from src.repositories.copilot_background_runs_pg import lock_privacy_on, scrub_bindings_on
+
         with self._engine.begin() as conn:
+            lock_privacy_on(conn, exclusive=True)
+            session_ids = list(
+                conn.execute(
+                    sa.text("SELECT id FROM chat_sessions WHERE lower(user_email)=lower(:ue)"), {"ue": user_email}
+                ).scalars()
+            )
+            scrub_bindings_on(conn, session_ids=session_ids)
             n = (
                 conn.execute(
                     sa.text("SELECT COUNT(*) FROM chat_sessions WHERE user_email = :ue"),

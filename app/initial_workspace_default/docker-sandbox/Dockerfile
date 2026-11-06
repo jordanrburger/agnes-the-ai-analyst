@@ -12,7 +12,7 @@
 #   - the user workspace — bind-mounted, not copied.
 #   - firewall rules — egress policy is the Docker network
 #     (`chat.docker_egress_mode`) plus the workspace PreToolUse hook.
-ARG AGNES_SANDBOX_BASE_IMAGE=europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-upstream/python:3.13-slim-bf44cdfcb76c@sha256:bf44cdfcb76cd3b41e879bc058fc37ec5872002ccfde7fcb765e218cde0cd79c
+ARG AGNES_SANDBOX_BASE_IMAGE=europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-releases/python:3.13-slim-bf44cdfcb76c@sha256:bf44cdfcb76cd3b41e879bc058fc37ec5872002ccfde7fcb765e218cde0cd79c
 FROM ${AGNES_SANDBOX_BASE_IMAGE}
 
 # Marks the filesystem contract below. Bump when the contract changes so an

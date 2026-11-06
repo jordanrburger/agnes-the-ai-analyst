@@ -56,7 +56,15 @@ def test_copilot_selection_uses_the_running_manager_until_restart(tmp_path, monk
 
     monkeypatch.setenv("STATE_DIR", str(tmp_path))
     monkeypatch.delenv("AGNES_CHAT_PROVIDER", raising=False)
-    settings = {"features": {"copilot_harness": False, "copilot_conversations": True}}
+    monkeypatch.setattr("src.repositories.use_pg", lambda: True)
+    settings = {
+        "features": {
+            "copilot_harness": False,
+            "copilot_conversations": True,
+            "agent_job_durable_runs": True,
+            "agent_run_cancel": True,
+        }
+    }
     monkeypatch.setattr(instance_config, "_instance_config", settings)
     target = tmp_path / "instance.yaml"
     target.write_text("chat:\n  enabled: true\n  provider: docker\n  harness: copilot\n")

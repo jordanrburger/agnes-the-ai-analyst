@@ -164,7 +164,7 @@ def test_routed_usage_uses_committed_call_prices_and_exact_scope(
 @pytest.mark.parametrize("provenance", ["durable", "legacy"])
 def test_routed_intents_survive_audit_retention_and_export_turns_without_assistant(repo, pg_engine_at_head, provenance):
     from app.chat.types import Surface
-    from src.conversation_export import _routed_export_calls
+    from src.conversation_export import _routed_export_calls, _totals
     from src.repositories import audit_repo, chat_message_repo, chat_session_repo
 
     session = chat_session_repo().create_session(user_email="intent@test.com", surface=Surface.WEB)
@@ -197,12 +197,56 @@ def test_routed_intents_survive_audit_retention_and_export_turns_without_assista
     assert repo.routed_turn_ids(session.id) == ["earlier-reply", "failed-before-assistant"]
     after = chat_message_repo().cost_breakdown(session_id=session.id, limit=None)
     assert after == before
-    exported = _routed_export_calls(repo, session.id, [], None)
+    statements = []
+
+    def capture_statement(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    sa.event.listen(repo._engine, "before_cursor_execute", capture_statement)
+    try:
+        exported = _routed_export_calls(repo, session.id, [], None)
+        assert len(statements) == 2
+        statements.clear()
+        assert chat_message_repo().cost_breakdown(session_id=session.id, limit=None) == before
+        assert len(statements) == 2
+    finally:
+        sa.event.remove(repo._engine, "before_cursor_execute", capture_statement)
     assert exported["total_cost"] is None and exported["routed_cost_complete"] is False
     repo.insert_batch([call])
     exported = _routed_export_calls(repo, session.id, [], None)
     assert exported["total_cost"] == float(call["cost_usd"])
     assert exported["routed_cost_complete"] is False
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE llm_calls SET created_at=now()-interval '31 days' WHERE session_id=:session"),
+            {"session": session.id},
+        )
+        conn.execute(
+            sa.text("UPDATE llm_call_intents SET created_at=now()-interval '90 days' WHERE session_id=:session"),
+            {"session": session.id},
+        )
+    assert repo.prune_older_than(30) == 1
+    retained = _routed_export_calls(repo, session.id, [], None)
+    assert retained["total_cost"] is None and retained["routed_cost_complete"] is False
+    assert repo.routed_turn_ids(session.id) == ["earlier-reply", "failed-before-assistant"]
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(sa.text("DELETE FROM llm_call_intents WHERE session_id=:session"), {"session": session.id})
+    transcript = [
+        {"model": "routed", "tokens_in": 123, "tokens_out": 45, "cache_read_tokens": 7, "cache_creation_tokens": 11}
+    ]
+    for recorded in (None, {"total_cost": None}):
+        unavailable = _routed_export_calls(repo, session.id, transcript, recorded)
+        totals, status = _totals(unavailable, transcript)
+        assert unavailable["routed_cost_complete"] is False
+        assert (
+            totals["total_prompt_tokens"],
+            totals["total_completion_tokens"],
+            totals["llm_cache_read_tokens"],
+            totals["llm_cache_creation_tokens"],
+            totals["llm_run_count"],
+            totals["total_cost"],
+            status,
+        ) == (123, 45, 7, 11, 1, None, "unavailable")
     with pg_engine_at_head.begin() as conn:
         conn.execute(sa.text("DELETE FROM chat_sessions WHERE id=:session"), {"session": session.id})
         assert conn.execute(sa.text("SELECT count(*) FROM llm_call_intents")).scalar_one() == 0

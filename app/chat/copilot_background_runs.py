@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import math
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import NAMESPACE_URL, uuid4, uuid5
@@ -114,34 +115,11 @@ def _limits(agent_id: str, parent_id: str) -> dict[str, Any]:
 
 
 def resolve_parent(ticket: dict[str, Any], expected_turn_id: str) -> tuple[dict[str, Any], Any]:
-    from fastapi import HTTPException
-
-    from app.chat.copilot_gateway_authority import GATEWAY_SCOPE_PREFIX, authorize_gateway
     from app.chat.copilot_policy import fast_conversation_allowed
     from app.chat.session_status import read_executing_turn
     from app.chat.turn_context import read_turn
     from src.repositories import chat_session_repo, chat_turns_repo
 
-    gateway = str(ticket.get("scope", "")).startswith(GATEWAY_SCOPE_PREFIX)
-    if gateway:
-        try:
-            actor = authorize_gateway(ticket, expected_turn_id=expected_turn_id)
-        except HTTPException as exc:
-            raise BackgroundRunRefused("background_parent_inactive") from exc
-        parent = chat_session_repo().get_session(actor.session_id)
-        if not enabled() or parent is None:
-            raise BackgroundRunRefused("background_unavailable")
-        return {
-            "parent_session_id": actor.session_id,
-            "parent_turn_id": actor.turn_id,
-            "actor_user_id": actor.actor_user_id,
-            "agent_id": actor.agent_id,
-            "owner_gateway": actor.owner_gateway,
-            "owner_generation": actor.owner_generation,
-            "sandbox_id": actor.executor_ref,
-            "runner_pid": actor.runner_pid,
-            "parent_executor_kind": "gateway",
-        }, parent
     if not enabled() or ticket.get("scope") != "main":
         raise BackgroundRunRefused("background_unavailable")
     parent = chat_session_repo().get_session(ticket.get("session_id"))
@@ -365,6 +343,36 @@ def update(
     return update_receipt(result["job_id"], update_id)
 
 
+def _public_update_receipt(run_id: str, update: dict[str, Any], outcome: Any = None) -> dict[str, Any]:
+    result = {
+        "update_id": update["update_id"],
+        "run_id": run_id,
+        "state": update["state"],
+        "phase": "queued"
+        if update["phase"] == "queued"
+        else "initial"
+        if update["phase"] == "initial_prompt"
+        else "running",
+    }
+    if update.get("reason"):
+        result["reason"] = update["reason"]
+    if outcome is not None:
+        reasons = {
+            "too_late",
+            "owner_changed",
+            "delivery_unconfirmed",
+            "unavailable",
+            "outcome_not_recorded",
+            "update_stopped",
+        }
+        result.update(
+            state=outcome.status,
+            reason=outcome.reason if outcome.reason in reasons else "unavailable" if outcome.reason else None,
+            child_turn_id=outcome.turn_id,
+        )
+    return result
+
+
 def update_receipt(job_id: str, update_id: str) -> dict[str, Any]:
     from app.chat.steering_state import steering_of
     from src.repositories import chat_message_repo
@@ -376,47 +384,61 @@ def update_receipt(job_id: str, update_id: str) -> dict[str, Any]:
     update = next((u for u in binding["updates"] if u["update_id"] == update_id), None)
     if update is None:
         raise BackgroundRunRefused("background_update_missing")
-    result = {
-        "update_id": update_id,
-        "run_id": binding["run_id"],
-        "state": update["state"],
-        "phase": "queued"
-        if update["phase"] == "queued"
-        else "initial"
-        if update["phase"] == "initial_prompt"
-        else "running",
-    }
-    if update.get("reason"):
-        result["reason"] = update["reason"]
+    outcome = None
     if update.get("session_id"):
         message = chat_message_repo().get_message_by_client_msg_id(update["session_id"], "steer:" + update_id)
         outcome = steering_of(message) if message else None
-        if outcome is not None:
-            if (
-                outcome.status == "requested"
-                and update.get("attempted_at")
-                and datetime.now(UTC) - datetime.fromisoformat(update["attempted_at"]) > timedelta(seconds=30)
-            ):
-                from app.chat.steering_state import SteeringOutcome
+        if (
+            outcome is not None
+            and outcome.status == "requested"
+            and update.get("attempted_at")
+            and datetime.now(UTC) - datetime.fromisoformat(update["attempted_at"]) > timedelta(seconds=30)
+        ):
+            from app.chat.steering_state import SteeringOutcome
 
-                canonical = chat_message_repo().update_steering_outcome(
-                    update["session_id"], message.id, outcome.turn_id, update_id, "unconfirmed", "delivery_unconfirmed"
-                )
-                if canonical is not None:
-                    outcome = SteeringOutcome.model_validate(canonical)
-            reasons = {
-                "too_late",
-                "owner_changed",
-                "delivery_unconfirmed",
-                "unavailable",
-                "outcome_not_recorded",
-                "update_stopped",
-            }
-            result.update(
-                state=outcome.status,
-                reason=outcome.reason if outcome.reason in reasons else "unavailable" if outcome.reason else None,
-                child_turn_id=outcome.turn_id,
+            canonical = chat_message_repo().update_steering_outcome(
+                update["session_id"], message.id, outcome.turn_id, update_id, "unconfirmed", "delivery_unconfirmed"
             )
+            if canonical is not None:
+                outcome = SteeringOutcome.model_validate(canonical)
+    return _public_update_receipt(binding["run_id"], update, outcome)
+
+
+def update_receipts_for_runs(run_ids: Sequence[str], agent_id: str, user_email: str) -> dict[str, list[dict[str, Any]]]:
+    from app.chat.steering_state import SteeringOutcome, parse_steering
+    from src.repositories import use_pg
+
+    if not run_ids or not use_pg():
+        return {}
+    result = {}
+    now = datetime.now(UTC)
+    for binding in repository().receipt_bindings_for_runs(run_ids, agent_id, user_email):
+        receipts = []
+        for stored in binding["updates"]:
+            update = dict(stored)
+            if update["state"] == "requested" and binding["job_status"] not in ("queued", "running"):
+                if update["phase"] in ("queued", "pending"):
+                    update.update(state="rejected", reason="too_late")
+                elif update["phase"] == "initial_prompt":
+                    update.update(state="unconfirmed", reason="delivery_unconfirmed")
+            message = binding["steering_receipts"].get(update["update_id"])
+            outcome = (
+                parse_steering(message["parts"], message["client_msg_id"], message["turn_id"]) if message else None
+            )
+            if (
+                outcome is not None
+                and outcome.status == "requested"
+                and update.get("attempted_at")
+                and now - datetime.fromisoformat(update["attempted_at"]) > timedelta(seconds=30)
+            ):
+                outcome = SteeringOutcome(
+                    turn_id=outcome.turn_id,
+                    client_msg_id=outcome.client_msg_id,
+                    status="unconfirmed",
+                    reason="delivery_unconfirmed",
+                )
+            receipts.append(_public_update_receipt(binding["run_id"], update, outcome))
+        result[binding["run_id"]] = receipts
     return result
 
 
@@ -491,17 +513,22 @@ def _publish_result(binding: dict[str, Any], result: dict[str, Any]) -> None:
 
 
 def deliver_result(delivery: dict[str, Any]) -> str:
-    from app.worker.kinds_agent_job_deliveries import DELIVERED, PERMANENT
+    from app.worker.kinds_agent_job_deliveries import DEFERRED, DELIVERED, PERMANENT
     from src.source_access.session_audience import may_read_repository
 
     binding = job_binding(delivery["job_id"])
     if (
-        not enabled()
-        or binding is None
+        binding is None
         or delivery["destination_id"] != binding["parent_session_id"]
         or not may_read_repository(binding["parent_session_id"], binding["actor_user_id"])
     ):
         return PERMANENT
+    try:
+        repository().validate_result_parent(binding)
+    except BackgroundRunRefused:
+        return PERMANENT
+    if not enabled():
+        return DEFERRED
     try:
         result = repository().append_bound_result(binding["job_id"])
     except BackgroundRunRefused:

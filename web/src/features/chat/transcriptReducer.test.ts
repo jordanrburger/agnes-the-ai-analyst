@@ -26,6 +26,20 @@ const notices = (state: TranscriptState) =>
   state.items.flatMap((i) => (i.kind === 'notice' ? [i.notice] : []))
 
 describe('transcript reducer', () => {
+  it('settles queued admissions when terminal statuses arrive newest first after lost frames', () => {
+    const state = run([
+      { type: 'send', clientMsgId: 'q1', text: 'First question', at: 'now' },
+      frame({ type: 'user_message_ack', client_msg_id: 'q1', turn_id: 'turn-1', state: 'queued' }),
+      { type: 'send', clientMsgId: 'q2', text: 'Second question', at: 'later' },
+      frame({ type: 'user_message_ack', client_msg_id: 'q2', turn_id: 'turn-2', state: 'queued' }),
+      frame({ type: 'turn_state', turn_id: 'turn-2', outcome: 'completed', exec_state: 'ended' }),
+      frame({ type: 'turn_state', turn_id: 'turn-1', outcome: 'completed', exec_state: 'ended' }),
+    ])
+    expect(state.turnInFlight).toBe(false)
+    expect(state.queuedTurnIds).toEqual([])
+    expect(messages(state).map((message) => message.clientMsgId)).toEqual(['q1', 'q2'])
+  })
+
   it('adds canonical background results once while preserving the active answer and Stop authority', () => {
     const active = run([
       { type: 'send', clientMsgId: 'm1', text: 'Keep working', at: 'now' },

@@ -674,19 +674,56 @@ resolution order, the cascade, the fallback and the refusals.
 
 Select `chat.provider: docker` and `chat.harness: copilot`, enable the
 default-off `features.copilot_conversations` rollout, and enable its independent
-`chat_durable_turns`, `chat_early_admission`, `agent_job_durable_runs` and
-`agent_run_cancel` prerequisites. This makes model routing, eligible lightweight
+`chat_durable_turns`, `agent_job_durable_runs` and `agent_run_cancel`
+prerequisites. This makes model routing, eligible lightweight
 private conversations, preparation and bounded background work available
 without user model settings. Startup refuses missing prerequisites. Postgres
 and sandbox contract 10 or newer are required.
 An explicit agent model, current access, approvals and budgets still take
 precedence. The foundation tool-delivery setting remains independent.
 
-The experimental `copilot_gateway_foreground` rollout moves eligible fresh private conversations to a bounded foreground executor, while demanding background work retains its Docker sandbox. It defaults off and needs separate isolated lifecycle verification. Existing conversations keep their runtime.
+This is the only new rollout switch. Preparation, saved questions during
+startup, automatic model choice and bounded background work share it; there is
+no separate gateway executor or scheduled-result publication setting.
 
-Provider and harness selection require a restart. Running gateways use their
-loaded selection; workers must adopt the same configuration. Model and effort
+After deploying compatible application, worker, apps-runner and sandbox images,
+an administrator can save the whole selection once in `/admin/server-config`.
+The equivalent `POST /api/admin/server-config` payload is:
+
+```json
+{
+  "sections": {
+    "chat": {"enabled": true, "provider": "docker", "harness": "copilot"},
+    "features": {
+      "copilot_conversations": true,
+      "chat_durable_turns": true,
+      "agent_job_durable_runs": true,
+      "agent_run_cancel": true
+    }
+  }
+}
+```
+
+The save validates the merged effective configuration, Postgres backend,
+independent prerequisites, model policies and existing sandbox-agent model pins
+before writing anything. An incompatible selection returns a field-specific
+`422`; it does not partially enable the engine. Existing deployment-owned pins
+still take precedence and must agree with the intended selection.
+
+Provider and harness selection require a restart. Use the save response's
+`restart_targets` and the existing administration restart action; coordinate the
+gateway and worker adoption. The running gateway retains its loaded selection
+until restarted. This does not require recreating the VM. Model and effort
 settings remain live and are read at each turn or provider attempt.
+
+The rollout and three prerequisite switches remain independent live controls.
+Turning one off refuses new Copilot inference and admission, settles
+undispatched saved questions as `admission_disabled`, and retains history and
+status/Stop receipts. Already dispatched requests require confirmed Stop to
+prove termination. Valid background results wait without consuming delivery
+attempts and resume after re-enabling; deleted or revoked destinations remain
+permanent refusals. See [upgrade and rollback](migrations.md#copilot-upgrade-and-rollback)
+before changing the application image.
 
 Unpinned adaptive turns can request the light, standard or heavy tier with an
 actually confirmed generation-3 Copilot runner. Eligible fresh private Web
@@ -696,11 +733,10 @@ work to a separate Opus 5.5/high run. This does not use `ai.routes` or enable
 
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
-| Accepted tier requests per turn, integer 1–32 | `chat.copilot.routing.max_changes` | `8` | `current_routing_policy()`, every provider attempt; the bridge captures the turn limit at turn start |
+| Native tier requests and broker tier transitions per turn, integer 1–32 | `chat.copilot.routing.max_changes` | `8` | `current_routing_policy()`, every provider attempt; the bridge captures the turn limit at turn start |
 | Light model and effort | `chat.copilot.routing.light` | `model: claude-haiku-5-5`, `reasoning_effort: low` | `current_routing_policy()`, every provider attempt |
 | Standard model and effort | `chat.copilot.routing.standard` | `model: claude-sonnet-5-5`, `reasoning_effort: medium` | `current_routing_policy()`, every provider attempt |
 | Heavy model and effort | `chat.copilot.routing.heavy` | `model: claude-opus-5-5`, `reasoning_effort: high` | `current_routing_policy()`, every provider attempt |
-| Retained experimental Copilot foreground executors, integer 1–32 | `chat.copilot.max_foreground_sessions` | `4` | Live `get_value()` at each atomic admission; preparations, paused conversations and executors awaiting verified shutdown count. Zero and invalid values refuse new executors. |
 | Per-conversation background run observed-spend limit, finite positive USD | `chat.copilot.background_run_budget_usd` | `0.25` | `background_run_budget_usd()`, every admission and dispatch; smaller admitted, profile and conversation limits win |
 
 Each tier accepts one of the three supported Claude 5.5 model IDs and

@@ -41,6 +41,55 @@ def enabled(config: Any = None) -> bool:
     return bool(switch_value("agent_run_cancel"))
 
 
+def existing_copilot_run(run_id: str) -> bool:
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from src.repositories import copilot_background_runs_repo, use_pg
+    from src.repositories.copilot_background_runs_pg import BackgroundRunRefused
+    from src.source_access.session_audience import may_read_repository
+
+    if not use_pg():
+        return False
+    try:
+        repo = copilot_background_runs_repo()
+        binding = repo.get_for_run(run_id)
+        if binding is None or not may_read_repository(binding["parent_session_id"], binding["actor_user_id"]):
+            return False
+        repo.validate_result_parent(binding)
+    except BackgroundRunRefused:
+        return False
+    except (SQLAlchemyError, RuntimeError):
+        logger.warning("Existing background cancellation authority is unavailable", exc_info=True)
+        return False
+    return True
+
+
+def existing_copilot_runs(rows: list[dict[str, Any]]) -> frozenset[str]:
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from src.repositories import copilot_background_runs_repo, use_pg
+
+    if not use_pg():
+        return frozenset()
+    run_ids = tuple(
+        dict.fromkeys(
+            row["id"]
+            for row in rows
+            if row.get("id")
+            and row.get("status") in {"queued", "running"}
+            and row.get("trigger_kind") != "chat"
+            and row.get("cancel_requested_at") is None
+        )
+    )
+    if not run_ids:
+        return frozenset()
+    try:
+        return copilot_background_runs_repo().existing_result_run_ids(run_ids)
+    except (SQLAlchemyError, RuntimeError):
+        logger.warning("Existing background cancellation display is unavailable", exc_info=True)
+        return frozenset()
+
+
 def teardown_deadline_seconds() -> float:
     from app.instance_config import get_value
 

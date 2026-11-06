@@ -1024,6 +1024,12 @@ measurement must never cost the call it observes.
 `retention.llm_calls_days` (default `0` = forever), pruned by the same
 daily `retention-prune` job as the other trails above.
 
+Routed dispatch intents follow the lifetime of their conversation, independently
+of audit and physical-call retention. Deleting the conversation cascades to its
+intents; pruning physical call records leaves their intents available to identify
+incomplete accounting. Exports preserve known transcript usage and mark missing
+cost evidence as partial or unavailable instead of replacing it with zero.
+
 ## Web journey metrics — client-measured, no content, no user id
 
 Phase 1 of #2951: the browser measures four web-chat journeys and posts

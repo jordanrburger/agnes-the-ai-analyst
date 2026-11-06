@@ -452,7 +452,7 @@
     "tests/test_session_tool_call_totals.py": 1,
     "tests/test_sso_test_signin_guard.py": 3,
     "tests/test_startup_chat_egress_profile.py": 1,
-    "tests/test_startup_chat_provider_toggle.py": 2,
+    "tests/test_startup_chat_provider_toggle.py": 1,
     "tests/test_startup_data_apps_toggle.py": 5,
     "tests/test_startup_extraction_lane_toggle.py": 1,
     "tests/test_startup_extraction_worker_replicas.py": 1,

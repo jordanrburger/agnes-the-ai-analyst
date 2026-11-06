@@ -40,9 +40,6 @@ CUSTOM_SCRIPTS: ConfigPath = ("instance", "custom_scripts")
 SHAREPOINT_FLEET_RUNS = "/api/admin/sharepoint/extraction/runs"
 EXCLUDED_FROM_SWEEP = {
     "copilot_conversations": "changes live Copilot admissions and requires all durable-turn, early-admission, agent-job and cancellation prerequisites; covered by isolated engine-selection and live conversation acceptance",
-    "copilot_gateway_foreground": "changes fresh Copilot execution and requires isolated owner, capacity, credential and verified-shutdown acceptance across every gateway",
-    "chat_early_admission": "requires Postgres durable turns and compatible admission/dispatch consumers on every gateway; enabling changes live question admission, and accepted rows must drain or settle before rollback",
-    "agent_schedule_result_posts": "enabling it publishes completed scheduled results into real owner conversations and may notify them; covered by isolated closed-browser schedule acceptance",
     "confluence_import": "its surfaces are routes on the pages of one existing artifact, and the shared instance seeds none",
     "artifact_space_map": (
         "requires seeded Spaces and both parent gates; enabling it exposes direct member titles to existing "

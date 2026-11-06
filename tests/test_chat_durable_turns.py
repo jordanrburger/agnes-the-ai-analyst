@@ -229,8 +229,9 @@ def test_an_answer_persisted_before_done_leaves_the_turn_delivered_and_done_ends
         ("turn_failed", "interrupted", "error"),
     ],
 )
+@pytest.mark.parametrize("answer", ["Saved output", ""])
 def test_final_answer_metadata_distinguishes_user_stop_from_interruption_and_late_stop(
-    tmp_path, durable, reason, outcome, live_outcome
+    tmp_path, durable, reason, outcome, live_outcome, answer
 ):
     provider = VerifyingProvider()
     mgr = _manager(tmp_path, provider)
@@ -239,7 +240,7 @@ def test_final_answer_metadata_distinguishes_user_stop_from_interruption_and_lat
     async def run():
         session, _ws, live = await _open(mgr)
         await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
-        frame = {"type": "assistant_message", "content": "Saved output"}
+        frame = {"type": "assistant_message", "content": answer}
         if reason is not None:
             frame["interrupted_reason"] = reason
         live.handle.emit(frame)
@@ -255,7 +256,7 @@ def test_final_answer_metadata_distinguishes_user_stop_from_interruption_and_lat
     turn, recorded = asyncio.run(run())
     assert (turn["outcome"], turn["outcome_reason"]) == (outcome, reason)
     assert recorded == live_outcome
-    assert [message["content"] for message in fake.messages] == ["Saved output"]
+    assert [message["content"] for message in fake.messages] == [answer]
 
 
 def test_a_done_without_an_answer_fails_the_turn_and_an_unverified_done_is_not_proof(tmp_path, durable):

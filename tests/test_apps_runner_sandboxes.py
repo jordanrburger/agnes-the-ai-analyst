@@ -976,9 +976,52 @@ def test_probe_reports_daemon_and_image(client):
         "daemon": True,
         "image": True,
         "contract_version": 11,
+        "container_identity_protocol": 1,
         "detail": "docker sandbox runner ready",
     }
     assert fake.pinged is True
+
+
+@pytest.mark.parametrize(
+    "harness,identity,ready,contract,expected",
+    [
+        ("claude-code", None, True, 11, False),
+        ("claude-code", 1, True, 11, True),
+        ("copilot", None, True, 11, False),
+        ("copilot", 1, True, 11, True),
+        ("claude-code", True, True, 11, False),
+        ("claude-code", 1, False, 11, False),
+        ("copilot", 1, True, 9, False),
+    ],
+)
+def test_docker_boot_requires_sidecar_identity_before_any_harness(
+    monkeypatch, harness, identity, ready, contract, expected
+):
+    import asyncio
+
+    import httpx
+
+    from app.main import _chat_docker_sandbox_ok
+
+    monkeypatch.delenv("TESTING", raising=False)
+    monkeypatch.setenv("APPS_RUNNER_URL", "http://runner.test")
+    original_client = httpx.AsyncClient
+    responses = []
+
+    def respond(request):
+        responses.append((request.url.path, request.url.params.get("image")))
+        return httpx.Response(
+            200, json={"ok": ready, "contract_version": contract, "container_identity_protocol": identity}
+        )
+
+    def client(*args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(respond)
+        return original_client(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", client)
+    config = SimpleNamespace(enabled=True, provider="docker", harness=harness, docker_image="sandbox:test")
+    assert asyncio.run(_chat_docker_sandbox_ok(config)) is expected
+    assert responses == [("/sandboxes/probe", "sandbox:test")]
 
 
 def test_probe_reports_missing_image(client):

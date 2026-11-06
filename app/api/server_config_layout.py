@@ -4023,16 +4023,6 @@ FIELDS: dict[str, _Field] = {
         "help": "Reasoning effort for unattended and delegated Copilot work: low, medium, high or max. "
         "Read at each turn; an agent's pinned model determines its effort.",
     },
-    "chat.copilot.max_foreground_sessions": {
-        "label": "Copilot foreground executor limit",
-        "area": "server",
-        "group": "Chat limits",
-        "tier": "advanced",
-        "control": "number",
-        "help": "Maximum retained foreground executors across the instance, from 1 to 32. "
-        "Includes preparations, paused conversations and executors awaiting verified shutdown. "
-        "Read at admission; zero and invalid values refuse new executors.",
-    },
     "chat.copilot.background_run_budget_usd": {
         "label": "Copilot background run budget",
         "area": "costs",
@@ -5231,25 +5221,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Chat",
         "tier": "advanced",
         "help": "Enables the selected Docker Copilot engine with automatic lightweight replies and independent "
-        "background work. Requires Postgres, durable chat turns, early admission, durable agent jobs and run "
+        "background work. Requires Postgres, durable chat turns, durable agent jobs and run "
         "cancellation. Turning it off refuses new Copilot model calls while keeping Stop and history available.",
-    },
-    "features.copilot_gateway_foreground": {
-        "label": "Copilot foreground conversations",
-        "area": "server",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "Uses a separate foreground executor for eligible fresh private Copilot conversations. "
-        "Demanding work keeps its Docker sandbox. Requires Postgres and the selected Copilot engine; "
-        "existing conversations keep their runtime.",
-    },
-    "features.chat_early_admission": {
-        "label": "Save questions while chat starts",
-        "area": "server",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "Saves web questions as queued before the runner is ready. Needs Postgres and durable chat turns. "
-        "Turning it off prevents new early admissions; questions already saved still drain or settle.",
     },
     "features.chat_durable_turns": {
         "label": "Recover answers after a restart",
@@ -5816,16 +5789,6 @@ FIELDS: dict[str, _Field] = {
         "group": "AI",
         "tier": "advanced",
         "help": "Besides the main conversation a person can keep topics with an agent, and the agent can post into a topic. Needs agent conversations. Off by default.",
-    },
-    "features.agent_schedule_result_posts": {
-        "label": "Post scheduled results in the agent conversation",
-        "area": "server",
-        "group": "AI",
-        "tier": "advanced",
-        "control": "toggle",
-        "help": "Post each successful scheduled result once into the owner's main conversation without another "
-        "model call. Needs agent profiles, conversations and topics. Paused agents wait until resumed. "
-        "Off by default; queued deliveries wait while off.",
     },
     "autonomous_agent.task_max_attempts": {
         "label": "Attempts per agent task",

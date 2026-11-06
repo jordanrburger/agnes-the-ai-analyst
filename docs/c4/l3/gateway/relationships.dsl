@@ -57,11 +57,6 @@ gwReplay -> coordination "chat-out:{id} and chat-in:{id} streams" "Redis"
 
 gwNotifications -> coordination "Subscribes to notify:{user}" "Redis"
 
-gwProvider -> gwCopilotForeground "Selects and owns the exact session runtime, credential contract and verified retirement" "in-process"
-gwCopilotForeground -> copilotForeground "Starts and stops the owned SDK child; exchanges model, tool and chat frames" "stdio"
-gwCopilotForeground -> appState "Reserves bounded executor references; checks owner, generation, current turn and context; issues immutable actor tickets" "SQL"
-gwCopilotForeground -> apiBroker "Relays actor-bound model, foundation and background requests through private per-handle transports" "HTTP"
-gwCopilotForeground -> stateDisk "Reads authorized instructions and restores canonical conversation context; stores private SDK history" "File"
 
 gwProvider -> appsRunner "up, pause, resume, rm and stdin; NDJSON frame stream; file read and write" "HTTP + bearer"
 gwProvider -> kaiAgent "Turns, stop, approval and sandbox file reads" "HTTP + SSE, engine JWT"
@@ -82,7 +77,7 @@ gwFileIntake -> stateDisk "Caches rendered deck slides" "File"
 
 gwAgentRuns -> appState "agent_runs, the agent_job_protocol outbox, execution profiles and permanent Copilot background lineage/update receipts" "SQL"
 gwAgentRuns -> wkDeliveries "Immediately queues eligible committed background-result delivery; the periodic sweep remains recovery" "job queue"
-gwAgentRuns -> wkProductJobs "Queues agent_run jobs and atomically queues scheduled or bound background result publication at terminal close" "job queue"
+gwAgentRuns -> wkProductJobs "Queues agent_run jobs and bound background result publication at terminal close" "job queue"
 gwAgentRuns -> gwChatManager "Attaches headless and streaming sinks for one turn" "in-process"
 gwAgentRuns -> coordination "Per-job pub/sub channel" "Redis"
 gwAgentRuns -> apiWalletPayments "Spend mandates for agent runs" "in-process"

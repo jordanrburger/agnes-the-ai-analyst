@@ -20,7 +20,7 @@ from pydantic import JsonValue
 
 from app.auth.access import has_resource_access
 from app.auth.run_identity import agent_run_block
-from app.chat import agent_job_turns, durable_turns
+from app.chat import agent_job_turns
 from app.chat.audit import write_audit
 from app.chat.config import ChatConfig, concurrency_cap_for
 from app.chat.persistence import ChatRepository
@@ -28,7 +28,6 @@ from app.chat.types import ChatSession, Surface
 from app.coordination.base import CoordinationUnavailable
 from app.resource_types import ResourceType
 from app.services.journey import mark_journey_by_email
-from app.switches import switch_value
 from src.repositories import agents_repo, chat_turns_repo, users_repo
 from src.repositories.chat_turns_pg import (
     ADMISSION_DISPATCH_KEYS,
@@ -163,7 +162,9 @@ class WebSubmitActor:
 
 
 def enabled(config: Any = None) -> bool:
-    return bool(switch_value("chat_early_admission")) and durable_turns.enabled(config)
+    from app.chat.copilot_policy import copilot_enabled
+
+    return copilot_enabled(config)
 
 
 def request_digest(text: str, dispatch_options: Mapping[str, JsonValue]) -> str:
@@ -341,7 +342,7 @@ async def admit_user_message(
     handed_off = False
     try:
         if existing is None and legacy is None:
-            if not enabled():
+            if not enabled(config):
                 raise EarlyAdmissionRefused("early_admission_unavailable")
             mark_admission("policy_begin")
             await _execution_policy(repo, config, actor, dispatch_options)

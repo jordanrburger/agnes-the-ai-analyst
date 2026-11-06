@@ -5,17 +5,12 @@ from typing import Any
 from src.repositories.agent_conversations_pg import ScheduledResultNotEligible, ThreadPostResult
 
 
-def scheduled_result_posts_enabled() -> bool:
+def legacy_result_delivery_enabled() -> bool:
     from app.chat.agent_conversations import topics_enabled
     from app.switches import switch_value
     from src.repositories import use_pg
 
-    return (
-        use_pg()
-        and topics_enabled()
-        and bool(switch_value("agent_profiles"))
-        and bool(switch_value("agent_schedule_result_posts"))
-    )
+    return use_pg() and topics_enabled() and bool(switch_value("agent_profiles"))
 
 
 def post_scheduled_result(run_id: str) -> ThreadPostResult:

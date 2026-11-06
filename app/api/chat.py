@@ -1022,7 +1022,10 @@ def _agent_run_cards(
             issue.append(found[0] if found else None)
         return issue[0]
 
+    from app.chat.copilot_background_runs import update_receipts_for_runs
+
     cancel_enabled = agent_run_cancel.enabled()
+    background_updates = update_receipts_for_runs([row["id"] for row in rows], agent["id"], user["email"])
     task_links = _run_task_links([row["id"] for row in rows])
     items: list[dict] = []
     for row in rows:
@@ -1050,11 +1053,12 @@ def _agent_run_cards(
                 task=task_links.get(row["id"]),
             )
         )
-        items[-1]["can_cancel"] = cancel_enabled and items[-1]["live"] and row.get("cancel_requested_at") is None
+        may_cancel = cancel_enabled
+        if not may_cancel and items[-1]["live"] and row.get("cancel_requested_at") is None:
+            may_cancel = row["id"] in background_updates
+        items[-1]["can_cancel"] = may_cancel and items[-1]["live"] and row.get("cancel_requested_at") is None
         items[-1]["cancel_requested"] = items[-1]["live"] and row.get("cancel_requested_at") is not None
-        from app.chat.copilot_background_runs import update_receipts
-
-        items[-1]["background_updates"] = update_receipts(row["id"], agent, user)
+        items[-1]["background_updates"] = background_updates.get(row["id"], [])
     return items
 
 
@@ -4976,16 +4980,30 @@ async def _admit_on_socket(
             answer["client_msg_id"] = client_id
         await _send_answer_frame(ws, chat_id, answer)
 
-    if not advertised or type(frame.get("admission_protocol")) is not int or frame["admission_protocol"] != 1:
+    if type(frame.get("admission_protocol")) is not int or frame["admission_protocol"] != 1:
         await refuse("invalid_submit")
         return
     raw_text = frame.get("text")
     if client_id is None or not isinstance(raw_text, str) or not raw_text:
         await refuse("invalid_submit")
         return
+    if not advertised:
+        existing_receipt = (
+            await asyncio.to_thread(chat_turns_repo().get_admission_by_client_id, chat_id, client_id, user_email)
+            if use_pg()
+            else None
+        )
+        if existing_receipt is None:
+            await refuse("early_admission_unavailable")
+            return
     text: str = raw_text
     if co_driver and frame.get("selection") is not None:
         await refuse("selection_unsupported")
+        return
+    from app.chat.context_clear import is_clear_command
+
+    if is_clear_command(text):
+        await _deliver_user_msg(ws, mgr, chat_id, text, sender_email=user_email, client_msg_id=client_id)
         return
     dispatch: dict[str, JsonValue] = {
         key: frame[key] for key in ("artifacts", "selection", "reply_to_run_id", "about") if frame.get(key) is not None

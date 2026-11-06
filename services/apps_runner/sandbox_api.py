@@ -263,6 +263,7 @@ def sandbox_probe(image: str = "", x_runner_token: str | None = Header(default=N
         "daemon": daemon,
         "image": image_present,
         "contract_version": contract_version,
+        "container_identity_protocol": 1,
         "detail": detail,
     }
 

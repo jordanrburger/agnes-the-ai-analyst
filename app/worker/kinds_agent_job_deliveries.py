@@ -10,6 +10,7 @@ logger = logging.getLogger(__name__)
 KIND = "agent-job-deliveries"
 DELIVERED = "delivered"
 RETRY = "retry"
+DEFERRED = "deferred"
 PERMANENT = "permanent"
 BATCH_SIZE = 50
 DELIVERY_LEASE_S = 300
@@ -69,7 +70,7 @@ def run_agent_job_deliveries(
             return {"status": "skipped", "reason": "requires_postgres_backend"}
         repo = agent_job_protocol_repo()
     table = ADAPTERS if adapters is None else adapters
-    counts = {DELIVERED: 0, RETRY: 0, "dead": 0}
+    counts = {DELIVERED: 0, RETRY: 0, DEFERRED: 0, "dead": 0}
     for delivery in repo.lease_due_deliveries(BATCH_SIZE, DELIVERY_LEASE_S, MAX_ATTEMPTS):
         adapter = table.get(delivery["destination_type"])
         if adapter is None:
@@ -85,6 +86,10 @@ def run_agent_job_deliveries(
         if outcome == DELIVERED:
             repo.mark_delivered(delivery["id"], token)
             counts[DELIVERED] += 1
+        elif outcome == DEFERRED:
+            next_attempt = datetime.now(UTC) + timedelta(seconds=BASE_BACKOFF_S)
+            repo.mark_deferred(delivery["id"], token, next_attempt)
+            counts[DEFERRED] += 1
         elif outcome == PERMANENT or delivery["attempts"] >= MAX_ATTEMPTS:
             repo.mark_dead(delivery["id"], token, str(error))
             counts["dead"] += 1

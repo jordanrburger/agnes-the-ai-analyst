@@ -446,3 +446,51 @@ def test_apply_skips_retired_keys_with_their_siblings_kept():
     )
     assert skipped == ["features.artifact_editor_assistant"]
     assert sections == {"features": {"artifact_editor_diagrams": None, "news_enabled": True}}
+
+
+@pytest.mark.parametrize(
+    "change", ["activate", "pause", "cancel", "durable", "jobs", "paused-policy", "pause-with-policy"]
+)
+def test_copilot_activation_is_atomic_and_does_not_prevent_live_pause(seeded_app, change):
+    path = Path(os.environ["DATA_DIR"]) / "state" / "instance.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    initial = {
+        "chat": {"enabled": True, "provider": "docker", "harness": "copilot"},
+        "features": {
+            "copilot_conversations": change in {"pause", "pause-with-policy"},
+            "chat_durable_turns": True,
+            "agent_job_durable_runs": True,
+            "agent_run_cancel": True,
+        },
+    }
+    controls = {"cancel": "agent_run_cancel", "durable": "chat_durable_turns", "jobs": "agent_job_durable_runs"}
+    if change in controls:
+        initial["features"][controls[change]] = False
+    path.write_text(yaml.safe_dump(initial))
+    before = path.read_bytes()
+    if change in controls:
+        sections = {"features": {controls[change]: True}}
+    elif change in {"pause", "pause-with-policy"}:
+        sections = {"features": {"agent_job_durable_runs": False}}
+    elif change == "paused-policy":
+        sections = {}
+    else:
+        sections = {"features": {"copilot_conversations": True}}
+    if change in {"paused-policy", "pause-with-policy"}:
+        sections["chat"] = {"copilot": {"routing": {"max_changes": 0}}}
+    response = _post(seeded_app, sections)
+    if change == "activate":
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"]["error"] == "copilot_postgres_required"
+        assert path.read_bytes() == before
+    else:
+        assert response.status_code == 200, response.text
+        saved = _overlay()
+        assert response.json()["restart_required"] is False
+        if change in controls:
+            assert saved["features"][controls[change]] is True
+            assert saved["features"]["copilot_conversations"] is False
+        elif change in {"pause", "pause-with-policy"}:
+            assert saved["features"]["agent_job_durable_runs"] is False
+        if change in {"paused-policy", "pause-with-policy"}:
+            assert saved["chat"]["copilot"]["routing"]["max_changes"] == 0

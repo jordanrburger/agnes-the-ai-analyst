@@ -853,7 +853,8 @@ def test_attach_pumps_tokens_to_ws(manager: ChatManager):
     asyncio.run(_run())
 
 
-def test_kill_revokes_broker_tickets(manager: ChatManager):
+@pytest.mark.parametrize("remote", [False, True])
+def test_kill_revokes_broker_tickets(manager: ChatManager, remote):
     """kill() revokes the session's broker tickets so no stale rows linger in
     the DB past teardown (Devin review on #849)."""
     from src.repositories import ticket_repo
@@ -863,6 +864,10 @@ def test_kill_revokes_broker_tickets(manager: ChatManager):
         s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
         tok = ticket_repo().mint(s.id, "main")
         assert ticket_repo().resolve(tok) is not None
+        if remote:
+            from app.chat import routing
+
+            assert routing.claim_session(s.id, "remote-kill-gateway", ttl_s=60)
         await manager.kill(s.id, reason="test_done")
         assert ticket_repo().resolve(tok) is None
 

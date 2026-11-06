@@ -4594,9 +4594,6 @@ _EXEMPT: dict[str, str] = {
     "/api/broker/agnes-mcp": _BROKER_REASON,
     "/api/broker/agnes-foundation": _BROKER_REASON,
     "/api/broker/copilot-background": _BROKER_REASON,
-    "/api/broker/copilot-gateway/copilot-background": _BROKER_REASON,
-    "/api/broker/copilot-gateway/agnes-foundation": _BROKER_REASON,
-    "/api/broker/copilot-gateway/anthropic/{subpath}": _BROKER_REASON,
     "/api/broker/otlp/v1/{signal}": _BROKER_REASON,
     # Embedded kai-agent turn engine host wiring (app/api/kai.py). Both routes
     # are handshake/credential surfaces for the engine, not analyst features:

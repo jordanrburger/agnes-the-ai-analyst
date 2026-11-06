@@ -47,8 +47,16 @@ def selected_copilot(config: Any = None) -> bool:
 
 def copilot_enabled(config: Any = None) -> bool:
     from app.switches import switch_value
+    from src.repositories import use_pg
 
-    return bool(selected_copilot(config) and switch_value("copilot_conversations"))
+    return bool(
+        selected_copilot(config)
+        and use_pg()
+        and switch_value("copilot_conversations")
+        and switch_value("chat_durable_turns")
+        and switch_value("agent_job_durable_runs")
+        and switch_value("agent_run_cancel")
+    )
 
 
 def fast_conversation_allowed(
@@ -56,7 +64,6 @@ def fast_conversation_allowed(
 ) -> bool:
     from app.auth.access import has_resource_access
     from app.auth.run_identity import agent_run_block
-    from app.chat import early_admission
     from app.resource_types import ResourceType
     from src.repositories import agents_repo, use_pg, users_repo
     from src.source_access.session_audience import may_read_repository
@@ -65,7 +72,6 @@ def fast_conversation_allowed(
         session is None
         or not use_pg()
         or not copilot_enabled(config)
-        or not early_admission.enabled(config)
         or getattr(session.surface, "value", session.surface) != "web"
         or session.archived
         or session.is_co_session

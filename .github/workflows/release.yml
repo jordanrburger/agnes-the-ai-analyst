@@ -440,13 +440,11 @@ jobs:
           tar -xzf go-containerregistry.tar.gz crane
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
 
-      - name: Verify or deliver the private sandbox base
+      - name: Verify the distributed private sandbox base
         id: sandbox_base
         if: steps.armirror.outputs.enabled == 'true'
         timeout-minutes: 15
-        env:
-          AR_REGISTRY: ${{ format('{0}-docker.pkg.dev/{1}/{2}', vars.AR_LOCATION, vars.AR_PROJECT, vars.AR_REPO) }}
-        run: python3 scripts/ci/mirror_sandbox_base.py --registry "$AR_REGISTRY"
+        run: python3 scripts/ci/mirror_sandbox_base.py --verify-only
 
       - name: Refuse to replace an existing version image
         id: immutable
