@@ -135,6 +135,24 @@ class TestMyStackView:
         finally:
             ic.reset_cache()
 
+    def test_the_everyone_tier_does_not_reach_an_account_that_is_not_a_person(self, web_client, tmp_path, monkeypatch):
+        import app.auth.access as access
+        import app.instance_config as ic
+        from src.marketplace_filter import required_plugin_keys
+        from tests.test_marketplace_plugin_reach import _carrier_group_id
+
+        _seed_marketplace_with_plugin()
+        user_id, _ = _create_user(web_client, "svc@x.com")
+        _grant(_carrier_group_id(), requirement="available")
+        (tmp_path / "state" / "instance.yaml").write_text("features:\n  everyone_plugins_automatic: true\n")
+        ic.reset_cache()
+        try:
+            assert required_plugin_keys(None, user_id) == {("mkt-x", "alpha")}
+            monkeypatch.setattr(access, "_reaches_everyone_scope", lambda *_a, **_k: False)
+            assert required_plugin_keys(None, user_id) == set()
+        finally:
+            ic.reset_cache()
+
 
 class TestGuards:
     def test_unsubscribe_required_plugin_refused(self, web_client):

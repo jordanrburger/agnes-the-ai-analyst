@@ -319,6 +319,7 @@ def required_plugin_keys(conn: duckdb.DuckDBPyConnection | None, user_id: str | 
     # ``list_for_groups`` returns for any caller — including one who belongs
     # to no group, which is why there is no early return on an empty group
     # set any more.
+    from app.auth.access import _reaches_everyone_scope
     from app.switches import switch_value
     from src.grant_scopes import carrier_group_id, reaches_everyone
 
@@ -327,7 +328,7 @@ def required_plugin_keys(conn: duckdb.DuckDBPyConnection | None, user_id: str | 
     group_ids = _user_group_ids(user_id, conn) if user_id else set()
     rows = resource_grants_repo().list_for_groups(list(group_ids), "marketplace_plugin")
     carrier = carrier_group_id()
-    any_tier = switch_value("everyone_plugins_automatic")
+    any_tier = switch_value("everyone_plugins_automatic") and bool(user_id) and _reaches_everyone_scope(user_id, conn)
     for r in rows:
         if (r.get("requirement") or "available") != "required" and not (any_tier and reaches_everyone(r, carrier)):
             continue
