@@ -152,7 +152,7 @@ def build_router(require_ticket: Callable[..., dict[str, Any]]) -> APIRouter:
             return owner
         if path == "info/refs" or service == _UPLOAD_PACK:
             return await serve_fetch(request, path, owner.user_id, owner.user_id, client_kind="broker")
-        probe = await flush_probe(request, owner.user_id)
+        probe = await flush_probe(request, owner.user_id, client_kind="broker")
         if probe is not None:
             return probe
         taken = await _take_lease(owner)

@@ -119,12 +119,26 @@ def _check_push(user_id: str, local_only: list[str], body: bytes) -> tuple[recei
 LeaseRefusal = Callable[[], Awaitable[str | None]]
 
 
-async def flush_probe(request: Request, user_id: str) -> Response | None:
-    if request.headers.get("content-length") != str(len(_FLUSH)) or await request.body() != _FLUSH:
+async def flush_probe(request: Request, user_id: str, client_kind: str = "git") -> Response | None:
+    if request.headers.get("content-length") != str(len(_FLUSH)):
         return None
     row = await run_in_threadpool(service.own, user_id)
     if row is None or not storage.exists(user_id):
         return _not_found()
+    try:
+        body = await _read_body(request, len(_FLUSH))
+    except _BadBody as exc:
+        _audit(user_id, "knowledge_repository.push_refused", "denied", {"code": exc.code}, client_kind)
+        return _text(exc.status, exc.reason)
+    if body != _FLUSH:
+        _audit(
+            user_id,
+            "knowledge_repository.push_refused",
+            "denied",
+            {"code": receive.MALFORMED, "pack_bytes": 0},
+            client_kind,
+        )
+        return _refusal(receive.Verdict(code=receive.MALFORMED), None)
     return Response(
         content=b"",
         status_code=200,
