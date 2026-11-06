@@ -640,6 +640,15 @@ only to admins. If sending transcripts to your LLM provider is not
 acceptable for a given deployment, leave this feature off — there is no
 pseudonymized mode for it.
 
+Agnes tokens are removed before anything is stored or analysed. `agnes push`
+replaces every JWT-shaped string in a transcript with `[REDACTED-JWT]` on the
+laptop; the server does the same for live telemetry when it builds a session
+event (`make_event` in `src/session_telemetry/events.py`), in the event's
+content and its `command` attribute, so the token never reaches
+`client_session_events`, the transcript views or the LLM. Both use
+`src/secret_redact.py`. The raw request bodies in `telemetry_batches` are kept
+as received, token included, for their 7 days; no route reads them.
+
 ## Workspace export policy and live telemetry
 
 `session_content_export: false` in a workspace's
