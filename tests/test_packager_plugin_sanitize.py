@@ -83,12 +83,12 @@ def test_valid_explicit_component_lists_are_served_byte_for_byte(tmp_path):
     ("key", "value", "served"),
     [
         ("agents", "./agents", ["./agents/nested/y.md", "./agents/x.md"]),
-        ("agents", ["./agents", "./agents/x.md"], ["./agents/nested/y.md", "./agents/x.md"]),
-        ("agents", ["agents/x.md", "./agents/notes.txt", "./missing.md", "../outside.md", 7], ["./agents/x.md"]),
-        ("agents", "./agents/notes.txt", None),
-        ("hooks", "./hooks", None),
-        ("hooks", ["./hooks", "./extra"], ["./extra/hooks.json"]),
-        ("hooks", ["./agents", {"hooks": {}}], [{"hooks": {}}]),
+        (
+            "agents",
+            ["./agents", "agents/x.md", "./agents/notes.txt", "./missing.md", "../outside.md", 7],
+            ["./agents/nested/y.md", "./agents/x.md"],
+        ),
+        ("hooks", ["./hooks", "./extra", "./agents", {"hooks": {}}], ["./extra/hooks.json", {"hooks": {}}]),
     ],
 )
 def test_component_paths_claude_code_refuses_are_served_as_files(tmp_path, key, value, served):

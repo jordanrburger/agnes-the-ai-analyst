@@ -1075,7 +1075,7 @@ def _reconcile_with_manifest(
     if to_remove:
         typer.echo(f"Removing {len(to_remove)} plugin(s) no longer in your stack: " + ", ".join(to_remove))
 
-    remove_ids: dict[str, str | None] | None = None
+    drop_hints: dict[str, str] | None = None
     for name in to_install:
         plugin_ref = f"{name}@{marketplace_name()}"
         result = subprocess.run(
@@ -1093,7 +1093,7 @@ def _reconcile_with_manifest(
             )
             if result.stderr:
                 typer.echo(result.stderr.rstrip(), err=True)
-            remove_ids = _echo_drop_hint(name, remove_ids)
+            drop_hints = _echo_drop_hint(name, drop_hints)
             _record_plugin_failure(events, name, "install", result)
             continue
         events["installed"].append(name)
@@ -1117,7 +1117,7 @@ def _reconcile_with_manifest(
             )
             if result.stderr:
                 typer.echo(result.stderr.rstrip(), err=True)
-            remove_ids = _echo_drop_hint(name, remove_ids)
+            drop_hints = _echo_drop_hint(name, drop_hints)
             _record_plugin_failure(events, name, "update", result)
             continue
         events["updated"].append(name)
@@ -1178,40 +1178,51 @@ def _reconcile_with_manifest(
             typer.echo(f"All {len(manifest)} Agnes-stack plugin(s) up to date.")
 
 
-def _stack_remove_ids() -> dict[str, str | None]:
+_STORE_BUNDLE_NAME = "flea"
+
+
+def _stack_drop_hints() -> dict[str, str]:
     try:
         body = api_get_json("/api/my-stack", timeout=5)
     except (V2ClientError, httpx.HTTPError, ValueError):
         return {}
     if not isinstance(body, dict):
         return {}
-    ids: dict[str, str | None] = {}
-    for item in body.get("curated") or []:
-        if isinstance(item, dict) and item.get("manifest_name"):
-            removable = not item.get("is_required")
-            ids[item["manifest_name"]] = (
-                f"{item.get('marketplace_id')}/{item.get('plugin_name')}" if removable else None
+    hints: dict[str, str] = {}
+    bundled: list[str] = []
+    for source, name_field in (("curated", "manifest_name"), ("store", "invocation_name")):
+        for item in body.get(source) or []:
+            if not isinstance(item, dict) or not item.get(name_field):
+                continue
+            name = item[name_field]
+            if item.get("is_required"):
+                hints[name] = f"{name} is required for you, so only an admin can take it out of your stack."
+                continue
+            item_id = (
+                f"{item.get('marketplace_id')}/{item.get('plugin_name')}"
+                if source == "curated"
+                else str(item.get("entity_id"))
             )
-    for item in body.get("store") or []:
-        if isinstance(item, dict) and item.get("invocation_name"):
-            ids[item["invocation_name"]] = str(item.get("entity_id"))
-    return ids
-
-
-def _echo_drop_hint(name: str, remove_ids: dict[str, str | None] | None) -> dict[str, str | None]:
-    if remove_ids is None:
-        remove_ids = _stack_remove_ids()
-    if name not in remove_ids:
-        typer.echo(
-            f"To drop {name} from your stack: find its id with `agnes marketplace search`, "
-            "then run `agnes marketplace remove <id>`.",
-            err=True,
+            hints[name] = f"To drop {name} from your stack: agnes marketplace remove {item_id}"
+            if source == "store" and item.get("type") in ("skill", "agent"):
+                bundled.append(f"{name}: agnes marketplace remove {item_id}")
+    if bundled:
+        hints[_STORE_BUNDLE_NAME] = (
+            f"{_STORE_BUNDLE_NAME} combines your Store skills and agents. To drop one from your stack: "
+            + "; ".join(bundled)
         )
-    elif remove_ids[name] is None:
-        typer.echo(f"{name} is required for you, so only an admin can take it out of your stack.", err=True)
-    else:
-        typer.echo(f"To drop {name} from your stack: agnes marketplace remove {remove_ids[name]}", err=True)
-    return remove_ids
+    return hints
+
+
+def _echo_drop_hint(name: str, hints: dict[str, str] | None) -> dict[str, str]:
+    if hints is None:
+        hints = _stack_drop_hints()
+    fallback = (
+        f"To drop {name} from your stack: find its id with `agnes marketplace search`, "
+        "then run `agnes marketplace remove <id>`."
+    )
+    typer.echo(hints.get(name, fallback), err=True)
+    return hints
 
 
 def _record_plugin_failure(

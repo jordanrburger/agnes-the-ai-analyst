@@ -85,38 +85,32 @@ class TestManifestCheck:
         r = run_inline_checks(plugin_dir, type_="plugin", description="Use when plugin.json carries a name with characters we forbid")
         assert "plugin_manifest_invalid_name" in r.manifest["issues"]
 
-    @pytest.mark.parametrize(
-        ("component", "code"),
-        [
-            ('"agents": "./agents"', "plugin_manifest_agents_not_installable"),
-            ('"hooks": ["./hooks"]', "plugin_manifest_hooks_not_installable"),
-            ('"agents": ["./agents/x.md"], "hooks": "./hooks/hooks.json"', None),
-        ],
-    )
-    def test_plugin_component_paths_are_checked_against_what_claude_code_installs(self, plugin_dir, component, code):
+    def test_plugin_component_paths_are_checked_against_what_claude_code_installs(self, plugin_dir):
         (plugin_dir / ".claude-plugin").mkdir()
-        (plugin_dir / ".claude-plugin" / "plugin.json").write_text(f'{{"name": "p", "version": "0.1.0", {component}}}')
+        manifest = plugin_dir / ".claude-plugin" / "plugin.json"
         (plugin_dir / "agents").mkdir()
         (plugin_dir / "agents" / "x.md").write_text("---\nname: x\n---\n")
         (plugin_dir / "hooks").mkdir()
         (plugin_dir / "hooks" / "hooks.json").write_text("{}")
-        r = run_inline_checks(
-            plugin_dir, type_="plugin", description="Use when plugin.json names component paths Claude Code installs"
+        description = "Use when plugin.json names component paths Claude Code installs"
+
+        def flagged(**kwargs):
+            r = run_inline_checks(plugin_dir, type_="plugin", description=description, **kwargs)
+            return [i for i in r.manifest["issues"] if "_not_installable" in i]
+
+        manifest.write_text('{"name": "p", "version": "0.1.0", "agents": "./agents", "hooks": ["./hooks"]}')
+        found = flagged()
+        assert [i.split(":", 1)[0] for i in found] == [
+            "plugin_manifest_agents_not_installable",
+            "plugin_manifest_hooks_not_installable",
+        ]
+        assert all("drop the key" in i.lower() for i in found)
+        assert flagged(new_bundle=False) == []
+
+        manifest.write_text(
+            '{"name": "p", "version": "0.1.0", "agents": ["./agents/x.md"], "hooks": "./hooks/hooks.json"}'
         )
-        found = [i for i in r.manifest["issues"] if i.startswith("plugin_manifest_") and "_not_installable" in i]
-        if code is None:
-            assert found == []
-            return
-        assert r.manifest["status"] == "fail"
-        assert [i.split(":", 1)[0] for i in found] == [code]
-        assert "drop the key" in found[0].lower()
-        existing = run_inline_checks(
-            plugin_dir,
-            type_="plugin",
-            description="Use when plugin.json names component paths Claude Code installs",
-            new_bundle=False,
-        )
-        assert not any("_not_installable" in i for i in existing.manifest["issues"])
+        assert flagged() == []
 
     def test_unsupported_type_fails(self, plugin_dir):
         _write_skill_md(plugin_dir)

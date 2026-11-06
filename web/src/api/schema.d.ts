@@ -77232,6 +77232,11 @@ export interface components {
             installed_at?: string | null;
             /** Invocation Name */
             invocation_name: string;
+            /**
+             * Is Required
+             * @default false
+             */
+            is_required: boolean;
             /** Name */
             name: string;
             /** Owner User Id */

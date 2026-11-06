@@ -115344,6 +115344,11 @@
             "title": "Invocation Name",
             "type": "string"
           },
+          "is_required": {
+            "default": false,
+            "title": "Is Required",
+            "type": "boolean"
+          },
           "name": {
             "title": "Name",
             "type": "string"
