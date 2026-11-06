@@ -36068,6 +36068,156 @@
         "title": "ConversationSession",
         "type": "object"
       },
+      "ConversationalAgentOut": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "conversation_id": {
+            "title": "Conversation Id",
+            "type": "string"
+          },
+          "created": {
+            "title": "Created",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_id",
+          "slug",
+          "name",
+          "conversation_id",
+          "url",
+          "created"
+        ],
+        "title": "ConversationalAgentOut",
+        "type": "object"
+      },
+      "ConversationalAgentRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "connections": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Connections",
+            "type": "array"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "instructions": {
+            "anyOf": [
+              {
+                "maxLength": 20000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instructions"
+          },
+          "key": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-zA-Z0-9_-]+$",
+            "title": "Key",
+            "type": "string"
+          },
+          "knowledge": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Knowledge",
+            "type": "array"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "plugins": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Plugins",
+            "type": "array"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          },
+          "template_entity_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Entity Id"
+          },
+          "tone": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tone"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "title": "ConversationalAgentRequest",
+        "type": "object"
+      },
       "CopyContributionsBody": {
         "properties": {
           "consent": {
@@ -240171,6 +240321,72 @@
         "summary": "Find Colleagues",
         "tags": [
           "agent-exchanges"
+        ]
+      }
+    },
+    "/api/v1/conversational-agents": {
+      "post": {
+        "description": "Create a ready, selected-scope agent for the original human in their live chat (web, Slack or Teams).\n\nThe server verifies the current human message and refuses unattended, delegated and shared sessions.\n`name` and `instructions` are optional: without a name the agent gets a generated one, the same on retry.\n`key` identifies this creation within that human message; an identical retry returns the same agent\nand main conversation. Changed terms under the same key return `409 idempotency_conflict`.\nRequested resources must be available to both the human and the current agent session.\nNo owner, scope modes, model policy, credentials, approvals or unattended permissions are accepted.",
+        "operationId": "create_from_conversation_api_v1_conversational_agents_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConversationalAgentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationalAgentOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create From Conversation",
+        "tags": [
+          "agents"
         ]
       }
     },

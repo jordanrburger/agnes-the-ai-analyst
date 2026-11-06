@@ -32834,6 +32834,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/conversational-agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create From Conversation
+         * @description Create a ready, selected-scope agent for the original human in their live chat (web, Slack or Teams).
+         *
+         *     The server verifies the current human message and refuses unattended, delegated and shared sessions.
+         *     `name` and `instructions` are optional: without a name the agent gets a generated one, the same on retry.
+         *     `key` identifies this creation within that human message; an identical retry returns the same agent
+         *     and main conversation. Changed terms under the same key return `409 idempotency_conflict`.
+         *     Requested resources must be available to both the human and the current agent session.
+         *     No owner, scope modes, model policy, credentials, approvals or unattended permissions are accepted.
+         */
+        post: operations["create_from_conversation_api_v1_conversational_agents_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/files/shared/{token}": {
         parameters: {
             query?: never;
@@ -49671,6 +49698,44 @@ export interface components {
             title?: string | null;
         } & {
             [key: string]: unknown;
+        };
+        /** ConversationalAgentOut */
+        ConversationalAgentOut: {
+            /** Agent Id */
+            agent_id: string;
+            /** Conversation Id */
+            conversation_id: string;
+            /** Created */
+            created: boolean;
+            /** Name */
+            name: string;
+            /** Slug */
+            slug: string;
+            /** Url */
+            url: string;
+        };
+        /** ConversationalAgentRequest */
+        ConversationalAgentRequest: {
+            /** Connections */
+            connections?: string[];
+            /** Description */
+            description?: string | null;
+            /** Instructions */
+            instructions?: string | null;
+            /** Key */
+            key: string;
+            /** Knowledge */
+            knowledge?: string[];
+            /** Name */
+            name?: string | null;
+            /** Plugins */
+            plugins?: string[];
+            /** Role */
+            role?: string | null;
+            /** Template Entity Id */
+            template_entity_id?: string | null;
+            /** Tone */
+            tone?: string | null;
         };
         /** CopyContributionsBody */
         CopyContributionsBody: {
@@ -154833,6 +154898,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ColleagueListOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_from_conversation_api_v1_conversational_agents_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConversationalAgentRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationalAgentOut"];
                 };
             };
             /** @description Not authenticated */
