@@ -969,3 +969,70 @@ def test_update_accepts_ready_status_on_the_default_agent(mgmt_client, default_a
     response = mgmt_client.put(f"/api/v1/agents/{default_agent_id}", json={"status": "ready"})
     assert response.status_code == 200
     assert response.json()["status"] == "ready"
+
+
+@pytest.fixture
+def chat_setup_on(monkeypatch):
+    import src.agent_chat_setup.switch as switch
+
+    monkeypatch.setattr(switch, "enabled", lambda: True)
+
+
+def _connector_token(mgmt_env, principal="owner"):
+    from tests.helpers.auth import mint_mcp_oauth_token
+
+    return mint_mcp_oauth_token(mgmt_env[principal]["id"], mgmt_env[principal]["email"])
+
+
+def _sandbox_token(mgmt_env):
+    owner = mgmt_env["owner"]
+    return create_access_token(
+        owner["id"], owner["email"], extra_claims={"scope": "chat", "chat_session_id": "sess-1"}
+    )
+
+
+@pytest.mark.parametrize("mint", ["stack_pat", "connector"])
+def test_a_person_creates_a_ready_agent_by_name_alone(mgmt_env, chat_setup_on, mint):
+    from src.repositories import agents_repo
+
+    token = _user_pat(mgmt_env, "stack") if mint == "stack_pat" else _connector_token(mgmt_env)
+    named = mgmt_env["client"].post("/api/v1/agents", json={"name": "Pipeline Watch"}, headers=_auth(token))
+    unnamed = mgmt_env["client"].post("/api/v1/agents", json={}, headers=_auth(token))
+    assert named.status_code == 201, named.text
+    assert unnamed.status_code == 201, unnamed.text
+    row = agents_repo().get_by_id(named.json()["id"])
+    assert (row["owner_user_id"], row["status"], row["name"]) == ("owner1", "ready", "Pipeline Watch")
+    assert unnamed.json()["name"].strip()
+
+
+def test_an_agent_run_cannot_create_an_agent(mgmt_env, chat_setup_on):
+    response = mgmt_env["client"].post(
+        "/api/v1/agents", json={"name": "Sneaky"}, headers=_auth(_sandbox_token(mgmt_env))
+    )
+    assert response.status_code == 403
+    assert response.json()["detail"]["code"] == "sandbox_credential_not_allowed"
+
+
+def test_a_connector_edits_content_but_not_spending(mgmt_env, selected_agent_id, chat_setup_on):
+    from src.repositories import agents_repo
+
+    token = _connector_token(mgmt_env)
+    url = f"/api/v1/agents/{selected_agent_id}"
+    edited = mgmt_env["client"].put(url, json={"tone": "Friendly"}, headers=_auth(token))
+    budget = mgmt_env["client"].put(url, json={"token_budget_monthly": 10**9}, headers=_auth(token))
+    foreign = mgmt_env["client"].put(url, json={"tone": "Rude"}, headers=_auth(_connector_token(mgmt_env, "other")))
+    assert edited.status_code == 200, edited.text
+    assert budget.status_code == 403
+    assert budget.json()["detail"]["code"] == "full_surface_credential_required"
+    assert foreign.status_code == 404
+    row = agents_repo().get_by_id(selected_agent_id)
+    assert (row["tone"], row["token_budget_monthly"]) == ("Friendly", None)
+
+
+def test_a_new_agent_gets_no_plugin_its_creator_cannot_use(mgmt_env, chat_setup_on):
+    token = _user_pat(mgmt_env, "stack")
+    response = mgmt_env["client"].post(
+        "/api/v1/agents", json={"name": "Wide", "plugins": ["not-yours"]}, headers=_auth(token)
+    )
+    assert response.status_code == 403
+    assert response.json()["detail"]["code"] == "scope_item_not_accessible"
