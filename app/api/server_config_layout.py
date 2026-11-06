@@ -2005,7 +2005,7 @@ FIELDS: dict[str, _Field] = {
     "graph.enabled": {
         "label": "Turn on node graph",
         "area": "knowledge",
-        "group": "Node graph",
+        "group": "Knowledge Graph",
         "tier": "basic",
         "help": "Turns on the node graph, which extracts facts and relationships from your "
         "Collections documents, each backed by a source quote. Off by default.",
@@ -2015,7 +2015,7 @@ FIELDS: dict[str, _Field] = {
     "graph.visibility_mode": {
         "label": "Who can see a graph node",
         "area": "knowledge",
-        "group": "Node graph",
+        "group": "Knowledge Graph",
         "tier": "advanced",
         "help": "When a graph node is visible: if any of its supporting documents is "
         "readable (default), or only if all of them are, which hides more.",
@@ -2023,27 +2023,51 @@ FIELDS: dict[str, _Field] = {
     "graph.source_anchors": {
         "label": "Use artifacts and tables as graph evidence",
         "area": "knowledge",
-        "group": "Node graph",
+        "group": "Knowledge Graph",
         "tier": "advanced",
         "help": "Lets a graph claim cite a source such as an artifact, a table or a metric instead of a document. Each read checks whether the "
-        "person may open that source. Stays off while SharePoint permissions are read per document, because those "
-        "reads take too long there. Off, claims already written this way are hidden from everyone.",
+        "person may open that source. While SharePoint permissions are read per document it stays off unless "
+        "artifacts and tables as graph evidence with per-document permissions is turned on too. Off, claims already "
+        "written this way are hidden from everyone.",
         "control": "toggle",
     },
     "graph.record_route": {
         "label": "Fill the graph from tables, metrics and artifacts",
         "area": "knowledge",
-        "group": "Node graph",
+        "group": "Knowledge Graph",
         "tier": "advanced",
         "help": "An hourly sweep records tables, metrics and artifacts in the graph, and which artifact uses which "
         "table or metric, with no LLM call. Needs artifacts and tables as graph evidence turned on too. Off, the "
         "sweep does nothing and what it already wrote stays.",
         "control": "toggle",
     },
+    "graph.source_anchors_document_mode": {
+        "label": "Use artifacts and tables as graph evidence with per-document permissions",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "Lets artifacts and tables be graph evidence while SharePoint permissions are read per document. Each "
+        "read still checks whether the person may open the source. Needs artifacts and tables as graph evidence "
+        "turned on too. Leave it off until the faster facets and type map for per-document permissions are "
+        "released: until then the Knowledge Map can fail for people who can open most documents. Off, claims "
+        "evidenced this way are hidden from everyone while permissions are read per document.",
+        "control": "toggle",
+    },
+    "graph.type_first_edges": {
+        "label": "Read one relationship type from its own edges",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "While SharePoint permissions are read per document, a list of one relationship type starts from that "
+        "type's own edges. The answers are the same. It keeps the list within the time limit when a person can see "
+        "only a few of a large type's relationships, and makes it a few seconds slower when they can see most of them. "
+        "Off, lists run as before.",
+        "control": "toggle",
+    },
     "graph.exact_answers": {
         "label": "Exact answers from the graph",
         "area": "knowledge",
-        "group": "Node graph",
+        "group": "Knowledge Graph",
         "tier": "advanced",
         "help": "Exact counts, sums, averages and medians, worked out only over what each person can read. Off, the "
         "REST route, the CLI command and the agent tool answer as if they don't exist. Refused while SharePoint "
@@ -2053,7 +2077,7 @@ FIELDS: dict[str, _Field] = {
     "graph.aggregate_max_concurrent": {
         "label": "Exact answers running at once",
         "area": "knowledge",
-        "group": "Node graph",
+        "group": "Knowledge Graph",
         "tier": "advanced",
         "help": "How many exact-answer reads one server process runs at once. Past this, a caller is told it's busy "
         "straight away, with no queue. Each read holds one database connection for up to 20 seconds.",
@@ -2061,7 +2085,7 @@ FIELDS: dict[str, _Field] = {
     "graph.record_skills_memory": {
         "label": "Add skills and organisational memory to the graph",
         "area": "knowledge",
-        "group": "Node graph",
+        "group": "Knowledge Graph",
         "tier": "advanced",
         "help": "The hourly sweep also records skills and organisational memory items, and which tables and metrics each "
         "one mentions, with no LLM call. Personal memory and chats never enter. Needs the sweep above turned on too. "
@@ -2074,7 +2098,7 @@ FIELDS: dict[str, _Field] = {
     "graph.library_read_timeout_s": {
         "label": "Library graph query time limit",
         "area": "knowledge",
-        "group": "Node graph",
+        "group": "Knowledge Graph",
         "tier": "advanced",
         "unit": "seconds",
         "help": "How long each Library graph query (the type map's node count, its edge count, and the "
@@ -2679,6 +2703,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Also registers the hosted Agnes MCP server in Claude Code, next to "
         "the local one. Off by default, so Claude Code uses only the local "
         "server.",
+    },
+    "features.grok_bot_skills": {
+        "label": "Skills in Grok Bot",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "On a Grok Bot computer, agnes update copies each person's marketplace skills into the Bot's own "
+        "skill folder and keeps them current. Off by default. Applied on each person's next agnes update.",
+        "control": "toggle",
     },
     "features.mcp_fast_start_windows": {
         "label": "Fast MCP start on Windows",
@@ -4618,6 +4651,17 @@ FIELDS: dict[str, _Field] = {
         "can choose All, Mentions only or None on their profile.",
         "control": "toggle",
     },
+    "features.artifact_comment_flow": {
+        "label": "Comment flow on the review page",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "On the review page, Cmd/Ctrl+C copies the selected passage while you keep writing a comment, "
+        "and selecting other text no longer replaces the passage of a comment you have started (on a computer, not a "
+        "phone). Cmd/Ctrl+Enter sends a comment and Esc closes an empty comment box. The reader menu of every "
+        "document shows the Open comments count.",
+        "control": "toggle",
+    },
     "features.artifact_watch_manager_events": {
         "label": "Read and Expiry on watch channels",
         "area": "integrations",
@@ -4875,7 +4919,7 @@ FIELDS: dict[str, _Field] = {
     "features.graph_merge_tools": {
         "label": "Knowledge Graph merge tools",
         "area": "knowledge",
-        "group": "Node graph",
+        "group": "Knowledge Graph",
         "tier": "advanced",
         "help": "Lets admins merge duplicate Nodes from a reviewed list, undo a merge, and separate evidence fused onto one Node.",
         "control": "toggle",
@@ -5215,6 +5259,25 @@ FIELDS: dict[str, _Field] = {
         "help": "Keeps track of every running answer, so a restart or a lost server marks it "
         "interrupted instead of leaving it spinning. Needs a Postgres-backed server.",
     },
+    "features.channel_answer_scratch_filter_enabled": {
+        "label": "Leave the agent's lead-in note out of channel answers",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "A short line such as Let me check, which the agent writes right before a tool call, is not "
+        "posted into the team channel with the answer. Off by default: the whole answer is posted.",
+        "control": "toggle",
+    },
+    "features.chat_merge_follow_ups_enabled": {
+        "label": "Answer follow-up messages together",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "A message sent while the agent is still answering stops that answer at the next safe point, "
+        "and the agent answers all waiting messages in one reply. Web chat only. Off by default: each "
+        "message gets its own answer.",
+        "control": "toggle",
+    },
     "chat.durable_turn_lease_seconds": {
         "label": "Hand a chat to another server after",
         "area": "server",
@@ -5239,6 +5302,23 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "days",
         "help": "Older records are deleted every hour.",
+    },
+    "features.chat_tool_search": {
+        "label": "Load chat tools on demand",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Chat sends the AI only the names of most tools and loads a tool's full description when "
+        "it needs it, so each answer starts with less to read. The data tools stay loaded. New chats "
+        "pick it up.",
+        "control": "toggle",
+    },
+    "chat.tool_search_always_load": {
+        "label": "Tools that stay loaded",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Extra tool names chat keeps loaded when tools load on demand, on top of the built-in everyday set.",
     },
     "features.chat_pdf_conversion": {
         "label": "Convert unreadable uploads to PDF",
@@ -5723,6 +5803,13 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "An agent's owner can pause an agent, an unattended run's message to its owner also sends one Slack direct message with a link, an agent can keep a task per subject across runs, and it can ask one of its contacts a question and wait for the answer. Needs agent conversations, agent topics and durable agent runs. Off by default.",
     },
+    "features.chat_clear_command_enabled": {
+        "label": "Let people clear an agent's context with /clear",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "A chat message that is exactly /clear starts the conversation's sandbox afresh and leaves a divider; the agent then sees only the messages after it, and web chat hides the earlier messages behind Show earlier messages without deleting them. Off by default.",
+    },
     "features.agent_topics_enabled": {
         "label": "Let people keep several topics with an agent",
         "area": "server",
@@ -6079,6 +6166,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     ),
     (("chat.pdf_conversion.",), {"key": "features.chat_pdf_conversion", "values": [True]}),
     (("ai.fallbacks", "ai.prices", "ai.providers"), {"key": "features.llm_model_routing_enabled", "values": [True]}),
+    (("chat.tool_search_always_load",), {"key": "features.chat_tool_search", "values": [True]}),
     (
         ("agents.agent_run_cancel_lock_timeout_ms", "agents.agent_run_cancel_teardown_deadline_seconds"),
         {"key": "features.agent_run_cancel", "values": [True]},

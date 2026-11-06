@@ -173,6 +173,7 @@ export interface ChatPageProps {
   userMemory: UserMemory | undefined
   mediaUpload: MediaUpload | undefined
   pinToHome: boolean
+  sendWhileAnswering?: boolean
   voice: Bootstrap['voice']
   agentPanel: boolean
   onCreated: (chatId: string) => void
@@ -267,6 +268,7 @@ export const ChatPage = ({
   userMemory,
   mediaUpload,
   pinToHome,
+  sendWhileAnswering = false,
   voice,
   agentPanel,
   onCreated,
@@ -1209,6 +1211,7 @@ export const ChatPage = ({
       textareaRef={textareaRef}
       streaming={session.state.turnInFlight}
       busy={busy}
+      sendWhileAnswering={sendWhileAnswering}
       readOnly={readOnly}
       paused={paused}
       waitingOn={waitingOn(session.state)}

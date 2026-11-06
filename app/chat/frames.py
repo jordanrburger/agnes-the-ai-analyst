@@ -255,6 +255,12 @@ class CancelledFrame(_TurnStamped):
     type: Literal["cancelled"]
 
 
+class TurnMergedFrame(_TurnStamped):
+    """The answer in progress was stopped so a message sent meanwhile is answered with it; drop its text."""
+
+    type: Literal["turn_merged"]
+
+
 class CancelResultFrame(_Frame):
     """What a ``cancel`` reached: the running turn, a turn that already changed, or nothing."""
 
@@ -360,6 +366,16 @@ class StandingInstructionFrame(_TurnStamped):
     changes: list[StandingInstructionChange]
 
 
+class ContextClearedFrame(_Stamped):
+    """``/clear`` restarted the agent's context; ``message_id`` is the stored divider."""
+
+    type: Literal["context_cleared"]
+    message_id: str | None = None
+    created_at: str | None = None
+    sender_email: str | None = None
+    client_msg_id: str | None = None
+
+
 ServerFrame = Annotated[
     ReadyFrame
     | AdmissionReadyFrame
@@ -380,6 +396,7 @@ ServerFrame = Annotated[
     | AssistantMessageFrame
     | DoneFrame
     | CancelledFrame
+    | TurnMergedFrame
     | CancelResultFrame
     | ConfirmationRequiredFrame
     | ApprovalRequestFrame
@@ -389,7 +406,8 @@ ServerFrame = Annotated[
     | QuestionAnswerRefusedFrame
     | TurnStateFrame
     | StandingInstructionFrame
-    | SteerResultFrame,
+    | SteerResultFrame
+    | ContextClearedFrame,
     Field(discriminator="type"),
 ]
 

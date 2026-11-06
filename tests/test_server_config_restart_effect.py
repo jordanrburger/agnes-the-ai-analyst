@@ -72,6 +72,28 @@ class TestServerConfigRestartRequiredHonesty:
         assert data["restart_required"] is False
         assert data["sections_effect"] == {"instance": "live", "theme": "live"}
 
+    def test_email_sender_save_is_live_and_used_by_the_next_send(self, seeded_app, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        monkeypatch.delenv("SMTP_FROM", raising=False)
+        monkeypatch.delenv("EMAIL_FROM_ADDRESS", raising=False)
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        resp = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"email": {"from_address": "agnes@example.com"}}},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 200, resp.text
+        data = resp.json()
+        assert data["restart_required"] is False
+        assert data["sections_effect"] == {"email": "live"}
+        assert data["restart_targets"] == []
+
+        from app.auth._common import smtp_from_address
+
+        assert smtp_from_address() == "agnes@example.com"
+
     def test_chat_patch_requires_restart(self, seeded_app, tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
         (tmp_path / "state").mkdir(parents=True, exist_ok=True)

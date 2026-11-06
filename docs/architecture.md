@@ -894,6 +894,13 @@ no blob, in a hidden `anchor_<kind>` collection, with the object's id in
   (`admin_surface_open`: correcting a subject, the corrections export, ingest reports)
   only while every anchor collection that exists answers "all". A credential that is
   narrowed (`surface='stack'`) or paused never gets "all" from the artifact reader.
+- Without them, an admin who reads every collection keeps four abilities, each by the subject's own
+  evidence (`src/sharepoint_access/admin_surface.py`). Correcting a subject needs a readable Claim of its
+  own, so a subject behind a refusing kind answers 404, as an unknown id does. The corrections list and
+  the `PUT` response keep only the names `alias_visible` admits (`readable_natural_keys`), and an edge
+  endpoint it refuses becomes `None`; the stored snapshot stays whole, and a correction whose subject no
+  longer exists stays out. Ingest reports stay whole for document collections. SharePoint scope counts
+  follow `document_evidence_open`. Any other admin gets no names and `unavailable` counts.
 - A `revealed` correction shows attributes but never the name of a source the reader
   cannot open: anchor-only aliases stay hidden, and `collection_graph_summary` blanks the
   document name in a conflict entry when the caller cannot read that document. Document
@@ -903,9 +910,13 @@ no blob, in a hidden `anchor_<kind>` collection, with the object's id in
 
 **Off states.** While no anchor collection exists, graph reads are byte-for-byte what
 they were, plus one check for an anchor collection before the read. Once one exists,
-with the switch off or `sharepoint.read_model: document`, anchored Claims are hidden from
-everyone and none can be written. Document mode stays blocked until anchor-only `edges`
-reads fit the time limit there; that read arm is not built.
+with the switch off, or `sharepoint.read_model: document` with
+`graph_source_anchors_document_mode` off, anchored Claims are hidden from everyone and
+none can be written. With it on, document mode reads them through the same arm:
+`fact_claim_visible` gains an anchored branch next to the ACL-membership and audience
+branches, names follow `node_alias_file_sources` per anchor file, and unpinned `edges`
+take the type-first plan (`graph_type_first_edges`), which ticket 13 of the company-graph
+map timed.
 
 **Record Route (`src/record_route.py`).** The `graph-record-reconcile` job runs hourly on
 Postgres, does nothing unless `graph_record_route` and `graph_source_anchors` are both on,
@@ -925,11 +936,15 @@ error, so a failing lookup can't remove its links.
 `graph_record_route` on an instance would otherwise bring new kinds with no decision. Off, the
 sweep skips both kinds, the writer refuses them, the readers answer nothing and any anchors stay
 stored but hidden. These readers never answer "all", so while either kind has an anchor an admin has no
-`unrestricted`, no fast paths and no `admin_surface_open`, on every graph read: type maps, facets and
-summaries take the checked path, and on a large graph that can pass the time limit. Library collection counts stay on
-the rollup (`document_evidence_open`): they count document collections, and a subject with a Claim in one is readable by
-an admin who reads every collection. In `all_evidence` mode a subject with a Claim the admin can't read is hidden, so
-counts take the checked path there while a kind refuses. An anchor collection with no files does not count. `POST /api/admin/graph/records/remove` removes a kind's anchors, rollup rows and collection,
+`unrestricted` and no `admin_surface_open`. An admin who reads every collection keeps the rollups for document
+evidence (`document_evidence_open`): a subject with a Claim in a document collection, or in the collection of a kind
+that answers "all", is readable by them. Library collection counts and `collection_graph_summary` read the rollups
+(`rollups_answer_for`, never for a refusing kind's collection). The type map, facets and per-collection counts split
+candidates (`node_evidence_split`, `edge_evidence_split`): those with such a membership row pass as they are, and only
+subjects whose every membership row sits in a refusing kind's collection take the checked rule, row by row. Paged
+`edges` reads keep the checked path, which stops at the page. In `all_evidence` mode a subject with a Claim the admin
+can't read is hidden, so every read takes the checked path there while a kind refuses, and on a large graph that can
+pass the time limit. An anchor collection with no files does not count. `POST /api/admin/graph/records/remove` removes a kind's anchors, rollup rows and collection,
 refuses while the switch is on, and is safe to rerun. The sweep reads
 `SKILL.md` only, not a skill's other files, and `type=skill` Store items only, not the skills
 inside a Store plugin. A disabled plugin keeps its anchors, hidden by the reader, so enabling it

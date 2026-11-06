@@ -240,13 +240,24 @@ DATABASE_URL=... alembic upgrade heads
 # Downgrade to a release's revision set (never `alembic downgrade -1`)
 DATABASE_URL=... python scripts/ops/alembic_downgrade.py --target-ref <tag> --dry-run
 
-# Generate offline SQL (for DBA review)
-DATABASE_URL=... alembic upgrade heads --sql > /tmp/up.sql
-
 # Autogenerate a fresh revision from a model change
 DATABASE_URL=... alembic revision --autogenerate -m "your message"
 # (then hand-review the file in migrations/versions/)
 ```
+
+All pending revisions run in one transaction, so a failed run leaves the
+database exactly where it started and the running image keeps serving. The
+cost is that Postgres-side work one revision leaves queued reaches every later
+revision of the same run. A table carrying a `DEFERRABLE INITIALLY DEFERRED`
+constraint queues a deferred check for every row a revision inserts, every
+update that changes the constrained columns, and every update of a row already
+written earlier in the run (a table rewrite counts), and any later
+`ALTER TABLE` on it in the run fails with `cannot ALTER TABLE ... because it
+has pending trigger events`. So, for such a table: inside a revision, put
+every `ALTER TABLE` before any `UPDATE`, `INSERT` or `DELETE` of its rows, and
+end a revision that changes its rows with `SET CONSTRAINTS <name> IMMEDIATE`
+followed by `SET CONSTRAINTS <name> DEFERRED`, which runs the queued checks at
+once and leaves nothing for a later revision.
 
 ## Two pull requests on the same parent
 
@@ -279,8 +290,12 @@ old parent, and renumbers it itself when merging `main` conflicts in
 `migrations/HEAD` and nowhere else:
 
 1. *select* lists them, reading revision files as data. A fork, a pull request
-   based on another branch, an id `main` now holds with other content, and the
-   `no-auto-renumber` label each leave a pull request to the notice below.
+   based on another branch, a revision the pull request itself adds or edits
+   whose id `main` now holds with other content, and the `no-auto-renumber`
+   label each leave a pull request to the notice below. A revision it only
+   inherited from an older `main` does not count, even when `main` has rewritten
+   it since: merging `main` takes `main`'s copy. The pull request's own revisions
+   are the files GitHub lists as changed against its merge base.
 2. *prepare* first refuses a branch with a symlink that `main` does not have at
    the same path with the same target (added, retargeted, or gone from `main`).
    It decides from git objects, before reading or writing a file, because the
@@ -448,9 +463,9 @@ names it.
 
 The published Copilot branch ending at `0479_llm_call_intents` is one such
 case: its four revisions now follow `0495_artifact_visits_reader` as
-`0496_chat_early_admission` through `0499_llm_call_intents`. Its repair
+`0497_chat_early_admission` through `0500_llm_call_intents`. Its repair
 applies only the twenty artifact revisions from `0476_artifact_working_copy_page`
-through `0495_artifact_visits_reader`, then stamps `0499_llm_call_intents`.
+through `0495_artifact_visits_reader`, then stamps `0500_llm_call_intents`.
 It preserves the already applied admission, background-run, executor and
 call-intent schema and rows. Earlier published Copilot revision ids retain
 their own repair routes to the same current chain.

@@ -1992,6 +1992,13 @@ def _menu_tail(
             copy_path += f"/v/{int(number)}"
         if space_parent is not None:
             copy_path += "?" + urlencode(pages.space_context_query(space_parent))
+    from app.switches import switch_value
+
+    open_comments = (
+        _open_comment_count(ctx)
+        if page is None and "comment" not in hidden and switch_value("artifact_comment_flow")
+        else None
+    )
     tag = pages.reader_menu_script_tag(
         str(pub["share_id"]),
         readership_enabled=bool(pub.get("readership_enabled")),
@@ -2016,6 +2023,7 @@ def _menu_tail(
         space_parent=space_parent,
         space_home=space_home,
         copy_path=copy_path,
+        open_comments=open_comments,
         page_id=str(page["id"]) if page is not None else None,
         pages_url=(
             "/p/"
@@ -3656,6 +3664,8 @@ def review(request: Request, v: int | None = None, ctx: ReaderContext = _READ) -
             apply_chrome_headers(redirect)
             return redirect
         _record_read(ctx, int(number), source="review")
+    from app.switches import switch_value
+
     token = mint_csrf(request)
     response = HTMLResponse(
         pages.review_page(
@@ -3665,6 +3675,7 @@ def review(request: Request, v: int | None = None, ctx: ReaderContext = _READ) -
             comments_open=_may_comment_now(ctx),
             signed_in=ctx.actor is not None,
             base_url=_host_origin(),
+            comment_flow=bool(switch_value("artifact_comment_flow")),
             closed_note=(
                 "You are viewing as another person, read-only: comments are closed."
                 if ctx.read_only
@@ -3728,6 +3739,8 @@ def _page_review_response(request: Request, ctx: ReaderContext, page_id: str, nu
     if moved is not None:
         return moved
     _record_read(ctx, int(ctx.artifact["head_version"]), source="review")
+    from app.switches import switch_value
+
     token = mint_csrf(request)
     response = HTMLResponse(
         pages.review_page(
@@ -3737,6 +3750,7 @@ def _page_review_response(request: Request, ctx: ReaderContext, page_id: str, nu
             comments_open=_may_comment_now(ctx),
             signed_in=ctx.actor is not None,
             base_url=_host_origin(),
+            comment_flow=bool(switch_value("artifact_comment_flow")),
             closed_note=(
                 "You are viewing as another person, read-only: comments are closed."
                 if ctx.read_only
@@ -3882,6 +3896,18 @@ def _may_comment_now(ctx: ReaderContext) -> bool:
         and may_comment(ctx.level, ctx.artifact)
         and ctx.artifact.get("status") != "trashed"
     )
+
+
+def _open_comment_count(ctx: ReaderContext) -> int | None:
+    try:
+        return sum(
+            1
+            for thread in _visible_threads(ctx)
+            if thread.get("status") == "open" and thread.get("origin") != "form"
+        )
+    except Exception:
+        log.warning("open comment count failed for artifact %s", ctx.artifact_id, exc_info=True)
+        return None
 
 
 def _require_page_switch(ctx: ReaderContext, page_id: Any) -> None:

@@ -28330,7 +28330,10 @@
             "type": "string"
           },
           "source": {
-            "const": "marketplace",
+            "enum": [
+              "marketplace",
+              "builtin"
+            ],
             "title": "Source",
             "type": "string"
           }
@@ -29012,6 +29015,7 @@
                 "items": {
                   "discriminator": {
                     "mapping": {
+                      "context_cleared": "#/components/schemas/MessageContextClearedPart",
                       "text": "#/components/schemas/MessageTextPart",
                       "tool": "#/components/schemas/MessageToolPart"
                     },
@@ -29023,6 +29027,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/MessageToolPart"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MessageContextClearedPart"
                     }
                   ]
                 },
@@ -29168,6 +29175,10 @@
           "media_upload": {
             "$ref": "#/components/schemas/MediaUpload"
           },
+          "merge_follow_ups": {
+            "title": "Merge Follow Ups",
+            "type": "boolean"
+          },
           "pin_to_home": {
             "title": "Pin To Home",
             "type": "boolean"
@@ -29195,7 +29206,8 @@
           "media_upload",
           "pin_to_home",
           "voice",
-          "stream_block_sealing"
+          "stream_block_sealing",
+          "merge_follow_ups"
         ],
         "title": "ChatPageData",
         "type": "object"
@@ -29780,7 +29792,7 @@
         "type": "object"
       },
       "ChatSkillsCatalog": {
-        "description": "The composer's slash menu: invokable skills and the stack plugins' slash commands.",
+        "description": "The composer's slash menu: invokable skills, the stack plugins' slash commands and ``/clear`` when on.",
         "properties": {
           "commands": {
             "items": {
@@ -78271,6 +78283,55 @@
         "title": "MergeUndoResult",
         "type": "object"
       },
+      "MessageContextClearedPart": {
+        "additionalProperties": true,
+        "description": "The mark `/clear` leaves at its position: what the agent sees starts after it.",
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message Id"
+          },
+          "sender_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sender Email"
+          },
+          "type": {
+            "const": "context_cleared",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "MessageContextClearedPart",
+        "type": "object"
+      },
       "MessageEdit": {
         "properties": {
           "operations": {
@@ -115704,6 +115765,11 @@
           "invocation_name": {
             "title": "Invocation Name",
             "type": "string"
+          },
+          "is_required": {
+            "default": false,
+            "title": "Is Required",
+            "type": "boolean"
           },
           "name": {
             "title": "Name",
@@ -166954,7 +167020,7 @@
     },
     "/api/admin/sharepoint/connections/{connection_id}/facts-graph-counts": {
       "get": {
-        "description": "Node/edge counts across this connection's OWN confirmed scopes (spec\n\u00a713.2's \"Facts \u2192 graph\" pipeline-strip cell) \u2014 a LAZY sibling of\n``GET .../scopes``, fetched by the source card after it paints rather\nthan computed as part of ``/admin/data-sources`` itself (perf\nfollow-up, 2026-09-03 live finding).\n\n``graph_repo().count_visible_nodes_for_collections``/``count_visible_\nedges_for_collections`` are one query PER corpus_id; on an instance with\n~390 collections one of them ran 250-316s and starved the shared\nPostgres pool (production incident, 2026-09-03). An unrestricted caller\ntherefore reads ``graph_repo().approximate_counts_for_collections`` \u2014 one\nflat, indexed `GROUP BY` over `claims`, capped at a 5s\n`statement_timeout` (see that method's own docstring for what it does\nnot account for). A caller the read scope restricts gets null counts and\n``graph_counts_kind: \"unavailable\"``: the exact count is the incident.\n\nPlain ``def`` (zero ``await``s): blocking, synchronous, PG-only I/O\n(Tier-1 convention, ``tests/test_event_loop_offload_guard.py``) \u2014 a\nDuckDB-backed instance gets the typed ``501`` from ``graph_repo()`` via\nthe app-wide handler in ``app/main.py``, same as every other route that\nreaches an A3-ratchet PG-only repo.",
+        "description": "Node/edge counts across this connection's OWN confirmed scopes (spec\n\u00a713.2's \"Facts \u2192 graph\" pipeline-strip cell) \u2014 a LAZY sibling of\n``GET .../scopes``, fetched by the source card after it paints rather\nthan computed as part of ``/admin/data-sources`` itself (perf\nfollow-up, 2026-09-03 live finding).\n\n``graph_repo().count_visible_nodes_for_collections``/``count_visible_\nedges_for_collections`` are one query PER corpus_id; on an instance with\n~390 collections one of them ran 250-316s and starved the shared\nPostgres pool (production incident, 2026-09-03). An admin who reads every\ncollection reads ``graph_repo().approximate_counts_for_collections`` \u2014 one\nflat, indexed `GROUP BY` over `claims`, capped at a 5s `statement_timeout`,\nalso while a Source Record kind refuses, since these are document counts.\nAny other caller, or all-evidence mode while a kind refuses, gets null\ncounts and ``graph_counts_kind: \"unavailable\"``: the exact count is the incident.\n\nPlain ``def`` (zero ``await``s): blocking, synchronous, PG-only I/O\n(Tier-1 convention, ``tests/test_event_loop_offload_guard.py``) \u2014 a\nDuckDB-backed instance gets the typed ``501`` from ``graph_repo()`` via\nthe app-wide handler in ``app/main.py``, same as every other route that\nreaches an A3-ratchet PG-only repo.",
         "operationId": "facts_graph_counts_api_admin_sharepoint_connections__connection_id__facts_graph_counts_get",
         "parameters": [
           {
@@ -167017,7 +167083,7 @@
     },
     "/api/admin/sharepoint/connections/{connection_id}/facts/prune-excluded": {
       "post": {
-        "description": "Remove the fact-graph evidence of documents this connection's\n``exclude_paths`` now keeps out of fact extraction, in bounded chunks.\n\nEach call deletes the claims of up to ``max_files`` excluded files that\nstill carry claims. Once none are left, each call instead removes up to\n``sweep_limit`` edges and nodes left with no evidence, using the same\nrule and 15-minute grace period as the end-of-pass orphan sweep. Call it\nrepeatedly until ``done`` is true; ``agnes admin sharepoint\nfacts-prune-excluded`` does that loop. ``dry_run`` returns the counts\n(``files_excluded``, ``files_with_claims``, ``claims``) and writes\nnothing. In a collection other SharePoint connections also route into, a\nfile is pruned only when every one of them excludes it, because any other\nconnection would extract it again. An excluded file holding claims is\nalso left in place when a byte-identical copy in its collection is not\nexcluded, because that copy's evidence sits on it and nothing would\nre-extract the copy; ``files_kept_for_copy`` and ``claims_kept_for_copy``\ncount these, in a dry run and on the ``done`` call.\n\n``404`` when the ``facts_exclude_paths`` switch is off or the connection\nis unknown; ``409 facts_exclude_paths_empty`` when the connection has no\n``exclude_paths``; ``409 facts_extraction_running`` while a\nfacts-extraction pass runs for it or another connection feeding a pruned\ncollection and ``409 facts_batch_in_flight`` while any of their documents\nsit in a submitted batch, so no extraction result can land after the\nprune.",
+        "description": "Remove the fact-graph evidence of documents this connection's\n``exclude_paths`` now keeps out of fact extraction, in bounded chunks.\n\nEach call deletes the claims of up to ``max_files`` excluded files that\nstill carry claims. Once none are left, each call instead removes up to\n``sweep_limit`` edges and nodes left with no evidence, using the same\nrule and 15-minute grace period as the end-of-pass orphan sweep. Call it\nrepeatedly until ``done`` is true; ``agnes admin sharepoint\nfacts-prune-excluded`` does that loop. ``dry_run`` returns the counts\n(``files_excluded``, ``files_with_claims``, ``claims``) and writes\nnothing. In a collection other SharePoint connections also route into, a\nfile is pruned only when every one of them excludes it, because any other\nconnection would extract it again. An excluded file holding claims is\nalso left in place when a byte-identical copy in its collection that is\nindexed or already extracted is not excluded, because that copy's\nevidence sits on it and nothing would re-extract the copy;\n``files_kept_for_copy`` and ``claims_kept_for_copy``\ncount these, in a dry run and on the ``done`` call.\n\n``404`` when the ``facts_exclude_paths`` switch is off or the connection\nis unknown; ``409 facts_exclude_paths_empty`` when the connection has no\n``exclude_paths``; ``409 facts_extraction_running`` while a\nfacts-extraction pass runs for it or another connection feeding a pruned\ncollection and ``409 facts_batch_in_flight`` while any of their documents\nsit in a submitted batch, so no extraction result can land after the\nprune.",
         "operationId": "prune_excluded_facts_api_admin_sharepoint_connections__connection_id__facts_prune_excluded_post",
         "parameters": [
           {
@@ -204494,7 +204560,7 @@
     },
     "/api/knowledge/reports/{report_id}/resolution": {
       "post": {
-        "description": "Mark a report resolved. Only a person the report was sent to, or an admin, can. The report leaves every recipient's Inbox, the reporter is told in their Inbox updates, and an issue report stored for it is closed. Closing that issue report in the admin queue settles the report the same way. Behind the `knowledge` switch (`404 knowledge_not_enabled` while off); `404 report_not_found` for anyone else or once it is resolved. Person credentials only.",
+        "description": "Mark a report resolved. Only a person the report was sent to, or an admin, can. The report leaves every recipient's Inbox, the reporter is told in their Inbox updates, and an issue report stored for it is closed the same way the admin queue closes it (recorded as `issue.resolved`, its responders' Inbox items close and its participants are told); one already closed, or tracked in an external tracker, is left as it is. Closing that issue report in the admin queue settles the report the same way. Behind the `knowledge` switch (`404 knowledge_not_enabled` while off); `404 report_not_found` for anyone else or once it is resolved. Person credentials only.",
         "operationId": "resolve_report_api_knowledge_reports__report_id__resolution_post",
         "parameters": [
           {

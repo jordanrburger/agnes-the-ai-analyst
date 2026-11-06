@@ -11,7 +11,7 @@ A claim in the knowledge graph normally cites a document. A Source Record is
 something else a claim can cite: so far, an artifact, a table, a metric, a skill or an
 organisational memory item.
 
-Three settings under **Node graph** in [Server configuration](/admin/server-config)
+Three settings under **Knowledge Graph** in [Server configuration](/admin/server-config)
 control this:
 
 - **Use artifacts and tables as graph evidence** turns on the permission rule these
@@ -98,9 +98,12 @@ admin mode on, an admin who cannot open the artifact gets "not found".
 
 ## When it stays off
 
-- **While SharePoint permissions are read per document.** Reads on these claims
-  take too long in that mode, so the setting has no effect there, and
-  [Server configuration](/admin/server-config) says so.
+- **While SharePoint permissions are read per document**, unless **Use artifacts and
+  tables as graph evidence with per-document permissions** is on too. Until then the
+  setting has no effect there, and [Server configuration](/admin/server-config) says
+  so. With both on, each read still asks the source's own rule. For people who can
+  open almost every document, a search for one record type and the relationship
+  counts on the Knowledge Map can be slow there.
 - **If you turn it off later.** Claims already written stay stored but are hidden
   from everyone, admins included, until it is on again.
 - **Turning off skills and memory** skips them in the sweep and hides what it wrote from
@@ -110,18 +113,26 @@ admin mode on, an admin who cannot open the artifact gets "not found".
 
 ## What skills and memory change for admins
 
-Once any skill or memory record exists, most graph reads an admin makes check access claim by
-claim, because an admin has no automatic access to those sources. This applies well beyond
-reads of skills and memory:
+An admin has no automatic access to skills and memory, so once any such record exists, graph reads
+check those claims one by one. Evidence from documents still uses the maintained totals for an
+admin whose access reaches all collections at once: an admin on a full credential, or a super admin
+while super admin mode is on:
 
-- The type map, facets and collection summaries get slower. On a graph of millions of claims they
-  can pass the time limit, so leave this off on a large graph for now.
-- Library collection counts stay fast for an admin whose access reaches all collections at once: an
-  admin on a full credential, or a super admin while super admin mode is on. They don't for an admin on
-  a narrowed credential, an ordinary admin while super admin mode is on, or anyone granted collections
-  one by one. With the graph visibility mode set to all evidence, they slow down too.
-- An admin can correct an entity only if they can read its evidence. The corrections list is filtered
-  and leaves out entity names, and ingest reports are redacted.
-- SharePoint connections show their graph counts as unavailable.
+- Library collection counts, the type map, facets and collection summaries stay quick. An entity whose
+  only evidence is a skill or memory item the admin can't read is left out of them.
+- With the graph visibility mode set to all evidence, these reads check every claim and get slower.
+  On a graph of millions of claims they can pass the time limit, so leave this off there for now.
+- An admin on a narrowed credential, an ordinary admin while super admin mode is on, and anyone
+  granted collections one by one don't get those totals, so these reads stay as slow for them as they
+  already were.
+- An admin can correct an entity only if they can read some of its own evidence. One known only from a
+  skill or memory item they can't read answers "not found", as an unknown entity does; getting access
+  to that skill or item is how to correct it.
+- The corrections list shows the entities an admin can read, with only the names that come from
+  evidence they can read. A correction on an entity that no longer exists is left out.
+- Ingest reports stay whole for document collections.
+- SharePoint connections show their graph counts, except with the visibility mode set to all evidence.
+- An admin on a narrowed credential, or an ordinary admin while super admin mode is on, sees corrections
+  without names and SharePoint counts as unavailable, as before.
 - **Turning off the sweep** stops new writes. What it already wrote stays, and follows
   the first setting.

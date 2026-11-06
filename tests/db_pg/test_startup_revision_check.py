@@ -746,21 +746,31 @@ def test_ensure_repairs_a_home_stack_database_with_every_skipped_revision(pg_und
         (
             "0465_chat_early_admission",
             "0463_agent_exchanges",
-            ["0464_ops_turn_outcomes", "0496_chat_early_admission"],
+            ["0464_ops_turn_outcomes", "0497_chat_early_admission"],
         ),
         (
             "0466_copilot_background_runs",
             "0463_agent_exchanges",
-            ["0464_ops_turn_outcomes", "0496_chat_early_admission", "0497_copilot_background_runs"],
+            ["0464_ops_turn_outcomes", "0497_chat_early_admission", "0498_copilot_background_runs"],
         ),
         (
             "0479_llm_call_intents",
             "0475_graph_merge_log",
             [
-                "0496_chat_early_admission",
-                "0497_copilot_background_runs",
-                "0498_copilot_gateway_foreground",
-                "0499_llm_call_intents",
+                "0497_chat_early_admission",
+                "0498_copilot_background_runs",
+                "0499_copilot_gateway_foreground",
+                "0500_llm_call_intents",
+            ],
+        ),
+        (
+            "0499_llm_call_intents",
+            "0495_artifact_visits_reader",
+            [
+                "0497_chat_early_admission",
+                "0498_copilot_background_runs",
+                "0499_copilot_gateway_foreground",
+                "0500_llm_call_intents",
             ],
         ),
     ],
@@ -828,7 +838,7 @@ def test_ensure_repairs_a_published_chat_branch_without_replaying_its_existing_a
             {"payload": json.dumps({"goal": "finish"})},
         )
         preserved = ["users", "chat_sessions", "chat_messages", "chat_turns", "jobs"]
-        if "0497_copilot_background_runs" in branch_revisions:
+        if "0498_copilot_background_runs" in branch_revisions:
             conn.execute(
                 sa.text(
                     "INSERT INTO copilot_background_runs (job_id, run_id, parent_session_id, parent_turn_id, "
@@ -852,7 +862,7 @@ def test_ensure_repairs_a_published_chat_branch_without_replaying_its_existing_a
                 )
             )
             preserved.extend(["copilot_background_runs", "agent_job_deliveries"])
-        if "0499_llm_call_intents" in branch_revisions:
+        if "0500_llm_call_intents" in branch_revisions:
             conn.execute(
                 sa.text(
                     "INSERT INTO llm_call_intents (call_id, session_id, turn_id, policy_source) "

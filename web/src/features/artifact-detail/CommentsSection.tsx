@@ -14,6 +14,7 @@ import { toast } from '../../patterns/toast'
 import { KEYS, type ArtifactDetailApi, type CommentFilter, type CommentStatus } from './api'
 import { CommentCard } from './CommentCard'
 import { COMMENT_BODY_MAX, COMMENT_TITLE_MAX, commentHeading, emptyText } from './comments'
+import { humanError } from '../../api/errorMessages'
 
 const FILTERS: { value: CommentFilter; label: string }[] = [
   { value: 'open', label: 'Open' },
@@ -150,7 +151,7 @@ export function CommentsSection({
         onChange={(value) => isFilter(value) && setFilter(value)}
       />
       {list.isError ? (
-        <Note tone="danger">Could not load comments: {list.error.message}</Note>
+        <Note tone="danger">Could not load comments: {humanError(list.error)}</Note>
       ) : !data ? (
         <StateView state="loading" message="Loading comments" />
       ) : data.data.length === 0 ? (

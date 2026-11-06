@@ -159,6 +159,12 @@ def _gate_agent_conversations() -> bool:
     return bool(switch_value("agent_conversations")) and _gate_agent_profiles()
 
 
+def _gate_chat_clear_command() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("chat_clear_command"))
+
+
 def _gate_agent_topics() -> bool:
     from app.switches import switch_value
 
@@ -368,6 +374,12 @@ def _gate_semantic_drafter_access() -> bool:
     return bool(switch_value("semantic_drafter_access"))
 
 
+def _gate_grok_bot_skills() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("grok_bot_skills"))
+
+
 FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "graph_source_anchors": _gate_graph_source_anchors,
     "semantic_drafter_access": _gate_semantic_drafter_access,
@@ -396,6 +408,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "chat_data_overview": _gate_chat_data_overview,
     "agent_conversations": _gate_agent_conversations,
     "agent_topics": _gate_agent_topics,
+    "chat_clear_command": _gate_chat_clear_command,
     "autonomous_agent": _gate_autonomous_agent,
     "chat_channels": _gate_chat_channels,
     "agent_panel": _gate_agent_panel,
@@ -417,6 +430,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "home_dashboard": _gate_home_dashboard,
     "agent_exchanges": _gate_agent_exchanges,
     "agent_handoffs": _gate_agent_handoffs,
+    "grok_bot_skills": _gate_grok_bot_skills,
 }
 
 

@@ -591,9 +591,10 @@ sharing controls; they do not change who can open the document.
 
 Open the artifact from [Artifacts](/artifacts) and use **Share** (the
 **People & access** section). Give groups — or, as the owner, individual
-people — one of three roles. The dialog saves people and groups together with
-**Save**. Link access and comment rules have their own save actions, and remain
-open after saving recipients:
+people — one of three roles. One **Save** at the bottom of the dialog saves
+everything in it: people, groups, who can open the link, and comment rules. If a
+setting is invalid, such as a link password that is too short, nothing is saved
+and the dialog shows what to fix:
 
 | Role | Can |
 |---|---|
@@ -777,6 +778,16 @@ one on the whole document; with text selected in the document, **Comment**
 writes one on that passage instead. Tapping a comment that quotes a passage takes you
 back to the document at that passage, and **Back to comment** returns you to the
 comment. A comment you have not sent yet is kept when you close the dialog.
+
+When the comment flow is on, **Cmd/Ctrl+C** copies the selected passage while
+your cursor stays in the comment field, and a copy button sits next to the
+quoted passage. Selecting other text while a comment is half written keeps that
+comment on its passage and offers to move it. **Cmd/Ctrl+Enter** sends the
+comment or reply, and **Esc** closes an empty comment box. The passage lock is
+on a computer, not on a phone. The document menu button shows how
+many Open comments you can see, and its **Comment** entry reads **Open comments (N)**.
+The count is on the document itself, not on its pages, and is left out when the
+author hid the **Comment** shortcut or turned the menu off.
 
 If {{ brand }} is restarting for an update when you send a comment or reply,
 the review page says so, keeps your text and sends it on its own as soon as

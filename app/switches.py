@@ -808,7 +808,7 @@ SWITCHES: tuple[Switch, ...] = (
         name="knowledge",
         purpose="rollout",
         introduced="2026-10-29",
-        issue=5316,
+        issue=6717,
         config_keys=("features", "knowledge_enabled"),
         env_var="",
         kind="bool",
@@ -819,8 +819,12 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Adds Brain to the menu: definitions, decisions and what Agnes learned in one place, grouped "
             "into topics, in place of Library and Decisions. Old Decisions, Memory and Semantic layer links "
-            "open the matching Brain page. Off: /knowledge is not reachable and Library and Decisions stay; "
-            "a few plainer Decisions pages and centred side-menu pages ship for everyone."
+            "open the matching Brain page. Off: /knowledge is not reachable and Library and Decisions stay. "
+            "Shipped for everyone either way: plainer Decisions pages with a Decided by people picker, decision "
+            "requests that name who asked and who decides (new `domain_name`, `requested_by_name`, "
+            "`decider_names` and `decider_ids` fields), Inbox notices in plain words that say area instead of "
+            "domain, centred side-menu pages, and map legends where Shift+Enter, a double-click or press and "
+            "hold shows only one type."
         ),
     ),
     Switch(
@@ -3006,6 +3010,48 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="chat_clear_command",
+        purpose="rollout",
+        issue=5158,
+        introduced="2026-10-27",
+        config_keys=("features", "chat_clear_command_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Clear context in chat: a message that is exactly `/clear` (web chat, `agnes chat`, "
+            "`/api/v1/sessions/{id}/messages`) is not sent to the model. Agnes starts the conversation's "
+            "sandbox afresh, marks the point with a divider, and from then on gives the agent only the "
+            "messages after it. Web chat hides the messages above the divider behind Show earlier messages; "
+            "nothing is deleted. The composer's slash menu offers `/clear`. "
+            "Off: `/clear` is sent to the agent as ordinary text, as before. Dividers already in a "
+            "conversation keep applying. Read on every message."
+        ),
+    ),
+    Switch(
+        name="channel_answer_scratch_filter",
+        purpose="rollout",
+        issue=5757,
+        introduced="2026-11-06",
+        config_keys=("features", "channel_answer_scratch_filter_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Team channel answers without the agent's lead-in note: a single line of at most 120 characters "
+            'that starts like an announcement of what the agent is about to do ("Let me check", "I\'ll look '
+            'at the data") and is written right before a tool call is left out of the answer posted to the '
+            "channel; an answer that would be empty without it is posted unchanged. Off: the whole answer is "
+            "posted, as before. Read on every tool call."
+        ),
+    ),
+    Switch(
         name="autonomous_agent",
         purpose="rollout",
         introduced="2026-10-19",
@@ -3649,6 +3695,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifact_comment_flow",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-11-05",
+        config_keys=("features", "artifact_comment_flow"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Artifact comment flow on the review page: Cmd/Ctrl+C copies the selected passage while the focus "
+            "stays in the comment field, a copy button sits next to the quoted passage, and selecting other text "
+            "while a comment is half written keeps that comment on its passage and offers to move it; "
+            "Cmd/Ctrl+Enter sends and Esc closes an empty comment box; the passage lock is on a computer, not on a phone; the reader menu shows the Open comments count. "
+            "Off: selecting text replaces the passage as before and Cmd/Ctrl+C copies nothing from the document. "
+            "Live, read per page load."
+        ),
+    ),
+    Switch(
         name="artifact_watch_manager_events",
         purpose="rollout",
         issue=6602,
@@ -3950,6 +4017,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="grok_bot_skills",
+        purpose="rollout",
+        issue=6598,
+        introduced="2026-11-05",
+        config_keys=("features", "grok_bot_skills"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "On a Grok Bot computer, `agnes update` copies the skills of the person's marketplace plugins into the "
+            "Bot's own skill folder (`~/agent-data/workflows/`), refreshes them on every run and removes the ones it "
+            "wrote that the person no longer has. Off: nothing is written there. Advertised to the CLI as the "
+            "`grok-bot-skills` token of the `X-Agnes-Accepts` header; the CLI applies it on its next `agnes update`. "
+            "Also shows the Grok Bot tile and its setup prompt under *Which agent are you using?* on Home."
+        ),
+    ),
+    Switch(
         name="telemetry_honours_content_export",
         purpose="rollout",
         issue=4330,
@@ -4069,6 +4156,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="chat_merge_follow_ups",
+        purpose="rollout",
+        issue=5724,
+        introduced="2026-10-27",
+        config_keys=("features", "chat_merge_follow_ups_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "One answer to messages sent while the agent is answering: in the web chat, a message that arrives "
+            "during an answer stops that answer at the next safe point (never in the middle of a tool call), its "
+            "unfinished text disappears, and the agent answers the earlier and the new messages together in one "
+            "reply; messages waiting behind an answer are answered together too. The stopped answer's token usage "
+            "is counted in the merged answer and the stopped turn is recorded as stopped, not failed. Scheduled, "
+            "topic and API turns never merge. Native runner only. Off: every message gets its own answer, one "
+            "after another. Read on every message."
+        ),
+    ),
+    Switch(
         name="inprocess_llm_runtime",
         purpose="rollout",
         issue=5658,
@@ -4146,6 +4255,30 @@ SWITCHES: tuple[Switch, ...] = (
             "job result says which path it took and why (`projection`, `fallback`). Sessions with an uploaded "
             "transcript merged in always project in full. Off: every run projects the whole session, as before. "
             "Postgres only. Read on every job."
+        ),
+    ),
+    Switch(
+        name="chat_tool_search",
+        purpose="rollout",
+        issue=5755,
+        introduced="2026-10-27",
+        config_keys=("features", "chat_tool_search"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Tool search in the docker chat sandbox: the agent's MCP tool definitions are no longer all sent "
+            "to the model on every call. The agent sees the tool names and loads a tool's full definition "
+            "with `ToolSearch` when it needs it, so every model call carries fewer input tokens. The data "
+            "tools (`catalog`, `schema`, `describe`, `query`, `get_semantic_context`, `metric_get`), `whoami`, "
+            "the posting and task tools, and any tool named in `chat.tool_search_always_load` stay loaded on "
+            "the `agnes-foundation` server, and the sandbox workspace prompt tells the agent to prefer those "
+            "data tools over the `agnes` CLI. Off: every tool definition is sent on every call, as before. "
+            "Read by the chat manager at each session spawn and by the foundation MCP server on every tool "
+            "listing; a running session keeps the mode it started with."
         ),
     ),
     Switch(
@@ -4492,8 +4625,51 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Graph claims evidenced by a Source Record (such as an artifact, a table or a metric) instead of a Document: on every "
             "read, the source's own access rule decides whether the caller may use the claim. Off, or while "
-            "`sharepoint_read_model` is `document`: no such claim can be written, and any already written are "
-            "hidden from everyone, admins included. Graph reads run unchanged until the first one exists."
+            "`sharepoint_read_model` is `document` and `graph_source_anchors_document_mode` is off: no such claim "
+            "can be written, and any already written are hidden from everyone, admins included. Graph reads run "
+            "unchanged until the first one exists."
+        ),
+    ),
+    Switch(
+        name="graph_source_anchors_document_mode",
+        purpose="rollout",
+        issue=6500,
+        introduced="2026-11-05",
+        config_keys=("graph", "source_anchors_document_mode"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Lets `graph_source_anchors` work while `sharepoint_read_model` is `document`: claims evidenced by a "
+            "Source Record are read there too, each source asking its own access rule on every read, and a graph read "
+            "of one relationship type starts from that type's own edges so it fits the time limit. Needs "
+            "`graph_source_anchors` on too. Off: in document mode no such claim can be written and any already "
+            "written are hidden from everyone. Turn it on only once a release has the faster document-mode facets "
+            "and type map: before it, those reads time out for readers who can open half or more of the documents, "
+            "and the Knowledge Map fails for them. Read on every graph read."
+        ),
+    ),
+    Switch(
+        name="graph_type_first_edges",
+        purpose="rollout",
+        issue=6500,
+        introduced="2026-11-05",
+        config_keys=("graph", "type_first_edges"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "While `sharepoint_read_model` is `document`, a graph read of one relationship type that names no node "
+            "starts from that type's own edges and checks endpoints only on edges the caller can see. It returns "
+            "exactly what it did before. It keeps a read under the time limit when the caller can see only a few "
+            "edges of a large type, but makes a read of a large type the caller mostly can see a few seconds "
+            "slower. Off: the read runs as before. Collection mode is unaffected. Read on every graph read."
         ),
     ),
     Switch(
@@ -4551,8 +4727,9 @@ SWITCHES: tuple[Switch, ...] = (
             "tables and metrics each one mentions, and each read asks the skill's or the item's own access rule. "
             "Personal memory and chats never enter. Needs `graph_record_route` and `graph_source_anchors` on too. "
             "Off: the sweep skips both kinds and what it wrote is hidden from everyone. Once any such record exists, "
-            "most graph reads an admin makes lose their fast path, and corrections and ingest reports narrow to what "
-            "the admin can read; on a large graph that can pass the time limit. Turning it off does not undo that "
+            "an admin's reads keep their fast path only for document evidence (not in all-evidence mode, where a large "
+            "graph can pass the time limit), and corrections and ingest reports narrow to what the admin can read. "
+            "Turning it off does not undo that "
             "until `agnes admin graph records remove` has run for both kinds."
         ),
     ),

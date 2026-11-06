@@ -173,6 +173,7 @@ flowchart TB
     e_localAnalytics[("Local analytics<br/>[Container: DuckDB, Parquet]")]
     e_claudeCode["Claude Code workspace<br/>[Container: Claude Code]"]
     e_codex["Codex workspace<br/>[Container: OpenAI Codex CLI]"]
+    e_grokBot["Grok Bot computer<br/>[Container: Grok Bot]"]
   end
   e_businessUser -->|"React pages [HTTPS]"| e_spa
   e_businessUser -->|"Web chat, server-rendered pages, artifacts and data apps [HTTPS]"| e_caddy
@@ -260,7 +261,7 @@ flowchart TB
   classDef ephemeral fill:#6a1b9a,stroke:#4a126b,color:#ffffff,stroke-dasharray:5 4
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
   classDef person fill:#08427b,stroke:#052e56,color:#ffffff
-  class e_spa,e_api,e_gateway,e_worker,e_cli,e_claudeCode,e_codex container
+  class e_spa,e_api,e_gateway,e_worker,e_cli,e_claudeCode,e_codex,e_grokBot container
   class e_appState,e_extracts,e_analytics,e_stateDisk,e_localAnalytics datastore
   class e_sandbox,e_copilotForeground,e_dataApp ephemeral
   class e_caddy,e_scheduler,e_migrate,e_stateApplier,e_hostCollector,e_dbBackupJobs,e_dataMigrate,e_oneShotExtract,e_appsRunner,e_egressProxy,e_dataAppsEgressProxy,e_telegramBot,e_kaiAgent,e_coordination,e_nativeRuntimeHost infra
@@ -3527,6 +3528,7 @@ flowchart LR
   e_localAnalytics[("Local analytics<br/>[Container in Analyst workstation: DuckDB, Parquet]")]
   e_claudeCode["Claude Code workspace<br/>[Container in Analyst workstation: Claude Code]"]
   e_codex["Codex workspace<br/>[Container in Analyst workstation: OpenAI Codex CLI]"]
+  e_grokBot["Grok Bot computer<br/>[Container in Analyst workstation: Grok Bot]"]
   subgraph b2["Analyst workstation"]
     subgraph b1["agnes CLI"]
       subgraph b3["Workspace convergence"]
@@ -3542,6 +3544,7 @@ flowchart LR
   e_cliConverge -->|"Server-rendered CLAUDE.md, the initial workspace template, connector params…"| e_apiOnboarding
   e_cliConverge -->|"Workspace hooks, status line, slash commands and the CLAUDE.md profile block…"| e_claudeCode
   e_cliConverge -->|"Re-converges the Codex workspace configuration [File]"| e_codex
+  e_cliConverge -->|"Copies the marketplace skills into the Bot's skill folder and removes the ones…"| e_grokBot
   e_cliConverge -->|"Runs the data pull step [in-process]"| e_cliPull
   e_cliConverge -->|"Runs the marketplace step [in-process]"| e_cliStack
   e_cliConverge -->|"Client ids and the launcher word [in-process]"| e_cliSharedContracts
@@ -3575,7 +3578,7 @@ flowchart LR
   classDef ephemeral fill:#6a1b9a,stroke:#4a126b,color:#ffffff,stroke-dasharray:5 4
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   class e_apiIdentityApi,e_apiQuery,e_apiCatalog,e_apiManifest,e_apiKnowledgeApi,e_apiCollectionsApi,e_apiMcpSources,e_apiWorkspaceTemplates,e_apiDataApps,e_apiOnboarding,e_apiUsage,e_apiIssues,e_gwChatApi,e_cliSharedContracts,e_cliPull,e_cliQuery,e_cliConverge,e_cliPush,e_cliClients,e_cliMcp,e_cliStack component
-  class e_claudeCode,e_codex container
+  class e_claudeCode,e_codex,e_grokBot container
   class e_localAnalytics datastore
   class e_sandbox ephemeral
   class e_packageIndex external

@@ -38,6 +38,7 @@
   if (!ORIGIN) { return; }
 
   var MAX_EXACT = 2000;
+  var MAX_COPY = 100000;
   var CTX = 32;
   var ATTR = "data-pub-tid";
   var RUN_TAG = "pub-run";
@@ -386,7 +387,10 @@
       prefix = flat.text.slice(Math.max(0, start - CTX), start);
       suffix = flat.text.slice(end, end + CTX);
     }
-    return { type: "pub-select", exact: exact, prefix: prefix, suffix: suffix };
+    return {
+      type: "pub-select", exact: exact, prefix: prefix, suffix: suffix,
+      text: String(selection.toString()).slice(0, MAX_COPY)
+    };
   }
 
   var reported = false;

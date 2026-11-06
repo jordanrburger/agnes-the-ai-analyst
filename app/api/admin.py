@@ -4437,7 +4437,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "chat": "restart",  # app.state.chat_config is built once in create_app() (matches both switches under it)
     "auth": "restart",  # OAuth provider client objects (app/auth/providers/*) are constructed once at startup and never rebuilt — a minority of this section's keys (the two Keboola switches) ARE read live, but most (client_id/client_secret/allowed_domain/...) are not
     "server": "restart",  # partial and conservative: get_public_url() is read fresh at most call sites, but app.state.public_url is snapshotted ONCE at startup for the Slack Socket-Mode dispatcher (app/main.py — it has no inbound request to derive a host from); no live per-request reader was found for server.host/server.hostname
-    "email": "restart",  # conservative: the actual SMTP send path (app/auth/providers/email.py, password.py) reads SMTP_HOST/SMTP_USER/SMTP_PASSWORD straight from os.environ, never from get_value("email", ...) — a save here was not observed to change behavior at all, live or restart; "restart" is the non-overclaiming answer
+    "email": "live",
     "telegram": "restart",  # services/telegram_bot/bot.py reads instance.yaml ONCE at module import, in a separate process — restarting the API alone does not refresh it
     "data_source": "restart",  # cross-process: THIS process reads it live (resolved per call; reset_cache() explicitly clears connectors.bigquery.access.get_bq_access's cache), but reset_cache() drops only the in-process overlay — under a role-split deployment (api/gateway/worker as separate processes, a documented mode) the scheduler and workers keep extracting against the pre-save coordinates until they are bounced, so a connection-settings save must not be reported as fully live; same reasoning as telegram above. NARROWED scope since D2.2/D2.3: this classification covers writes to THIS yaml overlay only — the Add-data wizard's Snowflake/Databricks panes (and every Keboola/BigQuery connection edit) now write the `source_connections` ROW instead (PUT/POST /api/admin/source-connections*), which every process reads live straight off the DB with no cache to bounce, so those saves carry no restart notice at all. A hand-edited `data_source.snowflake.*`/`data_source.databricks.*` yaml block is IGNORED (not merely stale) once a row of that type exists — connections_seed.py's own deprecation-warning pattern, not this restart flag — but still reachable (and still genuinely restart-classified) on an un-migrated instance with no row yet, or for a source this section still owns end-to-end (keboola's stack_url predates the registry too, though its own CRUD long since moved to source_connections as well).
     "issue_triage": "live",
@@ -4458,6 +4458,7 @@ _KEY_EFFECT: dict[tuple[str, ...], str] = {
     ("chat", "sidecar_continuation_streak_cap"): "live",
     ("chat", "sidecar_progress_ttl_hours"): "live",
     ("chat", "replay_stream_ttl_hours"): "live",
+    ("chat", "tool_search_always_load"): "live",
     ("auth", "sso", "group_sync_enabled"): "live",
     ("auth", "max_rescope_ancestors"): "live",
 }
@@ -4468,24 +4469,12 @@ _KEY_EFFECT: dict[tuple[str, ...], str] = {
 #: as less disruptive than the truth.
 _EFFECT_RANK: dict[str, int] = {"live": 0, "restart": 1, "deploy": 2}
 
-#: Which of Agnes's own processes a `restart`-effect section needs bounced
-#: before a save applies — the targets POST /api/admin/processes/restart
-#: accepts (spec 2026-09-29). The save response lists them as
-#: `restart_targets` so /admin/server-config can offer "Restart scheduler
-#: now" instead of sending the admin to someone with VM access. A section
-#: whose stale reader is not a process that feature can restart (`telegram`:
-#: the bot container; `email`: nothing reads it, see above) maps to none and
-#: gets no button. Covers every section that can report `restart` — by its
-#: baseline or through a restart-effect switch (guarded by
-#: tests/test_process_restart.py). Evidence per entry is the matching comment
-#: in `_SECTION_BASELINE_EFFECT` above.
 _SECTION_RESTART_TARGETS: dict[str, tuple[str, ...]] = {
     "chat": ("api", "gateway"),
     "auth": ("api",),
     "server": ("api", "gateway"),
     "data_source": ("scheduler", "worker"),
     "features": ("api",),
-    "email": (),
     "telegram": (),
 }
 
@@ -4975,6 +4964,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "sessions from getting the server or its ticket and makes the "
                 "broker route answer 404 for running ones. Read live; no restart "
                 "needed."
+            ),
+        },
+        "tool_search_always_load": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "Extra foundation MCP tool names (for example `artifact_create`) that stay loaded for "
+                "the chat sandbox agent when tool search is on, on top of the built-in everyday set. "
+                "Read on every tool listing."
             ),
         },
         # The three per-sender limits `enforce_sender_limits`
@@ -8040,8 +8039,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("graph", "source_anchors", False),
             "hint": (
                 "Graph claims evidenced by a Source Record (such as an artifact, a table or a metric): on every read the source's "
-                "own access rule decides. OFF, or while sharepoint.read_model is document: none can be written "
-                "and any already written are hidden from everyone, admins included."
+                "own access rule decides. OFF, or while sharepoint.read_model is document and "
+                "graph.source_anchors_document_mode is off: none can be written and any already written are "
+                "hidden from everyone, admins included."
             ),
         },
         "record_route": {
@@ -8050,6 +8050,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "An hourly sweep writes tables, metrics and artifacts into the graph as claims, with no LLM call. "
                 "Needs graph.source_anchors on too. OFF: the sweep does nothing and what it wrote stays."
+            ),
+        },
+        "source_anchors_document_mode": {
+            "kind": "bool",
+            "default": _flag_default("graph", "source_anchors_document_mode", False),
+            "hint": (
+                "Lets graph.source_anchors work while sharepoint.read_model is document, with each source asking its "
+                "own access rule on every read. Needs graph.source_anchors on too. Leave it off until the faster "
+                "document-mode facets and type map are released, or the Knowledge Map can fail for people who can "
+                "open most documents. OFF: in document mode anchored claims are hidden from everyone."
+            ),
+        },
+        "type_first_edges": {
+            "kind": "bool",
+            "default": _flag_default("graph", "type_first_edges", False),
+            "hint": (
+                "While sharepoint.read_model is document, a read of one relationship type that names no node starts "
+                "from that type's own edges. Same answers; fits the time limit when a reader sees few edges of a "
+                "large type, a few seconds slower when they see most of one. OFF: reads run as before."
             ),
         },
         "exact_answers": {
@@ -8805,6 +8824,33 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "once every gateway, API process and worker runs a release that carries it."
             ),
         },
+        "chat_clear_command_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_clear_command_enabled", False),
+            "hint": (
+                "Clear context in chat: a message that is exactly /clear starts the conversation's sandbox "
+                "afresh and the agent sees only the messages after the divider it leaves; web chat hides the earlier "
+                "messages behind Show earlier messages; nothing is deleted. OFF sends /clear to the agent as "
+                "ordinary text."
+            ),
+        },
+        "channel_answer_scratch_filter_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "channel_answer_scratch_filter_enabled", False),
+            "hint": (
+                "Leave the agent's lead-in note (a short line such as Let me check, written right before a tool "
+                "call) out of the answer posted to a team channel. OFF posts the whole answer."
+            ),
+        },
+        "chat_merge_follow_ups_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_merge_follow_ups_enabled", False),
+            "hint": (
+                "Answer follow-up messages together: a web chat message sent while the agent is answering stops "
+                "that answer at the next safe point, and the agent answers the earlier and the new messages "
+                "in one reply. OFF: every message gets its own answer, one after another."
+            ),
+        },
         "autonomous_agent_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "autonomous_agent_enabled", False),
@@ -9092,6 +9138,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "agnes update."
             ),
         },
+        "chat_tool_search": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_tool_search", False),
+            "hint": (
+                "Chat sandbox agents load most MCP tool definitions on demand through tool search, "
+                "so each model call carries fewer input tokens; the data tools and everyday tools "
+                "stay loaded. OFF by default: every tool definition is sent on every call. New "
+                "sessions pick it up; running ones keep their mode."
+            ),
+        },
         "facts_exclude_paths": {
             "kind": "bool",
             "default": _flag_default("features", "facts_exclude_paths", False),
@@ -9152,6 +9208,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Install /agnes-private in the Claude Code user configuration so a session "
                 "can be marked private in any folder. OFF by default: the command stays in "
                 "the workspace folder only. The CLI learns the value from the "
+                "X-Agnes-Accepts header on its next agnes update."
+            ),
+        },
+        "grok_bot_skills": {
+            "kind": "bool",
+            "default": _flag_default("features", "grok_bot_skills", False),
+            "hint": (
+                "On a Grok Bot computer, agnes update copies the skills of the person's "
+                "marketplace plugins into the Bot's own skill folder and keeps them current. "
+                "OFF by default: nothing is written there. The CLI learns the value from the "
                 "X-Agnes-Accepts header on its next agnes update."
             ),
         },
@@ -9609,6 +9675,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Email everyone in an artifact comment thread when someone replies, with a per-person "
                 "All / Mentions only / None choice on the profile. OFF by default. Takes effect on the next reply."
+            ),
+        },
+        "artifact_comment_flow": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_comment_flow", False),
+            "hint": (
+                "Review page: copy the selected passage with Cmd/Ctrl+C while writing a comment, and keep a "
+                "half-written comment on its passage when other text is selected (computer only). "
+                "Cmd/Ctrl+Enter sends and Esc closes an empty comment box. The reader menu of every document "
+                "shows the Open comments count. OFF by default. Takes effect on the next page load."
             ),
         },
         "artifact_watch_manager_events": {
@@ -12198,8 +12274,12 @@ def _source_anchor_warnings(sections: dict[str, dict[str, Any]]) -> list[str]:
     if not isinstance(patch, dict):
         return []
     warnings: list[str] = []
-    if patch.get("source_anchors") and read_model.current() == "document":
+    in_document_mode = patch.get("source_anchors_document_mode", switch_value("graph_source_anchors_document_mode"))
+    if patch.get("source_anchors") and read_model.current() == "document" and not in_document_mode:
         warnings.append(f"graph.source_anchors: {DOCUMENT_MODE_REFUSAL}")
+    anchors_on = patch.get("source_anchors", switch_value("graph_source_anchors"))
+    if patch.get("source_anchors_document_mode") and not anchors_on:
+        warnings.append("graph.source_anchors_document_mode: nothing changes until graph.source_anchors is on too.")
     if patch.get("record_route") and not patch.get("source_anchors", switch_value("graph_source_anchors")):
         warnings.append("graph.record_route: the sweep does nothing until graph.source_anchors is on too.")
     if patch.get("record_skills_memory") and not patch.get("record_route", switch_value("graph_record_route")):
@@ -22236,6 +22316,7 @@ def _rescan_under_claim(
         plugin_dir,
         type_=sub["type"],
         description=description,
+        new_bundle=False,
     )
     from app.api.store import _current_access
 

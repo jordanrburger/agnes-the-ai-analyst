@@ -125,7 +125,7 @@ def _linked_session_ids(user_email: str) -> list[str]:
         if is_co_session:
             continue
         try:
-            if turn_marks.open_turn_id(session_id) is None:
+            if turn_marks.open_turn_id(str(session_id)) is None:
                 continue
         except Exception:
             logger.warning("sharepoint turn record: open turn of %s unreadable", session_id, exc_info=True)

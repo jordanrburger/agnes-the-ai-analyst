@@ -6019,15 +6019,14 @@ def register_foundation_tools(
         arguments.
         """
         from app.auth.access import require_graph_enabled
-        from src.graph_read_bounds import LibraryReadTimeoutMisconfigured
+        from src.graph_read_bounds import LibraryReadTimeoutMisconfigured, type_map_counts
         from src.repositories import graph_repo
         from src.repositories.graph_pg import GraphQueryTimeout
 
         require_graph_enabled()
         scope = _graph_scope(headers_fn)
         try:
-            counts = await asyncio.to_thread(graph_repo().count_visible_nodes_by_type, scope)
-            edge_counts = await asyncio.to_thread(graph_repo().count_visible_edges_by_type, scope)
+            counts, edge_counts = await asyncio.to_thread(type_map_counts, graph_repo(), scope)
         except (GraphQueryTimeout, LibraryReadTimeoutMisconfigured) as exc:
             raise ValueError(str(exc)) from None
         return protect_graph_content(
@@ -6764,8 +6763,10 @@ def register_foundation_tools(
         session. Requires cloud chat to be enabled and granted to you.
 
         Returns ``{"skills": [{"name", "description", "source"}],
-        "commands": [{"name", "description"}]}``. ``commands`` is currently
-        always empty — no slash command is backend-recognized yet.
+        "commands": [{"name", "description", "source"}]}``. ``commands`` lists
+        the stack plugins' slash commands (``source: "marketplace"``) and, when
+        the instance turned it on, ``/clear`` (``source: "builtin"``), which
+        clears the agent's context instead of being sent to it.
         """
         async with _self_call_client() as c:
             r = await c.get(

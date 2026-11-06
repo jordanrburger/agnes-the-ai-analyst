@@ -1402,6 +1402,10 @@ _Avoid_: Summarization, truncation, context reset
 How much a model is asked to think before answering, selected for the kind of work. A higher effort can take longer and cost more; it does not expand the agent's access or allowances.
 _Avoid_: thinking budget, intelligence level
 
+**Clear Context**:
+Sending exactly `/clear` in a conversation. The message is not given to the agent: the conversation's sandbox restarts and a "Context cleared" divider is stored in the transcript, and from then on the agent is given only the messages after the last divider. Web chat hides the messages above the divider until the person chooses Show earlier messages; nothing is deleted, and the conversation keeps its title and stays the same conversation.
+_Avoid_: New chat (that is a separate conversation), compaction (the engine shortening a conversation on its own), reset, delete history
+
 **PDF Conversion**:
 The background step that renders an upload the chat agent cannot read (a Word, PowerPoint, OpenDocument or RTF file) to a PDF stored next to the original, so the text of that PDF can reach the agent in a following message. The original is never changed, a document whose markup is over the size limit, or that links to a resource outside itself, is refused rather than converted, and the attachment shows its state: converting, converted, failed, not converted or unavailable.
 _Avoid_: Export, re-encoding, upload processing

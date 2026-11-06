@@ -221,11 +221,11 @@ class ChatSkill(BaseModel):
 class ChatCommand(BaseModel):
     name: str
     description: str | None = None
-    source: Literal["marketplace"]
+    source: Literal["marketplace", "builtin"]
 
 
 class ChatSkillsCatalog(BaseModel):
-    """The composer's slash menu: invokable skills and the stack plugins' slash commands."""
+    """The composer's slash menu: invokable skills, the stack plugins' slash commands and ``/clear`` when on."""
 
     skills: list[ChatSkill]
     commands: list[ChatCommand]
@@ -381,7 +381,16 @@ class MessageToolPart(_StoredRecord):
     approval: str | None = None
 
 
-MessagePart = Annotated[MessageTextPart | MessageToolPart, Field(discriminator="type")]
+class MessageContextClearedPart(_StoredRecord):
+    """The mark `/clear` leaves at its position: what the agent sees starts after it."""
+
+    type: Literal["context_cleared"]
+    message_id: str | None = None
+    created_at: str | None = None
+    sender_email: str | None = None
+
+
+MessagePart = Annotated[MessageTextPart | MessageToolPart | MessageContextClearedPart, Field(discriminator="type")]
 
 
 class StoredToolCall(_StoredRecord):

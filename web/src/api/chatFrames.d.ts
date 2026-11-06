@@ -408,6 +408,47 @@ export interface components {
              */
             type: "confirmation_required";
         };
+        /**
+         * ContextClearedFrame
+         * @description ``/clear`` restarted the agent's context; ``message_id`` is the stored divider.
+         */
+        ContextClearedFrame: {
+            /**
+             * Client Msg Id
+             * @default null
+             */
+            client_msg_id?: string | null;
+            /**
+             * Created At
+             * @default null
+             */
+            created_at?: string | null;
+            /**
+             * Id
+             * @default null
+             */
+            id?: string | null;
+            /**
+             * Message Id
+             * @default null
+             */
+            message_id?: string | null;
+            /**
+             * Sender Email
+             * @default null
+             */
+            sender_email?: string | null;
+            /**
+             * Seq
+             * @default null
+             */
+            seq?: number | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "context_cleared";
+        };
         /** ConversationArtifact */
         ConversationArtifact: {
             /** Artifact Id */
@@ -898,7 +939,7 @@ export interface components {
              */
             type: "runner_ready";
         };
-        ServerFrame: components["schemas"]["ReadyFrame"] | components["schemas"]["AdmissionReadyFrame"] | components["schemas"]["RunnerReadyFrame"] | components["schemas"]["PongFrame"] | components["schemas"]["FullRefreshFrame"] | components["schemas"]["SessionRenamedFrame"] | components["schemas"]["SessionParticipantsFrame"] | components["schemas"]["HistoryMessageFrame"] | components["schemas"]["UserMessageAckFrame"] | components["schemas"]["UserMessageNackFrame"] | components["schemas"]["ErrorFrame"] | components["schemas"]["TokenFrame"] | components["schemas"]["ActivityFrame"] | components["schemas"]["AttachmentProgressFrame"] | components["schemas"]["ToolCallFrame"] | components["schemas"]["ToolResultFrame"] | components["schemas"]["AssistantMessageFrame"] | components["schemas"]["DoneFrame"] | components["schemas"]["CancelledFrame"] | components["schemas"]["CancelResultFrame"] | components["schemas"]["ConfirmationRequiredFrame"] | components["schemas"]["ApprovalRequestFrame"] | components["schemas"]["ApprovalResolvedFrame"] | components["schemas"]["QuestionRequestFrame"] | components["schemas"]["QuestionResolvedFrame"] | components["schemas"]["QuestionAnswerRefusedFrame"] | components["schemas"]["TurnStateFrame"] | components["schemas"]["StandingInstructionFrame"] | components["schemas"]["SteerResultFrame"];
+        ServerFrame: components["schemas"]["ReadyFrame"] | components["schemas"]["AdmissionReadyFrame"] | components["schemas"]["RunnerReadyFrame"] | components["schemas"]["PongFrame"] | components["schemas"]["FullRefreshFrame"] | components["schemas"]["SessionRenamedFrame"] | components["schemas"]["SessionParticipantsFrame"] | components["schemas"]["HistoryMessageFrame"] | components["schemas"]["UserMessageAckFrame"] | components["schemas"]["UserMessageNackFrame"] | components["schemas"]["ErrorFrame"] | components["schemas"]["TokenFrame"] | components["schemas"]["ActivityFrame"] | components["schemas"]["AttachmentProgressFrame"] | components["schemas"]["ToolCallFrame"] | components["schemas"]["ToolResultFrame"] | components["schemas"]["AssistantMessageFrame"] | components["schemas"]["DoneFrame"] | components["schemas"]["CancelledFrame"] | components["schemas"]["TurnMergedFrame"] | components["schemas"]["CancelResultFrame"] | components["schemas"]["ConfirmationRequiredFrame"] | components["schemas"]["ApprovalRequestFrame"] | components["schemas"]["ApprovalResolvedFrame"] | components["schemas"]["QuestionRequestFrame"] | components["schemas"]["QuestionResolvedFrame"] | components["schemas"]["QuestionAnswerRefusedFrame"] | components["schemas"]["TurnStateFrame"] | components["schemas"]["StandingInstructionFrame"] | components["schemas"]["SteerResultFrame"] | components["schemas"]["ContextClearedFrame"];
         /** SessionParticipant */
         SessionParticipant: {
             /** Email */
@@ -1342,6 +1383,32 @@ export interface components {
             type: "tool_result";
         };
         /**
+         * TurnMergedFrame
+         * @description The answer in progress was stopped so a message sent meanwhile is answered with it; drop its text.
+         */
+        TurnMergedFrame: {
+            /**
+             * Id
+             * @default null
+             */
+            id?: string | null;
+            /**
+             * Seq
+             * @default null
+             */
+            seq?: number | null;
+            /**
+             * Turn Id
+             * @default null
+             */
+            turn_id?: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "turn_merged";
+        };
+        /**
          * TurnStateFrame
          * @description A durable turn's lifecycle moved: its outcome, execution state, completion evidence or stop.
          */
@@ -1566,6 +1633,7 @@ export type CancelResultFrame = components['schemas']['CancelResultFrame'];
 export type CancelledFrame = components['schemas']['CancelledFrame'];
 export type ClientFrame = components['schemas']['ClientFrame'];
 export type ConfirmationRequiredFrame = components['schemas']['ConfirmationRequiredFrame'];
+export type ContextClearedFrame = components['schemas']['ContextClearedFrame'];
 export type ConversationArtifact = components['schemas']['ConversationArtifact'];
 export type DataAppCloseDirective = components['schemas']['DataAppCloseDirective'];
 export type DataAppCredentialsDirective = components['schemas']['DataAppCredentialsDirective'];
@@ -1604,6 +1672,7 @@ export type TokenFrame = components['schemas']['TokenFrame'];
 export type ToolCallFrame = components['schemas']['ToolCallFrame'];
 export type ToolPart = components['schemas']['ToolPart'];
 export type ToolResultFrame = components['schemas']['ToolResultFrame'];
+export type TurnMergedFrame = components['schemas']['TurnMergedFrame'];
 export type TurnStateFrame = components['schemas']['TurnStateFrame'];
 export type UserMessageAckFrame = components['schemas']['UserMessageAckFrame'];
 export type UserMessageNackFrame = components['schemas']['UserMessageNackFrame'];

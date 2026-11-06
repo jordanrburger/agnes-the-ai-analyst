@@ -7,7 +7,7 @@ views {
 
     container agnes "agnes-c4-container" "The separately runnable pieces, where state lives, and the analyst workstation." {
         include *
-        include cli localAnalytics claudeCode codex
+        include cli localAnalytics claudeCode codex grokBot
         exclude "element.tag==Vendor"
         autoLayout tb
     }

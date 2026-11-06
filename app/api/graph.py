@@ -64,7 +64,7 @@ from app.auth.access import require_admin, require_graph_enabled, require_graph_
 from app.auth.dependencies import get_current_user
 from app.auth.read_scope import get_read_scope
 from src.audit_helpers import identity_for_audit, log_safe
-from src.graph_read_bounds import LibraryReadTimeoutMisconfigured
+from src.graph_read_bounds import LibraryReadTimeoutMisconfigured, type_map_counts
 from src.repositories import audit_repo, corpus_file_sources_repo, graph_ingest_runs_repo, graph_repo
 from src.repositories.graph_pg import (
     SubjectNotFound,
@@ -75,7 +75,12 @@ from src.repositories.graph_pg import (
     IngestUnresolvedDocIds,
 )
 from src.sharepoint_access import graph_aggregate, turn_marks
-from src.sharepoint_access.admin_surface import filter_corrections, redact_ingest_runs, subject_visible
+from src.sharepoint_access.admin_surface import (
+    filter_corrections,
+    redact_ingest_runs,
+    shown_natural_keys,
+    subject_visible,
+)
 from src.sharepoint_access.scope import ReadScope
 
 logger = logging.getLogger(__name__)
@@ -300,8 +305,7 @@ def facts_type_map(scope: ReadScope = Depends(get_read_scope)) -> Dict[str, Any]
     "edge_types": [{"type", "count"}]}``, both lists ordered by type.
     """
     try:
-        counts = graph_repo().count_visible_nodes_by_type(scope)
-        edge_counts = graph_repo().count_visible_edges_by_type(scope)
+        counts, edge_counts = type_map_counts(graph_repo(), scope)
     except GraphQueryTimeout as exc:
         raise HTTPException(status_code=504, detail={"reason": exc.reason, "hint": str(exc)})
     except LibraryReadTimeoutMisconfigured as exc:
@@ -1119,7 +1123,9 @@ def upsert_correction(
         "subject_id": subject_id,
         "verdict": body.verdict,
         "reason": body.reason,
-        "natural_keys": natural_keys if scope.admin_surface_open else None,
+        "natural_keys": shown_natural_keys(
+            scope, [{"subject_kind": subject_kind, "subject_id": subject_id, "natural_keys": natural_keys}]
+        )[0],
     }
 
 

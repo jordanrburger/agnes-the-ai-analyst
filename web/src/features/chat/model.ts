@@ -139,6 +139,13 @@ export interface ChatNotice {
 export type TranscriptItem =
   | { kind: 'message'; message: ChatMessage }
   | { kind: 'notice'; notice: ChatNotice }
+  | { kind: 'cleared'; cleared: ContextCleared }
+
+export interface ContextCleared {
+  id: string
+  createdAt?: string
+  clientMsgId?: string
+}
 
 export type ActivityKind = 'starting' | 'thinking' | 'compacting' | 'tool_input'
 

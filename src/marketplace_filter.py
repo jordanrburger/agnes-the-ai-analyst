@@ -85,7 +85,7 @@ MAX_MANIFEST_NAME_LEN = 64
 #     rejected no longer ships an identity its catalog entry disagrees with.
 # v3: executable files keep their exec bit (ZIP external_attr 755 / git tree
 #     mode 100755) — same bytes, different packaging, so caches must roll.
-SERVED_FORMAT_VERSION = 3
+SERVED_FORMAT_VERSION = 4
 
 
 _FEATURE_GATED_PLUGINS: dict[tuple[str, str], str] = {

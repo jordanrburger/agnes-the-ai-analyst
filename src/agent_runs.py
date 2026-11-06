@@ -240,7 +240,11 @@ def fix_for(row: Mapping[str, Any], agent_id: str | None = None) -> dict[str, An
             return {"kind": "conversation", "label": label, "href": f"/chat?session={quote(str(session), safe='')}"}
         return {"kind": kind, "label": label, "href": href}
     if session:
-        return {"kind": "conversation", "label": "Open the conversation", "href": f"/chat?session={quote(str(session), safe='')}"}
+        return {
+            "kind": "conversation",
+            "label": "Open the conversation",
+            "href": f"/chat?session={quote(str(session), safe='')}",
+        }
     return {"kind": "agent", "label": "Open the agent", "href": builder(None)}
 
 
@@ -282,8 +286,7 @@ FAILURE_ATTENTION_REASONS: dict[str, str] = {
         "- raise its monthly token cap in the agent's boundaries"
     ),
     "run_budget_exhausted": (
-        "this run reached its run budget and was stopped "
-        "- raise the run budget in the agent's execution settings"
+        "this run reached its run budget and was stopped - raise the run budget in the agent's execution settings"
     ),
 }
 
@@ -449,6 +452,7 @@ END_DETAIL_LOCAL_CAUSES = frozenset(
         "tool_call_budget",
         "max_turns",
         "model_policy_violation",
+        "follow_up_merged",
     }
 )
 END_DETAIL_RESULT_SUBTYPES = frozenset(
@@ -687,7 +691,7 @@ def end_reason(row: Mapping[str, Any]) -> str | None:
         return "not_started"
     if status in ("needs_input", "expired") or error_code == "human_input_timeout" or cause == "human_input_timeout":
         return "waiting_for_input"
-    if status == "cancelled" or cause == "cancel_requested":
+    if status == "cancelled" or cause in ("cancel_requested", "follow_up_merged"):
         return "cancelled"
     if error_code == "wait_exhausted" or cause == "idle_timeout":
         return "timed_out"

@@ -46,8 +46,8 @@ _SOURCE_PAGES = {
 _SAFE_IN_PAGE = {"skill": "/"}
 _CITATION_LABELS = {"memory": "memory"}
 DOCUMENT_MODE_REFUSAL = (
-    "Source anchors stay off while the SharePoint read model is document: reads on anchor-only relationship "
-    "types do not fit the graph's time limit in that mode, so anchored claims are hidden from everyone."
+    "Source anchors stay off while the SharePoint read model is document, unless "
+    "graph.source_anchors_document_mode is on too: until then anchored claims are hidden from everyone."
 )
 
 
@@ -108,7 +108,9 @@ def anchors_enabled() -> bool:
     from app.switches import switch_value
     from src.sharepoint_access import read_model
 
-    return bool(switch_value("graph_source_anchors")) and read_model.current() != "document"
+    if not switch_value("graph_source_anchors"):
+        return False
+    return read_model.current() != "document" or bool(switch_value("graph_source_anchors_document_mode"))
 
 
 def skills_and_memory_enabled() -> bool:

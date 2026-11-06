@@ -10110,12 +10110,12 @@ export interface paths {
          *     ``graph_repo().count_visible_nodes_for_collections``/``count_visible_
          *     edges_for_collections`` are one query PER corpus_id; on an instance with
          *     ~390 collections one of them ran 250-316s and starved the shared
-         *     Postgres pool (production incident, 2026-09-03). An unrestricted caller
-         *     therefore reads ``graph_repo().approximate_counts_for_collections`` — one
-         *     flat, indexed `GROUP BY` over `claims`, capped at a 5s
-         *     `statement_timeout` (see that method's own docstring for what it does
-         *     not account for). A caller the read scope restricts gets null counts and
-         *     ``graph_counts_kind: "unavailable"``: the exact count is the incident.
+         *     Postgres pool (production incident, 2026-09-03). An admin who reads every
+         *     collection reads ``graph_repo().approximate_counts_for_collections`` — one
+         *     flat, indexed `GROUP BY` over `claims`, capped at a 5s `statement_timeout`,
+         *     also while a Source Record kind refuses, since these are document counts.
+         *     Any other caller, or all-evidence mode while a kind refuses, gets null
+         *     counts and ``graph_counts_kind: "unavailable"``: the exact count is the incident.
          *
          *     Plain ``def`` (zero ``await``s): blocking, synchronous, PG-only I/O
          *     (Tier-1 convention, ``tests/test_event_loop_offload_guard.py``) — a
@@ -10156,9 +10156,10 @@ export interface paths {
          *     nothing. In a collection other SharePoint connections also route into, a
          *     file is pruned only when every one of them excludes it, because any other
          *     connection would extract it again. An excluded file holding claims is
-         *     also left in place when a byte-identical copy in its collection is not
-         *     excluded, because that copy's evidence sits on it and nothing would
-         *     re-extract the copy; ``files_kept_for_copy`` and ``claims_kept_for_copy``
+         *     also left in place when a byte-identical copy in its collection that is
+         *     indexed or already extracted is not excluded, because that copy's
+         *     evidence sits on it and nothing would re-extract the copy;
+         *     ``files_kept_for_copy`` and ``claims_kept_for_copy``
          *     count these, in a dry run and on the ``done`` call.
          *
          *     ``404`` when the ``facts_exclude_paths`` switch is off or the connection
@@ -22441,7 +22442,7 @@ export interface paths {
         put?: never;
         /**
          * Resolve Report
-         * @description Mark a report resolved. Only a person the report was sent to, or an admin, can. The report leaves every recipient's Inbox, the reporter is told in their Inbox updates, and an issue report stored for it is closed. Closing that issue report in the admin queue settles the report the same way. Behind the `knowledge` switch (`404 knowledge_not_enabled` while off); `404 report_not_found` for anyone else or once it is resolved. Person credentials only.
+         * @description Mark a report resolved. Only a person the report was sent to, or an admin, can. The report leaves every recipient's Inbox, the reporter is told in their Inbox updates, and an issue report stored for it is closed the same way the admin queue closes it (recorded as `issue.resolved`, its responders' Inbox items close and its participants are told); one already closed, or tracked in an external tracker, is left as it is. Closing that issue report in the admin queue settles the report the same way. Behind the `knowledge` switch (`404 knowledge_not_enabled` while off); `404 report_not_found` for anyone else or once it is resolved. Person credentials only.
          */
         post: operations["resolve_report_api_knowledge_reports__report_id__resolution_post"];
         delete?: never;
@@ -47105,9 +47106,9 @@ export interface components {
             name: string;
             /**
              * Source
-             * @constant
+             * @enum {string}
              */
-            source: "marketplace";
+            source: "marketplace" | "builtin";
         };
         /**
          * ChatCost
@@ -47353,7 +47354,7 @@ export interface components {
             /** Id */
             id: string;
             /** Parts */
-            parts?: (components["schemas"]["MessageTextPart"] | components["schemas"]["MessageToolPart"])[] | null;
+            parts?: (components["schemas"]["MessageTextPart"] | components["schemas"]["MessageToolPart"] | components["schemas"]["MessageContextClearedPart"])[] | null;
             /** Role */
             role: string;
             /** Sender Email */
@@ -47393,6 +47394,8 @@ export interface components {
             agent_conversations: boolean;
             artifacts: components["schemas"]["ArtifactsPageData"];
             media_upload: components["schemas"]["MediaUpload"];
+            /** Merge Follow Ups */
+            merge_follow_ups: boolean;
             /** Pin To Home */
             pin_to_home: boolean;
             /** Stream Block Sealing */
@@ -47599,7 +47602,7 @@ export interface components {
         };
         /**
          * ChatSkillsCatalog
-         * @description The composer's slash menu: invokable skills and the stack plugins' slash commands.
+         * @description The composer's slash menu: invokable skills, the stack plugins' slash commands and ``/clear`` when on.
          */
         ChatSkillsCatalog: {
             /** Commands */
@@ -64570,6 +64573,25 @@ export interface components {
             /** Restored Node Id */
             restored_node_id?: string | null;
         };
+        /**
+         * MessageContextClearedPart
+         * @description The mark `/clear` leaves at its position: what the agent sees starts after it.
+         */
+        MessageContextClearedPart: {
+            /** Created At */
+            created_at?: string | null;
+            /** Message Id */
+            message_id?: string | null;
+            /** Sender Email */
+            sender_email?: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "context_cleared";
+        } & {
+            [key: string]: unknown;
+        };
         /** MessageEdit */
         MessageEdit: {
             /**
@@ -77375,6 +77397,11 @@ export interface components {
             installed_at?: string | null;
             /** Invocation Name */
             invocation_name: string;
+            /**
+             * Is Required
+             * @default false
+             */
+            is_required: boolean;
             /** Name */
             name: string;
             /** Owner User Id */
