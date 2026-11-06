@@ -22442,7 +22442,7 @@ export interface paths {
         put?: never;
         /**
          * Resolve Report
-         * @description Mark a report resolved. Only a person the report was sent to, or an admin, can. The report leaves every recipient's Inbox, the reporter is told in their Inbox updates, and an issue report stored for it is closed. Closing that issue report in the admin queue settles the report the same way. Behind the `knowledge` switch (`404 knowledge_not_enabled` while off); `404 report_not_found` for anyone else or once it is resolved. Person credentials only.
+         * @description Mark a report resolved. Only a person the report was sent to, or an admin, can. The report leaves every recipient's Inbox, the reporter is told in their Inbox updates, and an issue report stored for it is closed the same way the admin queue closes it (recorded as `issue.resolved`, its responders' Inbox items close and its participants are told); one already closed, or tracked in an external tracker, is left as it is. Closing that issue report in the admin queue settles the report the same way. Behind the `knowledge` switch (`404 knowledge_not_enabled` while off); `404 report_not_found` for anyone else or once it is resolved. Person credentials only.
          */
         post: operations["resolve_report_api_knowledge_reports__report_id__resolution_post"];
         delete?: never;
