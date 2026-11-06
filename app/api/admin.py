@@ -3831,7 +3831,10 @@ def _validate_extraction_section(sections: dict[str, dict[str, Any]]) -> None:
             # clamp as `concurrency` above.
             ("concurrency_passes", 1, _FACTS_CONCURRENCY_MAX),
             ("max_documents_per_pass", 0, 10_000_000),
+            ("table_part_rows", 1, 100_000),
+            ("table_part_chars", 1, 10_000_000),
         ):
+
             value = facts.get(key)
             if value is None:
                 continue
@@ -8309,6 +8312,31 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "Most fact extraction may spend in one UTC day, in US dollars, across every "
                         "connection. Only used while extraction_facts_spend_cap is on; 0 caps "
                         "nothing. Read on every check."
+                    ),
+                },
+                "table_parts_enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("extraction", "facts", "table_parts_enabled"), False),
+                    "hint": (
+                        "Reads a long markdown table in parts, one model call per slice of rows, each "
+                        "with the table's header row (the extraction_facts_table_parts switch). Off: one "
+                        "call per document."
+                    ),
+                },
+                "table_part_rows": {
+                    "kind": "int",
+                    "default": 50,
+                    "hint": (
+                        "Most table rows in one part while extraction_facts_table_parts is on. A table "
+                        "with more rows is cut into parts. Read on every pass."
+                    ),
+                },
+                "table_part_chars": {
+                    "kind": "int",
+                    "default": 10000,
+                    "hint": (
+                        "Most characters of table rows in one part while extraction_facts_table_parts "
+                        "is on, so a table of wide rows is cut sooner. Read on every pass."
                     ),
                 },
                 "concurrency": {

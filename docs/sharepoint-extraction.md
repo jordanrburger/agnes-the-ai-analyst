@@ -1054,7 +1054,44 @@ are still pending and whether a pass is currently chasing them ("N pending
 · continuing" vs. "N pending · not running") — the second phrase is the
 one that means an operator should intervene.
 
+### Long tables in parts
+
+One call per document caps a document's facts at what fits in one reply
+(16,000 output tokens). A price list of a few hundred rows needs more than
+that, so the reply is cut off or the model stops early, and most rows
+produce no facts. The `extraction_facts_table_parts` switch (off by
+default) reads such a table in parts:
+
+- A markdown table with more than `extraction.facts.table_part_rows` rows
+  (default 50), or more than `extraction.facts.table_part_chars` characters
+  of rows (default 10000), is cut into slices of rows. Text before the table
+  goes with the first slice and text after it with the last.
+- Every slice after the first starts with the table's header row and
+  separator, copied from the document, so each call knows the columns. The
+  metadata row says which part it is (`"part": "2 of 5"`). The system prompt
+  is the same for every call, so the prompt cache serves it.
+- Each part is checked against the whole document's text, so a quote of a
+  row or of the header passes the verbatim gate in any part.
+- The facts of all parts are merged under the one document and repeated
+  facts are dropped. The fact graph merges a node that several parts name.
+- Each part has its own response-cache entry and its own corrective retry. A
+  reply cut off at the output limit is counted per part
+  (`facts_replies_truncated`).
+- The document is done only when every part's call succeeded. A part that
+  fails fails the document (sync transport, where the parts that did answer
+  stay in the response cache for the next pass) or sends the whole document
+  back for another batch attempt (batch transport).
+
+- The run report counts `docs_in_parts` and `document_parts`; the usage and
+  cost cover every part, and `documents` still counts the document once.
+  Each part's `llm_calls` row carries the document's id.
+
+Both keys are read on every pass. A table split by ingest's chunk windows is
+still found, because the split works on lines. A document whose one table
+yields more than 5,000 claims is still refused by the ingest claim cap.
+
 ### Parallel passes (TCRD-296 gap #67)
+
 
 A facts pass used to take ONE advisory lock per CONNECTION — fine for
 several small connections, but a live incident merged seven parallel

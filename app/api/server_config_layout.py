@@ -2356,6 +2356,32 @@ FIELDS: dict[str, _Field] = {
         "help": "Most fact extraction may spend in one UTC day. At this amount it stops "
         "until the next day or until you raise it.",
     },
+    "extraction.facts.table_parts_enabled": {
+        "label": "Read long tables in parts",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "help": "Reads a long table a slice of rows at a time, each slice with the table's "
+        "header row, so a long price list keeps its facts.",
+        "control": "toggle",
+    },
+    "extraction.facts.table_part_rows": {
+        "label": "Rows per table part",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "unit": "rows",
+        "help": "Most table rows read in one call while long tables are read in parts.",
+    },
+    "extraction.facts.table_part_chars": {
+        "label": "Characters per table part",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "unit": "characters",
+        "help": "Most characters of table rows read in one call, so wide rows are cut sooner.",
+    },
+
     "extraction.facts.run_timeout_s": {
         "label": "Fact pass time limit",
         "area": "server",
