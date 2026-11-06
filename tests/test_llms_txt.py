@@ -124,8 +124,28 @@ class TestLlmsTxtCodexVariant:
             assert body.index("mkdir -p <FOLDER>") < body.index("agnes onboard --server-url")
 
 
+def _grok_bot_switch(enabled: bool) -> None:
+    import os
+    from pathlib import Path
+
+    import app.instance_config as ic
+
+    path = Path(os.environ["DATA_DIR"]) / "state" / "instance.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"features:\n  grok_bot_skills: {str(enabled).lower()}\n")
+    ic.reset_cache()
+
+
 class TestLlmsTxtGrokBotVariant:
+    def test_grok_bot_variant_is_not_served_while_its_switch_is_off(self, seeded_app):
+        _grok_bot_switch(False)
+        body = seeded_app["client"].get("/llms.txt", params={"agent": "grok-bot"}).text
+        assert "(Grok Bot)" not in body and "grok-bot-update.pid" not in body
+        _grok_bot_switch(True)
+        assert "(Grok Bot)" in seeded_app["client"].get("/llms.txt", params={"agent": "grok-bot"}).text
+
     def test_grok_bot_variant_installs_inits_updates_and_schedules(self, seeded_app):
+        _grok_bot_switch(True)
         body = seeded_app["client"].get("/llms.txt", params={"agent": "grok-bot"}).text
         assert "(Grok Bot)" in body
         assert "/cli/install.sh | bash" in body

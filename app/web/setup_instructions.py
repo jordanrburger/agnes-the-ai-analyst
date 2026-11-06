@@ -973,6 +973,11 @@ def _grok_bot_llms_body(server_url: str, brand: str) -> str:
             "    mkdir -p <FOLDER>",
             f'    cd <FOLDER> && agnes init --server-url "{server_url}" --setup-code <CODE>',
             "",
+            "If `agnes auth whoami` already names the person for this server, setup ran before and its",
+            "setup code is spent: `agnes init` exchanges a code every time it is given one and rejects a",
+            f'spent one. Run `agnes init --server-url "{server_url}"` without `--setup-code`; if it says the',
+            "workspace is already initialized, continue with Step 3.",
+            "",
             "Use the default profile: do not pass `--profile` and do not set `AGNES_PROFILE`. Skills are",
             "copied only for the default profile. If `agnes auth whoami` already answers for a different",
             "server than the one above, this computer is set up for that server: stop and ask the person",
@@ -1011,6 +1016,14 @@ def _grok_bot_llms_body(server_url: str, brand: str) -> str:
             "To stop it: `kill \"$(cat ~/.agnes/grok-bot-update.pid)\"`. The loop ends when the",
             "computer is recreated; pasting the person's prompt again starts it.",
             "",
+            "## Step 5 — Mark the setup as finished",
+            "",
+            "    agnes onboarded on --source agnes_init",
+            "",
+            "Run it only when Steps 1 to 4 finished without an error: it is what makes the person's Home page",
+            "show that the agent is connected. After a failed step skip it; Home keeps waiting and the person",
+            "can start again.",
+            "",
             "## Verify the connection",
             "",
             "    agnes auth whoami   # who the stored token belongs to",
@@ -1021,9 +1034,9 @@ def _grok_bot_llms_body(server_url: str, brand: str) -> str:
             "",
             "## Resume an interrupted setup",
             "",
-            "Every step converges when repeated. After the first exchange the stored token is reused, so",
-            "running Step 2 again works even though its setup code is spent; a new code is needed only when",
-            "no valid credential exists for this server (the CLI says so).",
+            "Every step converges when repeated, except that Step 2 must not send the setup code again once",
+            "`agnes auth whoami` works: `agnes init` rejects a spent code. A new code is needed only when no",
+            "valid credential exists for this server (the CLI says so).",
             "",
             "## Troubleshooting",
             "",
@@ -1059,6 +1072,12 @@ def render_llms_txt(
     """
     from src.prompt_render import make_prompt_env
     from src.welcome_template import _sanitize_banner_html, build_context
+
+    if agent == "grok-bot":
+        from app.switches import switch_value
+
+        if not switch_value("grok_bot_skills"):
+            agent = None
 
     brand = instance_brand or "Agnes"
 

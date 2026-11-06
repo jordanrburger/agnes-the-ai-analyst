@@ -111,6 +111,11 @@ def test_a_folder_left_half_written_is_repaired_and_a_layout_change_is_noticed(t
     assert sync_skills(market, library).written == ["query"]
     assert not (library / "query" / "b").exists()
 
+    (library / "query" / "SKILL.md").unlink()
+    (library / "query" / "stray").write_text("left behind", encoding="utf-8")
+    assert sync_skills(market, library).written == ["query"]
+    assert (library / "query" / "SKILL.md").is_file() and not (library / "query" / "stray").exists()
+
 
 def test_a_corrupt_manifest_stops_the_run_and_changes_nothing(tmp_path):
     market, library = tmp_path / "market", tmp_path / "workflows"

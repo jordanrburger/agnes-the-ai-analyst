@@ -108,7 +108,7 @@ def sync_skills(marketplace: Path, library: Path) -> SyncResult:
             digests[slug] = _digest(source)
         else:
             result.skipped.append(slug)
-    stale = [slug for slug, digest in digests.items() if previous.get(slug) != digest or not (library / slug).is_dir()]
+    stale = [slug for slug, digest in digests.items() if previous.get(slug) != digest or not (library / slug / "SKILL.md").is_file()]
     if stale:
         _write_manifest(manifest, {**previous, **dict.fromkeys(stale, PENDING)})
     for slug in stale:
