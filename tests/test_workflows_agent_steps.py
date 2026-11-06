@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 from fastapi import HTTPException
+from starlette.requests import Request
 
 import app.agent_execution_policy  # noqa: F401
 import app.api.broker  # noqa: F401
@@ -159,7 +160,7 @@ def test_the_broker_dependency_refuses_a_dead_step_and_leaves_chat_alone(session
     monkeypatch.setattr(broker, "_replay_actor_user_id", lambda sid: "u1")
     logged: list[dict] = []
     monkeypatch.setattr(broker, "log_safe", lambda **kw: logged.append(kw))
-    request = types.SimpleNamespace(headers={"authorization": "Bearer t"})
+    request = Request({"type": "http", "path": "/api/broker/agnes-api", "headers": [(b"authorization", b"Bearer t")]})
 
     sessions["chat1"] = _session()
     assert broker.require_broker_ticket(request)["session_id"] == "chat1"
@@ -1021,7 +1022,7 @@ def test_an_ordinary_ticket_reads_its_session_once_and_gains_no_failure_path(ses
     monkeypatch.setattr("app.auth.run_identity.agent_is_paused", lambda agent_id: False)
     monkeypatch.setattr("app.auth.run_identity.session_run_is_yielded", lambda sid: False)
     monkeypatch.setattr("app.chat.channel_turns.gate_broker_ticket", lambda r: None)
-    request = types.SimpleNamespace(headers={"authorization": "Bearer t"})
+    request = Request({"type": "http", "path": "/api/broker/agnes-api", "headers": [(b"authorization", b"Bearer t")]})
     assert broker.require_broker_ticket(request)["session_id"] == "plain"
     assert reads == ["plain"]
 
@@ -1218,7 +1219,7 @@ def test_the_broker_records_a_step_refusal_on_a_forbidden_path_and_a_dead_step(s
     assert noted == [("chat1", "action_mode_path_forbidden", None)]
 
     noted.clear()
-    request = types.SimpleNamespace(headers={"authorization": "Bearer t"})
+    request = Request({"type": "http", "path": "/api/broker/agnes-api", "headers": [(b"authorization", b"Bearer t")]})
     monkeypatch.setattr(broker, "ticket_repo", lambda: types.SimpleNamespace(resolve=lambda token: dict(row)))
     monkeypatch.setattr("app.auth.run_identity.agent_is_paused", lambda agent_id: False)
     monkeypatch.setattr("app.auth.run_identity.session_run_is_yielded", lambda sid: False)
@@ -1282,7 +1283,7 @@ def test_the_broker_records_a_paused_agent_and_a_scope_mismatch_for_a_step(sessi
     monkeypatch.setattr("app.auth.run_identity.session_run_is_yielded", lambda sid: False)
     monkeypatch.setattr("app.chat.channel_turns.gate_broker_ticket", lambda r: None)
     sessions["chat1"] = _session()
-    request = types.SimpleNamespace(headers={"authorization": "Bearer t"})
+    request = Request({"type": "http", "path": "/api/broker/agnes-api", "headers": [(b"authorization", b"Bearer t")]})
     with pytest.raises(HTTPException):
         broker.require_broker_ticket(request)
     monkeypatch.setattr(broker, "audit_repo", lambda: types.SimpleNamespace(log=lambda **kw: None))

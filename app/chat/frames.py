@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
+from pydantic.json_schema import SkipJsonSchema
 
 
 class _Frame(BaseModel):
@@ -34,6 +35,12 @@ class ReadyFrame(_Stamped):
     type: Literal["ready"]
     turn_in_flight: bool | None = None
     heartbeat: bool | None = None
+    steering_supported: bool | None = None
+
+
+class AdmissionReadyFrame(_Frame):
+    type: Literal["admission_ready"]
+    protocol: Literal[1]
 
 
 class RunnerReadyFrame(_Stamped):
@@ -83,6 +90,8 @@ class UserMessageAckFrame(_Frame):
     client_msg_id: str | None = None
     message_id: str | None = None
     duplicate: bool | None = None
+    turn_id: str | None = None
+    state: str | None = None
 
 
 class UserMessageNackFrame(_Frame):
@@ -91,6 +100,14 @@ class UserMessageNackFrame(_Frame):
     type: Literal["user_message_nack"]
     reason: str
     client_msg_id: str | None = None
+
+
+class SteerResultFrame(_TurnStamped):
+    type: Literal["steer_result"]
+    client_msg_id: str
+    status: Literal["requested", "delivered", "rejected", "unconfirmed"]
+    reason: str | None = None
+    message_id: str | None = None
 
 
 class ErrorFrame(_TurnStamped):
@@ -323,7 +340,7 @@ class TurnStateFrame(_Stamped):
     type: Literal["turn_state"]
     turn_id: str
     outcome: str | None = None
-    exec_state: Literal["reserved", "delivered", "ambiguous", "ended", "quiesced"] | None = None
+    exec_state: Literal["pending", "reserved", "delivered", "ambiguous", "ended", "quiesced"] | None = None
     evidence: str | None = None
     stop: Literal["requested", "confirmed", "unconfirmed"] | None = None
     late: bool | None = None
@@ -361,6 +378,7 @@ class ContextClearedFrame(_Stamped):
 
 ServerFrame = Annotated[
     ReadyFrame
+    | AdmissionReadyFrame
     | RunnerReadyFrame
     | PongFrame
     | FullRefreshFrame
@@ -388,6 +406,7 @@ ServerFrame = Annotated[
     | QuestionAnswerRefusedFrame
     | TurnStateFrame
     | StandingInstructionFrame
+    | SteerResultFrame
     | ContextClearedFrame,
     Field(discriminator="type"),
 ]
@@ -406,10 +425,25 @@ class UserMsgFrame(_Frame):
     artifacts: list[ArtifactAttachment] | None = None
     selection: dict[str, JsonValue] | None = None
     about: dict[str, JsonValue] | None = None
+    admission_protocol: Literal[1] | SkipJsonSchema[None] = None
+
+    @field_validator("admission_protocol", mode="before")
+    @classmethod
+    def validate_admission_protocol(cls, value: object) -> object:
+        if type(value) is not int:
+            raise ValueError("unsupported admission protocol")
+        return value
 
 
 class CancelFrame(_Frame):
     type: Literal["cancel"]
+
+
+class SteerFrame(_Frame):
+    type: Literal["steer"]
+    text: str = Field(min_length=1, max_length=20000)
+    turn_id: str = Field(min_length=1, max_length=64)
+    client_msg_id: str = Field(min_length=1, max_length=64)
 
 
 class ApprovalDecisionFrame(_Frame):
@@ -430,7 +464,7 @@ class PingFrame(_Frame):
 
 
 ClientFrame = Annotated[
-    UserMsgFrame | CancelFrame | ApprovalDecisionFrame | QuestionAnswerFrame | PingFrame,
+    UserMsgFrame | CancelFrame | SteerFrame | ApprovalDecisionFrame | QuestionAnswerFrame | PingFrame,
     Field(discriminator="type"),
 ]
 
@@ -459,8 +493,15 @@ class VoiceCallFrame(_Open):
     at: str | None = None
 
 
+class BackgroundResultReadyFrame(_Frame):
+    type: Literal["background_result_ready"]
+    chat_id: str
+    message_id: str
+    run_id: str
+
+
 StatusStreamFrame = Annotated[
-    ReadyFrame | PongFrame | SessionStatusFrame | VoiceCallFrame,
+    ReadyFrame | PongFrame | SessionStatusFrame | VoiceCallFrame | BackgroundResultReadyFrame,
     Field(discriminator="type"),
 ]
 

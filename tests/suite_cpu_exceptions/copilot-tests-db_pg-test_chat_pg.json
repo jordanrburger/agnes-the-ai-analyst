@@ -1,0 +1,4 @@
+{
+  "file": "tests/db_pg/test_chat_pg.py",
+  "exception": "non_obvious_logic"
+}

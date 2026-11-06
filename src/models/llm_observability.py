@@ -86,6 +86,23 @@ class LlmCall(Base):
     )
 
 
+class LlmCallIntent(Base):
+    __tablename__ = "llm_call_intents"
+
+    call_id: Mapped[str] = mapped_column(String, primary_key=True)
+    session_id: Mapped[str] = mapped_column(String, ForeignKey("chat_sessions.id", ondelete="CASCADE"), nullable=False)
+    turn_id: Mapped[str] = mapped_column(String, nullable=False)
+    policy_source: Mapped[str] = mapped_column(String, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False
+    )
+
+    __table_args__ = (
+        CheckConstraint("policy_source IN ('auto', 'fixed')", name="ck_llm_call_intents_policy"),
+        Index("idx_llm_call_intents_session_turn", "session_id", "turn_id"),
+    )
+
+
 class ChatMessageFeedback(Base):
     """Thumbs up/down (plus an optional comment) on one chat turn, one row per
     ``(turn_id, user_id)`` — a second submit updates it."""

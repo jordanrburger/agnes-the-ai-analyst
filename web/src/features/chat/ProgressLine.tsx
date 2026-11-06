@@ -25,7 +25,10 @@ export const ProgressLine = ({
     : [
         ...new Set(
           parts
-            .filter((p) => p.state === 'output-error' && notConnectedTarget(p.result) === null)
+            .filter(
+              (p) =>
+                p.state === 'output-error' && !p.stopped && notConnectedTarget(p.result) === null,
+            )
             .map((p) => errorLine(p.result))
             .filter(Boolean),
         ),

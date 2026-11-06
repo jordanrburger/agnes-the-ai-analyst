@@ -92,7 +92,7 @@ export interface ConversationList {
   items: ConversationListItem[]
 }
 
-export type PanelTab = 'runs' | 'files' | 'about'
+export type PanelTab = 'runs' | 'files' | 'about' | 'handoffs'
 
 function nextRunAt(schedules: readonly ScheduleRow[]): string | null {
   return (

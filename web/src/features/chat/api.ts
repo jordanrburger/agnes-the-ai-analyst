@@ -2,6 +2,7 @@ import { z } from 'zod'
 import type { ApiClient } from '../../api/client'
 import { ApiError, errorDetail } from '../../api/errors'
 import type { components } from '../../api/schema'
+import { handoffsApi } from '../agent-handoffs/api'
 import type { UploadRow } from './attachments'
 import type { Citation, CitationOutcome } from './citation'
 import type { CreatedSession, HistoryMessage } from './model'
@@ -107,6 +108,7 @@ export const readsNewestFirst = (row: SessionRow | undefined) =>
 export const chatApi = (api: ApiClient) => {
   const path = (chatId: string) => ({ chat_id: chatId })
   return {
+    handoffs: handoffsApi(api),
     messages: async (chatId: string, newestFirst = false): Promise<HistoryPage> =>
       pageOf(
         await call(
@@ -377,6 +379,12 @@ export const chatApi = (api: ApiClient) => {
             path: { agent_ref: agentRef },
             query: sessionId ? { session_id: sessionId } : undefined,
           },
+        }),
+      ),
+    runCard: (agentRef: string, runId: string) =>
+      call(
+        api.GET('/api/chat/agents/{agent_ref}/runs/{run_id}', {
+          params: { path: { agent_ref: agentRef, run_id: runId } },
         }),
       ),
     agentConversations: (agentRef: string) =>

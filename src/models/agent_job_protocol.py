@@ -112,7 +112,7 @@ class AgentJobDelivery(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "destination_type IN ('webhook', 'watch_relay')", name="ck_agent_job_deliveries_destination_type"
+            "destination_type IN ('webhook', 'watch_relay', 'background_topic')", name="ck_agent_job_deliveries_destination_type"
         ),
         CheckConstraint("status IN ('pending', 'delivered', 'dead')", name="ck_agent_job_deliveries_status"),
         UniqueConstraint("event_id", "destination_type", "destination_id", name="uq_agent_job_deliveries_event"),

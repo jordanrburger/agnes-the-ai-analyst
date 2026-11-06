@@ -759,37 +759,15 @@ def test_prune_older_than_returns_zero_when_nothing_qualifies(audit_repo):
 
 
 def test_prune_older_than_boundary_is_strict_less_than_on_both_backends(audit_repo):
-    """Pins the DELETE's cutoff semantics at the boundary — both engines run
-    ``timestamp < (current_timestamp - INTERVAL 'N days')`` (see
-    ``AuditRepository.prune_older_than`` / ``AuditPgRepository.prune_older_than``),
-    where ``current_timestamp`` is evaluated by the DATABASE SERVER at
-    DELETE-execution time, not supplied by Python. That distinction is the
-    whole point of this test: a Python-computed "exact cutoff" isn't the same
-    instant the SQL sees, so the boundary case needs its own assertion rather
-    than trusting the 400-day-old / 0-day-old cases above to generalize.
-
-    Three rows around one nominal cutoff (``now - retention_days``, using a
-    single Python ``datetime.now(timezone.utc)`` reference captured before
-    any row is written):
-      - ``+1 minute`` (inside the retention window)  -> must survive
-      - ``-1 minute`` (outside the retention window)  -> must be pruned
-      - exactly the nominal cutoff                    -> must be pruned
-
-    The exact-cutoff row's fate is NOT a coin flip pinned arbitrarily: real
-    wall-clock time elapses between capturing the Python ``now`` reference
-    and the DELETE actually running (three ``log()`` INSERTs, three backdating
-    UPDATEs, then the DELETE itself), so the database's own
-    ``current_timestamp`` at DELETE time is always strictly LATER than the
-    Python reference — which pushes the DB-computed cutoff (``db_now - N
-    days``) strictly later than the row's timestamp (``python_now - N
-    days``), landing the row on the strict-``<`` (pruned) side every time.
-    Both backends must agree on this, since they share the identical
-    ``timestamp < cutoff`` shape.
-    """
     retention_days = 30
-    repo, _, _ = audit_repo
-    now = datetime.now(timezone.utc)
-    cutoff = now - timedelta(days=retention_days)
+    repo, _, backend = audit_repo
+    if backend == "pg":
+        with repo._engine.connect() as conn:
+            cutoff = conn.execute(
+                sa.text("SELECT CURRENT_TIMESTAMP - (:days * interval '1 day')"), {"days": retention_days}
+            ).scalar_one()
+    else:
+        cutoff = datetime.now(timezone.utc) - timedelta(days=retention_days)
 
     survivor_id = repo.log(action="survivor")
     exact_boundary_id = repo.log(action="exact-boundary")
@@ -806,9 +784,6 @@ def test_prune_older_than_boundary_is_strict_less_than_on_both_backends(audit_re
 
     assert survivor_id in remaining_ids
     assert pruned_id not in remaining_ids
-    # Boundary-semantics pin: strict `<` against the DB server's own clock
-    # (not the Python reference) puts the exact-cutoff row on the PRUNED
-    # side — identically on DuckDB and Postgres.
     assert exact_boundary_id not in remaining_ids
     assert pruned_count == 2
 

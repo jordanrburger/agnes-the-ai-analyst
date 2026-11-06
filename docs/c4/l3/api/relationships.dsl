@@ -222,6 +222,9 @@ apiKnowledgeSearch -> apiRepositories "Candidate chunks, memory items, metrics, 
 apiKnowledgeSearch -> apiDecisions "Active decisions in the caller's audience as binding results" "in-process"
 apiKnowledgeSearch -> appState "BM25 indexes on the DuckDB backend" "DuckDB"
 
+apiConversationalAgents -> apiAgentsApi "Reuses canonical creation and scope validation without granting template credentials or schedules" "in-process"
+apiConversationalAgents -> apiAgentAuthority "Verifies the original human turn and live resource grants" "in-process"
+apiConversationalAgents -> appState "Agents, selected scope, main conversations and idempotency reservations" "SQL"
 apiAgentsApi -> apiAgentAuthority "Owner grants intersected with the declared scope; trigger verification" "in-process"
 apiAgentsApi -> apiConfig "Agent credentials and encrypted trigger secrets" "in-process"
 apiAgentsApi -> gwAgentRuns "Queues agent runs for schedules and triggers" "job queue"
@@ -242,6 +245,7 @@ apiBuilders -> apiProductEvents "Records product events" "in-process"
 
 apiBroker -> apiAgentAuthority "Binds the restricted principal to every brokered request" "in-process"
 apiBroker -> gwTurnHandoff "Reads the turn record; keyless upstream credentials" "in-process"
+apiBroker -> gwAgentRuns "Admits or updates a same-profile background run; revalidates fixed worker policy and root/child budget authority before physical dispatch" "in-process"
 apiBroker -> gwChatChannels "Refuses a channel seat's ticket unless its turn still qualifies; mints the seat credential" "in-process"
 apiBroker -> gwAgentExchanges "Refuses every write from a run that prepares an answer for another person's agent and from an agent it consults" "in-process"
 apiBroker -> apiAppFactory "Replays agnes API and MCP calls in-process under a minted session token" "ASGI"
@@ -255,7 +259,8 @@ apiBroker -> llmDispatcher "Forwards /v1/messages when a dispatcher is configure
 apiBroker -> gitHosts "Git smart HTTP with the agent's git credential" "HTTPS"
 apiBroker -> otlpCollector "Relays the engine sandbox's OTLP batches" "HTTPS"
 apiBroker -> coordination "Per-turn usage counters and the monthly budget cache" "Redis"
-apiBroker -> appState "Broker tickets, llm_calls, the model pin and the token budget" "SQL"
+apiBroker -> appState "Broker tickets, llm_calls, the model pin, token budget and fenced durable turn or agent-job routing authority" "SQL"
+apiBroker -> apiAudit "Commits model selections before routed attempts and bounded response identifiers and public-text digests afterward" "in-process"
 
 apiAgentAuthority -> apiMcpSources "MCP passthrough and tool policy for agent sessions" "in-process"
 apiAgentAuthority -> apiWalletAccess "Classifies wallet-access MCP sources" "in-process"
@@ -476,7 +481,7 @@ apiSessionPipeline -> apiProductEvents "Records product events" "in-process"
 
 apiLlmObservability -> wkAnonymize "Anonymizes exported content" "in-process"
 apiLlmObservability -> otlpCollector "Trace export" "HTTPS"
-apiLlmObservability -> appState "llm_calls ledger" "SQL"
+apiLlmObservability -> appState "llm_calls ledger and conversation-owned llm_call_intents" "SQL"
 
 apiProductEvents -> appState "Product events outbox, delivery state and MCP client names" "SQL"
 apiProductEvents -> usageReceiver "Test send" "HTTPS"

@@ -492,6 +492,8 @@ SERVER_INSTRUCTIONS = (
     "Agnes is a self-hosted AI harness for the organization's data, skills, and memory. "
     "Use `catalog` first to discover available tables, then `schema` to "
     "understand columns, `describe` for sample rows, and `query` to run SQL. "
+    'Find named data packages or Collections with `library_list(tab="knowledge", query=...)`, '
+    "then confirm their returned kind and id with `library_show`. "
     "For a business term or metric, read its declared definition first — `glossary_search`, "
     "then `get_semantic_context` — rather than inferring it from table or column names, "
     "and call `validate_semantic_query` before running SQL that touches modeled data. "
@@ -1953,9 +1955,7 @@ RESPONDER_QUEUE_TOOL_NAMES: frozenset[str] = frozenset(
     {"assigned_issues_list", "resolve_assigned_issue", "assigned_issue_awaiting_reporter", "issue_reassign"}
 )
 
-AWAITING_REPORTER_TOOL_NAMES: frozenset[str] = frozenset(
-    {"issue_await_reporter", "assigned_issue_awaiting_reporter"}
-)
+AWAITING_REPORTER_TOOL_NAMES: frozenset[str] = frozenset({"issue_await_reporter", "assigned_issue_awaiting_reporter"})
 
 PARTICIPANT_TOOL_NAMES: frozenset[str] = frozenset(
     {"shared_issues_list", "issue_participant_add", "issue_participant_remove"}
@@ -2262,9 +2262,9 @@ def feature_hidden_tool_names() -> frozenset[str]:
             "artifact_page_convert_media",
         }
     try:
-        from app.switches import switch_value
+        from app.chat.agent_run_cancel import enabled as run_cancel_enabled
 
-        run_cancel_on = bool(switch_value("agent_run_cancel"))
+        run_cancel_on = run_cancel_enabled()
     except Exception:  # noqa: BLE001
         run_cancel_on = False
     if not run_cancel_on:
@@ -5012,7 +5012,7 @@ def register_foundation_tools(
 
     @tool(read_only=False, idempotent=False)
     async def hand_off_to_agent(agent: str, goal: str, context: str = "") -> dict:
-        """Hand work to another of your owner's own agents and carry on: it works on it in the background as your owner, and its result is posted into this conversation when it lands (in a run that holds a task, your task waits and continues with the result: stop at once). Use it when your owner asks you to have another of their agents do something that takes longer than this reply ("ask my data agent to prepare the weekly numbers"); use `delegate_to_agent` only when you need the answer within this reply. `agent` is the other agent's name, slug or id (several or none matching come back as `candidates`); `goal` says what to do and what done looks like; `context` is what it needs to know. Only your owner can hand work off: in a turn someone else started it is refused (`handoff_owner_only`); work handed to you cannot be handed on. After `status: handed_off`, tell your owner in one line and do not offer to check back. Runs without a prompt.
+        """Hand work to another of your owner's own agents and carry on: it works on it in the background as your owner, and its result is posted into this conversation when it lands (in a run that holds a task, your task waits and continues with the result: stop at once). Use it when your owner asks you to have another of their agents do something that takes longer than this reply ("ask my data agent to prepare the weekly numbers"); use `delegate_to_agent` only when you need the answer within this reply. `agent` is the other agent's name, slug or id (several or none matching come back as `candidates`); `goal` says what to do and what done looks like; `context` is what it needs to know. Only your owner can hand work off: in a turn someone else started it is refused (`handoff_owner_only`). Where agent chains are on, you may also hand work to an agent shared with your owner and hand on work handed to you, but never back to an agent already in the chain (`handoff_loop`); otherwise work handed to you cannot be handed on. The first handoff to a given agent returns `status: needs_permission`: your owner allows it once in a card, so tell them in one line and stop. After `status: handed_off`, tell your owner in one line and do not offer to check back. Runs without a prompt.
 
         Args:
             agent: The other agent of your owner, by name, slug or id.
@@ -5041,7 +5041,7 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def agent_handoffs_list(limit: int = 20) -> dict:
-        """Where the work handed between your owner's agents stands, newest first: which agent got what (`goal`), `status` (`queued`, `working`, `retrying`, `done` with the `result`, `failed`) and `status_text`. Use it when your owner asks how handed-off work is going. Free and read-only.
+        """Where the work handed between your owner's agents stands, newest first: which agent got what (`goal`), `status` (`queued`, `working`, `retrying`, `done` with the `result`, `failed`, `waiting_for_permission`, `denied`) and `status_text`. Use it when your owner asks how handed-off work is going. Free and read-only.
 
         Args:
             limit: How many to return, at most 200.
@@ -6935,7 +6935,10 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def library_list(tab: str = "", query: str = "", limit: int = 0, cursor: str = "") -> dict:
-        """Everything you can draw on, grouped as the Library groups it.
+        """Everything you can draw on, grouped as the Library groups it. Find named data packages or
+        Collections with `tab="knowledge"` and `query`, preserve each row's `kind` and `id`, then confirm
+        its exact name with `library_show(kind=..., item_id=...)`. Data packages use `kind="data_package"`
+        and Collections use `kind="files"`; never substitute a Collection for a requested data package.
 
         The unified view across governed data, documents, memory, recipes,
         apps, skills and plugins (agent templates live on Agents, see
@@ -11232,6 +11235,12 @@ def register_foundation_tools(
         this was tracked). ``unknown`` means the engine gave no affirmative sign of a normal
         ending, not that the run succeeded.
 
+        Copilot run costs use recorded physical calls, including calls that
+        arrive after Stop. ``cost_accounting`` is recorded, partial or
+        unavailable; ``cost_complete`` qualifies the known amount. Missing
+        cost is null, and a partial amount is not an invoice total. Legacy
+        runs retain null qualification fields.
+
         A run whose answer went through the agent's run review carries
         ``review``: ``status`` (``reviewed``, or ``failed``/``skipped`` when the
         answer was delivered unreviewed), ``verdicts`` (``approve``/``revise``,
@@ -11287,6 +11296,12 @@ def register_foundation_tools(
         tasks), never message text. ``review`` is the run review of its
         answer, as on ``agent_runs``: verdicts, whether it was revised, the
         reviewer model and its cost, never the reviewer's reasons.
+
+        Copilot ``cost_usd`` and token counts reconcile recorded physical
+        calls after settlement. Check ``cost_accounting`` and
+        ``cost_complete`` before treating the amount as complete: partial
+        retains known usage, while unavailable cost is null. A stopped run
+        can still have recorded costs.
 
         The run's ``session_id`` (set once the run reached a session, including
         a scheduled or trigger-fired run) lists and fetches the files it wrote
@@ -11408,7 +11423,7 @@ def register_foundation_tools(
         further purchases are refused at once) or ``already_cancelled``.
         ``409 run_already_finished`` when it finished on its own first,
         ``409 run_is_chat_turn`` for a chat turn, ``409 feature_disabled`` when
-        the ``agent_run_cancel`` switch is off. ``payments`` lists what the run
+        run cancellation is disabled for ordinary runs. ``payments`` lists what the run
         bought: paid, remaining exposure (signed, not settled), reserved,
         refused.
 
@@ -14506,9 +14521,7 @@ def register_foundation_tools(
 
         artifact_id = await _artifact_id(artifact_id)
         async with _self_call_client() as c:
-            r = await c.get(
-                f"{base_url}/api/artifacts/{_path_segment(artifact_id)}", headers=headers_fn(), timeout=30
-            )
+            r = await c.get(f"{base_url}/api/artifacts/{_path_segment(artifact_id)}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
         artifact = r.json()
         if artifact.get("visibility") != "public" or not artifact.get("url"):

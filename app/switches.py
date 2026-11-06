@@ -1087,6 +1087,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="copilot_conversations",
+        purpose="rollout",
+        issue=6338,
+        introduced="2026-11-05",
+        config_keys=("features", "copilot_conversations"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Enables the Copilot conversation engine with automatic lightweight replies and bounded "
+            "background work. Requires Docker, the selected Copilot harness, Postgres, durable chat turns, "
+            "durable agent jobs and run cancellation. Those switches remain independent; "
+            "this rollout does not override them. Off: no new Copilot model dispatch or background work. "
+            "Enable only after every gateway and worker runs the compatible release."
+        ),
+    ),
+    Switch(
         name="chat_durable_turns",
         purpose="rollout",
         introduced="2026-10-09",
@@ -3117,8 +3137,8 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Team channel answers without the agent's lead-in note: a single line of at most 120 characters "
-            "that starts like an announcement of what the agent is about to do (\"Let me check\", \"I'll look "
-            "at the data\") and is written right before a tool call is left out of the answer posted to the "
+            'that starts like an announcement of what the agent is about to do ("Let me check", "I\'ll look '
+            'at the data") and is written right before a tool call is left out of the answer posted to the '
             "channel; an answer that would be empty without it is posted unchanged. Off: the whole answer is "
             "posted, as before. Read on every tool call."
         ),
@@ -3269,6 +3289,29 @@ SWITCHES: tuple[Switch, ...] = (
             "(`409 handoff_depth_exceeded`); limits in `agent_handoffs.*` and the agents' token budgets. Needs "
             "`autonomous_agent`. Off (the default): the routes answer 404 `agent_handoffs_disabled` and the tools "
             "are hidden. Postgres only. Read on every request."
+        ),
+    ),
+    Switch(
+        name="agent_handoff_chains",
+        purpose="rollout",
+        issue=5721,
+        introduced="2026-11-06",
+        config_keys=("features", "agent_handoff_chains"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agents pass work along in chains: an agent hands work to any agent the person may use, not only the "
+            "owner's own, and an agent that got work may hand part of it on. The first time one agent hands work to "
+            "another, the person allows it once in a card in the conversation; after that it runs on its own. A "
+            "handoff back to an agent already in the chain is refused (`409 handoff_loop`), a chain is at most "
+            "`agent_handoffs.max_chain` agents long, and the chain shows as one line in the chat with a Stop that "
+            "stops every agent in it. Needs `agent_handoffs`. Off (the default): handoffs stay between the owner's "
+            "own agents, cannot be handed on, and the chain routes answer 404 `agent_handoff_chains_disabled`. "
+            "Postgres only. Read on every request."
         ),
     ),
     Switch(

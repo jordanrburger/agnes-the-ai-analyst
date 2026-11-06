@@ -1,0 +1,4 @@
+{
+  "file": "tests/test_apps_runner_sandboxes.py",
+  "exception": "security"
+}

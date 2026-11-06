@@ -29914,6 +29914,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agent-handoff-chains": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Chains
+         * @description Your chains of handed-off work, newest first, narrowed to those started in one conversation (`session_id`) or those one agent took part in (`agent_id`): which agents passed the work on (`agents`, in order, with `openable` false for an agent you cannot open), each step and where the chain stands. Needs `agent_handoff_chains`.
+         */
+        get: operations["list_chains_api_v1_agent_handoff_chains_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-handoff-chains/{chain_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Chain
+         * @description One chain of handed-off work: the agents in order, each step and where it stands. Only the person the chain works for; anyone else gets `404 handoff_chain_not_found`. Needs `agent_handoff_chains`.
+         */
+        get: operations["get_chain_api_v1_agent_handoff_chains__chain_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-handoff-chains/{chain_id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop Chain
+         * @description Stop a whole chain of handed-off work: every agent still working on it or waiting in it stops, handoffs waiting for your permission are dropped, and a note says what was stopped. Only the person the chain works for; anyone else gets `404 handoff_chain_not_found`. Needs `agent_handoff_chains`.
+         */
+        post: operations["stop_chain_api_v1_agent_handoff_chains__chain_id__stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agent-handoffs": {
         parameters: {
             query?: never;
@@ -29923,15 +29983,55 @@ export interface paths {
         };
         /**
          * List Handoffs
-         * @description Work handed between one person's agents, newest first, with where each stands (`status`: `queued`, `working`, `retrying`, `done` with the `result`, `failed`) and the conversation the result goes to. From an agent's run: the handoffs this agent made or got, for its owner only. With a person's own sign-in: all handoffs between their agents.
+         * @description Work handed between one person's agents, newest first, with where each stands (`status`: `queued`, `working`, `retrying`, `done` with the `result`, `failed`, `waiting_for_permission`, `denied`) and the conversation the result goes to. From an agent's run: the handoffs this agent made or got, for its owner only. With a person's own sign-in: all handoffs between their agents.
          */
         get: operations["list_handoffs_api_v1_agent_handoffs_get"];
         put?: never;
         /**
          * Hand Off
-         * @description Hand work to another agent of the same owner and carry on, from a run of the handing agent. `agent` is the other agent's slug, id or name; `goal` says what to do and what done looks like; `context` is what it needs to know. The other agent works on it in the background as a task, as the owner, and its result is posted into the conversation where it was handed off (the owner's private conversation with the handing agent when that was a channel). From a run that holds a task, or an unattended run, the task waits for the result and continues with it (`waiting: true`): stop the run. Only the owner can hand work off: a turn someone else started is refused (`403 handoff_owner_only`). `404 handoff_agent_not_found` (with `candidates`), `403 handoff_agent_not_yours`, `422 handoff_to_self|goal_required|goal_too_long`, `409 handoff_agent_unavailable|handoff_depth_exceeded|handoff_from_answer_run`, `429 handoff_limit_open|handoff_daily_limit|handoff_budget_exhausted`.
+         * @description Hand work to another agent and carry on, from a run of the handing agent. The other agent is one of the same owner, or, with `agent_handoff_chains` on, any agent the person the run works for may use. `agent` is the other agent's slug, id or name; `goal` says what to do and what done looks like; `context` is what it needs to know. The other agent works on it in the background as a task, as the owner, and its result is posted into the conversation where it was handed off (the owner's private conversation with the handing agent when that was a channel). From a run that holds a task, or an unattended run, the task waits for the result and continues with it (`waiting: true`): stop the run. Only the owner can hand work off: a turn someone else started is refused (`403 handoff_owner_only`). `404 handoff_agent_not_found` (with `candidates`), `403 handoff_agent_not_yours`, `422 handoff_to_self|goal_required|goal_too_long`, `409 handoff_agent_unavailable|handoff_depth_exceeded|handoff_from_answer_run`, `429 handoff_limit_open|handoff_daily_limit|handoff_budget_exhausted`. With `agent_handoff_chains` on: the target may be any agent the person may use, handed-off work may be handed on, a first handoff between two agents answers `status: needs_permission` until the person allows it, and `409 handoff_loop|handoff_chain_too_long|handoff_chain_stopped`.
          */
         post: operations["hand_off_api_v1_agent_handoffs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-handoffs/{handoff_id}/allow": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Allow Handoff
+         * @description Allow, once, an agent to hand work to another agent you use; this handoff starts now and later ones between the same two agents start without asking. Only the person the handoff works for, with their own sign-in; anyone else gets `404 handoff_not_found`. A handoff already decided answers `changed: false`. `409 handoff_agent_unavailable` when you can no longer use the receiving agent. Needs `agent_handoff_chains`.
+         */
+        post: operations["allow_handoff_api_v1_agent_handoffs__handoff_id__allow_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-handoffs/{handoff_id}/deny": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Deny Handoff
+         * @description Refuse a handoff that waits for your permission; nothing is handed over, and an agent task waiting for it continues without it. Only the person the handoff works for; anyone else gets `404 handoff_not_found`. Needs `agent_handoff_chains`.
+         */
+        post: operations["deny_handoff_api_v1_agent_handoffs__handoff_id__deny_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -30088,8 +30188,8 @@ export interface paths {
          *     `payments` lists what the run's turn bought: `paid` (settled),
          *     `remaining_exposure` (signed, not yet settled), `reserved` and `refused`;
          *     amounts are shown to the person who funded them and to an Admin, counts
-         *     to everyone else. `409 feature_disabled` while the `agent_run_cancel`
-         *     switch is off; `501` on a DuckDB app-state instance.
+         *     to everyone else. `409 feature_disabled` when run cancellation is disabled
+         *     for ordinary runs; `501` on a DuckDB app-state instance.
          */
         post: operations["cancel_agent_run_api_v1_agent_runs__run_id__cancel_post"];
         delete?: never;
@@ -40020,6 +40120,54 @@ export interface components {
              */
             not_explained: boolean;
         };
+        /**
+         * AgentHandoffCard
+         * @description A permission request or the chain line a handoff post carries.
+         */
+        AgentHandoffCard: {
+            chain?: components["schemas"]["AgentHandoffChain"] | null;
+            /** Handoff Id */
+            handoff_id: string;
+            permission?: components["schemas"]["AgentHandoffPermission"] | null;
+        };
+        /**
+         * AgentHandoffChain
+         * @description The agents a piece of work passed through, in order, and where it stands.
+         */
+        AgentHandoffChain: {
+            /** Agents */
+            agents: components["schemas"]["AgentHandoffChainAgent"][];
+            /** Chain Id */
+            chain_id: string;
+            /** Status */
+            status: string;
+            /** Stoppable */
+            stoppable: boolean;
+        };
+        /**
+         * AgentHandoffChainAgent
+         * @description One agent in a chain of handed-off work; ``openable`` is false for one this reader cannot open.
+         */
+        AgentHandoffChainAgent: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Openable */
+            openable: boolean;
+        };
+        /**
+         * AgentHandoffPermission
+         * @description Whether this reader allowed one agent to hand work to another.
+         */
+        AgentHandoffPermission: {
+            /** From Agent */
+            from_agent: string;
+            /** State */
+            state: string;
+            /** To Agent */
+            to_agent: string;
+        };
         /** AgentIndexCounts */
         AgentIndexCounts: {
             /**
@@ -40227,7 +40375,7 @@ export interface components {
             /** Slug */
             slug: string;
             /** Tabs */
-            tabs: ("about" | "schedules" | "instructions")[];
+            tabs: ("about" | "schedules" | "instructions" | "handoffs")[];
         };
         /** AgentPauseState */
         AgentPauseState: {
@@ -40491,6 +40639,16 @@ export interface components {
              * @default false
              */
             content_withheld: boolean;
+            /**
+             * Cost Accounting
+             * @description Recorded sums committed call prices; partial is only the measured portion; unavailable has no measured cost and cost_usd is null. Null preserves legacy accounting. These are estimates, not invoices.
+             */
+            cost_accounting?: ("recorded" | "partial" | "unavailable") | null;
+            /**
+             * Cost Complete
+             * @description Whether every selected model call has complete priced usage. Null for legacy accounting; a stopped run can still have incomplete cost.
+             */
+            cost_complete?: boolean | null;
             /** Cost Usd */
             cost_usd?: number | null;
             /** Duration Ms */
@@ -40566,7 +40724,7 @@ export interface components {
              */
             context_exhausted: boolean;
             /** Engine */
-            engine?: ("claude-code" | "kai-agent" | "agnes-tools") | null;
+            engine?: ("claude-code" | "copilot" | "kai-agent" | "agnes-tools") | null;
             /** Is Error */
             is_error?: boolean | null;
             /** Local Cause */
@@ -40638,6 +40796,16 @@ export interface components {
              * @default false
              */
             content_withheld: boolean;
+            /**
+             * Cost Accounting
+             * @description Recorded sums committed call prices; partial is only the measured portion; unavailable has no measured cost and cost_usd is null. Null preserves legacy accounting. These are estimates, not invoices.
+             */
+            cost_accounting?: ("recorded" | "partial" | "unavailable") | null;
+            /**
+             * Cost Complete
+             * @description Whether every selected model call has complete priced usage. Null for legacy accounting; a stopped run can still have incomplete cost.
+             */
+            cost_complete?: boolean | null;
             /** Cost Usd */
             cost_usd?: number | null;
             /** Duration Ms */
@@ -41117,7 +41285,7 @@ export interface components {
             is_admin: boolean;
             /**
              * Run Cancel Enabled
-             * @description Whether a running agent run can be stopped on this instance (the `agent_run_cancel` switch).
+             * @description Whether a running agent run can be stopped on this instance.
              * @default false
              */
             run_cancel_enabled: boolean;
@@ -46470,6 +46638,20 @@ export interface components {
             /** Title */
             title?: string | null;
         };
+        /** ChainAgent */
+        ChainAgent: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Openable */
+            openable: boolean;
+        };
+        /** ChainListOut */
+        ChainListOut: {
+            /** Data */
+            data: components["schemas"]["ChainOut"][];
+        };
         /** ChainObservation */
         ChainObservation: {
             /** Balance Usd */
@@ -46478,6 +46660,41 @@ export interface components {
             error: ("chain_mismatch" | "not_configured" | "chain_unavailable") | null;
             /** Observed At */
             observed_at: string | null;
+        };
+        /** ChainOut */
+        ChainOut: {
+            /** Agents */
+            agents: components["schemas"]["ChainAgent"][];
+            /** Chain Id */
+            chain_id: string;
+            /** Session Id */
+            session_id?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "working" | "waiting_for_permission" | "done" | "failed" | "denied" | "stopped" | "queued";
+            /** Steps */
+            steps: components["schemas"]["ChainStep"][];
+            /** Stoppable */
+            stoppable: boolean;
+        };
+        /** ChainStep */
+        ChainStep: {
+            /** Created At */
+            created_at?: string | null;
+            /** Finished At */
+            finished_at?: string | null;
+            /** From Agent */
+            from_agent: string;
+            /** Goal */
+            goal: string;
+            /** Handoff Id */
+            handoff_id: string;
+            /** Status */
+            status: string;
+            /** To Agent */
+            to_agent: string;
         };
         /** ChangesOut */
         ChangesOut: {
@@ -47221,8 +47438,25 @@ export interface components {
             cache_read_tokens: number;
             /** Cache Recorded Messages */
             cache_recorded_messages: number;
+            /**
+             * Cost Accounting
+             * @default recorded
+             * @enum {string}
+             */
+            cost_accounting: "unavailable" | "partial" | "recorded";
+            /**
+             * Cost Complete
+             * @default true
+             */
+            cost_complete: boolean;
+            /**
+             * Cost Source
+             * @default message_tokens
+             * @enum {string}
+             */
+            cost_source: "call_ledger" | "message_tokens";
             /** Cost Usd */
-            cost_usd: number;
+            cost_usd: number | null;
             /** Input Tokens */
             input_tokens: number;
             /** Last Message At */
@@ -47237,9 +47471,14 @@ export interface components {
             messages: number;
             /** Model */
             model?: string | null;
+            /**
+             * Models
+             * @default []
+             */
+            models: string[];
             /** Output Tokens */
             output_tokens: number;
-            priced_as: components["schemas"]["ChatCostPricedAs"];
+            priced_as?: components["schemas"]["ChatCostPricedAs"] | null;
             /** Session Id */
             session_id?: string | null;
             /**
@@ -47266,8 +47505,19 @@ export interface components {
             cache_recorded_messages: number;
             /** Cached Input Share */
             cached_input_share?: number | null;
+            /**
+             * Cost Accounting
+             * @default recorded
+             * @enum {string}
+             */
+            cost_accounting: "unavailable" | "partial" | "recorded";
+            /**
+             * Cost Complete
+             * @default true
+             */
+            cost_complete: boolean;
             /** Cost Usd */
-            cost_usd: number;
+            cost_usd: number | null;
             /** Input Tokens */
             input_tokens: number;
             /** Llm Calls */
@@ -47375,6 +47625,7 @@ export interface components {
          * @description One persisted message; ``sources``, ``files`` and ``artifacts`` ride assistant rows only.
          */
         ChatMessage: {
+            agent_handoff?: components["schemas"]["AgentHandoffCard"] | null;
             agent_question?: components["schemas"]["AgentQuestionCard"] | null;
             /** Artifacts */
             artifacts?: components["schemas"]["ConversationArtifact"][] | null;
@@ -57394,9 +57645,9 @@ export interface components {
             session_id: string;
             /**
              * Status
-             * @constant
+             * @enum {string}
              */
-            status: "handed_off";
+            status: "handed_off" | "needs_permission";
             /** Waiting */
             waiting: boolean;
         };
@@ -57425,7 +57676,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "queued" | "working" | "retrying" | "done" | "failed";
+            status: "queued" | "working" | "retrying" | "done" | "failed" | "waiting_for_permission" | "denied";
             /** Status Text */
             status_text: string;
             /** To Agent */
@@ -64724,6 +64975,7 @@ export interface components {
         };
         /** MessageTextPart */
         MessageTextPart: {
+            steering?: components["schemas"]["SteeringOutcome"] | null;
             /** Text */
             text: string;
             /**
@@ -67470,6 +67722,15 @@ export interface components {
             updated_at?: string | null;
             /** User Id */
             user_id: string;
+        };
+        /** PermissionDecisionOut */
+        PermissionDecisionOut: {
+            /** Changed */
+            changed: boolean;
+            /** Handoff Id */
+            handoff_id: string;
+            /** State */
+            state: string;
         };
         /** PermissionRefreshJob */
         PermissionRefreshJob: {
@@ -71353,6 +71614,8 @@ export interface components {
         };
         /** RunCard */
         RunCard: {
+            /** Background Updates */
+            background_updates?: components["schemas"]["RunCardBackgroundUpdate"][];
             /** Body */
             body?: string | null;
             /**
@@ -71397,6 +71660,27 @@ export interface components {
             /** Superseded By Run Id */
             superseded_by_run_id?: string | null;
             task?: components["schemas"]["RunCardTask"] | null;
+        };
+        /** RunCardBackgroundUpdate */
+        RunCardBackgroundUpdate: {
+            /** Child Turn Id */
+            child_turn_id?: string | null;
+            /**
+             * Phase
+             * @enum {string}
+             */
+            phase: "queued" | "initial" | "running";
+            /** Reason */
+            reason?: ("too_late" | "owner_changed" | "delivery_unconfirmed" | "unavailable" | "outcome_not_recorded" | "update_stopped") | null;
+            /** Run Id */
+            run_id: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "requested" | "delivered" | "rejected" | "unconfirmed";
+            /** Update Id */
+            update_id: string;
         };
         /** RunCardError */
         RunCardError: {
@@ -71714,6 +71998,16 @@ export interface components {
              * @default false
              */
             content_withheld: boolean;
+            /**
+             * Cost Accounting
+             * @description Recorded sums committed call prices; partial is only the measured portion; unavailable has no measured cost and cost_usd is null. Null preserves legacy accounting. These are estimates, not invoices.
+             */
+            cost_accounting?: ("recorded" | "partial" | "unavailable") | null;
+            /**
+             * Cost Complete
+             * @description Whether every selected model call has complete priced usage. Null for legacy accounting; a stopped run can still have incomplete cost.
+             */
+            cost_complete?: boolean | null;
             /** Cost Usd */
             cost_usd?: number | null;
             /** Duration Ms */
@@ -77280,6 +77574,20 @@ export interface components {
             /** Ws Url */
             ws_url: string;
         };
+        /** SteeringOutcome */
+        SteeringOutcome: {
+            /** Client Msg Id */
+            client_msg_id: string;
+            /** Reason */
+            reason?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "requested" | "delivered" | "rejected" | "unconfirmed";
+            /** Turn Id */
+            turn_id: string;
+        };
         /** StoreCredentialsBody */
         StoreCredentialsBody: {
             /** Access Key */
@@ -80194,7 +80502,7 @@ export interface components {
          * @description One tracked turn of a conversation when durable chat turns are on.
          *     `state` is `queued`, `running`, `stale` (its owner stopped renewing),
          *     `quiescing` (its sandbox is being stopped before input is accepted) or the
-         *     turn's outcome (`completed`, `failed`, `interrupted`, `not_answered`);
+         *     turn's outcome (`completed`, `stopped`, `failed`, `interrupted`, `not_answered`);
          *     `exec_state` and `evidence` are the execution lifecycle and completion
          *     proof that the outcome is separate from. `stop` is `requested` once a Stop
          *     was asked for, `confirmed` only when the turn's execution is proven over and
@@ -146754,6 +147062,148 @@ export interface operations {
             };
         };
     };
+    list_chains_api_v1_agent_handoff_chains_get: {
+        parameters: {
+            query?: {
+                session_id?: string | null;
+                agent_id?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChainListOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_chain_api_v1_agent_handoff_chains__chain_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                chain_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChainOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stop_chain_api_v1_agent_handoff_chains__chain_id__stop_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                chain_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChainOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_handoffs_api_v1_agent_handoffs_get: {
         parameters: {
             query?: {
@@ -146823,6 +147273,100 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HandoffOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    allow_handoff_api_v1_agent_handoffs__handoff_id__allow_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                handoff_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PermissionDecisionOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    deny_handoff_api_v1_agent_handoffs__handoff_id__deny_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                handoff_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PermissionDecisionOut"];
                 };
             };
             /** @description Not authenticated */

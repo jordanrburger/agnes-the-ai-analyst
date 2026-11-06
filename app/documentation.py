@@ -365,6 +365,12 @@ def _gate_company_decisions() -> bool:
     return company_decisions_available()
 
 
+def _gate_copilot_background_runs() -> bool:
+    from app.chat.copilot_background_runs import enabled
+
+    return enabled()
+
+
 #: ``requires:`` values → the predicate that draws that feature's nav entry
 #: (``app/web/router.py::_chrome_ctx``). A closed set: an unknown value in a
 #: page's front matter fails the load test rather than hiding the page.
@@ -428,6 +434,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "push_notifications": _gate_push_notifications,
     "semantic_annotations": _gate_semantic_annotations,
     "company_decisions": _gate_company_decisions,
+    "copilot_conversation_background_runs": _gate_copilot_background_runs,
     "product_events": _gate_product_events,
     "ops_export": _gate_ops_export,
     "knowledge": _gate_knowledge,

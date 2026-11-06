@@ -205,6 +205,7 @@ server = [
     "cachetools>=5.3.0",
     # Claude agent SDK for in-process chat sessions
     "claude-agent-sdk>=0.2.163,<0.3.0",
+    "github-copilot-sdk==1.0.28",
     # Per-IP rate limiting on auth endpoints (#45). In-process counters by
     # default — fine for single-replica deploys. Multi-replica rollouts
     # (`coordination.backend=redis`) automatically point slowapi's

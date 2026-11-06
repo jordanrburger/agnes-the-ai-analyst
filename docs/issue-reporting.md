@@ -142,6 +142,13 @@ the report. Its second line is the news and the report's tracker key (or
   do. When one ticket appears twice in a batch, the status before the first
   change is compared with the status after the last.
 
+A report the support tracker resolved shows who resolved it there, on the
+reporter's report sheet and in the admin panel's "Resolved by" line: the
+person's name, or **Automation** when a tracker automation closed it. The
+tracker sends the name with the resolution (`resolved_by` on
+`/api/support/changes`); a report resolved before it did, or by a sender that
+does not know, shows no name until the tracker pushes it again.
+
 A push that carries both a support reply and one of those changes is one
 notification, named after the change: a resolution nearly always comes with
 a closing comment, so naming the reply would hide almost every resolution,

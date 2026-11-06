@@ -59,6 +59,7 @@ from src.repositories import (
 from src.repositories.client_sessions_pg import identity_of
 from src.repositories.session_annotations_pg import AnnotationVersionMismatch, canonical_tags
 from src.repositories.session_saved_views_pg import SavedViewLimitReached
+from src.routed_usage import UNPRICED_MODELS
 from src.session_listing import (
     MAX_SEARCH_TERM_LENGTH,
     MIN_SEARCH_TERM_LENGTH,
@@ -189,10 +190,16 @@ def _token_counts(row: dict) -> dict[str, int]:
 def _cost_basis_of(model: str | None) -> str:
     """`primary_model` when the price table recognized this session's model,
     `default_rate` when it fell back to the guardrail tier."""
-    return _COST_BASIS if resolve_price_key(model) else _COST_BASIS_DEFAULT
+    return (
+        "unavailable"
+        if model in UNPRICED_MODELS
+        else (_COST_BASIS if resolve_price_key(model) else _COST_BASIS_DEFAULT)
+    )
 
 
-def _cost_of(model: str | None, counts: dict[str, int], long_prompt: dict[str, int] | None = None) -> float:
+def _cost_of(model: str | None, counts: dict[str, int], long_prompt: dict[str, int] | None = None) -> float | None:
+    if model in UNPRICED_MODELS:
+        return None
     long_counts = _token_counts(long_prompt or {})
     return aggregate_cost_usd(
         model=model,
@@ -201,11 +208,12 @@ def _cost_of(model: str | None, counts: dict[str, int], long_prompt: dict[str, i
     )
 
 
-def _split_pricing(split: list[dict]) -> tuple[float, str, str | None, list[dict]]:
+def _split_pricing(split: list[dict]) -> tuple[float | None, str, str | None, list[dict]]:
     models = []
     keys: list[str] = []
     guessed = False
     total = 0.0
+    complete = True
     for part in split:
         counts = _token_counts(part)
         key = resolve_price_key(part.get("model"))
@@ -213,16 +221,19 @@ def _split_pricing(split: list[dict]) -> tuple[float, str, str | None, list[dict
         if key and key not in keys:
             keys.append(key)
         raw = _cost_of(part.get("model"), counts, part.get("long_prompt"))
-        total += raw
+        complete = complete and raw is not None
+        total += raw or 0.0
         models.append(
             {
                 "model": part.get("model"),
                 "priced_as": key,
                 "total_tokens": sum(counts.values()),
-                "cost_usd": round(raw, 6),
+                "cost_usd": round(raw, 6) if raw is not None else None,
             }
         )
     cost = round(total, 6)
+    if not complete:
+        return None, "unavailable", None, models
     if guessed:
         return cost, _COST_BASIS_DEFAULT, None, models
     return cost, _COST_BASIS_PER_MODEL, " + ".join(keys), models
@@ -247,7 +258,8 @@ def _tokens_and_cost(row: dict) -> tuple[int | None, float | None]:
     total = sum(counts.values())
     if total == 0:
         return None, None
-    return total, round(_cost_of(row.get("primary_model"), counts), 6)
+    cost = _cost_of(row.get("primary_model"), counts)
+    return total, round(cost, 6) if cost is not None else None
 
 
 def _window_cost_basis(measured: int, default_priced: int, per_model_sessions: int) -> str:
@@ -335,6 +347,7 @@ def _trend_points(
             "tool_errors": 0,
             "tokens": 0,
             "cost_usd": 0.0,
+            "priceable": True,
         }
 
     def _key(g: dict) -> str:
@@ -351,14 +364,18 @@ def _trend_points(
         if priced is None:
             counts = _token_counts(g)
             point["tokens"] += sum(counts.values())
-            point["cost_usd"] += _cost_of(g.get("model"), counts)
+            cost = _cost_of(g.get("model"), counts)
+            point["priceable"] = point["priceable"] and cost is not None
+            point["cost_usd"] += cost or 0.0
 
     for g in priced or []:
         key = _key(g)
         point = by_bucket.setdefault(key, _blank(key))
         counts = _token_counts(g)
         point["tokens"] += sum(counts.values())
-        point["cost_usd"] += _cost_of(g.get("model"), counts, g.get("long_prompt"))
+        cost = _cost_of(g.get("model"), counts, g.get("long_prompt"))
+        point["priceable"] = point["priceable"] and cost is not None
+        point["cost_usd"] += cost or 0.0
 
     if since is not None:
         edge = _floor_bucket(until or datetime.now(UTC), unit)
@@ -372,7 +389,8 @@ def _trend_points(
     for p in by_bucket.values():
         # Sessions that ran but were never measured: the bucket's cost is
         # unknown, and saying so is the whole point of `measured_sessions`.
-        cost = None if (p["sessions"] and not p["measured_sessions"]) else round(p["cost_usd"], 6)
+        priceable = p.pop("priceable")
+        cost = None if not priceable or (p["sessions"] and not p["measured_sessions"]) else round(p["cost_usd"], 6)
         points.append(dict(p, cost_usd=cost))
     points.sort(key=lambda p: p["t"])
     return points
@@ -1161,7 +1179,8 @@ def kpis(
     tokens_total = sum(sum(_token_counts(g).values()) for g in by_model)
     trend_unit = _trend_unit(since_minutes)
     priced = repo.sessions_priced_token_groups(filters, unit=trend_unit)
-    cost_total = sum(_cost_of(g.get("model"), _token_counts(g), g.get("long_prompt")) for g in priced)
+    costs = [_cost_of(g.get("model"), _token_counts(g), g.get("long_prompt")) for g in priced]
+    cost_total = sum(cost for cost in costs if cost is not None) if all(cost is not None for cost in costs) else None
 
     # How many SESSIONS in the window carry usage at all. The rows already
     # price a session with no counters to `None`; summing the same sessions
@@ -1185,6 +1204,8 @@ def kpis(
     default_priced = basis_counts["default_priced_sessions"]
     per_model_sessions = basis_counts["per_model_sessions"]
     window_basis = _window_cost_basis(measured, default_priced, per_model_sessions)
+    if cost_total is None:
+        window_basis = "unavailable"
     unmeasured = max(sessions_seen - measured, 0)
     coverage = "complete" if not unmeasured else ("partial" if measured else "none")
 
@@ -1236,7 +1257,7 @@ def kpis(
         "tool_errors_total": k["tool_errors_total"],
         "tool_error_rate": round(error_rate, 4),
         "tokens_total": tokens_total,
-        "cost_usd_total": None if coverage == "none" else round(cost_total, 6),
+        "cost_usd_total": None if coverage == "none" or cost_total is None else round(cost_total, 6),
         "session_coverage": coverage,
         "measured_sessions": measured,
         "unmeasured_sessions": unmeasured,
@@ -2091,6 +2112,9 @@ def _turn_costs(turns: list[dict], recorded_elsewhere: Collection[str] = (), *, 
         if _str_or_none(turn.get("uuid")) in recorded_elsewhere:
             continue
         model = _str_or_none(msg.get("model"))
+        if model in UNPRICED_MODELS:
+            current["priceable"] = False
+            continue
         if resolve_price_key(model) is None:
             current["priceable"] = False
         current["priced"] = True

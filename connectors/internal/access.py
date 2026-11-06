@@ -558,8 +558,15 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "created_at": "When it was filed.",
             "updated_at": "Last change of any field.",
             "last_activity_at": "Last comment or status change — the column to sort by for 'what is new'.",
-            "resolved_at": "When an admin resolved it.",
-            "resolved_by": "Admin who resolved it.",
+            "resolved_at": "When it was resolved, on this instance or on the support tracker.",
+            "resolved_by": (
+                "Who resolved it on this instance. NULL when the support tracker resolved it: see external_resolved_by."
+            ),
+            "external_resolved_by": (
+                "Who resolved it on the support tracker, as the tracker names them: a person's name, "
+                "or 'Automation' for a tracker automation. NULL when the report is not resolved there "
+                "or the tracker did not say."
+            ),
             "resolution_note": "What the admin wrote when resolving.",
             "webhook_delivered_at": "When the operator webhook accepted the summary; NULL means not configured or delivery failed.",
         },

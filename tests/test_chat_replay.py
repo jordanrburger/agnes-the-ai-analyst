@@ -338,7 +338,7 @@ class _RouteWS:
     def __init__(self, manager: ChatManager) -> None:
         self.sent: list[dict] = []
         self.closed: Optional[tuple[int, str]] = None
-        self.app = types.SimpleNamespace(state=types.SimpleNamespace(chat_manager=manager))
+        self.app = types.SimpleNamespace(state=types.SimpleNamespace(chat_manager=manager, chat_repo=manager._repo))
 
     async def accept(self) -> None:
         pass
@@ -397,8 +397,8 @@ class TestWsReconnectIntegration:
             replayed_types = [(f.get("type"), f.get("seq")) for f in ws2.sent if f.get("type") != "ready"]
             assert replayed_types == [("token", 3), ("token", 4), ("done", 5)]
             assert [f.get("text") for f in ws2.sent if f.get("type") == "token"] == ["b", "c"]
-            ready_index = next(i for i, f in enumerate(ws2.sent) if f["type"] == "ready")
-            assert ready_index == len(ws2.sent) - 1, "ready frame must be last (turn_buffer empty, nothing to add)"
+            assert [f["type"] for f in ws2.sent] == ["token", "token", "done", "ready", "ready"]
+            assert ws2.sent[-1] == {"type": "ready", "steering_supported": False}
             assert ws2.closed is None
 
             await manager.kill(s.id, reason="test_done")
@@ -473,9 +473,9 @@ class TestWsReconnectIntegration:
             ws = _RouteWS(manager)
             await chat_mod.ws_stream(ws, s.id, ticket, last_seq=0)
 
-            # Only the fresh `ready` frame from attach()/_seat_sink — no
-            # full_refresh, no replayed tokens (there weren't any anyway).
-            assert [f["type"] for f in ws.sent] == ["ready"]
+            assert [f["type"] for f in ws.sent] == ["ready", "ready"]
+            assert ws.sent[0]["seq"] == 1
+            assert ws.sent[-1] == {"type": "ready", "steering_supported": False}
 
             await manager.kill(s.id, reason="test_done")
             handle.emit_eof()

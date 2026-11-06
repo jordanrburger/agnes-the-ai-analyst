@@ -49,6 +49,12 @@ With no agents yet, [Agents](/agents) explains what they are. Describe a job
 in a sentence and **Build it** opens the builder with your sentence ready
 to send, or start from one of the templates shown below it.
 
+## Creating an agent in conversation
+
+When your administrator has enabled this feature, you can ask {{ brand }} in your own web conversation to create a named agent: “Create an Invoice Helper that checks late invoices using my finance resources.” Describe its lasting responsibility and the data and connections it should use. {{ brand }} saves the agent and gives you a link to its ongoing conversation. You can return to it from [Agents](/agents).
+
+The new agent uses only the resources both you and the agent helping you can already access, narrowed to what you explicitly attach. Creation does not add a schedule or approve unattended actions. A shared conversation, delegated agent or scheduled run cannot create agents for you.
+
 ## Building an agent
 
 Open [Agents](/agents) and choose **+** (New agent). One window opens:
@@ -66,8 +72,10 @@ leaving before then keeps nothing and asks nothing unless you typed something.
 You have one ongoing conversation with each agent, the same one every time you
 open it. Opening an agent you have not talked to yet shows its greeting and an
 empty message box; if it is yours and runs on a schedule, its recent results
-show there too. The conversation starts with your first message. It is never
-replaced or archived. For a clean slate, start a plain chat with {{ brand }}.
+show there too. Opening the agent prepares its conversation while you write;
+it does not send a message or start a scheduled run. The conversation starts
+with your first message. It is never replaced or archived. For a clean slate,
+start a plain chat with {{ brand }}.
 
 An open agent keeps its actions in its header. If it is yours, **Share…** sits next
 to **More actions**, which holds **Edit agent**, **Save as template…**,
@@ -267,6 +275,20 @@ can also call an agent. See [Calling an agent](/documentation/voice-calls).
   A deleted schedule stops future runs; a run already queued or running
   finishes and the run history stays. Pausing and deleting also work while the
   agent is paused.
+
+**Results in your conversation.** When automatic scheduled results are enabled,
+a successful check saves its final answer in your main conversation with the
+agent, even while the chat is closed. You can ask about that result in your next
+message. Delivery reuses the saved answer; it does not ask the AI to generate it
+again. Automatic result delivery stays inside Agnes.
+
+You see one saved result if delivery has to retry. Earlier progress updates
+remain separate. The saved message replaces its temporary result card once it
+loads; **Show in chat** finds that message, and **Copy answer** and **Save as
+artifact** act on the result itself. Reloading keeps the saved result and its
+link to the run. If posting is delayed, the completed run
+still keeps its answer in **Run details**. A posting problem does not repeat
+the check.
 
 **When a schedule needs you.** A scheduled run that failed, asked you a question
 or had a tool call refused while nobody was watching adds to the count beside
@@ -976,6 +998,11 @@ what happened — stopped, stop requested, already finished, or already stopped 
 and lists what the run bought. Amounts appear only if you funded those
 purchases or are an Admin; otherwise you see how many there were. A run whose
 stop is not confirmed yet is marked **stop requested**.
+
+The run's model cost can still be partial after it stops. **Recorded so far
+(partial)** shows only the usage already measured; it can update when a model
+call's final usage arrives. **Cost unavailable** means no cost has been
+measured yet. These figures are estimates, not invoices.
 
 **Limits a script runs into.** Every run opens a conversation, and conversations
 are limited per person, across every surface — see
