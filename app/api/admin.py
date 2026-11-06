@@ -8761,6 +8761,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "ordinary text."
             ),
         },
+        "chat_merge_follow_ups_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_merge_follow_ups_enabled", False),
+            "hint": (
+                "Answer follow-up messages together: a web chat message sent while the agent is answering stops "
+                "that answer at the next safe point, and the agent answers the earlier and the new messages "
+                "in one reply. OFF: every message gets its own answer, one after another."
+            ),
+        },
         "autonomous_agent_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "autonomous_agent_enabled", False),
