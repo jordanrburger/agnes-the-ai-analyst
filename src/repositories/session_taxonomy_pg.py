@@ -43,7 +43,11 @@ def not_private_sql(alias: str) -> str:
     return (
         f"NOT EXISTS (SELECT 1 FROM chat_sessions cs WHERE {alias}.source = 'chat' AND cs.id = {alias}.thread_id "
         "AND cs.private_since IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM private_client_sessions pc "
-        f"WHERE {alias}.source = 'analyst' AND pc.client_session_id = {alias}.thread_id)"
+        f"WHERE {alias}.source = 'analyst' AND pc.client_session_id = {alias}.thread_id AND pc.user_id = coalesce("
+        "(SELECT pf.user_id FROM session_facets pf WHERE pf.source = 'analyst' "
+        f"AND pf.thread_id = {alias}.thread_id), "
+        "(SELECT min(ps.owner_user_id) FROM client_sessions ps WHERE ps.client IN ('claude_code', 'codex') "
+        f"AND ps.client_session_id = {alias}.thread_id), pc.user_id))"
     )
 
 

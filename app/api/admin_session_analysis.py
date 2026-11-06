@@ -1030,6 +1030,15 @@ def _store_record(thread_id: str) -> ConversationRecord | None:
 
 
 def _locate_analyst_record(thread_id: str) -> ConversationRecord | None:
+    from services.session_processors.telemetry_merge import marked_private
+
+    record = _locate_readable_analyst_record(thread_id)
+    if record is None or marked_private(record.user_id, [record.thread_id]):
+        return None
+    return record
+
+
+def _locate_readable_analyst_record(thread_id: str) -> ConversationRecord | None:
     """Reassemble the analyst-corpus ``ConversationRecord`` for ``thread_id``
     from the JSONL still on disk, or ``None`` when it cannot be found.
 

@@ -5,6 +5,7 @@ from src.corporate_memory.scope import MemoryReader
 import logging
 import time
 from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -349,6 +350,7 @@ def capture_signals(
     arrived_at: datetime | None = None,
     deadline: float | None = None,
     repo_factory: Callable[[], Any] | None = None,
+    withheld: Callable[[], AbstractContextManager[bool]] | None = None,
 ) -> CaptureStatus:
     repo = _repo(repo_factory)
     if repo is None:
@@ -362,19 +364,23 @@ def capture_signals(
         )
     row_model = extractor_model(extractor) or model
     try:
-        stored = store_signals(
-            repo,
-            source=record.source,
-            thread_id=record.thread_id,
-            conversation_end=record.conversation_end,
-            prompt_version=prompt_version,
-            rows=[draft.to_row(record, model=row_model) for draft in dispatch.organisation],
-            knowledge_signals=dispatch.ledger,
-            agent_rows=[
-                {**draft.to_row(record, model=row_model), "content_hash": content_hash(draft.statement)}
-                for draft in dispatch.lessons
-            ],
-        )
+        with withheld() if withheld else nullcontext(False) as private:
+            if private:
+                logger.info("memory-signals: %s/%s is private, storing nothing", record.source, record.thread_id)
+                return CaptureStatus.STALE
+            stored = store_signals(
+                repo,
+                source=record.source,
+                thread_id=record.thread_id,
+                conversation_end=record.conversation_end,
+                prompt_version=prompt_version,
+                rows=[draft.to_row(record, model=row_model) for draft in dispatch.organisation],
+                knowledge_signals=dispatch.ledger,
+                agent_rows=[
+                    {**draft.to_row(record, model=row_model), "content_hash": content_hash(draft.statement)}
+                    for draft in dispatch.lessons
+                ],
+            )
     except Exception as exc:
         logger.exception("memory-signals: could not store the signals of %s/%s", record.source, record.thread_id)
         return _record_incomplete(
@@ -473,6 +479,7 @@ def capture_memory_signals(
     arrived_at: datetime | None = None,
     deadline: float | None = None,
     repo_factory: Callable[[], Any] | None = None,
+    withheld: Callable[[], AbstractContextManager[bool]] | None = None,
 ) -> CaptureStatus:
     if facets.prompt_version not in FACET_VERSIONS:
         return CaptureStatus.OFF
@@ -485,6 +492,7 @@ def capture_memory_signals(
         arrived_at=arrived_at,
         deadline=deadline,
         repo_factory=repo_factory,
+        withheld=withheld,
     )
 
 
@@ -574,6 +582,7 @@ def retry_capture(
     arrived_at: datetime | None = None,
     deadline: float | None = None,
     repo_factory: Callable[[], Any] | None = None,
+    withheld: Callable[[], AbstractContextManager[bool]] | None = None,
 ) -> CaptureStatus:
     return capture_signals(
         record,
@@ -584,4 +593,5 @@ def retry_capture(
         arrived_at=arrived_at,
         deadline=deadline,
         repo_factory=repo_factory,
+        withheld=withheld,
     )

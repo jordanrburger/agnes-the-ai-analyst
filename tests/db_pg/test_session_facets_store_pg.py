@@ -763,3 +763,93 @@ def test_a_refused_upload_is_analysed_under_its_own_key_and_leaves_the_owners_ro
 
     located = _locate_analyst_record(f"u-mal/{name}")
     assert located is not None and located.user_id == "u-mal" and located.thread_id == f"u-mal/{name}"
+
+
+class _MarkingExtractor(_SignalExtractor):
+    def __init__(self, marks: dict[tuple[str, str], str]) -> None:
+        super().__init__()
+        self.marks = marks
+
+    def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, *, timeout_s=None):
+        for (call, phrase), session_id in list(self.marks.items()):
+            if call == schema_name and phrase in prompt:
+                del self.marks[(call, phrase)]
+                _mark_private(session_id)
+        return super().extract_json(prompt, max_tokens, json_schema, schema_name, system, timeout_s=timeout_s)
+
+
+def test_a_mark_that_lands_during_either_llm_call_leaves_no_facet_and_no_signal(store, tmp_path, monkeypatch):
+    from services.session_processors.facets import FacetsProcessor
+    from services.session_processors.facets_store import run_facets_tick
+    from src.repositories import session_facets_repo
+
+    monkeypatch.setattr(
+        "src.corporate_memory.capture.get_memory_config", lambda: {"enabled": True, "approval_policy": "review"}
+    )
+    for session_id in ("sess-facets-race", "sess-signal-race", "sess-open"):
+        _store_session(
+            store,
+            [
+                ("logs", claude_prompt_batch(session_id, f"how many on bench in {session_id}?")),
+                (
+                    "logs",
+                    claude_prompt_batch(
+                        session_id,
+                        "No - bench is the is_bench flag.",
+                        attrs={"prompt.id": f"{session_id}-2", "event.timestamp": "2026-10-04T08:05:00Z"},
+                    ),
+                ),
+            ],
+        )
+    _settle(store)
+    extractor = _MarkingExtractor(
+        {
+            ("conversation_facets", "in sess-facets-race?"): "sess-facets-race",
+            ("memory_signal", "in sess-signal-race?"): "sess-signal-race",
+        }
+    )
+    processor = FacetsProcessor(
+        extractor=extractor, model="scripted-test-model", repo_factory=session_facets_repo, knowledge_signals=True
+    )
+
+    run_facets_tick(None, processor, max_sessions_per_run=20, session_data_dir=tmp_path / "user_sessions")
+
+    with store.connect() as conn:
+        facets = conn.execute(sa.text("select thread_id from session_facets order by 1")).scalars().all()
+        signals = conn.execute(sa.text("select thread_id from memory_signals order by 1")).scalars().all()
+    assert extractor.marks == {}
+    assert facets == ["sess-open"] and signals == ["sess-open"]
+
+
+def test_a_mark_counts_only_for_the_sessions_owner_and_keeps_its_upload_unread(store, tmp_path):
+    from app.api.admin_sessions import _private_files, _private_upload
+    from services.session_processors.facets_store import run_facets_tick
+    from src.repositories import client_sessions_repo, session_facets_repo, users_repo
+
+    users_repo().create("u-mal", "mal@example.com", "Mal")
+    client_sessions_repo().mark_private("sess-hide", "u-mal")
+    _store_session(store, [("logs", claude_prompt_batch("sess-hide", "invented question by anna"))])
+    client_sessions_repo().mark_private("file-marked", "u-anna")
+    turns = [
+        {
+            "type": "user",
+            "sessionId": "file-marked",
+            "timestamp": "2026-10-04T08:00:00Z",
+            "message": {"role": "user", "content": "invented private upload"},
+        }
+    ]
+    _write_file(tmp_path, "file-marked.jsonl", turns)
+    _settle(store)
+    extractor = _Extractor()
+
+    run_facets_tick(None, _processor(extractor), max_sessions_per_run=10, session_data_dir=tmp_path / "user_sessions")
+
+    assert len(extractor.prompts) == 1 and "invented private upload" not in extractor.prompts[0]
+    assert session_facets_repo().get("analyst", "sess-hide") is not None
+    assert [row["thread_id"] for row in session_facets_repo().iter_text_facets()] == ["sess-hide"]
+    assert _private_upload("u-anna", turns) and not _private_upload("u-mal", turns)
+    rows = [
+        {"session_file": "u-anna/file-marked.jsonl", "user_id": "u-anna", "session_id": "file-marked"},
+        {"session_file": "u-mal/other.jsonl", "user_id": "u-mal", "session_id": "file-marked"},
+    ]
+    assert _private_files(rows) == {"u-anna/file-marked.jsonl"}

@@ -1864,7 +1864,10 @@ the page that printed it.
 `identity`, `subagent_tokens` and `os_type` (the client's `os.type` resource
 attribute, `darwin`, `linux` or `windows`; `null` unless the session arrived as
 telemetry and the client sent it). `transcript`, `download` and `search` read
-a telemetry session from the session store when no file exists. The
+a telemetry session from the session store when no file exists. An uploaded
+file whose session its owner marked private is not shown: `transcript` and
+`download` answer `403 transcript_private`, and `search` shows no snippet from
+it. The
 `client-session-projection` job builds these rows from the received events.
 An unassigned session is listed and counted by the sessions browser but is
 excluded from adoption and digest reads, which require an owner.

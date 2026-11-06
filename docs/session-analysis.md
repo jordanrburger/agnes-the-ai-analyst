@@ -678,6 +678,26 @@ server pipeline of its own: the workspace's session-start hook runs the existing
 - **Analysis:** `analysis_candidates` skips a session its owner marked private, so
   it costs no call, not even for a slash command, and leaves no facet row or memory
   signal.
+
+A private mark always wins over analysis that is already under way, for uploads
+and telemetry alike:
+
+- **Before the call.** `FacetsProcessor.analyse` skips a conversation its owner
+  marked private, so an uploaded file of a marked session costs no call either.
+- **During the call.** The facet row and the memory signals are stored while
+  holding the session's private-mark lock, after checking the mark again. A mark
+  that lands during the facets call or the memory call leaves no facet row and no
+  signal; one that lands after the store is erased by the mark's own purge.
+- **Only the owner's mark counts.** A mark hides a conversation only when it was
+  made by the person the conversation is attributed to (its facet row's `user_id`,
+  else the session store's owner). A mark someone else made on a session id they
+  do not own hides nothing.
+- **The file on disk.** A private mark leaves an uploaded file on disk, so every
+  reader of one checks the mark first. The facets driver, the admin
+  re-extraction and the extraction view, `GET
+  /api/admin/sessions/{username}/{session_file}/transcript` and its `download`
+  answer `403 transcript_private`. The sessions search shows no snippet of a
+  marked file, and embeddings (`iter_text_facets`) leave the row out.
 - **How the CLI learns it:** the switch is advertised as the
   `telemetry-honours-content-export` token of `X-Agnes-Accepts`, cached by
   `agnes update`. Without the token (switch off, or an older server) no Claude Code
