@@ -22851,7 +22851,10 @@ async def run_retention_prune(
     Every trail's window comes from ``retention.<trail>_days`` in
     ``instance.yaml``, except ``client_sessions``, which follows
     ``retention.session_transcripts_days``, and ``telemetry_batches`` and
-    ``otlp_inbox``, which are fixed at 7 days and always run. A configured
+    ``otlp_inbox``, which are fixed at 7 days and always run, and
+    ``session_analysis_orphans``, which always runs and deletes the facets,
+    memory signals and proposal evidence of a store session whose source is
+    gone, once that analysis is 7 days old. A configured
     window defaults to 0 (keep forever) — nothing is pruned until an admin explicitly sets one — except
     ``web_journeys``, which defaults to 90 days: its rows hold only timings,
     never content or a user id, so a bounded default is the safer one.
@@ -22876,7 +22879,12 @@ async def run_retention_prune(
         get_sync_history_retention_days,
         get_web_journey_retention_days,
     )
-    from src.audit_retention import NOTIFICATION_RETENTION_DAYS, TELEMETRY_BATCH_RETENTION_DAYS, run_retention_sweep
+    from src.audit_retention import (
+        NOTIFICATION_RETENTION_DAYS,
+        SESSION_ANALYSIS_ORPHAN_GRACE_DAYS,
+        TELEMETRY_BATCH_RETENTION_DAYS,
+        run_retention_sweep,
+    )
 
     windows = {
         "sync_history": get_sync_history_retention_days(),
@@ -22890,6 +22898,7 @@ async def run_retention_prune(
         "client_sessions": get_session_transcripts_retention_days(),
         "telemetry_batches": TELEMETRY_BATCH_RETENTION_DAYS,
         "otlp_inbox": TELEMETRY_BATCH_RETENTION_DAYS,
+        "session_analysis_orphans": SESSION_ANALYSIS_ORPHAN_GRACE_DAYS,
         "notifications": NOTIFICATION_RETENTION_DAYS,
     }
     result = await run_in_threadpool(run_retention_sweep, windows)
