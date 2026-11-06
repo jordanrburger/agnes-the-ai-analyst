@@ -9246,6 +9246,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "point. OFF by default. Takes effect on the next page load."
             ),
         },
+        "short_answers": {
+            "kind": "bool",
+            "default": _flag_default("features", "short_answers", False),
+            "hint": (
+                "Shorter chat answers: the shipped workspace prompt tells the default agent to lead with the answer "
+                "and stay under about 120 words unless asked for detail. OFF by default. Takes effect on the next "
+                "chat session."
+            ),
+        },
         "semantic_drafter_access": {
             "kind": "bool",
             "default": _flag_default("features", "semantic_drafter_access", False),

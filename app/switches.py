@@ -241,6 +241,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="short_answers",
+        purpose="rollout",
+        issue=6725,
+        introduced="2026-11-06",
+        config_keys=("features", "short_answers"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The shipped workspace prompt gains a \"How to answer\" section: the default chat agent leads with the "
+            "answer, stays under about 120 words unless asked for detail, and drops process narration, repeated "
+            "table contents and closing summaries. Off: the section is not rendered."
+        ),
+    ),
+    Switch(
         name="semantic_drafter_access",
         purpose="rollout",
         issue=6583,

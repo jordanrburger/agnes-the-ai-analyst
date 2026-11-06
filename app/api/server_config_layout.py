@@ -3816,6 +3816,16 @@ FIELDS: dict[str, _Field] = {
         "unit": "requests",
         "help": "How many decision requests one person, or their agents, may file a minute. Between 1 and 120.",
     },
+    "features.short_answers": {
+        "label": "Shorter chat answers",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "The default chat agent leads with the answer and keeps it under about 120 words unless asked for "
+        "detail. Agents with their own instructions, and an instance with its own saved workspace prompt, are "
+        "unchanged. Off by default.",
+        "control": "toggle",
+    },
     "features.semantic_drafter_access": {
         "label": "Show tables the auto-draft sweep cannot read",
         "area": "knowledge",
