@@ -871,6 +871,25 @@ SCENARIOS: dict[str, list[dict]] = {
         _text('{"kind": "none", "headline": "Replied PONG as requested."}\n```'),
         {"type": "finish"},
     ],
+    "slackcard": [
+        _text("I'll post the summary to the channel.\n\n"),
+        _tool_call(
+            "call_slack",
+            "mcp__host__slack_send_message",
+            {
+                "channel": "#sales-pipeline-weekly-review-and-forecasting",
+                "text": "Q3 numbers are in: revenue grew 14% quarter over quarter, driven by the enterprise segment. "
+                * 6
+                + "https://example.com/reports/q3/"
+                + "a" * 180,
+                "thread_ts": "1793911539.588739",
+            },
+        ),
+        {"type": "tool-approval-request", "toolCallId": "call_slack"},
+        _tool_output("call_slack", _mcp_envelope({"ok": True})),
+        _text("\n\nPosted."),
+        {"type": "finish"},
+    ],
     "default": [
         _text("You said something I have no script for, so here is the default turn. "),
         _tool_call("call_d", "server_info", {}),
@@ -878,7 +897,7 @@ SCENARIOS: dict[str, list[dict]] = {
         _text(
             "\n\nTry `interleaved`, `wall`, `table`, `fail`, `approval`, `askuser`, `error`, `markdown`, "
             "`tabular`, `onenumber`, `nextactions`, `builder`, `propose`, `preview`, `deliverable`, `longanswer`, `manysteps`, "
-            "`remember`, `remember-replace`, `remember-observed` or `pong`."
+            "`remember`, `remember-replace`, `remember-observed`, `slackcard` or `pong`."
         ),
         {"type": "finish"},
     ],

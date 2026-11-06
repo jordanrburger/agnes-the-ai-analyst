@@ -27,6 +27,7 @@ from app.chat import (
     agent_profile,
     agent_run_cancel,
     approval_actions,
+    approval_plain,
     approval_policy,
     approval_preview,
     artifact_state_notes,
@@ -6918,6 +6919,7 @@ class ChatManager:
                     continue
             if frame.get("type") == "approval_request":
                 engine = getattr(self._provider, "provides_own_credentials", False) is True
+                plain_arguments = approval_plain.arguments_for_sentence(frame)
                 if not approval_preview.previewable_name(frame.get("tool"), engine=engine):
                     # Not a previewed write: no identity lookups at all (two
                     # thread hops before the card is even registered — pure
@@ -6937,6 +6939,8 @@ class ChatManager:
                     except Exception:
                         logger.warning("approval preview failed for session %s", live.chat_id, exc_info=True)
                         frame.pop("arguments", None)
+                if approval_plain.enabled():
+                    approval_plain.attach_plain_preview(frame, plain_arguments)
             if frame.get("type") == "confirmation_required":
                 # Same "is a human actually watching" question as the
                 # approval/question gate above: the runner's tool-budget note

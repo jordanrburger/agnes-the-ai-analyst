@@ -3940,6 +3940,15 @@ FIELDS: dict[str, _Field] = {
         "without an approval card. The new agent never gets more access than the person has. Off by default.",
         "control": "toggle",
     },
+    "features.plain_approval_cards": {
+        "label": "Plain-language approval cards",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Every approval card in chat says in one plain sentence what the agent wants to do, for every tool "
+        "and sandbox command; the raw call stays under Details. Off by default.",
+        "control": "toggle",
+    },
     "features.semantic_drafter_access": {
         "label": "Show tables the auto-draft sweep cannot read",
         "area": "knowledge",

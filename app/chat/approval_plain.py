@@ -1,0 +1,347 @@
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from typing import Any
+
+SWITCH = "plain_approval_cards"
+PLAIN_APPROVAL_REASON = "Nothing happens until you allow it."
+
+VALUE_MAX_CHARS = 120
+MAX_MAIN_ARGUMENTS = 3
+
+_SECRET_NAME = re.compile(
+    r"(password|passwd|secret|token|api[-_]?key|authorization|cookie|credential|signature|header)", re.IGNORECASE
+)
+_MAIN_ARGUMENT_ORDER = (
+    "name",
+    "title",
+    "channel",
+    "channel_id",
+    "to",
+    "recipient",
+    "recipients",
+    "email",
+    "agent",
+    "agent_id",
+    "slug",
+    "path",
+    "file_path",
+    "url",
+    "query",
+    "subject",
+    "text",
+    "message",
+    "body",
+    "content",
+    "prompt",
+)
+_SERVER_LABELS = {
+    "agnes": None,
+    "agnes-foundation": None,
+    "host": None,
+}
+
+
+def _one_line(value: str) -> str:
+    return " ".join(value.split())
+
+
+def _bounded(value: str, limit: int = VALUE_MAX_CHARS) -> str:
+    flat = _one_line(value)
+    return flat if len(flat) <= limit else f"{flat[: limit - 1].rstrip()}…"
+
+
+def _humanize(name: str) -> str:
+    words = re.sub(r"[_\-.]+", " ", name).strip()
+    words = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", words).lower()
+    return words
+
+
+def _sentence_case(text: str) -> str:
+    return f"{text[:1].upper()}{text[1:]}" if text else text
+
+
+def _scalar(value: Any) -> str | None:
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    if isinstance(value, int | float):
+        return str(value)
+    if isinstance(value, str) and value.strip():
+        return value
+    if isinstance(value, list):
+        items = [s for s in (_scalar(v) for v in value) if s]
+        return ", ".join(items) if items else None
+    return None
+
+
+def split_tool(tool: str | None) -> tuple[str | None, str]:
+    if not isinstance(tool, str) or not tool:
+        return None, ""
+    if not tool.startswith("mcp__"):
+        return None, tool
+    parts = tool.split("__", 2)
+    if len(parts) != 3:
+        return None, tool
+    server, name = parts[1], parts[2]
+    if "." in name:
+        source, _, bare = name.partition(".")
+        return source, bare
+    return (None if server in _SERVER_LABELS else server), name
+
+
+def _source_label(source: str | None) -> str | None:
+    if not source:
+        return None
+    return " ".join(w.capitalize() for w in _humanize(source).split())
+
+
+def _strip_source(name: str, source: str | None) -> str:
+    if source:
+        prefix = re.sub(r"[^a-z0-9]+", "_", source.lower()).strip("_") + "_"
+        if name.lower().startswith(prefix):
+            return name[len(prefix) :]
+    return name
+
+
+class _Sentence:
+    def __init__(self) -> None:
+        self.parts: list[dict] = []
+
+    def text(self, text: str) -> _Sentence:
+        self.parts.append({"text": text})
+        return self
+
+    def strong(self, text: str) -> _Sentence:
+        self.parts.append({"text": text, "strong": True})
+        return self
+
+    def quoted(self, text: str) -> _Sentence:
+        self.parts.append({"text": "“"})
+        self.parts.append({"text": _bounded(text), "quote": True})
+        self.parts.append({"text": "”"})
+        return self
+
+
+def _arg(args: dict, *names: str) -> str | None:
+    for name in names:
+        value = _scalar(args.get(name))
+        if value and not _SECRET_NAME.search(name):
+            return value
+    return None
+
+
+def _bash(args: dict, _source: str | None) -> tuple[str, list[dict]]:
+    described = _arg(args, "description")
+    command = _arg(args, "command")
+    s = _Sentence().strong("Run a command").text(" in your workspace")
+    if described:
+        s.text(": ").quoted(described)
+    elif command:
+        s.text(": ").quoted(command)
+    return "Run a command", s.parts
+
+
+def _send_message(args: dict, source: str | None) -> tuple[str, list[dict]]:
+    service = _source_label(source) or "Slack"
+    target = _arg(args, "channel", "channel_id", "channel_name", "to", "recipient", "user", "user_id")
+    text = _arg(args, "text", "message", "body", "content", "markdown_text")
+    s = _Sentence().strong(f"Send a {service} message")
+    if target:
+        s.text(" to ").text(_bounded(target, 60))
+    if text:
+        s.text(": ").quoted(text)
+    return f"Send a {service} message", s.parts
+
+
+def _create_agent(args: dict, _source: str | None) -> tuple[str, list[dict]]:
+    name = _arg(args, "name")
+    s = _Sentence().strong("Create an agent")
+    if name:
+        s.text(" named ").quoted(name)
+    purpose = _arg(args, "description", "role", "instructions")
+    if purpose:
+        s.text(" to ").quoted(purpose)
+    return "Create an agent", s.parts
+
+
+def _agent_change(args: dict, _source: str | None) -> tuple[str, list[dict]]:
+    agent = _arg(args, "agent_id", "agent", "slug")
+    patch = args.get("patch")
+    fields = sorted(k for k in patch if isinstance(k, str)) if isinstance(patch, dict) else []
+    s = _Sentence().strong("Propose a change")
+    if fields:
+        s.text(" to ").text(_bounded(", ".join(_humanize(f) for f in fields), 80))
+    s.text(" of the agent")
+    if agent:
+        s.text(" ").quoted(agent)
+    return "Change an agent", s.parts
+
+
+def _schedule(args: dict, _source: str | None) -> tuple[str, list[dict]]:
+    when = _arg(args, "cron", "schedule", "every", "when")
+    task = _arg(args, "prompt", "task", "name", "title")
+    s = _Sentence().strong("Propose a schedule")
+    if task:
+        s.text(" for ").quoted(task)
+    if when:
+        s.text(", running ").text(_bounded(when, 60))
+    return "Propose a schedule", s.parts
+
+
+def _ask_agent(args: dict, _source: str | None) -> tuple[str, list[dict]]:
+    agent = _arg(args, "slug", "agent")
+    prompt = _arg(args, "prompt", "text")
+    s = _Sentence().strong("Ask another agent")
+    if agent:
+        s.text(" ").quoted(agent)
+    if prompt:
+        s.text(": ").quoted(prompt)
+    return "Ask another agent", s.parts
+
+
+def _delete(noun: str) -> Callable[[dict, str | None], tuple[str, list[dict]]]:
+    def describe(args: dict, _source: str | None) -> tuple[str, list[dict]]:
+        target = _arg(args, "name", "title", f"{noun}_id", "id", "slug")
+        s = _Sentence().strong(f"Delete the {noun}")
+        if target:
+            s.text(" ").quoted(target)
+        return f"Delete the {noun}", s.parts
+
+    return describe
+
+
+def _file(verb: str) -> Callable[[dict, str | None], tuple[str, list[dict]]]:
+    def describe(args: dict, _source: str | None) -> tuple[str, list[dict]]:
+        path = _arg(args, "file_path", "path", "notebook_path")
+        s = _Sentence().strong(f"{verb} a file")
+        if path:
+            s.text(" ").quoted(path)
+        return f"{verb} a file", s.parts
+
+    return describe
+
+
+def _web(args: dict, _source: str | None) -> tuple[str, list[dict]]:
+    url = _arg(args, "url")
+    s = _Sentence().strong("Open a web page")
+    if url:
+        s.text(" ").quoted(url)
+    return "Open a web page", s.parts
+
+
+WORDINGS: dict[str, Callable[[dict, str | None], tuple[str, list[dict]]]] = {
+    "Bash": _bash,
+    "Write": _file("Write"),
+    "Edit": _file("Edit"),
+    "MultiEdit": _file("Edit"),
+    "NotebookEdit": _file("Edit"),
+    "WebFetch": _web,
+    "send_message": _send_message,
+    "post_message": _send_message,
+    "chat_post_message": _send_message,
+    "slack_send_message": _send_message,
+    "slack_post_message": _send_message,
+    "create_agent_from_conversation": _create_agent,
+    "agent_create": _create_agent,
+    "agent_builder_propose": _agent_change,
+    "agent_settings_update": _agent_change,
+    "agent_schedule_propose": _schedule,
+    "agent_ask": _ask_agent,
+    "agent_delete": _delete("agent"),
+    "agent_template_delete": _delete("template"),
+    "data_app_delete": _delete("data app"),
+}
+
+
+def _main_arguments(args: dict) -> list[tuple[str, str]]:
+    usable = {
+        k: v for k, v in args.items() if isinstance(k, str) and not _SECRET_NAME.search(k) and _scalar(v) is not None
+    }
+    ranked = [k for k in _MAIN_ARGUMENT_ORDER if k in usable]
+    rest = [k for k in usable if k not in ranked and not isinstance(usable[k], bool)]
+    chosen = (ranked + rest)[:MAX_MAIN_ARGUMENTS]
+    return [(_humanize(k), _scalar(usable[k]) or "") for k in chosen]
+
+
+def _generic(name: str, source: str | None, args: dict) -> tuple[str, list[dict]]:
+    label = _sentence_case(_humanize(name) or "use a tool")
+    s = _Sentence().strong(label)
+    service = _source_label(source)
+    if service:
+        s.text(f" in {service}")
+    main = _main_arguments(args)
+    for index, (key, value) in enumerate(main):
+        s.text(": " if index == 0 else ", ").text(f"{key} ").quoted(value)
+    return label, s.parts
+
+
+def build_plain_preview(tool: str | None, arguments: dict | None) -> dict:
+    source, raw_name = split_tool(tool)
+    args = arguments if isinstance(arguments, dict) else {}
+    name = _strip_source(raw_name, source)
+    describe = WORDINGS.get(raw_name) or WORDINGS.get(name)
+    headline, parts = describe(args, source) if describe else _generic(name, source, args)
+    parts.append({"text": "."})
+    return {
+        "kind": "action",
+        "tool": raw_name or "tool",
+        "headline": headline,
+        "readable": False,
+        "artifact_title": None,
+        "artifact_url": None,
+        "sentence": parts,
+        "facts": [],
+        "warnings": [],
+        "refusals": [],
+        "notes": [],
+        "body": None,
+        "body_format": None,
+        "body_truncated": False,
+        "body_total_chars": None,
+        "body_label": None,
+        "markdown_source": None,
+        "markdown_source_truncated": False,
+        "markdown_source_total_chars": None,
+        "queries": [],
+        "queries_omitted": 0,
+    }
+
+
+def enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value(SWITCH))
+
+
+def arguments_for_sentence(frame: dict) -> dict | None:
+    from app.chat.approval_preview import arguments_of
+
+    arguments = arguments_of(frame)
+    if arguments is not None:
+        return arguments
+    command = frame.get("command")
+    if frame.get("tool") == "Bash" and isinstance(command, str):
+        return {"command": command}
+    return None
+
+
+def attach_plain_preview(frame: dict, arguments: dict | None) -> None:
+    if frame.get("plan") or isinstance(frame.get("preview"), dict):
+        return
+    frame["preview"] = build_plain_preview(frame.get("tool"), arguments)
+    frame["reason"] = PLAIN_APPROVAL_REASON
+
+
+__all__ = [
+    "MAX_MAIN_ARGUMENTS",
+    "PLAIN_APPROVAL_REASON",
+    "SWITCH",
+    "VALUE_MAX_CHARS",
+    "WORDINGS",
+    "arguments_for_sentence",
+    "attach_plain_preview",
+    "build_plain_preview",
+    "enabled",
+    "split_tool",
+]

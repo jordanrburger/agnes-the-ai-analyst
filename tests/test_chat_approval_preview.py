@@ -2007,3 +2007,80 @@ def test_the_writing_style_is_previewed_as_inherited_replaced_or_cleared(monkeyp
     assert _card({})["content_system"] is None
     wrong = _card({"writing_style": "agnes/data-report@1"})
     assert any("writing" in r or "content_system" in r for r in wrong["refusals"])
+
+
+def _plain_card(tmp_path, monkeypatch, *, enabled: bool, frame: dict) -> dict:
+    from app.chat import approval_plain
+    from app.chat.manager import Surface
+    from tests.chat_fakes import FakeWS
+    from tests.test_chat_manager import _attach_fake_live_with_fake_handle
+
+    monkeypatch.setattr(approval_plain, "enabled", lambda: enabled)
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    mgr = _manager(tmp_path)
+    result: dict = {}
+
+    async def _run():
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        live = _attach_fake_live_with_fake_handle(mgr, s.id, "u@x", ws)
+        pump = asyncio.create_task(mgr._pump_subprocess_to_ws(live))
+        live.handle.emit(
+            {"type": "approval_request", "request_id": "appr-p", "reason": "r", "timeout_seconds": 300, **frame}
+        )
+        assert await _wait_until(lambda: bool(live.pending_approvals))
+        pump.cancel()
+        try:
+            await pump
+        except asyncio.CancelledError:
+            pass
+        result.update(live.pending_approvals["appr-p"])
+
+    asyncio.run(_run())
+    return result
+
+
+def _sentence(card: dict) -> str:
+    return "".join(part["text"] for part in card["preview"]["sentence"])
+
+
+def test_every_tool_gets_a_plain_sentence_with_the_raw_call_kept(tmp_path, monkeypatch):
+    from app.chat.approval_plain import VALUE_MAX_CHARS
+
+    long_text = "Q3 numbers are in.\n" + "x" * 400
+    card = _plain_card(
+        tmp_path,
+        monkeypatch,
+        enabled=True,
+        frame={
+            "tool": "mcp__host__slack_send_message",
+            "command": json.dumps({"channel": "#sales", "text": long_text}),
+            "arguments": {"channel": "#sales", "text": long_text, "api_token": "xoxb-secret"},
+        },
+    )
+    sentence = _sentence(card)
+    assert sentence.startswith("Send a Slack message to #sales: “Q3 numbers are in. xxx")
+    assert "\n" not in sentence and "xoxb-secret" not in sentence
+    assert max(len(p["text"]) for p in card["preview"]["sentence"]) <= VALUE_MAX_CHARS
+    assert card["command"] and "arguments" not in card
+
+    bash = _plain_card(
+        tmp_path / "bash", monkeypatch, enabled=True, frame={"tool": "Bash", "command": "rm -rf /data/scratch"}
+    )
+    assert _sentence(bash) == "Run a command in your workspace: “rm -rf /data/scratch”."
+
+
+def test_a_tool_without_its_own_wording_is_named_with_its_main_arguments():
+    from app.chat.approval_plain import build_plain_preview
+
+    preview = build_plain_preview(
+        "mcp__agnes__keboola.run_job",
+        {"config_id": "123", "name": "Nightly load", "password": "hunter2", "dry_run": True},
+    )
+    sentence = "".join(part["text"] for part in preview["sentence"])
+    assert sentence == "Run job in Keboola: name “Nightly load”, config id “123”."
+
+
+def test_plain_sentences_stay_off_while_the_switch_is_off(tmp_path, monkeypatch):
+    card = _plain_card(tmp_path, monkeypatch, enabled=False, frame={"tool": "Bash", "command": "ls"})
+    assert "preview" not in card
