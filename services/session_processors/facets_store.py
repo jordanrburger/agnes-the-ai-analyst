@@ -73,7 +73,12 @@ def _analyse_store(
     processor: FacetsProcessor, session: Mapping[str, Any], store: Any, fingerprint: str
 ) -> tuple[ProcessorResult, str]:
     record = record_from_store(session, store.events(session["id"]))
-    text = rendered_prompt_hash(record, knowledge_signals=processor.knowledge_signals, model=processor.model)
+    text = rendered_prompt_hash(
+        record,
+        knowledge_signals=processor.knowledge_signals,
+        model=processor.model,
+        owner_source=session.get("owner_source"),
+    )
     analysed_as = f"{fingerprint}{_TEXT_MARK}{text}"
     facets = session_facets_repo()
     stored = (

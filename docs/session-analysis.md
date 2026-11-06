@@ -117,16 +117,18 @@ before anything else happens:
     merged file can add an earlier turn without changing the end, and the
     conversation cache alone would keep the old facets. After a store
     session is analysed, its fingerprint also carries `#t<hash>`: a SHA-256
-    of the model and the exact prompt sent to it (the platform metadata and
-    the clipped transcript). A later revision is recorded at no cost, with no
+    of the model, the session's `owner_source` and the exact prompt sent to
+    the model (the platform metadata and the clipped transcript). The owner
+    source is in it because it decides whether the extraction feeds
+    organization memory. A later revision is recorded at no cost, with no
     call, when all of these hold:
-    - it renders the same prompt, for the same owner and the same model;
+    - it renders the same prompt, for the same owner, owner source and model;
     - it is at a current prompt version;
     - it is not marked private, checked again just before the skip;
     - its facet row is still there and belongs to the session's owner.
     A merge that adds no text therefore costs nothing. An earlier turn, a new
-    tool error, a changed model or a new prompt version still changes what is
-    checked, and pays for a fresh call. A skipped revision still moves the
+    tool error, a changed model, an owner who becomes verified or a new prompt
+    version still changes what is checked, and pays for a fresh call. A skipped revision still moves the
     facet row's `conversation_start`, `conversation_end`, `total_tokens` and
     `total_cost` to the new record's, unless the stored row ends later or was
     re-extracted after the skip read it, so date windows place a merged
