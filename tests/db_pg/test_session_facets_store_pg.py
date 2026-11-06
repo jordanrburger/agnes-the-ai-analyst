@@ -646,6 +646,13 @@ def test_the_sweep_deletes_nothing_while_recorded_transcripts_cannot_be_read(sto
             conn.execute(sa.text("update memory_signal_captures set updated_at = now() - interval '30 days'"))
 
     orphan("sess-telemetry-only")
+    with store.begin() as conn:
+        conn.execute(
+            sa.text(
+                "insert into session_processor_state (processor_name, session_file, username, processed_at) "
+                "values ('usage_rollup', '__rollup__', 'system', now())"
+            )
+        )
     assert not (tmp_path / "user_sessions").exists()
     telemetry_only = prune_trail("session_analysis_orphans", retention_days=7)
 
