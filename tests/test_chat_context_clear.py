@@ -239,7 +239,9 @@ def test_clear_preserves_a_native_executor_until_retirement_is_verified(manager:
         if attached:
             ws = FakeWS()
             attachment = asyncio.create_task(manager.attach(session.id, ws))
-            await _wait_until(lambda: session.id in manager._live)
+            assert await _wait_until(
+                lambda: session.id in manager._live and any(e.sink is ws for e in manager._live[session.id].sinks)
+            )
         else:
             manager._repo.set_sandbox_ref(session.id, sandbox_id="agnes-chatsbx-retained", runner_pid=47)
         manager._repo._conn.execute("UPDATE chat_sessions SET relay_protocol_version = 4 WHERE id = ?", [session.id])
@@ -263,7 +265,7 @@ def test_clear_preserves_a_native_executor_until_retirement_is_verified(manager:
         manager._provider.retire_sandbox.assert_not_called()
         if attachment is not None:
             assert session.id in manager._live
-            attachment.cancel()
+            await attachment
 
     asyncio.run(_run())
 
