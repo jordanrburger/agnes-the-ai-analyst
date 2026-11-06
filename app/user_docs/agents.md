@@ -186,17 +186,6 @@ New addresses generated from names are at most 64 characters, including any
 suffix needed to make them unique among your agents. Existing longer addresses
 keep working. Saving a draft without changing its name keeps its address too.
 
-### Asking an agent to create one
-
-Where your administrator has turned on creating agents from chat, you can ask
-one of your agents to make a new agent for you in your chat with it, on the web,
-in Slack or in Teams: "create an agent called Pipeline Watch that checks last
-night's loads". The new agent is ready at once and yours. It can use only data,
-files, plugins and connections that both you and the agent you asked can use.
-If you give no name, it gets a generated one, such as "Report Ranger", which you
-can change later. The answer links to the new agent's conversation. A scheduled
-run, a delegated request or a shared conversation cannot create an agent.
-
 ## Writing good instructions
 
 The **Instructions** field replaces the default analyst prompt. {{ brand }}

@@ -29,28 +29,35 @@ class IdempotencyPgRepository:
         agent_id: str,
         request_hash: str,
         progress_body: str,
-        recovery_body: str | None = None,
+        recovery_body: str,
+        lease_s: int,
     ) -> dict[str, Any]:
+        now = datetime.now(timezone.utc)
+        params = {
+            "key": key,
+            "owner": owner_user_id,
+            "agent": agent_id,
+            "hash": request_hash,
+            "body": progress_body,
+            "recovery": recovery_body,
+            "now": now,
+            "lease_until": now + timedelta(seconds=lease_s),
+        }
         with self._engine.begin() as conn:
-            params = {
-                "key": key,
-                "owner": owner_user_id,
-                "agent": agent_id,
-                "hash": request_hash,
-                "body": progress_body,
-                "recovery": recovery_body or progress_body,
-            }
-            conn.execute(
+            claimed = conn.execute(
                 sa.text(
                     "INSERT INTO idempotency_keys "
-                    "(key, owner_user_id, agent_id, request_hash, response_body, created_at) "
-                    "VALUES (:key, :owner, :agent, :hash, :body, CURRENT_TIMESTAMP) "
+                    "(key, owner_user_id, agent_id, request_hash, response_body, created_at, expires_at) "
+                    "VALUES (:key, :owner, :agent, :hash, :body, :now, :lease_until) "
                     "ON CONFLICT (key, owner_user_id, agent_id) DO UPDATE "
-                    "SET response_body=:recovery, expires_at=NULL "
-                    "WHERE idempotency_keys.request_hash=:hash AND idempotency_keys.response_body IS NULL"
+                    "SET response_body=COALESCE(idempotency_keys.response_body, :recovery), expires_at=:lease_until "
+                    "WHERE idempotency_keys.request_hash=:hash AND idempotency_keys.status_code IS NULL "
+                    "AND (idempotency_keys.response_body IS NULL OR idempotency_keys.expires_at IS NULL "
+                    "OR idempotency_keys.expires_at < :now) "
+                    "RETURNING key"
                 ),
                 params,
-            )
+            ).fetchall()
             row = (
                 conn.execute(
                     sa.text(
@@ -61,7 +68,17 @@ class IdempotencyPgRepository:
                 .mappings()
                 .one()
             )
-        return dict(row)
+        return {**dict(row), "claimed": bool(claimed)}
+
+    def release_operation(self, key: str, owner_user_id: str, agent_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE idempotency_keys SET expires_at=:now "
+                    "WHERE key=:key AND owner_user_id=:owner AND agent_id=:agent AND status_code IS NULL"
+                ),
+                {"now": datetime.now(timezone.utc), "key": key, "owner": owner_user_id, "agent": agent_id},
+            )
 
     def reserve(
         self,

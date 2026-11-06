@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 from urllib.parse import quote
 from uuid import NAMESPACE_URL, uuid5
@@ -47,6 +49,7 @@ router = APIRouter(
 )
 
 REPLAY_TTL = 86400
+OPERATION_LEASE_S = 120
 
 
 class ConversationalAgentRequest(BaseModel):
@@ -160,6 +163,15 @@ def _validate_scope(
                 raise scope_item_refused("connection", source_id)
 
 
+@contextmanager
+def _released_on_failure(replay: Any, key: str, owner_id: str, agent_id: str) -> Iterator[None]:
+    try:
+        yield
+    except BaseException:
+        replay.release_operation(key, owner_id, agent_id)
+        raise
+
+
 @router.post("", status_code=201, response_model=ConversationalAgentOut)
 def create_from_conversation(
     body: ConversationalAgentRequest,
@@ -203,71 +215,81 @@ def create_from_conversation(
         "agent_id": legacy_agent["id"] if legacy_agent is not None else operation_agent_id,
     }
     saved = replay.reserve_operation(
-        key, owner_id, witness["agent_id"], request_hash, json.dumps(progress), json.dumps(recovery)
+        key,
+        owner_id,
+        witness["agent_id"],
+        request_hash,
+        json.dumps(progress),
+        json.dumps(recovery),
+        OPERATION_LEASE_S,
     )
     if saved["request_hash"] != request_hash:
         raise _err("idempotency_conflict")
     if not saved.get("response_body"):
         raise _err("creation_incomplete")
+    completed = saved.get("status_code") in (200, 201)
+    if not completed and not saved["claimed"]:
+        raise _err("creation_in_progress")
     result = json.loads(saved["response_body"])
-    if saved.get("status_code") in (200, 201):
+    if completed:
         agent = agents_repo().get_by_id(result["agent_id"])
         if agent is None or agent.get("deleted_at") is not None or agent.get("owner_user_id") != owner_id:
             raise _err("agent_no_longer_available")
         response.status_code = 200
         return {**result, "created": False}
-    operation_agent_id = result["agent_id"]
-    conversation_id = result["conversation_id"]
-    prior = agents_repo().get_by_id(operation_agent_id)
-    if prior is not None and (
-        prior.get("owner_user_id") != owner_id or prior.get("slug") != slug or prior.get("deleted_at") is not None
-    ):
-        raise _err("agent_no_longer_available")
-    if result.get("phase") == "legacy_conflict":
-        if prior is None:
+    with _released_on_failure(replay, key, owner_id, witness["agent_id"]):
+        operation_agent_id = result["agent_id"]
+        conversation_id = result["conversation_id"]
+        prior = agents_repo().get_by_id(operation_agent_id)
+        if prior is not None and (
+            prior.get("owner_user_id") != owner_id or prior.get("slug") != slug or prior.get("deleted_at") is not None
+        ):
             raise _err("agent_no_longer_available")
-        raise HTTPException(status_code=409, detail={"code": "creation_requires_recovery", "agent_id": prior["id"]})
-    if legacy_agent is not None and legacy_agent["id"] != operation_agent_id:
-        if legacy_agent.get("deleted_at") is not None:
-            raise _err("agent_no_longer_available")
-        raise HTTPException(
-            status_code=409, detail={"code": "creation_requires_recovery", "agent_id": legacy_agent["id"]}
+        if result.get("phase") == "legacy_conflict":
+            if prior is None:
+                raise _err("agent_no_longer_available")
+            raise HTTPException(status_code=409, detail={"code": "creation_requires_recovery", "agent_id": prior["id"]})
+        if legacy_agent is not None and legacy_agent["id"] != operation_agent_id:
+            if legacy_agent.get("deleted_at") is not None:
+                raise _err("agent_no_longer_available")
+            raise HTTPException(
+                status_code=409, detail={"code": "creation_requires_recovery", "agent_id": legacy_agent["id"]}
+            )
+        if prior is not None and prior.get("status") == "ready":
+            created = prior
+        else:
+            payload = CreateAgentRequest(
+                **body.model_dump(exclude={"key", "name"}, exclude_unset=True),
+                name=body.name or generated_agent_name(operation),
+                slug=slug,
+                status="draft",
+                graph_mode="none",
+            )
+            created = create_agent_profile(
+                payload,
+                owner,
+                conn,
+                apply_template_presets=False,
+                operation_agent_id=operation_agent_id,
+                validate_scope=lambda knowledge, plugins, connections: _validate_scope(
+                    owner_id, witness["agent_id"], authenticated, knowledge, plugins, connections
+                ),
+            )
+        conversation, _ = agent_conversation_repo().ensure_main(
+            user_email=owner["email"], agent_id=created["id"], session_id=conversation_id
         )
-    if prior is not None and prior.get("status") == "ready":
-        created = prior
-    else:
-        payload = CreateAgentRequest(
-            **body.model_dump(exclude={"key", "name"}, exclude_unset=True),
-            name=body.name or generated_agent_name(operation),
-            slug=slug,
-            status="draft",
-            graph_mode="none",
-        )
-        created = create_agent_profile(
-            payload,
-            owner,
-            conn,
-            apply_template_presets=False,
-            operation_agent_id=operation_agent_id,
-            validate_scope=lambda knowledge, plugins, connections: _validate_scope(
-                owner_id, witness["agent_id"], authenticated, knowledge, plugins, connections
-            ),
-        )
-    conversation, _ = agent_conversation_repo().ensure_main(
-        user_email=owner["email"], agent_id=created["id"], session_id=conversation_id
-    )
-    if prior is None or prior.get("status") != "ready":
-        agents_repo().update(created["id"], status="ready")
-    result = {
-        "agent_id": created["id"],
-        "slug": created["slug"],
-        "name": created["name"],
-        "conversation_id": conversation.id,
-        "url": f"/chat?session={quote(conversation.id, safe='')}",
-        "created": True,
-    }
-    replay.fulfill(key, owner_id, witness["agent_id"], request_hash, json.dumps(result), 201, REPLAY_TTL)
-    if prior is not None:
-        response.status_code = 200
-        result["created"] = False
-    return result
+        if prior is None or prior.get("status") != "ready":
+            agents_repo().update(created["id"], status="ready")
+        result = {
+            "agent_id": created["id"],
+            "slug": created["slug"],
+            "name": created["name"],
+            "conversation_id": conversation.id,
+            "url": f"/chat?session={quote(conversation.id, safe='')}",
+            "created": True,
+        }
+        replay.fulfill(key, owner_id, witness["agent_id"], request_hash, json.dumps(result), 201, REPLAY_TTL)
+        if prior is not None:
+            response.status_code = 200
+            result["created"] = False
+        return result

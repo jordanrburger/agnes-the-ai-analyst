@@ -120,16 +120,35 @@ class IdempotencyRepository:
         agent_id: str,
         request_hash: str,
         progress_body: str,
-        recovery_body: str | None = None,
+        recovery_body: str,
+        lease_s: int,
     ) -> dict[str, Any]:
-        self.conn.execute(
+        now = datetime.now(timezone.utc)
+        lease_until = now + timedelta(seconds=lease_s)
+        claimed = self.conn.execute(
             "INSERT INTO idempotency_keys "
-            "(key, owner_user_id, agent_id, request_hash, response_body, created_at) "
-            "VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP) "
-            "ON CONFLICT (key, owner_user_id, agent_id) DO UPDATE SET response_body=?, expires_at=NULL "
-            "WHERE idempotency_keys.request_hash=? AND idempotency_keys.response_body IS NULL",
-            [key, owner_user_id, agent_id, request_hash, progress_body, recovery_body or progress_body, request_hash],
-        )
+            "(key, owner_user_id, agent_id, request_hash, response_body, created_at, expires_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT (key, owner_user_id, agent_id) DO UPDATE "
+            "SET response_body=COALESCE(idempotency_keys.response_body, ?), expires_at=? "
+            "WHERE idempotency_keys.request_hash=? AND idempotency_keys.status_code IS NULL "
+            "AND (idempotency_keys.response_body IS NULL OR idempotency_keys.expires_at IS NULL "
+            "OR idempotency_keys.expires_at < ?) "
+            "RETURNING key",
+            [
+                key,
+                owner_user_id,
+                agent_id,
+                request_hash,
+                progress_body,
+                now,
+                lease_until,
+                recovery_body,
+                lease_until,
+                request_hash,
+                now,
+            ],
+        ).fetchall()
         row = self.conn.execute(
             "SELECT * FROM idempotency_keys WHERE key=? AND owner_user_id=? AND agent_id=?",
             [key, owner_user_id, agent_id],
@@ -137,7 +156,14 @@ class IdempotencyRepository:
         record = self._row_to_dict(row)
         if record is None:
             raise RuntimeError("Operation receipt disappeared")
-        return record
+        return {**record, "claimed": bool(claimed)}
+
+    def release_operation(self, key: str, owner_user_id: str, agent_id: str) -> None:
+        self.conn.execute(
+            "UPDATE idempotency_keys SET expires_at=? WHERE key=? AND owner_user_id=? AND agent_id=? "
+            "AND status_code IS NULL",
+            [datetime.now(timezone.utc), key, owner_user_id, agent_id],
+        )
 
     def reserve(
         self,
