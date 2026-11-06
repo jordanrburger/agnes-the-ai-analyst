@@ -1054,6 +1054,12 @@ class ChatRepository:
             sender_email=sender_email,
         )
 
+    def delete_message(self, session_id: str, message_id: str) -> None:
+        if self._messages_pg is not None:
+            self._messages_pg.delete_message(session_id, message_id)
+            return
+        self._conn.execute("DELETE FROM chat_messages WHERE id = ? AND session_id = ?", [message_id, session_id])
+
     def list_messages(
         self,
         session_id: str,

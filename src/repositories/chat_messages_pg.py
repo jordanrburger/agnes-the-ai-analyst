@@ -569,6 +569,13 @@ class ChatMessagePgRepository:
             )
         return [dict(r) for r in rows]
 
+    def delete_message(self, session_id: str, message_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("DELETE FROM chat_messages WHERE id = :id AND session_id = :session_id"),
+                {"id": message_id, "session_id": session_id},
+            )
+
     def has_message(self, session_id: str, message_id: str, *, sender_email: str | None = None) -> bool:
         """Whether ``message_id`` is a message of ``session_id`` — the paged
         messages route's cursor check (see the DuckDB sibling

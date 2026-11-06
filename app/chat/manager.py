@@ -2448,7 +2448,11 @@ class ChatManager:
         from app.switches import switch_value
 
         try:
-            return bool(switch_value("chat_merge_follow_ups"))
+            if not switch_value("chat_merge_follow_ups"):
+                return False
+            from app.chat.agent_conversations import is_topic
+
+            return not is_topic(self._repo.get_session(live.chat_id))
         except Exception:
             logger.warning("chat_merge_follow_ups could not be resolved; treating it as off", exc_info=True)
             return False
@@ -3547,8 +3551,16 @@ class ChatManager:
             if is_agent_thread(session):
                 total = await asyncio.to_thread(self._repo.session_total_tokens, chat_id)
                 await asyncio.to_thread(agent_conversation_repo().start_segment, chat_id, total)
+            try:
+                renewed = await self._reseat_sinks_locked(chat_id, sinks)
+            except BaseException:
+                marker_id = getattr(marker, "id", None)
+                if marker_id:
+                    await asyncio.to_thread(self._repo.delete_message, chat_id, marker_id)
+                if client_msg_id:
+                    self._accepted_msg_ids.pop((chat_id, client_msg_id), None)
+                raise
             write_audit(user_email=sender, action="chat.context_cleared", details={"session_id": chat_id})
-            renewed = await self._reseat_sinks_locked(chat_id, sinks)
             if renewed is not None:
                 await self._broadcast(renewed, cleared_frame(marker))
                 await self._broadcast(renewed, {"type": "done"})

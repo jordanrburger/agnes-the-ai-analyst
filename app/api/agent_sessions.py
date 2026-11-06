@@ -103,7 +103,7 @@ from app.chat.agent_conversations import (
     refuse_agent_thread,
 )
 from app.chat.artifact_chat import is_artifact_bound
-from app.chat.context_clear import ContextClearRefused
+from app.chat.context_clear import ContextClearRefused, is_clear_command
 from app.chat.manager import (
     APPROVAL_DECISIONS,
     CANCEL_TURN_CHANGED,
@@ -954,7 +954,7 @@ async def post_session_message(
         raise
 
     effective_input = body.input
-    if body.response_format is not None:
+    if body.response_format is not None and not is_clear_command(body.input):
         effective_input = f"{body.input}\n\n{schema_directive(body.response_format)}"
 
     if lease_lost.is_set():

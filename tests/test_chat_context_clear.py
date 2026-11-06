@@ -207,3 +207,37 @@ def test_a_cancelled_delivery_leaves_no_undone_turn_behind(manager: ChatManager)
         attach.cancel()
 
     asyncio.run(_run())
+
+
+def test_a_failed_respawn_during_clear_leaves_the_history_intact(manager: ChatManager):
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        manager._repo.append_message(session_id=s.id, role="user", content="the secret word is PINEAPPLE")
+        ws = FakeWS()
+        attach = asyncio.create_task(manager.attach(s.id, ws))
+        await _wait_until(lambda: s.id in manager._live and any(e.sink is ws for e in manager._live[s.id].sinks))
+        manager._provider.spawn = AsyncMock(side_effect=RuntimeError("no capacity"))
+        with _switch(True), pytest.raises(RuntimeError):
+            await manager.send_user_message(s.id, "/clear", sender_email="u@x", client_msg_id="c1")
+        assert [r.role for r in manager._repo.list_messages(s.id)] == ["user"]
+        assert (s.id, "c1") not in manager._accepted_msg_ids
+        attach.cancel()
+
+    asyncio.run(_run())
+
+
+def test_a_topic_turn_never_merges_follow_ups(manager: ChatManager):
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        attach = asyncio.create_task(manager.attach(s.id, ws))
+        await _wait_until(lambda: s.id in manager._live and any(e.sink is ws for e in manager._live[s.id].sinks))
+        live = manager._live[s.id]
+        with patch("app.switches.switch_value", return_value=True):
+            assert manager._follow_up_mergeable(live, "t1") is True
+            topic = MagicMock(agent_thread="topic")
+            with patch.object(manager._repo, "get_session", return_value=topic):
+                assert manager._follow_up_mergeable(live, "t1") is False
+        attach.cancel()
+
+    asyncio.run(_run())
