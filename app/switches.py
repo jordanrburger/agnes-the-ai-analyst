@@ -3972,11 +3972,13 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "On a Grok Bot computer, `agnes update` copies the skills of the person's marketplace plugins into the "
-            "Bot's own skill folder (`~/agent-data/workflows/`), refreshes them on every run and removes the ones it "
-            "wrote that the person no longer has. Off: nothing is written there. Advertised to the CLI as the "
-            "`grok-bot-skills` token of the `X-Agnes-Accepts` header; the CLI applies it on its next `agnes update`. "
-            "Also shows the Grok Bot tile and its setup prompt under *Which agent are you using?* on Home."
+            "Rollout gate for Grok Bot. Shows the Grok Bot tile and its setup prompt under *Which agent are you using?* "
+            "on Home and advertises the `grok-bot-skills` token of the `X-Agnes-Accepts` header. A Bot copies skills only "
+            "when it was set up with the *Copy my skills into the Bot* option, which makes it opt itself in with "
+            "`~/.agnes/grok-bot-skills`; for such a Bot `agnes update` copies the skills of the person's marketplace "
+            "plugins into its skill folder (`~/agent-data/workflows/`), refreshes them on every run and removes the ones "
+            "it wrote that the person no longer has. Any other Bot's skill folder is left alone. Off: no tile and "
+            "nothing is written there."
         ),
     ),
     Switch(
