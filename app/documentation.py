@@ -368,6 +368,12 @@ def _gate_semantic_drafter_access() -> bool:
     return bool(switch_value("semantic_drafter_access"))
 
 
+def _gate_grok_bot_skills() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("grok_bot_skills"))
+
+
 FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "graph_source_anchors": _gate_graph_source_anchors,
     "semantic_drafter_access": _gate_semantic_drafter_access,
@@ -417,6 +423,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "home_dashboard": _gate_home_dashboard,
     "agent_exchanges": _gate_agent_exchanges,
     "agent_handoffs": _gate_agent_handoffs,
+    "grok_bot_skills": _gate_grok_bot_skills,
 }
 
 

@@ -530,20 +530,18 @@ class ImprovementProposalsPgRepository:
             )
         return conn.execute(stmt.limit(1)).first() is not None
 
-    def retire_targets_by_decision(
-        self, decision_ids: Sequence[str], *, reader: MemoryReader
-    ) -> dict[str, list[str]]:
+    def retire_targets_by_decision(self, decision_ids: Sequence[str], *, reader: MemoryReader) -> dict[str, list[str]]:
         reader.require_organisation()
         wanted = [d for d in dict.fromkeys(decision_ids) if d]
         if not wanted:
             return {}
         proposals = self._proposals
-        decision = proposals.c.payload.op("->>")("decision_id")
+        decision: sa.ColumnElement[str] = sa.literal_column("(improvement_proposals.payload ->> 'decision_id')")
         stmt = (
             sa.select(decision, proposals.c.target_id)
             .where(
-                proposals.c.target_kind == TARGET_KIND_MEMORY,
-                proposals.c.action == "retire",
+                sa.text(f"improvement_proposals.target_kind = '{TARGET_KIND_MEMORY}'"),
+                sa.text("improvement_proposals.action = 'retire'"),
                 proposals.c.target_id.is_not(None),
                 proposals.c.status.in_((*OPEN_STATUSES, STATUS_APPLIED)),
                 decision.in_(wanted),

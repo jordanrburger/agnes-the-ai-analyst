@@ -39,6 +39,7 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import urlparse
 
+import httpx
 import typer
 
 from cli.config import get_server_url, get_token
@@ -51,7 +52,7 @@ from cli.lib.marketplace import (
     marketplace_name,
     undelivered_lines,
 )
-from cli.v2_client import api_get_json
+from cli.v2_client import V2ClientError, api_get_json
 
 refresh_marketplace_app = typer.Typer(help="Reconcile the workspace plugins with the user's current Agnes stack.")
 
@@ -1074,6 +1075,7 @@ def _reconcile_with_manifest(
     if to_remove:
         typer.echo(f"Removing {len(to_remove)} plugin(s) no longer in your stack: " + ", ".join(to_remove))
 
+    drop_hints: dict[str, str] | None = None
     for name in to_install:
         plugin_ref = f"{name}@{marketplace_name()}"
         result = subprocess.run(
@@ -1091,6 +1093,7 @@ def _reconcile_with_manifest(
             )
             if result.stderr:
                 typer.echo(result.stderr.rstrip(), err=True)
+            drop_hints = _echo_drop_hint(name, drop_hints)
             _record_plugin_failure(events, name, "install", result)
             continue
         events["installed"].append(name)
@@ -1114,6 +1117,7 @@ def _reconcile_with_manifest(
             )
             if result.stderr:
                 typer.echo(result.stderr.rstrip(), err=True)
+            drop_hints = _echo_drop_hint(name, drop_hints)
             _record_plugin_failure(events, name, "update", result)
             continue
         events["updated"].append(name)
@@ -1172,6 +1176,53 @@ def _reconcile_with_manifest(
             typer.echo(f"{len(manifest)} delivered Agnes-stack plugin(s) up to date.")
         else:
             typer.echo(f"All {len(manifest)} Agnes-stack plugin(s) up to date.")
+
+
+_STORE_BUNDLE_NAME = "flea"
+
+
+def _stack_drop_hints() -> dict[str, str]:
+    try:
+        body = api_get_json("/api/my-stack", timeout=5)
+    except (V2ClientError, httpx.HTTPError, ValueError):
+        return {}
+    if not isinstance(body, dict):
+        return {}
+    hints: dict[str, str] = {}
+    bundled: list[str] = []
+    for source, name_field in (("curated", "manifest_name"), ("store", "invocation_name")):
+        for item in body.get(source) or []:
+            if not isinstance(item, dict) or not item.get(name_field):
+                continue
+            name = item[name_field]
+            if item.get("is_required"):
+                hints[name] = f"{name} is required for you, so only an admin can take it out of your stack."
+                continue
+            item_id = (
+                f"{item.get('marketplace_id')}/{item.get('plugin_name')}"
+                if source == "curated"
+                else str(item.get("entity_id"))
+            )
+            hints[name] = f"To drop {name} from your stack: agnes marketplace remove {item_id}"
+            if source == "store" and item.get("type") in ("skill", "agent"):
+                bundled.append(f"{name}: agnes marketplace remove {item_id}")
+    if bundled:
+        hints[_STORE_BUNDLE_NAME] = (
+            f"{_STORE_BUNDLE_NAME} combines your Store skills and agents. To drop one from your stack: "
+            + "; ".join(bundled)
+        )
+    return hints
+
+
+def _echo_drop_hint(name: str, hints: dict[str, str] | None) -> dict[str, str]:
+    if hints is None:
+        hints = _stack_drop_hints()
+    fallback = (
+        f"To drop {name} from your stack: find its id with `agnes marketplace search`, "
+        "then run `agnes marketplace remove <id>`."
+    )
+    typer.echo(hints.get(name, fallback), err=True)
+    return hints
 
 
 def _record_plugin_failure(

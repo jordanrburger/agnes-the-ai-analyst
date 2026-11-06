@@ -20,6 +20,7 @@ from src.sharepoint_access.predicate import (
     collection_has_bound_file_sql,
 )
 from src.source_anchors import (
+    CORE_EDGE_TYPES,
     NO_ANCHORS,
     AnchorReads,
     SourceAnchorGate,
@@ -38,6 +39,11 @@ _RAISE_WORK_MEM = sa.text(
 
 
 _UNKNOWN = object()
+_CORE_EDGE_TYPE_NAMES = frozenset(edge_type for _, edge_type, _ in CORE_EDGE_TYPES)
+_LACKS_EDGE_COLLECTION = sa.text(
+    "SELECT NOT EXISTS (SELECT 1 FROM graph_collection_stats) OR EXISTS (SELECT 1 FROM graph_collection_stats"
+    f" WHERE edges_count > 0 AND NOT (corpus_id = ANY(:rs_readable)) AND {not_anchor_sql('corpus_id')})"
+)
 
 
 @dataclass(frozen=True)
@@ -127,13 +133,15 @@ def edge_page(
     endpoint_visible: Callable[[str], Sql],
     src_type: str | None,
     dst_type: str | None,
+    conn: Any,
 ) -> Sql:
-    if node_pin is None and scope.sp_active and _type_first_edges():
-        return _type_first_edge_page(scope, edge_type, gate, endpoint_visible, src_type, dst_type)
+    if node_pin is None and _type_first_plan(scope, conn, edge_type, src_type, dst_type):
+        page = _type_first_edge_page(scope, edge_type, gate, endpoint_visible, src_type, dst_type)
+        return Sql(page.text, {**page.params, "edge_type": edge_type})
     visible = gate(node_pin)
     src_ok, dst_ok = endpoint_visible("e.src"), endpoint_visible("e.dst")
     clauses = ["e.type = :edge_type"]
-    params: dict[str, Any] = {}
+    params: dict[str, Any] = {"edge_type": edge_type}
     if src_type:
         clauses.append("fs.type = :src_type")
         params["src_type"] = src_type
@@ -152,6 +160,21 @@ def edge_page(
     )
 
 
+def _type_first_plan(scope: ReadScope, conn: Any, edge_type: str, src_type: str | None, dst_type: str | None) -> bool:
+    if scope.sp_active:
+        return _type_first_edges()
+    if not (src_type or dst_type):
+        return False
+    return edge_type in _CORE_EDGE_TYPE_NAMES or _lacks_edge_collection(scope, conn)
+
+
+def _lacks_edge_collection(scope: ReadScope, conn: Any) -> bool:
+    readable = scope.accessible_collection_ids
+    if readable is None:
+        return False
+    return bool(conn.execute(_LACKS_EDGE_COLLECTION, {"rs_readable": sorted(readable)}).scalar())
+
+
 def _type_first_edges() -> bool:
     from app.switches import switch_value
     from src.source_anchors import anchors_enabled
@@ -168,17 +191,26 @@ def _type_first_edge_page(
     dst_type: str | None,
 ) -> Sql:
     visible = gate(scope.edges_of_type_candidates(edge_type, None, None))
-    selected = gated_edges_select(src_type, dst_type)
+    late = not scope.sp_active
+    selected = gated_edges_select(None, None) if late else gated_edges_select(src_type, dst_type)
     src_ok, dst_ok = endpoint_visible("g.src"), endpoint_visible("g.dst")
+    clauses = ["e.type = :edge_type"]
+    params: dict[str, Any] = {}
+    if late and src_type:
+        clauses.append("fs.type = :src_type")
+        params["src_type"] = src_type
+    if late and dst_type:
+        clauses.append("fd.type = :dst_type")
+        params["dst_type"] = dst_type
     return Sql(
         f"WITH {visible}, gated AS MATERIALIZED ({selected}) "
         "SELECT e.id, e.src, e.dst, e.type, fs.type AS src_type, fd.type AS dst_type, "
         "(e.id IN (SELECT subject_id FROM edge_revealed_ids)) AS revealed "
         "FROM (SELECT * FROM gated ORDER BY id OFFSET 0) g "
         "JOIN edges e ON e.id = g.id JOIN nodes fs ON fs.id = e.src JOIN nodes fd ON fd.id = e.dst "
-        f"WHERE e.type = :edge_type AND {src_ok} AND {dst_ok} "
+        f"WHERE {' AND '.join(clauses)} AND {src_ok} AND {dst_ok} "
         "ORDER BY g.id LIMIT :limit_plus_one",
-        merge_params(visible, selected, src_ok, dst_ok),
+        {**merge_params(visible, selected, src_ok, dst_ok), **params},
     )
 
 

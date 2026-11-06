@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   KnowledgeMap,
@@ -98,6 +98,61 @@ describe('KnowledgeMap bare', () => {
     expect(decisions).toHaveAttribute('aria-pressed', 'true')
     fireEvent.click(within(legend).getByRole('button', { name: 'Show all' }))
     expect(centre).toHaveAttribute('aria-pressed', 'true')
+  })
+})
+
+describe('KnowledgeMap legend without a mouse', () => {
+  const setup = () => {
+    const nodes = NODES.filter((node) => node.group !== 'artifact')
+    const groups = [GROUPS[0]!, { ...GROUPS[1]!, count: 0 }, GROUPS[2]!]
+    render(
+      <KnowledgeMap bare legend label="Knowledge map" nodes={nodes} links={[]} groups={groups} />,
+    )
+    const legend = screen.getByRole('list', { name: 'Show or hide a type on the map' })
+    return {
+      centre: within(legend).getByRole('button', { name: /This artifact/ }),
+      decisions: within(legend).getByRole('button', { name: /Decisions/ }),
+    }
+  }
+
+  it('shows only the focused type on Shift+Enter', () => {
+    const { centre, decisions } = setup()
+    decisions.focus()
+    fireEvent.keyDown(decisions, { key: 'Enter', shiftKey: true })
+    expect(centre).toHaveAttribute('aria-pressed', 'false')
+    expect(decisions).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('shows only the held type on a long press and does not also toggle it', () => {
+    vi.useFakeTimers()
+    try {
+      const { centre, decisions } = setup()
+      fireEvent.pointerDown(decisions, { pointerType: 'touch' })
+      act(() => vi.advanceTimersByTime(600))
+      fireEvent.pointerUp(decisions, { pointerType: 'touch' })
+      fireEvent.click(decisions)
+      act(() => vi.advanceTimersByTime(600))
+      expect(centre).toHaveAttribute('aria-pressed', 'false')
+      expect(decisions).toHaveAttribute('aria-pressed', 'true')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('treats a short tap as a plain toggle', () => {
+    vi.useFakeTimers()
+    try {
+      const { centre, decisions } = setup()
+      fireEvent.pointerDown(decisions, { pointerType: 'touch' })
+      act(() => vi.advanceTimersByTime(100))
+      fireEvent.pointerUp(decisions, { pointerType: 'touch' })
+      fireEvent.click(decisions)
+      act(() => vi.advanceTimersByTime(600))
+      expect(decisions).toHaveAttribute('aria-pressed', 'false')
+      expect(centre).toHaveAttribute('aria-pressed', 'true')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

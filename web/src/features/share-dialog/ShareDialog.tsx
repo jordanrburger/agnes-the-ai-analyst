@@ -1,7 +1,15 @@
 import { Alert, AlertModal, Badge, Button, Combobox, Modal, Select } from '@keboola/design'
 import { Lock, Search, Users } from '@keboola/design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from 'react'
 import type { ApiClient } from '../../api/client'
 import { agentsListApi } from '../agents-list/api'
 import { toast } from '../../patterns/toast'
@@ -77,11 +85,17 @@ export interface SavedResult {
   queued: boolean
 }
 
+export interface ExtraSave {
+  check: () => boolean
+  save: () => Promise<boolean>
+}
+
 export interface PeopleEditor {
   people: SharePerson[]
   add: (person: SharePerson) => void
   setLevel: (id: string, level: string) => void
   remove: (id: string) => void
+  registerSave: (key: string, entry: ExtraSave | null) => void
 }
 
 export interface ShareDialogProps {
@@ -139,12 +153,26 @@ export function ShareDialog({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [confirmDiscard, setConfirmDiscard] = useState(false)
+  const [savedAll, setSavedAll] = useState(false)
   const [confirmBroad, setConfirmBroad] = useState<{ hint: string } | null>(null)
   const [readied, setReadied] = useState(false)
   const [notReady, setNotReady] = useState(false)
   const listRef = useRef<HTMLUListElement | null>(null)
   const focusAfter = useRef<string | null>(null)
   const opener = useRef<HTMLElement | null>(null)
+  const extraSaves = useRef(new Map<string, ExtraSave>())
+  const registerSave = useCallback((key: string, entry: ExtraSave | null) => {
+    if (entry) extraSaves.current.set(key, entry)
+    else extraSaves.current.delete(key)
+  }, [])
+  const checkExtras = () =>
+    [...extraSaves.current.values()].map((entry) => entry.check()).every(Boolean)
+  const saveExtras = async () => {
+    for (const entry of extraSaves.current.values()) {
+      if (!(await entry.save())) return false
+    }
+    return true
+  }
 
   useEffect(() => {
     if (pickerKey > 0) document.getElementById('share-dialog-search')?.focus()
@@ -161,6 +189,16 @@ export function ShareDialog({
     [model, hasExtra],
   )
   const summary = model ? changeSummary(model) : null
+  const dirty = Boolean(summary?.dirty) || extraDirty
+  const footerText = summary?.dirty
+    ? extraDirty
+      ? `${summary.text} Link and comment changes save too.`
+      : summary.text
+    : extraDirty
+      ? 'Changes not saved yet.'
+      : savedAll
+        ? 'All changes saved.'
+        : (summary?.text ?? '')
   const options = model ? availableGroups(model, query) : []
 
   useEffect(() => {
@@ -176,7 +214,7 @@ export function ShareDialog({
 
   const requestClose = () => {
     if (busy) return
-    if (summary?.dirty || extraDirty) setConfirmDiscard(true)
+    if (dirty) setConfirmDiscard(true)
     else onClose()
   }
 
@@ -219,14 +257,20 @@ export function ShareDialog({
 
   const save = async (confirmBroadShare = false) => {
     if (!model) return
+    if (!checkExtras()) return
+    const hadExtras = extraDirty
     if (!needsSharingSave(model)) {
       setBusy(true)
       setError(null)
       const cleared = clearedDeclines(model).length
-      const ok = await clearDeclines(model)
+      const ok = (await saveExtras()) && (await clearDeclines(model))
       setBusy(false)
       if (!ok) return
-      toast(pluralWord(cleared, 'Decline cleared.', 'Declines cleared.'), 'success')
+      setSavedAll(true)
+      toast(
+        cleared ? pluralWord(cleared, 'Decline cleared.', 'Declines cleared.') : 'Changes saved.',
+        'success',
+      )
       if (!extra) onClose()
       return
     }
@@ -304,16 +348,27 @@ export function ShareDialog({
       const removed = model.granted.filter((g) => model.removed[g])
       const withdrawn = model.pending.filter((g) => model.removed[g])
       const nameOf = (g: string) => groupName(model, g) || 'this group'
-      toast(
-        extra
-          ? res.status === 202
-            ? 'Group share requested.'
-            : model.editPeople
-              ? 'People and groups saved.'
-              : 'Group access saved.'
-          : savedToast(request, res.status === 202, data, added, removed, withdrawn, nameOf),
-        'success',
-      )
+      const extrasSaved = await saveExtras()
+      if (!extrasSaved) {
+        toast(
+          "People and groups saved, but the link or comment settings weren't. See the message in the dialog.",
+          'error',
+        )
+      } else {
+        toast(
+          extra
+            ? res.status === 202
+              ? 'Group share requested.'
+              : hadExtras
+                ? 'Changes saved.'
+                : model.editPeople
+                  ? 'People and groups saved.'
+                  : 'Group access saved.'
+            : savedToast(request, res.status === 202, data, added, removed, withdrawn, nameOf),
+          'success',
+        )
+        setSavedAll(true)
+      }
       if (!(await clearDeclines(model))) {
         toast("Shared, but the decline wasn't cleared. Open Share to clear it.", 'error')
       }
@@ -341,6 +396,7 @@ export function ShareDialog({
     add: (person) => setModel((m) => (m ? addPerson(m, person) : m)),
     setLevel: (personId, level) => setModel((m) => (m ? setPersonLevel(m, personId, level) : m)),
     remove: (personId) => setModel((m) => (m ? removePerson(m, personId) : m)),
+    registerSave,
   }
 
   return (
@@ -360,13 +416,13 @@ export function ShareDialog({
             opener.current = null
           }}
           onEscapeKeyDown={(e) => {
-            if (summary?.dirty || extraDirty) {
+            if (dirty) {
               e.preventDefault()
               requestClose()
             }
           }}
           onInteractOutside={(e) => {
-            if (summary?.dirty || extraDirty) {
+            if (dirty) {
               e.preventDefault()
               requestClose()
             }
@@ -566,7 +622,7 @@ export function ShareDialog({
               className="tw:mr-auto tw:min-w-0 tw:text-xs"
               style={{ color: C.textSecondary, flex: '1 1 200px' }}
             >
-              {summary?.text ?? ''}
+              {footerText}
             </span>
             <Button type="button" variant="invisible" onClick={requestClose} disabled={busy}>
               {extra ? 'Done' : 'Cancel'}
@@ -575,7 +631,7 @@ export function ShareDialog({
               type="button"
               variant="primary"
               disabled={busy}
-              disabledReason={summary?.dirty ? undefined : 'Nothing to save yet.'}
+              disabledReason={dirty ? undefined : 'Nothing to save yet.'}
               onClick={() => void save()}
             >
               {busy ? 'Saving…' : (summary?.saveLabel ?? 'Save')}

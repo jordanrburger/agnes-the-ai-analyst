@@ -172,6 +172,7 @@ flowchart TB
     e_localAnalytics[("Local analytics<br/>[Container: DuckDB, Parquet]")]
     e_claudeCode["Claude Code workspace<br/>[Container: Claude Code]"]
     e_codex["Codex workspace<br/>[Container: OpenAI Codex CLI]"]
+    e_grokBot["Grok Bot computer<br/>[Container: Grok Bot]"]
   end
   e_businessUser -->|"React pages [HTTPS]"| e_spa
   e_businessUser -->|"Web chat, server-rendered pages, artifacts and data apps [HTTPS]"| e_caddy
@@ -255,7 +256,7 @@ flowchart TB
   classDef ephemeral fill:#6a1b9a,stroke:#4a126b,color:#ffffff,stroke-dasharray:5 4
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
   classDef person fill:#08427b,stroke:#052e56,color:#ffffff
-  class e_spa,e_api,e_gateway,e_worker,e_cli,e_claudeCode,e_codex container
+  class e_spa,e_api,e_gateway,e_worker,e_cli,e_claudeCode,e_codex,e_grokBot container
   class e_appState,e_extracts,e_analytics,e_stateDisk,e_localAnalytics datastore
   class e_sandbox,e_dataApp ephemeral
   class e_caddy,e_scheduler,e_migrate,e_stateApplier,e_hostCollector,e_dbBackupJobs,e_dataMigrate,e_oneShotExtract,e_appsRunner,e_egressProxy,e_dataAppsEgressProxy,e_telegramBot,e_kaiAgent,e_coordination,e_nativeRuntimeHost infra
@@ -1474,6 +1475,7 @@ flowchart LR
   e_externalMcpServers["Upstream MCP servers<br/>[Software System]"]
   e_otlpCollector["OTLP collector<br/>[Software System]"]
   e_clientApp["Client application<br/>[Software System]"]
+  e_edgeIdentityProxy["Identity-aware edge proxy<br/>[Software System]"]
   e_mcpClients["MCP client<br/>[Software System]"]
   e_spaAdminData["Admin pages for data, sources, agents and tokens<br/>[Component in Web SPA: React]"]
   e_spaCatalog["Catalog, connections and docs pages<br/>[Component in Web SPA: React]"]
@@ -1536,6 +1538,8 @@ flowchart LR
   end
   e_clientApp -->|"Signed trigger webhooks [HTTPS + HMAC]"| e_apiAgentsApi
   e_mcpClients -->|"MCP tools [Streamable HTTP + OAuth 2.1]"| e_apiMcp
+  e_edgeIdentityProxy -->|"MCP calls with a signed identity assertion [Streamable HTTP + RS256 JWT]"| e_apiMcp
+  e_apiMcp -->|"Fetches the public signing keys [HTTPS (JWKS)]"| e_edgeIdentityProxy
   e_sandbox -->|"Every model call, ticket-gated [HTTP]"| e_apiBroker
   e_apiPatResolver -->|"Builds the AgentPrincipal intersection per request [in-process]"| e_apiAgentAuthority
   e_apiSourceConnections -->|"Introspects a derived MCP source's tools; PKCE for per-user source OAuth…"| e_apiMcpConnector
@@ -1623,7 +1627,7 @@ flowchart LR
   class e_spaAdminData,e_spaCatalog,e_spaPersonal,e_apiAppFactory,e_apiConfig,e_apiEgressSafety,e_apiAuthProviders,e_apiPatResolver,e_apiAccess,e_apiPolicies,e_apiCatalog,e_apiSourceConnections,e_apiSharepointAccess,e_apiKnowledgeRepositoryGit,e_apiSharedKnowledge,e_apiKnowledgeRepository,e_apiAgentsApi,e_apiStandingInstructions,e_apiBuilders,e_apiBroker,e_apiAgentAuthority,e_apiMcp,e_apiMcpSources,e_apiMcpConnector,e_apiArtifactKnowledgeSpaces,e_apiWorkflows,e_apiStackApi,e_apiMarketplaceServer,e_apiDataApps,e_apiLlmObservability,e_apiProductEvents,e_apiWalletAccess,e_apiChatClient,e_gwAgentSessions,e_gwChatManager,e_gwChatChannels,e_gwAgentExchanges,e_gwProvider,e_gwAgentRuns,e_gwToolRuntime,e_gwTurnHandoff,e_wkPersonalAgent,e_wkLlmClient,e_wkMemoryCapture,e_wkMemoryChecks,e_cliMcp,e_cliAgents,e_cliAdminData component
   class e_appState,e_extracts,e_analytics datastore
   class e_sandbox ephemeral
-  class e_keboola,e_anthropic,e_vertex,e_llmDispatcher,e_gitHosts,e_packageIndex,e_externalMcpServers,e_otlpCollector,e_clientApp,e_mcpClients external
+  class e_keboola,e_anthropic,e_vertex,e_llmDispatcher,e_gitHosts,e_packageIndex,e_externalMcpServers,e_otlpCollector,e_clientApp,e_edgeIdentityProxy,e_mcpClients external
   class e_coordination infra
 ```
 
@@ -3486,6 +3490,7 @@ flowchart LR
   e_localAnalytics[("Local analytics<br/>[Container in Analyst workstation: DuckDB, Parquet]")]
   e_claudeCode["Claude Code workspace<br/>[Container in Analyst workstation: Claude Code]"]
   e_codex["Codex workspace<br/>[Container in Analyst workstation: OpenAI Codex CLI]"]
+  e_grokBot["Grok Bot computer<br/>[Container in Analyst workstation: Grok Bot]"]
   subgraph b2["Analyst workstation"]
     subgraph b1["agnes CLI"]
       subgraph b3["Workspace convergence"]
@@ -3501,6 +3506,7 @@ flowchart LR
   e_cliConverge -->|"Server-rendered CLAUDE.md, the initial workspace template, connector params…"| e_apiOnboarding
   e_cliConverge -->|"Workspace hooks, status line, slash commands and the CLAUDE.md profile block…"| e_claudeCode
   e_cliConverge -->|"Re-converges the Codex workspace configuration [File]"| e_codex
+  e_cliConverge -->|"Copies the marketplace skills into the Bot's skill folder and removes the ones…"| e_grokBot
   e_cliConverge -->|"Runs the data pull step [in-process]"| e_cliPull
   e_cliConverge -->|"Runs the marketplace step [in-process]"| e_cliStack
   e_cliConverge -->|"Client ids and the launcher word [in-process]"| e_cliSharedContracts
@@ -3534,7 +3540,7 @@ flowchart LR
   classDef ephemeral fill:#6a1b9a,stroke:#4a126b,color:#ffffff,stroke-dasharray:5 4
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   class e_apiIdentityApi,e_apiQuery,e_apiCatalog,e_apiManifest,e_apiKnowledgeApi,e_apiCollectionsApi,e_apiMcpSources,e_apiWorkspaceTemplates,e_apiDataApps,e_apiOnboarding,e_apiUsage,e_apiIssues,e_gwChatApi,e_cliSharedContracts,e_cliPull,e_cliQuery,e_cliConverge,e_cliPush,e_cliClients,e_cliMcp,e_cliStack component
-  class e_claudeCode,e_codex container
+  class e_claudeCode,e_codex,e_grokBot container
   class e_localAnalytics datastore
   class e_sandbox ephemeral
   class e_packageIndex external

@@ -11,6 +11,19 @@ indexing and how to set up who can read them. It applies to files you upload
 and to documents from SharePoint. To connect SharePoint itself, an admin
 follows [Admin guide: connecting SharePoint](/documentation/admin-sharepoint).
 
+## How files get into {{ brand }}
+
+There are two ways:
+
+- **Upload them yourself.** Add files to a collection in the
+  [Library](/library), or attach a file to a chat. The copy in {{ brand }}
+  stays as it was on the day of the upload.
+- **Connect SharePoint.** An admin connects SharePoint folders, and
+  {{ brand }} reads them again on the crawl schedule the admin sets, so
+  changes in SharePoint arrive without anyone uploading them. Optionally,
+  the admin can also make {{ brand }} follow the SharePoint permissions:
+  each person then sees only the documents they can open in SharePoint.
+
 ## Best practices in short
 
 - **Decide who reads what before you upload.** The collection is the unit of
@@ -56,9 +69,10 @@ When a document arrives in a collection, {{ brand }} processes it in the
 background:
 
 1. **Reads the text.** It converts the file to text: PDF, Word, PowerPoint,
-   HTML, e-mail and the other supported types. Images are read by the AI
+   HTML, e-mail and the other supported types. Images are read by an AI
    model (**Transcribe images with AI** in Instance settings, on by default;
-   when an admin turns it off, images wait unread).
+   when an admin turns it off, images wait unread). Each image is a paid AI
+   call; see [What indexing costs](#what-indexing-costs).
 2. **Splits the text into chunks** and makes them searchable, both by words
    and by meaning. The search by meaning runs on the {{ brand }} server and
    sends no text to an AI provider.
@@ -73,10 +87,12 @@ Two more things can happen on top of this:
   read SharePoint documents with an AI model and record the people, companies, projects and
   other entities they mention, with links between them. This is off by
   default because it costs AI tokens for every document.
-- **Copies on laptops** (automatic). People who use {{ brand }} from Claude
-  Code or Codex get a search copy of the collections they can read when they
-  run `agnes pull`; very large collections are left out. When their access
-  ends, their next `agnes pull` removes the copy.
+- **Copies on computers** (automatic). When someone works with
+  {{ brand }} through an AI agent on their own computer, the agent keeps a
+  search copy of the collections that person can read. Very large
+  collections are left out. When the person's access ends, the copy is
+  removed the next time their agent syncs with {{ brand }}; until then it
+  stays on their computer.
 
 A document's status in its collection tells you where it is: **Pending**,
 **Processing**, **Indexed**, **Needs review** (no usable text came out of
@@ -109,6 +125,43 @@ crawl's own rules; see
   shows **Needs review** with the reason. Otherwise the file is rejected: run
   it through OCR first (most scanners and PDF tools can add a text layer).
 
+## What indexing costs
+
+Reading the text of a document, splitting it and searching it run on the
+{{ brand }} server and cost no AI tokens. These steps call an AI model, and
+the AI provider bills every call:
+
+| Step | Runs | What makes it cost more | Row in **LLM cost** |
+|---|---|---|---|
+| Transcribe images with AI | On by default | One call per image file, roughly a cent each at the default model: uploaded, attached in a chat, inside a ZIP file or from SharePoint. Pictures inside Word or PowerPoint files are not sent | `vision` |
+| Scan OCR | When an admin turns it on, for uploads or for SharePoint | One call per page of a scanned PDF, roughly a cent per page, up to 50 pages by default, and usually one short check of the first pages that can stop a document not worth reading | `ocr` |
+| Facts for the knowledge graph | When an admin turns it on | Every document read; a re-read shows its estimated cost first, see [what limits it](/documentation/admin-sharepoint#what-fact-extraction-reads-and-what-limits-it) | `extraction` |
+| Name detection by an AI model | When the server operator switches Anonymize to it | Every document in an anonymized folder, about $5 per 1,000 documents at the default model | `anonymization` |
+
+**Where an admin sees the cost.** Open [Telemetry](/admin/telemetry) and
+find the **LLM cost** section. It shows the AI cost for each feature that
+used AI (the **Workload** column) for the last 24 hours, 7 days, 30 days or
+all time. Image transcription is the row named `vision`, separate from
+`chat`. An image attached in a chat shows up in both: the chat reads it
+(`chat`), and its copy in the Library is transcribed (`vision`). From the
+command line, `agnes admin telemetry llm-cost` shows the same numbers. The
+cost view needs an instance whose app state is on Postgres; on other
+instances the section says so and shows no totals.
+
+**Nothing caps image transcription.** No budget or spend limit stops it, so
+a ZIP file with hundreds of images, or a SharePoint folder full of photos
+and scans, is read image by image. Of the steps above, only facts
+extraction can have a daily spend cap, and only after an admin turns it on
+and sets an amount
+([Daily spend cap](/documentation/admin-sharepoint#what-fact-extraction-reads-and-what-limits-it)).
+Before you add many images, add a few, then check the `vision` row.
+
+**When image transcription is off,** new images stay **Pending** and search
+cannot find them. Turning it back on does not process them by itself, and
+the collection page has no button for a pending image. Someone with Editor
+access processes each one again: ask {{ brand }} to re-ingest it, or run
+`agnes collections reingest <collection id> <file id>`.
+
 ## What to index and what to leave out
 
 Index a document when people will ask questions it answers and when it is
@@ -132,6 +185,18 @@ the folders that hold finished, shared documents (policies, a project
 library, a knowledge base), not a whole site with everyone's working files.
 
 ## Who can read a file
+
+How a file came in decides who controls access to it:
+
+| Way | Who decides who reads a file | Good for |
+|---|---|---|
+| Upload the files yourself | You, by sharing the collection | A few files, or files from anywhere |
+| Connect a SharePoint folder, read model *Collection* | An admin, by sharing the collection. SharePoint permissions are not used | Folders that every reader may read in full, such as policies or a handbook |
+| Connect a SharePoint folder, read model *Document* | SharePoint: people see the documents they can open there. The collection is shared with *Everyone* | Folders whose documents have different audiences |
+
+The read model is one setting for the whole instance, chosen by an admin. The
+*Document* model needs every reader to sign in with Microsoft. See
+[Which read model to choose](/documentation/admin-sharepoint#which-read-model-to-choose).
 
 **A collection you create is private to you** until you share it (an
 instance can be set to share collections that admins create with *Everyone*
@@ -218,16 +283,16 @@ together with sharing, not instead of it.
 **It must never be in {{ brand }}.** Do not upload it, and do not connect its
 SharePoint folder. Content that was never indexed cannot be found.
 
-## Limits to know before you promise anything
+## Limits of access and sharing
 
 - **No exceptions inside a collection.** Access is per collection. A file
   shared on its own can be opened by more people, never by fewer.
 - **Uploaded files do not follow their original.** A file uploaded from
   SharePoint by hand keeps the access of the collection you put it in, not
   its SharePoint permissions, and it does not update.
-- **Laptop copies.** Anyone who can read a collection can have its search
-  copy on their laptop through `agnes pull`. Under the *Document* read model,
-  SharePoint documents are not copied to laptops.
+- **Copies on computers.** Anyone who can read a collection can have its
+  search copy on their own computer. Under the *Document* read model,
+  SharePoint documents are not copied there.
 - **Names are visible.** A person who can read one document of a collection
   sees the collection's name and description. Do not put confidential
   information in them.
