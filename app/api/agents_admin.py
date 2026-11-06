@@ -883,7 +883,7 @@ def _generated_name(user: dict[str, Any]) -> str:
 def _refuse_beyond_creator(
     user: dict[str, Any], conn: duckdb.DuckDBPyConnection, knowledge: list[str], plugins: list[str]
 ) -> None:
-    from app.api.agents_builder_shared import _classify_knowledge, scope_item_refused
+    from app.api.agents_builder_shared import _canonical_plugin_id, _classify_knowledge, scope_item_refused
     from app.auth.elevation import admin_reach
     from src.agent_chat_setup.switch import enabled
 
@@ -895,8 +895,11 @@ def _refuse_beyond_creator(
         for domain_id in domains:
             if domain_id not in readable:
                 raise scope_item_refused("memory_domain", domain_id)
+    granted_plugins = _allowed_ids_for_user(user["id"], ResourceType.MARKETPLACE_PLUGIN.value, conn)
     for plugin_id in plugins:
-        if (plugin_id or "").strip() and not _plugin_visible(plugin_id, user, conn):
+        if not (plugin_id or "").strip() or _canonical_plugin_id(plugin_id.strip()) in granted_plugins:
+            continue
+        if not _plugin_visible(plugin_id, user, conn):
             raise scope_item_refused("plugin", plugin_id)
 
 
