@@ -2052,6 +2052,24 @@ def _instance_logo() -> dict[str, Any]:
     return {"has_logo": True} if get_instance_logo_svg() else {}
 
 
+def _listed_without_session(route: SpaRoute, request: Request | None) -> bool:
+    if route.admin:
+        return False
+    if route.guard in GUARDS:
+        return _flag(route.guard, GUARDS[route.guard])
+    if route.guard in REQUEST_GUARDS and request is not None:
+        return _flag(route.guard, lambda: REQUEST_GUARDS[route.guard](request, None))
+    return True
+
+
+def listed_routes(
+    routes: list[SpaRoute], current: SpaRoute, user: dict[str, Any] | None, request: Request | None = None
+) -> list[SpaRoute]:
+    if isinstance(user, dict):
+        return routes
+    return [r for r in routes if r.path == current.path or _listed_without_session(r, request)]
+
+
 def build_bootstrap(
     user: dict | None,
     csrf_token: str,
@@ -2086,7 +2104,10 @@ def build_bootstrap(
             **_instance_logo(),
         },
         "route": route.path,
-        "routes": [_route_entry(r, siblings or {}, layout=nav is not None) for r in routes],
+        "routes": [
+            _route_entry(r, siblings or {}, layout=nav is not None)
+            for r in listed_routes(routes, route, raw_user, request)
+        ],
         "flags": client_flags(request, raw_user),
     }
     switches = {
