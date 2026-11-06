@@ -21,3 +21,13 @@ export const settingsChangeOf = (part: ToolPart): string | null => {
   if (!isRecord(out) || out.confirm_in_chat !== true || !Array.isArray(out.changes)) return null
   return typeof out.id === 'string' && out.id ? out.id : null
 }
+
+const FENCE = /```settings_change[ \t]*\r?\n([\s\S]*?)```/gi
+
+export const settingsChangeIdsOf = (markdown: string): string[] =>
+  [...markdown.matchAll(FENCE)].flatMap((match) =>
+    (match[1] ?? '')
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => /^[0-9a-f-]{36}$/i.test(line)),
+  )

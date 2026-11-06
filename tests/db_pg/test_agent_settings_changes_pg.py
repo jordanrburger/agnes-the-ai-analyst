@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.db_pg.test_agent_schedule_proposals_pg import _auth, _live_turn
+from tests.db_pg.test_agent_schedule_proposals_pg import OWNER, _auth, _live_turn
 from tests.db_pg.test_agent_schedule_proposals_pg import world as _schedule_world
 
 schedule_world = _schedule_world
@@ -81,12 +81,20 @@ def test_undo_refuses_when_the_field_changed_again(settings_world):
 
 
 def test_unattended_run_only_proposes_and_the_owner_confirms(settings_world):
+    from src.repositories import agent_conversation_repo, chat_message_repo
+
     world = settings_world
-    proposed = _chat(world, _scheduled(world), "post", PATH, json={"patch": {"instructions": "Chase late invoices."}})
+    main, _ = agent_conversation_repo().ensure_main(user_email=OWNER, agent_id=world.agent_id)
+    run = _scheduled(world)
+    patch = {"patch": {"instructions": "Chase late invoices."}}
+    proposed = _chat(world, run, "post", PATH, json=patch)
     assert proposed.status_code == 201, proposed.text
     body = proposed.json()
     assert body["status"] == "pending" and body["origin"] == "agent"
+    assert _chat(world, run, "post", PATH, json=patch).json()["id"] == body["id"]
     assert not (_agent(world)["system_prompt"] or "")
+    told = chat_message_repo().list_recent_messages(main.id, limit=5)
+    assert any(f"```settings_change\n{body['id']}" in m.content for m in told)
     from app.api.broker import _mint_identity_jwt
 
     from_chat = world.client.post(

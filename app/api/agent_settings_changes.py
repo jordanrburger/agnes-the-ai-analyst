@@ -45,6 +45,7 @@ SETTING_FIELDS = (*AGENT_FIELDS, "priorities", "schedules", "check_before")
 LIST_FIELDS = ("knowledge", "plugins", "connections")
 MODE_FIELDS = ("plugins_mode", "connections_mode", "tables_mode", "memory_mode")
 STALE_APPLYING = timedelta(minutes=5)
+CHANGE_FENCE = "settings_change"
 OWNER_SIGN_IN_MODES = frozenset({"owner", "owner_only"})
 LABELS = {
     "name": "Name",
@@ -395,9 +396,32 @@ def _record(
     )
     if row is None:
         raise _err(429, "too_many_pending_changes")
-    if not applied:
+    if not applied and not row.get("reused"):
         _audit("agent.settings_change.propose", owner_id, row)
+        if not human:
+            _tell_owner(agent, owner_id, row)
     return row
+
+
+def _tell_owner(agent: dict[str, Any], owner_id: str, row: dict[str, Any]) -> None:
+    from src.repositories import agent_conversation_repo, chat_message_repo
+
+    owner = users_repo().get_by_id(owner_id) or {}
+    try:
+        main = agent_conversation_repo().get_main(str(owner.get("email") or ""), str(agent["id"]))
+        if main is None or main.id == row.get("session_id"):
+            return
+        chat_message_repo().append_message(
+            session_id=main.id,
+            role="assistant",
+            content=(
+                f"{agent.get('name') or 'This agent'} proposes a change to its settings. Nothing changes until "
+                f"you apply it.\n\n```{CHANGE_FENCE}\n{row['id']}\n```"
+            ),
+            client_msg_id=f"settings-change-{row['id']}",
+        )
+    except Exception:
+        logger.warning("settings change %s: the owner's conversation could not be told", row["id"], exc_info=True)
 
 
 def propose_change(
@@ -436,6 +460,22 @@ def record_change(
         return propose_change(
             agent=agent, owner_id=owner_id, session_id=session_id, values=values, current=current, human=human
         )
+    with agent_settings_changes_repo().agent_lock(str(agent["id"])):
+        fresh = current_settings(agent, owner_id)
+        if not all(_same(key, fresh.get(key), current.get(key)) for key in _restorable(values)):
+            raise _err(409, "changed_since")
+        return _apply_now(agent, owner, session_id, values, current, conn)
+
+
+def _apply_now(
+    agent: dict[str, Any],
+    owner: dict[str, Any],
+    session_id: str | None,
+    values: dict[str, Any],
+    current: dict[str, Any],
+    conn: Any,
+) -> dict[str, Any]:
+    owner_id = str(owner["id"])
     row = _record(
         agent=agent,
         owner_id=owner_id,
@@ -464,6 +504,9 @@ def own_setup_proposal(session_id: str, agent: dict[str, Any], owner_id: str, va
     if not enabled() or _human_turn(session_id, _owner(owner_id)):
         return None
     current = current_settings(agent, owner_id)
+    held_check = current.get("check_before")
+    if "instructions" in values and held_check:
+        values = {**values, "instructions": with_check_before(values["instructions"] or "", held_check)}
     values = {key: value for key, value in values.items() if not _same(key, current.get(key), value)}
     if not values:
         return None
@@ -518,16 +561,25 @@ def _unchanged_since(row: dict[str, Any], current: dict[str, Any], expected: dic
     return all(_same(key, current.get(key), expected.get(key)) for key in changed)
 
 
-def _undo(change_id: str, user_id: str, conn: Any) -> dict[str, Any]:
+def _undo(change_id: str, user_id: str, conn: Any, reach: Any = None) -> dict[str, Any]:
     row = _owned_change(change_id, user_id)
+    with agent_settings_changes_repo().agent_lock(str(row["agent_id"])):
+        return _undo_locked(_owned_change(change_id, user_id), user_id, conn, reach)
+
+
+def _undo_locked(row: dict[str, Any], user_id: str, conn: Any, reach: Any) -> dict[str, Any]:
+    change_id = str(row["id"])
     if row["status"] == "applying":
         raise _err(409, "change_in_progress")
     if row["status"] != "applied":
         raise _err(409, "change_not_applied")
     agent = _target_agent(row["agent_id"], user_id)
     values = row["patch"].get("values", {})
-    if not _unchanged_since(row, current_settings(agent, user_id), values):
+    current = current_settings(agent, user_id)
+    if not _unchanged_since(row, current, values):
         raise _err(409, "changed_since")
+    if reach is not None:
+        reach(_restorable(row["before"]), current)
     repo = agent_settings_changes_repo()
     if repo.transition(change_id, "applied", "applying", user_id) is None:
         raise _err(409, "change_not_applied")
@@ -561,13 +613,19 @@ def undo_settings_change(
 def undo_settings_change_in_chat(
     change_id: str,
     principal: tuple[str, str, str] = Depends(require_posting_session),
+    authenticated: Any = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
     """Undo an applied settings change from the owner's live chat, when the person asks for it in this turn: the changed fields return to their values before it. `403 human_turn_required` from a scheduled, triggered or delegated run; `409 changed_since`, `409 change_not_applied`."""
     session_id, owner_id, _email = principal
     if not _human_turn(session_id, _owner(owner_id)):
         raise _err(403, "human_turn_required")
-    return _undo(change_id, owner_id, conn)
+    return _undo(
+        change_id,
+        owner_id,
+        conn,
+        lambda restore, current: _validate_reach(owner_id, session_id, authenticated, restore, current),
+    )
 
 
 @router.post(
@@ -581,6 +639,12 @@ def confirm_settings_change(
     """Apply a proposed settings change, from the owner's own browser session. `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired."""
     user_id = str(user["id"])
     row = _owned_change(change_id, user_id)
+    with agent_settings_changes_repo().agent_lock(str(row["agent_id"])):
+        return _confirm_locked(_owned_change(change_id, user_id), user_id, conn)
+
+
+def _confirm_locked(row: dict[str, Any], user_id: str, conn: Any) -> dict:
+    change_id = str(row["id"])
     if row["status"] != "pending":
         raise _err(409, "change_not_pending")
     agent = _target_agent(row["agent_id"], user_id)

@@ -23,7 +23,7 @@ import { ScheduleProposalCard } from '../schedule-proposals/ScheduleProposalCard
 import type { ScheduleProposalsClient } from '../schedule-proposals/api'
 import { SettingsChangeCard } from '../settings-changes/SettingsChangeCard'
 import type { SettingsChangesClient } from '../settings-changes/api'
-import { settingsChangeOf } from './settingsChangeResult'
+import { settingsChangeIdsOf, settingsChangeOf } from './settingsChangeResult'
 import { SetupChoices } from './SetupChoices'
 import { setupChoicesOf } from './setupAnswers'
 import type { ArtifactsApi } from './artifactsApi'
@@ -213,6 +213,11 @@ export const AssistantMessage = ({
                   ]
                 : []
             })}
+          {settingsChanges &&
+            !live &&
+            settingsChangeIdsOf(messageText(message.parts)).map((changeId) => (
+              <SettingsChangeCard key={changeId} client={settingsChanges} changeId={changeId} />
+            ))}
           {settingsChanges &&
             steps.flatMap((part) => {
               const changeId = settingsChangeOf(part)

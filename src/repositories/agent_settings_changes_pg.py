@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any
 
@@ -28,6 +30,18 @@ def _decode(row: Any, now: datetime) -> dict[str, Any] | None:
 class AgentSettingsChangesPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
+
+    @contextmanager
+    def agent_lock(self, agent_id: str) -> Iterator[None]:
+        key = {"k": f"settings-changes-apply:{agent_id}"}
+        with self._engine.connect() as conn:
+            conn.execute(sa.text("SELECT pg_advisory_lock(hashtext(:k))"), key)
+            conn.commit()
+            try:
+                yield
+            finally:
+                conn.execute(sa.text("SELECT pg_advisory_unlock(hashtext(:k))"), key)
+                conn.commit()
 
     def create(
         self,
@@ -57,6 +71,26 @@ class AgentSettingsChangesPgRepository:
                     ),
                     {"a": agent_id, "now": now},
                 ).scalar()
+                existing = (
+                    conn.execute(
+                        sa.text(
+                            f"SELECT {_COLUMNS} FROM agent_settings_changes "
+                            "WHERE agent_id = :a AND status = 'pending' AND session_id IS NOT DISTINCT FROM :s "
+                            "AND patch = CAST(:patch AS jsonb) AND expires_at > :now "
+                            "ORDER BY created_at DESC LIMIT 1"
+                        ),
+                        {
+                            "a": agent_id,
+                            "s": session_id,
+                            "patch": json.dumps(patch, ensure_ascii=False, default=str),
+                            "now": now,
+                        },
+                    )
+                    .mappings()
+                    .first()
+                )
+                if existing is not None:
+                    return {**(_decode(existing, now) or {}), "reused": True}
                 if int(pending or 0) >= max_pending:
                     return None
             row = (
