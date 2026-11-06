@@ -973,9 +973,11 @@ def test_update_accepts_ready_status_on_the_default_agent(mgmt_client, default_a
 
 @pytest.fixture
 def chat_setup_on(monkeypatch):
-    from src.agent_chat_setup import switch
+    from app import switches
+    from src.agent_chat_setup.switch import SWITCH
 
-    monkeypatch.setattr(switch, "enabled", lambda: True)
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name == SWITCH else real(name))
 
 
 def _connector_token(mgmt_env, principal="owner"):
