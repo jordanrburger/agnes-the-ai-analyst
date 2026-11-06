@@ -1475,6 +1475,7 @@ flowchart LR
   e_externalMcpServers["Upstream MCP servers<br/>[Software System]"]
   e_otlpCollector["OTLP collector<br/>[Software System]"]
   e_clientApp["Client application<br/>[Software System]"]
+  e_edgeIdentityProxy["Identity-aware edge proxy<br/>[Software System]"]
   e_mcpClients["MCP client<br/>[Software System]"]
   e_spaAdminData["Admin pages for data, sources, agents and tokens<br/>[Component in Web SPA: React]"]
   e_spaCatalog["Catalog, connections and docs pages<br/>[Component in Web SPA: React]"]
@@ -1537,6 +1538,8 @@ flowchart LR
   end
   e_clientApp -->|"Signed trigger webhooks [HTTPS + HMAC]"| e_apiAgentsApi
   e_mcpClients -->|"MCP tools [Streamable HTTP + OAuth 2.1]"| e_apiMcp
+  e_edgeIdentityProxy -->|"MCP calls with a signed identity assertion [Streamable HTTP + RS256 JWT]"| e_apiMcp
+  e_apiMcp -->|"Fetches the public signing keys [HTTPS (JWKS)]"| e_edgeIdentityProxy
   e_sandbox -->|"Every model call, ticket-gated [HTTP]"| e_apiBroker
   e_apiPatResolver -->|"Builds the AgentPrincipal intersection per request [in-process]"| e_apiAgentAuthority
   e_apiSourceConnections -->|"Introspects a derived MCP source's tools; PKCE for per-user source OAuth…"| e_apiMcpConnector
@@ -1624,7 +1627,7 @@ flowchart LR
   class e_spaAdminData,e_spaCatalog,e_spaPersonal,e_apiAppFactory,e_apiConfig,e_apiEgressSafety,e_apiAuthProviders,e_apiPatResolver,e_apiAccess,e_apiPolicies,e_apiCatalog,e_apiSourceConnections,e_apiSharepointAccess,e_apiKnowledgeRepositoryGit,e_apiSharedKnowledge,e_apiKnowledgeRepository,e_apiAgentsApi,e_apiStandingInstructions,e_apiBuilders,e_apiBroker,e_apiAgentAuthority,e_apiMcp,e_apiMcpSources,e_apiMcpConnector,e_apiArtifactKnowledgeSpaces,e_apiWorkflows,e_apiStackApi,e_apiMarketplaceServer,e_apiDataApps,e_apiLlmObservability,e_apiProductEvents,e_apiWalletAccess,e_apiChatClient,e_gwAgentSessions,e_gwChatManager,e_gwChatChannels,e_gwAgentExchanges,e_gwProvider,e_gwAgentRuns,e_gwToolRuntime,e_gwTurnHandoff,e_wkPersonalAgent,e_wkLlmClient,e_wkMemoryCapture,e_wkMemoryChecks,e_cliMcp,e_cliAgents,e_cliAdminData component
   class e_appState,e_extracts,e_analytics datastore
   class e_sandbox ephemeral
-  class e_keboola,e_anthropic,e_vertex,e_llmDispatcher,e_gitHosts,e_packageIndex,e_externalMcpServers,e_otlpCollector,e_clientApp,e_mcpClients external
+  class e_keboola,e_anthropic,e_vertex,e_llmDispatcher,e_gitHosts,e_packageIndex,e_externalMcpServers,e_otlpCollector,e_clientApp,e_edgeIdentityProxy,e_mcpClients external
   class e_coordination infra
 ```
 

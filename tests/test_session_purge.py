@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib
 import json
 from datetime import UTC, datetime, timedelta
 
@@ -155,6 +156,7 @@ def test_one_unreachable_store_is_reported_and_does_not_stop_the_rest(duckdb_sto
     def broken():
         raise RuntimeError("state store down")
 
+    importlib.import_module("services.session_pipeline.runner")
     monkeypatch.setattr(repositories, "session_processor_state_repo", broken)
 
     report = session_purge.purge_session_files(["u-1/sess.jsonl"])
@@ -184,6 +186,7 @@ def test_retention_keeps_a_transcript_whose_rows_could_not_be_purged(duckdb_stor
     def broken():
         raise RuntimeError("state store down")
 
+    importlib.import_module("services.session_pipeline.runner")
     monkeypatch.setattr(repositories, "session_processor_state_repo", broken)
 
     report = session_purge.purge_expired_transcripts(30, now=NOW)

@@ -35,11 +35,21 @@ _FAILED_PREFIX = "failed:"
 _UPLOAD_ONLY_PREFIX = "upload-only:"
 _TEXT_MARK = "#t"
 _COUNTERS = ("scanned", "processed", "skipped", "capped", "errors", "items_extracted")
+_LOGGING_OFF_PLACEHOLDERS = frozenset({"<REDACTED>", "[REDACTED]"})
+_CLAIMED_BY_CLIENT = "client"
+
+
+def _logged(row: Mapping[str, Any]) -> Mapping[str, Any]:
+    content = row.get("content")
+    if not isinstance(content, str) or content.strip() not in _LOGGING_OFF_PLACEHOLDERS:
+        return row
+    attrs = {key: value for key, value in (row.get("attrs") or {}).items() if key != "command_name"}
+    return {**row, "content": None, "attrs": attrs}
 
 
 def record_from_store(session: Mapping[str, Any], rows: Sequence[Mapping[str, Any]]) -> ConversationRecord:
     turns = legacy_turns(
-        rows,
+        [_logged(row) for row in rows],
         client_session_id=session["client_session_id"],
         include_agents=False,
         client=session["client"],
@@ -99,7 +109,7 @@ def _analyse_store(
                 expected_extracted_at=stored["extracted_at"],
             )
         return ProcessorResult(items_count=0, free=True), analysed_as
-    return processor.analyse(record, force=True), analysed_as
+    return processor.analyse(record, force=True, capture_memory=feeds_memory(session)), analysed_as
 
 
 def _readable_upload(session: Mapping[str, Any], store: Any) -> Path | None:
@@ -126,6 +136,10 @@ def _store_holds_more(
         elif row["kind"] == "response" or row["event_key"] in linked_prompts:
             said[(role, row["content"])] -= 1
     return any(count > said[message] for message, count in telemetry.items())
+
+
+def feeds_memory(session: Mapping[str, Any]) -> bool:
+    return session.get("owner_source") != _CLAIMED_BY_CLIENT
 
 
 def _analyse_upload(
@@ -156,14 +170,18 @@ def _analyse_upload(
             version=processor.version,
         )
 
+    capture_memory = feeds_memory(session)
     try:
         result = processor.analyse(
-            record, force=not analysed, arrived_at=datetime.fromtimestamp(path.stat().st_mtime, UTC)
+            record,
+            force=not analysed,
+            arrived_at=datetime.fromtimestamp(path.stat().st_mtime, UTC),
+            capture_memory=capture_memory,
         )
     except MemoryCaptureIncomplete:
         record_file_read(1)
         raise
-    if result.items_count:
+    if result.items_count and capture_memory:
         record_file_read(result.items_count)
     return result, fingerprint
 

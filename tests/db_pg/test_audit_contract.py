@@ -294,6 +294,11 @@ def test_query_for_resources_helper(audit_repo):
     rows = repo.query_for_resources(["store_submission:abc"], limit=10)
     assert all(r["resource"] == "store_submission:abc" for r in rows)
     assert len(rows) == 2
+    filtered = repo.query_for_resources(["store_submission:abc", "store_submission:def"], limit=10, actions=["y", "z"])
+    assert {(r["action"], r["resource"]) for r in filtered} == {
+        ("y", "store_submission:abc"),
+        ("z", "store_submission:def"),
+    }
 
 
 def test_query_cursor_pagination(audit_repo, monkeypatch):

@@ -186,6 +186,10 @@ iphoneApp = softwareSystem "iPhone app" "The native Agnes app for an iPhone: sig
     tags "Vendor"
 }
 
+edgeIdentityProxy = softwareSystem "Identity-aware edge proxy" "A proxy such as Cloudflare Access in front of Agnes's MCP endpoint: signs a person in with the company identity provider, forwards each MCP call with a signed identity assertion, and publishes the public keys that verify it." {
+    tags "Vendor"
+}
+
 mcpClients = softwareSystem "MCP client" "An MCP-capable tool such as Claude Desktop or Cursor connected to Agnes's MCP server with OAuth 2.1 or a PAT." {
     tags "Vendor"
 }

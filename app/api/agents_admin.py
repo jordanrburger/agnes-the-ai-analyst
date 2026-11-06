@@ -23,6 +23,7 @@ import logging
 import re
 import time
 import uuid
+from collections.abc import Callable
 from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
@@ -1080,6 +1081,18 @@ async def create_agent(
     user: dict = Depends(require_session_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
+    return await run_in_threadpool(create_agent_profile, payload, user, conn)
+
+
+def create_agent_profile(
+    payload: CreateAgentRequest,
+    user: dict[str, Any],
+    conn: duckdb.DuckDBPyConnection,
+    *,
+    validate_scope: Callable[[list[str], list[str], list[str]], None] | None = None,
+    apply_template_presets: bool = True,
+    operation_agent_id: str | None = None,
+):
     prefill: dict[str, Any] = {}
     presets: dict[str, Any] = {}
     if payload.template_entity_id:
@@ -1088,7 +1101,11 @@ async def create_agent(
         from src.chief_of_staff.provisioning import enabled as chief_of_staff_enabled
 
         prefill = _template_prefill(payload.template_entity_id, user)
-        if payload.template_entity_id.startswith(BUILTIN_PREFIX) and chief_of_staff_enabled():
+        if (
+            apply_template_presets
+            and payload.template_entity_id.startswith(BUILTIN_PREFIX)
+            and chief_of_staff_enabled()
+        ):
             presets = (load_builtin(payload.template_entity_id[len(BUILTIN_PREFIX) :]) or {}).get("presets") or {}
     from app.agent_template_presets import apply_presets, merged_connections, merged_sign_in_modes, plan_presets
 
@@ -1122,7 +1139,16 @@ async def create_agent(
         slug = _unique_slug(_auto_slug(name), user["id"])
 
     repo = agents_repo()
-    if not slug_derived and repo.get_by_slug(user["id"], slug) is not None:
+    existing = repo.get_by_id(operation_agent_id) if operation_agent_id else None
+    if existing is not None and (
+        existing.get("owner_user_id") != user["id"]
+        or existing.get("slug") != slug
+        or existing.get("deleted_at") is not None
+        or existing.get("status") != "draft"
+    ):
+        raise _err(409, "creation_conflict", "Agent creation changed")
+    occupied = repo.get_by_slug(user["id"], slug) if not slug_derived else None
+    if occupied is not None and occupied.get("id") != operation_agent_id:
         raise _err(409, "slug_taken", f"slug '{slug}' is already in use")
 
     # status: 'ready' unless the caller explicitly asks for 'draft' (the
@@ -1152,14 +1178,17 @@ async def create_agent(
     run_review = RUN_REVIEW_OFF if payload.run_review is None else payload.run_review
     _validate_run_review(run_review, None)
 
+    if validate_scope is not None:
+        validate_scope(payload.knowledge or [], payload.plugins or [], connections or [])
+
     from app.agent_avatar import new_agent_id
 
     named = [a for a in repo.list_for_admin() if not a.get("is_default")]
-    agent_id = new_agent_id(
+    agent_id = operation_agent_id or new_agent_id(
         (a["id"] for a in named if a["owner_user_id"] == user["id"]),
         (a["id"] for a in named if a["owner_user_id"] != user["id"]),
     )
-    while True:
+    while existing is None:
         try:
             repo.create(
                 id=agent_id,
@@ -1188,6 +1217,15 @@ async def create_agent(
             )
             break
         except (duckdb.ConstraintException, duckdb.TransactionException, sa_exc.IntegrityError):
+            if operation_agent_id:
+                existing = repo.get_by_id(operation_agent_id)
+                if existing is not None and (
+                    existing.get("owner_user_id") == user["id"]
+                    and existing.get("slug") == slug
+                    and existing.get("deleted_at") is None
+                    and existing.get("status") == "draft"
+                ):
+                    break
             retry_slug = _unique_slug(_auto_slug(name), user["id"]) if slug_derived else slug
             if retry_slug == slug:
                 raise _err(409, "slug_taken", f"slug '{slug}' is already in use") from None

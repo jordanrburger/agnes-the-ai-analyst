@@ -1234,10 +1234,26 @@ Three URL variables with distinct jobs:
   workspace payload + init prompt (the IWT tier).
 - [`seed-repo-contract.md`](seed-repo-contract.md) — seed-repo layout +
   install-prompt placeholders.
+- [`auth-mcp-edge-identity.md`](auth-mcp-edge-identity.md) — trusting an
+  identity assertion from an identity-aware edge proxy on the MCP endpoint.
 - [`STORE_GUARDRAILS.md`](STORE_GUARDRAILS.md) — flea-market guardrail pipeline.
 - `infra/modules/customer-instance/variables.tf` — Terraform knobs the upstream
   module exposes (incl. `home_route`).
 
+
+### Edge identity for the streamable MCP endpoint: `mcp_edge_identity`
+
+When the `mcp_edge_identity` switch is on (see [`feature-flags.md`](feature-flags.md)), `/api/mcp/http` trusts a signed identity assertion from an identity-aware edge proxy and runs the call as the matching active account. The section below sits in `/admin/server-config` and is read on every request, so a save applies without a restart. Setup, request flow and security model: [`auth-mcp-edge-identity.md`](auth-mcp-edge-identity.md).
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|---|---|---|---|
+| Assertion header | `mcp_edge_identity.header` | `Cf-Access-Jwt-Assertion` | `app.auth.mcp_edge_identity.load` |
+| Request id header | `mcp_edge_identity.request_id_header` | `Cf-Ray` | same |
+| Signing keys URL | `mcp_edge_identity.jwks_url` | empty (feature inert) | same |
+| Issuer | `mcp_edge_identity.issuer` | empty (feature inert) | same |
+| Audience | `mcp_edge_identity.audience` | empty (feature inert) | same |
+| Allowed email domains | `mcp_edge_identity.allowed_email_domains` | none (feature inert) | same |
+| Tool allowlist | `mcp_edge_identity.tool_allowlist` | none (no tool served) | same |
 
 ### Chat message length
 
