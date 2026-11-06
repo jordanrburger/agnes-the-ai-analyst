@@ -94,7 +94,12 @@ def test_embed_texts_success_path_unaffected(monkeypatch):
 
 
 def test_the_model_is_built_once_under_the_load_lock(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
     from src.ingest import embeddings
+
+    monkeypatch.setitem(sys.modules, "sentence_transformers", SimpleNamespace(SentenceTransformer=object))
 
     held = []
 
