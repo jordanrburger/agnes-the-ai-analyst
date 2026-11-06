@@ -837,7 +837,7 @@ def _load_curated_stack_counts() -> Dict[Tuple[str, str], int]:
     counts = dict(user_curated_subscriptions_repo().stack_counts())
     everyone_keys = everyone_required_plugin_keys()
     if everyone_keys:
-        total_users = users_repo().count_all()
+        total_users = users_repo().count_people()
         for key in everyone_keys:
             counts[key] = total_users
     return counts
