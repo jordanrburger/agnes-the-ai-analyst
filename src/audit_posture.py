@@ -2447,8 +2447,6 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/whats-new": "exempt:static",
     # -- app.auth.mcp_oauth --
     "GET /api/mcp/oauth/consent": "exempt:ui_support",
-    # -- app.auth.providers.email --
-    "GET /auth/email/verify": "exempt:ui_support",
     # -- app.auth.providers.google --
     "GET /auth/google/callback": "exempt:ui_support",
     "GET /auth/google/login": "exempt:ui_support",
