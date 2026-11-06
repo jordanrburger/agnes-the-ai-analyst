@@ -6828,7 +6828,10 @@ export interface paths {
          *     Every trail's window comes from ``retention.<trail>_days`` in
          *     ``instance.yaml``, except ``client_sessions``, which follows
          *     ``retention.session_transcripts_days``, and ``telemetry_batches`` and
-         *     ``otlp_inbox``, which are fixed at 7 days and always run. A configured
+         *     ``otlp_inbox``, which are fixed at 7 days and always run, and
+         *     ``session_analysis_orphans``, which always runs and deletes the facets,
+         *     memory signals and proposal evidence of a store session whose source is
+         *     gone, once that analysis is 7 days old. A configured
          *     window defaults to 0 (keep forever) — nothing is pruned until an admin explicitly sets one — except
          *     ``web_journeys``, which defaults to 90 days: its rows hold only timings,
          *     never content or a user id, so a bounded default is the safer one.
@@ -74077,8 +74080,12 @@ export interface components {
             max_conversations_per_run: number | null;
             /** Model */
             model: string;
+            /** Oldest Waiting At */
+            oldest_waiting_at?: string | null;
             /** Telemetry Sessions */
             telemetry_sessions: boolean;
+            /** Waiting Count */
+            waiting_count?: number | null;
         };
         /** SessionAnalysisSummary */
         SessionAnalysisSummary: {

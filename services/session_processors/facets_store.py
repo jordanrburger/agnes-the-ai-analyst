@@ -22,7 +22,7 @@ from src.repositories import (
     users_repo,
 )
 from src.service_accounts import is_system_identity
-from src.session_analysis.record import ConversationRecord
+from src.session_analysis.record import ConversationRecord, facets_prompt_version
 from src.session_telemetry.events import as_id
 from src.session_telemetry.legacy_turns import legacy_turns
 
@@ -33,11 +33,21 @@ QUIET_PERIOD = timedelta(minutes=30)
 _FAILED_PREFIX = "failed:"
 _UPLOAD_ONLY_PREFIX = "upload-only:"
 _COUNTERS = ("scanned", "processed", "skipped", "capped", "errors", "items_extracted")
+_LOGGING_OFF_PLACEHOLDERS = frozenset({"<REDACTED>", "[REDACTED]"})
+_CLAIMED_BY_CLIENT = "client"
+
+
+def _logged(row: Mapping[str, Any]) -> Mapping[str, Any]:
+    content = row.get("content")
+    if not isinstance(content, str) or content.strip() not in _LOGGING_OFF_PLACEHOLDERS:
+        return row
+    attrs = {key: value for key, value in (row.get("attrs") or {}).items() if key != "command_name"}
+    return {**row, "content": None, "attrs": attrs}
 
 
 def record_from_store(session: Mapping[str, Any], rows: Sequence[Mapping[str, Any]]) -> ConversationRecord:
     turns = legacy_turns(
-        rows,
+        [_logged(row) for row in rows],
         client_session_id=session["client_session_id"],
         include_agents=False,
         client=session["client"],
@@ -75,6 +85,10 @@ def _store_holds_more(
     return any(count > said[message] for message, count in telemetry.items())
 
 
+def feeds_memory(session: Mapping[str, Any]) -> bool:
+    return session.get("owner_source") != _CLAIMED_BY_CLIENT
+
+
 def _analyse_upload(
     processor: FacetsProcessor, session: Mapping[str, Any], path: Path, store: Any, ledger: Any, username: str
 ) -> tuple[ProcessorResult, str]:
@@ -103,14 +117,18 @@ def _analyse_upload(
             version=processor.version,
         )
 
+    capture_memory = feeds_memory(session)
     try:
         result = processor.analyse(
-            record, force=not analysed, arrived_at=datetime.fromtimestamp(path.stat().st_mtime, UTC)
+            record,
+            force=not analysed,
+            arrived_at=datetime.fromtimestamp(path.stat().st_mtime, UTC),
+            capture_memory=capture_memory,
         )
     except MemoryCaptureIncomplete:
         record_file_read(1)
         raise
-    if result.items_count:
+    if result.items_count and capture_memory:
         record_file_read(result.items_count)
     return result, fingerprint
 
@@ -167,7 +185,11 @@ def run_store_sessions(
             token = TICK_DEADLINE.set(deadline)
             try:
                 if upload is None:
-                    result = processor.analyse(record_from_store(session, store.events(session["id"])), force=True)
+                    result = processor.analyse(
+                        record_from_store(session, store.events(session["id"])),
+                        force=True,
+                        capture_memory=feeds_memory(session),
+                    )
                 else:
                     result, fingerprint = _analyse_upload(processor, session, upload, store, ledger, username)
             except Exception as exc:
@@ -200,6 +222,20 @@ def run_store_sessions(
         stats["processed"] += 1
         stats["items_extracted"] += result.items_count
     return stats
+
+
+def store_backlog(*, knowledge_signals: bool, now: datetime | None = None) -> dict[str, Any]:
+    store = client_sessions_repo()
+    settled = (now or datetime.now(UTC)) - QUIET_PERIOD
+    version = facets_prompt_version(knowledge_signals=knowledge_signals)
+    if switch_value("session_analysis_telemetry_sessions"):
+        return store.analysis_backlog(settled, ledger=LEDGER_NAME, version=version)
+    waiting = [
+        session
+        for session in store.analysis_backlog_files(settled, ledger=LEDGER_NAME, version=version)
+        if uploaded_file_path(session["legacy_key"]) is not None
+    ]
+    return {"count": len(waiting), "oldest": min((s["last_received_at"] for s in waiting), default=None)}
 
 
 def _shares(cap: int | None, budget: float | None) -> tuple[int | None, float | None]:

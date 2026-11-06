@@ -1922,6 +1922,7 @@ extraction:
     # switch); on with no amount caps nothing.
     # spend_cap_enabled: false
     # daily_spend_cap_usd: 50
+
     # Let fact extraction run WHILE a crawl is still going, without an
     # external script: after every N successfully ingested files (and once
     # more when enumeration finishes), the built-in crawler enqueues a

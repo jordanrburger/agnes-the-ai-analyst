@@ -97,7 +97,15 @@ const transcript = (state: TranscriptState) => (
 const frame = (state: TranscriptState, value: ServerFrame) =>
   transcriptReducer(state, { type: 'frame', frame: value, brand: 'Agnes', now: 1000 })
 
-const verifyStoppedAndRealFailure = async () => {
+const verifyStoppedAndRealFailure = async (inline = false) => {
+  if (inline) {
+    expect(screen.getByText(/Worked through.*1 stopped$/)).toBeInTheDocument()
+    expect(screen.queryByText(interrupted)).toBeNull()
+    expect(screen.getByText(/Worked through.*1 failed$/)).toBeInTheDocument()
+    expect(screen.getByText('This answer was stopped.')).toBeInTheDocument()
+    expect(screen.getByText(/These steps didn.t work/)).toBeInTheDocument()
+    return
+  }
   const group = await screen.findByRole('group', { name: /Steps: Ran a command.*Stopped/ })
   const toggle = within(group).getByRole('button', { name: /Stopped/ })
   expect(toggle).not.toHaveAccessibleName(/failed|not run/i)
@@ -120,71 +128,80 @@ beforeEach(() => {
 })
 afterEach(() => {
   delete document.documentElement.dataset.look
+  document.getElementById('agnes-bootstrap')?.remove()
   vi.unstubAllGlobals()
 })
 
-it('renders only a verified correlated stopped tool neutrally after live termination proof', async () => {
-  let state = transcriptReducer(emptyTranscript, {
-    type: 'history',
-    brand: 'Agnes',
-    messages: [realFailure],
-  })
-  state = frame(state, {
-    type: 'token',
-    turn_id: 'stopped-turn',
-    text: 'Starting the foreground command.',
-  })
-  state = frame(state, {
-    type: 'tool_call',
-    turn_id: 'stopped-turn',
-    tool_use_id: 'stopped-tool',
-    tool: 'Bash',
-    args: { command: 'sleep 60' },
-  })
-  state = frame(state, {
-    type: 'tool_result',
-    turn_id: 'stopped-turn',
-    tool_use_id: 'stopped-tool',
-    tool: 'Bash',
-    result: interrupted,
-    is_error: true,
-  })
-  state = frame(state, {
-    type: 'assistant_message',
-    turn_id: 'stopped-turn',
-    content: 'Starting the foreground command.',
-    parts,
-    interrupted_reason: 'stopped_by_user',
-  })
-  state = frame(state, {
-    type: 'turn_state',
-    turn_id: 'stopped-turn',
-    outcome: 'stopped',
-    exec_state: 'ended',
-    evidence: 'unverified',
-    stop: 'requested',
-  })
-  const shown = render(transcript(state))
-  expect(screen.queryByText('This answer was stopped.')).toBeNull()
-  state = frame(state, {
-    type: 'turn_state',
-    turn_id: 'failed-turn',
-    outcome: 'stopped',
-    exec_state: 'ended',
-    evidence: 'verified',
-    stop: 'confirmed',
-  })
-  shown.rerender(transcript(state))
-  expect(screen.queryByText('This answer was stopped.')).toBeNull()
-  state = frame(state, {
-    type: 'turn_state',
-    turn_id: 'stopped-turn',
-    evidence: 'verified',
-    stop: 'confirmed',
-  })
-  shown.rerender(transcript(state))
-  await verifyStoppedAndRealFailure()
-})
+it.each([false, true])(
+  'renders only a verified correlated stopped tool neutrally after live termination proof (inline=%s)',
+  async (inline) => {
+    const bootstrap = document.createElement('script')
+    bootstrap.id = 'agnes-bootstrap'
+    bootstrap.type = 'application/json'
+    bootstrap.textContent = JSON.stringify({ switches: { inline_agent_output: inline } })
+    document.head.append(bootstrap)
+    let state = transcriptReducer(emptyTranscript, {
+      type: 'history',
+      brand: 'Agnes',
+      messages: [realFailure],
+    })
+    state = frame(state, {
+      type: 'token',
+      turn_id: 'stopped-turn',
+      text: 'Starting the foreground command.',
+    })
+    state = frame(state, {
+      type: 'tool_call',
+      turn_id: 'stopped-turn',
+      tool_use_id: 'stopped-tool',
+      tool: 'Bash',
+      args: { command: 'sleep 60' },
+    })
+    state = frame(state, {
+      type: 'tool_result',
+      turn_id: 'stopped-turn',
+      tool_use_id: 'stopped-tool',
+      tool: 'Bash',
+      result: interrupted,
+      is_error: true,
+    })
+    state = frame(state, {
+      type: 'assistant_message',
+      turn_id: 'stopped-turn',
+      content: 'Starting the foreground command.',
+      parts,
+      interrupted_reason: 'stopped_by_user',
+    })
+    state = frame(state, {
+      type: 'turn_state',
+      turn_id: 'stopped-turn',
+      outcome: 'stopped',
+      exec_state: 'ended',
+      evidence: 'unverified',
+      stop: 'requested',
+    })
+    const shown = render(transcript(state))
+    expect(screen.queryByText('This answer was stopped.')).toBeNull()
+    state = frame(state, {
+      type: 'turn_state',
+      turn_id: 'failed-turn',
+      outcome: 'stopped',
+      exec_state: 'ended',
+      evidence: 'verified',
+      stop: 'confirmed',
+    })
+    shown.rerender(transcript(state))
+    expect(screen.queryByText('This answer was stopped.')).toBeNull()
+    state = frame(state, {
+      type: 'turn_state',
+      turn_id: 'stopped-turn',
+      evidence: 'verified',
+      stop: 'confirmed',
+    })
+    shown.rerender(transcript(state))
+    await verifyStoppedAndRealFailure(inline)
+  },
+)
 
 it('uses the existing ticket proof for the loaded stopped turn on reload', async () => {
   let releaseTicket: () => void = () => {

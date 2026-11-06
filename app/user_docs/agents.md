@@ -326,6 +326,13 @@ that list takes the chat to its report. The same tab lists the agent's
 schedules, each with **Run now** to test it once without moving its
 next run, and the agent's run history, which you can filter by schedule.
 
+Where your admin has switched on agent work in the main chat, the side panel
+of your own agent starts closed and has only **Files** and **About**: **Run
+details** on a card takes you to that run's report in the chat, and **Manage**
+next to the schedules in **About** opens the agent's schedule settings. Run
+history stays under **History** on the agent's schedules. An agent shared with
+you keeps its **Runs** tab, the list of your own runs of it.
+
 A run that reaches its run budget stops there: the conversation says the
 run budget was reached, and the run is recorded as failed for that reason, so
 it is never filed as a generic engine error. Raising the budget is the fix.

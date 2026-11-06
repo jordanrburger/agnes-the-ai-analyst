@@ -1,6 +1,7 @@
 import type { ToolPart } from './model'
 import { STEP_APPROVAL } from './approvalView'
 import { stepLabels } from './stepLabels'
+import { pluralize } from '../../patterns/pluralize'
 
 export const SLOW_MS = 2000
 
@@ -64,6 +65,10 @@ export const runLabel = (
     if (only.stopped) return `${past} · Stopped`
     return only.approval ? `${past} · ${STEP_APPROVAL[only.approval]}` : past
   }
+  return [`${parts.length} steps`, ...runOutcome(parts, live, recovered)].join(' · ')
+}
+
+const runOutcome = (parts: readonly ToolPart[], live: boolean, recovered: boolean): string[] => {
   const failed = failedCount(parts)
   const retried = retriedCount(parts)
   const stopped = parts.filter((p) => stepVariant(p, live) === 'dismissed').length
@@ -74,9 +79,7 @@ export const runLabel = (
           retried > 0 ? `${retried} retried` : '',
           failed - retried > 0 ? `${failed - retried} failed` : '',
         ]
-  return [`${parts.length} steps`, ...outcome, stopped > 0 ? `${stopped} stopped` : '']
-    .filter(Boolean)
-    .join(' · ')
+  return [...outcome, stopped > 0 ? `${stopped} stopped` : ''].filter(Boolean)
 }
 
 export const runVariant = (
@@ -97,4 +100,52 @@ export const runFooter = (parts: readonly ToolPart[], live: boolean, recovered: 
   return failed === parts.length
     ? "These steps didn't work. If the answer is missing something, ask again."
     : "Some of these steps didn't work. If the answer is missing something, ask again."
+}
+
+const GENERIC_STEP = 'Ran a command'
+const SUMMARY_GROUPS = 2
+
+const isGenericStep = (part: ToolPart) => stepLabels(part.tool, part.args).past === GENERIC_STEP
+
+const countedLabel = (label: string, count: number) =>
+  count > 1 ? `${label} ${count} times` : label
+
+const moreSteps = (count: number) => pluralize(count, 'more step', 'more steps')
+
+export const stepsSummary = (parts: readonly ToolPart[], recovered: boolean): string => {
+  const named = parts.filter((part) => part.state === 'output-available' && !isGenericStep(part))
+  const groups = new Map<string, number>()
+  for (const part of named) {
+    const past = stepLabels(part.tool, part.args).past
+    groups.set(past, (groups.get(past) ?? 0) + 1)
+  }
+  const shown = [...groups].slice(0, SUMMARY_GROUPS)
+  const shownCount = shown.reduce((sum, [, count]) => sum + count, 0)
+  const rest = parts.length - shownCount
+  const head =
+    shown.length === 0
+      ? `Worked through ${pluralize(parts.length, 'step')}`
+      : [
+          shown.map(([label, count]) => countedLabel(label, count)).join(', '),
+          rest > 0 ? moreSteps(rest) : '',
+        ]
+          .filter(Boolean)
+          .join(' · ')
+  return [head, ...runOutcome(parts, false, recovered)].join(' · ')
+}
+
+export const progressLine = (
+  parts: readonly ToolPart[],
+  live: boolean,
+  now: number,
+  recovered: boolean,
+): string => {
+  const active = live ? parts.filter((p) => p.state === 'input-available').at(-1) : undefined
+  if (!active) return stepsSummary(parts, recovered)
+  if (active.approval === 'waiting') {
+    return `${stepLabels(active.tool, active.args).present} · ${STEP_APPROVAL.waiting}`
+  }
+  const present = isGenericStep(active) ? 'Working' : stepLabels(active.tool, active.args).present
+  const since = elapsedOf(active, now)
+  return since >= SLOW_MS ? `${present}… · ${seconds(since)}` : `${present}…`
 }

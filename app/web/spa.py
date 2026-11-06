@@ -66,6 +66,7 @@ from app.instance_config import (
     get_artifacts_apps_merged_enabled,
     get_contribute_skill_enabled,
     get_data_app_discuss_chat_enabled,
+    get_inline_agent_output_enabled,
     get_instance_brand,
     get_instance_brand_short,
     get_instance_logo_svg,
@@ -73,12 +74,12 @@ from app.instance_config import (
     get_instance_support,
     get_instance_theme,
     get_knowledge_digests_ui_enabled,
+    get_knowledge_enabled,
     get_mcp_connector_ui_enabled,
     get_metric_governance_enabled,
     get_mutation_success_toast_enabled,
     get_named_browse_destinations_enabled,
     get_news_enabled,
-    get_knowledge_enabled,
     get_plugins_destination_enabled,
     get_privacy_policy_url,
     get_store_moderation_enabled,
@@ -2110,6 +2111,7 @@ def build_bootstrap(
         "copilot_conversation_background_runs": copilot and background_runs_enabled(chat_config),
         "admin_apps_status_marks": get_admin_apps_status_marks_enabled(),
         "watch_channel_edit": get_watch_channel_edit_enabled(),
+        "inline_agent_output": get_inline_agent_output_enabled(),
     }
     if any(switches.values()):
         bootstrap["switches"] = switches

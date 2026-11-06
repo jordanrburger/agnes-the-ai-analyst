@@ -160,6 +160,11 @@ skills, the web, a plan, a command, or a plug for a connected tool. If a step ne
 connection you don't have yet, a line under the steps says which one and
 links to where you can connect it.
 
+Where your admin has switched on agent work in the main chat, the line names
+the step in plain words while it runs, such as "Querying orders…", and folds
+into a one-line summary such as "Queried data 3 times · 2 more steps" when the
+answer is done. It does not open into a list of steps.
+
 ### Commands {{ brand }} will not run
 
 {{ brand }} runs shell commands in a sandbox with a built-in guard. Some

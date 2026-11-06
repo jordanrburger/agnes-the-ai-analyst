@@ -706,6 +706,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/chat/agents/{agent_ref}/conversation": ("chat conversation show", "agent_conversation_get"),
     "/api/chat/agents/{agent_ref}/conversations": ("chat conversations", "agent_conversations_list"),
     "/api/chat/agents/{agent_ref}/runs": ("chat conversation-runs", "agent_conversation_runs"),
+    "/api/admin/session-analysis/status": ("admin session-analysis status", "admin_session_analysis_status"),
     "/api/admin/session-analysis/taxonomy": ("admin session-analysis taxonomy list", "admin_session_taxonomy"),
     "/api/admin/session-analysis/taxonomy/nodes/{node_id}": (
         "admin session-analysis taxonomy show",
@@ -2083,13 +2084,6 @@ _EXEMPT: dict[str, str] = {
         "analysed conversations called, summed across users. `agnes admin "
         "telemetry` already covers scriptable tool telemetry; this one exists to "
         "draw one bar chart beside the facet aggregates"
-    ),
-    "/api/admin/session-analysis/status": (
-        "admin-console read behind /admin/session-analysis: the management "
-        "strip's own state (enabled, resolved model, corpora, cadence, row "
-        "count) so the page can say what it is about to do. It reports config "
-        "the operator just set on that same page; there is nothing to script "
-        "and no conversation content in it"
     ),
     "/api/admin/session-analysis/run": (
         "admin-console operator action behind /admin/session-analysis: "

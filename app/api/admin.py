@@ -3980,7 +3980,10 @@ def _validate_extraction_section(sections: dict[str, dict[str, Any]]) -> None:
             # clamp as `concurrency` above.
             ("concurrency_passes", 1, _FACTS_CONCURRENCY_MAX),
             ("max_documents_per_pass", 0, 10_000_000),
+            ("table_part_rows", 1, 100_000),
+            ("table_part_chars", 1, 10_000_000),
         ):
+
             value = facts.get(key)
             if value is None:
                 continue
@@ -8563,6 +8566,31 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "nothing. Read on every check."
                     ),
                 },
+                "table_parts_enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("extraction", "facts", "table_parts_enabled"), False),
+                    "hint": (
+                        "Reads a long markdown table in table parts, one model call per run of rows, each "
+                        "with the table's header row (the extraction_facts_table_parts switch). Off: one "
+                        "call per document."
+                    ),
+                },
+                "table_part_rows": {
+                    "kind": "int",
+                    "default": 50,
+                    "hint": (
+                        "Most table rows in one part while extraction_facts_table_parts is on. A table "
+                        "with more rows is cut into parts. Read on every pass."
+                    ),
+                },
+                "table_part_chars": {
+                    "kind": "int",
+                    "default": 10000,
+                    "hint": (
+                        "Most characters of table rows in one part while extraction_facts_table_parts "
+                        "is on, so a table of wide rows is cut sooner. Read on every pass."
+                    ),
+                },
                 "concurrency": {
                     "kind": "int",
                     "default": 3,
@@ -9517,6 +9545,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "The streamable MCP endpoint trusts a signed identity assertion from an identity-aware edge proxy "
                 "(configured in the mcp_edge_identity section) and serves that caller only allowlisted read-only "
                 "tools. OFF by default. Takes effect on the next request."
+            ),
+        },
+        "inline_agent_output": {
+            "kind": "bool",
+            "default": _flag_default("features", "inline_agent_output", False),
+            "hint": (
+                "Agent work in the main chat: one progress line that replaces itself while the agent works and one "
+                "summary line when it is done; your own agent's side panel on the Agents page opens closed with no "
+                "Runs tab. OFF by default. Takes effect on the next page load."
             ),
         },
         "short_answers": {
@@ -23026,7 +23063,10 @@ async def run_retention_prune(
     Every trail's window comes from ``retention.<trail>_days`` in
     ``instance.yaml``, except ``client_sessions``, which follows
     ``retention.session_transcripts_days``, and ``telemetry_batches`` and
-    ``otlp_inbox``, which are fixed at 7 days and always run. A configured
+    ``otlp_inbox``, which are fixed at 7 days and always run, and
+    ``session_analysis_orphans``, which always runs and deletes the facets,
+    memory signals and proposal evidence of a store session whose source is
+    gone, once that analysis is 7 days old. A configured
     window defaults to 0 (keep forever) — nothing is pruned until an admin explicitly sets one — except
     ``web_journeys``, which defaults to 90 days: its rows hold only timings,
     never content or a user id, so a bounded default is the safer one.
@@ -23051,7 +23091,12 @@ async def run_retention_prune(
         get_sync_history_retention_days,
         get_web_journey_retention_days,
     )
-    from src.audit_retention import NOTIFICATION_RETENTION_DAYS, TELEMETRY_BATCH_RETENTION_DAYS, run_retention_sweep
+    from src.audit_retention import (
+        NOTIFICATION_RETENTION_DAYS,
+        SESSION_ANALYSIS_ORPHAN_GRACE_DAYS,
+        TELEMETRY_BATCH_RETENTION_DAYS,
+        run_retention_sweep,
+    )
 
     windows = {
         "sync_history": get_sync_history_retention_days(),
@@ -23065,6 +23110,7 @@ async def run_retention_prune(
         "client_sessions": get_session_transcripts_retention_days(),
         "telemetry_batches": TELEMETRY_BATCH_RETENTION_DAYS,
         "otlp_inbox": TELEMETRY_BATCH_RETENTION_DAYS,
+        "session_analysis_orphans": SESSION_ANALYSIS_ORPHAN_GRACE_DAYS,
         "notifications": NOTIFICATION_RETENTION_DAYS,
     }
     result = await run_in_threadpool(run_retention_sweep, windows)

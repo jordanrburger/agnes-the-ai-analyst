@@ -3525,6 +3525,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "admin_telemetry_identity_unassign": "telemetry.identity.unassign",
     "admin_store_lint_findings": "exempt:ui_support",
     "admin_session_taxonomy": "exempt:ui_support",
+    "admin_session_analysis_status": "exempt:ui_support",
     "admin_store_lint_audit": "run_store_lint_audit",
     "admin_store_lint_dismiss": "dismiss_store_lint_finding",
     "documentation_api": "exempt:static",  # reads a bundled markdown file, no self-call

@@ -2356,6 +2356,32 @@ FIELDS: dict[str, _Field] = {
         "help": "Most fact extraction may spend in one UTC day. At this amount it stops "
         "until the next day or until you raise it.",
     },
+    "extraction.facts.table_parts_enabled": {
+        "label": "Read long tables in parts",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "help": "Reads a long table one table part at a time, each with the table's "
+        "header row, so a long price list keeps its facts.",
+        "control": "toggle",
+    },
+    "extraction.facts.table_part_rows": {
+        "label": "Rows per table part",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "unit": "rows",
+        "help": "Most table rows read in one call while long tables are read in parts.",
+    },
+    "extraction.facts.table_part_chars": {
+        "label": "Characters per table part",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "unit": "characters",
+        "help": "Most characters of table rows read in one call, so wide rows are cut sooner.",
+    },
+
     "extraction.facts.run_timeout_s": {
         "label": "Fact pass time limit",
         "area": "server",
@@ -3884,6 +3910,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "requests",
         "help": "How many decision requests one person, or their agents, may file a minute. Between 1 and 120.",
+    },
+    "features.inline_agent_output": {
+        "label": "Agent work in the main chat",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "While an agent works, chat shows one progress line that replaces itself, and finished steps "
+        "collapse into one summary line. The Agents page side panel opens closed and has no Runs tab; run history "
+        "stays on the agent's schedules and in admin. Off by default.",
+        "control": "toggle",
     },
     "features.short_answers": {
         "label": "Shorter chat answers",

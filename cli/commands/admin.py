@@ -115,7 +115,7 @@ admin_app.add_typer(
 admin_app.add_typer(
     session_analysis_app,
     name="session-analysis",
-    help="Read and curate the Conversation Taxonomy.",
+    help="Check session analysis and curate the Conversation Taxonomy.",
     rich_help_panel=_SECTION_MONITORING,
 )
 admin_app.add_typer(admin_store_app, name="store", rich_help_panel=_SECTION_CONTENT)

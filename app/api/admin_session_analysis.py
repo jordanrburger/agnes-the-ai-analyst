@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import json
 import logging
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
@@ -261,6 +262,8 @@ class SessionAnalysisStatus(BaseModel):
     max_concurrent: int | None
     model: str
     analyzed_count: int
+    waiting_count: int | None = None
+    oldest_waiting_at: str | None = None
     last_analyst_run: str | None
     last_failure: FacetsFailure | None
     hierarchy: bool = False
@@ -746,6 +749,18 @@ def tools(
     return {"rows": _repo().tool_usage(since=_since(days), source=source, limit=limit)}
 
 
+def _store_backlog(cfg: dict | None) -> dict | None:
+    if cfg is None or "analyst" not in cfg["corpora"] or not _use_pg():
+        return None
+    from services.session_processors.facets_store import store_backlog
+
+    try:
+        return store_backlog(knowledge_signals=get_memory_config() is not None)
+    except Exception:
+        logger.debug("session-analysis: could not read the analysis backlog", exc_info=True)
+        return None
+
+
 @router.get("/status", response_model=SessionAnalysisStatus)
 def status(_user: dict = Depends(require_transcript_access)) -> dict:
     """What an operator needs to manage the feature, in one call.
@@ -769,6 +784,7 @@ def status(_user: dict = Depends(require_transcript_access)) -> dict:
     except Exception:
         # Never let an observability read break the page that reports it.
         logger.debug("session-analysis: could not read the last processor run", exc_info=True)
+    backlog = _store_backlog(cfg)
     interval_minutes = (cfg or {}).get("interval_minutes")
     clustering_cfg, clustering_reason = _clustering_availability()
     return {
@@ -785,6 +801,8 @@ def status(_user: dict = Depends(require_transcript_access)) -> dict:
         "max_concurrent": (cfg or {}).get("max_concurrent"),
         "model": _resolved_model(cfg),
         "analyzed_count": repo.count_rows(None),
+        "waiting_count": backlog["count"] if backlog else None,
+        "oldest_waiting_at": backlog["oldest"].isoformat() if backlog and backlog["oldest"] else None,
         "last_analyst_run": last_run.isoformat() if last_run else None,
         "last_failure": _last_failure(),
         "hierarchy": hierarchy_enabled(),
@@ -1011,6 +1029,13 @@ def _telemetry_session(thread_id: str) -> dict | None:
     return None
 
 
+def _feeds_memory(thread_id: str) -> bool:
+    from services.session_processors.facets_store import feeds_memory
+
+    session = _telemetry_session(thread_id)
+    return session is None or feeds_memory(session)
+
+
 def _store_record(thread_id: str) -> ConversationRecord | None:
     session = _telemetry_session(thread_id)
     if session is None:
@@ -1039,6 +1064,14 @@ def _locate_analyst_record(thread_id: str) -> ConversationRecord | None:
     from services.session_processors.facets import record_from_turns
     from src.repositories import usage_repo
 
+    if "/" in thread_id:
+        dir_part, _, file_part = thread_id.partition("/")
+        try:
+            dir_name, path = _resolve_session_target(dir_part, file_part)
+        except HTTPException:
+            return None
+        turns = parse_jsonl(path)
+        return record_from_turns(turns, thread_id=thread_id, user_id=resolve_user_id(dir_name)) if turns else None
     stored = _store_record(thread_id)
     if stored is not None:
         return stored
@@ -1230,6 +1263,8 @@ def reextract(
         knowledge_signals=knowledge_signals,
         personal_signals=_personal_signals(source, knowledge_signals),
     )
+    if source == "analyst" and not _feeds_memory(thread_id):
+        facets = replace(facets, knowledge_signals=())
     repo = _repo()
     if not repo.upsert(facets.to_row()):
         raise HTTPException(
