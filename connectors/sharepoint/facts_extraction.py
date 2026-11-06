@@ -142,6 +142,8 @@ from connectors.sharepoint.facts_ledger import is_up_to_date
 from connectors.sharepoint.facts_exclusions import collection_ids_for, excluded_path_filter, included_files
 from connectors.sharepoint.facts_model import model as _model
 from connectors.sharepoint.facts_ontology import drop_off_ontology, ontology_vocabulary, render_ontology, vocabulary_for
+from connectors.sharepoint.facts_quotes import node_key as _node_key
+from connectors.sharepoint.facts_quotes import retry_listing_entry, trim_evidence_quote_markup
 from connectors.sharepoint.facts_pass_limits import (
     PASS_STOP_REASONS,
     STOP_DOCUMENT_LIMIT,
@@ -2029,6 +2031,7 @@ def parse_streams(reply_text: str) -> Tuple[List[dict], List[dict], int]:
         if not isinstance(obj, dict):
             parse_errors += 1
             continue
+        trim_evidence_quote_markup(obj)
         if section == "edges" or ("src" in obj and "dst" in obj):
             edges.append(obj)
         elif section == "nodes" or "id" in obj:
@@ -2304,13 +2307,6 @@ def duplicated_overlap_chars(chunk_texts: Sequence[str]) -> int:
                 total += size
                 break
     return total
-
-
-def _node_key(fact: dict) -> str:
-    try:
-        return json.dumps(fact, sort_keys=True, ensure_ascii=False)
-    except (TypeError, ValueError):
-        return repr(fact)
 
 
 # --------------------------------------------------------------------------
@@ -2874,12 +2870,13 @@ def _deadline_expired(deadline: Any) -> bool:
 def _retry_message(base_user_message: str, failures: Sequence[Tuple[dict, str]]) -> str:
     """The ONE corrective retry: the model is shown exactly which quotes
     failed, and asked to re-emit only those facts."""
-    listing = "\n".join(f"- {_node_key(fact)[:200]}\n  failing quote: {quote[:120]!r}" for fact, quote in failures)
+    listing = "\n".join(retry_listing_entry(fact, quote) for fact, quote in failures)
     return (
         base_user_message + "\n\nYour previous output contained facts whose evidence quotes were NOT verbatim "
         "substrings of the document text (or of one whole component of its path/filename), "
-        "or were missing entirely. Re-emit ONLY these facts, corrected — fix the quote to an "
-        "exact substring, or drop the fact if you cannot:\n\n" + listing
+        "were too fragmentary to count as evidence, or were missing entirely; a listed reason "
+        "says which. Re-emit ONLY these facts, corrected — fix the quote to an exact "
+        "substring, or drop the fact if you cannot:\n\n" + listing
     )
 
 
@@ -2906,7 +2903,7 @@ def _bound_failures_for_retry(
     overflow: List[Tuple[dict, str]] = []
     used = 0
     for fact, quote in failures:
-        entry_len = len(f"- {_node_key(fact)[:200]}\n  failing quote: {quote[:120]!r}\n")
+        entry_len = len(retry_listing_entry(fact, quote)) + 1
         if included and used + entry_len > char_budget:
             overflow.append((fact, quote))
             continue
