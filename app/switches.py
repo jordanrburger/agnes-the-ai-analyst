@@ -3940,6 +3940,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="grok_bot_skills",
+        purpose="rollout",
+        issue=6598,
+        introduced="2026-11-05",
+        config_keys=("features", "grok_bot_skills"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "On a Grok Bot computer, `agnes update` copies the skills of the person's marketplace plugins into the "
+            "Bot's own skill folder (`~/agent-data/workflows/`), refreshes them on every run and removes the ones it "
+            "wrote that the person no longer has. Off: nothing is written there. Advertised to the CLI as the "
+            "`grok-bot-skills` token of the `X-Agnes-Accepts` header; the CLI applies it on its next `agnes update`. "
+            "Also shows the Grok Bot tile and its setup prompt under *Which agent are you using?* on Home."
+        ),
+    ),
+    Switch(
         name="telemetry_honours_content_export",
         purpose="rollout",
         issue=4330,

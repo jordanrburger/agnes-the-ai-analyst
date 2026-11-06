@@ -9126,6 +9126,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "X-Agnes-Accepts header on its next agnes update."
             ),
         },
+        "grok_bot_skills": {
+            "kind": "bool",
+            "default": _flag_default("features", "grok_bot_skills", False),
+            "hint": (
+                "On a Grok Bot computer, agnes update copies the skills of the person's "
+                "marketplace plugins into the Bot's own skill folder and keeps them current. "
+                "OFF by default: nothing is written there. The CLI learns the value from the "
+                "X-Agnes-Accepts header on its next agnes update."
+            ),
+        },
         "telemetry_honours_content_export": {
             "kind": "bool",
             "default": _flag_default("features", "telemetry_honours_content_export", False),
