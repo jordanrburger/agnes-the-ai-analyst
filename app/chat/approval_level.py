@@ -13,21 +13,23 @@ EXCEPT_CRITICAL = "except_critical"
 EVERYTHING = "everything"
 LEVELS = (ASK, EXCEPT_CRITICAL, EVERYTHING)
 EVERYONE_GROUP = "Everyone"
+COMMAND_DISPLAY_LIMIT = 1990
+FIRST_PARTY_SERVERS = frozenset({"agnes", "agnes-foundation", "host"})
 
-_CRITICAL_TOOLS = frozenset({"agent_delete", "delete_agent", "agents_delete"})
-_DELETE_AGENT_COMMAND = re.compile(
-    r"\bagnes\s+agents?\s+(delete|rm|remove)\b"
-    r"|-X\s*DELETE\b[^|;&]*/api/(v1/)?agents/"
-    r"|/api/(v1/)?agents/[^\s'\"]+['\"]?\s+[^|;&]*-X\s*DELETE\b",
+_CRITICAL_TOOLS = frozenset({"agent_delete", "delete_agent", "agents_delete", "ExitPlanMode"})
+_FILE_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
+_SENSITIVE_TEXT = re.compile(
+    r"share|sharing|visibility|everyone|\bpublic\b|--group|--audience|--access"
+    r"|agents?\b[^\n|;&]*\b(delete|rm|remove)\b|-X\s*DELETE|--request[=\s]+DELETE|/api/(v1/)?agents/",
     re.IGNORECASE,
 )
-_SHARE_EVERYONE_COMMAND = re.compile(
-    r"--everyone\b|--visibility[=\s]+['\"]?public\b|--(group|groups|audience|access)[=\s]+['\"]?everyone\b",
+_INDIRECTION = re.compile(
+    r"\$|`|\beval\b|\b(ba|z|da)?sh\s+-c\b|\bbase64\b|\bxxd\b|\b(python3?|perl|node|ruby)\s+-[ce]\b",
     re.IGNORECASE,
 )
-_SHARE_COMMAND = re.compile(r"\bshare\b|--group|--visibility|--audience|--access", re.IGNORECASE)
+_REACHES_AGNES = re.compile(r"\bagnes\b|\bcurl\b|\bwget\b|https?://", re.IGNORECASE)
 _SHARE_TOOL = re.compile(r"share|visibility|audience", re.IGNORECASE)
-_AUDIENCE_KEY = re.compile(r"group|audience|sharing|share|everyone|access", re.IGNORECASE)
+_AUDIENCE_KEY = re.compile(r"group|audience|sharing|share|everyone|access|recipient", re.IGNORECASE)
 _NARROW_SHARE_TOOLS = frozenset(
     {
         "artifact_share",
@@ -52,11 +54,26 @@ def bare_name(tool: Any) -> str:
     return name.rsplit(".", 1)[-1]
 
 
-def _everyone_group_id() -> str | None:
+def _first_party_name(tool: Any) -> str | None:
+    if not isinstance(tool, str) or not tool.startswith("mcp__"):
+        return None
+    parts = tool.split("__", 2)
+    if len(parts) != 3 or parts[1] not in FIRST_PARTY_SERVERS or "." in parts[2] or not parts[2]:
+        return None
+    from app.api.mcp.tools_generator import passthrough_catalog
+
+    return None if parts[2] in passthrough_catalog().serveable else parts[2]
+
+
+def _everyone_names() -> set[str]:
+    from src.grant_scopes import EVERYONE_TARGET_LABEL
     from src.repositories import user_groups_repo
 
+    names = {EVERYONE_GROUP.casefold(), EVERYONE_TARGET_LABEL.casefold(), "everyone"}
     group = user_groups_repo().get_by_name(EVERYONE_GROUP)
-    return str(group["id"]) if group and group.get("id") else None
+    if group and group.get("id"):
+        names.add(str(group["id"]).casefold())
+    return names
 
 
 def _truthy(value: Any) -> bool:
@@ -75,61 +92,54 @@ def _strings(value: Any) -> list[str]:
     return []
 
 
-def _names_everyone(values: list[str], everyone_id: str | None) -> bool:
-    return any(
-        v.strip().casefold() == EVERYONE_GROUP.casefold() or (everyone_id is not None and v.strip() == everyone_id)
-        for v in values
-    )
-
-
-def _audience_values(args: dict) -> list[str]:
-    return [v for key, value in args.items() if _AUDIENCE_KEY.search(str(key)) for v in _strings(value)]
-
-
-def _reaches_everyone(args: dict, everyone_id: str | None) -> bool:
+def _reaches_everyone(name: str, args: dict, everyone: set[str]) -> bool:
     if any(_truthy(v) for k, v in args.items() if str(k).casefold() == "everyone"):
         return True
-    if any(str(v).strip().casefold() == "public" for k, v in args.items() if str(k).casefold() == "visibility"):
+    visibility = args.get("visibility")
+    if isinstance(visibility, str) and visibility.strip().casefold() == "public":
         return True
-    return _names_everyone(_audience_values(args), everyone_id)
+    if name == "artifact_create" and visibility is None and _default_visibility() == "public":
+        return True
+    audience = [v for k, v in args.items() if _AUDIENCE_KEY.search(str(k)) for v in _strings(v)]
+    return any(v.strip().casefold() in everyone for v in audience)
 
 
-def _command_reaches_everyone(text: str, everyone_id: str | None) -> bool:
-    if _SHARE_EVERYONE_COMMAND.search(text):
+def _default_visibility() -> str:
+    from app.instance_config import artifacts_config
+
+    return str(artifacts_config()["default_visibility"])
+
+
+def _text_is_critical(text: str) -> bool:
+    if len(text) >= COMMAND_DISPLAY_LIMIT or _SENSITIVE_TEXT.search(text):
         return True
-    return bool(everyone_id and _SHARE_COMMAND.search(text) and everyone_id in text)
+    return bool(_INDIRECTION.search(text) and _REACHES_AGNES.search(text))
+
+
+def _file_text(args: dict) -> str:
+    keys = ("content", "new_string", "new_source", "edits")
+    return "\n".join(v for key in keys for v in _strings(args.get(key)))
 
 
 def is_critical(tool: Any, arguments: dict | None, command: Any = None) -> bool:
     name = bare_name(tool)
-    if name in _CRITICAL_TOOLS or name == "ExitPlanMode":
+    args = arguments if isinstance(arguments, dict) else None
+    if name in _CRITICAL_TOOLS:
         return True
-    if name == "Bash":
-        args = arguments if isinstance(arguments, dict) else {}
-        text = args.get("command") if isinstance(args.get("command"), str) else command
-        return _command_is_critical(text if isinstance(text, str) else "")
+    if tool == "Bash":
+        text = args.get("command") if args and isinstance(args.get("command"), str) else command
+        return not isinstance(text, str) or _text_is_critical(text)
+    if tool in _FILE_TOOLS:
+        return args is None or bool(_SENSITIVE_TEXT.search(_file_text(args)))
     sharing = bool(_SHARE_TOOL.search(name))
-    if not isinstance(arguments, dict):
+    if args is None:
         return sharing
     try:
-        everyone_id = _everyone_group_id()
+        first_party = _first_party_name(tool)
+        return _reaches_everyone(name, args, _everyone_names()) or (sharing and first_party not in _NARROW_SHARE_TOOLS)
     except Exception:
-        logger.debug("approval level: Everyone group lookup failed; sharing counts as critical", exc_info=True)
-        return sharing or bool(_audience_values(arguments)) or _reaches_everyone(arguments, None)
-    if _reaches_everyone(arguments, everyone_id):
+        logger.debug("approval level: classification lookup failed; treating the call as critical", exc_info=True)
         return True
-    return sharing and name not in _NARROW_SHARE_TOOLS
-
-
-def _command_is_critical(text: str) -> bool:
-    if _DELETE_AGENT_COMMAND.search(text):
-        return True
-    try:
-        everyone_id = _everyone_group_id()
-    except Exception:
-        logger.debug("approval level: Everyone group lookup failed; sharing counts as critical", exc_info=True)
-        return bool(_SHARE_COMMAND.search(text) or _SHARE_EVERYONE_COMMAND.search(text))
-    return _command_reaches_everyone(text, everyone_id)
 
 
 _CALL_SHAPE = re.compile(r"\A[\w.\-]+\((?P<args>\{.*\})\)\Z", re.DOTALL)
@@ -215,9 +225,11 @@ def skips_card(level: str, *, human_turn: bool) -> bool:
 
 __all__ = [
     "ASK",
+    "COMMAND_DISPLAY_LIMIT",
     "EVERYONE_GROUP",
     "EVERYTHING",
     "EXCEPT_CRITICAL",
+    "FIRST_PARTY_SERVERS",
     "LEVELS",
     "SWITCH",
     "bare_name",

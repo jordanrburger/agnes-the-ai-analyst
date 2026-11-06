@@ -88,7 +88,7 @@ ApprovalLevelValue = Literal["ask", "except_critical", "everything"]
 
 
 class ApprovalLevel(BaseModel):
-    """How much your agents may do without asking: `ask` (every action asks), `except_critical` (everything you ask for in a chat runs at once; critical actions still ask) or `everything` (also what agents do on their own and in unattended runs). Deleting an agent, sharing with everyone and spending over a wallet budget always ask."""
+    """How much your agents may do without asking: `ask` (every action asks), `except_critical` (everything you ask for in a chat runs at once; critical actions still ask) or `everything` (also what agents do on their own and in unattended runs). Deleting an agent, sharing with everyone and plans always ask; spending over a wallet budget is refused by the wallet."""
 
     level: ApprovalLevelValue
 

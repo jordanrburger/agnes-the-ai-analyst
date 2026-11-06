@@ -280,7 +280,9 @@ export function ApprovalsSection({
           : approvalsSummary(approvals.data ? approvals.keys : null, approvals.dirty)
       }
     >
-      <MyApprovalLevel autonomy={autonomy} />
+      {autonomy.target && (
+        <MyApprovalLevel agentId={autonomy.target.id} client={autonomy.client} owner />
+      )}
       <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
         A run nobody is watching cannot answer an approval card, so it is denied. Pre-approve the
         tools it may use without asking.

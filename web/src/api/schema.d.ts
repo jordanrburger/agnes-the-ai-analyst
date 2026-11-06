@@ -41730,7 +41730,7 @@ export interface components {
         };
         /**
          * ApprovalLevel
-         * @description How much your agents may do without asking: `ask` (every action asks), `except_critical` (everything you ask for in a chat runs at once; critical actions still ask) or `everything` (also what agents do on their own and in unattended runs). Deleting an agent, sharing with everyone and spending over a wallet budget always ask.
+         * @description How much your agents may do without asking: `ask` (every action asks), `except_critical` (everything you ask for in a chat runs at once; critical actions still ask) or `everything` (also what agents do on their own and in unattended runs). Deleting an agent, sharing with everyone and plans always ask; spending over a wallet budget is refused by the wallet.
          */
         ApprovalLevel: {
             /**
@@ -45701,6 +45701,11 @@ export interface components {
              * @default false
              */
             agent_panel: boolean;
+            /**
+             * Approval Levels
+             * @default false
+             */
+            approval_levels: boolean;
             /** Artifact Reach */
             artifact_reach: boolean;
             /**

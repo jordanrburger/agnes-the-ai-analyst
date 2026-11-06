@@ -5,26 +5,30 @@ import { Note, StateView } from '../../patterns'
 import { BuilderItem } from '../../patterns/BuilderShell'
 import { toast } from '../../patterns/toast'
 import { APPROVAL_LEVEL_OPTIONS, approvalLevelOf } from '../me-profile/approvalLevelOptions'
-import type { Autonomy } from './useAutonomy'
+import type { autonomyApi } from './autonomyApi'
 
 const DEFAULT = 'default'
 
-export function MyApprovalLevel({ autonomy }: { autonomy: Autonomy }) {
-  const agentId = autonomy.target?.id ?? ''
+export function MyApprovalLevel({
+  agentId,
+  client,
+  owner,
+}: {
+  agentId: string
+  client: ReturnType<typeof autonomyApi>
+  owner: boolean
+}) {
   const queryClient = useQueryClient()
   const key = ['my-approval-level', agentId]
   const query = useQuery({
     queryKey: key,
-    queryFn: () => autonomy.client.myApprovalLevel(agentId),
+    queryFn: () => client.myApprovalLevel(agentId),
     enabled: !!agentId,
     retry: false,
   })
   const save = useMutation({
     mutationFn: (value: string) =>
-      autonomy.client.setMyApprovalLevel(
-        agentId,
-        value === DEFAULT ? null : approvalLevelOf(value),
-      ),
+      client.setMyApprovalLevel(agentId, value === DEFAULT ? null : approvalLevelOf(value)),
     onSuccess: (fresh) => {
       queryClient.setQueryData(key, fresh)
       toast.success('Your approvals for this agent saved')
@@ -56,7 +60,7 @@ export function MyApprovalLevel({ autonomy }: { autonomy: Autonomy }) {
         />
       </FormGroup>
       <Note tone="neutral">
-        {`Now: ${effective ?? 'Always ask'}. Saved as soon as you choose, separate from Save at the top. This applies to you only, also when the agent is shared with you. Tools pre-approved below also skip the card in your own chats with an agent you own.`}
+        {`Now: ${effective ?? 'Always ask'}. Saved as soon as you choose, separate from Save at the top. This applies to you only, also when the agent is shared with you.${owner ? ' Tools pre-approved below also skip the card in your own chats with this agent.' : ''}`}
       </Note>
     </BuilderItem>
   )

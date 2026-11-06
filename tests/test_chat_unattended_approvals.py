@@ -98,7 +98,13 @@ async def _pump_one_frame(mgr: ChatManager, live, frame: dict, *, expect_decisio
     pending is not yet the end of the resolution)."""
     pump = asyncio.create_task(mgr._pump_subprocess_to_ws(live))
     live.handle.emit(frame)
-    await _wait_until(lambda: bool(live.pending_approvals) or bool(live.pending_questions))
+    await _wait_until(
+        lambda: (
+            bool(live.pending_approvals)
+            or bool(live.pending_questions)
+            or bool(_approval_decisions_written(live.handle))
+        )
+    )
     if expect_decision:
         await _wait_until(
             lambda: bool(_approval_decisions_written(live.handle) or _question_answers_written(live.handle))
@@ -462,7 +468,7 @@ def levels(monkeypatch):
     monkeypatch.setattr(approval_level, "effective_level", lambda email, agent_id: state["level"])
     monkeypatch.setattr(approval_level, "is_human_turn", lambda email, session_id, agent_id: state["human"])
     monkeypatch.setattr(approval_level, "owns_agent", lambda email, agent_id: state["owner"])
-    monkeypatch.setattr(approval_level, "_everyone_group_id", lambda: "g_everyone")
+    monkeypatch.setattr(approval_level, "_everyone_names", lambda: {"everyone", "g_everyone"})
     return state
 
 
@@ -511,10 +517,21 @@ def test_the_approval_level_decides_whether_a_live_chat_card_asks(
     asyncio.run(_run())
 
 
-@pytest.mark.parametrize("level,decision", [("everything", "allow"), ("except_critical", "unattended")])
-def test_only_everything_answers_an_unattended_card(manager, approvals, levels, level, decision):
-    approvals["keys"] = set()
-    levels["level"] = level
+@pytest.mark.parametrize(
+    "level,owner,keys,decision",
+    [
+        ("everything", False, set(), "allow"),
+        ("except_critical", True, set(), "unattended"),
+        ("ask", False, {"tool:t_gh_pr"}, "unattended"),
+        ("ask", True, {"tool:t_gh_pr"}, "allow"),
+    ],
+    ids=["everything", "except-critical-asks", "shared-agent-ignores-owner-pre-approval", "owner-pre-approval"],
+)
+def test_only_everything_or_the_owners_pre_approval_answers_an_unattended_card(
+    manager, approvals, levels, level, owner, keys, decision
+):
+    approvals["keys"] = keys
+    levels.update(level=level, owner=owner, human=False)
 
     async def _run():
         live = await _api_live(manager)

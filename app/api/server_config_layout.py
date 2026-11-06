@@ -3947,8 +3947,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Agents",
         "tier": "advanced",
         "help": "Each person picks in their settings, with an override per agent: always ask, everything except "
-        "critical, or everything. Deleting an agent, sharing with everyone and spending over a wallet budget "
-        "always ask. Off by default.",
+        "critical, or everything. Deleting an agent, sharing with everyone and plans always ask; spending over a "
+        "wallet budget is refused by the wallet. Off by default.",
         "control": "toggle",
     },
     "features.semantic_drafter_access": {
