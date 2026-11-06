@@ -9370,6 +9370,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "tools. OFF by default. Takes effect on the next request."
             ),
         },
+        "inline_agent_output": {
+            "kind": "bool",
+            "default": _flag_default("features", "inline_agent_output", False),
+            "hint": (
+                "Agent work in the main chat: one progress line that replaces itself while the agent works and one "
+                "summary line when it is done; your own agent's side panel on the Agents page opens closed with no "
+                "Runs tab. OFF by default. Takes effect on the next page load."
+            ),
+        },
         "short_answers": {
             "kind": "bool",
             "default": _flag_default("features", "short_answers", False),
