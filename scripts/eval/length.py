@@ -9,7 +9,7 @@ from typing import Any
 from src.corporate_memory.check_scoring import ARM_BASELINE, ARM_CANDIDATE
 
 LONG_ANSWER_WORDS = 150
-_TRAILER = re.compile(r"```(?:next_actions|sources)\b.*?(?:```|\Z)", re.DOTALL)
+_TRAILER = re.compile(r"```(?:next_actions|sources)\b.*?(?:```|\Z)", re.DOTALL | re.IGNORECASE)
 _WORD = re.compile(r"\S+")
 
 

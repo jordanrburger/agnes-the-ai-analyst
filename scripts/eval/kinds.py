@@ -26,6 +26,7 @@ from src.corporate_memory.check_expect import normalise_text
 
 BENCH_OWNER = "bench-owner@bench.invalid"
 WORKSPACE_PROMPT_PATH = "/api/admin/prompts/workspace"
+INITIAL_WORKSPACE_PATH = "/api/initial-workspace"
 CANDIDATE_SLUG = "eval-candidate"
 GRAPH_ON_SLUG = "eval-graph-on"
 GRAPH_OFF_SLUG = "eval-graph-off"
@@ -242,6 +243,12 @@ class WorkspacePromptKind:
             raise KindError(
                 f"the workspace prompt on the stack comes from {origin!r}; reset it to the shipped template first"
             )
+        template = driver.admin.request("GET", INITIAL_WORKSPACE_PATH, token=session_token(driver)).json()
+        if template.get("configured") and template.get("synced"):
+            raise KindError(
+                "the stack's initial workspace template repo supplies the chat sandbox's CLAUDE.md, "
+                "so a workspace prompt candidate would never reach the answers; unregister it first"
+            )
 
     def apply(
         self, driver: Driver, candidate: Path | None, *, eval_agent: str, answer_model: str, budget: Budget
@@ -252,8 +259,8 @@ class WorkspacePromptKind:
         if not section:
             raise KindError(f"{candidate} is empty")
         content = f"{_load_default_template().rstrip()}\n\n{section}\n"
-        driver.admin.request("PUT", WORKSPACE_PROMPT_PATH, token=session_token(driver), json={"content": content})
         self.applied = True
+        driver.admin.request("PUT", WORKSPACE_PROMPT_PATH, token=session_token(driver), json={"content": content})
 
     def revert(self, driver: Driver, *, eval_agent: str) -> None:
         if self.applied:

@@ -8,7 +8,7 @@ TRAILERS = "\n\n```next_actions\n- Compare with plan\n- Split by region\n```\n\n
 def test_answer_length_counts_prose_only_and_reports_the_median_change():
     long_answer = " ".join(["word"] * 200)
     baseline = ["one two three four" + TRAILERS, long_answer, "a b c d e f g h" + TRAILERS]
-    candidate = ["one two" + TRAILERS, "a b c d", "x y y z" + "\n\n```next_actions\n- unterminated trailer"]
+    candidate = ["one two" + TRAILERS.upper(), "a b c d", "x y y z" + "\n\n```next_actions\n- unterminated trailer"]
 
     block = answer_length(baseline, candidate)
 
