@@ -101,6 +101,7 @@ settings:
   chat.rate_messages_per_hour: 100
   chat.daily_anthropic_spend_usd: 20
   chat.max_session_tokens: 2000000
+  chat.max_message_chars: 100000
   chat.companion_copy_stale_after_seconds: 1800
   artifacts.chat.enabled: false
 required_groups:
