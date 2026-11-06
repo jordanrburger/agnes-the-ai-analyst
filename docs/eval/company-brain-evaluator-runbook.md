@@ -113,6 +113,16 @@ ignores period and qualifier, so read `period_kept` and `qualifier_kept` next to
 prompt's size, without touching a stack or a provider. `truncated_replies` and `truncated_documents` in the build's output
 and manifest name the documents whose facts ran past extraction's output cap.
 
+**Long tables.** A lock's `extraction_table_parts` (`max_rows`, `max_chars`) has the build split a long markdown table
+through the product's own `with_table_parts`, one call per part, whatever the `extraction_facts_table_parts` switch says
+in the harness process. The manifest records the limits, `documents_in_parts` and `table_parts`, and `sample-extraction`
+refuses a pinned build split at other limits. A lock without the key never splits.
+
+**Checkpoints don't see code changes.** A document's checkpoint is keyed by the extraction system prompt, the model, the
+provider and the table-part limits. A change to the quote check or to parsing leaves that key alone, so a rebuild meant to
+measure one replays the old replies for nothing: give it a new `--cache-dir`, holding only the ontology's
+`build/ontology-<key>.json` cost file when the ontology is reused.
+
 **Finding out why facts were lost.** The build saves only the facts that survive, not the replies or the quotes the product's
 quote check dropped. `sample-extraction` extracts a list of documents again on the same stack, with the pinned build's
 ontology. It refuses if the extraction prompt's fingerprint differs from the build's. It keeps every raw reply and names each

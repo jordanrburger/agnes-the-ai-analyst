@@ -19,9 +19,11 @@ from scripts.eval.company_build import (
     build_client,
     build_settings,
     document_estimate,
+    document_work,
     import_ontology,
     load_fixture,
     pinned_build,
+    table_part_limits,
 )
 from scripts.eval.extraction_score import score_extraction
 from scripts.eval.lock import load_lock, verify_lock
@@ -203,13 +205,7 @@ def summarise(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 def sample_extraction(
     request: SampleRequest, *, client: Any | None = None, log: Callable[[str], None] = print
 ) -> dict[str, Any]:
-    from connectors.sharepoint.facts_extraction import (
-        _Extractor,
-        _Work,
-        build_system_prompt,
-        build_user_message,
-        extract_one,
-    )
+    from connectors.sharepoint.facts_extraction import _Extractor, build_system_prompt, extract_one
     from connectors.sharepoint.facts_ontology import drop_off_ontology, ontology_vocabulary, render_ontology
     from connectors.sharepoint.facts_prompt import (
         DEFAULT_EXTRACTION_PROMPT,
@@ -230,6 +226,12 @@ def sample_extraction(
     if build.manifest.get("extraction_model") != extraction_model:
         raise BuildRefused(
             f"the pinned build used {build.manifest.get('extraction_model')}, the lock says {extraction_model}"
+        )
+    limits = table_part_limits(lock)
+    parts = None if limits is None else {"max_rows": limits[0], "max_chars": limits[1]}
+    if build.manifest.get("extraction_table_parts") != parts:
+        raise BuildRefused(
+            f"the pinned build split tables at {build.manifest.get('extraction_table_parts')}, the lock says {parts}"
         )
     longest = max(len(documents[doc_id].text) for doc_id in ids)
     per_document = document_estimate(len(DEFAULT_EXTRACTION_PROMPT) * 2, longest, extraction_model, estimate)
@@ -286,6 +288,7 @@ def sample_extraction(
         "provider": request.provider,
         "model": extraction_model,
         "prompt_fingerprint": prompt_fingerprint(system),
+        "table_parts": parts,
     }
     run_file = request.out / RUN_FILE
     if run_file.exists() and json.loads(run_file.read_text(encoding="utf-8")) != identity:
@@ -304,20 +307,7 @@ def sample_extraction(
             continue
         document = documents[doc_id]
         recorder = RecordingExtractor(extractor)
-        work = _Work(
-            file_id=document.id,
-            doc_id=document.id,
-            collection_id=document.audience,
-            filename=document.name,
-            path=document.name,
-            sha256=document.sha256,
-            mapping={},
-            chunk_texts=[document.text],
-            user_message=build_user_message(
-                {"doc_id": document.id, "name": document.name, "path": document.name}, document.text
-            ),
-            sent_chars=len(document.text),
-        )
+        work = document_work(document, limits)
         reserved = budget.reserve("extract")
         before = extractor.usage_snapshot()
         cost = reserved
