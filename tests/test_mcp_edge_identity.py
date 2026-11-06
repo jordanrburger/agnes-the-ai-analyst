@@ -218,8 +218,13 @@ def test_valid_assertion_runs_as_user_and_ignores_incoming_bearer(seeded_app_fre
 
 
 def test_minted_token_is_reused_until_near_expiry(seeded_app_fresh, edge_on):
+    from concurrent.futures import ThreadPoolExecutor
+
     user = {"id": "analyst1", "email": "analyst@test.com"}
-    first = edge.mint_edge_token(user)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        concurrent = set(pool.map(lambda _: edge.mint_edge_token(user), range(8)))
+    assert len(concurrent) == 1
+    first = concurrent.pop()
     assert edge.mint_edge_token(user) == first
     edge._token_cache["analyst1"] = (first, int(time.time()) + 10)
     assert edge.mint_edge_token(user) != first

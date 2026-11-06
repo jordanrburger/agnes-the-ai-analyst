@@ -150,6 +150,7 @@ _jwks_locks_guard = threading.Lock()
 _clock = time.monotonic
 _token_lock = threading.Lock()
 _token_cache: dict[str, tuple[str, int]] = {}
+_mint_locks = tuple(threading.Lock() for _ in range(64))
 _refusal_lock = threading.Lock()
 _refusal_seen: dict[tuple[str, str], float] = {}
 
@@ -351,40 +352,41 @@ def mint_edge_token(user: dict[str, Any]) -> str:
     from app.auth.public_url import mcp_issuer_url
     from src.repositories import oauth_clients_repo
 
-    now = int(time.time())
     user_id = user["id"]
-    with _token_lock:
-        cached = _token_cache.get(user_id)
-    if (
-        cached
-        and cached[1] - TOKEN_REFRESH_MARGIN_SECONDS > now
-        and oauth_clients_repo().get_access_token(cached[0]) is not None
-    ):
-        return cached[0]
-    expires_at = now + TOKEN_TTL_SECONDS
-    token = create_access_token(
-        user_id=user_id,
-        email=user["email"],
-        expires_delta=timedelta(seconds=TOKEN_TTL_SECONDS),
-        token_id=uuid.uuid4().hex,
-        typ="session",
-        extra_claims={"scope": "mcp-oauth", ADMIN_GATE_CLOSED_CLAIM: True},
-    )
-    oauth_clients_repo().save_access_token(
-        token=token,
-        client_id=EDGE_CLIENT_ID,
-        scopes=["read"],
-        expires_at=expires_at,
-        subject=user_id,
-        resource=mcp_issuer_url(),
-    )
-    with _token_lock:
-        for stale in [k for k, (_, exp) in list(_token_cache.items()) if exp <= now]:
-            _token_cache.pop(stale, None)
-        while len(_token_cache) >= TOKEN_CACHE_MAX:
-            _token_cache.pop(next(iter(_token_cache)), None)
-        _token_cache[user_id] = (token, expires_at)
-    return token
+    with _mint_locks[hash(user_id) % len(_mint_locks)]:
+        now = int(time.time())
+        with _token_lock:
+            cached = _token_cache.get(user_id)
+        if (
+            cached
+            and cached[1] - TOKEN_REFRESH_MARGIN_SECONDS > now
+            and oauth_clients_repo().get_access_token(cached[0]) is not None
+        ):
+            return cached[0]
+        expires_at = now + TOKEN_TTL_SECONDS
+        token = create_access_token(
+            user_id=user_id,
+            email=user["email"],
+            expires_delta=timedelta(seconds=TOKEN_TTL_SECONDS),
+            token_id=uuid.uuid4().hex,
+            typ="session",
+            extra_claims={"scope": "mcp-oauth", ADMIN_GATE_CLOSED_CLAIM: True},
+        )
+        oauth_clients_repo().save_access_token(
+            token=token,
+            client_id=EDGE_CLIENT_ID,
+            scopes=["read"],
+            expires_at=expires_at,
+            subject=user_id,
+            resource=mcp_issuer_url(),
+        )
+        with _token_lock:
+            for stale in [k for k, (_, exp) in list(_token_cache.items()) if exp <= now]:
+                _token_cache.pop(stale, None)
+            while len(_token_cache) >= TOKEN_CACHE_MAX:
+                _token_cache.pop(next(iter(_token_cache)), None)
+            _token_cache[user_id] = (token, expires_at)
+        return token
 
 
 def refusal_is_due(reason: str, who: str) -> bool:
