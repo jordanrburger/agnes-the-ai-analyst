@@ -127,6 +127,17 @@ class AgentHandoffsPgRepository:
             )
 
     @staticmethod
+    def adopt_as_chain_root_on(conn: Connection, handoff_id: str) -> None:
+        conn.execute(
+            sa.text(
+                "UPDATE agent_handoffs SET chain_id = id, "
+                "chain_agent_ids = jsonb_build_array(from_agent_id, to_agent_id) "
+                "WHERE id = :id AND chain_id IS NULL"
+            ),
+            {"id": handoff_id},
+        )
+
+    @staticmethod
     def permit_on(conn: Connection, owner_user_id: str, from_agent_id: str, to_agent_id: str) -> None:
         conn.execute(
             sa.text(
@@ -198,12 +209,13 @@ class AgentHandoffsPgRepository:
             ).all()
         return [str(r[0]) for r in rows]
 
-    def count_open_from(self, from_agent_id: str) -> int:
+    def count_open_from(self, from_agent_id: str, *, with_pending: bool = False) -> int:
+        states = [OPEN_STATE, AWAITING_STATE] if with_pending else [OPEN_STATE]
         with self._engine.connect() as conn:
             return int(
                 conn.execute(
-                    sa.text("SELECT COUNT(*) FROM agent_handoffs WHERE from_agent_id = :a AND state IN (:s, :w)"),
-                    {"a": from_agent_id, "s": OPEN_STATE, "w": AWAITING_STATE},
+                    sa.text("SELECT COUNT(*) FROM agent_handoffs WHERE from_agent_id = :a AND state = ANY(:s)"),
+                    {"a": from_agent_id, "s": states},
                 ).scalar()
                 or 0
             )

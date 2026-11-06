@@ -334,7 +334,7 @@ def hand_off(*, session_id: str, caller_user_id: str, agent_ref: str, goal: str,
     if parent_handoff is not None and str(parent_handoff["owner_user_id"]) != owner_id:
         raise TaskRefusal(403, "handoff_owner_only")
     chain = _chain_of(parent_handoff, from_agent, target) if chains else None
-    if _repo().count_open_from(str(from_agent["id"])) >= settings.max_open():
+    if _repo().count_open_from(str(from_agent["id"]), with_pending=chains) >= settings.max_open():
         raise TaskRefusal(429, "handoff_limit_open")
     if _repo().count_since_from(str(from_agent["id"]), _now() - timedelta(days=1)) >= settings.max_per_day():
         raise TaskRefusal(429, "handoff_daily_limit")
@@ -357,6 +357,8 @@ def hand_off(*, session_id: str, caller_user_id: str, agent_ref: str, goal: str,
         with _engine().begin() as conn:
             if parent_handoff is not None:
                 _lock_live_parent_on(conn, parent_handoff)
+            if not needs_permission:
+                _lock_target_on(conn, target)
             if parent_handoff is not None and parent_handoff.get("parent_session_id"):
                 parent = str(parent_handoff["parent_session_id"])
             else:
@@ -456,6 +458,16 @@ def _lock_live_parent_on(conn: Any, parent: dict[str, Any]) -> None:
     current = AgentHandoffsPgRepository.get_on(conn, str(parent["id"]), lock=True)
     if root is None or current is None or current["state"] != OPEN_STATE:
         raise TaskRefusal(409, "handoff_chain_stopped")
+    if not current.get("chain_id"):
+        AgentHandoffsPgRepository.adopt_as_chain_root_on(conn, str(current["id"]))
+
+
+def _lock_target_on(conn: Any, target: dict[str, Any]) -> None:
+    from src.repositories import agent_tasks_pg as store
+    from src.repositories.agent_pauses_pg import lock_agent_shared_on
+
+    lock_agent_shared_on(conn, str(target["id"]))
+    store.lock_agent_tasks_on(conn, str(target["id"]))
 
 
 def _insert_on(
@@ -659,7 +671,7 @@ def _step_status(row: dict[str, Any]) -> str:
         return "waiting_for_permission"
     if row["state"] == "denied":
         return "denied"
-    if row["state"] == "cancelled" and row.get("task_end_code") == STOPPED_CODE:
+    if row["state"] == "cancelled" and (row.get("task_end_code") == STOPPED_CODE or not row.get("to_task_id")):
         return "stopped"
     due = row.get("task_next_attempt_at")
     if row["state"] == "working" and row.get("task_state") == "queued" and due is not None and due > _now():
@@ -702,7 +714,6 @@ def chains_for(person_id: str, *, session_id: str | None = None, agent_id: str |
 
 def stop_chain(chain_id: str, person_id: str) -> dict[str, Any]:
     from src.agent_tasks.commands import _conversations, _signal_runs
-    from src.repositories import agent_tasks_pg as store
     from src.repositories.agent_conversations_pg import AGENT_POST_KEY_PREFIX, TopicClosed
     from src.repositories.agent_handoffs_pg import AgentHandoffsPgRepository
 
@@ -715,30 +726,15 @@ def stop_chain(chain_id: str, person_id: str) -> dict[str, Any]:
         if rows and rows[0].get("parent_session_id"):
             _conversations().lock_thread_on(conn, rows[0]["parent_session_id"])
         now = _now()
-        task_ids = [str(r["to_task_id"]) for r in rows if r["state"] == "working" and r.get("to_task_id")]
-        root_wait = (
-            rows[0].get("from_task_id") if rows and rows[0]["state"] in ("working", "awaiting_permission") else None
-        )
-        if root_wait:
-            task_ids.append(str(root_wait))
-        for task_id in task_ids:
-            task = store.get_on(conn, task_id, lock=True)
-            if task is None or task["state"] in store.TERMINAL_STATES:
-                continue
-            current = store.current_run_on(conn, task) if task["state"] == "running" else None
-            store.finish_on(conn, task_id, state="cancelled", end_code=STOPPED_CODE, now=now)
-            if (
-                current is not None
-                and current["yielded_at"] is None
-                and store.flag_run_on(conn, current["run_id"], by=str(person_id), now=now)
-            ):
-                run = store.run_row_on(conn, current["run_id"])
-                if run is not None:
-                    flagged.append(run)
         for row in rows:
-            if row["state"] in ("working", "awaiting_permission"):
-                AgentHandoffsPgRepository.update_on(conn, row["id"], state="cancelled", finished_at=now)
-                stopped += 1
+            if row["state"] not in ("working", "awaiting_permission"):
+                continue
+            if row.get("to_task_id") and not _cancel_task_on(conn, str(row["to_task_id"]), person_id, now, flagged):
+                continue
+            AgentHandoffsPgRepository.update_on(conn, row["id"], state="cancelled", finished_at=now)
+            stopped += 1
+        if stopped and rows and rows[0].get("from_task_id") and str(rows[0]["state"]) != "done":
+            _cancel_task_on(conn, str(rows[0]["from_task_id"]), person_id, now, flagged)
         if stopped and rows and rows[0].get("parent_session_id"):
             try:
                 with conn.begin_nested():
@@ -765,6 +761,25 @@ def _permission_state(row: dict[str, Any]) -> str:
     if row["state"] in ("awaiting_permission", "denied"):
         return str(row["state"])
     return "allowed" if row.get("to_task_id") else "cancelled"
+
+
+def _cancel_task_on(conn: Any, task_id: str, person_id: str, now: datetime, flagged: list[dict[str, Any]]) -> bool:
+    from src.repositories import agent_tasks_pg as store
+
+    task = store.get_on(conn, task_id, lock=True)
+    if task is None or task["state"] in store.TERMINAL_STATES:
+        return False
+    current = store.current_run_on(conn, task) if task["state"] == "running" else None
+    store.finish_on(conn, task_id, state="cancelled", end_code=STOPPED_CODE, now=now)
+    if (
+        current is not None
+        and current["yielded_at"] is None
+        and store.flag_run_on(conn, current["run_id"], by=str(person_id), now=now)
+    ):
+        run = store.run_row_on(conn, current["run_id"])
+        if run is not None:
+            flagged.append(run)
+    return True
 
 
 def message_cards(message_keys: dict[str, str], person_id: str) -> dict[str, dict[str, Any]]:

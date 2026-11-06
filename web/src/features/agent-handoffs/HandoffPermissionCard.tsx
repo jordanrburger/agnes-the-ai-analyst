@@ -1,6 +1,7 @@
 import { Button, ButtonInline, ChatNotice } from '@keboola/design'
-import { useState } from 'react'
-import type { HandoffPermission, HandoffsApi } from './api'
+import { useQueryClient } from '@tanstack/react-query'
+import { useEffect, useState } from 'react'
+import { handoffKeys, type HandoffPermission, type HandoffsApi } from './api'
 import { permissionOutcome } from './chainStatus'
 
 const DECIDE_FAILED = 'Couldn’t save your answer. Try again.'
@@ -15,7 +16,9 @@ export const HandoffPermissionCard = ({
   permission: HandoffPermission
   api: HandoffsApi
 }) => {
+  const queryClient = useQueryClient()
   const [state, setState] = useState(permission.state)
+  useEffect(() => setState(permission.state), [permission.state])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const open = state === 'awaiting_permission'
@@ -26,6 +29,7 @@ export const HandoffPermissionCard = ({
       (outcome) => {
         setBusy(false)
         setState(outcome.state)
+        void queryClient.invalidateQueries({ queryKey: handoffKeys.all })
       },
       () => {
         setBusy(false)

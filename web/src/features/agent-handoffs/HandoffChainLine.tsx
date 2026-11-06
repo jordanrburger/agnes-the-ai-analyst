@@ -1,6 +1,6 @@
 import { ButtonInline } from '@keboola/design'
 import { useQueryClient } from '@tanstack/react-query'
-import { Fragment, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { ResourceChip, StatusMark } from '../../patterns'
 import { handoffKeys, type HandoffChainLineData, type HandoffsApi } from './api'
 import { agentHref, chainMark } from './chainStatus'
@@ -18,6 +18,7 @@ export const HandoffChainLine = ({
 }) => {
   const queryClient = useQueryClient()
   const [current, setCurrent] = useState(chain)
+  useEffect(() => setCurrent(chain), [chain])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const mark = chainMark(current.status)

@@ -123,3 +123,13 @@ def test_stop_stops_every_agent_in_the_chain(world):
     with get_engine().begin() as conn, pytest.raises(TaskRefusal) as late:
         service._lock_live_parent_on(conn, service._repo().get(started["handoff_id"]))
     assert late.value.code == "handoff_chain_stopped"
+
+
+def test_stopping_a_chain_still_waiting_for_permission_reads_as_stopped(world):
+    from src.agent_handoffs import service
+
+    pending = service.hand_off(
+        session_id=world.session_id, caller_user_id=PERSON, agent_ref="Deal Desk", goal="Price the Gamma deal."
+    )
+
+    assert service.stop_chain(pending["handoff_id"], PERSON)["status"] == "stopped"
