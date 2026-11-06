@@ -145,3 +145,21 @@ def test_new_agent_conversation_opens_with_the_setup_questions(settings_world):
     assert [m.role for m in messages] == ["assistant"]
     assert "What should I do for you?" in messages[0].content
     assert "```setup_choices" in messages[0].content
+
+
+def test_a_failed_apply_restores_what_it_already_changed(settings_world, monkeypatch):
+    from app.api import agent_self_settings
+
+    world = settings_world
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("schedule store down")
+
+    monkeypatch.setattr(agent_self_settings, "_replace_schedules", broken)
+    patch = {
+        "name": "Invoice Watch",
+        "schedules": [{"name": "Morning", "schedule_local": "daily 07:30", "prompt": "Brief me."}],
+    }
+    with pytest.raises(RuntimeError):
+        _chat(world, _live_turn(world), "post", PATH, json={"patch": patch})
+    assert _agent(world)["name"] == "Biller"

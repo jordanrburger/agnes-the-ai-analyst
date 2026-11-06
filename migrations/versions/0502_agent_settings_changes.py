@@ -38,7 +38,8 @@ def upgrade() -> None:
         sa.Column("decided_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("decided_by_user_id", sa.String(), nullable=True),
         sa.CheckConstraint(
-            "status IN ('applied', 'pending', 'declined', 'undone')", name="ck_agent_settings_changes_status"
+            "status IN ('applying', 'applied', 'pending', 'declined', 'undone', 'failed')",
+            name="ck_agent_settings_changes_status",
         ),
         sa.CheckConstraint("origin IN ('person', 'agent')", name="ck_agent_settings_changes_origin"),
     )

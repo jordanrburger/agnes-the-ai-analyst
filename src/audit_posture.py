@@ -1870,7 +1870,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/schedule-proposals/{proposal_id}": "exempt:self",
     "GET /api/v1/own-schedules": "exempt:self",
     "GET /api/v1/own-settings": "exempt:self",
-    "GET /api/v1/agent-settings-changes/{change_id}": "exempt:self",
+    "GET /api/v1/agent-settings-changes/{change_id}": "agent.settings_change.read",
     # -- app.api.agent_triggers --
     # The owner's own trigger config (never the secret) and its delivery
     # history (ids + statuses, never payloads).

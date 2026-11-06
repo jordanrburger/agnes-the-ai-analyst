@@ -1140,7 +1140,10 @@ async def create_agent(
     refuse_restricted_control_fields(user, set(payload.model_dump(exclude_unset=True)))
     created = await run_in_threadpool(create_agent_profile, payload, user, conn)
     if payload.created_via != "builder":
-        await run_in_threadpool(_open_setup_conversation, created, user)
+        try:
+            await run_in_threadpool(_open_setup_conversation, created, user)
+        except Exception:
+            logger.warning("agent %s: the setup questions could not be posted", created.get("id"), exc_info=True)
     return created
 
 

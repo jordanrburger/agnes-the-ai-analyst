@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
@@ -27,6 +28,8 @@ from src.repositories import (
     mcp_sources_repo,
     users_repo,
 )
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/api/v1/agent-settings-changes",
@@ -64,6 +67,7 @@ MESSAGES = {
     "change_not_pending": "This change is no longer waiting for a decision.",
     "change_not_applied": "Only an applied change can be undone.",
     "changed_since": "The agent's settings changed after this, so nothing was changed. Ask again.",
+    "change_in_progress": "This change is being applied right now. Try again in a moment.",
 }
 
 
@@ -229,6 +233,23 @@ def apply_values(agent: dict[str, Any], values: dict[str, Any], owner: dict[str,
         _replace_schedules(agent, values["schedules"], datetime.now(UTC))
 
 
+def _restorable(values: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in values.items() if not key.startswith("_") and key != "check_before"}
+
+
+def apply_or_restore(
+    agent: dict[str, Any], values: dict[str, Any], restore: dict[str, Any], owner: dict[str, Any], conn: Any
+) -> None:
+    try:
+        apply_values(agent, values, owner, conn)
+    except Exception:
+        try:
+            apply_values(agent, _restorable(restore), owner, conn)
+        except Exception:
+            logger.exception("settings change: could not restore agent %s after a failed change", agent.get("id"))
+        raise
+
+
 def _connection_name(source_id: str) -> str:
     source = mcp_sources_repo().get(source_id)
     return str((source or {}).get("name") or source_id)
@@ -339,7 +360,7 @@ def _record(
         agent_id=str(agent["id"]),
         owner_user_id=owner_id,
         session_id=session_id,
-        status="applied" if applied else "pending",
+        status="applying" if applied else "pending",
         origin="person" if human else "agent",
         critical=critical,
         patch={"values": values},
@@ -388,8 +409,7 @@ def record_change(
         return propose_change(
             agent=agent, owner_id=owner_id, session_id=session_id, values=values, current=current, human=human
         )
-    apply_values(agent, values, owner, conn)
-    return _record(
+    row = _record(
         agent=agent,
         owner_id=owner_id,
         session_id=session_id,
@@ -399,6 +419,13 @@ def record_change(
         human=True,
         critical=False,
     )
+    repo = agent_settings_changes_repo()
+    try:
+        apply_or_restore(agent, values, row["before"], owner, conn)
+    except Exception:
+        repo.transition(row["id"], "applying", "failed", owner_id)
+        raise
+    return repo.transition(row["id"], "applying", "applied", owner_id) or row
 
 
 def own_setup_proposal(session_id: str, agent: dict[str, Any], owner_id: str, values: dict[str, Any]) -> dict | None:
@@ -458,24 +485,25 @@ def _unchanged_since(row: dict[str, Any], current: dict[str, Any], expected: dic
 
 def _undo(change_id: str, user_id: str, conn: Any) -> dict[str, Any]:
     row = _owned_change(change_id, user_id)
+    if row["status"] == "applying":
+        raise _err(409, "change_in_progress")
     if row["status"] != "applied":
         raise _err(409, "change_not_applied")
     agent = _target_agent(row["agent_id"], user_id)
-    current = current_settings(agent, user_id)
-    if not _unchanged_since(row, current, row["patch"].get("values", {})):
+    values = row["patch"].get("values", {})
+    if not _unchanged_since(row, current_settings(agent, user_id), values):
         raise _err(409, "changed_since")
     repo = agent_settings_changes_repo()
-    claimed = repo.transition(change_id, "applied", "undone", user_id)
-    if claimed is None:
+    if repo.transition(change_id, "applied", "applying", user_id) is None:
         raise _err(409, "change_not_applied")
-    restore = {key: value for key, value in row["before"].items() if key != "check_before"}
     try:
-        apply_values(agent, restore, _owner(user_id), conn)
+        apply_or_restore(agent, _restorable(row["before"]), values, _owner(user_id), conn)
     except Exception:
         repo.restore_status(change_id, "applied")
         raise
-    _audit("agent.settings_change.undo", user_id, claimed)
-    return change_view(claimed, agent)
+    done = repo.transition(change_id, "applying", "undone", user_id) or row
+    _audit("agent.settings_change.undo", user_id, done)
+    return change_view(done, agent)
 
 
 @router.get("/{change_id}", response_model=AgentSettingsChangeOut)
@@ -525,14 +553,15 @@ def confirm_settings_change(
     if not _unchanged_since(row, current, row["before"]):
         raise _err(409, "changed_since")
     repo = agent_settings_changes_repo()
-    claimed = repo.transition(change_id, "pending", "applied", user_id)
+    claimed = repo.transition(change_id, "pending", "applying", user_id)
     if claimed is None:
         raise _err(409, "change_not_pending")
     try:
-        apply_values(agent, claimed["patch"].get("values", {}), _owner(user_id), conn)
+        apply_or_restore(agent, claimed["patch"].get("values", {}), claimed["before"], _owner(user_id), conn)
     except Exception:
         repo.restore_status(change_id, "pending")
         raise
+    claimed = repo.transition(change_id, "applying", "applied", user_id) or claimed
     _audit("agent.settings_change.confirm", user_id, claimed)
     return change_view(claimed, agent)
 

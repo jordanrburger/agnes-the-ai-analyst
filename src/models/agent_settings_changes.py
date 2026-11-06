@@ -30,7 +30,8 @@ class AgentSettingsChange(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "status IN ('applied', 'pending', 'declined', 'undone')", name="ck_agent_settings_changes_status"
+            "status IN ('applying', 'applied', 'pending', 'declined', 'undone', 'failed')",
+            name="ck_agent_settings_changes_status",
         ),
         CheckConstraint("origin IN ('person', 'agent')", name="ck_agent_settings_changes_origin"),
         Index("ix_agent_settings_changes_agent", "agent_id", "created_at"),

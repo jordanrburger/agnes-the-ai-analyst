@@ -31,7 +31,9 @@ export function changeErrorText(error: unknown): string {
 }
 
 const STATUS: Record<string, { label: string; tone: StatusTone }> = {
+  applying: { label: 'Applying', tone: 'running' },
   applied: { label: 'Changed', tone: 'ready' },
+  failed: { label: 'Not changed', tone: 'stopped' },
   pending: { label: 'Needs you', tone: 'needs-you' },
   declined: { label: 'Declined', tone: 'stopped' },
   undone: { label: 'Undone', tone: 'stopped' },

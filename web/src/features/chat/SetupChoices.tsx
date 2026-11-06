@@ -2,6 +2,8 @@ import { Button } from '@keboola/design'
 import { useEffect, useRef } from 'react'
 import { choiceIndexOfKey, setupAnswer, type SetupChoice } from './setupAnswers'
 
+const PAUSED_REASON = 'This conversation is read-only or paused.'
+
 const editable = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
   (target.isContentEditable || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')
@@ -52,7 +54,7 @@ export function SetupChoices({
           title={choice.label}
           aria-label={`${index + 1}: ${choice.label}`}
           aria-keyshortcuts={String(index + 1)}
-          disabled={disabled}
+          disabledReason={disabled ? PAUSED_REASON : undefined}
           onClick={() => onPick(setupAnswer(choices, index))}
         >
           {String(index + 1)}
@@ -63,7 +65,7 @@ export function SetupChoices({
         size="small"
         variant="secondary"
         aria-keyshortcuts="S"
-        disabled={disabled}
+        disabledReason={disabled ? PAUSED_REASON : undefined}
         onClick={() => onPick(setupAnswer(choices, null))}
       >
         S · Skip

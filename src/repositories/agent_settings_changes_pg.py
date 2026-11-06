@@ -68,8 +68,8 @@ class AgentSettingsChangesPgRepository:
                         "before": json.dumps(before, ensure_ascii=False, default=str),
                         "now": now,
                         "expires_at": expires_at,
-                        "decided_at": now if status == "applied" else None,
-                        "decided_by": owner_user_id if status == "applied" else None,
+                        "decided_at": now if status == "applying" else None,
+                        "decided_by": owner_user_id if status == "applying" else None,
                     },
                 )
                 .mappings()
@@ -108,7 +108,8 @@ class AgentSettingsChangesPgRepository:
                 conn.execute(
                     sa.text(
                         "UPDATE agent_settings_changes SET status = :to, decided_at = :now, decided_by_user_id = :by "
-                        "WHERE id = :id AND status = :from AND (expires_at IS NULL OR expires_at > :now) "
+                        "WHERE id = :id AND status = :from "
+                        "AND (:from <> 'pending' OR expires_at IS NULL OR expires_at > :now) "
                         f"RETURNING {_COLUMNS}"
                     ),
                     {"id": change_id, "from": from_status, "to": to_status, "now": now, "by": by_user_id},
