@@ -84,8 +84,8 @@ def instance_credentials() -> LlmCredentials:
     vertex_section = llm.get("vertex")
     vertex_section = vertex_section if isinstance(vertex_section, dict) else {}
     return resolve_credentials(
-        llm_auth=str(llm.get("auth") or "api_key").lower(),
-        llm_provider=str(llm.get("provider") or "anthropic").lower(),
+        llm_auth=str(llm.get("auth") or "api_key").strip().lower(),
+        llm_provider=str(llm.get("provider") or "anthropic").strip().lower(),
         vertex=(str(vertex_section.get("project_id") or ""), str(vertex_section.get("region") or "").lower()),
     )
 

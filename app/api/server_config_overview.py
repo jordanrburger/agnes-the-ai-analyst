@@ -331,8 +331,8 @@ def _chat_enabled(merged: dict[str, Any]) -> tuple[bool, SimpleNamespace]:
     cfg = SimpleNamespace(
         enabled=enabled,
         provider=_resolve_chat_provider(raw),
-        llm_auth=str((raw.get("llm") or {}).get("auth") or "api_key").lower(),
-        llm_provider=str((raw.get("llm") or {}).get("provider") or "anthropic").lower(),
+        llm_auth=str((raw.get("llm") or {}).get("auth") or "api_key").strip().lower(),
+        llm_provider=str((raw.get("llm") or {}).get("provider") or "anthropic").strip().lower(),
     )
     return enabled, cfg
 
