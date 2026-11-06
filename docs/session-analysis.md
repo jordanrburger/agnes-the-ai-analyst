@@ -147,9 +147,11 @@ before anything else happens:
     also show. `waiting_count` is the number of store sessions the next pass
     would analyse. These are sessions with an owner, not marked private, quiet
     for 30 minutes and with no ledger row at their current revision and prompt
-    version. Sessions an earlier upload-only pass covered are left out, and
-    while `session_analysis_telemetry_sessions` is off, so are sessions with
-    no merged file. `oldest_waiting_at` is the latest event time of the
+    version. While `session_analysis_telemetry_sessions` is off, the count
+    follows that pass too. It counts only sessions whose merged file is on disk
+    and readable. It leaves out a session an `upload-only:` pass already
+    covered at its revision, so it can be lower than the number of sessions
+    with unanalysed telemetry. `oldest_waiting_at` is the latest event time of the
     session that has waited longest. Both are `null` while the analyst corpus
     is off and on a DuckDB app-state instance. Files with no store session are
     not counted. A `waiting_count` that grows from one run to the next means

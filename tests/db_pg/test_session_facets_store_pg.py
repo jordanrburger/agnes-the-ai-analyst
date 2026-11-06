@@ -388,7 +388,7 @@ def test_the_same_correction_becomes_a_memory_signal_only_outside_a_marked_sessi
 
 def test_switched_off_telemetry_sessions_cost_nothing_and_a_private_file_stays_unread(store, tmp_path):
     from app.instance_config import reset_cache
-    from services.session_processors.facets_store import run_facets_tick
+    from services.session_processors.facets_store import run_facets_tick, store_backlog
     from services.session_processors.telemetry_merge import hand_off_to_store
     from src.repositories import client_sessions_repo
 
@@ -436,8 +436,10 @@ def test_switched_off_telemetry_sessions_cost_nothing_and_a_private_file_stays_u
     reset_cache()
     try:
         switch(False)
+        assert store_backlog(knowledge_signals=False)["count"] == 1
         tick()
         tick()
+        assert store_backlog(knowledge_signals=False)["count"] == 0
         assert len(extractor.prompts) == 2
         assert {"MERGED", "UPLOADED"} == {
             word for word in ("MERGED", "UPLOADED") for p in extractor.prompts if word in p
@@ -445,8 +447,10 @@ def test_switched_off_telemetry_sessions_cost_nothing_and_a_private_file_stays_u
         assert sorted(row["thread_id"] for row in _analyst_rows()) == ["merged", "uploaded"]
 
         switch(True)
+        assert store_backlog(knowledge_signals=False)["count"] == 1
         tick()
         tick()
+        assert store_backlog(knowledge_signals=False)["count"] == 0
     finally:
         reset_cache()
 

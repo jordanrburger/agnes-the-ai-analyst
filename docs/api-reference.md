@@ -2115,8 +2115,10 @@ reports `findings` as `{"available": false}`.
 `last_analyst_run`, `last_failure`, `telemetry_sessions` and `hierarchy`.
 `waiting_count` is the number of session-store sessions that are quiet for 30
 minutes and not yet analysed at their latest revision, and `oldest_waiting_at`
-is the latest event time of the one that has waited longest. Both are `null`
-while the analyst corpus is off or the backend is DuckDB. It needs Transcript
+is the latest event time of the one that has waited longest. While the
+`session_analysis_telemetry_sessions` switch is off, only sessions with a
+readable merged file count, and not those an upload-only pass already covered.
+Both are `null` while the analyst corpus is off or the backend is DuckDB. It needs Transcript
 access. CLI: `agnes admin session-analysis status`. MCP:
 `admin_session_analysis_status`.
 

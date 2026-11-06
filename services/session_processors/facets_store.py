@@ -203,12 +203,25 @@ def run_store_sessions(
 
 
 def store_backlog(*, knowledge_signals: bool, now: datetime | None = None) -> dict[str, Any]:
-    return client_sessions_repo().analysis_backlog(
-        (now or datetime.now(UTC)) - QUIET_PERIOD,
-        ledger=LEDGER_NAME,
-        version=facets_prompt_version(knowledge_signals=knowledge_signals),
-        telemetry_sessions=bool(switch_value("session_analysis_telemetry_sessions")),
-    )
+    store = client_sessions_repo()
+    settled = (now or datetime.now(UTC)) - QUIET_PERIOD
+    version = facets_prompt_version(knowledge_signals=knowledge_signals)
+    if switch_value("session_analysis_telemetry_sessions"):
+        return store.analysis_backlog(settled, ledger=LEDGER_NAME, version=version)
+    ledger = session_processor_state_repo()
+    waiting = [
+        session
+        for session in store.analysis_candidates(settled, ledger=LEDGER_NAME, version=version)
+        if _readable_upload(session, store) is not None
+        and not ledger.is_processed(
+            LEDGER_NAME,
+            session["legacy_key"],
+            f"{_UPLOAD_ONLY_PREFIX}{_fingerprint(session)}",
+            version=version,
+            accept_newer=True,
+        )
+    ]
+    return {"count": len(waiting), "oldest": min((s["last_received_at"] for s in waiting), default=None)}
 
 
 def _shares(cap: int | None, budget: float | None) -> tuple[int | None, float | None]:
