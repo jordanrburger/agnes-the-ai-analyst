@@ -11,20 +11,18 @@ indexing and how to set up who can read them. It applies to files you upload
 and to documents from SharePoint. To connect SharePoint itself, an admin
 follows [Admin guide: connecting SharePoint](/documentation/admin-sharepoint).
 
-## Three ways to bring files in
+## How files get into {{ brand }}
 
-Files reach {{ brand }} in one of three ways. Pick the way first: it decides
-who can read the files later.
+There are two ways:
 
-| Way | Who decides who reads a file | Good for |
-|---|---|---|
-| Upload the files yourself | You, by sharing the collection | A few files, or files from anywhere |
-| Connect a SharePoint folder, read model *Collection* | An admin, by sharing the collection. SharePoint permissions are not used | Folders that every reader may read in full, such as policies or a handbook |
-| Connect a SharePoint folder, read model *Document* | SharePoint: people see the documents they can open there. The collection is shared with *Everyone* | Folders whose documents have different audiences |
-
-The read model is one setting for the whole instance, chosen by an admin. The
-*Document* model needs every reader to sign in with Microsoft. See
-[Which read model to choose](/documentation/admin-sharepoint#which-read-model-to-choose).
+- **Upload them yourself.** Add files to a collection in the
+  [Library](/library), or attach a file to a chat. The copy in {{ brand }}
+  stays as it was on the day of the upload.
+- **Connect SharePoint.** An admin connects SharePoint folders, and
+  {{ brand }} reads them again on the crawl schedule the admin sets, so
+  changes in SharePoint arrive without anyone uploading them. Optionally,
+  the admin can also make {{ brand }} follow the SharePoint permissions:
+  each person then sees only the documents they can open in SharePoint.
 
 ## Best practices in short
 
@@ -185,8 +183,17 @@ library, a knowledge base), not a whole site with everyone's working files.
 
 ## Who can read a file
 
-Which of the [three ways](#three-ways-to-bring-files-in) you chose decides
-who controls access. The details follow.
+How a file came in decides who controls access to it:
+
+| Way | Who decides who reads a file | Good for |
+|---|---|---|
+| Upload the files yourself | You, by sharing the collection | A few files, or files from anywhere |
+| Connect a SharePoint folder, read model *Collection* | An admin, by sharing the collection. SharePoint permissions are not used | Folders that every reader may read in full, such as policies or a handbook |
+| Connect a SharePoint folder, read model *Document* | SharePoint: people see the documents they can open there. The collection is shared with *Everyone* | Folders whose documents have different audiences |
+
+The read model is one setting for the whole instance, chosen by an admin. The
+*Document* model needs every reader to sign in with Microsoft. See
+[Which read model to choose](/documentation/admin-sharepoint#which-read-model-to-choose).
 
 **A collection you create is private to you** until you share it (an
 instance can be set to share collections that admins create with *Everyone*
