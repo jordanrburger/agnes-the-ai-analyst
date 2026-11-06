@@ -4235,6 +4235,7 @@ async def _update_entity_locked(
             access_plugin_dir,
             type_=entity["type"],
             description=entity.get("description"),
+            new_bundle=False,
         )
         _reject_inline_or_continue(
             conn=conn,
@@ -4798,6 +4799,7 @@ async def _restore_version_locked(
         target_plugin,
         type_=entity["type"],
         description=entity.get("description"),
+        new_bundle=False,
     )
     # Hard-reject on inline failure. Wipe the staged version dir
     # entirely — live tree untouched, no entity/submission row to

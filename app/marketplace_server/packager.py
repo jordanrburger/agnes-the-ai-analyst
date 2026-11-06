@@ -307,10 +307,6 @@ def _sanitize_served_plugin_json(raw: bytes, plugin_dir, manifest_name: str) -> 
       failure that name resolution exists to prevent — the bundle path never
       had it, since ``_bundle_plugin_json_bytes`` synthesizes from the same
       field.
-    * Component keys are rewritten by ``reconcile_component_paths`` into
-      shapes ``claude plugin install`` accepts, so it doesn't reject the
-      whole plugin over a scaffolded but unused dir or a folder named where
-      it wants files.
 
     Returns ``raw`` unchanged on any parse problem or when neither edit
     applies, keeping byte-for-byte determinism for the common case — which
@@ -341,17 +337,6 @@ def _sanitize_served_plugin_json(raw: bytes, plugin_dir, manifest_name: str) -> 
 
 
 def reconcile_component_paths(data: dict, plugin_dir: Path) -> bool:
-    """Rewrite ``data``'s component keys into the shapes Claude Code installs.
-
-    ``agents`` entries must be ``./``-relative ``.md`` files and ``hooks``
-    entries ``./``-relative ``.json`` files (or inline hook objects): a
-    directory there makes ``claude plugin install`` refuse the whole plugin.
-    A directory entry becomes the files it holds, any other entry that is not
-    such a file is dropped, and a key left with nothing is removed. The
-    directory-valued keys keep the older rule: dropped when the directory
-    holds no real file. Returns whether ``data`` changed; a ``plugin_dir``
-    that does not resolve changes nothing.
-    """
     try:
         base = plugin_dir.resolve()
     except OSError:

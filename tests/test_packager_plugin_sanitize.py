@@ -3,8 +3,7 @@
 A scaffolded plugin often ships an unused `agents/` (or `commands/`) dir holding
 only a `.gitkeep`. Claude Code's `plugin install` rejects such a plugin
 ("agents: Invalid input"), which broke the keboola-howto install in the
-cloud-chat sandbox. The marketplace packager now drops those keys when serving,
-and serves a folder named in `agents` or `hooks` as the files Claude Code wants.
+cloud-chat sandbox. The marketplace packager now drops those keys when serving.
 """
 
 import json
@@ -63,6 +62,8 @@ def _agents_plugin(tmp_path, manifest):
     (pdir / "agents" / "notes.txt").write_text("n")
     (pdir / "hooks").mkdir()
     (pdir / "hooks" / "hooks.json").write_text("{}")
+    (pdir / "extra").mkdir()
+    (pdir / "extra" / "hooks.json").write_text("{}")
     return pdir
 
 
@@ -85,9 +86,9 @@ def test_valid_explicit_component_lists_are_served_byte_for_byte(tmp_path):
         ("agents", ["./agents", "./agents/x.md"], ["./agents/nested/y.md", "./agents/x.md"]),
         ("agents", ["agents/x.md", "./agents/notes.txt", "./missing.md", "../outside.md", 7], ["./agents/x.md"]),
         ("agents", "./agents/notes.txt", None),
-        ("hooks", "./hooks", ["./hooks/hooks.json"]),
+        ("hooks", "./hooks", None),
+        ("hooks", ["./hooks", "./extra"], ["./extra/hooks.json"]),
         ("hooks", ["./agents", {"hooks": {}}], [{"hooks": {}}]),
-        ("hooks", "hooks/hooks.json", ["./hooks/hooks.json"]),
     ],
 )
 def test_component_paths_claude_code_refuses_are_served_as_files(tmp_path, key, value, served):

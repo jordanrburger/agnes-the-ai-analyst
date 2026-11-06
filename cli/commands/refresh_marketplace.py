@@ -1075,7 +1075,7 @@ def _reconcile_with_manifest(
     if to_remove:
         typer.echo(f"Removing {len(to_remove)} plugin(s) no longer in your stack: " + ", ".join(to_remove))
 
-    remove_ids: dict[str, str] | None = None
+    remove_ids: dict[str, str | None] | None = None
     for name in to_install:
         plugin_ref = f"{name}@{marketplace_name()}"
         result = subprocess.run(
@@ -1182,33 +1182,37 @@ def _reconcile_with_manifest(
             typer.echo(f"All {len(manifest)} Agnes-stack plugin(s) up to date.")
 
 
-def _stack_remove_ids() -> dict[str, str]:
+def _stack_remove_ids() -> dict[str, str | None]:
     try:
         body = api_get_json("/api/my-stack", timeout=5)
     except (V2ClientError, httpx.HTTPError, ValueError):
         return {}
     if not isinstance(body, dict):
         return {}
-    ids: dict[str, str] = {}
+    ids: dict[str, str | None] = {}
     for item in body.get("curated") or []:
         if isinstance(item, dict) and item.get("manifest_name"):
-            ids[item["manifest_name"]] = f"{item.get('marketplace_id')}/{item.get('plugin_name')}"
+            removable = not item.get("is_required")
+            ids[item["manifest_name"]] = (
+                f"{item.get('marketplace_id')}/{item.get('plugin_name')}" if removable else None
+            )
     for item in body.get("store") or []:
         if isinstance(item, dict) and item.get("invocation_name"):
             ids[item["invocation_name"]] = str(item.get("entity_id"))
     return ids
 
 
-def _echo_drop_hint(name: str, remove_ids: dict[str, str]) -> None:
-    item_id = remove_ids.get(name)
-    if item_id:
-        typer.echo(f"To drop {name} from your stack: agnes marketplace remove {item_id}", err=True)
-    else:
+def _echo_drop_hint(name: str, remove_ids: dict[str, str | None]) -> None:
+    if name not in remove_ids:
         typer.echo(
             f"To drop {name} from your stack: find its id with `agnes marketplace search`, "
             "then run `agnes marketplace remove <id>`.",
             err=True,
         )
+    elif remove_ids[name] is None:
+        typer.echo(f"{name} is required for you, so only an admin can take it out of your stack.", err=True)
+    else:
+        typer.echo(f"To drop {name} from your stack: agnes marketplace remove {remove_ids[name]}", err=True)
 
 
 def _record_plugin_failure(

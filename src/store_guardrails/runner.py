@@ -120,6 +120,7 @@ def run_inline_checks(
     *,
     type_: str,
     description: Optional[str],
+    new_bundle: bool = True,
 ) -> InlineResult:
     """Run the deterministic checks and aggregate the verdicts.
 
@@ -167,7 +168,7 @@ def run_inline_checks(
         }
 
     return InlineResult(
-        manifest=manifest_check.check(plugin_dir, type_),
+        manifest=manifest_check.check(plugin_dir, type_, new_bundle=new_bundle),
         static_security=static_scan.scan_dir(plugin_dir),
         content=content,
         quality=quality_check.check(plugin_dir, description=description),

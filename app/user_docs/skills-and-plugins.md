@@ -170,10 +170,9 @@ upload. Once a review has flagged the upload, Delete stays locked.
 Already have a packaged plugin (a `.zip`)? Upload it at
 [/store/new](/store/new), or attach it in the Builder's plugin flow.
 Claude Code installs a plugin only when `agents` in its `plugin.json` lists
-agent files (`"./agents/reviewer.md"`) and `hooks` names a hooks file
-(`"./hooks/hooks.json"`); a folder there is refused, so the upload is too.
-List the files, or drop the key: Claude Code reads `agents/` and
-`hooks/hooks.json` by default.
+agent files (`"./agents/reviewer.md"`) and `hooks` names hooks files; a folder
+there is refused, so the upload is too. List the files, or drop the key:
+Claude Code reads `agents/` and `hooks/hooks.json` by default.
 
 If `agnes update` reports that a plugin in your stack fails to install, it
 prints the `agnes marketplace remove` command that takes it out of your stack.

@@ -1857,7 +1857,12 @@ def test_failed_install_names_the_command_that_drops_the_plugin(
     recorder, claude_in_path, with_clone, with_token, tmp_path, monkeypatch, capsys, stack_lookup_fails
 ):
     _set_marketplace_manifest(
-        with_clone, [{"name": "eng", "version": "1.0.0"}, {"name": "deck-by-ann", "version": "2.0.0"}]
+        with_clone,
+        [
+            {"name": "eng", "version": "1.0.0"},
+            {"name": "ops", "version": "1.0.0"},
+            {"name": "deck-by-ann", "version": "2.0.0"},
+        ],
     )
     recorder.script(("claude", "plugin", "list", "--json"), stdout="[]")
     recorder.script(("claude", "plugin", "install"), returncode=1, stderr="Plugin has an invalid manifest file")
@@ -1868,7 +1873,10 @@ def test_failed_install_names_the_command_that_drops_the_plugin(
         if stack_lookup_fails:
             raise rm_module.V2ClientError(status_code=503, body={})
         return {
-            "curated": [{"marketplace_id": "mkt", "plugin_name": "eng", "manifest_name": "eng"}],
+            "curated": [
+                {"marketplace_id": "mkt", "plugin_name": "eng", "manifest_name": "eng"},
+                {"marketplace_id": "mkt", "plugin_name": "ops", "manifest_name": "ops", "is_required": True},
+            ],
             "store": [{"entity_id": "8f2c", "invocation_name": "deck-by-ann"}],
         }
 
@@ -1881,10 +1889,11 @@ def test_failed_install_names_the_command_that_drops_the_plugin(
     rm_module._reconcile_with_manifest(events=events)
 
     err = capsys.readouterr().err
-    assert len(events["failed"]) == 2
+    assert len(events["failed"]) == 3
     assert lookups == ["/api/my-stack"]
     if stack_lookup_fails:
-        assert err.count("find its id with `agnes marketplace search`") == 2
+        assert err.count("find its id with `agnes marketplace search`") == 3
     else:
         assert "To drop eng from your stack: agnes marketplace remove mkt/eng" in err
+        assert "ops is required for you, so only an admin can take it out of your stack." in err
         assert "To drop deck-by-ann from your stack: agnes marketplace remove 8f2c" in err

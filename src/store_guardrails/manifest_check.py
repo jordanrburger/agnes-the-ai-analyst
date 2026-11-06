@@ -28,7 +28,7 @@ _SEMVER_RE = re.compile(
 )
 
 
-def check(plugin_dir: Path, type_: str) -> Dict[str, Any]:
+def check(plugin_dir: Path, type_: str, *, new_bundle: bool = True) -> dict[str, Any]:
     """Validate the extracted bundle against per-type structural rules.
 
     ``plugin_dir`` is the *baked* plugin tree (post ``_bake_plugin_tree``),
@@ -64,7 +64,7 @@ def check(plugin_dir: Path, type_: str) -> Dict[str, Any]:
         if not manifest_path.is_file():
             issues.append("missing_plugin_manifest")
         else:
-            issues.extend(_validate_plugin_manifest(manifest_path))
+            issues.extend(_validate_plugin_manifest(manifest_path, new_bundle=new_bundle))
 
     elif type_ == "agent":
         # Agents bake to plugin_dir/agents/*.md, but accept any .md anywhere
@@ -76,7 +76,7 @@ def check(plugin_dir: Path, type_: str) -> Dict[str, Any]:
     return {"status": "pass" if not issues else "fail", "issues": issues}
 
 
-def _validate_plugin_manifest(path: Path) -> List[str]:
+def _validate_plugin_manifest(path: Path, *, new_bundle: bool) -> list[str]:
     issues: list[str] = []
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -96,7 +96,8 @@ def _validate_plugin_manifest(path: Path) -> List[str]:
     if version is not None and isinstance(version, str):
         if not _SEMVER_RE.fullmatch(version.strip()):
             issues.append("plugin_manifest_invalid_version")
-    issues.extend(_component_path_issues(data, path.parent.parent))
+    if new_bundle:
+        issues.extend(_component_path_issues(data, path.parent.parent))
     return issues
 
 
@@ -106,8 +107,8 @@ _COMPONENT_FIX = {
         "Claude Code reads agents/ by default."
     ),
     "hooks": (
-        'Point it at the hooks file (for example "./hooks/hooks.json"), or drop the key: '
-        "Claude Code reads hooks/hooks.json by default."
+        "Drop the key: Claude Code reads hooks/hooks.json by default. "
+        'Name only other hooks files there (for example "./hooks/extra.json").'
     ),
 }
 

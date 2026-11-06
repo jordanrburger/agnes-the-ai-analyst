@@ -93,7 +93,7 @@ class TestManifestCheck:
             ('"agents": ["./agents/x.md"], "hooks": "./hooks/hooks.json"', None),
         ],
     )
-    def test_plugin_component_paths_claude_code_refuses_fail(self, plugin_dir, component, code):
+    def test_plugin_component_paths_are_checked_against_what_claude_code_installs(self, plugin_dir, component, code):
         (plugin_dir / ".claude-plugin").mkdir()
         (plugin_dir / ".claude-plugin" / "plugin.json").write_text(f'{{"name": "p", "version": "0.1.0", {component}}}')
         (plugin_dir / "agents").mkdir()
@@ -109,7 +109,14 @@ class TestManifestCheck:
             return
         assert r.manifest["status"] == "fail"
         assert [i.split(":", 1)[0] for i in found] == [code]
-        assert "drop the key" in found[0]
+        assert "drop the key" in found[0].lower()
+        existing = run_inline_checks(
+            plugin_dir,
+            type_="plugin",
+            description="Use when plugin.json names component paths Claude Code installs",
+            new_bundle=False,
+        )
+        assert not any("_not_installable" in i for i in existing.manifest["issues"])
 
     def test_unsupported_type_fails(self, plugin_dir):
         _write_skill_md(plugin_dir)

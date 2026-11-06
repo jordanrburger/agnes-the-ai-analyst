@@ -63,7 +63,7 @@ class CoworkZipError(Exception):
 # v5: `transform_plugin_json` now derives `name` from `manifest_name` (the
 #     resolved, gated identity) instead of the source file's own declared
 #     `name`, matching the ZIP and git channels — see `resolve_manifest_name`.
-COWORK_FORMAT_VERSION = "5"
+COWORK_FORMAT_VERSION = "6"
 
 # Cowork's validator rejects a SKILL.md / plugin.json ``description`` longer
 # than 1024 characters.
