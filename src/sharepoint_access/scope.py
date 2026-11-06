@@ -191,17 +191,26 @@ def _type_first_edge_page(
     dst_type: str | None,
 ) -> Sql:
     visible = gate(scope.edges_of_type_candidates(edge_type, None, None))
-    selected = gated_edges_select(src_type, dst_type)
+    late = not scope.sp_active
+    selected = gated_edges_select(None, None) if late else gated_edges_select(src_type, dst_type)
     src_ok, dst_ok = endpoint_visible("g.src"), endpoint_visible("g.dst")
+    clauses = ["e.type = :edge_type"]
+    params: dict[str, Any] = {}
+    if late and src_type:
+        clauses.append("fs.type = :src_type")
+        params["src_type"] = src_type
+    if late and dst_type:
+        clauses.append("fd.type = :dst_type")
+        params["dst_type"] = dst_type
     return Sql(
         f"WITH {visible}, gated AS MATERIALIZED ({selected}) "
         "SELECT e.id, e.src, e.dst, e.type, fs.type AS src_type, fd.type AS dst_type, "
         "(e.id IN (SELECT subject_id FROM edge_revealed_ids)) AS revealed "
         "FROM (SELECT * FROM gated ORDER BY id OFFSET 0) g "
         "JOIN edges e ON e.id = g.id JOIN nodes fs ON fs.id = e.src JOIN nodes fd ON fd.id = e.dst "
-        f"WHERE e.type = :edge_type AND {src_ok} AND {dst_ok} "
+        f"WHERE {' AND '.join(clauses)} AND {src_ok} AND {dst_ok} "
         "ORDER BY g.id LIMIT :limit_plus_one",
-        merge_params(visible, selected, src_ok, dst_ok),
+        {**merge_params(visible, selected, src_ok, dst_ok), **params},
     )
 
 
