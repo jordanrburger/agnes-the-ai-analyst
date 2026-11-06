@@ -2101,24 +2101,18 @@ def test_a_tool_without_its_own_wording_is_named_with_its_main_arguments():
 
 def test_a_flat_host_name_is_worded_for_the_source_whose_tool_is_served(seeded_app):
     from app.chat.approval_plain import build_plain_preview
-    from src.db import get_system_db
-    from src.repositories.mcp_sources import MCPSourceRepository
-    from src.repositories.tool_registry import PASSTHROUGH, ToolRegistryRepository
+    from src.repositories import mcp_sources_repo, tool_registry_repo
+    from src.repositories.tool_registry import PASSTHROUGH
 
-    conn = get_system_db()
-    for source in ("telegram",):
-        MCPSourceRepository(conn).upsert(
-            id=f"src_{source}", name=source, transport="stdio", command="/bin/true", args=[]
-        )
-        ToolRegistryRepository(conn).upsert(
-            tool_id=f"{source}.send_message",
-            source_id=f"src_{source}",
-            original_name="send_message",
-            exposed_name="send_message",
-            mode=PASSTHROUGH,
-            description="Send a message.",
-        )
-    conn.close()
+    mcp_sources_repo().upsert(id="src_telegram", name="telegram", transport="stdio", command="/bin/true", args=[])
+    tool_registry_repo().upsert(
+        tool_id="telegram.send_message",
+        source_id="src_telegram",
+        original_name="send_message",
+        exposed_name="send_message",
+        mode=PASSTHROUGH,
+        description="Send a message.",
+    )
     preview = build_plain_preview("mcp__agnes-foundation__send_message", {"chat_id": "42", "text": "hi"})
     sentence = "".join(part["text"] for part in preview["sentence"])
     assert sentence.startswith("Send a Telegram message to 42")
