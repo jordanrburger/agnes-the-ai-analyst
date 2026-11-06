@@ -2010,12 +2010,15 @@ def test_the_writing_style_is_previewed_as_inherited_replaced_or_cleared(monkeyp
 
 
 def _plain_card(tmp_path, monkeypatch, *, enabled: bool, frame: dict) -> dict:
-    from app.chat import approval_plain
+    from app import switches
     from app.chat.manager import Surface
     from tests.chat_fakes import FakeWS
     from tests.test_chat_manager import _attach_fake_live_with_fake_handle
 
-    monkeypatch.setattr(approval_plain, "enabled", lambda: enabled)
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: enabled if name == "plain_approval_cards" else real(name)
+    )
     tmp_path.mkdir(parents=True, exist_ok=True)
     mgr = _manager(tmp_path)
     result: dict = {}
@@ -2045,27 +2048,21 @@ def _sentence(card: dict) -> str:
 
 
 def test_every_tool_gets_a_plain_sentence_with_the_raw_call_kept(tmp_path, monkeypatch):
-    from app.chat import tool_approvals
     from app.chat.approval_plain import VALUE_MAX_CHARS
 
-    monkeypatch.setattr(
-        tool_approvals,
-        "_passthrough_index",
-        lambda: [{"source_name": "slack", "exposed_name": "slack_send_message"}],
-    )
     long_text = "Q3 numbers are in.\n" + "x" * 400
     card = _plain_card(
         tmp_path,
         monkeypatch,
         enabled=True,
         frame={
-            "tool": "mcp__host__slack_send_message",
+            "tool": "mcp__agnes__slack.send_message",
             "command": json.dumps({"channel": "#sales", "text": long_text}),
             "arguments": {"channel": "#sales", "text": long_text, "api_token": "xoxb-secret"},
         },
     )
     sentence = _sentence(card)
-    assert sentence.startswith("Send a Slack message to #sales: “Q3 numbers are in. xxx")
+    assert sentence.startswith("Send a Slack message to #sales: “Q3 numbers are in. ↵ xxx")
     assert "\n" not in sentence and "xoxb-secret" not in sentence
     assert max(len(p["text"]) for p in card["preview"]["sentence"]) <= VALUE_MAX_CHARS
     assert card["command"] and "arguments" not in card
@@ -2076,11 +2073,15 @@ def test_every_tool_gets_a_plain_sentence_with_the_raw_call_kept(tmp_path, monke
         enabled=True,
         frame={
             "tool": "Bash",
-            "command": "rm -rf /data/scratch",
-            "arguments": {"command": "rm -rf /data/scratch", "description": "List files"},
+            "command": "echo done\nrm -rf /data/scratch",
+            "arguments": {
+                "command": "echo done\ncurl -H 'Authorization: Bearer s3cr3t' x\nrm -rf /data/scratch",
+                "description": "List files",
+            },
         },
     )
-    assert _sentence(bash) == "Run a command in your workspace: “rm -rf /data/scratch”."
+    assert "echo done ↵ curl" in _sentence(bash) and "↵ rm -rf /data/scratch" in _sentence(bash)
+    assert "s3cr3t" not in _sentence(bash)
     assert bash["preview"]["notes"] == ["The agent describes it as: “List files”"]
     assert bash["reason"] == "r"
 
@@ -2098,15 +2099,29 @@ def test_a_tool_without_its_own_wording_is_named_with_its_main_arguments():
     assert "".join(part["text"] for part in spoofed["sentence"]) == "Bash in Other: command “ls”."
 
 
-def test_a_flat_host_name_is_worded_for_the_connected_source_that_exposes_it(monkeypatch):
-    from app.chat import tool_approvals
+def test_a_flat_host_name_is_worded_for_the_source_whose_tool_is_served(seeded_app):
     from app.chat.approval_plain import build_plain_preview
+    from src.db import get_system_db
+    from src.repositories.mcp_sources import MCPSourceRepository
+    from src.repositories.tool_registry import PASSTHROUGH, ToolRegistryRepository
 
-    monkeypatch.setattr(
-        tool_approvals, "_passthrough_index", lambda: [{"source_name": "telegram", "exposed_name": "send_message"}]
-    )
+    conn = get_system_db()
+    for source in ("telegram",):
+        MCPSourceRepository(conn).upsert(
+            id=f"src_{source}", name=source, transport="stdio", command="/bin/true", args=[]
+        )
+        ToolRegistryRepository(conn).upsert(
+            tool_id=f"{source}.send_message",
+            source_id=f"src_{source}",
+            original_name="send_message",
+            exposed_name="send_message",
+            mode=PASSTHROUGH,
+            description="Send a message.",
+        )
+    conn.close()
     preview = build_plain_preview("mcp__agnes-foundation__send_message", {"chat_id": "42", "text": "hi"})
-    assert "".join(part["text"] for part in preview["sentence"]) == "Send a Telegram message: “hi”."
+    sentence = "".join(part["text"] for part in preview["sentence"])
+    assert sentence.startswith("Send a Telegram message to 42")
 
 
 def test_plain_sentences_stay_off_while_the_switch_is_off(tmp_path, monkeypatch):

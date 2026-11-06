@@ -38,12 +38,17 @@ _MAIN_ARGUMENT_ORDER = (
     "content",
     "prompt",
 )
+_LINE_BREAK = re.compile(r"\r\n|\r|\n")
 FIRST_PARTY_SERVERS = frozenset({"agnes", "agnes-foundation", "host"})
 _MESSAGE_TOOLS = frozenset({"send_message", "post_message", "chat_post_message"})
 
 
 def _one_line(value: str) -> str:
-    return " ".join(value.split())
+    from src.secret_masking import mask_secret_headers
+
+    masked = mask_secret_headers(value)
+    text = masked if isinstance(masked, str) else value
+    return " ".join(_LINE_BREAK.sub(" ↵ ", text).split())
 
 
 def _bounded(value: str, limit: int = VALUE_MAX_CHARS) -> str:
@@ -94,18 +99,19 @@ def split_tool(tool: str | None) -> tuple[str, str | None, str]:
 def _resolve_flat_name(name: str) -> tuple[str, str | None, str]:
     try:
         from app.api.mcp.foundation_tools import is_reserved_tool_name
-        from app.chat.tool_approvals import _passthrough_index
+        from app.api.mcp.tools_generator import passthrough_catalog
 
-        sources = {t["source_name"] for t in _passthrough_index() if t["exposed_name"] == name}
-        reserved = is_reserved_tool_name(name)
+        if is_reserved_tool_name(name):
+            return "agnes", None, name
+        catalog = passthrough_catalog()
+        row = catalog.serveable.get(name)
+        source = catalog.sources.get(row["source_id"]) if row else None
     except Exception:
         logger.debug("plain approval sentence: passthrough lookup failed for %s", name, exc_info=True)
         return "connected", None, name
-    if not sources:
+    if row is None:
         return "agnes", None, name
-    if len(sources) == 1 and not reserved:
-        return "connected", next(iter(sources)), name
-    return "connected", None, name
+    return "connected", (source or {}).get("name") or None, name
 
 
 def _source_label(source: str | None) -> str | None:
@@ -171,7 +177,7 @@ def _bash(args: dict, _source: str | None) -> Described:
 
 def _send_message(args: dict, source: str | None) -> Described:
     service = _source_label(source)
-    target = _arg(args, "channel", "channel_id", "channel_name", "to", "recipient", "user", "user_id")
+    target = _arg(args, "channel", "channel_id", "channel_name", "chat_id", "to", "recipient", "user", "user_id")
     text = _arg(args, "text", "message", "body", "content", "markdown_text")
     headline = f"Send a {service} message" if service else "Send a message"
     s = _Sentence().strong(headline)

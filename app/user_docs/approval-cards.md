@@ -6,9 +6,9 @@ order: 31
 requires: plain_approval_cards
 ---
 
-Before an agent does something that changes data, sends a message or runs a command, it asks
-for your OK with an approval card in the chat. The card starts with one plain sentence that
-says what will happen, for example:
+When an action needs your OK, the agent shows an approval card in the chat. Not every action
+needs one: some, such as creating an agent you asked for, run at once. The card starts with
+one plain sentence that says what will happen, for example:
 
 - "Send a Slack message to #sales: “Q3 numbers are in…”"
 - "Run a command in your workspace: “List the files in the reports folder”"
@@ -16,10 +16,11 @@ says what will happen, for example:
 
 Every tool gets a sentence, including tools from services your organization connected. A tool
 without its own wording is described by its name and its main details. Long values are cut
-short on the card, and passwords, tokens and other secrets are never quoted.
+short on the card, line breaks in a command show as ↵, and arguments named like passwords,
+tokens or keys are not quoted in the sentence.
 
-The call the agent wants to make is folded under **Details** on the card, with secrets hidden.
-A very long call is shortened there too.
+The call the agent wants to make is folded under **Details** on the card. Credential headers are
+hidden there; other values are shown as the agent sent them, and a very long call is shortened.
 
 Choose **Allow** to let the agent go ahead, or **Deny** to stop it. Nothing happens until you
 answer.
