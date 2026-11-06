@@ -661,7 +661,7 @@ def test_the_sweep_deletes_nothing_while_recorded_transcripts_cannot_be_read(sto
         conn.execute(
             sa.text(
                 "insert into session_processor_state (processor_name, session_file, username, processed_at) "
-                "values ('facets', 'u-anna/uploaded.jsonl', 'anna@example.com', now())"
+                "values ('facets', 'uploaded.jsonl', 'anna@example.com', now())"
             )
         )
     blind = prune_trail("session_analysis_orphans", retention_days=7)

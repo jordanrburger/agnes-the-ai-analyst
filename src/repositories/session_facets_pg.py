@@ -1022,9 +1022,9 @@ class SessionFacetsPgRepository:
                 conn.execute(
                     sa.text(
                         "SELECT EXISTS (SELECT 1 FROM usage_session_summary "
-                        "WHERE session_file LIKE '%/%' AND session_file NOT LIKE 'telemetry/%') "
+                        "WHERE session_file NOT LIKE 'telemetry/%' AND session_file <> '__rollup__') "
                         "OR EXISTS (SELECT 1 FROM session_processor_state "
-                        "WHERE session_file LIKE '%/%' AND session_file NOT LIKE 'telemetry/%')"
+                        "WHERE session_file NOT LIKE 'telemetry/%' AND session_file <> '__rollup__')"
                     )
                 ).scalar()
             )
