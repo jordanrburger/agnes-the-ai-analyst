@@ -22196,6 +22196,7 @@ def _rescan_under_claim(
         plugin_dir,
         type_=sub["type"],
         description=description,
+        new_bundle=False,
     )
     from app.api.store import _current_access
 
