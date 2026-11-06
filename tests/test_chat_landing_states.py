@@ -599,6 +599,7 @@ class TestAMetricWithNoDisplayNameNeverShowsItsRawId:
             ({"id": "revenue/MRR"}, "Revenue MRR"),
             ({"name": "TOTAL_REVENUE"}, "Total Revenue"),
             ({"name": "MRR"}, "MRR"),
+            ({"name": "eNPS", "display_name": "eNPS"}, "eNPS"),
             ({"name": "arr", "display_name": "ARR"}, "ARR"),
             ({"name": "Gross Margin %"}, "Gross Margin %"),
         ],

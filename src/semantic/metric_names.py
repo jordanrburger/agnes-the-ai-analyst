@@ -11,7 +11,7 @@ def looks_like_identifier(name: str) -> bool:
 
 
 def _humanize_word(word: str, whole_name_is_upper: bool) -> str:
-    if word.isupper() and not whole_name_is_upper:
+    if not whole_name_is_upper and any(c.isupper() for c in word):
         return word
     return word.capitalize()
 
