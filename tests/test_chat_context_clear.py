@@ -182,3 +182,28 @@ def test_clear_is_refused_while_a_queued_turn_has_not_finished(manager: ChatMana
         attach.cancel()
 
     asyncio.run(_run())
+
+
+def test_a_cancelled_delivery_leaves_no_undone_turn_behind(manager: ChatManager):
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        attach = asyncio.create_task(manager.attach(s.id, ws))
+        await _wait_until(lambda: s.id in manager._live and any(e.sink is ws for e in manager._live[s.id].sinks))
+        live = manager._live[s.id]
+        live.turn_in_flight = False
+        gate = asyncio.Event()
+
+        async def _blocked(*args, **kwargs):
+            await gate.wait()
+
+        with patch.object(manager._durable, "reserve", _blocked):
+            delivery = asyncio.create_task(manager._deliver_local_user_message(live, "hi", turn_id="a"))
+            await _wait_until(lambda: list(live.turns_undone) == ["a"])
+            delivery.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await delivery
+        assert list(live.turns_undone) == []
+        attach.cancel()
+
+    asyncio.run(_run())

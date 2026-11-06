@@ -4515,8 +4515,13 @@ async def _real_agent_loop(
             # so the partial answer already streamed to the user gets saved
             # (Devin Review on #975).
             if merge.merged_away():
-                _emit({"type": "turn_merged"})
-                merge.cut_short = True
+                if _live_follow_ups(pending_frames, dropped_turn_ids):
+                    _emit({"type": "turn_merged"})
+                    merge.cut_short = True
+                else:
+                    recovered = merge.recover()
+                    if recovered is not None:
+                        _emit(recovered)
             _emit({"type": "done"})
             for _absorbed in follow_ups:
                 _emit({"type": "turn_merged"})
@@ -4540,6 +4545,7 @@ class TurnMerge:
         self.waiting = False
         self.answered = False
         self.cut_short = False
+        self.suppressed: dict | None = None
         self.open_tools: set[str] = set()
         self.ready = asyncio.Event()
         self.carried = dict.fromkeys(_USAGE_KEYS, 0)
@@ -4548,6 +4554,7 @@ class TurnMerge:
         self.mergeable = mergeable
         self.waiting = False
         self.answered = False
+        self.suppressed = None
         self.open_tools.clear()
         self.ready.clear()
 
@@ -4568,6 +4575,17 @@ class TurnMerge:
         self.open_tools.discard(tool_use_id)
         if self.waiting and not self.open_tools:
             self.ready.set()
+
+    def recover(self) -> dict | None:
+        suppressed = self.suppressed
+        self.suppressed = None
+        self.waiting = False
+        if suppressed is None or not str(suppressed.get("content") or "").strip():
+            return None
+        self.answered = True
+        recovered = {**suppressed, **{key: self.carried[key] for key in _USAGE_KEYS}}
+        self.carried = dict.fromkeys(_USAGE_KEYS, 0)
+        return recovered
 
     def merged_away(self) -> bool:
         return self.waiting and not self.answered
@@ -4955,15 +4973,15 @@ async def _consume_turn(
                 "cache_creation_tokens": cache_creation_tokens,
             }
             settled = merge.settle_usage(usage) if merge is not None else usage
+            answer = {
+                "type": "assistant_message",
+                "content": "\n\n".join(t for t in collected_text if t.strip()) or "".join(streamed_pieces),
+                "model": model,
+            }
             if settled is not None:
-                _emit(
-                    {
-                        "type": "assistant_message",
-                        "content": "\n\n".join(t for t in collected_text if t.strip()) or "".join(streamed_pieces),
-                        **settled,
-                        "model": model,
-                    }
-                )
+                _emit({**answer, **settled})
+            elif merge is not None:
+                merge.suppressed = answer
 
 
 async def _start_relay() -> int:

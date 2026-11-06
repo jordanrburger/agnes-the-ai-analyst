@@ -27,3 +27,19 @@ def test_a_lead_in_note_is_dropped_only_while_the_switch_is_on():
     content = "Let me check the numbers.\n\nProfit was $2m."
     assert _answer(["Let me check the numbers."], content, on=True) == "Profit was $2m."
     assert _answer(["Let me check the numbers."], content, on=False) == content
+
+
+def test_a_participle_sentence_is_not_a_lead_in_note():
+    content = "Running costs fell 20%.\n\nProfit was $2m."
+    assert _answer(["Running costs fell 20%."], content, on=True) == content
+
+
+def test_a_lead_in_with_a_comma_opener_is_dropped():
+    content = "First, I will check revenue.\n\nRevenue was $10m."
+    assert _answer(["First, I will check revenue."], content, on=True) == "Revenue was $10m."
+
+
+def test_content_is_delivered_verbatim_while_the_switch_is_off():
+    content = "    SELECT 1;\n"
+    assert _answer([], content, on=False) == content
+    assert _answer(["Let me check."], content, on=False) == content

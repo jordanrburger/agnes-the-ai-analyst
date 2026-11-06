@@ -8691,6 +8691,16 @@ class ChatManager:
                 # actually landing. Accepted: worst case is one redundant
                 # "continue" reminder, never a missed one.
                 live.pending_confirmation = None
+        except asyncio.CancelledError:
+            if queued_turn_id is not None and not write_started and queued_turn_id in live.turns_undone:
+                live.turns_undone.remove(queued_turn_id)
+                publish_executing_turn(live.chat_id, live.turns_undone[0] if live.turns_undone else None)
+                live.deferred_turn_opens.pop(queued_turn_id, None)
+                try:
+                    await self._durable.settle_failed_delivery(live, queued_turn_id, write_started)
+                except Exception:
+                    logger.warning("chat %s: settling a cancelled delivery failed", live.chat_id, exc_info=True)
+            raise
         except agent_job_turns.JobSessionBusy:
             raise
         except Exception:

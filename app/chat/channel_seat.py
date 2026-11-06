@@ -7,8 +7,8 @@ from typing import Any
 _ERROR_CODE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 SCRATCH_NOTE_MAX_CHARS = 120
 _SCRATCH_LEAD_IN = re.compile(
-    r"^(let me|let's|i'll|i will|i'm going to|i am going to|i need to|first,|now,|next,|checking|looking|searching|"
-    r"fetching|querying|pulling|running|reading|opening|trying)\b",
+    r"^(?:(?:first|now|next|okay|ok|sure|alright)[,\s]+)?"
+    r"(?:let me|let's|i'll|i will|i'm going to|i am going to|i need to|i want to)(?=\s|$)",
     re.IGNORECASE,
 )
 
@@ -65,7 +65,7 @@ class ChannelBufferSink:
         if kind == "assistant_message":
             content = frame.get("content")
             if isinstance(content, str) and content:
-                self.answer = self._without_scratch(content)
+                self.answer = self._without_scratch(content) if self._scratch else content
         elif kind == "error":
             code = str(frame.get("kind") or "")
             self.error_code = code if _ERROR_CODE.fullmatch(code) else "turn_error"
