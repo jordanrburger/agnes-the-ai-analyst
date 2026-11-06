@@ -369,7 +369,11 @@ def test_source_agent_cannot_create_a_target_beyond_its_own_authority(creation_w
         mcp_sources_repo().upsert(
             id=item_id, name="Finance source", transport="http", url="https://example.com/mcp", scope="per_user"
         )
-        agent_action_policy_repo().replace(world.agent_id, {"finance-read": {}}, "owner1")
+        agent_action_policy_repo().replace(world.agent_id, {"other-write": {}}, "owner1")
+        uncovered = _create(world, session, key="connection-outside-source-policy", **terms)
+        assert uncovered.status_code == 403, uncovered.text
+        assert uncovered.json()["detail"]["code"] == "scope_item_not_accessible"
+        agent_action_policy_repo().replace(world.agent_id, {"finance-read": {}, "other-write": {}}, "owner1")
     allowed = _create(world, session, key="allowed-after-source-grant", **terms)
     assert allowed.status_code == 201, allowed.text
     assert [(row["item_type"], row["item_id"]) for row in agents_repo().get_scope(allowed.json()["agent_id"])] == [

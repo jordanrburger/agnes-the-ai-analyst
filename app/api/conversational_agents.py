@@ -36,6 +36,7 @@ from src.repositories import (
     chat_session_repo,
     idempotency_repo,
     mcp_sources_repo,
+    tool_registry_repo,
     use_pg,
     users_repo,
 )
@@ -165,6 +166,20 @@ def _validate_scope(
                 raise scope_item_refused("connection", source_id)
 
 
+def _inherited_policy(source_agent_id: str, connections: list[str]) -> dict[str, Any]:
+    if not connections or not use_pg():
+        return {}
+    policy = agent_action_policy_repo().policy_for_agent(source_agent_id)
+    if not policy:
+        return {}
+    source_of = {tool_id: str((tool_registry_repo().get(tool_id) or {}).get("source_id")) for tool_id in policy}
+    projected = {tool_id: rules for tool_id, rules in policy.items() if source_of[tool_id] in connections}
+    for connection in connections:
+        if connection not in {source_of[tool_id] for tool_id in projected}:
+            raise scope_item_refused("connection", connection)
+    return projected
+
+
 @contextmanager
 def _released_on_failure(replay: Any, key: str, owner_id: str, agent_id: str, lease: dict[str, Any]) -> Iterator[None]:
     try:
@@ -280,11 +295,7 @@ def create_from_conversation(
         if prior is not None and (prior.get("status") == "ready" or result.get("phase") == "profile_written"):
             created = prior
         else:
-            source_policy = (
-                agent_action_policy_repo().policy_for_agent(witness["agent_id"])
-                if body.connections and use_pg()
-                else {}
-            )
+            source_policy = _inherited_policy(witness["agent_id"], body.connections)
             payload = CreateAgentRequest(
                 **body.model_dump(exclude={"key", "name"}, exclude_unset=True),
                 name=body.name or generated_agent_name(operation),
