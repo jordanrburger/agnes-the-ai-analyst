@@ -275,9 +275,7 @@ def purge_orphaned_session_analysis(
         repo = session_facets_repo()
     except RequiresPostgresBackend:
         return report
-    held = set(_listing(report, "transcript_files", lambda: list(_ids_on_disk())))
-    if report.failed:
-        return report
+    held: set[str] | None = None
     after = ""
     for _ in range(pages):
         orphans = _listing(
@@ -287,6 +285,10 @@ def purge_orphaned_session_analysis(
         )
         if not orphans:
             break
+        if held is None:
+            held = set(_listing(report, "transcript_files", lambda: list(_ids_on_disk())))
+            if report.failed:
+                break
         report.add(purge_session_analysis([thread_id for thread_id in orphans if thread_id not in held]))
         if len(orphans) < page or report.failed:
             break
@@ -316,6 +318,9 @@ def _ids_on_disk() -> set[str]:
             ids.update((_key(path), stem))
             if stem.startswith(_ROLLOUT_PREFIX):
                 ids.update(stem[i + 1 :] for i, c in enumerate(stem) if c == "-")
+            peeked = _peeked_session_id(path)
+            if peeked:
+                ids.add(peeked)
     return ids
 
 
@@ -576,14 +581,21 @@ def _unlink_transcript(session_file: str) -> int:
 
 def _peek_session_id(session_file: str) -> str | None:
     for transcript in _transcript_paths(session_file):
-        try:
-            with transcript.open(encoding="utf-8", errors="replace") as handle:
-                for _, line in zip(range(_SESSION_ID_PEEK_LINES), handle):
-                    session_id = _session_id_of(line)
-                    if session_id:
-                        return session_id
-        except OSError:
-            continue
+        session_id = _peeked_session_id(transcript)
+        if session_id:
+            return session_id
+    return None
+
+
+def _peeked_session_id(transcript: Path) -> str | None:
+    try:
+        with transcript.open(encoding="utf-8", errors="replace") as handle:
+            for _, line in zip(range(_SESSION_ID_PEEK_LINES), handle):
+                session_id = _session_id_of(line)
+                if session_id:
+                    return session_id
+    except OSError:
+        return None
     return None
 
 

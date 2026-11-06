@@ -590,13 +590,14 @@ def test_account_purge_takes_only_the_purged_persons_telemetry_analysis(store, t
 def test_the_retention_tick_sweeps_analysis_whose_source_is_already_gone(store, tmp_path, monkeypatch):
     from src.audit_retention import prune_trail
 
-    for session_id in ("sess-orphan", "sess-fresh-orphan", "sess-file", "sess-live"):
+    for session_id in ("sess-orphan", "sess-fresh-orphan", "sess-file", "sess-named-apart", "sess-live"):
         _store_session(store, _correction(session_id))
     _settle(store)
     _analyse_with_signals(tmp_path, monkeypatch)
     _write_file(tmp_path, "sess-file.jsonl", [{"type": "user", "sessionId": "sess-file"}])
+    _write_file(tmp_path, "uploaded.jsonl", [{"type": "user", "sessionId": "sess-named-apart"}])
     with store.begin() as conn:
-        gone = ["sess-orphan", "sess-fresh-orphan", "sess-file"]
+        gone = ["sess-orphan", "sess-fresh-orphan", "sess-file", "sess-named-apart"]
         conn.execute(
             sa.text(
                 "delete from usage_session_summary where session_file in "
@@ -605,7 +606,7 @@ def test_the_retention_tick_sweeps_analysis_whose_source_is_already_gone(store, 
             {"g": gone},
         )
         conn.execute(sa.text("delete from client_sessions where client_session_id = any(:g)"), {"g": gone})
-        aged = ["sess-orphan", "sess-file", "sess-live"]
+        aged = ["sess-orphan", "sess-file", "sess-named-apart", "sess-live"]
         conn.execute(
             sa.text("update session_facets set extracted_at = now() - interval '30 days' where thread_id = any(:a)"),
             {"a": aged},
@@ -626,5 +627,5 @@ def test_the_retention_tick_sweeps_analysis_whose_source_is_already_gone(store, 
 
     assert first == {"pruned": 1, "skipped": False} and again == {"pruned": 0, "skipped": False}
     assert _analysis_of(store, "sess-orphan") == _NONE
-    for kept in ("sess-fresh-orphan", "sess-file", "sess-live"):
+    for kept in ("sess-fresh-orphan", "sess-file", "sess-named-apart", "sess-live"):
         assert _analysis_of(store, kept)["session_facets"] == 1
