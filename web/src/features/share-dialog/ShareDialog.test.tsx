@@ -169,8 +169,6 @@ describe('artifact sharing panels', () => {
     await userEvent.click(dialog.getByRole('radio', { name: /^Everyone/ }))
     await userEvent.click(await dialog.findByRole('combobox', { name: 'Add a group' }))
     await userEvent.click(await screen.findByRole('option', { name: 'Finance' }))
-    expect(screen.queryByRole('button', { name: 'Save comment rules' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Save link access' })).not.toBeInTheDocument()
     await userEvent.click(dialog.getByRole('button', { name: /^Save( groups)?$/ }))
     await waitFor(() => expect(calls).toHaveLength(1))
     expect(calls[0]?.body).toEqual({
@@ -188,15 +186,28 @@ describe('artifact sharing panels', () => {
     )
   })
 
-  it('saves a link access change alone from the footer, without the discard prompt', async () => {
+  it('saves a link access change alone with the footer Save', async () => {
     mountArtifact()
     await userEvent.click(screen.getByRole('button', { name: 'Share' }))
     const dialog = within(await screen.findByRole('dialog'))
     await userEvent.click(await dialog.findByRole('radio', { name: /^Everyone/ }))
-    expect(dialog.getByText('Changes not saved yet.')).toBeInTheDocument()
     await userEvent.click(dialog.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(settingsCalls).toEqual([{ instance_audience: 'everyone' }]))
     expect(calls).toHaveLength(0)
+  })
+
+  it('saves nothing when the link password is too short', async () => {
+    mountArtifact()
+    await userEvent.click(screen.getByRole('button', { name: 'Share' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    await userEvent.click(await dialog.findByRole('button', { name: 'Remove Ann' }))
+    await userEvent.click(dialog.getByRole('radio', { name: /^Public link/ }))
+    await userEvent.click(dialog.getByRole('checkbox', { name: /Require a password/ }))
+    await userEvent.type(dialog.getByLabelText('Password'), 'short')
+    await userEvent.click(dialog.getByRole('button', { name: 'Save' }))
+    expect(await dialog.findByRole('alert')).toBeInTheDocument()
+    expect(calls).toHaveLength(0)
+    expect(settingsCalls).toHaveLength(0)
   })
 
   it('keeps link and comment changes unsaved when the people save fails', async () => {

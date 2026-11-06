@@ -85,12 +85,17 @@ export interface SavedResult {
   queued: boolean
 }
 
+export interface ExtraSave {
+  check: () => boolean
+  save: () => Promise<boolean>
+}
+
 export interface PeopleEditor {
   people: SharePerson[]
   add: (person: SharePerson) => void
   setLevel: (id: string, level: string) => void
   remove: (id: string) => void
-  registerSave: (key: string, save: (() => Promise<boolean>) | null) => void
+  registerSave: (key: string, entry: ExtraSave | null) => void
 }
 
 export interface ShareDialogProps {
@@ -155,14 +160,16 @@ export function ShareDialog({
   const listRef = useRef<HTMLUListElement | null>(null)
   const focusAfter = useRef<string | null>(null)
   const opener = useRef<HTMLElement | null>(null)
-  const extraSaves = useRef(new Map<string, () => Promise<boolean>>())
-  const registerSave = useCallback((key: string, run: (() => Promise<boolean>) | null) => {
-    if (run) extraSaves.current.set(key, run)
+  const extraSaves = useRef(new Map<string, ExtraSave>())
+  const registerSave = useCallback((key: string, entry: ExtraSave | null) => {
+    if (entry) extraSaves.current.set(key, entry)
     else extraSaves.current.delete(key)
   }, [])
+  const checkExtras = () =>
+    [...extraSaves.current.values()].map((entry) => entry.check()).every(Boolean)
   const saveExtras = async () => {
-    for (const run of extraSaves.current.values()) {
-      if (!(await run())) return false
+    for (const entry of extraSaves.current.values()) {
+      if (!(await entry.save())) return false
     }
     return true
   }
@@ -250,6 +257,7 @@ export function ShareDialog({
 
   const save = async (confirmBroadShare = false) => {
     if (!model) return
+    if (!checkExtras()) return
     const hadExtras = extraDirty
     if (!needsSharingSave(model)) {
       setBusy(true)

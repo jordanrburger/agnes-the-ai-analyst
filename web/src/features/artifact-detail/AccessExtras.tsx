@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { PeopleEditor } from '../share-dialog/ShareDialog'
+import type { ExtraSave, PeopleEditor } from '../share-dialog/ShareDialog'
 import { CommentRules } from './CommentRules'
 import type { ArtifactDetail, ArtifactDetailApi } from './api'
 import { LinkReach } from './LinkReach'
@@ -37,7 +37,7 @@ export function AccessExtras({
   const [registerLink, registerRules] = useMemo(
     () =>
       (['link', 'rules'] as const).map(
-        (panel) => (save: (() => Promise<boolean>) | null) => registerSave(panel, save),
+        (panel) => (entry: ExtraSave | null) => registerSave(panel, entry),
       ),
     [registerSave],
   )

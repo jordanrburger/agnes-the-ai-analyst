@@ -1,3 +1,4 @@
+import type { ExtraSave } from '../share-dialog/ShareDialog'
 import { Button, Checkbox, FormGroup, Label, TextInput } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useRef, useState } from 'react'
@@ -19,7 +20,7 @@ export interface LinkReachProps {
   brand: string
   publicLinks: boolean
   onDirtyChange?: (dirty: boolean) => void
-  register?: (save: (() => Promise<boolean>) | null) => void
+  register?: (entry: ExtraSave | null) => void
 }
 
 async function saveReach(
@@ -82,7 +83,7 @@ export function LinkReach({
     },
     onError: (error) => setProblem(`Could not save who can open the link: ${serverMessage(error)}`),
   })
-  const submit = async () => {
+  const check = () => {
     if (!dirty) return true
     const refused = passwordProblem(
       reach,
@@ -97,17 +98,22 @@ export function LinkReach({
       } else setProblem(refused)
       return false
     }
+    return true
+  }
+  const submit = async () => {
+    if (!dirty) return true
+    if (!check()) return false
     setProblem(null)
     return save.mutateAsync().then(
       () => true,
       () => false,
     )
   }
-  const latest = useRef(submit)
-  latest.current = submit
+  const latest = useRef({ check, save: submit })
+  latest.current = { check, save: submit }
   useEffect(() => {
     if (!register) return
-    register(() => latest.current())
+    register({ check: () => latest.current.check(), save: () => latest.current.save() })
     return () => register(null)
   }, [register])
   return (

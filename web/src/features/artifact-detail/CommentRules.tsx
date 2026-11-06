@@ -1,3 +1,4 @@
+import type { ExtraSave } from '../share-dialog/ShareDialog'
 import { Button, Checkbox } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
@@ -12,7 +13,7 @@ export interface CommentRulesProps {
   artifact: ArtifactDetail
   onDirtyChange?: (dirty: boolean) => void
   showCancel?: boolean
-  register?: (save: (() => Promise<boolean>) | null) => void
+  register?: (entry: ExtraSave | null) => void
 }
 
 export function CommentRules({
@@ -45,7 +46,7 @@ export function CommentRules({
   latest.current = submit
   useEffect(() => {
     if (!register) return
-    register(() => latest.current())
+    register({ check: () => true, save: () => latest.current() })
     return () => register(null)
   }, [register])
   return (
