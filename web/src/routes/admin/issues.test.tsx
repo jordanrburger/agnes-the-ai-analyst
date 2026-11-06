@@ -403,6 +403,24 @@ describe('AdminIssuesPage', () => {
     expect(within(panel).getByText(/That tracker owns this report/)).toBeInTheDocument()
   })
 
+  it('names who resolved a report in the support tracker', async () => {
+    mount(
+      {
+        'GET /api/issues/i1': () =>
+          json({
+            ...DETAIL,
+            status: 'resolved',
+            external_key: 'TRACK-7',
+            resolved_by: 'Automation',
+            resolved_at: '2026-09-21T10:00:00Z',
+          }),
+      },
+      PILOT + '?report=i1',
+    )
+    const panel = await screen.findByRole('dialog')
+    expect(await within(panel).findByText(/^Resolved by Automation/)).toBeInTheDocument()
+  })
+
   it('arms Clear external link only once a reason is typed and sends it', async () => {
     let posted: unknown = null
     mount(

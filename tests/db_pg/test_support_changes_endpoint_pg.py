@@ -608,6 +608,45 @@ class TestFieldBounds:
         assert r.status_code == 400
 
 
+class TestResolvedBy:
+    @pytest.mark.parametrize(
+        ("over", "shown"),
+        [
+            ({"resolved_by": "Jane Agent"}, "Jane Agent"),
+            ({"resolved_by": "   "}, None),
+            ({"resolved_by": None}, None),
+            ({"status": "awaiting_customer", "resolved_by": "Jane Agent"}, None),
+        ],
+        ids=["named", "blank-is-absent", "null-is-absent", "ignored-beside-another-status"],
+    )
+    def test_the_resolver_reaches_the_report(self, state_backend, seeded_app_both, over, shown):
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _file_report(c, tok)
+
+        assert _push(c, [_change(row["id"], **over)]).status_code == 200
+
+        assert c.get(f"/api/issues/{row['id']}", headers=_auth(tok)).json()["resolved_by"] == shown
+        admin = _auth(seeded_app_both["admin_token"])
+        listed = c.get("/api/admin/issues?status=all", headers=admin).json()["data"]
+        assert [x["resolved_by"] for x in listed if x["id"] == row["id"]] == [shown]
+
+    @pytest.mark.parametrize(
+        ("value", "error"),
+        [(12, "invalid_value"), (["Jane"], "invalid_value"), ("N" * 301, "name_too_long")],
+    )
+    def test_a_bad_resolver_refuses_the_change(self, state_backend, seeded_app_both, value, error):
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _file_report(c, tok)
+
+        r = _push(c, [_change(row["id"], resolved_by=value)], per_change_results=True)
+
+        assert r.status_code == 200, r.text
+        assert [x["error"] for x in r.json()["rejected_changes"]] == [error]
+        assert c.get(f"/api/issues/{row['id']}", headers=_auth(tok)).json()["status"] == "open"
+
+
 class TestBlankOptionalFields:
     """Devin review round 2 on #2611 — blank is absent, not present-and-empty.
 
