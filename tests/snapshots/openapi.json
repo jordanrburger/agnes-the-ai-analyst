@@ -105578,9 +105578,31 @@
             "title": "Model",
             "type": "string"
           },
+          "oldest_waiting_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest Waiting At"
+          },
           "telemetry_sessions": {
             "title": "Telemetry Sessions",
             "type": "boolean"
+          },
+          "waiting_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Waiting Count"
           }
         },
         "required": [

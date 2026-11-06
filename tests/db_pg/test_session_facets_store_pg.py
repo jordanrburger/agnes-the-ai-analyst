@@ -155,6 +155,32 @@ def test_an_active_telemetry_session_waits_until_it_goes_quiet(store, tmp_path):
     )
 
 
+def test_the_backlog_counts_what_the_next_pass_would_analyse_and_empties_after_it(store, tmp_path):
+    from services.session_processors.facets_store import run_facets_tick, store_backlog
+
+    for n in range(3):
+        _store_session(store, [("logs", claude_prompt_batch(f"wait-{n}", f"total the refunds for week {n}"))])
+    ages = {0: "3 hours", 1: "2 hours"}
+    with store.begin() as conn:
+        ids = list(conn.execute(sa.text("select id from client_sessions order by id")).scalars())
+        for index, age in ages.items():
+            conn.execute(
+                sa.text("update client_sessions set last_received_at = now() - cast(:age as interval) where id = :i"),
+                {"age": age, "i": ids[index]},
+            )
+        oldest = conn.execute(
+            sa.text("select last_received_at from client_sessions where id = :i"), {"i": ids[0]}
+        ).scalar()
+
+    assert store_backlog(knowledge_signals=False) == {"count": 2, "oldest": oldest}
+
+    run_facets_tick(
+        None, _processor(_Extractor()), max_sessions_per_run=10, session_data_dir=tmp_path / "user_sessions"
+    )
+
+    assert store_backlog(knowledge_signals=False) == {"count": 0, "oldest": None}
+
+
 @pytest.mark.parametrize(("store_sessions", "files"), [(3, 1), (1, 3)])
 def test_a_backlog_in_one_source_leaves_the_other_its_share_of_the_cap(store, tmp_path, store_sessions, files):
     from services.session_processors.facets_store import run_facets_tick

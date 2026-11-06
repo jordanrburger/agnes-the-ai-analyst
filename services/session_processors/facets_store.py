@@ -22,7 +22,7 @@ from src.repositories import (
     users_repo,
 )
 from src.service_accounts import is_system_identity
-from src.session_analysis.record import ConversationRecord
+from src.session_analysis.record import ConversationRecord, facets_prompt_version
 from src.session_telemetry.events import as_id
 from src.session_telemetry.legacy_turns import legacy_turns
 
@@ -200,6 +200,15 @@ def run_store_sessions(
         stats["processed"] += 1
         stats["items_extracted"] += result.items_count
     return stats
+
+
+def store_backlog(*, knowledge_signals: bool, now: datetime | None = None) -> dict[str, Any]:
+    return client_sessions_repo().analysis_backlog(
+        (now or datetime.now(UTC)) - QUIET_PERIOD,
+        ledger=LEDGER_NAME,
+        version=facets_prompt_version(knowledge_signals=knowledge_signals),
+        telemetry_sessions=bool(switch_value("session_analysis_telemetry_sessions")),
+    )
 
 
 def _shares(cap: int | None, budget: float | None) -> tuple[int | None, float | None]:

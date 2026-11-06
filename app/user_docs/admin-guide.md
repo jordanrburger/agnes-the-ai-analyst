@@ -1167,6 +1167,11 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   file is analysed from the file alone. This stops new analysis only and erases
   nothing: to remove a session's analysis, mark it private or purge it. Turned back
   on, sessions that waited are analysed.
+  `agnes admin session-analysis status` shows whether analysis is on, its
+  model and schedule, and how many sessions are waiting, with how long the oldest
+  has waited. A session waits once it has had no new event for 30 minutes. If
+  the number grows from one day to the next, the schedule does not keep up:
+  run it more often, or raise the number of conversations per run.
 - [Issue reports](/admin/issues): problems people reported, their
   conversation, status and who holds each one. How reports reach your teams
   or a support team, which settings to turn on and what to agree with your

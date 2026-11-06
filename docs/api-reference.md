@@ -2109,6 +2109,17 @@ Both routes answer `404` (`session_analysis_topic_findings_disabled`) while
 the `session_analysis_topic_findings` switch is off, and the MCP tool then
 reports `findings` as `{"available": false}`.
 
+`GET /api/admin/session-analysis/status` returns the feature's state:
+`enabled`, `corpora`, `model`, `interval_minutes`, `interval_label`,
+`max_conversations_per_run`, `max_concurrent`, `analyzed_count`,
+`last_analyst_run`, `last_failure`, `telemetry_sessions` and `hierarchy`.
+`waiting_count` is the number of session-store sessions that are quiet for 30
+minutes and not yet analysed at their latest revision, and `oldest_waiting_at`
+is the latest event time of the one that has waited longest. Both are `null`
+while the analyst corpus is off or the backend is DuckDB. It needs Transcript
+access. CLI: `agnes admin session-analysis status`. MCP:
+`admin_session_analysis_status`.
+
 - /api/admin/session-analysis/summary
 - /api/admin/session-analysis/facets
 - /api/admin/session-analysis/status
