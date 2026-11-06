@@ -3129,6 +3129,15 @@ FIELDS: dict[str, _Field] = {
             "directory": ["Directory", "Each person's unit from the imported directory"],
         },
     },
+    "features.everyone_plugins_automatic": {
+        "label": "Plugins granted to Everyone reach agents",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "A marketplace plugin granted to Everyone is in every account's stack and reaches their agents "
+        "without Agents use it in the Library. Off, an Optional grant to Everyone waits for each person to add it.",
+        "control": "toggle",
+    },
     "features.activity_skills": {
         "label": "Show skills on the leaderboard",
         "area": "privacy",

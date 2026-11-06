@@ -8577,6 +8577,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "rejects such a PDF as a scan."
             ),
         },
+        "everyone_plugins_automatic": {
+            "kind": "bool",
+            "default": _flag_default("features", "everyone_plugins_automatic", False),
+            "hint": (
+                "A marketplace plugin granted to Everyone is in every account's stack and reaches their agents "
+                "without Agents use it in the Library. OFF keeps the opt-in for an Optional grant to Everyone."
+            ),
+        },
         "open_counts": {
             "kind": "bool",
             "default": _flag_default("features", "open_counts", False),

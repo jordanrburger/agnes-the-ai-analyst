@@ -47,7 +47,9 @@ Agent templates now live on the [Agents](/agents?from_template=1) page, in the N
   it works the same way.
 
 Some plugins are marked required by your admins. Those are always in your
-stack and cannot be removed.
+stack and cannot be removed. When your admins have switched on *Plugins
+granted to Everyone reach agents*, a plugin granted to Everyone is always on
+too, whatever its tier.
 
 If you expected to find something and it is not listed, you may not have
 been granted access — ask your admin rather than assuming it does not exist.
