@@ -1,15 +1,11 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { PRINCIPLE, SCANNED, unplacedForm } from './ux-detectors/field-errors'
 
 const SRC = join(__dirname, '..')
 const EXEMPTIONS = join(SRC, '..', 'ux-exemptions.json')
-const SCANNED = ['routes', 'features']
-const PRINCIPLE = 'field-errors-at-the-field'
 const DEBT_CEILING = 8
-const FIELD = /<(TextInput|TextField|PasswordInput|NumberField|NumberInput|Textarea)\b/g
-const SENDS = /\buseMutation\b|\.mutate\(|\bmutateAsync\(/
-const PLACES = /\b(placeErrors|FormPage|useFormSections)\b/
 
 interface Exemption {
   kind: string
@@ -24,10 +20,6 @@ function sourceFiles(dir: string): string[] {
     if (statSync(full).isDirectory()) return sourceFiles(full)
     return name.endsWith('.tsx') && !/\.(test|stories)\.tsx$/.test(name) ? [full] : []
   })
-}
-
-export function unplacedForm(source: string): boolean {
-  return (source.match(FIELD)?.length ?? 0) >= 2 && SENDS.test(source) && !PLACES.test(source)
 }
 
 let scanned: Set<string> | null = null

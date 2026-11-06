@@ -22,6 +22,7 @@ import { pageDepths } from '../artifact-editor/pageTree'
 import { TreeIndent } from '../artifact-editor/TreeIndent'
 import { spaceReaderHref } from './model'
 import { KEYS, type ArtifactDetailApi, type PageSource, type SpacePage } from './api'
+import { humanError } from '../../api/errorMessages'
 
 const HTML_EDIT_UNAVAILABLE =
   'HTML Page editing is disabled. Ask an admin to enable it, then reopen this Page.'
@@ -340,7 +341,7 @@ function PageRead({
       ) : content.isPending ? (
         <StateView state="loading" message="Loading page" />
       ) : content.error ? (
-        <Note tone="danger">{content.error.message}</Note>
+        <Note tone="danger">{humanError(content.error)}</Note>
       ) : (
         content.data && <ProseBlock source={content.data.content} />
       )}
@@ -365,7 +366,7 @@ function PageRead({
       )}
       {readerEnabled && content.error && (
         <Note tone="danger">
-          Could not load the Page source. Close and reopen to try again. {content.error.message}
+          Could not load the Page source. Close and reopen to try again. {humanError(content.error)}
         </Note>
       )}
       <IndexSection
@@ -612,7 +613,7 @@ export function PagesSection({
           This page is unavailable. It may have been removed or you may no longer have access.
         </Note>
       )}
-      {lifecycle.error && <Note tone="danger">{lifecycle.error.message}</Note>}
+      {lifecycle.error && <Note tone="danger">{humanError(lifecycle.error)}</Note>}
       {selected && (
         <PageRead
           key={selected.id}
@@ -637,7 +638,7 @@ export function PagesSection({
           initial={draft}
           readerEnabled={readerEnabled}
           busy={save.isPending}
-          error={save.error?.message}
+          error={save.error ? humanError(save.error) : undefined}
           onSave={(value) => save.mutate(value)}
           onCancel={() => setDraft(null)}
         />
@@ -648,7 +649,7 @@ export function PagesSection({
         body="The page can be restored with its history."
         confirmLabel="Move to trash"
         busy={lifecycle.isPending}
-        error={lifecycle.error?.message}
+        error={lifecycle.error ? humanError(lifecycle.error) : undefined}
         onCancel={() => setRemoving(null)}
         onConfirm={() => removing && lifecycle.mutate(removing)}
       />

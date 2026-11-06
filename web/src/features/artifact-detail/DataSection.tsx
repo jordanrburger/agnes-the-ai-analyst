@@ -19,6 +19,7 @@ import {
 } from './data'
 import { DataQueries } from './DataQueries'
 import { ViewerAuthorsNote } from './ViewerAuthorsNote'
+import { humanError } from '../../api/errorMessages'
 
 export interface DataSectionProps {
   client: ArtifactDetailApi
@@ -258,7 +259,7 @@ export function DataSection({
       {manifest.isPending ? (
         <StateView state="loading" message="Loading the data status…" />
       ) : manifest.error ? (
-        <Note tone="danger">{manifest.error.message}</Note>
+        <Note tone="danger">{humanError(manifest.error)}</Note>
       ) : (
         manifest.data && (
           <>

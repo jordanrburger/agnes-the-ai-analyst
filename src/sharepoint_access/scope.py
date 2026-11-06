@@ -6,7 +6,7 @@ import inspect
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from functools import cached_property
-from typing import Any
+from typing import Any, ClassVar
 
 import sqlalchemy as sa
 
@@ -57,6 +57,13 @@ def merge_params(*parts: Sql) -> dict[str, Any]:
     for part in parts:
         merged.update(part.params)
     return merged
+
+
+_WITHHELD_FACT_IDS = (
+    "SELECT co.subject_id FROM corrections co WHERE co.subject_kind = 'fact'"
+    " AND co.verdict IN ('wrong', 'restricted') AND NOT EXISTS (SELECT 1 FROM corrections cr"
+    " WHERE cr.subject_kind = 'fact' AND cr.subject_id = co.subject_id AND cr.verdict = 'revealed')"
+)
 
 
 def edges_at_nodes(
@@ -210,6 +217,14 @@ class AnyEvidenceSql:
     test: str
     cte: str = ""
     join: str = ""
+
+
+@dataclass(frozen=True)
+class EvidenceSplit:
+    checked: str
+    cte: str = ""
+    open_arm: str = ""
+    params: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, eq=False)
@@ -372,6 +387,106 @@ class ReadScope:
     @property
     def unrestricted(self) -> bool:
         return self.reads_all_collections and self._anchor_reads.every_kind_all
+
+    @property
+    def partly_open(self) -> bool:
+        return self.document_evidence_open and not self.unrestricted
+
+    def rollups_answer_for(self, corpus_id: str) -> bool:
+        if self.unrestricted:
+            return True
+        if not self.document_evidence_open:
+            return False
+        return not is_anchor_collection(corpus_id) or corpus_id in self._anchor_reads.all_collections
+
+    def _open_evidence(self, column: str) -> Sql:
+        open_kinds = self._anchor_reads.all_collections
+        if not open_kinds:
+            return Sql(not_anchor_sql(column))
+        return Sql(
+            f"({not_anchor_sql(column)} OR {column} = ANY(:rs_anchor_all))",
+            {"rs_anchor_all": sorted(open_kinds)},
+        )
+
+    def _evidence_split(
+        self,
+        *,
+        prefix: str,
+        membership: str,
+        id_col: str,
+        subject_kind: str,
+        membership_where: str,
+        claim_where: str,
+        one_collection: bool,
+        arm_columns: str,
+    ) -> EvidenceSplit:
+        opened = self._open_evidence("corpus_id")
+        opened_claim = self._open_evidence("c.corpus_id")
+
+        def ids(rule: str, claim_rule: str) -> str:
+            return (
+                f"SELECT {id_col} AS subject_id FROM {membership} WHERE {membership_where} AND {rule}"
+                " AND EXISTS (SELECT 1 FROM graph_collection_stats)"
+                f" UNION SELECT DISTINCT c.{id_col} AS subject_id FROM claims c WHERE {claim_where} AND {claim_rule}"
+                " AND NOT EXISTS (SELECT 1 FROM graph_collection_stats)"
+            )
+
+        kept = (
+            "NOT EXISTS (SELECT 1 FROM corrections co"
+            f" WHERE co.subject_kind = '{subject_kind}' AND co.subject_id = i.subject_id"
+            " AND co.verdict IN ('wrong', 'restricted'))"
+        )
+        has_open_evidence = (
+            f"EXISTS (SELECT 1 FROM {membership} o WHERE o.{id_col} = i.subject_id"
+            f" AND {self._open_evidence('o.corpus_id').text})"
+            f" OR EXISTS (SELECT 1 FROM claims oc WHERE oc.{id_col} = i.subject_id"
+            f" AND {self._open_evidence('oc.corpus_id').text} AND NOT EXISTS (SELECT 1 FROM graph_collection_stats))"
+        )
+        not_open = "" if one_collection else f" AND NOT ({has_open_evidence})"
+        cte = (
+            f", {prefix}open_candidates AS (SELECT i.subject_id FROM ({ids(opened.text, opened_claim.text)}) i"
+            f" WHERE {kept})"
+            f", {prefix}checked_candidates AS (SELECT i.subject_id FROM"
+            f" ({ids(f'NOT {opened.text}', f'NOT {opened_claim.text}')}) i WHERE {kept}{not_open})"
+        )
+        return EvidenceSplit(
+            checked=f"{prefix}checked_candidates",
+            cte=cte,
+            open_arm=f"SELECT {arm_columns} FROM {prefix}open_candidates o UNION ALL",
+            params=opened.params,
+        )
+
+    def node_evidence_split(
+        self, membership_where: str, claim_where: str, file_scoped: bool, one_collection: bool
+    ) -> EvidenceSplit:
+        if file_scoped or not self.partly_open:
+            return EvidenceSplit(checked="candidates")
+        return self._evidence_split(
+            prefix="",
+            membership="node_collection_membership",
+            id_col="fact_id",
+            subject_kind="fact",
+            membership_where=membership_where,
+            claim_where=claim_where,
+            one_collection=one_collection,
+            arm_columns="o.subject_id, (o.subject_id IN (SELECT subject_id FROM revealed_ids)) AS is_revealed",
+        )
+
+    def edge_evidence_split(
+        self, membership_where: str, claim_where: str, *, paged: bool, one_collection: bool
+    ) -> EvidenceSplit:
+        if paged or not self.partly_open:
+            return EvidenceSplit(checked="edge_candidates")
+        return self._evidence_split(
+            prefix="edge_",
+            membership="edge_collection_membership",
+            id_col="edge_id",
+            subject_kind="edge",
+            membership_where=membership_where,
+            claim_where=claim_where,
+            one_collection=one_collection,
+            arm_columns="o.subject_id",
+        )
 
     def admin_fast_path(self, caller_is_admin: bool) -> bool:
         return caller_is_admin and self.unrestricted
@@ -693,6 +808,53 @@ class ReadScope:
             f" AND NOT EXISTS (SELECT 1 FROM node_alias_sources s WHERE {match} AND {not_anchor_sql('s.corpus_id')})"
         )
 
+    def readable_natural_keys(self, conn: Any, corrections: list[dict[str, Any]]) -> list[Any]:
+        edges = [c["subject_id"] for c in corrections if c["subject_kind"] == "edge"]
+        ends: dict[str, tuple[str, str]] = {}
+        if edges:
+            rows = conn.execute(sa.text("SELECT id, src, dst FROM edges WHERE id = ANY(:rs_ids)"), {"rs_ids": edges})
+            ends = {row[0]: (row[1], row[2]) for row in rows}
+        wanted: set[tuple[str, str]] = set()
+        for c in corrections:
+            keys = c.get("natural_keys")
+            if c["subject_kind"] == "fact" and isinstance(keys, dict):
+                wanted.update((c["subject_id"], name) for name in keys.get("aliases") or [] if isinstance(name, str))
+            elif isinstance(keys, list) and len(keys) == 3 and c["subject_id"] in ends:
+                src, dst = ends[c["subject_id"]]
+                wanted.update(pair for pair in ((src, keys[0]), (dst, keys[2])) if isinstance(pair[1], str))
+        readable: set[tuple[str, str]] = set()
+        if wanted:
+            rule = self.alias_visible("na", "FALSE")
+            query = sa.text(
+                "SELECT na.fact_id, na.natural_key FROM node_aliases na"
+                " WHERE na.fact_id = ANY(:rs_fact_ids) AND na.natural_key = ANY(:rs_names)"
+                f" AND {rule.text}"
+            )
+            params = {
+                **rule.params,
+                "rs_fact_ids": sorted({fact for fact, _ in wanted}),
+                "rs_names": sorted({name for _, name in wanted}),
+            }
+            readable = {(row[0], row[1]) for row in conn.execute(query, params)}
+        out: list[Any] = []
+        for c in corrections:
+            keys = c.get("natural_keys")
+            if c["subject_kind"] == "fact" and isinstance(keys, dict):
+                names = [n for n in keys.get("aliases") or [] if (c["subject_id"], n) in readable]
+                out.append({**keys, "aliases": names})
+            elif isinstance(keys, list) and len(keys) == 3:
+                src, dst = ends.get(c["subject_id"], ("", ""))
+                out.append(
+                    [
+                        keys[0] if (src, keys[0]) in readable else None,
+                        keys[1],
+                        keys[2] if (dst, keys[2]) in readable else None,
+                    ]
+                )
+            else:
+                out.append(None)
+        return out
+
     def single_alias_fallback_filter(self, alias: str) -> str:
         if not self._anchor_reads.exist:
             return ""
@@ -951,6 +1113,88 @@ class ReadScope:
             " AND co.subject_id = e.id AND co.verdict IN ('wrong', 'restricted'))"
             f" GROUP BY ends.subject_id) AS {alias}",
             dict(rule.params),
+        )
+
+    edge_endpoints_kept: ClassVar[str] = f"e.src NOT IN ({_WITHHELD_FACT_IDS}) AND e.dst NOT IN ({_WITHHELD_FACT_IDS})"
+
+    @property
+    def counts_set_based(self) -> bool:
+        return self.sp_active and not self.unrestricted and not self.all_evidence
+
+    def _readable_edges(self) -> Sql:
+        rule = self.claim_visible("c")
+        return Sql(
+            "withheld_edges AS (SELECT subject_id FROM corrections WHERE subject_kind = 'edge'"
+            " AND verdict IN ('wrong', 'restricted')),"
+            " readable_edges AS MATERIALIZED (SELECT DISTINCT c.edge_id FROM claims c"
+            f" WHERE c.edge_id IS NOT NULL AND {rule.text}"
+            " AND c.edge_id NOT IN (SELECT subject_id FROM withheld_edges))",
+            dict(rule.params),
+        )
+
+    def visible_edges_cte(self) -> Sql:
+        readable = self._readable_edges()
+        revealed = self.revealed_with_evidence("TRUE", "rv.edge_id = r.subject_id")
+        return Sql(
+            f"{readable.text},"
+            " edge_revealed_ids AS (SELECT subject_id FROM corrections WHERE subject_kind = 'edge' AND verdict = 'revealed'),"
+            " edge_visible AS MATERIALIZED (SELECT edge_id AS subject_id FROM readable_edges"
+            " UNION SELECT r.subject_id FROM edge_revealed_ids r"
+            " WHERE r.subject_id NOT IN (SELECT subject_id FROM withheld_edges)"
+            f" AND EXISTS (SELECT 1 FROM claims rc WHERE rc.edge_id = r.subject_id) AND {revealed})",
+            dict(readable.params),
+        )
+
+    def visible_nodes_cte(self, types_bind: str | None = None) -> Sql:
+        readable = self._readable_edges()
+        membership = self.acl_membership_visible("m")
+        audience = self.audience_claims_visible("ac")
+        revealed = self.revealed_with_evidence("TRUE", "rv.fact_id = r.subject_id")
+        typed = "" if types_bind is None else " AND {} IN (SELECT id FROM typed_nodes)"
+        typed_cte = (
+            ""
+            if types_bind is None
+            else f" typed_nodes AS MATERIALIZED (SELECT id FROM nodes WHERE type = ANY({types_bind})),"
+        )
+        return Sql(
+            f"{readable.text},{typed_cte}"
+            " withheld_nodes AS (SELECT subject_id FROM corrections WHERE subject_kind = 'fact'"
+            " AND verdict IN ('wrong', 'restricted')),"
+            " revealed_ids AS (SELECT subject_id FROM corrections WHERE subject_kind = 'fact' AND verdict = 'revealed'),"
+            " evidenced AS ("
+            "SELECT x.subject_id FROM readable_edges r JOIN edges e ON e.id = r.edge_id"
+            f" CROSS JOIN LATERAL (VALUES (e.src), (e.dst)) AS x(subject_id) WHERE TRUE{typed.format('x.subject_id')}"
+            f" UNION SELECT m.fact_id FROM node_collection_acl_membership m WHERE {membership.text}{typed.format('m.fact_id')}"
+            f" UNION SELECT ac.fact_id FROM claims ac WHERE ac.fact_id IS NOT NULL AND {audience.text}{typed.format('ac.fact_id')}"
+            f" UNION SELECT r.subject_id FROM revealed_ids r WHERE {revealed}{typed.format('r.subject_id')}),"
+            " visible AS MATERIALIZED (SELECT ev.subject_id,"
+            " (ev.subject_id IN (SELECT subject_id FROM revealed_ids)) AS is_revealed FROM evidenced ev"
+            " WHERE ev.subject_id NOT IN (SELECT subject_id FROM withheld_nodes) AND ("
+            "(EXISTS (SELECT 1 FROM node_collection_membership n WHERE n.fact_id = ev.subject_id)"
+            " AND EXISTS (SELECT 1 FROM graph_collection_stats))"
+            " OR (EXISTS (SELECT 1 FROM claims nc WHERE nc.fact_id = ev.subject_id)"
+            " AND NOT EXISTS (SELECT 1 FROM graph_collection_stats))))",
+            merge_params(readable, membership, audience),
+        )
+
+    def ranked_facets(self, visible: Sql) -> Sql:
+        claims = self.claim_visible("c")
+        alias = self.alias_visible("fa", "fa.fact_id IN (SELECT subject_id FROM revealed_ids)")
+        return Sql(
+            f"WITH {visible},"
+            " readable_claims AS (SELECT c.fact_id, c.corpus_file_id FROM claims c"
+            f" JOIN visible v ON v.subject_id = c.fact_id WHERE {claims.text}),"
+            " counted AS (SELECT f.type AS type, v.subject_id AS subject_id, COUNT(DISTINCT rc.corpus_file_id) AS n"
+            " FROM visible v JOIN nodes f ON f.id = v.subject_id LEFT JOIN readable_claims rc ON rc.fact_id = v.subject_id"
+            " WHERE f.type = ANY(:types) GROUP BY f.type, v.subject_id),"
+            " top AS MATERIALIZED (SELECT type, subject_id, n FROM (SELECT counted.*,"
+            " row_number() OVER (PARTITION BY type ORDER BY n DESC, subject_id) AS rk FROM counted) ranked"
+            " WHERE rk <= :limit_per_type),"
+            " labels AS (SELECT fa.fact_id, MIN(fa.natural_key) AS label FROM node_aliases fa"
+            f" WHERE fa.fact_id IN (SELECT subject_id FROM top) AND {alias.text} GROUP BY fa.fact_id)"
+            " SELECT t.type, t.subject_id, l.label, t.n FROM top t LEFT JOIN labels l ON l.fact_id = t.subject_id"
+            " ORDER BY t.type, t.n DESC, t.subject_id",
+            merge_params(visible, claims, alias),
         )
 
     def audience_claims_visible(self, alias: str) -> Sql:

@@ -2769,7 +2769,7 @@ def test_prune_of_a_shared_collection_refuses_while_the_other_connection_is_extr
     assert _claim_files(pg_env) == ["cf_own", "cf_room"]
 
 
-def test_prune_keeps_claims_a_kept_identical_copy_relies_on(pg_env, monkeypatch):
+def _room_file_and_identical_copy(pg_env, monkeypatch, *, copy_status: str) -> dict:
     _seed_collection()
     _seed_connection()
     _seed_ontology()
@@ -2781,16 +2781,29 @@ def test_prune_keeps_claims_a_kept_identical_copy_relies_on(pg_env, monkeypatch)
         "evidence": [{"doc_id": "doc_same", "quote": "rollout began in March"}],
     }
     _seed_document(file_id="cf_a_room", doc_id="doc_same", text=text, path="Acme/Data Room/x.md", sha256="ab" * 32)
-    _seed_document(file_id="cf_z_kept", doc_id="doc_same", text=text, path="Acme/Notes/x.md", sha256="ab" * 32)
+    _seed_document(
+        file_id="cf_z_kept",
+        doc_id="doc_same",
+        text=text,
+        path="Acme/Notes/x.md",
+        sha256="ab" * 32,
+        status=copy_status,
+    )
     monkeypatch.setattr("connectors.sharepoint.facts_exclusions.exclude_paths_enabled", lambda: True)
-    assert _run(StubExtractor({"Northwind": _stream(node)}))["docs_extracted"] == 2
+    _run(StubExtractor({"Northwind": _stream(node)}))
     assert _claim_files(pg_env) == ["cf_a_room"]
     _set_exclude_paths(["*/data room/*"])
 
-    from connectors.sharepoint.facts_exclusions import prune_excluded_evidence
     from src.repositories import source_connections_repo
 
-    connection = source_connections_repo().get(CONNECTION_ID)
+    return source_connections_repo().get(CONNECTION_ID)
+
+
+def test_prune_keeps_claims_a_kept_identical_copy_relies_on(pg_env, monkeypatch):
+    connection = _room_file_and_identical_copy(pg_env, monkeypatch, copy_status="indexed")
+
+    from connectors.sharepoint.facts_exclusions import prune_excluded_evidence
+
     dry = prune_excluded_evidence(connection, dry_run=True, max_files=10, sweep_limit=100)
     assert (dry["files_excluded"], dry["files_with_claims"], dry["claims"]) == (0, 0, 0)
     assert (dry["files_kept_for_copy"], dry["claims_kept_for_copy"]) == (1, 1)
@@ -2807,6 +2820,29 @@ def test_prune_keeps_claims_a_kept_identical_copy_relies_on(pg_env, monkeypatch)
     assert dry["files_kept_for_copy"] == 0
     real = prune_excluded_evidence(connection, dry_run=False, max_files=10, sweep_limit=100)
     assert real["claims_deleted"] == 1
+    assert _claim_files(pg_env) == []
+
+
+def test_prune_takes_claims_whose_only_copy_was_never_extracted(pg_env, monkeypatch):
+    connection = _room_file_and_identical_copy(pg_env, monkeypatch, copy_status="queued")
+
+    from connectors.sharepoint.facts_exclusions import prune_excluded_evidence
+    from connectors.sharepoint.facts_extraction import load_state, save_state
+
+    state = load_state(CONNECTION_ID)
+    state["docs"]["cf_z_kept"] = {"status": "done"}
+    save_state(CONNECTION_ID, state)
+    dry = prune_excluded_evidence(connection, dry_run=True, max_files=10, sweep_limit=100)
+    assert (dry["files_kept_for_copy"], dry["claims_kept_for_copy"]) == (1, 1)
+
+    del state["docs"]["cf_z_kept"]
+    save_state(CONNECTION_ID, state)
+    dry = prune_excluded_evidence(connection, dry_run=True, max_files=10, sweep_limit=100)
+    assert (dry["files_excluded"], dry["files_with_claims"], dry["claims"]) == (1, 1, 1)
+    assert (dry["files_kept_for_copy"], dry["claims_kept_for_copy"]) == (0, 0)
+
+    real = prune_excluded_evidence(connection, dry_run=False, max_files=10, sweep_limit=100)
+    assert (real["files_pruned"], real["claims_deleted"]) == (1, 1)
     assert _claim_files(pg_env) == []
 
 

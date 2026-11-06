@@ -43,7 +43,7 @@ export function WatchSection({ client, apiClient, artifact, canManage }: WatchSe
       {watches.isPending ? (
         <StateView state="loading" message="Loading your watches…" />
       ) : watches.error ? (
-        <Note tone="danger">Could not load your watches: {watches.error.message}</Note>
+        <Note tone="danger">Could not load your watches: {humanError(watches.error)}</Note>
       ) : rows.length === 0 ? (
         <p className="tw:m-0 tw:text-muted-foreground">You are not watching this artifact yet.</p>
       ) : (

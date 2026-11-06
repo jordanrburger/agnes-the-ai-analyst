@@ -16,6 +16,7 @@ import {
 import { WatchRow } from './WatchRow'
 import { WebhookForm } from './WebhookForm'
 import { WebhookRow } from './WebhookRow'
+import { humanError } from '../../api/errorMessages'
 
 export interface WebhooksSectionProps {
   client: ArtifactDetailApi
@@ -142,7 +143,9 @@ export function WebhooksSection({
           <WebhookForm
             finalEventsEnabled={finalEventsEnabled}
             busy={create.isPending}
-            error={create.error ? `Could not create the webhook: ${create.error.message}` : null}
+            error={
+              create.error ? `Could not create the webhook: ${humanError(create.error)}` : null
+            }
             onTestUrl={(url, header) => client.testWebhookUrl(artifact.id, url, header)}
             onAdd={(body, reset) => create.mutate({ body, reset })}
           />
@@ -175,7 +178,7 @@ export function WebhooksSection({
           {...removeCopy(removing)}
           confirmLabel="Remove"
           busy={remove.isPending}
-          error={remove.error?.message}
+          error={remove.error ? humanError(remove.error) : undefined}
           onCancel={() => setRemoving(null)}
           onConfirm={() => remove.mutate(removing)}
         />

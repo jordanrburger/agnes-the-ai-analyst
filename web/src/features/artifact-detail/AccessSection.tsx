@@ -17,6 +17,7 @@ import {
 import { RULES, reachChoices, reachOf, roleLabel, rulesOf } from './access'
 import { peopleCount as peopleCountText } from './model'
 import { pluralize } from '../../patterns/pluralize'
+import { humanError } from '../../api/errorMessages'
 
 export interface AccessSectionProps {
   api: ApiClient
@@ -124,7 +125,7 @@ export function AccessSection({
         )}
         {remove.error && (
           <Note tone="danger" role="alert">
-            Could not save the groups: {remove.error.message}
+            Could not save the groups: {humanError(remove.error)}
           </Note>
         )}
         {people.length > 0 || canShare ? (

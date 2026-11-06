@@ -3572,6 +3572,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifact_comment_flow",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-11-05",
+        config_keys=("features", "artifact_comment_flow"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Artifact comment flow on the review page: Cmd/Ctrl+C copies the selected passage while the focus "
+            "stays in the comment field, a copy button sits next to the quoted passage, and selecting other text "
+            "while a comment is half written keeps that comment on its passage and offers to move it; "
+            "Cmd/Ctrl+Enter sends and Esc closes an empty comment box; the passage lock is on a computer, not on a phone; the reader menu shows the Open comments count. "
+            "Off: selecting text replaces the passage as before and Cmd/Ctrl+C copies nothing from the document. "
+            "Live, read per page load."
+        ),
+    ),
+    Switch(
         name="artifact_watch_manager_events",
         purpose="rollout",
         issue=6602,
@@ -4517,8 +4538,9 @@ SWITCHES: tuple[Switch, ...] = (
             "tables and metrics each one mentions, and each read asks the skill's or the item's own access rule. "
             "Personal memory and chats never enter. Needs `graph_record_route` and `graph_source_anchors` on too. "
             "Off: the sweep skips both kinds and what it wrote is hidden from everyone. Once any such record exists, "
-            "most graph reads an admin makes lose their fast path, and corrections and ingest reports narrow to what "
-            "the admin can read; on a large graph that can pass the time limit. Turning it off does not undo that "
+            "an admin's reads keep their fast path only for document evidence (not in all-evidence mode, where a large "
+            "graph can pass the time limit), and corrections and ingest reports narrow to what the admin can read. "
+            "Turning it off does not undo that "
             "until `agnes admin graph records remove` has run for both kinds."
         ),
     ),

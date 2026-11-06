@@ -1,15 +1,13 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
-import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
+import { SCANNED, PRINCIPLE, silentMutations } from './ux-detectors/mutation-feedback'
 
 const SRC = join(__dirname, '..')
+
 const EXEMPTIONS = join(SRC, '..', 'ux-exemptions.json')
-const SCANNED = ['routes', 'features']
-const PRINCIPLE = 'mutation-feedback'
+
 const DEBT_CEILING = 75
-const TOAST = /^(toast|\w*Toast)$/
-const NOT_SUCCESS = new Set(['error', 'warning'])
 
 interface Exemption {
   kind: string
@@ -24,66 +22,6 @@ function sourceFiles(dir: string): string[] {
     if (statSync(full).isDirectory()) return sourceFiles(full)
     return /\.tsx?$/.test(name) && !/\.(test|stories)\.tsx?$/.test(name) ? [full] : []
   })
-}
-
-function property(
-  object: ts.ObjectLiteralExpression,
-  name: string,
-  sf: ts.SourceFile,
-): ts.ObjectLiteralElementLike | undefined {
-  return object.properties.find((p) => p.name?.getText(sf) === name)
-}
-
-function toasts(node: ts.Node): boolean {
-  if (ts.isCallExpression(node)) {
-    const callee = node.expression
-    const method = ts.isPropertyAccessExpression(callee) ? callee.name.text : null
-    const base = ts.isPropertyAccessExpression(callee) ? callee.expression : callee
-    const tone = node.arguments[1]
-    const failure =
-      (method !== null && NOT_SUCCESS.has(method)) ||
-      (tone !== undefined && ts.isStringLiteralLike(tone) && NOT_SUCCESS.has(tone.text))
-    if (ts.isIdentifier(base) && TOAST.test(base.text) && !failure) return true
-  }
-  return ts.forEachChild(node, toasts) ?? false
-}
-
-function declaresSuccess(options: ts.ObjectLiteralExpression, sf: ts.SourceFile): boolean {
-  const meta = property(options, 'meta', sf)
-  if (
-    meta &&
-    ts.isPropertyAssignment(meta) &&
-    ts.isObjectLiteralExpression(meta.initializer) &&
-    property(meta.initializer, 'success', sf)
-  )
-    return true
-  const onSuccess = property(options, 'onSuccess', sf)
-  return onSuccess !== undefined && toasts(onSuccess)
-}
-
-export function silentMutations(source: string, jsx = true): number[] {
-  const sf = ts.createSourceFile(
-    jsx ? 'file.tsx' : 'file.ts',
-    source,
-    ts.ScriptTarget.Latest,
-    true,
-    jsx ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
-  )
-  const lines: number[] = []
-  const visit = (node: ts.Node): void => {
-    if (
-      ts.isCallExpression(node) &&
-      ts.isIdentifier(node.expression) &&
-      node.expression.text === 'useMutation'
-    ) {
-      const [options] = node.arguments
-      if (!options || !ts.isObjectLiteralExpression(options) || !declaresSuccess(options, sf))
-        lines.push(sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1)
-    }
-    ts.forEachChild(node, visit)
-  }
-  visit(sf)
-  return lines
 }
 
 let scanned: Map<string, number[]> | null = null

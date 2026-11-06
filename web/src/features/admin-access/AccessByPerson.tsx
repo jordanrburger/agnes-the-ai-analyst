@@ -115,7 +115,10 @@ export function useAccessByPerson({ api, selfId, open, term, onSearch }: AccessB
         {people.isPending ? (
           <StateView state="loading" message="Loading people" />
         ) : people.isError ? (
-          <StateView state="failed" message={`Could not load people: ${people.error.message}`} />
+          <StateView
+            state="failed"
+            message={`Could not load people: ${humanError(people.error)}`}
+          />
         ) : rows.length === 0 ? (
           <StateView
             state={term ? 'nothing_found' : 'empty'}
