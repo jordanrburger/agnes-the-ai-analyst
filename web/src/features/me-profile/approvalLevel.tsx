@@ -2,7 +2,11 @@ import { useQueryClient } from '@tanstack/react-query'
 import type { FormSections } from '../../patterns/FormPage'
 import { toast } from '../../patterns/toast'
 import { profileKeys, type ApprovalLevel, type MeProfileApi, type Profile } from './api'
-import { APPROVAL_LEVEL_HELP, APPROVAL_LEVEL_OPTIONS, approvalLevelOf } from './approvalLevelOptions'
+import {
+  APPROVAL_LEVEL_HELP,
+  APPROVAL_LEVEL_OPTIONS,
+  approvalLevelOf,
+} from './approvalLevelOptions'
 
 export function ApprovalLevelBody({
   profile,

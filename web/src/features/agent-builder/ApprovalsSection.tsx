@@ -16,6 +16,7 @@ import {
   type ApprovalGroup,
   type ApprovalItem,
 } from './autonomyModel'
+import { MyApprovalLevel } from './MyApprovalLevel'
 import { WordSwitch } from './WordSwitch'
 import { SectionLoadFailure, type SectionChrome } from './SectionLoadFailure'
 import type { Autonomy } from './useAutonomy'
@@ -279,6 +280,7 @@ export function ApprovalsSection({
           : approvalsSummary(approvals.data ? approvals.keys : null, approvals.dirty)
       }
     >
+      <MyApprovalLevel autonomy={autonomy} />
       <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
         A run nobody is watching cannot answer an approval card, so it is denied. Pre-approve the
         tools it may use without asking.

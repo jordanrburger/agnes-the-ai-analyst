@@ -21,7 +21,22 @@ _DELETE_AGENT_COMMAND = re.compile(
     r"|/api/(v1/)?agents/[^\s'\"]+['\"]?\s+[^|;&]*-X\s*DELETE\b",
     re.IGNORECASE,
 )
-_SHARE_EVERYONE_COMMAND = re.compile(r"--everyone\b|--visibility[=\s]+['\"]?public\b", re.IGNORECASE)
+_SHARE_EVERYONE_COMMAND = re.compile(
+    r"--everyone\b|--visibility[=\s]+['\"]?public\b|--(group|groups|audience)[=\s]+['\"]?everyone\b",
+    re.IGNORECASE,
+)
+_SHARE_COMMAND = re.compile(r"\bshare\b|--group|--visibility", re.IGNORECASE)
+_SHARE_TOOL = re.compile(r"share|visibility|audience", re.IGNORECASE)
+_AUDIENCE_KEY = re.compile(r"group|audience|sharing|share|everyone", re.IGNORECASE)
+_NARROW_SHARE_TOOLS = frozenset(
+    {
+        "artifact_share",
+        "artifact_unshare",
+        "artifact_share_get",
+        "data_app_share",
+        "data_app_share_get",
+    }
+)
 
 
 def enabled() -> bool:
@@ -37,19 +52,52 @@ def bare_name(tool: Any) -> str:
     return name.rsplit(".", 1)[-1]
 
 
-def _is_everyone_group(ref: Any) -> bool:
-    if not isinstance(ref, str) or not ref.strip():
-        return False
-    if ref.strip().casefold() == EVERYONE_GROUP.casefold():
-        return True
-    try:
-        from src.repositories import user_groups_repo
+def _everyone_group_id() -> str | None:
+    from src.repositories import user_groups_repo
 
-        group = user_groups_repo().get_by_name(EVERYONE_GROUP)
-    except Exception:
-        logger.debug("approval level: Everyone group lookup failed; treating the share as critical", exc_info=True)
+    group = user_groups_repo().get_by_name(EVERYONE_GROUP)
+    return str(group["id"]) if group and group.get("id") else None
+
+
+def _truthy(value: Any) -> bool:
+    if isinstance(value, str):
+        return value.strip().casefold() in ("true", "1", "yes", "on")
+    return value is True or (isinstance(value, int) and not isinstance(value, bool) and value != 0)
+
+
+def _strings(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, list | tuple | set):
+        return [item for v in value for item in _strings(v)]
+    if isinstance(value, dict):
+        return [item for v in value.values() for item in _strings(v)]
+    return []
+
+
+def _names_everyone(values: list[str], everyone_id: str | None) -> bool:
+    return any(
+        v.strip().casefold() == EVERYONE_GROUP.casefold() or (everyone_id is not None and v.strip() == everyone_id)
+        for v in values
+    )
+
+
+def _audience_values(args: dict) -> list[str]:
+    return [v for key, value in args.items() if _AUDIENCE_KEY.search(str(key)) for v in _strings(value)]
+
+
+def _reaches_everyone(args: dict, everyone_id: str | None) -> bool:
+    if any(_truthy(v) for k, v in args.items() if str(k).casefold() == "everyone"):
         return True
-    return bool(group) and str(group.get("id")) == ref.strip()
+    if any(str(v).strip().casefold() == "public" for k, v in args.items() if str(k).casefold() == "visibility"):
+        return True
+    return _names_everyone(_audience_values(args), everyone_id)
+
+
+def _command_reaches_everyone(text: str, everyone_id: str | None) -> bool:
+    if _SHARE_EVERYONE_COMMAND.search(text):
+        return True
+    return bool(everyone_id and _SHARE_COMMAND.search(text) and everyone_id in text)
 
 
 def is_critical(tool: Any, arguments: dict | None, command: Any = None) -> bool:
@@ -57,13 +105,20 @@ def is_critical(tool: Any, arguments: dict | None, command: Any = None) -> bool:
     args = arguments if isinstance(arguments, dict) else {}
     if name in _CRITICAL_TOOLS or name == "ExitPlanMode":
         return True
+    try:
+        everyone_id = _everyone_group_id()
+    except Exception:
+        logger.debug("approval level: Everyone group lookup failed; sharing counts as critical", exc_info=True)
+        everyone_id = None
+        if _SHARE_TOOL.search(name):
+            return True
     if name == "Bash":
         text = args.get("command") if isinstance(args.get("command"), str) else command
         text = text if isinstance(text, str) else ""
-        return bool(_DELETE_AGENT_COMMAND.search(text) or _SHARE_EVERYONE_COMMAND.search(text))
-    if args.get("everyone") is True or args.get("visibility") == "public":
+        return bool(_DELETE_AGENT_COMMAND.search(text) or _command_reaches_everyone(text, everyone_id))
+    if _reaches_everyone(args, everyone_id):
         return True
-    return name == "artifact_share" and _is_everyone_group(args.get("group_id"))
+    return bool(_SHARE_TOOL.search(name)) and name not in _NARROW_SHARE_TOOLS
 
 
 _CALL_SHAPE = re.compile(r"\A[\w.\-]+\((?P<args>\{.*\})\)\Z", re.DOTALL)

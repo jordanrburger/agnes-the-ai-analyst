@@ -13,5 +13,5 @@ const LEVELS: readonly string[] = APPROVAL_LEVEL_OPTIONS.map((option) => option.
 
 const isApprovalLevel = (value: string): value is ApprovalLevel => LEVELS.includes(value)
 
-export const approvalLevelOf = (value: string | undefined): ApprovalLevel =>
-  value !== undefined && isApprovalLevel(value) ? value : 'ask'
+export const approvalLevelOf = (value: unknown): ApprovalLevel =>
+  typeof value === 'string' && isApprovalLevel(value) ? value : 'ask'
