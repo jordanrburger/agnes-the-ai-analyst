@@ -245,6 +245,7 @@ const greetingFor = (brand: string) =>
 
 const BUSY_PHASES: ReadonlySet<string> = new Set(['connecting', 'reconnecting', 'quiescing'])
 const NO_ARTIFACTS: readonly ConversationArtifact[] = []
+const MENU_WAITS = 'Available once the conversation has loaded'
 
 export const ChatPage = ({
   api,
@@ -524,6 +525,7 @@ export const ChatPage = ({
     isDefault,
   }
   const titlePending = session.loading || (chatId !== null && sessions.isPending)
+  const identityPending = chatId !== null && !row && !railRow && sessions.isPending
   const knownTitle = session.state.title ?? topic.data?.title ?? row?.title
   const title = knownTitle ?? 'Untitled chat'
   const headerTitle = knownTitle ?? (titlePending ? '' : title)
@@ -654,7 +656,6 @@ export const ChatPage = ({
   useShowRunRequests(showRunHere)
   const busy = chatId !== null && BUSY_PHASES.has(session.phase)
   const readOnly = session.state.readOnly || topicClosed || earlier
-  lockedRef.current = readOnly || paused
 
   const lastAssistant = useRef<string | null>(null)
   const assistantIds = session.state.items.flatMap((item) =>
@@ -899,6 +900,7 @@ export const ChatPage = ({
     ? (embeddedIdentity?.id ?? (agentsPending ? null : embeddedAgent))
     : null
   const contentLoading = session.loading || lookingForMain
+  lockedRef.current = readOnly || paused || contentLoading
   const transcriptShown = !contentLoading
   useHeaderShownReport(paneAgentId)
   useSessionReport(
@@ -1111,7 +1113,7 @@ export const ChatPage = ({
   const askAgain = lastQuestion && !readOnly ? () => session.send(lastQuestion) : null
 
   const collab = useCollabMenu({ api, chatId: readOnly ? null : chatId, title })
-  const menu: OverflowMenuItem[] = chatId
+  const menuItems: OverflowMenuItem[] = chatId
     ? [
         ...collab.items,
         ...(isTopic && !topicClosed
@@ -1172,6 +1174,10 @@ export const ChatPage = ({
     : panelInParent
       ? parentPanel.menu
       : []
+  const menu =
+    contentLoading || titlePending
+      ? menuItems.map((item) => ({ ...item, disabled: true, disabledReason: MENU_WAITS }))
+      : menuItems
 
   const decisionHandlers: DecisionHandlers = {
     brand,
@@ -1403,7 +1409,9 @@ export const ChatPage = ({
                 title: headerTitle,
                 agentLabel: agent.label,
               })}
-              showChip={chatId !== null && !embeddedAgent && workflow === undefined}
+              showChip={
+                chatId !== null && !embeddedAgent && workflow === undefined && !identityPending
+              }
               agent={agent}
               artifactBound={isArtifactBound(row)}
               shared={sharedLine}

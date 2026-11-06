@@ -168,13 +168,13 @@ export const Composer = ({
           mentionsGroupHeading={mentionGroupHeading}
           mentionsEmptyText={mentions.loading ? 'Loading…' : 'Nothing you can see matches'}
           disableSubmit={overCap || sendHeld}
-          onPasteFiles={attachments.addFiles}
+          onPasteFiles={sendHeld ? undefined : attachments.addFiles}
           prefix={
             <div className="tw:flex tw:items-center tw:gap-1">
               <PlusMenu
                 brand={brand}
                 artifacts={canArtifacts}
-                disabled={locked}
+                disabled={locked || sendHeld}
                 mediaHint={mediaUpload?.hint}
                 onChoose={(action) => {
                   if (action !== 'artifact' && attachments.refuseIfCoDrive()) return
