@@ -523,7 +523,9 @@ export const ChatPage = ({
         brand),
     isDefault,
   }
-  const title = session.state.title ?? topic.data?.title ?? row?.title ?? 'Untitled chat'
+  const titlePending = session.loading || (chatId !== null && sessions.isPending)
+  const title =
+    session.state.title ?? topic.data?.title ?? row?.title ?? (titlePending ? '' : 'Untitled chat')
   const topicClosed = isTopic && !!topic.data?.closed_at
   const history = useMemo(() => lastUserText(session.state), [session.state])
   const hasTurns = session.state.items.some((item) => item.kind === 'message')
