@@ -2032,15 +2032,19 @@ class ChatManager:
             if is_routed_turn:
                 frame.update(model="routed", cost_usd=None, cost_complete=False)
         timing = drain_turn_timing(live.chat_id, turn_id=current_turn_id)
-        if timing is None and current_turn_id is not None and not is_routed_turn:
-            timing = drain_turn_timing(live.chat_id)
+        if current_turn_id is not None and not is_routed_turn:
+            legacy_timing = drain_turn_timing(live.chat_id)
+            if timing is None:
+                timing = legacy_timing
         if timing is not None and frame.get("llm_calls") is None:
             frame["llm_calls"] = timing["llm_calls"]
             frame["llm_duration_ms"] = timing["llm_duration_ms"]
             frame["llm_ttfb_ms"] = timing["llm_ttfb_ms"]
         drained = drain_turn_usage(live.chat_id, turn_id=current_turn_id)
-        if drained is None and current_turn_id is not None and not is_routed_turn:
-            drained = drain_turn_usage(live.chat_id)
+        if current_turn_id is not None and not is_routed_turn:
+            legacy_usage = drain_turn_usage(live.chat_id)
+            if drained is None:
+                drained = legacy_usage
         if routed is not None:
             usage = routed["usage"]
             for frame_key, usage_key in (
