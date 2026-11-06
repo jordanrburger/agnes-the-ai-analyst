@@ -652,6 +652,43 @@ def _request_headers(context: Any) -> Any:
         return None
 
 
+class EdgeToolNotAllowed(ToolError):
+    pass
+
+
+def _edge_call_is_active() -> bool:
+    from app.auth.mcp_edge_identity import current_call_is_edge
+
+    try:
+        return current_call_is_edge()
+    except Exception:
+        logger.exception("edge client detection failed; treating the call as non-edge")
+        return False
+
+
+def _edge_profile_allows(mcp_instance: MCPServer, name: Any) -> bool:
+    from app.auth.mcp_edge_identity import load
+
+    if not isinstance(name, str) or name not in load().tool_allowlist:
+        return False
+    tool = mcp_instance._tool_manager.get_tool(name)
+    annotations = getattr(tool, "annotations", None)
+    return getattr(annotations, "read_only_hint", None) is True
+
+
+def _edge_audit_params(context: Any) -> dict[str, str]:
+    from app.auth.mcp_edge_identity import identity_from_scope
+
+    try:
+        scope = context.request_context.request.scope
+    except Exception:
+        return {}
+    identity = identity_from_scope(scope)
+    if identity is None:
+        return {}
+    return {"edge_subject": identity.subject, "edge_request_id": identity.request_id}
+
+
 def _foundation_visible(
     all_tools: list[Any],
     caller_id_fn: Optional[Callable[[], Optional[str]]],
@@ -743,6 +780,8 @@ def install_passthrough(
         return mcp_source_instructions.block_for(mcp_source_instructions.visible_sources(rows, names, prefixed=False))
 
     def _list(all_tools: list[Any]) -> list[Any]:
+        if _edge_call_is_active():
+            return [tool for tool in all_tools if _edge_profile_allows(mcp_instance, tool.name)]
         return _foundation_visible(
             all_tools,
             caller_id_fn,
@@ -761,6 +800,8 @@ def install_passthrough(
 
     async def _list_tools() -> list[Any]:
         sdk_tools = await sdk_list_tools()
+        if _edge_call_is_active():
+            return sdk_tools
         return sdk_tools + await asyncio.to_thread(_passthrough_tools)
 
     async def _call_passthrough(
@@ -783,6 +824,8 @@ def install_passthrough(
             raise UnexpectedToolError(f"Error executing tool {name}") from exc
 
     async def _call_tool(name: str, arguments: Dict[str, Any], context: Any = None) -> Any:
+        if _edge_call_is_active() and not _edge_profile_allows(mcp_instance, name):
+            raise EdgeToolNotAllowed("This tool is not available to this client.")
         if _is_foundation(name):
             return await sdk_call_tool(name, arguments, context)
         try:
@@ -801,7 +844,11 @@ def install_passthrough(
         if ctx.method != "tools/list":
             return result
 
+        edge = _edge_call_is_active()
+
         def _hide(tools: list[Any]) -> list[Any]:
+            if edge:
+                return [tool for tool in tools if _edge_profile_allows(mcp_instance, tool.name)]
             return _foundation_visible(
                 tools,
                 caller_id_fn,
@@ -900,7 +947,8 @@ def install_tool_call_audit(
             driven_by = getattr(caller, "caller_user_id", None)
         except Exception:
             caller_user_id = None
-        if not caller_user_id or name in OWNER_ONLY_TOOLS:
+        edge = _edge_call_is_active()
+        if not caller_user_id or (name in OWNER_ONLY_TOOLS and not edge):
             return await base_call_tool(name, arguments, context)
         started = time.perf_counter()
         result_marker = "success"
@@ -912,15 +960,18 @@ def install_tool_call_audit(
         except BaseException as exc:
             # Includes a cancelled call (client gone mid-tool): that is a
             # call that did not complete, and the row should say so.
-            result_marker = f"error:{type(exc).__name__}"
+            result_marker = (
+                "error:tool_not_allowed" if isinstance(exc, EdgeToolNotAllowed) else f"error:{type(exc).__name__}"
+            )
             raise
         finally:
             duration_ms = int((time.perf_counter() - started) * 1000)
             args_hash = hash_args(arguments)
             user_agent = _user_agent_of(context)
+            edge_params = _edge_audit_params(context) if edge else {}
 
             def _record() -> None:
-                client = _current_client_name()
+                client = _current_client_name() or ("edge" if edge else None)
                 log_safe(
                     user_id=caller_user_id,
                     action="mcp.tool_call",
@@ -930,6 +981,7 @@ def install_tool_call_audit(
                         "args_hash": args_hash,
                         **({"driven_by": driven_by} if driven_by and driven_by != caller_user_id else {}),
                         **({"client": client} if client else {}),
+                        **edge_params,
                     },
                     result=result_marker,
                     duration_ms=duration_ms,
