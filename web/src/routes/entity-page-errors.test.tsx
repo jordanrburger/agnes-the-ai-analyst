@@ -21,7 +21,7 @@ const pages: EntityPage[] = [
     record: 'GET /api/content-systems/brief/page',
     extra: {},
     notFound: 'Content system not found.',
-    failed: 'Failed to load the content system. Reload to try again.',
+    failed: 'Failed to load the content system.',
   },
   {
     path: '/channels/ch_1/settings',

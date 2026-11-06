@@ -20,6 +20,7 @@ import {
   Showcase,
   WorkedExample,
 } from '../../../features/content-system-detail/parts'
+import { stateAction } from '../../../patterns/IndexBody'
 import { ProseBlock } from '../../../patterns/ProseView'
 
 export const Route = createFileRoute('/artifacts/content-systems/$')({
@@ -81,7 +82,8 @@ function ContentSystemRoute() {
       failed={
         <StateView
           state="failed"
-          message="Failed to load the content system. Reload to try again."
+          message="Failed to load the content system."
+          action={stateAction('failed', undefined, undefined, () => void query.refetch())}
         />
       }
     >
