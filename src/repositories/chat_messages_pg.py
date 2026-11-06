@@ -571,10 +571,20 @@ class ChatMessagePgRepository:
 
     def delete_message(self, session_id: str, message_id: str) -> None:
         with self._engine.begin() as conn:
-            conn.execute(
+            deleted = conn.execute(
                 sa.text("DELETE FROM chat_messages WHERE id = :id AND session_id = :session_id"),
                 {"id": message_id, "session_id": session_id},
-            )
+            ).rowcount
+            if deleted:
+                conn.execute(
+                    sa.text(
+                        "UPDATE chat_sessions SET "
+                        "message_count = (SELECT COUNT(*) FROM chat_messages WHERE session_id = :session_id), "
+                        "last_message_at = (SELECT MAX(created_at) FROM chat_messages WHERE session_id = :session_id) "
+                        "WHERE id = :session_id"
+                    ),
+                    {"session_id": session_id},
+                )
 
     def has_message(self, session_id: str, message_id: str, *, sender_email: str | None = None) -> bool:
         """Whether ``message_id`` is a message of ``session_id`` — the paged
