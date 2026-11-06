@@ -2028,6 +2028,7 @@ _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ..
     ),
     (METRIC_GOVERNANCE_TOOL_NAMES, "features", "metric_governance_enabled", "", False),
     (AGENT_PROFILE_TOOL_NAMES, "agent_profiles", "enabled", "AGNES_AGENT_PROFILES_ENABLED", True),
+    (frozenset({"admin_session_analysis_status"}), "session_analysis", "enabled", "", False),
     (
         frozenset(
             {
@@ -7699,7 +7700,8 @@ def register_foundation_tools(
         keeps growing between runs means the schedule does not keep up.
 
         Reads ``GET /api/admin/session-analysis/status``; mirrors ``agnes
-        admin session-analysis status``. No conversation content.
+        admin session-analysis status``. No conversation content. Listed only
+        while ``session_analysis.enabled`` is on.
         """
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/admin/session-analysis/status", headers=headers_fn(), timeout=30)
