@@ -945,11 +945,6 @@ def _aggregate_events(
     group_by_day: bool,
     bare_index: BareNameIndex | None = None,
 ):
-    """Walk raw event rows and produce aggregated buckets.
-
-    Plugin-level aggregation (type='plugin' rows) is added by walking the
-    child results once and grouping by parent.
-    """
     # Bucket: key -> dict(count, users:set, errors)
     leaf: dict[tuple, dict] = {}
     for row in events_rows:
