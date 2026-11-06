@@ -18,6 +18,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List
 
+from src.plugin_component_paths import declared_entries, installable_entries
 
 # Semver, permissive. Pre-release / build-meta segments accepted (we don't
 # enforce strict semver — operators surface the version as a label, not a
@@ -36,7 +37,7 @@ def check(plugin_dir: Path, type_: str) -> Dict[str, Any]:
 
     Returns ``{"status": "pass"|"fail", "issues": [...]}``.
     """
-    issues: List[str] = []
+    issues: list[str] = []
 
     if not plugin_dir.is_dir():
         return {"status": "fail", "issues": ["plugin_dir_missing"]}
@@ -76,7 +77,7 @@ def check(plugin_dir: Path, type_: str) -> Dict[str, Any]:
 
 
 def _validate_plugin_manifest(path: Path) -> List[str]:
-    issues: List[str] = []
+    issues: list[str] = []
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
@@ -95,4 +96,37 @@ def _validate_plugin_manifest(path: Path) -> List[str]:
     if version is not None and isinstance(version, str):
         if not _SEMVER_RE.fullmatch(version.strip()):
             issues.append("plugin_manifest_invalid_version")
+    issues.extend(_component_path_issues(data, path.parent.parent))
+    return issues
+
+
+_COMPONENT_FIX = {
+    "agents": (
+        'List the agent files (for example "./agents/reviewer.md"), or drop the key: '
+        "Claude Code reads agents/ by default."
+    ),
+    "hooks": (
+        'Point it at the hooks file (for example "./hooks/hooks.json"), or drop the key: '
+        "Claude Code reads hooks/hooks.json by default."
+    ),
+}
+
+
+def _component_path_issues(data: dict[str, Any], plugin_dir: Path) -> list[str]:
+    try:
+        base = plugin_dir.resolve()
+    except OSError:
+        return []
+    issues: list[str] = []
+    for key, fix in _COMPONENT_FIX.items():
+        entries = declared_entries(key, data.get(key))
+        if entries is None:
+            continue
+        refused = [e for e in entries if installable_entries(key, [e], plugin_dir, base) != [e]]
+        if refused:
+            shown = ", ".join(json.dumps(e) for e in refused[:3])
+            issues.append(
+                f'plugin_manifest_{key}_not_installable: Claude Code refuses {shown} in "{key}" '
+                f"and will not install the plugin. {fix}"
+            )
     return issues

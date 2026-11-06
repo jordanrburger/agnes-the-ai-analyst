@@ -85,6 +85,32 @@ class TestManifestCheck:
         r = run_inline_checks(plugin_dir, type_="plugin", description="Use when plugin.json carries a name with characters we forbid")
         assert "plugin_manifest_invalid_name" in r.manifest["issues"]
 
+    @pytest.mark.parametrize(
+        ("component", "code"),
+        [
+            ('"agents": "./agents"', "plugin_manifest_agents_not_installable"),
+            ('"hooks": ["./hooks"]', "plugin_manifest_hooks_not_installable"),
+            ('"agents": ["./agents/x.md"], "hooks": "./hooks/hooks.json"', None),
+        ],
+    )
+    def test_plugin_component_paths_claude_code_refuses_fail(self, plugin_dir, component, code):
+        (plugin_dir / ".claude-plugin").mkdir()
+        (plugin_dir / ".claude-plugin" / "plugin.json").write_text(f'{{"name": "p", "version": "0.1.0", {component}}}')
+        (plugin_dir / "agents").mkdir()
+        (plugin_dir / "agents" / "x.md").write_text("---\nname: x\n---\n")
+        (plugin_dir / "hooks").mkdir()
+        (plugin_dir / "hooks" / "hooks.json").write_text("{}")
+        r = run_inline_checks(
+            plugin_dir, type_="plugin", description="Use when plugin.json names component paths Claude Code installs"
+        )
+        found = [i for i in r.manifest["issues"] if i.startswith("plugin_manifest_") and "_not_installable" in i]
+        if code is None:
+            assert found == []
+            return
+        assert r.manifest["status"] == "fail"
+        assert [i.split(":", 1)[0] for i in found] == [code]
+        assert "drop the key" in found[0]
+
     def test_unsupported_type_fails(self, plugin_dir):
         _write_skill_md(plugin_dir)
         r = run_inline_checks(plugin_dir, type_="bogus", description="x" * 50)

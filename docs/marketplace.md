@@ -284,6 +284,18 @@ one wins, identical to how Claude Code behaves when a user adds two upstream
 marketplaces with overlapping plugin names directly. `/marketplace/info` exposes
 both `name` and `prefixed_name` so operators can disambiguate.
 
+**The served `plugin.json`.** Every channel (ZIP, git, Cowork) serves a
+plugin's own `plugin.json` through `packager._sanitize_served_plugin_json` (the
+Cowork packager through `reconcile_component_paths`), which forces `name` to
+the catalog name and rewrites component keys into shapes `claude plugin
+install` accepts: a `skills` or `commands` folder with no real file is dropped,
+an `agents` folder becomes the list of `.md` files under it, a `hooks` folder
+becomes its `hooks.json`, and any other entry that is not such a file inside
+the plugin is dropped (`src/plugin_component_paths.py`). The Store refuses an
+upload whose `agents` or `hooks` would need that rewrite
+(`plugin_manifest_agents_not_installable`, `plugin_manifest_hooks_not_installable`).
+A change to these rules bumps `SERVED_FORMAT_VERSION` so cached clients refetch.
+
 **Where a plugin's files come from (`source`).** Each entry in the upstream
 `.claude-plugin/marketplace.json` declares a `source`. Agnes serves files it has
 on disk inside the clone, so it resolves the entry like this

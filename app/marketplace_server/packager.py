@@ -26,12 +26,13 @@ import os
 import threading
 import zipfile
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import duckdb
 from cachetools import TTLCache
 
-from src import marketplace_filter
+from src import marketplace_filter, plugin_component_paths
 
 MARKETPLACE_NAME = "agnes"
 
@@ -306,9 +307,10 @@ def _sanitize_served_plugin_json(raw: bytes, plugin_dir, manifest_name: str) -> 
       failure that name resolution exists to prevent — the bundle path never
       had it, since ``_bundle_plugin_json_bytes`` synthesizes from the same
       field.
-    * Component keys whose referenced directory is empty or missing are
-      dropped, so ``claude plugin install`` doesn't reject the whole plugin
-      ("agents: Invalid input") over a scaffolded but unused dir.
+    * Component keys are rewritten by ``reconcile_component_paths`` into
+      shapes ``claude plugin install`` accepts, so it doesn't reject the
+      whole plugin over a scaffolded but unused dir or a folder named where
+      it wants files.
 
     Returns ``raw`` unchanged on any parse problem or when neither edit
     applies, keeping byte-for-byte determinism for the common case — which
@@ -332,23 +334,46 @@ def _sanitize_served_plugin_json(raw: bytes, plugin_dir, manifest_name: str) -> 
     if manifest_name and data.get("name") != manifest_name:
         data["name"] = manifest_name
         changed = True
-    try:
-        base = plugin_dir.resolve()
-    except OSError:
-        base = None
-    if base is not None:
-        for key in _PLUGIN_COMPONENT_KEYS:
-            val = data.get(key)
-            # Only handle the string-path form (e.g. "./agents"); leave arrays /
-            # other shapes untouched — a populated dir or explicit list is valid.
-            if not isinstance(val, str):
-                continue
-            if not _dir_has_real_files(plugin_dir / val, base):
-                data.pop(key, None)
-                changed = True
+    changed = reconcile_component_paths(data, plugin_dir) or changed
     if not changed:
         return raw
     return json.dumps(data, indent=2).encode("utf-8")
+
+
+def reconcile_component_paths(data: dict, plugin_dir: Path) -> bool:
+    """Rewrite ``data``'s component keys into the shapes Claude Code installs.
+
+    ``agents`` entries must be ``./``-relative ``.md`` files and ``hooks``
+    entries ``./``-relative ``.json`` files (or inline hook objects): a
+    directory there makes ``claude plugin install`` refuse the whole plugin.
+    A directory entry becomes the files it holds, any other entry that is not
+    such a file is dropped, and a key left with nothing is removed. The
+    directory-valued keys keep the older rule: dropped when the directory
+    holds no real file. Returns whether ``data`` changed; a ``plugin_dir``
+    that does not resolve changes nothing.
+    """
+    try:
+        base = plugin_dir.resolve()
+    except OSError:
+        return False
+    changed = False
+    for key in _PLUGIN_COMPONENT_KEYS:
+        val = data.get(key)
+        if key in plugin_component_paths.FILE_COMPONENT_SUFFIX:
+            entries = plugin_component_paths.declared_entries(key, val)
+            if entries is None:
+                continue
+            served = plugin_component_paths.installable_entries(key, entries, plugin_dir, base)
+            if not served:
+                data.pop(key)
+                changed = True
+            elif served != entries:
+                data[key] = served
+                changed = True
+        elif isinstance(val, str) and not _dir_has_real_files(plugin_dir / val, base):
+            data.pop(key)
+            changed = True
+    return changed
 
 
 def _bundle_plugin_json_bytes(plugin: dict) -> bytes:
