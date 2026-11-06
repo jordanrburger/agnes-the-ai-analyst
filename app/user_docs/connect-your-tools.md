@@ -97,6 +97,11 @@ turned on. The main groups:
 Your admin may also have connected outside services to {{ brand }}. Their
 tools show up as extra tools, but only if you've been granted access. If an outside tool returns a short summary and separate structured records, your assistant receives both, including in chat and through the local CLI connector. When personal-data redaction is configured and the tool returns structured records, the assistant receives those redacted records in both channels instead of the original prose summary.
 
+A cloud agent that your admin connects through an identity-aware edge proxy
+(for example Cloudflare Access) works as you, but with a smaller toolset: only
+the read-only tools your admin allows for that connection, and none of the
+outside services' tools.
+
 To see exactly what your account can reach, ask your assistant to list its
 {{ brand }} tools once it is connected. The skills you have are in your
 [Library](/library).

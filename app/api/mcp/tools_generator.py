@@ -669,7 +669,7 @@ def _edge_call_is_active() -> bool:
 def _edge_profile_allows(mcp_instance: MCPServer, name: Any) -> bool:
     from app.auth.mcp_edge_identity import load
 
-    if not isinstance(name, str) or name not in load().tool_allowlist:
+    if not isinstance(name, str) or name not in load().tool_allowlist or name in _admin_hidden_tool_names(None):
         return False
     tool = mcp_instance._tool_manager.get_tool(name)
     annotations = getattr(tool, "annotations", None)
@@ -840,6 +840,8 @@ def install_passthrough(
     async def _filter_tools_list_response(ctx: Any, call_next: Callable[[Any], Any]) -> Any:
         result = await call_next(ctx)
         if ctx.method in _INSTRUCTION_METHODS:
+            if _edge_call_is_active():
+                return result
             return await _add_source_instructions(result)
         if ctx.method != "tools/list":
             return result

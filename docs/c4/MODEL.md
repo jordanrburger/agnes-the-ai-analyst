@@ -1125,6 +1125,7 @@ An agent's effective authority per resource type from its agent_scope rows, each
 Agnes's MCP servers, SSE with a PAT at /api/mcp and Streamable HTTP with OAuth 2.1 at /api/mcp/http, sharing one foundation-tool registry, plus the per-table constrained SELECT. Foundation tools call back into REST over loopback with the caller's own Authorization header, so every RBAC decision is the REST one; the tool set is defined once and parity-tested.
 
 - Uses:
+  - → `edgeIdentityProxy` Identity-aware edge proxy — Fetches the public signing keys [HTTPS (JWKS)]
   - → `apiAppFactory` App factory and process roles — Foundation tools call the REST API over loopback with the caller's bearer [HTTP]
   - → `apiAuthProviders` Sign-in providers — OAuth 2.1 access tokens [in-process]
   - → `apiPatResolver` Caller resolution — PAT authentication [in-process]
@@ -1137,6 +1138,7 @@ Agnes's MCP servers, SSE with a PAT at /api/mcp and Streamable HTTP with OAuth 2
   - → `apiSharedKnowledge` Shared With Me API — shared_with_me, shared_knowledge_search and \_read, listed only for a caller with shared notes [HTTP]
 - Used by:
   - ← `mcpClients` MCP client — MCP tools [Streamable HTTP + OAuth 2.1]
+  - ← `edgeIdentityProxy` Identity-aware edge proxy — MCP calls with a signed identity assertion [Streamable HTTP + RS256 JWT]
   - ← `apiBroker` Secret broker — Relays the kai engine's MCP requests [HTTP]
   - ← `apiMcpSources` MCP sources — Registers passthrough tools [in-process]
   - ← `gwToolRuntime` Tools runtime — Calls the agent's Agnes MCP tools with the run session's credential [HTTP]
@@ -3871,4 +3873,5 @@ The second agent client the CLI converges: config.toml with Agnes's MCP entry an
 - **E2B** — `e2b`: Remote microVM sandboxes the kai-agent engine can run turns in. Linked to: `agnes`, `kaiAgent`.
 - **Client application** — `clientApp`: Calls a named agent profile with a PAT, or fires a signed trigger webhook, and gets a one-shot or streamed answer. Linked to: `agnes`, `apiAgentsApi`, `apiWorkflows`, `caddy`, `gwAgentSessions`.
 - **iPhone app** — `iphoneApp`: The native Agnes app for an iPhone: signs in through the browser approval with PKCE, holds its own PAT, chats with the user's agents and registers its APNs device token to receive push notifications. Linked to: `analyst`, `apns`, `caddy`.
-- **MCP client** — `mcpClients`: An MCP-capable tool such as Claude Desktop or Cursor connected to Agnes's MCP server with OAuth 2.1 or a PAT. Linked to: `agnes`, `apiMcp`, `caddy`.
+- **Identity-aware edge proxy** — `edgeIdentityProxy`: A proxy such as Cloudflare Access in front of Agnes's MCP endpoint: signs a person in with the company identity provider, forwards each MCP call with a signed identity assertion, and publishes the public keys that verify it. Linked to: `apiMcp`, `mcpClients`.
+- **MCP client** — `mcpClients`: An MCP-capable tool such as Claude Desktop or Cursor connected to Agnes's MCP server with OAuth 2.1 or a PAT. Linked to: `agnes`, `apiMcp`, `caddy`, `edgeIdentityProxy`.

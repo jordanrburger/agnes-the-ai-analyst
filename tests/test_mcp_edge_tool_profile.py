@@ -122,3 +122,41 @@ def test_non_edge_caller_is_unchanged(seeded_app, edge_config):
     assert len(rows) == 1
     assert rows[0]["result"] == "success"
     assert not {"edge_subject", "edge_request_id"} & set(_params(rows[0]))
+
+
+def test_edge_profile_drops_admin_tools_and_source_instructions(seeded_app, monkeypatch):
+    from app.api.mcp import tools_generator
+    from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES
+    from src import mcp_source_instructions
+
+    admin_name = min(ADMIN_TOOL_NAMES)
+    mcp = MCPServer("edge-admin", instructions="base")
+    mcp.add_tool(lambda: "ok", name=admin_name, annotations=ToolAnnotations(read_only_hint=True))
+    mcp.add_tool(lambda: "ok", name="read_thing", annotations=ToolAnnotations(read_only_hint=True))
+    listing = install_passthrough(mcp, caller_id_fn=lambda: USER)
+    cfg = edge.EdgeIdentityConfig("h", "r", "u", "i", "a", ("example.com",), (admin_name, "read_thing"))
+    monkeypatch.setattr(edge, "load", lambda: cfg)
+    monkeypatch.setattr(mcp_source_instructions, "enabled", lambda: True)
+    monkeypatch.setattr(mcp_source_instructions, "visible_sources", lambda rows, names, prefixed: ["crm"])
+    monkeypatch.setattr(mcp_source_instructions, "block_for", lambda sources: "SOURCE BLOCK")
+    monkeypatch.setattr(tools_generator, "passthrough_catalog", lambda _: SimpleNamespace(sources={}, serveable={}))
+    monkeypatch.setattr(tools_generator, "_visible_catalog_rows", lambda catalog, caller, agent: [])
+    middleware = mcp.__dict__[tools_generator._TOOLS_LIST_FILTER_ATTR]
+
+    async def initialize(_ctx):
+        return {"instructions": "base"}
+
+    def run(client_id):
+        reset = _as_client(client_id)
+        try:
+            listed = asyncio.run(listing())
+            init = asyncio.run(middleware(SimpleNamespace(method="initialize"), initialize))
+        finally:
+            auth_context_var.reset(reset)
+        return {tool.name for tool in listed}, init["instructions"]
+
+    edge_names, edge_instructions = run(edge.EDGE_CLIENT_ID)
+    _, other_instructions = run("some-other-client")
+    assert edge_names == {"read_thing"}
+    assert edge_instructions == "base"
+    assert "SOURCE BLOCK" in other_instructions
