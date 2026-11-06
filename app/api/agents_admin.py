@@ -884,9 +884,10 @@ def _refuse_beyond_creator(
     user: dict[str, Any], conn: duckdb.DuckDBPyConnection, knowledge: list[str], plugins: list[str]
 ) -> None:
     from app.api.agents_builder_shared import _classify_knowledge, scope_item_refused
+    from app.auth.elevation import admin_reach
     from src.agent_chat_setup.switch import enabled
 
-    if not enabled() or not (knowledge or plugins) or is_user_admin(user["id"], conn):
+    if not enabled() or not (knowledge or plugins) or admin_reach(user, conn):
         return
     domains = [item_id for item_type, item_id in _classify_knowledge(knowledge) if item_type == "memory_domain"]
     if domains:
