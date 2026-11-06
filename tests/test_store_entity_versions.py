@@ -210,6 +210,70 @@ class TestEditFeature:
 
 
 class TestRestoreVersion:
+    @pytest.mark.parametrize("baked_name_length", [65, 64])
+    def test_restore_checks_historical_plugin_name(self, web_client, baked_name_length):
+        from src.repositories.store_submissions import StoreSubmissionsRepository
+
+        _, cookies = _create_user(web_client, "legacyowner@x.com")
+        bundles = []
+        for body in ("Original plugin instructions. " * 20, "Updated plugin instructions. " * 20):
+            buf = io.BytesIO(_make_skill_zip("dummy", body=body))
+            with zipfile.ZipFile(buf, "a") as zf:
+                zf.writestr(
+                    ".claude-plugin/plugin.json",
+                    json.dumps({"name": "short", "description": _OK_DESC, "version": "0.1"}),
+                )
+            bundles.append(buf.getvalue())
+        response = web_client.post(
+            "/api/store/entities",
+            files={"file": ("plugin.zip", bundles[0], "application/zip")},
+            data={"type": "plugin", "description": _OK_DESC},
+            cookies=cookies,
+        )
+        assert response.status_code == 201, response.text
+        eid = response.json()["id"]
+        response = web_client.put(
+            f"/api/store/entities/{eid}",
+            files={"file": ("plugin.zip", bundles[1], "application/zip")},
+            cookies=cookies,
+        )
+        assert response.status_code == 200, response.text
+
+        root = Path(get_store_dir()) / eid
+        source = root / "versions" / "v1" / "plugin"
+        manifest = source / ".claude-plugin" / "plugin.json"
+        data = json.loads(manifest.read_text())
+        baked_name = "x" * (baked_name_length - len("-by-legacyowner")) + "-by-legacyowner"
+        data["name"] = baked_name
+        manifest.write_text(json.dumps(data))
+        before_tree = {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+        conn = get_system_db()
+        before_entity = StoreEntitiesRepository(conn).get(eid)
+        before_submission = StoreSubmissionsRepository(conn).latest_for_entity(eid)
+        conn.close()
+        assert before_entity["synthetic_name"] == "short-by-legacyowner"
+
+        response = web_client.post(f"/api/store/entities/{eid}/versions/1/restore", cookies=cookies)
+        conn = get_system_db()
+        after_entity = StoreEntitiesRepository(conn).get(eid)
+        after_submission = StoreSubmissionsRepository(conn).latest_for_entity(eid)
+        conn.close()
+        if baked_name_length > 64:
+            assert response.status_code == 400, response.text
+            assert response.json()["detail"]["code"] == "plugin_name_too_long"
+            assert response.json()["detail"]["message"]
+            assert after_entity == before_entity
+            assert after_submission == before_submission
+            assert not (root / "versions" / "v3").exists()
+            assert {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*") if p.is_file()} == before_tree
+        else:
+            assert response.status_code == 200, response.text
+            assert after_entity["version_no"] == 3
+            source_tree = {str(p.relative_to(source)): p.read_bytes() for p in source.rglob("*") if p.is_file()}
+            for restored in (root / "plugin", root / "versions" / "v3" / "plugin"):
+                assert {str(p.relative_to(restored)): p.read_bytes() for p in restored.rglob("*") if p.is_file()} == source_tree
+                assert json.loads((restored / ".claude-plugin" / "plugin.json").read_text())["name"] == baked_name
+
     def test_restore_creates_new_version_with_old_bundle(self, web_client):
         owner_id, owner_cookies = _create_user(web_client, "restoreowner@x.com")
         eid = _upload_clean(web_client, owner_cookies, name="restoreme")
