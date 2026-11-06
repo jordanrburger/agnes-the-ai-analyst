@@ -2,7 +2,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from src.agent_chat_setup.check_before import CHECK_BEFORE, DEFAULT_CHECK_BEFORE, check_before_of
+from src.agent_chat_setup.check_before import (
+    CHECK_BEFORE,
+    DEFAULT_CHECK_BEFORE,
+    check_before_of,
+    with_check_before_removed,
+)
 
 SETUP_FENCE = "setup_choices"
 
@@ -18,8 +23,12 @@ def opening_text(name: str, *, ask_job: bool) -> str:
     )
 
 
+def _job(agent: dict[str, Any]) -> str:
+    return with_check_before_removed(str(agent.get("system_prompt") or "")).strip()
+
+
 def open_questions(agent: dict[str, Any]) -> bool:
-    return check_before_of(str(agent.get("system_prompt") or "")) is None
+    return not _job(agent) or check_before_of(str(agent.get("system_prompt") or "")) is None
 
 
 def seed_opening(agent: dict[str, Any], conversation_id: str) -> None:
@@ -28,9 +37,7 @@ def seed_opening(agent: dict[str, Any], conversation_id: str) -> None:
 
     if not open_questions(agent):
         return
-    text = opening_text(
-        str(agent.get("name") or "your agent"), ask_job=not str(agent.get("system_prompt") or "").strip()
-    )
+    text = opening_text(str(agent.get("name") or "your agent"), ask_job=not _job(agent))
     try:
         chat_message_repo().append_message(
             session_id=conversation_id,
@@ -53,11 +60,17 @@ def setup_turn_note(agent_id: str, session_id: str) -> str:
         return ""
     if chat_message_repo().get_message_by_client_msg_id(session_id, f"agent-setup-{agent_id}") is None:
         return ""
-    job = "" if str(agent.get("system_prompt") or "").strip() else "what you should do, and "
     choices = ", ".join(f"{index} `{choice}`" for index, choice in enumerate(CHECK_BEFORE, 1))
+    still_open = []
+    if not _job(agent):
+        still_open.append("what you should do")
+    if check_before_of(str(agent.get("system_prompt") or "")) is None:
+        still_open.append(
+            f"what to check with them before acting ({choices}; S or a skip means `{DEFAULT_CHECK_BEFORE}`)"
+        )
     return (
-        f"[Your setup is still open. Your chat opened by asking the person {job}what to check with them before "
-        f"acting ({choices}; S or a skip means `{DEFAULT_CHECK_BEFORE}`). If this message answers a setup question, "
+        f"[Your setup is still open. Still unanswered: {' and '.join(still_open)}. If this message answers a "
+        "setup question, "
         "save the answer now with `agent_settings_update` (the job as `instructions`, the other as `check_before`) "
         "before anything else, then ask only what is still open. Do not start the work until both are answered. "
         "When you ask what to check before acting, end your reply with this block, unchanged, so the person can "

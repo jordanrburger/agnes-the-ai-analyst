@@ -32,6 +32,7 @@ class AgentSettingsChangesPgRepository:
     def create(
         self,
         *,
+        max_pending: int | None = None,
         id: str,
         agent_id: str,
         owner_user_id: str,
@@ -42,9 +43,22 @@ class AgentSettingsChangesPgRepository:
         patch: dict[str, Any],
         before: dict[str, Any],
         expires_at: datetime | None,
-    ) -> dict[str, Any]:
+    ) -> dict[str, Any] | None:
         now = datetime.now(UTC)
         with self._engine.begin() as conn:
+            if max_pending is not None:
+                conn.execute(
+                    sa.text("SELECT pg_advisory_xact_lock(hashtext(:a))"), {"a": f"settings-changes:{agent_id}"}
+                )
+                pending = conn.execute(
+                    sa.text(
+                        "SELECT count(*) FROM agent_settings_changes "
+                        "WHERE agent_id = :a AND status = 'pending' AND (expires_at IS NULL OR expires_at > :now)"
+                    ),
+                    {"a": agent_id, "now": now},
+                ).scalar()
+                if int(pending or 0) >= max_pending:
+                    return None
             row = (
                 conn.execute(
                     sa.text(
@@ -89,17 +103,6 @@ class AgentSettingsChangesPgRepository:
                 .first()
             )
         return _decode(row, datetime.now(UTC))
-
-    def count_pending(self, agent_id: str) -> int:
-        with self._engine.connect() as conn:
-            value = conn.execute(
-                sa.text(
-                    "SELECT count(*) FROM agent_settings_changes "
-                    "WHERE agent_id = :a AND status = 'pending' AND (expires_at IS NULL OR expires_at > :now)"
-                ),
-                {"a": agent_id, "now": datetime.now(UTC)},
-            ).scalar()
-        return int(value or 0)
 
     def transition(self, change_id: str, from_status: str, to_status: str, by_user_id: str) -> dict[str, Any] | None:
         now = datetime.now(UTC)

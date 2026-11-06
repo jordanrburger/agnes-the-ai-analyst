@@ -16,9 +16,13 @@ def check_before_line(choice: str) -> str:
     return f"{CHECK_BEFORE_PREFIX} {CHECK_BEFORE[choice]}."
 
 
-def with_check_before(instructions: str, choice: str) -> str:
+def with_check_before_removed(instructions: str) -> str:
     kept = [line for line in (instructions or "").splitlines() if not line.startswith(CHECK_BEFORE_PREFIX)]
-    body = "\n".join(kept).rstrip()
+    return "\n".join(kept).rstrip()
+
+
+def with_check_before(instructions: str, choice: str) -> str:
+    body = with_check_before_removed(instructions)
     line = check_before_line(choice)
     return f"{body}\n\n{line}" if body else line
 

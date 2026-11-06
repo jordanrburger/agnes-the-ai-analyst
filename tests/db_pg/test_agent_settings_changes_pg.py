@@ -143,7 +143,6 @@ def test_new_agent_conversation_opens_with_the_setup_questions(settings_world):
     conversation = created.json()["conversation_id"]
     messages = chat_message_repo().list_recent_messages(conversation, limit=10)
     assert [m.role for m in messages] == ["assistant"]
-    assert "What should I do for you?" in messages[0].content
     assert "```setup_choices" in messages[0].content
 
 

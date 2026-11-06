@@ -980,6 +980,8 @@ def _own_schedule_proposal(
         for r in agent_schedules_repo().list_for_agent(agent["id"])
         if r["name"] != item["name"]
     ]
+    if len(rows) >= MAX_SCHEDULES_PER_AGENT:
+        raise _err(400, "schedule_limit", f"agent already has the maximum of {MAX_SCHEDULES_PER_AGENT} schedules")
     view = own_setup_proposal(session_id, agent, owner_id, {"schedules": [*rows, item]})
     return None if view is None else JSONResponse(status_code=202, content=view)
 

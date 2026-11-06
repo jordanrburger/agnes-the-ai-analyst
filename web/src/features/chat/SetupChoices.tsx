@@ -4,10 +4,6 @@ import { choiceIndexOfKey, setupAnswer, type SetupChoice } from './setupAnswers'
 
 const PAUSED_REASON = 'This conversation is read-only or paused.'
 
-const editable = (target: EventTarget | null) =>
-  target instanceof HTMLElement &&
-  (target.isContentEditable || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')
-
 export function SetupChoices({
   choices,
   disabled,
@@ -18,29 +14,21 @@ export function SetupChoices({
   onPick: (text: string) => void
 }) {
   const group = useRef<HTMLDivElement>(null)
-  const latest = useRef({ choices, onPick })
-  latest.current = { choices, onPick }
   const signature = choices.map((choice) => choice.key).join(',')
   useEffect(() => {
     if (!disabled) group.current?.focus()
-  }, [signature, disabled])
-  useEffect(() => {
-    if (disabled) return
-    const onKey = (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey || editable(event.target)) return
-      const current = latest.current
-      const index = choiceIndexOfKey(event.key, current.choices.length)
-      if (index === undefined) return
-      event.preventDefault()
-      current.onPick(setupAnswer(current.choices, index))
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
   }, [signature, disabled])
   return (
     <div
       ref={group}
       tabIndex={-1}
+      onKeyDown={(event) => {
+        if (disabled || event.metaKey || event.ctrlKey || event.altKey) return
+        const index = choiceIndexOfKey(event.key, choices.length)
+        if (index === undefined) return
+        event.preventDefault()
+        onPick(setupAnswer(choices, index))
+      }}
       role="group"
       aria-label="Answer with 1 to 4, or S to skip"
       className="tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:outline-none"

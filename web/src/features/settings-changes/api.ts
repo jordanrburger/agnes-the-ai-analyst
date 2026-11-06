@@ -46,6 +46,9 @@ export const changeStatusBadge = (change: Pick<SettingsChange, 'status'>) =>
 export const changeHeading = (change: SettingsChange): string => {
   const agent = change.agent_name ?? 'Your agent'
   if (change.status === 'pending') return `${agent}: a change waits for your OK`
+  if (change.status === 'expired') return `${agent}: a proposed change expired, nothing was changed`
+  if (change.status === 'failed') return `${agent}: the change could not be made`
+  if (change.status === 'applying') return `${agent}: applying a change`
   if (change.status === 'undone') return `${agent}: change undone`
   if (change.status === 'declined') return `${agent}: change declined`
   return `${agent}: settings changed`

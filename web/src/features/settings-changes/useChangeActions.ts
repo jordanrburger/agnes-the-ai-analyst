@@ -1,6 +1,7 @@
 import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import { SCHEDULES_CHANGED_MESSAGE, tellParent } from '../agent-conversation/model'
+import { reloadRail } from '../chat/railBridge'
 import { toast } from '../../patterns/toast'
 import { changeErrorText, type SettingsChange, type SettingsChangesClient } from './api'
 
@@ -15,6 +16,11 @@ const DONE: Record<Action, string> = {
 const refreshAgent = (queryClient: QueryClient, agentId: string) => {
   void queryClient.invalidateQueries({ queryKey: ['agents-index'] })
   void queryClient.invalidateQueries({ queryKey: ['chat', 'agents'] })
+  void queryClient.invalidateQueries({ queryKey: ['chat', 'sessions'] })
+  void queryClient.invalidateQueries({ queryKey: ['chat', 'rail'] })
+  void queryClient.invalidateQueries({ queryKey: ['agent-instructions', agentId] })
+  void queryClient.invalidateQueries({ queryKey: ['agent-reach', agentId] })
+  reloadRail()
   tellParent({ type: SCHEDULES_CHANGED_MESSAGE, agentId })
 }
 
@@ -37,6 +43,7 @@ export function useSettingsChange(client: SettingsChangesClient, id: string) {
     },
     onError: (error: unknown) => toast.error(changeErrorText(error)),
     onSettled: (row) => {
+      void queryClient.invalidateQueries({ queryKey: ['settings-changes', id] })
       if (row) refreshAgent(queryClient, row.agent_id)
     },
   })

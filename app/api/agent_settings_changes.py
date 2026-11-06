@@ -28,6 +28,7 @@ from src.repositories import (
     mcp_sources_repo,
     users_repo,
 )
+from src.repositories.agent_connection_sign_ins_pg import EACH_PERSON
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +43,8 @@ MAX_PENDING_PER_AGENT = 5
 AGENT_FIELDS = (*PATCHABLE, "connections", "sign_in_modes", "action_policy")
 SETTING_FIELDS = (*AGENT_FIELDS, "priorities", "schedules", "check_before")
 LIST_FIELDS = ("knowledge", "plugins", "connections")
+MODE_FIELDS = ("plugins_mode", "connections_mode", "tables_mode", "memory_mode")
+STALE_APPLYING = timedelta(minutes=5)
 OWNER_SIGN_IN_MODES = frozenset({"owner", "owner_only"})
 LABELS = {
     "name": "Name",
@@ -123,6 +126,8 @@ def current_settings(agent: dict[str, Any], owner_id: str) -> dict[str, Any]:
     out["instructions"] = view.get("instructions") or ""
     for field in LIST_FIELDS:
         out[field] = list(out.get(field) or [])
+    for field in MODE_FIELDS:
+        out[field] = view.get(field)
     out["surfaces"] = dict(out.get("surfaces") or {})
     out["sign_in_modes"] = dict(out.get("sign_in_modes") or {})
     out["action_policy"] = dict(out.get("action_policy") or {})
@@ -162,14 +167,19 @@ def _utc_schedules(body: AgentSettingsPatch, owner_id: str) -> list[dict[str, An
 def plan_patch(
     body: AgentSettingsPatch, current: dict[str, Any], owner: dict[str, Any]
 ) -> tuple[dict[str, Any], list[str]]:
+    from app.api.agents_builder_shared import scope_item_refused
     from app.services.agent_ingredients import knowledge_sources_for
 
     raw = body.model_dump(exclude_unset=True)
     builder = {key: raw[key] for key in PATCHABLE if key in raw}
+    knowledge_ids = {str(k["id"]) for k in knowledge_sources_for(owner)} | set(current["knowledge"])
+    for item_id in body.knowledge or []:
+        if item_id not in knowledge_ids:
+            raise scope_item_refused("knowledge", item_id)
     values = (
         _sanitize_patch(
             builder,
-            knowledge_ids={str(k["id"]) for k in knowledge_sources_for(owner)},
+            knowledge_ids=knowledge_ids,
             plugin_ids=None,
             current_surfaces=current["surfaces"],
         )
@@ -179,12 +189,16 @@ def plan_patch(
     if body.connections is not None:
         values["connections"] = [str(c) for c in dict.fromkeys(body.connections)]
     if body.sign_in_modes is not None:
-        values["sign_in_modes"] = _merged(current["sign_in_modes"], dict(body.sign_in_modes))
+        merged = _merged(current["sign_in_modes"], dict(body.sign_in_modes))
+        values["sign_in_modes"] = {sid: mode for sid, mode in merged.items() if mode != EACH_PERSON}
     if body.action_policy is not None:
         values["action_policy"] = _merged(current["action_policy"], dict(body.action_policy))
     schedules = _utc_schedules(body, str(owner["id"]))
     if schedules is not None:
         values["schedules"] = schedules
+    held_check = current.get("check_before")
+    if "instructions" in values and body.check_before is None and held_check:
+        values["instructions"] = with_check_before(values["instructions"], held_check)
     if body.check_before is not None:
         values["check_before"] = body.check_before
         values["instructions"] = with_check_before(
@@ -198,6 +212,10 @@ def plan_patch(
 def is_critical(values: dict[str, Any], current: dict[str, Any]) -> bool:
     modes = values.get("sign_in_modes") or {}
     if any(mode in OWNER_SIGN_IN_MODES and current["sign_in_modes"].get(sid) != mode for sid, mode in modes.items()):
+        return True
+    effective = values.get("sign_in_modes", current["sign_in_modes"])
+    attached = set(values.get("connections") or []) - set(current["connections"])
+    if any(effective.get(sid) in OWNER_SIGN_IN_MODES for sid in attached):
         return True
     policy = values.get("action_policy")
     if policy is None:
@@ -224,7 +242,7 @@ def apply_values(agent: dict[str, Any], values: dict[str, Any], owner: dict[str,
     from app.api.agent_self_settings import _replace_schedules
     from app.api.agents_admin import UpdateAgentRequest, update_agent
 
-    fields = {key: values[key] for key in AGENT_FIELDS if key in values}
+    fields = {key: values[key] for key in (*AGENT_FIELDS, *MODE_FIELDS) if key in values}
     if fields:
         asyncio.run(update_agent(str(agent["id"]), UpdateAgentRequest(**fields), owner, conn))
     if "priorities" in values:
@@ -305,7 +323,7 @@ def change_view(row: dict[str, Any], agent: dict[str, Any] | None = None, ignore
     }
 
 
-def _audit(action: str, owner_id: str, row: dict[str, Any]) -> None:
+def _audit(action: str, owner_id: str, row: dict[str, Any], result: str = "success") -> None:
     log_safe(
         user_id=owner_id,
         action=action,
@@ -317,7 +335,7 @@ def _audit(action: str, owner_id: str, row: dict[str, Any]) -> None:
             "origin": row["origin"],
             "critical": bool(row["critical"]),
         },
-        result="success",
+        result=result,
     )
 
 
@@ -344,6 +362,13 @@ def _validate_reach(owner_id: str, session_id: str, authenticated: Any, values: 
         )
 
 
+def _before(values: dict[str, Any], current: dict[str, Any]) -> dict[str, Any]:
+    before = {key: current.get(key) for key in values if not key.startswith("_")}
+    if any(field in values for field in LIST_FIELDS):
+        before.update({field: current.get(field) for field in MODE_FIELDS})
+    return before
+
+
 def _record(
     *,
     agent: dict[str, Any],
@@ -356,6 +381,7 @@ def _record(
     critical: bool,
 ) -> dict[str, Any]:
     row = agent_settings_changes_repo().create(
+        max_pending=None if applied else MAX_PENDING_PER_AGENT,
         id=str(uuid.uuid4()),
         agent_id=str(agent["id"]),
         owner_user_id=owner_id,
@@ -364,10 +390,13 @@ def _record(
         origin="person" if human else "agent",
         critical=critical,
         patch={"values": values},
-        before={key: current.get(key) for key in values if not key.startswith("_")},
+        before=_before(values, current),
         expires_at=None if applied else datetime.now(UTC) + PROPOSAL_TTL,
     )
-    _audit("agent.settings_change.apply" if applied else "agent.settings_change.propose", owner_id, row)
+    if row is None:
+        raise _err(429, "too_many_pending_changes")
+    if not applied:
+        _audit("agent.settings_change.propose", owner_id, row)
     return row
 
 
@@ -380,8 +409,6 @@ def propose_change(
     current: dict[str, Any],
     human: bool = False,
 ) -> dict[str, Any]:
-    if agent_settings_changes_repo().count_pending(str(agent["id"])) >= MAX_PENDING_PER_AGENT:
-        raise _err(429, "too_many_pending_changes")
     return _record(
         agent=agent,
         owner_id=owner_id,
@@ -423,9 +450,12 @@ def record_change(
     try:
         apply_or_restore(agent, values, row["before"], owner, conn)
     except Exception:
-        repo.transition(row["id"], "applying", "failed", owner_id)
+        failed = repo.transition(row["id"], "applying", "failed", owner_id) or row
+        _audit("agent.settings_change.apply", owner_id, failed, "failure")
         raise
-    return repo.transition(row["id"], "applying", "applied", owner_id) or row
+    applied = repo.transition(row["id"], "applying", "applied", owner_id) or row
+    _audit("agent.settings_change.apply", owner_id, applied)
+    return applied
 
 
 def own_setup_proposal(session_id: str, agent: dict[str, Any], owner_id: str, values: dict[str, Any]) -> dict | None:
@@ -473,14 +503,19 @@ def change_agent_settings(
 
 
 def _owned_change(change_id: str, user_id: str) -> dict[str, Any]:
-    row = agent_settings_changes_repo().get(change_id)
+    repo = agent_settings_changes_repo()
+    row = repo.get(change_id)
     if row is None or str(row["owner_user_id"]) != str(user_id):
         raise _err(404, "change_not_found")
+    started = row.get("decided_at")
+    if row["status"] == "applying" and started is not None and datetime.now(UTC) - started > STALE_APPLYING:
+        row = repo.transition(change_id, "applying", "failed", str(user_id)) or repo.get(change_id) or row
     return row
 
 
 def _unchanged_since(row: dict[str, Any], current: dict[str, Any], expected: dict[str, Any]) -> bool:
-    return all(_same(key, current.get(key), expected.get(key)) for key in row["before"] if key != "check_before")
+    changed = _restorable(row["patch"].get("values", {}))
+    return all(_same(key, current.get(key), expected.get(key)) for key in changed)
 
 
 def _undo(change_id: str, user_id: str, conn: Any) -> dict[str, Any]:
