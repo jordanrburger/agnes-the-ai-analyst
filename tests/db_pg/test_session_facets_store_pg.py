@@ -681,6 +681,9 @@ def test_a_session_sent_with_prompt_logging_off_costs_no_analysis_call(store, tm
 
     _store_session(store, [("logs", claude_prompt_batch("sess-claude-off", "<REDACTED>"))])
     _store_session(store, [("logs", claude_prompt_batch("sess-codex-off", "[REDACTED]"))])
+    _store_session(
+        store, [("logs", claude_prompt_batch("sess-command-off", "<REDACTED>", attrs={"command_name": "review"}))]
+    )
     _settle(store)
     extractor = _Extractor()
 
@@ -706,6 +709,9 @@ def test_a_session_claimed_by_the_clients_email_gets_facets_but_feeds_no_memory(
         captured = conn.execute(sa.text("select thread_id from memory_signal_captures")).scalars().all()
     assert sorted(row["thread_id"] for row in _analyst_rows()) == ["sess-claimed", "sess-verified"]
     assert signals == ["sess-verified"] and captured == ["sess-verified"]
+    from app.api.admin_session_analysis import _feeds_memory
+
+    assert not _feeds_memory("sess-claimed") and _feeds_memory("sess-verified")
 
 
 def test_a_refused_upload_is_analysed_under_its_own_key_and_leaves_the_owners_row(store, tmp_path):
@@ -740,3 +746,7 @@ def test_a_refused_upload_is_analysed_under_its_own_key_and_leaves_the_owners_ro
 
     rows = {row["thread_id"]: row["user_id"] for row in _analyst_rows()}
     assert rows == {thread_id: "u-anna", f"u-mal/{name}": "u-mal"}
+    from app.api.admin_session_analysis import _locate_analyst_record
+
+    located = _locate_analyst_record(f"u-mal/{name}")
+    assert located is not None and located.user_id == "u-mal" and located.thread_id == f"u-mal/{name}"

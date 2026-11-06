@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import json
 import logging
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
@@ -1011,6 +1012,13 @@ def _telemetry_session(thread_id: str) -> dict | None:
     return None
 
 
+def _feeds_memory(thread_id: str) -> bool:
+    from services.session_processors.facets_store import feeds_memory
+
+    session = _telemetry_session(thread_id)
+    return session is None or feeds_memory(session)
+
+
 def _store_record(thread_id: str) -> ConversationRecord | None:
     session = _telemetry_session(thread_id)
     if session is None:
@@ -1039,6 +1047,14 @@ def _locate_analyst_record(thread_id: str) -> ConversationRecord | None:
     from services.session_processors.facets import record_from_turns
     from src.repositories import usage_repo
 
+    if "/" in thread_id:
+        dir_part, _, file_part = thread_id.partition("/")
+        try:
+            dir_name, path = _resolve_session_target(dir_part, file_part)
+        except HTTPException:
+            return None
+        turns = parse_jsonl(path)
+        return record_from_turns(turns, thread_id=thread_id, user_id=resolve_user_id(dir_name)) if turns else None
     stored = _store_record(thread_id)
     if stored is not None:
         return stored
@@ -1230,6 +1246,8 @@ def reextract(
         knowledge_signals=knowledge_signals,
         personal_signals=_personal_signals(source, knowledge_signals),
     )
+    if source == "analyst" and not _feeds_memory(thread_id):
+        facets = replace(facets, knowledge_signals=())
     repo = _repo()
     if not repo.upsert(facets.to_row()):
         raise HTTPException(

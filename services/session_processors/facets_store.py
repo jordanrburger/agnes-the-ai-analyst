@@ -39,9 +39,10 @@ _CLAIMED_BY_CLIENT = "client"
 
 def _logged(row: Mapping[str, Any]) -> Mapping[str, Any]:
     content = row.get("content")
-    if isinstance(content, str) and content.strip() in _LOGGING_OFF_PLACEHOLDERS:
-        return {**row, "content": None}
-    return row
+    if not isinstance(content, str) or content.strip() not in _LOGGING_OFF_PLACEHOLDERS:
+        return row
+    attrs = {key: value for key, value in (row.get("attrs") or {}).items() if key != "command_name"}
+    return {**row, "content": None, "attrs": attrs}
 
 
 def record_from_store(session: Mapping[str, Any], rows: Sequence[Mapping[str, Any]]) -> ConversationRecord:
@@ -84,7 +85,7 @@ def _store_holds_more(
     return any(count > said[message] for message, count in telemetry.items())
 
 
-def _feeds_memory(session: Mapping[str, Any]) -> bool:
+def feeds_memory(session: Mapping[str, Any]) -> bool:
     return session.get("owner_source") != _CLAIMED_BY_CLIENT
 
 
@@ -121,7 +122,7 @@ def _analyse_upload(
             record,
             force=not analysed,
             arrived_at=datetime.fromtimestamp(path.stat().st_mtime, UTC),
-            capture_memory=_feeds_memory(session),
+            capture_memory=feeds_memory(session),
         )
     except MemoryCaptureIncomplete:
         record_file_read(1)
@@ -186,7 +187,7 @@ def run_store_sessions(
                     result = processor.analyse(
                         record_from_store(session, store.events(session["id"])),
                         force=True,
-                        capture_memory=_feeds_memory(session),
+                        capture_memory=feeds_memory(session),
                     )
                 else:
                     result, fingerprint = _analyse_upload(processor, session, upload, store, ledger, username)
