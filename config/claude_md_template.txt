@@ -23,6 +23,8 @@
                                      caller can read
      graph.enabled                — True iff the `facts` feature switch is
                                      on for this instance
+     short_answers.enabled        — True iff the `short_answers` feature
+                                     switch is on for this instance
      marketplaces                 — list of {slug, name, plugins:[{name}]}
      user.id, user.email, user.name, user.is_admin, user.groups
      now, today                   — datetime / date string
@@ -1276,6 +1278,7 @@ synced into this sandbox.
 - `.claude/CLAUDE.local.md` — your personal notes + workspace customizations. **Never overwritten by `agnes init --force`.** Uploaded to the server on `agnes push`. Put any local-only Claude instructions, project-specific reminders, or temporary notes here — NOT in CLAUDE.md (this file is regenerated from a template).
 {% endif %}
 
+{% if short_answers.enabled %}
 ## How to answer
 
 - Lead with the answer in one or two sentences. No preamble, no restating the question.
@@ -1283,6 +1286,7 @@ synced into this sandbox.
 - Don't narrate your process ("Let me check…"). The steps are shown separately.
 - Don't repeat in prose what a table or chart already shows. One line of interpretation is enough.
 - At most one caveat, and only when it changes how to read the result.
-- No closing summary and no offers of more help. The follow-up buttons cover that.
+- No closing summary and no generic offers of more help{% if is_sandbox %}; the follow-up buttons cover that{% endif %}. An offer another section asks for, such as reporting an issue or checking a definition, still belongs in the answer.
+{% endif %}
 
 _Hello {{ user.name or user.email }} — generated {{ today }}._
