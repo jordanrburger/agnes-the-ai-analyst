@@ -329,6 +329,24 @@ def _caller_may_read_repository() -> bool:
     return caller_may_read_repository(token)
 
 
+def _caller_has_shared_notes() -> bool:
+    token = _current_token.get()
+    if not token:
+        return False
+    from app.api.shared_knowledge import caller_has_shared_notes
+
+    return caller_has_shared_notes(token)
+
+
+def _caller_has_interactive_session() -> bool:
+    token = _current_token.get()
+    if not token:
+        return False
+    from app.auth.dependencies import non_interactive_token_kind
+
+    return non_interactive_token_kind(token) is None
+
+
 def _register_dynamic_tools() -> None:
     try:
         from app.api.mcp.tools_generator import install_passthrough, install_tool_call_audit
@@ -342,6 +360,8 @@ def _register_dynamic_tools() -> None:
             caller_id_fn=_caller_id,
             caller_may_search_fn=_caller_may_search_conversations,
             caller_may_read_repository_fn=_caller_may_read_repository,
+            caller_has_interactive_session_fn=_caller_has_interactive_session,
+            caller_has_shared_notes_fn=_caller_has_shared_notes,
         )
     except Exception:
         logger.exception("MCP HTTP: passthrough tool serving install failed")

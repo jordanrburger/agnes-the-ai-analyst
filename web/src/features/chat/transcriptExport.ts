@@ -1,5 +1,5 @@
-import { copyToClipboard } from '@keboola/design'
 import { toast } from '../../patterns/toast'
+import { copyObtained } from '../../patterns/useCopy'
 import type { ChatApi } from './api'
 import type { HistoryMessage } from './model'
 import { maskSecrets } from './secretMask'
@@ -41,16 +41,18 @@ const messageLines = (m: HistoryMessage, speaker: string): string[] => {
     ...parts.flatMap((part) =>
       part.type === 'text'
         ? [stripTrailerFences(part.text).trim(), '']
-        : [
-            `<details><summary>tool: ${stepLabels(part.tool, part.args ?? {}).past} (${part.tool})</summary>`,
-            '',
-            '```json',
-            JSON.stringify(maskSecrets(part.args ?? {}), null, 2),
-            '```',
-            '',
-            '</details>',
-            '',
-          ],
+        : part.type === 'context_cleared'
+          ? ['Context cleared', '']
+          : [
+              `<details><summary>tool: ${stepLabels(part.tool, part.args ?? {}).past} (${part.tool})</summary>`,
+              '',
+              '```json',
+              JSON.stringify(maskSecrets(part.args ?? {}), null, 2),
+              '```',
+              '',
+              '</details>',
+              '',
+            ],
     ),
   ]
 }
@@ -73,43 +75,16 @@ export const transcriptMarkdown = async (
   ].join('\n')
 }
 
-const canWriteLazily = () =>
-  typeof ClipboardItem !== 'undefined' &&
-  typeof navigator.clipboard?.write === 'function' &&
-  window.isSecureContext
-
-const copyText = async (markdown: string) => {
-  try {
-    await copyToClipboard(markdown)
-    toast.success('Transcript copied')
-  } catch {
-    toast.warning("Couldn't copy to clipboard")
-  }
-}
-
 export const copyTranscript = async (...args: Parameters<typeof transcriptMarkdown>) => {
   const markdown = transcriptMarkdown(...args)
   markdown.catch(() => undefined)
-  if (canWriteLazily()) {
-    const blob = markdown.then((text) => new Blob([text], { type: 'text/plain' }))
-    blob.catch(() => undefined)
-    const written = await navigator.clipboard
-      .write([new ClipboardItem({ 'text/plain': blob })])
-      .then(
-        () => true,
-        () => false,
-      )
-    if (written) {
-      toast.success('Transcript copied')
-      return
-    }
-  }
-  let text: string
+  const copied = await copyObtained(markdown, { copied: 'Transcript copied', failed: null })
+  if (copied) return
   try {
-    text = await markdown
+    await markdown
   } catch {
     toast.warning("Couldn't read this conversation")
     return
   }
-  await copyText(text)
+  toast.warning("Couldn't copy to clipboard. Download the transcript instead.")
 }

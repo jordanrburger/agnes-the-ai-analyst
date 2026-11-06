@@ -11,6 +11,9 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator
 
 from app.api.server_config_layout import AREAS, FIELDS
+from app.switches import switch_value
+from src.sharepoint_access import read_model
+from src.source_anchors import DOCUMENT_MODE_REFUSAL
 
 Severity = Literal["bad", "warn"]
 AreaState = Literal["ok", "warn", "bad", "off"]
@@ -224,7 +227,7 @@ def _acked_restart(section: str, saved_at: datetime) -> bool:
     covered: set[str] = set()
     for req in requests:
         requested_at = _aware(req.get("requested_at"))
-        if requested_at is None or requested_at <= saved_at:
+        if requested_at is None or requested_at <= saved_at or req.get("lane"):
             continue
         if any(isinstance(a, dict) and a.get("outcome") == "restarting" for a in req.get("acks") or []):
             covered.add(str(req.get("target")))
@@ -453,6 +456,44 @@ def _money(value: Any) -> str:
         return "No limit set"
 
 
+def _provider_attention(merged: dict) -> list[AttentionItem]:
+    from connectors.llm.providers import base_url_host, named_providers, provider_status
+    from connectors.llm.routing import routing_enabled
+
+    if not routing_enabled():
+        return []
+    ai = merged.get("ai") if isinstance(merged.get("ai"), dict) else {}
+    items: list[AttentionItem] = []
+    for name, provider in sorted(named_providers(ai).items()):
+        status = provider_status(provider)
+        if status["key_set"] is False:
+            items.append(
+                AttentionItem(
+                    id=f"ai_provider_key_missing:{name}",
+                    severity="bad",
+                    text=f"Named provider {name} has no key, so calls routed to it fail. Set it on its card under "
+                    f"Connections, or with agnes admin ai-key set --provider {name}.",
+                    action="Add its key",
+                    area="ai",
+                    target=f"card:ai-provider-{name}",
+                )
+            )
+        if status["host_allowed"] is False:
+            host = base_url_host(provider.settings.get("base_url")) or "its address"
+            items.append(
+                AttentionItem(
+                    id=f"ai_provider_host_not_allowed:{name}",
+                    severity="bad",
+                    text=f"Named provider {name} points at {host}, which the server refuses, so calls routed to it "
+                    "fail. Whoever runs the server adds the host to AGNES_LLM_BASE_URL_HOST_ALLOWLIST.",
+                    action="See named providers",
+                    area="ai",
+                    target="ai.providers",
+                )
+            )
+    return items
+
+
 def build_overview_response() -> ServerConfigOverviewResponse:
     from app.api import admin
     from app.auth._common import smtp_configured
@@ -502,6 +543,21 @@ def build_overview_response() -> ServerConfigOverviewResponse:
                 target="auth.allowed_domain",
             )
         )
+    if (
+        switch_value("graph_source_anchors")
+        and read_model.current() == "document"
+        and not switch_value("graph_source_anchors_document_mode")
+    ):
+        attention.append(
+            AttentionItem(
+                id="source_anchors_document_mode",
+                severity="warn",
+                text=DOCUMENT_MODE_REFUSAL,
+                action="Review the setting",
+                area="knowledge",
+                target="graph.source_anchors",
+            )
+        )
     if not ai_ready:
         attention.append(
             AttentionItem(
@@ -513,13 +569,15 @@ def build_overview_response() -> ServerConfigOverviewResponse:
                 target="ai.api_key",
             )
         )
+    attention.extend(check("AI providers", lambda: _provider_attention(merged), []))
     if not email_ready:
         attention.append(
             AttentionItem(
                 id="email_relay",
                 severity="warn",
                 text="Agnes can't send email, so invitations and reminders won't arrive. "
-                "The mail server is set up by whoever runs the server.",
+                "Whoever runs the server needs to set SMTP_HOST, plus SMTP_USER and SMTP_PASSWORD "
+                "if the mail server asks for a login.",
                 action="See what's needed",
                 area="integrations",
                 target="email.from_address",
@@ -654,11 +712,11 @@ def build_overview_response() -> ServerConfigOverviewResponse:
         summary="Session analysis on" if analysis_on else "Session analysis off",
     )
 
-    parts = (["Slack connected"] if slack else []) + ([] if email_ready else ["Email can't send"])
-    if parts:
+    parts = (["Slack connected"] if slack else []) + (["Email relay set up"] if email_ready else ["Email can't send"])
+    if slack or not email_ready:
         areas["integrations"] = AreaStatus(status="ok" if slack and email_ready else "warn", summary=", ".join(parts))
     else:
-        areas["integrations"] = AreaStatus(status="off", summary="Email works, nothing else connected")
+        areas["integrations"] = AreaStatus(status="off", summary="Email relay set up, nothing else connected")
 
     days = get_value("retention", "session_transcripts_days", default=0)
     try:

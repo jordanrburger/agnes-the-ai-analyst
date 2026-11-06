@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Badge, Truncated } from '@keboola/design'
 import { GitForkIcon, PackageIcon } from '@keboola/design/icons'
 import {
@@ -10,6 +11,7 @@ import {
 } from '../../patterns'
 import { safeHttpUrl, shortRef, shortSha, urlParts } from './format'
 import type { Marketplace } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 export function searchText(m: Marketplace): string[] {
   return [m.id ?? '', m.name ?? '', m.url ?? '']
@@ -100,9 +102,9 @@ function UrlCell({ m }: { m: Marketplace }) {
   return (
     <>
       {href ? (
-        <a href={href} target="_blank" rel="noopener noreferrer" className="tw:block">
+        <AppLink href={href} external className="tw:block">
           {label}
-        </a>
+        </AppLink>
       ) : (
         label
       )}
@@ -133,7 +135,7 @@ export function tokenExpiryLabel(m: Marketplace): string | null {
     return `expired ${formatTimestamp(m.token_expires_at?.slice(0, 10), { dateOnly: true }) || '—'}`
   if (m.token_expiry_status === 'expiring') {
     const days = m.token_expires_in_days ?? 0
-    return days <= 0 ? 'expires today' : `expires in ${days} day${days === 1 ? '' : 's'}`
+    return days <= 0 ? 'expires today' : `expires in ${pluralize(days, 'day')}`
   }
   if (m.token_expiry_status === 'ok')
     return `expires ${formatTimestamp(m.token_expires_at?.slice(0, 10), { dateOnly: true }) || '—'}`

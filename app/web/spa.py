@@ -30,7 +30,9 @@ import logging
 import os
 import re
 from collections.abc import Callable, Iterable, Mapping
+from contextlib import nullcontext
 from dataclasses import dataclass
+from functools import cache
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Final, Literal
@@ -57,6 +59,7 @@ from app.auth.super_admin import require_audit_log_access, require_super_admin, 
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
 from app.instance_config import (
     feature_enabled_with_legacy,
+    get_admin_apps_status_marks_enabled,
     get_agent_profiles_enabled,
     get_agents_inbox_next_enabled,
     get_agnes_features_enabled,
@@ -72,15 +75,21 @@ from app.instance_config import (
     get_knowledge_digests_ui_enabled,
     get_mcp_connector_ui_enabled,
     get_metric_governance_enabled,
+    get_mutation_success_toast_enabled,
     get_named_browse_destinations_enabled,
     get_news_enabled,
+    get_knowledge_enabled,
     get_plugins_destination_enabled,
     get_privacy_policy_url,
     get_store_moderation_enabled,
     get_studio_enabled,
+    get_unsaved_changes_guard_enabled,
+    get_watch_channel_edit_enabled,
 )
 from app.library_page import data_apps_nav_enabled
+from app.observability.metrics import PAGE_TEMPLATE_SCOPE_KEY
 from app.web.admin_nav import resolve_section_tabs
+from app.web.chrome_state import agent_panel_nav_enabled
 from app.web.csrf import get_or_mint_web_csrf, set_web_csrf_cookie
 from app.web.feature_off import FEATURES, PATH_NAMES, feature_off, off_payload
 from app.web.look import look_next
@@ -96,12 +105,12 @@ from app.web.nav_availability import (
 from app.web.page_registry import PAGES_DIR, fragment_name, routes_document
 from app.web.rail_model import client_navigation_enabled, rail_model
 from app.web.route_helpers import access_view_target, detail_back, instance_initialized
-from app.web.router import (
-    _build_context,
-    templates,
-)
+from app.web.router import _build_context
+from app.web.shell_templates import templates
 from app.web.static_assets import static_url
 from src.corporate_memory.scope import MemoryReader
+from src.request_memo import active as request_memo_active
+from src.request_memo import request_memo, request_memo_scope
 
 log = logging.getLogger(__name__)
 
@@ -246,9 +255,15 @@ def _sso_forced(email: str) -> bool:
 
 
 def _debug_enabled() -> bool:
-    from app.web.router import _is_debug
+    from app.web.shell_templates import _is_debug
 
     return _is_debug()
+
+
+def _open_counts_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("open_counts")) and data_apps_nav_enabled()
 
 
 def _telemetry_health_enabled() -> bool:
@@ -257,11 +272,20 @@ def _telemetry_health_enabled() -> bool:
     return enabled()
 
 
+def _issue_triage_enabled() -> bool:
+    from src.issue_triage import triage_on
+
+    return triage_on()
+
+
 GUARDS: dict[str, Callable[[], bool]] = {
+    "knowledge": lambda: get_knowledge_enabled(),
+    "knowledge_decisions": lambda: get_knowledge_enabled() and company_decisions_available(),
     "knowledge_digests": get_knowledge_digests_ui_enabled,
     "studio": get_studio_enabled,
     "issue_reports": issue_reporting_available,
     "agent_profiles": get_agent_profiles_enabled,
+    "agent_panel": agent_panel_nav_enabled,
     "artifacts": _artifacts_available,
     "artifact_web_editor": _artifact_web_editor_available,
     "store_moderation": get_store_moderation_enabled,
@@ -284,6 +308,8 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "chat_channels": _chat_channels_available,
     "agent_workflows": workflows_available,
     "telemetry_health": _telemetry_health_enabled,
+    "open_counts": _open_counts_enabled,
+    "issue_triage": _issue_triage_enabled,
     "debug": _debug_enabled,
 }
 REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
@@ -292,6 +318,8 @@ REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
 }
 NOT_FOUND_GUARDS: Final = frozenset(
     {
+        "knowledge",
+        "knowledge_decisions",
         "agnes_features",
         "artifact_web_editor",
         "metric_governance",
@@ -301,6 +329,7 @@ NOT_FOUND_GUARDS: Final = frozenset(
         "data_apps",
         "agent_workflows",
         "telemetry_health",
+        "open_counts",
         "debug",
         "password_provider",
         "password_change",
@@ -414,6 +443,8 @@ def _library_named_redirect(request: Request, _user: dict[str, Any] | None) -> s
     template = agent_template_redirect(request)
     if template is not None:
         return template.headers["location"]
+    if get_knowledge_enabled() and request.query_params.get("section") == "memory_domain":
+        return knowledge_tab_target("memory", request.query_params)
     if not get_named_browse_destinations_enabled():
         return _moved_out_of_library(request) if get_plugins_destination_enabled() else None
     connections = _connections_when_named(request)
@@ -488,14 +519,62 @@ def _semantic_layer_redirect(request: Request, _user: dict[str, Any] | None) -> 
     return "/metric-catalog" + (f"?{urlencode(carried)}" if carried else "")
 
 
-def _local_dev_login_redirect(_request: Request, _user: dict[str, Any] | None) -> str | None:
+_KNOWLEDGE_CARRIED: Final = ("q", "sel", "entity", "from_chat")
+
+
+KNOWLEDGE_SIDEBAR_PATHS = ("/semantic-layer/{slug}",)
+
+
+def full_width_under_knowledge(path: str) -> bool:
+    return get_knowledge_enabled() and path.startswith(KNOWLEDGE_SIDEBAR_PATHS)
+
+
+def knowledge_tab_target(tab: str, query_params: Mapping[str, str]) -> str:
+    params = {key: query_params[key] for key in _KNOWLEDGE_CARRIED if query_params.get(key)}
+    return f"/knowledge/{tab}" + (f"?{urlencode(params)}" if params else "")
+
+
+def _decisions_into_knowledge_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    if not get_knowledge_enabled() or not company_decisions_available():
+        return None
+    return knowledge_tab_target("decisions", request.query_params)
+
+
+def _memory_into_knowledge_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    if get_knowledge_enabled():
+        return knowledge_tab_target("memory", request.query_params)
+    return _named_destination_redirect("/library?section=memory_domain")(request, _user)
+
+
+def _improvement_into_knowledge_redirect(request: Request, user: dict[str, Any] | None) -> str | None:
+    from app.auth.access import is_admin_session
+    from app.web.router import _curator_work_in_knowledge
+
+    if not user or is_admin_session(user) or not _curator_work_in_knowledge(user):
+        return None
+    return knowledge_tab_target("memory", {})
+
+
+def _definitions_into_knowledge_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    if not get_knowledge_enabled():
+        return _semantic_layer_redirect(request, _user)
+    query = request.query_params
+    if query.get("tab") or query.get("legacy"):
+        return _semantic_layer_redirect(request, _user)
+    return knowledge_tab_target("definitions", request.query_params)
+
+
+def _local_dev_login_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
     if not is_local_dev_mode():
         return None
-    from app.auth._common import resolve_post_login_redirect
+    from app.auth._common import resolve_post_login_redirect, safe_next_path
     from app.auth.dependencies import _get_local_dev_user
 
     dev_user = _get_local_dev_user()
-    return resolve_post_login_redirect(dev_user["id"]) if dev_user else None
+    if not dev_user:
+        return None
+    landing = resolve_post_login_redirect(dev_user["id"])
+    return safe_next_path(request.query_params.get("next", ""), default=landing, user_id=dev_user["id"])
 
 
 def _email_login_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
@@ -506,6 +585,21 @@ def _email_login_redirect(request: Request, _user: dict[str, Any] | None) -> str
         next_path = safe_next_path(request.query_params.get("next", ""), default="")
         next_suffix = f"&next={quote(next_path, safe='')}" if next_path else ""
         return f"/login?error=email_not_configured{next_suffix}"
+    return None
+
+
+def _email_verify_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    from app.auth._common import safe_next_path
+
+    if not provider_allowed("email"):
+        return None
+    email = request.query_params.get("email", "").strip()
+    next_path = safe_next_path(request.query_params.get("next", ""), default="")
+    next_suffix = f"?next={quote(next_path, safe='')}" if next_path else ""
+    if not email or not request.query_params.get("token", ""):
+        return f"/login/email{next_suffix}"
+    if _sso_forced(email):
+        return f"/auth/sso/login{next_suffix}"
     return None
 
 
@@ -522,9 +616,10 @@ def _password_setup_redirect(request: Request, _user: dict[str, Any] | None) -> 
     email = request.query_params.get("email", "")
     if not email or not request.query_params.get("token", ""):
         return "/login/password"
-    if _sso_forced(email):
-        return "/auth/sso/login"
-    return None
+    from app.auth.provider_registry import sign_in_door_for_email
+
+    door = sign_in_door_for_email(email)
+    return door.path if door else None
 
 
 def _home_dashboard_redirect(request: Request, user: dict[str, Any] | None) -> str | None:
@@ -532,7 +627,7 @@ def _home_dashboard_redirect(request: Request, user: dict[str, Any] | None) -> s
     from app.instance_config import get_home_dashboard_enabled
     from app.resource_types import ResourceType
 
-    if get_home_dashboard_enabled() or not isinstance(user, dict):
+    if get_home_dashboard_enabled(request) or not isinstance(user, dict):
         return None
     chat_cfg = getattr(request.app.state, "chat_config", None)
     can_chat = bool(chat_cfg and chat_cfg.enabled and has_explicit_grant(user["id"], ResourceType.CHAT.value, "chat"))
@@ -616,6 +711,7 @@ REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
     "access_view": access_view_target,
     "login_page": _local_dev_login_redirect,
     "email_login": _email_login_redirect,
+    "email_verify": _email_verify_redirect,
     "signed_out_login": lambda _request, user: "/login" if user is None else None,
     "password_reset": _password_reset_redirect,
     "password_setup": _password_setup_redirect,
@@ -624,19 +720,27 @@ REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
     "skill_builder": _skill_builder_redirect,
     "agent_builder": _agent_builder_redirect,
     "chat_conversation": _chat_conversation_redirect,
+    "decisions_into_knowledge": _decisions_into_knowledge_redirect,
+    "memory_named": _memory_into_knowledge_redirect,
+    "improvement_into_knowledge": _improvement_into_knowledge_redirect,
+    "semantic_layer_tabs": _definitions_into_knowledge_redirect,
     "library_named": _library_named_redirect,
     "plugins_named": _plugins_named_redirect,
     "marketplace_named": _marketplace_named_redirect,
     "home_dashboard": _home_dashboard_redirect,
     "data_packages_named": _named_destination_redirect("/library?section=data_package"),
-    "memory_named": _named_destination_redirect("/library?section=memory_domain"),
-    "semantic_layer_tabs": _semantic_layer_redirect,
     "artifact_ask": _artifact_ask_redirect,
 }
+PERMANENT_REDIRECTS: Final = frozenset({"access_view"})
 _SHELL_TEMPLATES: Final = {
     "admin": "spa_shell_admin.html",
     "app": "spa_shell.html",
     "bare": "spa_shell_bare.html",
+}
+_DOCUMENT_TEMPLATES: Final = {
+    "admin": "spa_shell_admin.html",
+    "app": "spa_document.html",
+    "bare": "spa_document_bare.html",
 }
 _SHELL_EXCLUDED_PREFIXES: Final = (
     *API_PATH_PREFIXES,
@@ -679,7 +783,6 @@ class SpaRoute:
     entity: str | None = None
     section_tabs: bool = False
     detail_back: str | None = None
-    legacy: bool = True
     sheet: bool = False
     full_width: bool = False
     app_screen: bool = False
@@ -703,7 +806,6 @@ _ROUTE_KEYS: Final = frozenset(
         "entity",
         "section_tabs",
         "detail_back",
-        "legacy",
         "sheet",
         "full_width",
         "app_screen",
@@ -728,6 +830,9 @@ def is_splat(path: str) -> bool:
 
 def server_path(path: str) -> str:
     return f"{path[: -len(_SPLAT)]}/{{{_SPLAT_PARAM}:path}}" if is_splat(path) else path
+
+
+_TOPIC_SLUG = re.compile(r"[\w]+(?:-[\w]+)*")
 
 
 @dataclass(frozen=True)
@@ -1194,6 +1299,26 @@ def _certified_query_exists(ref: str, user: dict[str, Any]) -> bool:
     return False
 
 
+def _definition_readable(path: str, ref: str, user: dict[str, Any], query: Mapping[str, str]) -> bool:
+    kind, _, def_id = ref.partition("/")
+    if not def_id:
+        return False
+    if kind == "metric":
+        return _metric_readable(path, def_id, user, query)
+    if kind == "query":
+        return _certified_query_readable(path, def_id, user, query)
+    if kind == "term":
+        from app.api.glossary import glossary_term_filter
+        from src.repositories import glossary_repo
+
+        term = glossary_repo().get(def_id)
+        if term is None:
+            return False
+        visible = glossary_term_filter(user)
+        return visible is None or visible(term)
+    return False
+
+
 def _company_decision_readable(_: str, decision_id: str, user: dict[str, Any], query: Mapping[str, str]) -> bool:
     from src.company_decisions import service
     from src.company_decisions.errors import DecisionError
@@ -1249,14 +1374,22 @@ def _memory_proposal_exists(proposal_id: str, user: dict[str, Any]) -> bool:
 
 
 def _memory_proposal_denied(proposal_id: str, user: dict[str, Any]) -> str | None:
-    from src.corporate_memory.curation import curated_domain_ids, metric_owner_scope, sees_proposal
+    from src.corporate_memory.curation import (
+        curated_domain_ids,
+        metric_owner_domains,
+        metric_owner_scope,
+        sees_proposal,
+    )
     from src.repositories import improvement_proposals_repo
     from src.semantic.metric_owner_routes import owner_may_see
 
     row = improvement_proposals_repo().get(proposal_id, reader=MemoryReader.organisation())
     if row is None:
         return "not_a_curator"
-    if sees_proposal(curated_domain_ids(user), row) or owner_may_see(metric_owner_scope(user), row):
+    if sees_proposal(curated_domain_ids(user), row):
+        return None
+    owned = metric_owner_scope(user)
+    if owner_may_see(owned, row, readable_domains=metric_owner_domains(user, owned)):
         return None
     return "not_a_curator"
 
@@ -1319,6 +1452,19 @@ ENTITIES: dict[str, EntityLookup] = {
         exists=_certified_query_exists,
         not_found="certified_query_not_found",
         splat_exists=_certified_query_readable,
+    ),
+    "definition": EntityLookup(
+        exists=lambda value, user: False,
+        not_found="definition_not_found",
+        splat_exists=_definition_readable,
+    ),
+    "topic": EntityLookup(
+        exists=lambda value, user: _TOPIC_SLUG.fullmatch(value) is not None,
+        not_found="topic_not_found",
+    ),
+    "subject": EntityLookup(
+        exists=lambda value, user: _TOPIC_SLUG.fullmatch(value) is not None,
+        not_found="subject_not_found",
     ),
     "company_decision": EntityLookup(
         exists=lambda value, user: False,
@@ -1439,7 +1585,6 @@ def parse_spa_routes(data: dict[str, Any]) -> list[SpaRoute]:
             entity=entity,
             section_tabs=_typed(raw, "section_tabs", bool, False, where),
             detail_back=detail_back,
-            legacy=_typed(raw, "legacy", bool, True, where),
             sheet=_typed(raw, "sheet", bool, chrome == "app", where),
             full_width=_typed(raw, "full_width", bool, False, where),
             app_screen=_typed(raw, "app_screen", bool, False, where),
@@ -1690,6 +1835,7 @@ ISLAND_ENTRIES: Final = frozenset(
         "src/islands/transcript-items/main.tsx",
         "src/islands/run-cards/main.tsx",
         "src/islands/agent-panel/main.tsx",
+        "src/islands/space-map/main.tsx",
     }
 )
 
@@ -1759,6 +1905,17 @@ def literal_siblings(app_routes: Iterable[Any], template: str) -> list[str]:
     )
 
 
+def literal_siblings_map(app: Any, routes: Iterable[SpaRoute]) -> dict[str, list[str]]:
+    app_routes = app.router.routes
+    param_paths = tuple(r.path for r in routes if "{" in r.path)
+    key = (len(app_routes), param_paths)
+    cached = getattr(app.state, "spa_literal_siblings", None)
+    if cached is None or cached[0] != key:
+        cached = (key, {path: literal_siblings(app_routes, path) for path in param_paths})
+        app.state.spa_literal_siblings = cached
+    return cached[1]
+
+
 def _route_entry(route: SpaRoute, siblings: Mapping[str, list[str]], layout: bool = False) -> dict[str, Any]:
     entry: dict[str, Any] = {"path": route.path, "spa": route.spa}
     if layout:
@@ -1785,6 +1942,8 @@ def _route_entry(route: SpaRoute, siblings: Mapping[str, list[str]], layout: boo
     for key in ("guard", "access", "entity", "redirect"):
         if getattr(route, key):
             entry[key] = getattr(route, key)
+    if route.admin:
+        entry["requires"] = route.requires
     return entry
 
 
@@ -1794,6 +1953,17 @@ def _flag(name: str, check: Callable[[], bool]) -> bool:
     except Exception:
         log.exception("bootstrap flag %s failed", name)
         return False
+
+
+def _passes(dependency: Callable[..., Any], user: dict[str, Any]) -> bool:
+    try:
+        dependency(user, None)
+    except HTTPException:
+        return False
+    except Exception:
+        log.exception("bootstrap requires check %s failed", getattr(dependency, "__name__", dependency))
+        return False
+    return True
 
 
 def client_flags(request: Request | None, user: dict[str, Any] | None) -> dict[str, Any]:
@@ -1807,7 +1977,13 @@ def client_flags(request: Request | None, user: dict[str, Any] | None) -> dict[s
     access = {
         name: isinstance(user, dict) and _flag(name, lambda check=check: check(user)) for name, check in ACCESS.items()
     }
-    flags: dict[str, Any] = {"guards": guards, "not_found": sorted(NOT_FOUND_GUARDS), "access": access}
+    requires = {name: isinstance(user, dict) and _passes(dependency, user) for name, dependency in REQUIRES.items()}
+    flags: dict[str, Any] = {
+        "guards": guards,
+        "not_found": sorted(NOT_FOUND_GUARDS),
+        "access": access,
+        "requires": requires,
+    }
     if look_next(request):
         flags["off"] = {name: off_payload(off, user) for name in FEATURES if (off := feature_off(name, user))}
         flags["off_paths"] = {prefix: {"name": name, "what": what} for prefix, (name, what) in PATH_NAMES.items()}
@@ -1915,9 +2091,16 @@ def build_bootstrap(
     }
     switches = {
         "plugins_destination": get_plugins_destination_enabled(),
+        "knowledge": get_knowledge_enabled(),
+        "metric_governance": get_metric_governance_enabled(),
+        "company_decisions": company_decisions_available(),
         "agents_inbox_next": get_agents_inbox_next_enabled(),
         "data_app_discuss_chat": get_data_app_discuss_chat_enabled(),
         "named_browse_destinations": get_named_browse_destinations_enabled(),
+        "unsaved_changes_guard": get_unsaved_changes_guard_enabled(),
+        "mutation_success_toast": get_mutation_success_toast_enabled(),
+        "admin_apps_status_marks": get_admin_apps_status_marks_enabled(),
+        "watch_channel_edit": get_watch_channel_edit_enabled(),
     }
     if any(switches.values()):
         bootstrap["switches"] = switches
@@ -1940,6 +2123,8 @@ def build_bootstrap(
         bootstrap["review_counts"] = True
     if _telemetry_health_enabled():
         bootstrap["telemetry_health"] = True
+    if _issue_triage_enabled():
+        bootstrap["issue_triage"] = True
     if request is not None and _framed(request):
         bootstrap["framed"] = True
     return bootstrap
@@ -1958,7 +2143,17 @@ def _home_features() -> dict[str, bool]:
         except Exception:
             return False
 
-    return {"artifacts": safe(_artifacts_available), "agents": safe(get_agent_profiles_enabled)}
+    return {
+        "artifacts": safe(_artifacts_available),
+        "agents": safe(get_agent_profiles_enabled),
+        "guided_add": safe(_home_guided_add_enabled),
+    }
+
+
+def _home_guided_add_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("home_numbers_guided_add"))
 
 
 def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
@@ -1979,10 +2174,19 @@ def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
         roles["five_tabs"] = True
     if switch_value("review_status_column"):
         roles["review_status"] = True
+    if _cant_answer_reports_available():
+        roles["data_requests"] = True
     if curator_tools_on():
         curated = curated_domain_ids(user)
         roles = {**roles, "curator_tools": True, "curated_domain_ids": sorted(curated or [])}
-    return {**roles, "topic_findings": True} if _topic_findings_available() else roles
+    if not _topic_findings_available():
+        return roles
+    roles["topic_findings"] = True
+    if switch_value("session_analysis_skill_proposals"):
+        roles["skill_proposals"] = True
+        if switch_value("session_analysis_skill_apply"):
+            roles["skill_apply"] = True
+    return roles
 
 
 def _graph_enabled() -> bool:
@@ -2058,9 +2262,12 @@ def _editor_assistant_settings() -> dict[str, bool]:
 def _artifact_settings() -> dict[str, Any]:
     from app.instance_config import artifacts_config, artifacts_origin
     from app.switches import switch_value
+    from src.artifacts.spaces import reader_enabled
 
     cfg = artifacts_config() or {}
     return {
+        "space_reader_enabled": reader_enabled(),
+        "confluence_import_enabled": bool(switch_value("confluence_import")),
         "web_editor": bool(switch_value("artifact_web_editor")),
         "editor_assistant": _editor_assistant_settings(),
         "edit_prompt": EDIT_PROMPT_TEMPLATE,
@@ -2069,7 +2276,7 @@ def _artifact_settings() -> dict[str, Any]:
         "default_visibility": "public" if cfg.get("default_visibility") == "public" else "instance",
         "host": cfg.get("host") or None,
         "origin": artifacts_origin(str(cfg.get("host") or "")) or None,
-        "apps": get_artifacts_apps_merged_enabled(),
+        "apps": get_artifacts_apps_merged_enabled() and data_apps_nav_enabled(),
         "metric_governance": get_metric_governance_enabled(),
     }
 
@@ -2110,6 +2317,10 @@ def brand_tokens_css() -> str:
     return spa_theme_tokens_css(bundled_spa_theme(get_instance_theme()))
 
 
+def _url_carries_link_token(request: Request, route: SpaRoute) -> bool:
+    return route.private and bool(request.query_params.get("token"))
+
+
 def render_shell(
     request: Request,
     user: dict | None,
@@ -2119,57 +2330,60 @@ def render_shell(
     error_page: Mapping[str, Any] | None = None,
     not_found: bool = False,
 ) -> Response:
-    token = get_or_mint_web_csrf(request)
-    ctx = _build_context(request, user=user)
-    # The dev server serves its own assets, so a built manifest is neither read
-    # nor needed there — a stale or missing one must not decide the tags. Only a
-    # value the shell can actually use replaces the manifest, though: a typo'd
-    # one is ignored downstream, and skipping the read for it would hide a built
-    # bundle behind the missing-build notice.
-    dev_server = dev_server_from_env()
-    siblings = {r.path: literal_siblings(request.app.router.routes, r.path) for r in routes if "{" in r.path}
-    serving_from_dev = dev_server is not None and _dev_server_base(dev_server) is not None
-    react_chrome = user is not None and route.chrome != "bare" and client_navigation_enabled()
-    one_document = react_chrome and ctx.get("nav_style") != "topbar"
-    chrome = "app" if one_document and route.chrome == "admin" else route.chrome
-    nav = rail_model(ctx, admin_attention=True) if react_chrome else None
-    ctx.update(
-        spa_react_chrome=react_chrome,
-        spa_admin_styles=one_document,
-        spa_title=route.title or route.path,
-        spa_stylesheets=list(route.stylesheets),
-        spa_sheet=route.sheet,
-        spa_full_width=route.full_width or chrome != route.chrome,
-        spa_app_screen=route.app_screen,
-        spa_bootstrap_json=bootstrap_json(
-            build_bootstrap(
-                user,
-                token,
-                route,
-                routes,
-                siblings,
-                can_chat=bool(ctx.get("can_chat")),
-                request=request,
-                off_page=off_page,
-                error_page=error_page,
-                nav=nav,
-                not_found=not_found,
-            )
-        ),
-        spa_asset_tags=asset_tags(None if serving_from_dev else read_manifest(), dev_server),
-        spa_skeleton=Markup("")
-        if serving_from_dev or off_page or not_found or error_page
-        else page_skeleton(route.path),
-        spa_tokens_css=Markup(brand_tokens_css()),
-        spa_page_error=error_page["code"] if error_page else None,
-    )
-    status_code = error_page["code"] if error_page else 404 if off_page or not_found else 200
-    response = templates.TemplateResponse(request, _SHELL_TEMPLATES[chrome], ctx, status_code=status_code)
-    set_web_csrf_cookie(response, request, token)
-    if route.private:
-        response.headers["Referrer-Policy"] = "no-referrer"
-        response.headers["Cache-Control"] = "no-store"
-    return response
+    with nullcontext() if request_memo_active() else request_memo():
+        token = get_or_mint_web_csrf(request)
+        ctx = _build_context(request, user=user)
+        dev_server = dev_server_from_env()
+        siblings = literal_siblings_map(request.app, routes)
+        serving_from_dev = dev_server is not None and _dev_server_base(dev_server) is not None
+        client_navigation = client_navigation_enabled()
+        react_chrome = user is not None and route.chrome != "bare" and client_navigation
+        chrome = "app" if react_chrome and route.chrome == "admin" else route.chrome
+        nav = rail_model(ctx, admin_attention=True) if react_chrome else None
+        ctx.update(
+            spa_react_chrome=react_chrome,
+            spa_admin_styles=react_chrome,
+            spa_title=route.title or route.path,
+            spa_stylesheets=list(route.stylesheets),
+            spa_sheet=route.sheet,
+            spa_full_width=route.full_width or chrome != route.chrome or full_width_under_knowledge(route.path),
+            spa_app_screen=route.app_screen,
+            spa_bootstrap_json=bootstrap_json(
+                build_bootstrap(
+                    user,
+                    token,
+                    route,
+                    routes,
+                    siblings,
+                    can_chat=bool(ctx.get("can_chat")),
+                    request=request,
+                    off_page=off_page,
+                    error_page=error_page,
+                    nav=nav,
+                    not_found=not_found,
+                )
+            ),
+            spa_asset_tags=asset_tags(None if serving_from_dev else read_manifest(), dev_server),
+            spa_skeleton=Markup("")
+            if serving_from_dev or off_page or not_found or error_page
+            else page_skeleton(route.path),
+            spa_tokens_css=Markup(brand_tokens_css()),
+            spa_page_error=error_page["code"] if error_page else None,
+        )
+        if _url_carries_link_token(request, route):
+            ctx["custom_scripts"] = []
+        status_code = error_page["code"] if error_page else 404 if off_page or not_found else 200
+        response = templates.TemplateResponse(
+            request,
+            (_DOCUMENT_TEMPLATES if client_navigation else _SHELL_TEMPLATES)[chrome],
+            ctx,
+            status_code=status_code,
+        )
+        set_web_csrf_cookie(response, request, token)
+        if route.private:
+            response.headers["Referrer-Policy"] = "no-referrer"
+            response.headers["Cache-Control"] = "no-store"
+        return response
 
 
 def render_state_shell(
@@ -2186,10 +2400,147 @@ def render_state_shell(
         title=title,
         chrome="bare" if user is None else chrome,
         admin=False,
-        legacy=False,
         private=True,
     )
     return render_shell(request, user, route, SPA_ROUTES, off_page=off_page, error_page=error_page)
+
+
+def entity_refusal(
+    route: SpaRoute, path_params: Mapping[str, str], query: Mapping[str, str], user: dict[str, Any]
+) -> HTTPException | None:
+    params = _PARAM_RE.findall(route.path)
+    param = params[0] if params else None
+    splat = is_splat(route.path)
+    if route.entity is None or (param is None and not splat):
+        return None
+    value = path_params[param] if param is not None else ""
+    lookup = ENTITIES[route.entity]
+    if len(params) > 1 and lookup.exists_params is not None:
+        found = lookup.exists_params(path_params, user)
+    elif splat and lookup.splat_exists is not None:
+        found = lookup.splat_exists(value, path_params[_SPLAT_PARAM], user, query)
+    elif lookup.exists_for_query is not None:
+        found = lookup.exists_for_query(value, user, query)
+    else:
+        found = lookup.exists(value, user)
+    if not found:
+        return HTTPException(status_code=404, detail=lookup.not_found)
+    denied = lookup.denied(value, user) if lookup.denied is not None else None
+    return HTTPException(status_code=403, detail=denied) if denied is not None else None
+
+
+def _requires_refusal(route: SpaRoute, user: dict[str, Any]) -> HTTPException | None:
+    from contextlib import contextmanager
+
+    from app.auth.dependencies import _get_db
+
+    if not route.admin:
+        return None
+    try:
+        with contextmanager(_get_db)() as conn:
+            REQUIRES[route.requires](user, conn)
+    except HTTPException as exc:
+        return exc
+    return None
+
+
+@cache
+def _compiled_path(path: str) -> tuple[re.Pattern[str], dict[str, Any]]:
+    regex, _, convertors = compile_path(server_path(path))
+    return regex, convertors
+
+
+def match_spa_route(path: str) -> tuple[SpaRoute, dict[str, str]] | None:
+    candidates = sorted((r for r in SPA_ROUTES if r.spa), key=lambda r: "{" in r.path or is_splat(r.path))
+    for route in candidates:
+        regex, convertors = _compiled_path(route.path)
+        match = regex.match(path)
+        if match:
+            return route, {k: convertors[k].convert(v) for k, v in match.groupdict().items()}
+    return None
+
+
+def _answered_before_refusal(route: SpaRoute, request: Request, user: dict[str, Any]) -> bool:
+    if route.session_only:
+        return True
+    if route.redirect is not None and REDIRECTS[route.redirect](request, user):
+        return True
+    if route.guard in REQUEST_GUARDS:
+        return not REQUEST_GUARDS[route.guard](request, user)
+    return route.guard is not None and not GUARDS[route.guard]()
+
+
+def path_refusal(request: Request, user: dict[str, Any]) -> HTTPException | None:
+    matched = match_spa_route(request.url.path)
+    if matched is None:
+        return None
+    route, path_params = matched
+    refusal = _requires_refusal(route, user)
+    if refusal is not None:
+        return refusal
+    if _answered_before_refusal(route, request, user):
+        return None
+    if route.access and not ACCESS[route.access](user):
+        return HTTPException(status_code=403, detail="Access denied")
+    try:
+        return entity_refusal(route, path_params, request.query_params, user)
+    except HTTPException as exc:
+        return exc
+
+
+def _login_redirect(request: Request) -> RedirectResponse:
+    target = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+    return RedirectResponse(f"/login?next={quote(target, safe='')}", status_code=302)
+
+
+async def _checks_answer(
+    request: Request, user: dict[str, Any] | None, route: SpaRoute, routes: list[SpaRoute]
+) -> Response | None:
+    if route.guard in REQUEST_GUARDS:
+        if not await run_in_threadpool(REQUEST_GUARDS[route.guard], request, user):
+            return RedirectResponse("/")
+    elif route.guard and not GUARDS[route.guard]():
+        off = feature_off(route.guard, user, request.url.path) if look_next(request) else None
+        if off is not None:
+            payload = off_payload(off, user, request.url.path)
+            return await run_in_threadpool(lambda: render_shell(request, user, route, routes, payload))
+        if route.guard in NOT_FOUND_GUARDS:
+            raise HTTPException(status_code=404, detail="Not found")
+        return RedirectResponse("/", status_code=302)
+    if route.access and not await run_in_threadpool(ACCESS[route.access], user):
+        off = (
+            feature_off("wallet", user, request.url.path)
+            if route.access in WALLET_ACCESS and look_next(request)
+            else None
+        )
+        if off is not None:
+            payload = off_payload(off, user, request.url.path)
+            return await run_in_threadpool(lambda: render_shell(request, user, route, routes, payload))
+        raise HTTPException(status_code=403, detail="Access denied")
+    refusal = await run_in_threadpool(entity_refusal, route, request.path_params, request.query_params, user)
+    if refusal is not None:
+        raise refusal
+    return None
+
+
+async def page_answer(
+    request: Request,
+    user: dict[str, Any] | None,
+    route: SpaRoute,
+    routes: list[SpaRoute],
+) -> Response | None:
+    if route.session_only:
+        if user is None:
+            if bearer_token(request.headers.get("authorization", "")):
+                raise HTTPException(status_code=401, detail="Not authenticated")
+            return _login_redirect(request)
+        await run_in_threadpool(require_session_token, request, user)
+    if route.redirect is not None:
+        target = await run_in_threadpool(REDIRECTS[route.redirect], request, user)
+        if target:
+            status = 308 if route.redirect in PERMANENT_REDIRECTS else 302
+            return RedirectResponse(target, status_code=status)
+    return await _checks_answer(request, user, route, routes)
 
 
 def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]:
@@ -2200,65 +2551,13 @@ def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]
         if route.public or route.session_only
         else get_current_user
     )
-    params = _PARAM_RE.findall(route.path)
-    param = params[0] if params else None
-    splat = is_splat(route.path)
 
-    async def handler(request: Request, user: dict | None = Depends(dependency)) -> Response:
-        if route.session_only:
-            if user is None:
-                if bearer_token(request.headers.get("authorization", "")):
-                    raise HTTPException(status_code=401, detail="Not authenticated")
-                target = request.url.path + (f"?{request.url.query}" if request.url.query else "")
-                return RedirectResponse(f"/login?next={quote(target, safe='')}", status_code=302)
-            user = await run_in_threadpool(require_session_token, request, user)
-        if route.redirect is not None:
-            target = await run_in_threadpool(REDIRECTS[route.redirect], request, user)
-            if target:
-                return RedirectResponse(target, status_code=302)
-        if route.guard in REQUEST_GUARDS:
-            if not await run_in_threadpool(REQUEST_GUARDS[route.guard], request, user):
-                return RedirectResponse("/")
-        elif route.guard and not GUARDS[route.guard]():
-            off = feature_off(route.guard, user, request.url.path) if look_next(request) else None
-            if off is not None:
-                payload = off_payload(off, user, request.url.path)
-                return await run_in_threadpool(lambda: render_shell(request, user, route, routes, payload))
-            if route.guard in NOT_FOUND_GUARDS:
-                raise HTTPException(status_code=404, detail="Not found")
-            return RedirectResponse("/", status_code=302)
-        if route.access and not await run_in_threadpool(ACCESS[route.access], user):
-            off = (
-                feature_off("wallet", user, request.url.path)
-                if route.access in WALLET_ACCESS and look_next(request)
-                else None
-            )
-            if off is not None:
-                payload = off_payload(off, user, request.url.path)
-                return await run_in_threadpool(lambda: render_shell(request, user, route, routes, payload))
-            raise HTTPException(status_code=403, detail="Access denied")
-        if param is not None or (splat and route.entity is not None):
-            # Looked up live, not captured at build time: a test monkeypatches
-            # ENTITIES after the router is already built, and a real entity's
-            # existence can only be answered per-request anyway.
-            value = request.path_params[param] if param is not None else ""
-            lookup = ENTITIES[route.entity]
-            if len(params) > 1 and lookup.exists_params is not None:
-                found = await run_in_threadpool(lookup.exists_params, request.path_params, user)
-            elif splat and lookup.splat_exists is not None:
-                found = await run_in_threadpool(
-                    lookup.splat_exists, value, request.path_params[_SPLAT_PARAM], user, request.query_params
-                )
-            elif lookup.exists_for_query is not None:
-                found = await run_in_threadpool(lookup.exists_for_query, value, user, request.query_params)
-            else:
-                found = await run_in_threadpool(lookup.exists, value, user)
-            if not found:
-                raise HTTPException(status_code=404, detail=lookup.not_found)
-            if lookup.denied is not None:
-                refusal = await run_in_threadpool(lookup.denied, value, user)
-                if refusal is not None:
-                    raise HTTPException(status_code=403, detail=refusal)
+    async def handler(
+        request: Request, user: dict | None = Depends(dependency), _memo: None = Depends(request_memo_scope)
+    ) -> Response:
+        answer = await page_answer(request, user, route, routes)
+        if answer is not None:
+            return answer
         return await run_in_threadpool(lambda: render_shell(request, user, route, routes))
 
     # `\W` also catches `{`/`}`, which a bare `.replace("/", "_").replace("-", "_")`
@@ -2351,10 +2650,24 @@ async def spa_catch_all(request: Request, full_path: str, user: dict | None = De
         or not client_navigation_enabled()
     ):
         raise HTTPException(status_code=404, detail="Page not found")
+    matched = match_spa_route(path)
+    if matched is not None:
+        route, path_params = matched
+        request.scope[PAGE_TEMPLATE_SCOPE_KEY] = route.path
+        request.scope["path_params"] = path_params
+        if user is None and not (route.public or route.session_only):
+            return _login_redirect(request)
+        if route.admin:
+            refusal = await run_in_threadpool(_requires_refusal, route, user)
+            if refusal is not None:
+                raise refusal
+        answer = await page_answer(request, user, route, SPA_ROUTES)
+        if answer is not None:
+            return answer
+        return await run_in_threadpool(lambda: render_shell(request, user, route, SPA_ROUTES))
     if user is None:
-        target = path + (f"?{request.url.query}" if request.url.query else "")
-        return RedirectResponse(f"/login?next={quote(target, safe='')}", status_code=302)
-    route = SpaRoute(path=path, spa=False, title="Page not found", chrome="app", sheet=True)
+        return _login_redirect(request)
+    route = SpaRoute(path=path, spa=False, title="Error 404", chrome="app", sheet=True)
     return await run_in_threadpool(lambda: render_shell(request, user, route, SPA_ROUTES, not_found=True))
 
 

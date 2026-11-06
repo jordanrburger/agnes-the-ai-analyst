@@ -12,6 +12,7 @@ import {
   type McpDraft,
 } from './draft'
 import { Segmented } from '../../patterns/Segmented'
+import { pluralize } from '../../patterns/pluralize'
 
 const GROUPS = { one: 'group', other: 'groups' }
 const TOOLS = { one: 'tool', other: 'tools' }
@@ -31,7 +32,7 @@ export interface SourceFormProps {
   groupIds: string[]
   onGroupIdsChange: (ids: string[]) => void
   partialGroupIds?: string[]
-  disabled: boolean
+  pending: boolean
 }
 
 function Field({
@@ -60,13 +61,13 @@ function Choice({
   label,
   options,
   value,
-  disabled,
+  pending,
   onChange,
 }: {
   label: string
   options: { value: string; label: string }[]
   value: string
-  disabled: boolean
+  pending: boolean
   onChange: (value: string) => void
 }) {
   return (
@@ -75,7 +76,7 @@ function Choice({
       size="small"
       aria-label={label}
       value={value}
-      disabled={disabled}
+      disabled={pending}
       onValueChange={(next: string) => {
         if (next) onChange(next)
       }}
@@ -92,8 +93,8 @@ function Choice({
 function ConnectionSection({
   draft,
   onChange,
-  disabled,
-}: Pick<SourceFormProps, 'draft' | 'onChange' | 'disabled'>) {
+  pending,
+}: Pick<SourceFormProps, 'draft' | 'onChange' | 'pending'>) {
   const stdio = draft.transport === 'stdio'
   return (
     <BuilderSection
@@ -107,7 +108,7 @@ function ConnectionSection({
           id="mcp-name"
           value={draft.name}
           placeholder="acme_crm"
-          disabled={disabled}
+          disabled={pending}
           onValueChange={(name) => onChange({ ...draft, name })}
         />
       </Field>
@@ -116,7 +117,7 @@ function ConnectionSection({
           label="Transport"
           options={TRANSPORTS}
           value={draft.transport}
-          disabled={disabled}
+          pending={pending}
           onChange={(transport) => onChange({ ...draft, transport, introspected: false })}
         />
       </Field>
@@ -127,7 +128,7 @@ function ConnectionSection({
               id="mcp-command"
               value={draft.command}
               placeholder="npx"
-              disabled={disabled}
+              disabled={pending}
               onValueChange={(command) => onChange({ ...draft, command, introspected: false })}
             />
           </Field>
@@ -136,7 +137,7 @@ function ConnectionSection({
               id="mcp-args"
               value={(draft.args ?? []).join('\n')}
               placeholder={'-y\n@acme/crm-mcp'}
-              disabled={disabled}
+              disabled={pending}
               onChange={(event) =>
                 onChange({ ...draft, args: event.target.value.split('\n'), introspected: false })
               }
@@ -149,7 +150,7 @@ function ConnectionSection({
             id="mcp-url"
             value={draft.url}
             placeholder="https://mcp.example.com/sse"
-            disabled={disabled}
+            disabled={pending}
             onValueChange={(url) => onChange({ ...draft, url, introspected: false })}
           />
         </Field>
@@ -163,8 +164,8 @@ function AuthSection({
   onChange,
   secret,
   onSecretChange,
-  disabled,
-}: Pick<SourceFormProps, 'draft' | 'onChange' | 'secret' | 'onSecretChange' | 'disabled'>) {
+  pending,
+}: Pick<SourceFormProps, 'draft' | 'onChange' | 'secret' | 'onSecretChange' | 'pending'>) {
   const method = draft.auth_decided ? draft.auth_method || 'none' : ''
   const label = AUTH_METHODS.find((option) => option.value === method)?.label
   const stdio = draft.transport === 'stdio'
@@ -179,7 +180,7 @@ function AuthSection({
         label="Authentication"
         options={AUTH_METHODS}
         value={method}
-        disabled={disabled}
+        pending={pending}
         onChange={(auth_method) =>
           onChange({ ...draft, auth_method, auth_decided: true, introspected: false })
         }
@@ -199,7 +200,7 @@ function AuthSection({
               id="mcp-secret-env"
               value={draft.auth_secret_env}
               placeholder={stdio ? 'ACME_MCP_TOKEN' : undefined}
-              disabled={disabled}
+              disabled={pending}
               onValueChange={(auth_secret_env) =>
                 onChange({ ...draft, auth_secret_env, introspected: false })
               }
@@ -212,7 +213,7 @@ function AuthSection({
               autoComplete="off"
               value={secret}
               placeholder="paste the token"
-              disabled={disabled}
+              disabled={pending}
               onValueChange={(value) => {
                 onSecretChange(value)
                 onChange({ ...draft, introspected: false })
@@ -255,10 +256,10 @@ function ToolsSection({
   checking,
   checkError,
   onCheck,
-  disabled,
+  pending,
 }: Pick<
   SourceFormProps,
-  'draft' | 'tools' | 'onToolsChange' | 'checking' | 'checkError' | 'onCheck' | 'disabled'
+  'draft' | 'tools' | 'onToolsChange' | 'checking' | 'checkError' | 'onCheck' | 'pending'
 >) {
   const [term, setTerm] = useState('')
   const enabled = tools.filter((tool) => tool.enabled).length
@@ -277,7 +278,10 @@ function ToolsSection({
         <Button
           variant="secondary"
           size="small"
-          disabled={disabled || checking || !canCheck(draft)}
+          disabled={pending || checking}
+          disabledReason={
+            canCheck(draft) ? undefined : 'Enter the server address or command first.'
+          }
           onClick={onCheck}
         >
           {checking ? 'Checking…' : draft.introspected ? 'Check again' : 'Check connection'}
@@ -324,7 +328,7 @@ function ToolsSection({
                           id={`mcp-tool-${tool.name}`}
                           aria-label={`Enable ${tool.name}`}
                           checked={tool.enabled}
-                          disabled={disabled}
+                          disabled={pending}
                           onCheckedChange={(checked) => toggle(tool.name, checked === true)}
                         />
                       </span>
@@ -349,7 +353,7 @@ function AccessSection({
   groupIds,
   onGroupIdsChange,
   partialGroupIds = [],
-  disabled,
+  pending,
 }: Pick<
   SourceFormProps,
   | 'draft'
@@ -358,7 +362,7 @@ function AccessSection({
   | 'groupIds'
   | 'onGroupIdsChange'
   | 'partialGroupIds'
-  | 'disabled'
+  | 'pending'
 >) {
   const [term, setTerm] = useState('')
   const toggle = (id: string) =>
@@ -369,9 +373,9 @@ function AccessSection({
     .filter((id) => !groupIds.includes(id))
     .map((id) => groups?.find((group) => group.id === id)?.name ?? id)
   const summary = groupIds.length
-    ? `${groupIds.length} ${groupIds.length === 1 ? 'group' : 'groups'}`
+    ? pluralize(groupIds.length, 'group')
     : partial.length
-      ? `${partial.length} ${partial.length === 1 ? 'group' : 'groups'} with some tools`
+      ? `${pluralize(partial.length, 'group')} with some tools`
       : signsInPerUser(draft)
         ? 'everyone'
         : 'admins only'
@@ -418,14 +422,14 @@ function AccessSection({
                         <Button
                           variant={added ? 'primary' : 'secondary'}
                           size="small"
-                          disabled={disabled}
+                          disabled={pending}
                           onClick={() => toggle(group.id)}
                         >
                           {added ? 'Added' : 'Add'}
                         </Button>
                       }
                     >
-                      {group.member_count} {group.member_count === 1 ? 'member' : 'members'}
+                      {pluralize(group.member_count, 'member')}
                     </BuilderItem>
                   )
                 })
@@ -441,7 +445,7 @@ function AccessSection({
 export function SourceForm(props: SourceFormProps) {
   return (
     <>
-      <ConnectionSection draft={props.draft} onChange={props.onChange} disabled={props.disabled} />
+      <ConnectionSection draft={props.draft} onChange={props.onChange} pending={props.pending} />
       <AuthSection {...props} />
       <ToolsSection {...props} />
       <AccessSection {...props} />

@@ -76,9 +76,11 @@ from app.marketplace_server.router import (
     marketplace_zip,
 )
 from app.resource_types import ResourceType
+from app.api.knowledge_search import knowledge_search
+from app.api.library import add_library_membership, get_library, get_library_item, remove_library_membership
 from app.api.library_collection import get_collection_facts, get_collection_page
 from app.api.library_collection_file import get_collection_file_graph
-from app.web.router import library_facet_search
+from app.web.server_routes import library_facet_search
 
 
 def test_get_current_user_is_not_a_coroutine_function():
@@ -180,6 +182,11 @@ _OFFLOADED_API_HANDLERS = [
     get_collection_page,
     get_collection_facts,
     get_collection_file_graph,
+    get_library,
+    get_library_item,
+    add_library_membership,
+    remove_library_membership,
+    knowledge_search,
 ]
 
 

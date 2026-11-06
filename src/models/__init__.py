@@ -13,11 +13,14 @@ from src.models.access_policy_revisions import AccessPolicyRevision
 from src.models.admin_queue_notification_state import AdminQueueNotificationState
 from src.models.agent_notify_outbox import AgentNotifyOutbox
 from src.models.agent_credentials import AgentCredential
+from src.models.agent_exchanges import AgentChannel, AgentExchange, AgentExchangePolicy, AgentThreadWatch
+from src.models.agent_handoffs import AgentHandoff
 from src.models.agent_execution_profiles import AgentExecutionProfile
 from src.models.agent_avatars import AgentAvatar
 from src.models.agent_instruction_revisions import AgentInstructionRevision
 from src.models.agent_pauses import AgentPause
 from src.models.agent_run_shadows import AgentRunShadow
+from src.models.agent_settings_versions import AgentPriorities, AgentSettingsVersion
 from src.models.agent_questions import AgentContact, AgentQuestion
 from src.models.cant_answer_reports import CantAnswerReport
 from src.models.agent_tasks import AgentTask, AgentTaskRun
@@ -70,11 +73,23 @@ from src.models.audit import AuditLog
 from src.models.chat import ChatMessage, ChatSession, UserWorkdir
 from src.models.chat_channels import (
     ChatChannel,
+    ChatChannelArtifactGrant,
+    ChatChannelContextBlock,
+    ChatChannelContextPolicy,
+    ChatChannelContribution,
+    ChatChannelContributionGuardRail,
+    ChatChannelContributionUse,
+    ChatChannelGuardRail,
+    ChatChannelGuardRailQuestion,
+    ChatChannelInvitation,
     ChatChannelMember,
+    ChatChannelMemberGuardRail,
+    ChatChannelMemberRequest,
     ChatChannelMessage,
     ChatChannelReadMark,
     ChatChannelScopeItem,
     ChatChannelThread,
+    ChatChannelToolCall,
     ChatChannelTurn,
 )
 from src.models.chat_broker_tickets import ChatBrokerTicket
@@ -121,6 +136,7 @@ from src.models.graph_collection_stats import (
     NodeCollectionTypeCounts,
 )
 from src.models.graph import Claim, Correction, Edge, Node, NodeAlias, NodeAliasFileSource, NodeAliasSource, IngestRun
+from src.models.graph_merge import GraphMergeLog, GraphMergeRetainedClaim
 from src.models.facts_llm_cache import FactsLlmCache
 from src.models.google_group_sync_state import GoogleGroupSyncState
 from src.models.directory import OrgSource, UserOrgAttributes
@@ -321,6 +337,8 @@ from src.models.workflows import (
 from src.models.ui_preview_feedback import UiPreviewFeedback
 
 __all__ = [
+    "GraphMergeLog",
+    "GraphMergeRetainedClaim",
     "Workflow",
     "WorkflowActivation",
     "WorkflowApproval",
@@ -360,12 +378,18 @@ __all__ = [
     "AccessPolicyRevision",
     "Agent",
     "AgentArtifact",
+    "AgentChannel",
     "AgentCredential",
+    "AgentExchange",
+    "AgentExchangePolicy",
+    "AgentHandoff",
+    "AgentThreadWatch",
     "AgentExecutionProfile",
     "AgentContact",
     "AgentAvatar",
     "AgentPause",
     "AgentRunShadow",
+    "AgentSettingsVersion",
     "AgentQuestion",
     "CantAnswerReport",
     "AgentTask",
@@ -419,11 +443,23 @@ __all__ = [
     "ChatOwner",
     "ChatTurn",
     "ChatChannel",
+    "ChatChannelArtifactGrant",
+    "ChatChannelContextBlock",
+    "ChatChannelContextPolicy",
+    "ChatChannelContribution",
+    "ChatChannelContributionGuardRail",
+    "ChatChannelContributionUse",
+    "ChatChannelGuardRail",
+    "ChatChannelGuardRailQuestion",
+    "ChatChannelInvitation",
     "ChatChannelMember",
+    "ChatChannelMemberGuardRail",
+    "ChatChannelMemberRequest",
     "ChatChannelMessage",
     "ChatChannelReadMark",
     "ChatChannelScopeItem",
     "ChatChannelThread",
+    "ChatChannelToolCall",
     "ChatChannelTurn",
     "ChatUpload",
     "ChatUploadConversion",

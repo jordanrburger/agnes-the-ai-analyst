@@ -108,7 +108,12 @@ if [ "${1:-}" = "compose" ]; then
             else
                 printf 'app\nscheduler\n'
             fi
+            [ "${FAKE_HAS_MIGRATE:-0}" = "1" ] && printf 'migrate\npostgres\n'
             exit 0
+            ;;
+        run)
+            echo "migration-output-marker"
+            exit "${FAKE_MIGRATE_RC:-0}"
             ;;
         ps)
             echo "${FAKE_RUNNING_CID:-runningcid123}"
@@ -1036,6 +1041,55 @@ run_caddy_scenario S $'# caddyfile current\n'
 grep -qF -- "--force-recreate caddy" "$transcript" \
     && fail "S: a caddy already serving the host Caddyfile must be left alone"
 echo "OK: S — a caddy serving the host Caddyfile is left alone"
+rm -rf "$tmp"
+
+run_scenario P
+run_premigrate_tick() {
+    rc=0
+    : > "$transcript"
+    : > "$curl_called_file"
+    TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
+        READYZ_STATE_DIR="$readyz_state_dir" \
+        FAKE_TOPOLOGY=single \
+        FAKE_HAS_MIGRATE=1 \
+        WEBHOOK_URL="http://hook.invalid/x" \
+        PATH="$fake_bin:$PATH" \
+        "$@" bash "$sandboxed" || rc=$?
+}
+marker="$tmp/opt/agnes/.agnes-premigrate-failed"
+
+run_premigrate_tick env FAKE_MIGRATE_RC=1
+[ "$rc" -ne 0 ] || fail "P1: a failed pre-migration must end the tick non-zero"
+grep -qF "docker compose run --rm --no-deps -T migrate" "$transcript" \
+    || fail "P1: the new image must be pre-migrated in a one-off migrate container"
+grep -qF "docker compose up -d --no-recreate --wait postgres" "$transcript" \
+    || fail "P1: Postgres must be brought up without recreating it before the pre-migration"
+grep -E "^docker compose up -d( |$)" "$transcript" | grep -vF -- "--no-recreate --wait postgres" | grep -q . \
+    && fail "P1: a failed pre-migration must not recreate any container"
+grep -q "curl-called" "$curl_called_file" \
+    || fail "P1: a failed pre-migration must alert"
+[ "$(cat "$marker" 2>/dev/null)" = "sha256:newimage000" ] \
+    || fail "P1: the failed image id must be recorded"
+grep -q "migration-output-marker" "$transcript" \
+    && fail "P1: the migration output must stay out of the tick log and the alert"
+[ -f "$tmp/opt/agnes/.agnes-premigrate-failed.log" ] \
+    || fail "P1: the migration output must be kept on the VM"
+
+run_premigrate_tick env FAKE_MIGRATE_RC=0
+grep -qF "docker compose run" "$transcript" \
+    && fail "P2: the image whose pre-migration failed must not be retried"
+grep -qF "docker compose up -d" "$transcript" \
+    && fail "P2: the stack stays on the previous image while the failed image is held"
+grep -q "curl-called" "$curl_called_file" \
+    && fail "P2: a held image must not alert again"
+
+run_premigrate_tick env FAKE_MIGRATE_RC=0 FAKE_TAG_ID=sha256:fixedimage000
+grep -qF "docker compose run --rm --no-deps -T migrate" "$transcript" \
+    || fail "P3: a new image must be pre-migrated again"
+grep -qF "docker compose up -d" "$transcript" \
+    || fail "P3: a successful pre-migration must go on to the recreate"
+[ -e "$marker" ] && fail "P3: a successful pre-migration must clear the failure marker"
+echo "OK: P — a failed pre-migration holds the running stack, alerts once, and a new image retries"
 rm -rf "$tmp"
 
 echo "OK"

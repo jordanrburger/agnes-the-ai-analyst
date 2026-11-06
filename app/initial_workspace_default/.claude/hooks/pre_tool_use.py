@@ -198,6 +198,11 @@ ARTIFACT_WRITE_PROMPT_PREFIXES = (
     "agnes artifact decision update",
     "agnes artifact decision delete",
     "agnes artifact decision suggest",
+    "agnes artifact space curate",
+    "agnes artifact space enable",
+    "agnes artifact space disable",
+    "agnes artifact space add",
+    "agnes artifact space remove",
     "agnes artifact access-requests approve",
     "agnes artifact access-requests decline",
 )

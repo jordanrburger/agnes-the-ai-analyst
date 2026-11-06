@@ -295,6 +295,7 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "memory_detection_runs_repo() is PG-only (A3 ratchet) -- DuckDB has no "
         "implementation to resolve; see src/repositories/memory_detection_runs_pg.py"
     ),
+    "GET /api/memory/curated-questions": "reads Postgres-only open questions; DuckDB answers the typed 501",
     "GET /api/memory/signals": "memory_signals is a Postgres-only table; DuckDB answers the typed 501",
     "GET /api/memory/proposals": "improvement_proposals is a Postgres-only table; DuckDB answers the typed 501",
     "GET /api/memory/items": "memory_items is a Postgres-only table; DuckDB answers the typed 501",
@@ -317,6 +318,10 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/admin/issues": ("the issue queue reads `issue_reports`, a PG-only table (issue reporting step 1)"),
     "GET /api/issues/assigned": (
         "the responder queue reads `issue_reports`, a PG-only table; Postgres answers 404 while responder queues are off"
+    ),
+    "GET /api/issues/shared": (
+        "the reports shared with the caller read `issue_participants`, a PG-only table; Postgres answers 404 while "
+        "participants are off"
     ),
     # LLM observability read surfaces (design 2026-09-08 §3.4/§3.5) —
     # parameter-free (every query param has a default) and each resolves a

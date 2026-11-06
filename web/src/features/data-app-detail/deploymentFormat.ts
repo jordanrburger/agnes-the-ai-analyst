@@ -1,4 +1,5 @@
 import type { DataAppDeployment } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 export type DeployFinding = { rule_id?: string; message?: string; path?: string; lineno?: number }
 export type DeployCheckReport = {
@@ -33,7 +34,7 @@ export function summarizeDeployCheck(report: DeployCheckReport | undefined): Dep
   }))
   if (count === 0) return { sentence: 'Deploy check passed - no findings', findings }
   return {
-    sentence: `Deploy check found ${count} ${count === 1 ? 'problem' : 'problems'}`,
+    sentence: `Deploy check found ${pluralize(count, 'problem')}`,
     findings,
   }
 }

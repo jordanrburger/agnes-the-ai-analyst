@@ -45,7 +45,9 @@ from app.web.admin_nav import (
 )
 from app.web.spa import load_spa_routes
 
-ROUTER_SRC = Path("app/web/router.py").read_text(encoding="utf-8")
+pytestmark = pytest.mark.usefixtures("server_rail")
+
+ROUTER_SRC = Path("app/web/server_routes.py").read_text(encoding="utf-8")
 # Admin pages whose routes are NOT declared in the web router. `/admin/chat` is
 # a content-negotiated JSON/HTML route on a router with its own
 # `prefix="/admin/chat"`, so neither `_ROUTE_RE` nor the path literal appears
@@ -322,15 +324,32 @@ class TestAdminNavDoesNotCollapse:
         exit_rule = RAIL_CSS.split('html[data-ui-layout="rail"] .rail-i.rail-exit {', 1)[1].split("}", 1)[0]
         assert "margin" not in exit_rule, "Exit admin must take the same room as New chat, or Search moves"
 
-    def test_the_brand_in_admin_mode_leads_to_the_admin_overview(self, seeded_app, monkeypatch) -> None:
+    def test_the_brand_in_admin_mode_leads_home(self, seeded_app, monkeypatch) -> None:
         monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
         c = seeded_app["client"]
         headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
         admin_text = c.get("/admin/users", headers=headers).text
-        assert '<a class="rail-logo" href="/admin" aria-label="Admin overview">' in admin_text
+        logo = admin_text.split('class="rail-logo"', 1)[1][:200]
+        assert 'href="/admin"' not in logo
+        assert 'aria-label="Home"' in logo
+        assert "rail-logo-sub" not in admin_text
+
+    def test_admin_rail_drops_inbox_and_api_docs(self, seeded_app, monkeypatch) -> None:
+        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
+        c = seeded_app["client"]
+        headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+        admin_text = c.get("/admin/users", headers=headers).text
+        assert 'id="nav-notifications"' not in admin_text
+        assert 'id="railDocsTrigger"' not in admin_text
+        assert 'id="rail-api-docs" href="/documentation/api"' in admin_text
+
+    def test_app_rail_has_no_admin_row(self, seeded_app, monkeypatch) -> None:
+        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
+        c = seeded_app["client"]
+        headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
         lib_text = c.get("/library", headers=headers).text
-        assert 'class="rail-logo" href="/admin"' not in lib_text
-        assert 'aria-label="Home"' in lib_text.split('class="rail-logo"', 1)[1][:200]
+        assert re.search(r'class="rail-i[^"]*" href="/admin"', lib_text) is None
+        assert 'id="rail-admin-link"' in lib_text
 
     def test_per_section_disclosure_survives(self, seeded_app) -> None:
         """Only the WHOLE-COLUMN collapse went. A section still opens and
@@ -717,13 +736,13 @@ def test_attention_counts_land_on_the_row_that_opens_the_queue():
 def test_only_decisions_waiting_on_an_admin_are_counted():
     from app.services.admin_dashboard import ResolvedSignal
     from app.web.admin_signals import ZONE_NEEDS_YOU, Signal
-    from app.web.router import _admin_nav_attention
+    from app.web.chrome_state import admin_nav_attention
 
     def resolved(key, severity, href, count, failed=False):
         signal = None if failed else Signal(count=count, href=href, blurb="")
         return ResolvedSignal(key=key, title=key, zone=ZONE_NEEDS_YOU, severity=severity, signal=signal, failed=failed)
 
-    counts = _admin_nav_attention(
+    counts = admin_nav_attention(
         {
             "needs_you": [
                 resolved("memory", "action", "/admin/improvement", 3),
@@ -885,11 +904,11 @@ class TestImprovementSectionRendering:
 
 class TestCuratorImprovementEntry:
     def _decide(self, monkeypatch, *, admin, reachable, user=None):
-        from app.web.router import _memory_review_nav_enabled
+        from app.web.chrome_state import memory_review_nav_enabled
 
         monkeypatch.setattr("app.auth.access.is_admin_session", lambda u: admin)
         monkeypatch.setattr("src.corporate_memory.curation.memory_review_reachable", lambda u: reachable)
-        return _memory_review_nav_enabled({"id": "u1"} if user is None else user)
+        return memory_review_nav_enabled({"id": "u1"} if user is None else user)
 
     def test_a_curator_gets_the_entry(self, monkeypatch) -> None:
         assert self._decide(monkeypatch, admin=False, reachable=True) is True
@@ -901,16 +920,16 @@ class TestCuratorImprovementEntry:
         assert self._decide(monkeypatch, admin=True, reachable=True) is False
 
     def test_no_user_gets_nothing(self, monkeypatch) -> None:
-        from app.web.router import _memory_review_nav_enabled
+        from app.web.chrome_state import memory_review_nav_enabled
 
-        assert _memory_review_nav_enabled(None) is False
+        assert memory_review_nav_enabled(None) is False
 
     def test_a_failing_lookup_hides_the_entry(self, monkeypatch) -> None:
-        from app.web.router import _memory_review_nav_enabled
+        from app.web.chrome_state import memory_review_nav_enabled
 
         def boom(user):
             raise RuntimeError("down")
 
         monkeypatch.setattr("src.corporate_memory.curation.memory_review_reachable", boom)
         monkeypatch.setattr("app.auth.access.is_admin_session", lambda u: False)
-        assert _memory_review_nav_enabled({"id": "u1"}) is False
+        assert memory_review_nav_enabled({"id": "u1"}) is False

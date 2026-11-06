@@ -1,6 +1,11 @@
 import { Tooltip } from '@keboola/design'
 import { Lock } from '@keboola/design/icons'
-import { displayName, isOrganizationOwner, ORGANIZATION_OWNER } from './display'
+import {
+  displayName,
+  isOrganizationOwner,
+  ORGANIZATION_OWNER,
+  publishedByOrganization,
+} from './display'
 import { Fragment, type MouseEvent, type ReactNode } from 'react'
 import {
   AccessCell,
@@ -19,6 +24,7 @@ import {
   type DisplayField,
   type KindGlyphProps,
   type OverflowMenuItem,
+  type TrustLevel,
   shortDate,
   toDate,
 } from '../../patterns'
@@ -27,6 +33,7 @@ import { McpIcon, mcpLogoSrc } from '../mcp-sources/McpIcon'
 import { accessLabel, accessProps, canMakePrivate, inReview, ownerLine } from './sharing'
 import { isChild, isFolder, isMovable, signInState, type Entry, type ViewId } from './types'
 import { formatAbsolute } from '../../patterns/timeFormat'
+import { pluralize } from '../../patterns/pluralize'
 
 type FieldId =
   | 'kind'
@@ -207,6 +214,7 @@ const setBySelf = (entry: Entry) =>
   entry.page.visibility === 'private'
 function trustText(entry: Entry, showUnverified: boolean): string {
   const { page } = entry
+  if (publishedByOrganization(entry)) return 'Organization'
   if (page.verified) return 'Verified'
   if (showUnverified && page.trust_level === 'unverified') return 'Community'
   return ''
@@ -357,14 +365,10 @@ const FIELD_COLUMNS: Record<FieldId, FieldColumn> = {
   items: { width: '120px', text: (entry) => entry.page.meta_text },
   trust: {
     width: '130px',
-    text: (entry, ctx) =>
-      trustText(entry, ctx.showUnverifiedTrust) ||
-      (entry.page.trust_level === 'org' ? 'Organization' : ''),
+    text: (entry, ctx) => trustText(entry, ctx.showUnverifiedTrust),
     cell: (entry, ctx) =>
       trustText(entry, ctx.showUnverifiedTrust) ? (
         <TrustBadge entry={entry} showUnverified={ctx.showUnverifiedTrust} />
-      ) : entry.page.trust_level === 'org' ? (
-        muted('Organization')
       ) : (
         muted('—')
       ),
@@ -423,6 +427,9 @@ const FIELD_COLUMNS: Record<FieldId, FieldColumn> = {
 
 const AGENTS_COLUMN_WIDTH = '160px'
 
+const shownOnly = (covered: ReadonlySet<string>, shown: ReadonlySet<string>) =>
+  new Set([...covered].filter((key) => shown.has(key)))
+
 export function makeColumns(ctx: ColumnContext): Column<Entry>[] {
   const present = ctx.fields.filter((key): key is FieldId => {
     const field = FIELD_COLUMNS[key as FieldId]
@@ -434,7 +441,9 @@ export function makeColumns(ctx: ColumnContext): Column<Entry>[] {
       id: 'name',
       header: 'Name',
       className: 'tw:w-full',
-      cell: (entry) => <NameCell entry={entry} ctx={ctx} covered={covered} />,
+      cell: (entry, shown) => (
+        <NameCell entry={entry} ctx={ctx} covered={shownOnly(covered, shown)} />
+      ),
     },
   ]
   for (const key of FIELD_ORDER) {
@@ -495,7 +504,7 @@ export function cardKind(entry: Entry): string {
   }
   if (entry.section.key === 'plugin') {
     const n = entry.page.skill_count
-    return n ? `Bundle of ${n} ${n === 1 ? 'skill' : 'skills'}` : 'Bundle of skills'
+    return n ? `Bundle of ${pluralize(n, 'skill')}` : 'Bundle of skills'
   }
   return kindText(entry)
 }
@@ -537,7 +546,8 @@ export function cardAttention(entry: Entry): string {
   return signIn && signIn !== 'connected' ? SIGN_IN_WORDS[signIn] : ''
 }
 
-function trustLevel(entry: Entry, showUnverified: boolean): 'verified' | 'community' | null {
+function trustLevel(entry: Entry, showUnverified: boolean): TrustLevel | null {
+  if (publishedByOrganization(entry)) return 'org'
   if (entry.page.verified) return 'verified'
   if (entry.page.owner_label === 'You' || ownsIt(entry)) return null
   if (showUnverified && entry.page.trust_level === 'unverified') return 'community'
@@ -628,7 +638,7 @@ export function card(ctx: ColumnContext) {
               <AppLink href={ctx.detailsHref(entry)} data-card-title {...detailsLink(entry, ctx)}>
                 {displayName(entry)}
               </AppLink>
-              {trust === 'verified' && <AuthorTrust level="verified" iconOnly />}
+              {trust && trust !== 'community' && <AuthorTrust level={trust} iconOnly />}
             </span>
             <span className="library-card__line" title={cardLine(entry)}>
               {cardLine(entry)}

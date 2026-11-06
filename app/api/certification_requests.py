@@ -14,6 +14,7 @@ from app.artifacts import access as artifact_access
 from src.artifacts import certification_prefill
 from app.auth.access import is_admin_session, require_admin
 from app.auth.dependencies import _get_db, get_current_user, require_person_credential
+from app.cursor import MAX_INT4
 from app.services.admin_queue_notify import refreshes_admin_queue
 from src.repositories import (
     artifacts_repo,
@@ -31,6 +32,9 @@ from src.semantic.metric_approval import evaluate_approval, policy_fields
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["certification-requests"], dependencies=[Depends(require_metric_governance)])
+admin_router = APIRouter(
+    tags=["certification-requests"], dependencies=[Depends(require_admin), Depends(require_metric_governance)]
+)
 
 RESOLUTION_KINDS = ("approved_metric", "certified_query", "duplicate", "declined")
 MAX_SUGGESTIONS = 10
@@ -38,7 +42,7 @@ MAX_SUGGESTIONS = 10
 
 class OccurrenceBody(BaseModel):
     artifact_id: str = Field(min_length=1, max_length=200)
-    version_number: int | None = Field(default=None, ge=1)
+    version_number: int | None = Field(default=None, ge=1, le=MAX_INT4)
     query_name: str | None = Field(default=None, max_length=200)
     result_id: str | None = Field(default=None, max_length=200)
 
@@ -434,7 +438,7 @@ def vote_certification_request(
     return _redacted(repo.get(request_id), user, artifact_access.human_id(user))
 
 
-@router.get("/api/admin/certification-requests", response_model=CertificationRequestList)
+@admin_router.get("/api/admin/certification-requests", response_model=CertificationRequestList)
 def list_certification_requests(
     status: Literal["open", "resolved", "all"] = Query("open"),
     repo: Any = Depends(_admin_repo),
@@ -522,7 +526,7 @@ def _notify_resolution(row: dict[str, Any], repo: Any, kind: str, ref: str | Non
         logger.warning("certification request notification dropped for %s", row.get("id"), exc_info=True)
 
 
-@router.post("/api/admin/certification-requests/{request_id}/resolve", response_model=CertificationRequestAdmin)
+@admin_router.post("/api/admin/certification-requests/{request_id}/resolve", response_model=CertificationRequestAdmin)
 @refreshes_admin_queue
 def resolve_certification_request(
     request_id: str,

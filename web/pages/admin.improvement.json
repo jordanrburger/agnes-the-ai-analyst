@@ -5,16 +5,13 @@
   },
   "route": {
     "spa": true,
-    "legacy": false,
     "title": "Improvement",
     "chrome": "admin",
     "guard": "corporate_memory_v2",
     "admin": false,
     "access": "memory_proposal_reviewer",
-    "section_tabs": true
+    "section_tabs": true,
+    "redirect": "improvement_into_knowledge"
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": []
-  }
+  "gate": {}
 }

@@ -178,10 +178,15 @@ export function RailAccount({
         </button>
         <div className="app-user-menu-panel" id="userMenuPanel" role="menu" {...account.panel}>
           <div className="app-user-menu-header">
-            {user.name ? <div className="app-user-menu-name">{user.name}</div> : null}
+            {user.name ? (
+              <div className="app-user-menu-name">
+                <span className="app-user-menu-name-txt">{user.name}</span>
+                {user.admin ? <span className="app-user-menu-role">Admin</span> : null}
+              </div>
+            ) : null}
             <div className="app-user-menu-email">
               {user.email}
-              {user.admin ? <span className="app-user-menu-role">Admin</span> : null}
+              {user.admin && !user.name ? <span className="app-user-menu-role">Admin</span> : null}
             </div>
           </div>
           {user.admin ? (
@@ -360,6 +365,17 @@ export function RailAccount({
               News
             </MenuLink>
           ) : null}
+          {user.admin ? (
+            <MenuLink
+              className="rail-help-item"
+              icon="doc"
+              href="/documentation/api"
+              id="rail-api-docs"
+              active={path.startsWith('/documentation/api')}
+            >
+              API docs
+            </MenuLink>
+          ) : null}
           <button
             type="button"
             className="rail-help-item has-ico rail-help-shortcuts"
@@ -383,7 +399,8 @@ export function RailAccount({
                 role="menuitem"
                 id="rail-show-setup"
                 aria-controls={cards.setupCard ? 'rail-setupchain-panel' : 'admin-setup'}
-                onClick={() => {
+                onClick={(e) => {
+                  e.stopPropagation()
                   help.close()
                   cards.showSetup()
                 }}
@@ -409,8 +426,23 @@ export function RailAccount({
           ) : null}
           {nav.can.look_next ? (
             <>
-              <div className="rail-help-sep rail-help-foot-sep" role="separator" />
-              <RailFooter nav={nav} />
+              <a
+                className="rail-help-item has-ico"
+                role="menuitem"
+                id="rail-privacy"
+                {...(nav.footer?.privacy_url
+                  ? { href: nav.footer.privacy_url, target: '_blank', rel: 'noopener' }
+                  : { href: '/privacy', 'data-open-modal': 'privacy-modal' })}
+              >
+                <MenuIcon name="lock" />
+                <span>Privacy</span>
+              </a>
+              {nav.user.admin ? (
+                <>
+                  <div className="rail-help-sep rail-help-foot-sep" role="separator" />
+                  <RailFooter />
+                </>
+              ) : null}
             </>
           ) : null}
         </div>

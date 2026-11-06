@@ -1,0 +1,22 @@
+{
+  "apply": [
+    "0483_artifact_page_aliases",
+    "0484_artifact_page_comments",
+    "0460_personal_agent_about",
+    "0461_agent_task_wait",
+    "0462_agent_settings_versions",
+    "0463_agent_exchanges",
+    "0465_agent_exchange_approval",
+    "0466_artifact_space_rename",
+    "0467_home_pin_kind",
+    "0468_data_app_user_tags",
+    "0469_llm_calls_route_hop",
+    "0470_issue_comment_author_team",
+    "0471_ops_turn_outcomes_daily",
+    "0472_channel_shared_context",
+    "0473_home_pin_metric_kind",
+    "0474_shared_knowledge_reads",
+    "0475_graph_merge_log"
+  ],
+  "stamp": "0485_artifact_page_metadata"
+}

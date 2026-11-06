@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 from pathlib import Path
 from unittest.mock import patch
 
@@ -52,10 +53,10 @@ def test_dry_run_prints_the_estimate_and_never_builds_an_extractor(seeded_app_bo
             ["--purpose", "session_facets", "--model", "claude-haiku-5-5", "--sample", "20", "--dry-run"]
         )
 
-    out = capsys.readouterr().out
+    estimate = json.loads(capsys.readouterr().out)
     assert code == 0
-    assert "sample size: 20" in out
-    assert "estimated cost for 20 conversations: $" in out
+    assert (estimate["requested"], estimate["comparable"], estimate["billed_models"]) == (20, 0, ["claude-haiku-5-5"])
+    assert estimate["recorded_calls_30d"] == 1
 
 
 def test_unsupported_purpose_is_refused(capsys):

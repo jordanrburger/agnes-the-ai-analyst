@@ -88,3 +88,21 @@ def test_device_token_cap_refuses_a_new_device_and_replaces_a_known_one(seeded_a
     assert not _active(first_d1)
     assert _active(second_d1)
     assert _active(general)
+
+
+def test_device_token_cap_ignores_expired_rows(seeded_app_both):
+    from src.repositories import access_token_repo
+
+    for n in range(2):
+        access_token_repo().create(
+            id=str(uuid.uuid4()),
+            user_id="analyst1",
+            name=f"legacy-{n}",
+            token_hash=uuid.uuid4().hex,
+            prefix="legacy00",
+            expires_at=datetime.now(UTC) - timedelta(minutes=1),
+            scopes="telemetry",
+        )
+    assert _device_token("telemetry · d1", cap=2)[1] == 0
+    assert _device_token("telemetry · d2", cap=2)[1] == 0
+    assert _device_token("telemetry · d3", cap=2)[1] is None

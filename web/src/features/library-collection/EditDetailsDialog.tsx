@@ -49,7 +49,11 @@ export const EditDetailsDialog = ({ page, onClose, onSave }: EditDetailsDialogPr
           <Button variant="invisible" onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <Button disabled={busy || name.trim() === ''} onClick={() => void save()}>
+          <Button
+            disabled={busy}
+            disabledReason={name.trim() === '' ? 'Enter a name.' : undefined}
+            onClick={() => void save()}
+          >
             {busy ? 'Saving…' : 'Save changes'}
           </Button>
         </>

@@ -22,10 +22,11 @@ import {
   type KnowledgeMapLink,
   type KnowledgeMapNode,
   type KnowledgeMapPanel,
+  type KnowledgeMapView,
 } from '../../patterns'
 import { askAgnes } from '../../patterns/askHandoff'
 import { useMotionEnv } from '../../patterns/motion'
-import { toast } from '../../patterns/toast'
+import { copyText } from '../../patterns/useCopy'
 import {
   claimsByDocument,
   documentLabel,
@@ -33,6 +34,8 @@ import {
   excerptAround,
   mergeMatches,
   groupConnections,
+  refusedByViewAs,
+  retryKnowledgeRead,
   pluralLabel,
   relationNote,
   sharedRelation,
@@ -48,8 +51,10 @@ import {
   type KnowledgeConnectionGroup,
   type KnowledgeNeighbourhood,
   type KnowledgeOverview,
+  type SourceRecord,
 } from './knowledge'
 import type { FacetParam } from './state'
+import { formatNumber } from '../../patterns/numberFormat'
 
 const FACET_OF_TYPE: Record<string, FacetParam> = {
   client: 'client',
@@ -60,8 +65,6 @@ const FACET_OF_TYPE: Record<string, FacetParam> = {
 
 const COLLAPSED_KEY = 'library-knowledge-map-collapsed'
 const STALE_MS = 5 * 60_000
-
-const fmt = new Intl.NumberFormat()
 
 export interface KnowledgeFolder {
   name: string
@@ -92,12 +95,14 @@ export function useKnowledge(api: ApiClient, enabled: boolean, entityId: string 
     queryFn: client.overview,
     enabled,
     staleTime: STALE_MS,
+    retry: retryKnowledgeRead,
   })
   const neighbourhood = useQuery({
     queryKey: KNOWLEDGE_KEYS.entity(entityId ?? ''),
     queryFn: () => client.neighbourhood(entityId!),
     enabled: enabled && entityId !== undefined,
     staleTime: STALE_MS,
+    retry: retryKnowledgeRead,
   })
   const claims = useQuery({
     queryKey: KNOWLEDGE_KEYS.claims(entityId ?? ''),
@@ -111,7 +116,7 @@ export function useKnowledge(api: ApiClient, enabled: boolean, entityId: string 
 type Knowledge = ReturnType<typeof useKnowledge>
 
 const summary = (overview: KnowledgeOverview) =>
-  `${fmt.format(overview.total)} entities and ${fmt.format(overview.relationships)} relationships found in the documents you can read.`
+  `${formatNumber(overview.total)} entities and ${formatNumber(overview.relationships)} relationships found in the sources you can read.`
 
 const mapLabel = (brand: string, overview: KnowledgeOverview | undefined) =>
   overview
@@ -121,16 +126,32 @@ const mapLabel = (brand: string, overview: KnowledgeOverview | undefined) =>
         .join(', ')}`
     : `Loading the map of what ${brand} knows`
 
+const VIEW_AS_MAP =
+  "The map isn't available while viewing as someone else. Their own view of it isn't affected. Exit view-as to see yours."
+const VIEW_AS_SEARCH = "Search isn't available while viewing as someone else."
+const VIEW_AS_CONNECTIONS = "Connections aren't available while viewing as someone else."
+
+function mapState(overview: KnowledgeOverview | undefined, error: unknown) {
+  if (overview || !error) return {}
+  return refusedByViewAs(error)
+    ? { blocked: VIEW_AS_MAP }
+    : { failed: 'The map could not be loaded. Reload the page to try again.' }
+}
+
 export function KnowledgeMapCard({
   brand,
   overview,
-  failed,
+  error,
   onDive,
+  view,
+  onViewChange,
 }: {
   brand: string
   overview: KnowledgeOverview | undefined
-  failed: boolean
+  error: unknown
   onDive: (entityId: string | null) => void
+  view: KnowledgeMapView
+  onViewChange: (view: KnowledgeMapView) => void
 }) {
   const [collapsed, setCollapsed] = useState(readCollapsed)
   return (
@@ -139,11 +160,11 @@ export function KnowledgeMapCard({
       meta={
         overview
           ? `${summary(overview)} Pick one to dive in.`
-          : 'Entities and relationships found in the documents you can read.'
+          : 'Entities and relationships found in the sources you can read.'
       }
       label={mapLabel(brand, overview)}
-      loading={!overview && !failed}
-      failed={failed ? 'The map could not be loaded. Reload the page to try again.' : undefined}
+      loading={!overview && !error}
+      {...mapState(overview, error)}
       nodes={overview?.nodes ?? []}
       links={overview?.links ?? []}
       groups={overview?.groups ?? []}
@@ -157,6 +178,8 @@ export function KnowledgeMapCard({
         writeCollapsed(next)
       }}
       height={340}
+      view={view}
+      onViewChange={onViewChange}
     />
   )
 }
@@ -181,6 +204,8 @@ interface ExplorerArgs {
   onBack: (steps: number) => void
   linkTo: (entityId: string) => string
   onClose: () => void
+  view: KnowledgeMapView
+  onViewChange: (view: KnowledgeMapView) => void
 }
 
 const SEARCH_DELAY_MS = 220
@@ -244,13 +269,11 @@ function useDebounced(value: string, delay: number) {
   return settled
 }
 
-async function copyLink(href: string, name: string) {
-  try {
-    await navigator.clipboard.writeText(href)
-    toast.success(`Link to ${name} copied`)
-  } catch {
-    toast.error('The link could not be copied. Copy it from the address bar instead.')
-  }
+function copyLink(href: string, name: string) {
+  return copyText(href, {
+    copied: `Link to ${name} copied`,
+    failed: 'The link could not be copied. Copy it from the address bar instead.',
+  })
 }
 
 export function KnowledgeExplorer({
@@ -266,6 +289,8 @@ export function KnowledgeExplorer({
   onBack,
   linkTo,
   onClose,
+  view,
+  onViewChange,
 }: ExplorerArgs) {
   const overview = knowledge.overview.data
   const neighbourhood = knowledge.neighbourhood.data
@@ -295,15 +320,18 @@ export function KnowledgeExplorer({
     queryFn: () => knowledge.client.search(term),
     enabled: term.length >= 2,
     staleTime: STALE_MS,
+    retry: retryKnowledgeRead,
   })
   const results = useMemo(() => {
     const wanted = query.trim()
     if (!wanted) return undefined
     return mergeMatches(wanted, overview?.nodes ?? [], term === wanted ? (found.data ?? []) : [])
   }, [query, term, found.data, overview])
-  const resultsNote = found.isError
-    ? 'Search could not reach everything Agnes knows, so only what is on the map is shown. Try again in a moment.'
-    : undefined
+  const resultsNote = refusedByViewAs(found.error)
+    ? VIEW_AS_SEARCH
+    : found.isError
+      ? 'Search could not reach everything Agnes knows, so only what is on the map is shown. Try again in a moment.'
+      : undefined
 
   const panels: KnowledgeMapPanel[] = []
   if (entityId) {
@@ -374,6 +402,7 @@ export function KnowledgeExplorer({
           neighbourhood={neighbourhood}
           neighbourhoodPending={knowledge.neighbourhood.isPending}
           neighbourhoodFailed={knowledge.neighbourhood.isError}
+          neighbourhoodBlocked={refusedByViewAs(knowledge.neighbourhood.error)}
           claims={knowledge.claims.data?.items}
           claimsMore={knowledge.claims.data?.more ?? false}
           claimsPending={knowledge.claims.isPending}
@@ -394,7 +423,11 @@ export function KnowledgeExplorer({
       title: claim.document.name ?? claim.document.path ?? 'Document',
       subtitle: folder ? `In ${folder.name}` : undefined,
       onClose: () => onOpenClaim(null),
-      content: <DocumentBody client={knowledge.client} claim={claim} folder={folder} />,
+      content: claim.source_record ? (
+        <SourceRecordBody record={claim.source_record} quote={claim.quote} />
+      ) : (
+        <DocumentBody client={knowledge.client} claim={claim} folder={folder} />
+      ),
     })
   }
 
@@ -416,6 +449,9 @@ export function KnowledgeExplorer({
       results={results}
       resultsNote={resultsNote}
       onAsk={(question) => askAgnes(question)}
+      view={view}
+      onViewChange={onViewChange}
+      {...mapState(overview, knowledge.overview.error)}
     />
   )
 }
@@ -426,6 +462,7 @@ function EntityBody({
   neighbourhood,
   neighbourhoodPending,
   neighbourhoodFailed,
+  neighbourhoodBlocked,
   claims,
   claimsMore,
   claimsPending,
@@ -441,6 +478,7 @@ function EntityBody({
   neighbourhood: KnowledgeNeighbourhood | undefined
   neighbourhoodPending: boolean
   neighbourhoodFailed: boolean
+  neighbourhoodBlocked: boolean
   claims: GraphClaim[] | undefined
   claimsMore: boolean
   claimsPending: boolean
@@ -509,6 +547,8 @@ function EntityBody({
       {facts.length > 0 && <FactList facts={facts} layout="columns" />}
       {neighbourhoodPending ? (
         <StateView state="loading" message="Loading connections" />
+      ) : neighbourhoodBlocked ? (
+        <StateView state="blocked" message={VIEW_AS_CONNECTIONS} />
       ) : neighbourhoodFailed ? (
         <StateView
           state="failed"
@@ -550,8 +590,8 @@ function EntityBody({
         title="Where it comes from"
         description={
           claimsMore
-            ? `The first ${claims?.length ?? 0} quotes from documents you can read. Open one to see it in context.`
-            : 'Quoted from documents you can read. Open a quote to see it in context.'
+            ? `The first ${claims?.length ?? 0} quotes from sources you can read. Open one to see it in context.`
+            : 'Quoted from sources you can read. Open a quote to see it in context.'
         }
       >
         {claimsPending ? (
@@ -562,7 +602,7 @@ function EntityBody({
             message="The sources could not be loaded. Close and reopen to try again."
           />
         ) : sources.length === 0 ? (
-          <StateView state="empty" message="No document you can read mentions it." />
+          <StateView state="empty" message="No source you can read mentions it." />
         ) : (
           <div className="knowledge-sources">
             {sources.map((source) => {
@@ -682,6 +722,19 @@ function ConnectionSection({
         </Button>
       )}
     </section>
+  )
+}
+
+function SourceRecordBody({ record, quote }: { record: SourceRecord; quote: string }) {
+  return (
+    <>
+      <KnowledgeMapExcerpt text={quote} quote={quote} />
+      {record.url && (
+        <Button asChild variant="secondary" size="small">
+          <AppLink href={record.url}>Open {record.kind}</AppLink>
+        </Button>
+      )}
+    </>
   )
 }
 

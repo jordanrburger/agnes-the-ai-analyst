@@ -782,6 +782,11 @@ def _decision_fields(ctx: _Ctx) -> None:
     if name and account:
         ctx.fact("Linked account", account)
     ctx.fact("Decided on", _str(ctx.get("decided_at")))
+    ctx.fact("Page", _str(ctx.get("page_id")))
+    if ctx.get("clear_page") is True:
+        ctx.fact("Removes the page", "yes")
+    if ctx.get("clear_version") is True:
+        ctx.fact("Removes the revision", "yes")
     n = _int(ctx.get("version_number"))
     ctx.fact("Version", str(n) if n is not None else None)
     threads = _list(ctx.get("source_thread_ids"))
@@ -1075,6 +1080,7 @@ _WEBHOOK_EVENTS = {
     "version": "a new version is published",
     "comment": "a comment is added or changed",
     "expiry": "its expiry reminder is due",
+    "engagement": "a measured visit ends",
 }
 #: What a webhook sends when the call names no events (the tool's default).
 _WEBHOOK_DEFAULT_EVENTS = ["read", "version", "comment"]
@@ -1221,6 +1227,7 @@ def _create(ctx: _Ctx) -> None:
     ctx.fact("Summary", _str(ctx.get("summary")))
     keywords = _list(ctx.get("keywords"))
     ctx.fact("Keywords", _names(keywords) if keywords else None)
+    _properties_fact(ctx)
     html, markdown = ctx.get("html"), ctx.get("markdown")
     source = ctx.get("markdown_source")
     if isinstance(markdown, str) and markdown:
@@ -1452,9 +1459,233 @@ def _workflow_update(ctx: _Ctx) -> None:
         ctx.fact("More changes", _bounded(f"and {outcome.omitted} more not listed here: {outcome.omitted_summary}"))
 
 
+def _page_target(ctx: _Ctx, action: str) -> None:
+    _resolve(ctx)
+    ctx.strong(action)
+    ctx.text(" in ")
+    ctx.target()
+    page_id = ctx.get("page_id")
+    from src.artifacts.pages import home_page_id
+
+    is_home = page_id == "home" or (ctx.artifact is not None and page_id == home_page_id(str(ctx.artifact["id"])))
+    ctx.fact("Page", "Homepage" if is_home else _str(page_id))
+
+
+def _page_content(ctx: _Ctx) -> None:
+    ctx.fact("Page title", _str(ctx.get("title")))
+    markdown, html, source = ctx.get("markdown"), ctx.get("html"), ctx.get("markdown_source")
+    if isinstance(html, str) and html.strip():
+        ctx.body = _excerpt(html, "html", "The page content")
+    if isinstance(source, str) and source.strip():
+        ctx.fact("Markdown companion", source[:1000])
+    if isinstance(markdown, str) and markdown.strip() and html is None and source is None:
+        ctx.body = _excerpt(markdown, "markdown", "The page content")
+    elif not (
+        markdown is None and isinstance(html, str) and html.strip() and isinstance(source, str) and source.strip()
+    ):
+        ctx.refuse("supply Markdown or HTML with a meaningful Markdown companion")
+
+
+def _properties_fact(ctx: _Ctx) -> None:
+    properties = ctx.get("properties")
+    if not isinstance(properties, dict):
+        return
+    text = json.dumps(properties, sort_keys=True, ensure_ascii=False, default=str)
+    ctx.fact("Properties", text[:500] + (" [truncated]" if len(text) > 500 else "") if properties else "Cleared")
+
+
+def _page_metadata(ctx: _Ctx) -> None:
+    _properties_fact(ctx)
+    ctx.fact("Summary", _str(ctx.get("summary")))
+    keywords = ctx.get("keywords")
+    if isinstance(keywords, list):
+        ctx.fact("Keywords", _names(_list(keywords)) if _list(keywords) else "None")
+
+
+def _page_create(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    ctx.strong("create a page")
+    ctx.text(" in ")
+    ctx.target()
+    _page_content(ctx)
+    _page_metadata(ctx)
+    ctx.note("The page shares its parent artifact's access permissions and has its own version history.")
+    parent = ctx.get("parent_page_id")
+    if parent is not None:
+        ctx.fact("Parent page", "Top level" if parent == "home" else _str(parent))
+
+
+def _page_publish(ctx: _Ctx) -> None:
+    _page_target(ctx, "publish a new page version")
+    _page_content(ctx)
+    base = _int(ctx.get("base_version"))
+    ctx.fact("Based on page version", str(base) if base is not None else None)
+    ctx.fact("Version note", _str(ctx.get("note")))
+    _page_metadata(ctx)
+    ctx.note("A stale base version is refused so a newer page revision is not overwritten.")
+
+
+def _section_replace(ctx: _Ctx) -> None:
+    _page_target(ctx, "replace one section of a page")
+    ctx.fact("Section", _str(ctx.get("section_id")))
+    ctx.fact("New page title", _str(ctx.get("title")))
+    read_hash = _str(ctx.get("expected_sha256"))
+    ctx.fact("Section as read", read_hash[:12] if read_hash else None)
+    ctx.get("idempotency_key")
+    markdown = ctx.get("markdown")
+    if isinstance(markdown, str) and markdown.strip():
+        ctx.body = _excerpt(markdown, "markdown", "The new section text")
+    else:
+        ctx.refuse("supply the new section text")
+    base = _int(ctx.get("base_version"))
+    ctx.fact("Based on page version", str(base) if base is not None else None)
+    ctx.fact("Version note", _str(ctx.get("note")))
+    _page_metadata(ctx)
+    ctx.note("Everything outside the section is kept as it is. A section that changed since it was read is refused.")
+
+
+def _convert_media(ctx: _Ctx) -> None:
+    _page_target(ctx, "move the inline media of a page into stored assets")
+    ctx.get("idempotency_key")
+    base = _int(ctx.get("base_version"))
+    ctx.fact("Based on page version", str(base) if base is not None else None)
+    ctx.fact("Version note", _str(ctx.get("note")))
+    ctx.note(
+        "Inline images and media are stored as assets and the page is published as one new revision. "
+        "Earlier revisions keep their inline media, so storage grows first. A stale base version is refused."
+    )
+
+
+def _page_trash(ctx: _Ctx) -> None:
+    _page_target(ctx, "move a page to the trash")
+    ctx.note(
+        "The page can be restored with the same identity and version history. The homepage cannot be removed here."
+    )
+
+
+def _page_move(ctx: _Ctx) -> None:
+    _page_target(ctx, "move a page")
+    parent = ctx.get("parent_page_id")
+    ctx.fact("New parent page", "Top level" if parent in (None, "home") else _str(parent))
+    position = ctx.get("position")
+    if isinstance(position, int) and not isinstance(position, bool):
+        ctx.fact("Position among siblings", str(position))
+    ctx.note("Only the page's place in the tree changes; its identity, content and version history stay.")
+
+
+def _page_restore(ctx: _Ctx) -> None:
+    _page_target(ctx, "restore a page")
+    ctx.note("The page returns with its existing identity and version history.")
+
+
+def _asset_delete(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    ctx.strong("delete an unused asset")
+    ctx.text(" of ")
+    ctx.target()
+    ctx.fact("Asset", _str(ctx.get("sha256")))
+    ctx.note("An asset no page uses is deleted after the grace period; one a page uses is refused.")
+
+
+def _space_set(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    enabled = ctx.get("enabled")
+    if enabled is None:
+        enabled = True
+    ctx.strong("enable Space status" if enabled is True else "disable Space status")
+    ctx.text(" for ")
+    ctx.target()
+    ctx.fact("Space", _on_off(enabled) or _raw(enabled))
+    ctx.note("The homepage keeps its content and sharing. Disabling requires an empty Space.")
+
+
+def _space_curate(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    ctx.strong("curate the Space")
+    ctx.text(" ")
+    ctx.target()
+    ctx.fact("Home Page mode", _str(ctx.get("home_mode")))
+    ctx.fact("Index layout", _str(ctx.get("index_layout")))
+    if ctx.get("navigation_enabled") is not None:
+        ctx.fact("Navigation header", "enabled" if ctx.get("navigation_enabled") else "disabled")
+    if ctx.get("map_initially_open") is not None:
+        ctx.fact("Space map on arrival", "open" if ctx.get("map_initially_open") else "closed")
+    ctx.fact("Base revision", _raw(ctx.get("base_revision")))
+    ctx.fact("Base incarnation", _str(ctx.get("base_incarnation")))
+    members = ctx.get("members")
+    if isinstance(members, list):
+        labels = [
+            f"{_other_artifact_label(ctx, row.get('id'))} ({row.get('group_label') or 'ungrouped'})"
+            for row in members[:20]
+            if isinstance(row, dict)
+        ]
+        ctx.fact("Ordered members", "; ".join(labels) if labels else "Empty Space")
+        if len(members) > 20:
+            ctx.note("Only the first 20 submitted members are shown; inspect Technical details for the complete order.")
+    ctx.note(
+        "Replaces the complete order and groups atomically. Independent sharing and authored document history stay unchanged."
+    )
+
+
+def _space_member_add(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    ctx.strong("add or reposition an artifact")
+    ctx.text(" in the Space ")
+    ctx.target()
+    ctx.fact("Member artifact", _other_artifact_label(ctx, ctx.get("member_id")))
+    position = _int(ctx.get("position"))
+    ctx.fact(
+        "Position",
+        str(position) if position is not None else "Append a new member; preserve an existing member's position",
+    )
+    ctx.note("Membership does not grant access to the member artifact. Its sharing stays independent.")
+
+
+def _space_member_remove(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    ctx.strong("remove a member")
+    ctx.text(" from the Space ")
+    ctx.target()
+    ctx.fact("Member artifact", _other_artifact_label(ctx, ctx.get("member_id")))
+    ctx.note("Only membership is removed. The member artifact and its sharing remain unchanged.")
+
+
+def _agent_content_grant(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    ctx.strong("allow an agent to edit content")
+    ctx.text(" in ")
+    ctx.target()
+    ctx.fact("Agent ID", _str(ctx.get("agent_id")))
+    ctx.note("Only the human artifact owner can grant this. The agent still needs ordinary read access.")
+    ctx.note("This permits content edits, not sharing, settings or granting access to others.")
+
+
+def _agent_content_revoke(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    ctx.strong("revoke an agent's content editing grant")
+    ctx.text(" for ")
+    ctx.target()
+    ctx.fact("Agent ID", _str(ctx.get("agent_id")))
+    ctx.note("Only the human artifact owner can revoke this grant. Ordinary read access is unchanged.")
+
+
 ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "decision_request_file": ("Draft a decision request", _decision_request_file),
     "workflow_update": ("Save a new workflow version", _workflow_update),
+    "artifact_page_create": ("Create an artifact page", _page_create),
+    "artifact_page_publish": ("Publish a page version", _page_publish),
+    "artifact_page_section_replace": ("Replace a page section", _section_replace),
+    "artifact_page_convert_media": ("Convert inline media of a page", _convert_media),
+    "artifact_page_trash": ("Move a page to the trash", _page_trash),
+    "artifact_page_restore": ("Restore a page", _page_restore),
+    "artifact_page_move": ("Move a page in the tree", _page_move),
+    "artifact_asset_delete": ("Delete an unused asset", _asset_delete),
+    "artifact_space_curate": ("Curate a Space", _space_curate),
+    "artifact_space_set": ("Change Space status", _space_set),
+    "artifact_space_member_add": ("Add or reposition a Space member", _space_member_add),
+    "artifact_space_member_remove": ("Remove a Space member", _space_member_remove),
+    "artifact_agent_content_grant": ("Grant agent content editing", _agent_content_grant),
+    "artifact_agent_content_revoke": ("Revoke agent content editing", _agent_content_revoke),
     "artifact_share": ("Share an artifact", _share),
     "artifact_unshare": ("Stop sharing an artifact", _unshare),
     "artifact_password": ("Set a link password", _password),

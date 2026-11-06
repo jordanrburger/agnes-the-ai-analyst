@@ -27,9 +27,11 @@ export function DeputiesSection({
   const client = useMemo(() => workflowsApi(api), [api])
   const queryClient = useQueryClient()
   const id = show.artifact_id
+  const mayList = isOwner || show.viewer_is_deputy
   const deputies = useQuery({
     queryKey: DEPUTIES_KEY(id),
     queryFn: () => client.deputies(id),
+    enabled: mayList,
     retry: false,
   })
   const [adding, setAdding] = useState(false)
@@ -68,7 +70,7 @@ export function DeputiesSection({
     onError: (error: unknown) => setProblem(workflowError(error)),
   })
 
-  if (deputies.isError && isForbidden(deputies.error)) return null
+  if (!mayList || (deputies.isError && isForbidden(deputies.error))) return null
 
   const name = (row: WorkflowDeputy) =>
     personLabel(row.deputy_name, row.deputy_email, row.deputy_user_id, viewer)

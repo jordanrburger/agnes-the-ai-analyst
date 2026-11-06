@@ -1,4 +1,4 @@
-"""`agnes admin issue …` — the issue-report queue: list, show, reply, resolve, unlink.
+"""`agnes admin issue …` — the issue-report queue: list, show, reply, resolve, await-reporter, unlink.
 
 Same split as `semantic-model feedback` (any signed-in user files a report)
 vs `admin semantic feedback` (the admin works the queue): `agnes issue …`
@@ -9,9 +9,12 @@ report, across every reporter.
     admin issue show ID          GET  /api/issues/{id}
     admin issue reply ID TEXT    POST /api/issues/{id}/comments
     admin issue resolve ID       POST /api/admin/issues/{id}/resolve
+    admin issue await-reporter ID POST /api/admin/issues/{id}/awaiting-reporter
     admin issue unlink ID        POST /api/admin/issues/{id}/unlink-external
     admin issue rubric show      GET  /api/admin/issue-triage/rubric
     admin issue rubric set FILE  PUT  /api/admin/issue-triage/rubric
+    admin issue triage-health    GET  /api/admin/issue-triage/health
+    admin issue triage-history   GET  /api/admin/issue-triage/history
 
 ID is `42`, `#42`, `iss_…`, or the support tracker's key (`TEAG-123`,
 case-insensitive) — every subcommand accepts any of them, because one
@@ -26,7 +29,7 @@ from pathlib import Path
 import typer
 
 from cli import issue_status_filter
-from cli.client import api_get, api_post, api_put
+from cli.client import api_get, api_post, api_put, error_detail_object
 from cli.error_render import render_error
 from cli.issue_render import fit as _fit
 from cli.issue_render import header_line as _header_line
@@ -189,6 +192,32 @@ def resolve(
     typer.echo(f"Resolved: #{row.get('number')} by {row.get('resolved_by')}")
 
 
+@admin_issue_app.command("await-reporter")
+def await_reporter(
+    issue_id: str = typer.Argument(..., help="Issue id (iss_…), number (42), #number, or tracker key (TEAG-123)"),
+    undo: bool = typer.Option(False, "--undo", help="Stop waiting and reopen it"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Mark an open issue report as waiting on its reporter, or reopen it."""
+    resp = api_post(f"{_QUEUE_PATH}/{_ref(issue_id)}/awaiting-reporter", json={"waiting": not undo})
+    if resp.status_code != 200:
+        detail = error_detail_object(resp)
+        detail = detail if isinstance(detail, dict) else {}
+        if resp.status_code == 404 and detail.get("error") == "issue_not_found":
+            typer.echo(f"No issue {issue_id!r}.", err=True)
+            typer.echo("  Find it: agnes admin issue list", err=True)
+            raise typer.Exit(1)
+        if resp.status_code == 409 or (resp.status_code == 404 and detail.get("error") == "not_found"):
+            typer.echo(detail.get("message", "Could not change it."), err=True)
+            raise typer.Exit(1)
+        _fail(resp)
+    row = resp.json()
+    if as_json:
+        typer.echo(json.dumps(row, indent=2, default=str))
+        return
+    typer.echo(f"#{row.get('number')}: {'open' if undo else 'waiting on the reporter'}")
+
+
 @admin_issue_app.command("unlink")
 def unlink_external(
     issue_id: str = typer.Argument(..., help="Issue id (iss_…), number (42), #number, or tracker key (TEAG-123)"),
@@ -293,3 +322,98 @@ def set_rubric(
         typer.echo(f"Could not read {path}: {e}", err=True)
         raise typer.Exit(1) from e
     _emit_rubric(api_put(_RUBRIC_PATH, json=rubric), as_json)
+
+
+def _percent(rate: float | None) -> str:
+    return "n/a" if rate is None else f"{rate:.0%}"
+
+
+def _report_line(r: dict) -> str:
+    return f"  #{r['number']:<6} {r['created_at']}  {r['title']}"
+
+
+@admin_issue_app.command("triage-health")
+def triage_health(as_json: bool = typer.Option(False, "--json", help="Emit raw JSON")):
+    """Show open reports per team, triage rates, and reports awaiting triage."""
+    resp = api_get("/api/admin/issue-triage/health")
+    if resp.status_code == 404:
+        typer.echo("Issue triage is off on this instance: turn on the issue_triage switch.", err=True)
+        raise typer.Exit(1)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    rates = body["rates"]
+    typer.echo(f"Triage: {'on' if body.get('enabled') else 'off'}; since {body['since']}")
+    typer.echo(
+        f"Triaged {rates['triaged']}: unsure {rates['unsure']} ({_percent(rates['unsure_rate'])}), "
+        f"failed {rates['failed']} ({_percent(rates['failure_rate'])})"
+    )
+    typer.echo(f"Waiting for triage: {body['waiting_count']}")
+    for r in body["waiting"]:
+        typer.echo(_report_line(r))
+    for responder in body["responders"]:
+        oldest = responder.get("oldest_created_at") or "-"
+        typer.echo(f"{responder['name']}: {responder['open']} open, oldest filed {oldest}")
+        for r in responder["reports"]:
+            typer.echo(_report_line(r))
+
+
+def _move_line(m: dict) -> str:
+    went = f"{m['from_name']} -> {m['to_name']}" if m.get("from_name") else m["to_name"]
+    by = f" by {m['actor']}" if m.get("actor") else ""
+    return f"  {m['created_at']}  #{m['number']:<6} {m['move']:<18} {went}{by}"
+
+
+@admin_issue_app.command("triage-history")
+def triage_history(
+    since: str | None = typer.Option(
+        None, "--since", help="Start of the period, ISO 8601; default 30 days before --until"
+    ),
+    until: str | None = typer.Option(None, "--until", help="End of the period, ISO 8601; default now"),
+    responder: str | None = typer.Option(None, "--responder", help="Only moves to or from this responder id"),
+    move: list[str] | None = typer.Option(None, "--move", help="Only this move kind; repeat for several"),
+    search: str | None = typer.Option(None, "--search", help="Only reports whose title holds every word, or #N"),
+    limit: int = typer.Option(100, "--limit", help="Moves to show, at most 500"),
+    cursor: str | None = typer.Option(None, "--cursor", help="next_cursor of the previous page"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Show which reports went to which responder over a period, and how they moved."""
+    params: dict = {"limit": limit, "move": move or []}
+    for key, value in (
+        ("since", since),
+        ("until", until),
+        ("responder", responder),
+        ("q", search),
+        ("cursor", cursor),
+    ):
+        if value:
+            params[key] = value
+    resp = api_get("/api/admin/issue-triage/history", params=params)
+    if resp.status_code == 404:
+        typer.echo("Issue triage is off on this instance: turn on the issue_triage switch.", err=True)
+        raise typer.Exit(1)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    typer.echo(f"From {body['since']} to {body['until']}")
+    if body["responders"]:
+        typer.echo(
+            f"{'Responder':<30} {'received':>9} {'passed on':>10} {'declined':>9} {'withdrawn':>10} {'resolved':>9}"
+        )
+    for r in body["responders"]:
+        typer.echo(
+            f"{_fit(r['name'], 30):<30} {r['received']:>9} {r['passed_on']:>10} {r['declined']:>9} "
+            f"{r['withdrawn']:>10} {r['resolved']:>9}"
+        )
+    total = body.get("total")
+    typer.echo(f"Moves: {len(body['moves'])}" + (f" of {total}" if total is not None else "") + ", newest first")
+    for m in body["moves"]:
+        typer.echo(_move_line(m))
+    if body.get("next_cursor"):
+        typer.echo(f"More: --cursor {body['next_cursor']}")

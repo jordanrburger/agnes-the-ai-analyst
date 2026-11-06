@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import secrets
-from collections.abc import Iterator, Sequence
+from collections.abc import Collection, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -57,6 +57,7 @@ STATEMENT_EDITED_AT_KEY = "statement_edited_at"
 EVALUATION_VERDICTS = frozenset({STATUS_VERIFIED, STATUS_UNVERIFIED})
 CHECK_VERDICT_REASONS = ("no_lift", "regression", "checks_redrafted", "unproven")
 CHECKED_TARGET_KINDS = frozenset({TARGET_KIND_MEMORY})
+CHECKABLE_TARGET_KINDS = frozenset({TARGET_KIND_MEMORY, "skill"})
 _CHUNK = 500
 _OPEN_SQL = "('drafted', 'evaluating', 'unverified', 'verified')"
 _EDITED_COUNT = (
@@ -529,6 +530,57 @@ class ImprovementProposalsPgRepository:
             )
         return conn.execute(stmt.limit(1)).first() is not None
 
+    def retire_targets_by_decision(self, decision_ids: Sequence[str], *, reader: MemoryReader) -> dict[str, list[str]]:
+        reader.require_organisation()
+        wanted = [d for d in dict.fromkeys(decision_ids) if d]
+        if not wanted:
+            return {}
+        proposals = self._proposals
+        decision: sa.ColumnElement[str] = sa.literal_column("(improvement_proposals.payload ->> 'decision_id')")
+        stmt = (
+            sa.select(decision, proposals.c.target_id)
+            .where(
+                sa.text(f"improvement_proposals.target_kind = '{TARGET_KIND_MEMORY}'"),
+                sa.text("improvement_proposals.action = 'retire'"),
+                proposals.c.target_id.is_not(None),
+                proposals.c.status.in_((*OPEN_STATUSES, STATUS_APPLIED)),
+                decision.in_(wanted),
+            )
+            .order_by(proposals.c.created_at, proposals.c.id)
+        )
+        found: dict[str, list[str]] = {}
+        with self._engine.connect() as conn:
+            for decision_id, target_id in conn.execute(stmt):
+                if target_id not in found.setdefault(decision_id, []):
+                    found[decision_id].append(target_id)
+        return found
+
+    def retire_decisions_for_items(
+        self, item_ids: Sequence[str], *, reader: MemoryReader
+    ) -> dict[str, list[tuple[str, str]]]:
+        reader.require_organisation()
+        wanted = [i for i in dict.fromkeys(item_ids) if i]
+        if not wanted:
+            return {}
+        proposals = self._proposals
+        decision = proposals.c.payload.op("->>")("decision_id")
+        stmt = (
+            sa.select(proposals.c.target_id, decision, proposals.c.status)
+            .where(
+                proposals.c.target_kind == TARGET_KIND_MEMORY,
+                proposals.c.action == "retire",
+                proposals.c.target_id.in_(wanted),
+                proposals.c.status.in_((*OPEN_STATUSES, STATUS_APPLIED)),
+                decision.is_not(None),
+            )
+            .order_by(proposals.c.created_at.desc(), proposals.c.id)
+        )
+        found: dict[str, list[tuple[str, str]]] = {}
+        with self._engine.connect() as conn:
+            for target_id, decision_id, status in conn.execute(stmt):
+                found.setdefault(target_id, []).append((decision_id, status))
+        return found
+
     def open_conflicts_on(self, target_id: str, statement_norm: str, *, reader: MemoryReader) -> list[str]:
         reader.require_organisation()
         proposals = self._proposals
@@ -599,6 +651,7 @@ class ImprovementProposalsPgRepository:
         *,
         target_kind: str = TARGET_KIND_MEMORY,
         target_id: str | None = None,
+        scopes: Collection[str] | None = None,
         reader: MemoryReader,
     ) -> str | None:
         reader.require_organisation()
@@ -618,6 +671,8 @@ class ImprovementProposalsPgRepository:
         )
         if target_id is not None:
             stmt = stmt.where(proposals.c.target_id == target_id)
+        if scopes is not None:
+            stmt = stmt.where(sa.func.coalesce(proposals.c.payload["scope"].astext, ALL).in_(list(scopes)))
         with self._engine.connect() as conn:
             return conn.execute(stmt).scalar()
 
@@ -1262,10 +1317,16 @@ class ImprovementProposalsPgRepository:
         )
         self._refresh_support(conn, proposal_id)
 
-    def claim_for_evaluation(self, *, limit: int, proposal_ids: Sequence[str] | None = None) -> list[dict]:
+    def claim_for_evaluation(
+        self,
+        *,
+        limit: int,
+        proposal_ids: Sequence[str] | None = None,
+        target_kinds: Collection[str] = CHECKED_TARGET_KINDS,
+    ) -> list[dict]:
         proposals = self._proposals
         select = sa.select(proposals.c.id).where(
-            proposals.c.target_kind.in_(CHECKED_TARGET_KINDS), proposals.c.status == STATUS_DRAFTED
+            proposals.c.target_kind.in_(list(target_kinds)), proposals.c.status == STATUS_DRAFTED
         )
         if proposal_ids is not None:
             select = select.where(proposals.c.id.in_(list(proposal_ids)))
@@ -1273,7 +1334,11 @@ class ImprovementProposalsPgRepository:
             ids = [
                 row[0]
                 for row in conn.execute(
-                    select.order_by(proposals.c.created_at, proposals.c.id)
+                    select.order_by(
+                        sa.case((proposals.c.target_kind == TARGET_KIND_MEMORY, 0), else_=1),
+                        proposals.c.created_at,
+                        proposals.c.id,
+                    )
                     .limit(limit)
                     .with_for_update(skip_locked=True)
                 )
@@ -1310,7 +1375,7 @@ class ImprovementProposalsPgRepository:
             rows = conn.execute(
                 sa.update(proposals)
                 .where(
-                    proposals.c.target_kind.in_(CHECKED_TARGET_KINDS),
+                    proposals.c.target_kind.in_(CHECKABLE_TARGET_KINDS),
                     proposals.c.status == STATUS_EVALUATING,
                     proposals.c.updated_at < updated_before,
                     ~running,
@@ -1320,7 +1385,14 @@ class ImprovementProposalsPgRepository:
             )
             return [row[0] for row in rows]
 
-    def check_queue(self, *, waiting_reason: str, max_evaluations: int, reader: MemoryReader) -> list[dict]:
+    def check_queue(
+        self,
+        *,
+        waiting_reason: str,
+        max_evaluations: int,
+        reader: MemoryReader,
+        target_kinds: Collection[str] = CHECKED_TARGET_KINDS,
+    ) -> list[dict]:
         reader.require_organisation()
         proposals = self._proposals
         evaluations = MemoryCheckEvaluation.__table__
@@ -1336,7 +1408,7 @@ class ImprovementProposalsPgRepository:
         stmt = (
             sa.select(proposals.c.id, proposals.c.status)
             .where(
-                proposals.c.target_kind.in_(CHECKED_TARGET_KINDS),
+                proposals.c.target_kind.in_(list(target_kinds)),
                 sa.or_(
                     proposals.c.status == STATUS_DRAFTED,
                     sa.and_(
@@ -1357,6 +1429,7 @@ class ImprovementProposalsPgRepository:
         proposal_id: str,
         *,
         statuses: Sequence[str] = (STATUS_EVALUATING, STATUS_UNVERIFIED, STATUS_VERIFIED),
+        target_kinds: Collection[str] = CHECKED_TARGET_KINDS,
         conn: Connection | None = None,
     ) -> bool:
         with self._conn(conn) as c:
@@ -1364,7 +1437,7 @@ class ImprovementProposalsPgRepository:
                 sa.update(self._proposals)
                 .where(
                     self._proposals.c.id == proposal_id,
-                    self._proposals.c.target_kind.in_(CHECKED_TARGET_KINDS),
+                    self._proposals.c.target_kind.in_(list(target_kinds)),
                     self._proposals.c.status.in_(list(statuses)),
                 )
                 .values(status=STATUS_DRAFTED, updated_at=sa.func.now())
@@ -1438,7 +1511,9 @@ class ImprovementProposalsPgRepository:
         payload = (
             proposals.c.payload.op("-")(key)
             if value is None
-            else proposals.c.payload.op("||")(sa.func.jsonb_build_object(key, value))
+            else proposals.c.payload.op("||")(
+                sa.func.jsonb_build_object(key, sa.cast(sa.literal(json.dumps(value), sa.Text), JSONB))
+            )
         )
         stmt = (
             sa.update(proposals)

@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0471_ops_turn_outcomes_daily",
+    "0472_channel_shared_context"
+  ],
+  "stamp": "0473_home_pin_metric_kind"
+}

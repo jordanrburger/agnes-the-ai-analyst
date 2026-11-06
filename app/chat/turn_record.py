@@ -124,6 +124,8 @@ def _linked_session_ids(user_email: str) -> list[str]:
     for session_id, agent_id, is_co_session in repo.recently_active_session_ids(user_email, since):
         if is_co_session:
             continue
+        if turn_marks.open_turn_id(str(session_id)) is None:
+            continue
         if agent_id:
             try:
                 if not links_user_rules(repo.get_session(session_id)):

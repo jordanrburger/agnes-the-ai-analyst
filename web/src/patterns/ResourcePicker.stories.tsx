@@ -85,6 +85,7 @@ function TierFooter() {
 export const GrantAcrossKinds: Story = {
   args: {
     unavailable: (item) => (item.id === 'p2' ? 'Already granted' : null),
+    held: (item) => item.id === 'p2',
     footer: <TierFooter />,
   },
 }
@@ -104,4 +105,31 @@ export const NothingToChoose: Story = {
 
 export const SaveFails: Story = {
   args: { onSubmit: () => Promise.reject(new Error('Finance already holds Sales core.')) },
+}
+
+export const PagedServerSearch: Story = {
+  args: {
+    title: 'Add documents to collection',
+    noun: { one: 'document', other: 'documents' },
+    kinds: [
+      {
+        key: 'artifact',
+        label: 'Artifacts',
+        glyph: 'doc',
+        search: async (term, offset = 0) => {
+          const matches = Array.from({ length: 60 }, (_, index) => ({
+            id: `policy-${index}`,
+            kind: 'artifact',
+            name: `Company policy ${index + 1}`,
+          })).filter((item) => item.name.toLowerCase().includes(term.toLowerCase()))
+          return {
+            items: matches.slice(offset, offset + 25),
+            total: matches.length,
+            nextOffset: offset + 25 < matches.length ? offset + 25 : null,
+          }
+        },
+      },
+    ],
+    submitLabel: (count: number) => `Add ${count} documents`,
+  },
 }

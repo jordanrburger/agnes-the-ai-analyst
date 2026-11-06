@@ -267,7 +267,9 @@ describe('AdminTokensPage', () => {
     )
     const dialog = screen.getByRole('dialog', { name: 'Revoke this token?' })
     await userEvent.click(within(dialog).getByRole('button', { name: 'Revoke token' }))
-    await screen.findByText('Failed: boom')
+    await screen.findByText(
+      'Failed: The server did not accept that. Check what you entered and try again.',
+    )
   })
 
   it('disables the revoke button for an already-revoked token', async () => {

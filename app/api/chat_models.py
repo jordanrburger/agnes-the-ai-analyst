@@ -214,11 +214,11 @@ class ChatSkill(BaseModel):
 class ChatCommand(BaseModel):
     name: str
     description: str | None = None
-    source: Literal["marketplace"]
+    source: Literal["marketplace", "builtin"]
 
 
 class ChatSkillsCatalog(BaseModel):
-    """The composer's slash menu: invokable skills and the stack plugins' slash commands."""
+    """The composer's slash menu: invokable skills, the stack plugins' slash commands and ``/clear`` when on."""
 
     skills: list[ChatSkill]
     commands: list[ChatCommand]
@@ -345,12 +345,12 @@ class PrepareStarted(BaseModel):
 
 
 class SessionRuntimeUnavailableDetail(BaseModel):
-    error: Literal["session_runtime_unavailable", "session_plugins_changed"]
+    error: Literal["session_runtime_unavailable", "session_plugins_changed", "session_awaiting_import"]
     message: str
 
 
 class SessionRuntimeUnavailableError(BaseModel):
-    """The conversation's runtime cannot start now; ``session_plugins_changed`` means its plugins changed since it began."""
+    """The conversation's runtime cannot start now; ``session_plugins_changed`` means its plugins changed since it began, ``session_awaiting_import`` that it predates a chat runtime change and its files are not imported yet."""
 
     detail: SessionRuntimeUnavailableDetail
 
@@ -373,7 +373,16 @@ class MessageToolPart(_StoredRecord):
     approval: str | None = None
 
 
-MessagePart = Annotated[MessageTextPart | MessageToolPart, Field(discriminator="type")]
+class MessageContextClearedPart(_StoredRecord):
+    """The mark `/clear` leaves at its position: what the agent sees starts after it."""
+
+    type: Literal["context_cleared"]
+    message_id: str | None = None
+    created_at: str | None = None
+    sender_email: str | None = None
+
+
+MessagePart = Annotated[MessageTextPart | MessageToolPart | MessageContextClearedPart, Field(discriminator="type")]
 
 
 class StoredToolCall(_StoredRecord):
@@ -413,7 +422,7 @@ class MessageFile(BaseModel):
 
 
 class ConversationArtifact(BaseModel):
-    """One artifact of the "Artifacts in this conversation" strip."""
+    """One artifact this conversation touched, as the chat lists it under Artifacts."""
 
     artifact_id: str
     share_id: str | None = None
@@ -426,6 +435,36 @@ class ConversationArtifact(BaseModel):
     comment_url: str | None = None
 
 
+class AgentExchangeChoice(BaseModel):
+    """One answer the owner can send to another person's agent with one click."""
+
+    answer: str
+    label: str
+    text: str
+
+
+class AgentExchangeCardLabels(BaseModel):
+    """The card's words in the owner's language."""
+
+    card_status: str
+    card_answered: str
+    btn_send: str
+    btn_edit: str
+    btn_decline: str
+    btn_send_edited: str
+    btn_cancel: str
+
+
+class AgentExchangeCard(BaseModel):
+    """A decision brief: the answers the owner can send to another person's agent."""
+
+    lang: str
+    choices: list[AgentExchangeChoice]
+    edit_prefix: str
+    edit_text: str
+    labels: AgentExchangeCardLabels
+
+
 class AgentQuestionCard(BaseModel):
     """A question an agent put to this reader, and whether it is still open."""
 
@@ -435,6 +474,8 @@ class AgentQuestionCard(BaseModel):
     expires_at: ChatStamp | None = None
     answered: bool
     answered_late: bool
+    for_owner: bool = False
+    exchange: AgentExchangeCard | None = None
 
 
 class StandingInstructionEvent(BaseModel):

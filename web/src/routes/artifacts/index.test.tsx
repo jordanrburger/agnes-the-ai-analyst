@@ -1332,7 +1332,10 @@ describe('ArtifactsFiltersPage', () => {
     const second = screen.getByRole('region', { name: 'New view' })
     await user.type(within(second).getByRole('textbox', { name: 'View name' }), 'pricing WORK')
     expect(within(second).getByRole('alert')).toHaveTextContent('You already have a view called')
-    expect(within(second).getByRole('button', { name: 'Create view' })).toBeDisabled()
+    expect(within(second).getByRole('button', { name: 'Create view' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
     await user.click(within(second).getByRole('button', { name: 'Cancel' }))
     await user.click(screen.getByRole('button', { name: 'Clear Tags filter' }))
     expect(await screen.findByRole('button', { name: 'Save view' })).toBeInTheDocument()

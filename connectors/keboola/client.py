@@ -25,6 +25,7 @@ from kbcstorage.client import Client
 from connectors.keboola.storage_api import (
     _coerce_rows_count,
     check_empty_sliced_manifest,
+    native_definition_enabled,
     storage_path_segment,
     validate_storage_id,
 )
@@ -83,6 +84,33 @@ KEBOOLA_TO_PYARROW_TYPES = {
     "TIMESTAMP_NTZ": pa.timestamp("us"),
     "TIMESTAMP_TZ": pa.timestamp("us", tz="UTC"),
 }
+
+
+def _typed_column_metadata(table_detail: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
+    definition = table_detail.get("definition")
+    if not (isinstance(definition, dict) and definition) and table_detail.get("isAlias"):
+        definition = (table_detail.get("sourceTable") or {}).get("definition")
+    if not isinstance(definition, dict):
+        return {}
+    column_metadata: Dict[str, List[Dict[str, Any]]] = {}
+    for column in definition.get("columns") or []:
+        if not isinstance(column, dict) or not column.get("name"):
+            continue
+        column_definition = column.get("definition")
+        if not isinstance(column_definition, dict):
+            column_definition = {}
+        entries = []
+        if column.get("basetype"):
+            entries.append({"provider": "storage", "key": "KBC.datatype.basetype", "value": column["basetype"]})
+        if column_definition.get("type"):
+            entries.append({"provider": "storage", "key": "KBC.datatype.type", "value": column_definition["type"]})
+        if column_definition.get("length") is not None:
+            entries.append({"provider": "storage", "key": "KBC.datatype.length", "value": column_definition["length"]})
+        column_metadata[column["name"]] = entries
+    return column_metadata
+
+
+_METADATA_FILE_CACHE: dict[tuple[str, int, int], dict[str, Any]] = {}
 
 
 class KeboolaClient:
@@ -144,9 +172,16 @@ class KeboolaClient:
         """
         if self.metadata_cache_path.exists():
             try:
-                with open(self.metadata_cache_path, "r") as f:
-                    self.metadata_cache = json.load(f)
-                logger.info(f"Metadata cache loaded: {len(self.metadata_cache)} tables")
+                stat = self.metadata_cache_path.stat()
+                key = (str(self.metadata_cache_path), stat.st_mtime_ns, stat.st_size)
+                cached = _METADATA_FILE_CACHE.get(key)
+                if cached is None:
+                    with open(self.metadata_cache_path, "r") as f:
+                        cached = json.load(f)
+                    _METADATA_FILE_CACHE.clear()
+                    _METADATA_FILE_CACHE[key] = cached
+                    logger.info(f"Metadata cache loaded: {len(cached)} tables")
+                self.metadata_cache = dict(cached)
             except Exception as e:
                 logger.warning(f"Error loading metadata cache: {e}")
                 self.metadata_cache = {}
@@ -187,13 +222,15 @@ class KeboolaClient:
         Raises:
             Exception: If unable to get metadata from API
         """
+        native_definition = native_definition_enabled()
+
         # Check cache
         if use_cache and table_id in self.metadata_cache:
             cached = self.metadata_cache[table_id]
             cached_time = datetime.fromisoformat(cached.get("_cached_at", "2000-01-01"))
             cache_age = datetime.now() - cached_time
 
-            if cache_age < timedelta(hours=cache_ttl_hours):
+            if cache_age < timedelta(hours=cache_ttl_hours) and cached.get("native_definition") == native_definition:
                 logger.debug(f"Using metadata cache for {table_id}")
                 return cached
 
@@ -204,12 +241,13 @@ class KeboolaClient:
             # Keboola API call
             table_detail = self.client.tables.detail(validate_storage_id(table_id))
 
-            # Get column metadata - for alias tables it's in sourceTable.columnMetadata
-            column_metadata = table_detail.get("columnMetadata", {})
-            if not column_metadata and table_detail.get("isAlias"):
-                # For alias tables, get metadata from source table
-                source_table = table_detail.get("sourceTable", {})
-                column_metadata = source_table.get("columnMetadata", {})
+            if native_definition and table_detail.get("isTyped"):
+                column_metadata = _typed_column_metadata(table_detail)
+            else:
+                column_metadata = table_detail.get("columnMetadata", {})
+                if not column_metadata and table_detail.get("isAlias"):
+                    source_table = table_detail.get("sourceTable", {})
+                    column_metadata = source_table.get("columnMetadata", {})
 
             # Extract relevant metadata
             metadata = {
@@ -218,6 +256,8 @@ class KeboolaClient:
                 "bucket": table_detail.get("bucket", {}).get("id"),
                 "columns": table_detail.get("columns", []),
                 "column_metadata": column_metadata,
+                "is_typed": bool(table_detail.get("isTyped")),
+                "native_definition": native_definition,
                 "primary_key": table_detail.get("primaryKey", []),
                 "row_count": table_detail.get("rowsCount", 0),
                 "data_size_bytes": table_detail.get("dataSizeBytes", 0),
@@ -407,6 +447,15 @@ class KeboolaClient:
             )
 
         return pa.schema(fields)
+
+    def numeric_columns(self, table_id: str) -> List[str]:
+        column_metadata = self.get_table_metadata(table_id).get("column_metadata", {})
+        columns = []
+        for col_name, col_meta_list in column_metadata.items():
+            kbc_type = self._resolve_keboola_column(col_meta_list)[0]
+            if kbc_type in DECIMAL_KBC_TYPES and pa.types.is_floating(KEBOOLA_TO_PYARROW_TYPES.get(kbc_type, pa.string())):
+                columns.append(col_name)
+        return columns
 
     def exact_decimal_columns(self, table_id: str) -> List[str]:
         column_metadata = self.get_table_metadata(table_id).get("column_metadata", {})

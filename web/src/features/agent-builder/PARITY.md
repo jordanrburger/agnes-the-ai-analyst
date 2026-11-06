@@ -679,7 +679,7 @@ deletes the template.
 
 - [x] Paperclip opens file input; accepts text kinds, plus images on engine transport — click `[data-ag-attach]`, `#ag-chat-file-input`, `CHAT_FILE_ACCEPT`, `IMAGE_ACCEPT`
 - [x] Remove attachment — click `[data-ag-attach-rm]`
-- [x] Drop a file on the conversation pane (Build tab only), dragover highlight `.is-dragover` — `chatDropZone`, drag handlers
+- [x] Drop a file on the conversation pane (Build tab only), dragover highlight `.is-dragover` — `chatDropZone`, drag handlers (React: the shared `BuilderShell` `chatDrop` option, off on the Preview tab and for a read-only agent)
 - [x] Drops elsewhere on the builder don't navigate away — window `dragover`/`drop` guard
 - [x] Paste a file into the Build composer attaches it; text-with-file paste left to the textarea — `paste` handler
 - [x] Paste pushing past the message limit becomes notes ("Pasted text"); typed part kept as the message when it fits — `paste` handler, `longTextToFile`, `PASTED_NAME`
@@ -1132,7 +1132,7 @@ deletes the template.
 
 ### Team channels (`agents_channels.js`)
 
-- [x] Section shown only to the owner (`a.mine`) of a saved agent, never on a new agent; hidden entirely on 404/501 — `sectionsHtml`, `open`, `load`
+- [x] Section shown only to the owner (`a.mine`) of a saved agent, never on a new agent; hidden entirely on 404/501 — `sectionsHtml`, `open`, `load` (React: also not rendered, so not requested, while the page context's `switches.chat_channels` is off)
 - [x] Starts collapsed; closed for recipients and on builder close — `openBuilder` (`agents.html`)
 - [x] Title "Team channels", note "where it works with a team", sub "Let teams seat this agent in shared channels and see where it already sits." — `sectionsHtml`
 - [x] Summary "…" / "Unavailable" / "Off" / "On · {n} channel(s)" / "On" — `summary`
@@ -1221,7 +1221,7 @@ deletes the template.
 
 #### Copy to clipboard
 
-- [x] Copy uses async clipboard on secure context; toast "Copied"; fallback select + execCommand: "Copied" or info toast "Selected — press Ctrl+C (⌘C) to copy" (decided: `CopyValue` (design `CopyField`) copies and says Copied; no execCommand fallback) — `copyText`
+- [x] Copy uses async clipboard on secure context; toast "Copied"; fallback select + execCommand: "Copied" or info toast "Selected — press Ctrl+C (⌘C) to copy" (ported: `CopyValue` copies through design `copyToClipboard`, async clipboard then select + `execCommand`, for shown and obtained values alike, so a plain-http instance copies too; when both fail an obtained value offers "Show it once" to copy by hand; audit row U6) — `copyText`
 
 ### Triggers (`agents_autonomy.js`)
 
@@ -1230,7 +1230,7 @@ deletes the template.
 - [x] Title "Triggers", note "when something happens", sub "Signed webhooks from another system — GitHub, Linear, a script — that start one unattended run each. Changes here apply right away." — `DEFS.triggers`
 - [x] Summary "…" / "None yet" / "{on} of {n} on" — `summaryOf('triggers')`
 - [x] Loading "Loading triggers…" — `triggersBody`
-- [x] Instance flag off warning: "Inbound triggers are off on this instance: every fire URL answers 404 until an admin sets agents.inbound_triggers.enabled. You can still create and edit triggers ahead of time." — `triggersBody`, `CONFIG.inbound_triggers_enabled`
+- [x] Instance flag off warning: "Inbound triggers are off on this instance: every fire URL answers 404 until an admin sets agents.inbound_triggers.enabled. New triggers cannot be created until then." — `triggersBody`, `CONFIG.inbound_triggers_enabled`
 - [x] Empty "No triggers yet — add one below to let another system start this agent." — `triggersBody`
 - [x] Footer note "Each delivery runs as you, like a scheduled run. The sender never gets the answer back — only a run id; you read the result under Runs." — `triggersBody`
 

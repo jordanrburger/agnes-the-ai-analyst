@@ -133,6 +133,13 @@ export interface ChatNotice {
 export type TranscriptItem =
   | { kind: 'message'; message: ChatMessage }
   | { kind: 'notice'; notice: ChatNotice }
+  | { kind: 'cleared'; cleared: ContextCleared }
+
+export interface ContextCleared {
+  id: string
+  createdAt?: string
+  clientMsgId?: string
+}
 
 export type ActivityKind = 'starting' | 'thinking' | 'compacting' | 'tool_input'
 
@@ -151,6 +158,7 @@ export interface TranscriptState {
   liveStanding: readonly LiveStanding[]
   artifacts: readonly ConversationArtifact[]
   companionClosed: string | null
+  restartInterruptedTurn: boolean
 }
 
 export const emptyTranscript: TranscriptState = {
@@ -163,4 +171,5 @@ export const emptyTranscript: TranscriptState = {
   liveStanding: [],
   artifacts: [],
   companionClosed: null,
+  restartInterruptedTurn: false,
 }

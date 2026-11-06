@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import Any, cast
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 
 from src.models.agents import Agent
 from src.models.session_taxonomy import SessionTaxonomyNode
@@ -167,6 +167,11 @@ class SessionTopicFindingsPgRepository:
                     conn.commit()
         finally:
             conn.close()
+
+    @contextmanager
+    def transaction(self) -> Iterator[Connection]:
+        with self._engine.begin() as conn:
+            yield conn
 
     def baseline(self, *, since: datetime, until: datetime) -> dict[str, int]:
         params = {"since": since, "until": until, "teaching": list(TEACHING_KINDS)}
@@ -454,3 +459,80 @@ class SessionTopicFindingsPgRepository:
         }
         with self._engine.connect() as conn:
             return [dict(row) for row in conn.execute(stmt, params).mappings()]
+
+    def undrafted(self, *, kind: str, limit: int) -> list[dict[str, Any]]:
+        t = self._table
+        n = SessionTaxonomyNode.__table__
+        stmt = (
+            self._listing()
+            .add_columns(n.c.description.label("node_description"))
+            .where(
+                t.c.status == STATUS_OPEN,
+                t.c.kind == kind,
+                t.c.routing.is_(None),
+                t.c.proposal_id.is_(None),
+                n.c.level == "topic",
+                n.c.status == "active",
+            )
+            .order_by(t.c.detected_at, t.c.id)
+            .limit(limit)
+        )
+        with self._engine.connect() as conn:
+            return [dict(row) for row in conn.execute(stmt).mappings()]
+
+    def facets_for(self, keys: Sequence[str]) -> list[dict[str, Any]]:
+        pairs = [key.split("/", 1) for key in keys if "/" in key]
+        if not pairs:
+            return []
+        stmt = sa.text(
+            "WITH k AS (SELECT * FROM unnest(CAST(:sources AS text[]), CAST(:threads AS text[])) AS x(source, thread_id)) "
+            "SELECT f.task_label, f.task_summary, f.improvement_suggestion, f.failure_type FROM k "
+            "JOIN session_facets f ON f.source = k.source AND f.thread_id = k.thread_id "
+            f"WHERE {not_private_sql('f')} "
+            "ORDER BY f.conversation_end DESC, f.source, f.thread_id"
+        )
+        params = {"sources": [p[0] for p in pairs], "threads": [p[1] for p in pairs]}
+        with self._engine.connect() as conn:
+            return [dict(row) for row in conn.execute(stmt, params).mappings()]
+
+    def succeeded_samples(self, *, node_id: str, since: datetime, until: datetime, limit: int) -> list[dict[str, Any]]:
+        stmt = sa.text(
+            "SELECT f.task_label, f.task_summary, f.improvement_suggestion FROM session_conversation_paths p "
+            "JOIN session_facets f ON f.source = p.source AND f.thread_id = p.thread_id "
+            "WHERE p.placement = 'placed' AND p.topic_id = :node_id AND f.is_probe IS FALSE AND f.task_succeeded "
+            "AND f.conversation_end >= :since AND f.conversation_end < :until "
+            f"AND {not_private_sql('p')} "
+            "ORDER BY f.conversation_end DESC, f.source, f.thread_id LIMIT :limit"
+        )
+        params = {"node_id": node_id, "since": since, "until": until, "limit": limit}
+        with self._engine.connect() as conn:
+            return [dict(row) for row in conn.execute(stmt, params).mappings()]
+
+    def missing_knowledge(self, *, node_id: str, since: datetime, until: datetime, limit: int) -> list[str]:
+        stmt = sa.text(
+            "SELECT ms.statement FROM session_conversation_paths p "
+            "JOIN session_facets f ON f.source = p.source AND f.thread_id = p.thread_id "
+            "JOIN memory_signals ms ON ms.source = p.source AND ms.thread_id = p.thread_id "
+            "WHERE p.placement = 'placed' AND p.topic_id = :node_id AND f.is_probe IS FALSE "
+            "AND f.conversation_end >= :since AND f.conversation_end < :until "
+            f"AND {CURRENT_SIGNAL_SQL} AND ms.signal_kind = :kind AND coalesce(ms.statement, '') <> '' "
+            f"AND {not_private_sql('p')} "
+            "GROUP BY ms.statement ORDER BY max(f.conversation_end) DESC, ms.statement LIMIT :limit"
+        )
+        params = {"node_id": node_id, "since": since, "until": until, "limit": limit, "kind": KNOWLEDGE_MISSING_KIND}
+        with self._engine.connect() as conn:
+            return [str(row.statement) for row in conn.execute(stmt, params)]
+
+    def set_routing(
+        self, finding_id: str, *, routing: dict[str, Any], proposal_id: str | None, now: datetime, conn: Connection
+    ) -> bool:
+        t = self._table
+        values: dict[str, Any] = {"routing": routing, "updated_at": now}
+        if proposal_id is not None:
+            values.update(proposal_id=proposal_id, status=STATUS_ACTED)
+        result = conn.execute(
+            sa.update(t)
+            .where(t.c.id == finding_id, t.c.status == STATUS_OPEN, t.c.routing.is_(None), t.c.proposal_id.is_(None))
+            .values(**values)
+        )
+        return result.rowcount == 1

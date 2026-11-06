@@ -12,6 +12,7 @@ from markupsafe import Markup
 from app.instance_config import (
     feature_enabled,
     get_artifacts_apps_merged_enabled,
+    get_knowledge_enabled,
     get_named_browse_destinations_enabled,
     get_plugins_destination_enabled,
 )
@@ -113,9 +114,19 @@ RAIL_DETAIL_BACK_LIBRARY: dict[str, tuple[str, str]] = {
 }
 
 
+KNOWLEDGE_DETAIL_BACK: dict[str, tuple[str, str]] = {
+    "semantics": ("/knowledge/definitions", "Definitions"),
+    "decision": ("/knowledge/decisions", "All decisions"),
+    "memory_domain": ("/knowledge/memory", "Learned"),
+}
+
+
 def detail_back(kind: str, href: str, label: str, marketplace_tab: str | None = None) -> dict[str, str]:
     if kind == "data_app" and artifacts_nav_enabled() and get_artifacts_apps_merged_enabled():
         return {"href": "/artifacts?kind=App", "label": "Artifacts"}
+    if kind in KNOWLEDGE_DETAIL_BACK and get_knowledge_enabled():
+        back_href, back_label = KNOWLEDGE_DETAIL_BACK[kind]
+        return {"href": back_href, "label": back_label}
     rail = RAIL_DETAIL_BACK.get(kind) if get_plugins_destination_enabled() else RAIL_DETAIL_BACK_LIBRARY.get(kind)
     rail = rail or RAIL_DETAIL_BACK.get(kind)
     if not rail:
@@ -297,7 +308,7 @@ def access_view_target(request: Request, _user: dict | None = None) -> str | Non
         return target
     if params.get("lens") == "simulate" or params.get("by") == "person" or params.get("user"):
         user_id = params.get("user")
-        return f"/admin/users/{quote(user_id, safe='')}" if user_id else "/admin/users"
+        return f"/admin/access/people?person={quote(user_id, safe='')}" if user_id else "/admin/access/people"
     if params.get("group") and not params.get("open"):
         carried = [("open", params["group"]), *((k, v) for k, v in params.multi_items() if k != "group")]
         return f"/admin/access?{urlencode(carried)}"

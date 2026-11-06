@@ -17,6 +17,7 @@ import pytest
 import sqlalchemy as sa
 
 from src.artifacts.errors import ArtifactError, DesignSystemInvalid, TooLarge
+from src.artifacts.secrets import hash_secret
 from src.artifacts.service import RefChange
 from tests.artifacts.fakes import FakeObjectStore
 from tests.db_pg.test_issue_reports_pg import REPO_ROOT  # same alembic bootstrap helper
@@ -71,10 +72,19 @@ def store() -> FakeObjectStore:
 
 
 @pytest.fixture
-def make_svc(pg_engine, store):
+def make_svc(pg_engine, store, monkeypatch):
     """Factory so a test can build a service with tighter limits or config."""
     _upgrade(pg_engine)
     _seed(pg_engine)
+    from src.repositories.artifacts_pg import ArtifactsPgRepository
+    from src.repositories.resource_grants_pg import ResourceGrantsPgRepository
+    from src.repositories.user_group_members_pg import UserGroupMembersPgRepository
+    from src.repositories.user_groups_pg import UserGroupsPgRepository
+
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: ArtifactsPgRepository(pg_engine))
+    monkeypatch.setattr("src.repositories.resource_grants_repo", lambda: ResourceGrantsPgRepository(pg_engine))
+    monkeypatch.setattr("src.repositories.user_groups_repo", lambda: UserGroupsPgRepository(pg_engine))
+    monkeypatch.setattr("src.repositories.user_group_members_repo", lambda: UserGroupMembersPgRepository(pg_engine))
 
     def _build(*, limits: dict | None = None, config: dict | None = None, unreadable: list[str] | None = None):
         from src.artifacts.service import ArtifactsService
@@ -297,20 +307,39 @@ def test_a_passage_comment_accepts_text_a_script_renders(svc):
     assert exc.value.code == "anchor_not_found"
 
 
-def test_final_freezes_versions(svc):
+@pytest.mark.parametrize("redesign_enabled", [False, True])
+def test_final_version_editing_follows_rollout_without_changing_status(svc, monkeypatch, redesign_enabled):
+    from app import switches
+
+    original = switches.switch_value
+    monkeypatch.setattr(
+        switches,
+        "switch_value",
+        lambda name, **kwargs: redesign_enabled if name == "artifact_settings_redesign" else original(name, **kwargs),
+    )
     pub = _create(svc)
     svc.update_settings(actor=U1, artifact_id=pub["id"], status="final")
-    with pytest.raises(ArtifactError) as exc:
-        svc.submit_version(
-            actor=U1,
-            artifact_id=pub["id"],
-            content={"html": "<p>b</p>"},
-            note=None,
-            base_version=1,
-            title=None,
-            design_system_ref=None,
-        )
-    assert exc.value.code == "finalized"
+    publish = {
+        "actor": U1,
+        "artifact_id": pub["id"],
+        "content": {"html": "<p>b</p>"},
+        "note": None,
+        "base_version": 1,
+        "title": None,
+        "design_system_ref": None,
+    }
+    if redesign_enabled:
+        svc.submit_version(**publish)
+        assert svc.repo.get(pub["id"])["head_version"] == 2
+        assert svc.set_head(actor=U1, artifact_id=pub["id"], mode="pinned", number=1)["head_version"] == 1
+        assert svc.set_head(actor=U1, artifact_id=pub["id"], mode="latest")["head_version"] == 2
+        svc.delete_live_version(actor=U1, artifact_id=pub["id"], number=1)
+        assert [row["number"] for row in svc.repo.list_versions(pub["id"], states=("live",))] == [2]
+    else:
+        with pytest.raises(ArtifactError) as exc:
+            svc.submit_version(**publish)
+        assert exc.value.code == "finalized"
+    assert svc.repo.get(pub["id"])["status"] == "final"
 
 
 def test_a_final_artifact_still_takes_comments_and_replies(svc):
@@ -361,7 +390,9 @@ def test_owner_submits_live_and_the_head_follows(svc):
 
 def test_an_editor_publishes_live(svc):
     pub = _create(svc)
-    version = _submit(svc, pub, actor={"id": "u2", "level": "manage"})
+    with svc.repo.engine.begin() as conn:
+        svc.repo.replace_user_grants(conn, pub["id"], {"u2": "manage"}, actor_id="u1")
+    version = _submit(svc, pub, actor={"id": "u2"})
     assert version["state"] == "live"
     assert svc.repo.get(pub["id"])["head_version"] == version["number"]
 
@@ -369,8 +400,10 @@ def test_an_editor_publishes_live(svc):
 @pytest.mark.parametrize("level", ["read", "contribute"])
 def test_a_reader_or_commenter_cannot_publish_and_is_pointed_at_a_comment(svc, level):
     pub = _create(svc)
+    with svc.repo.engine.begin() as conn:
+        svc.repo.replace_user_grants(conn, pub["id"], {"u2": level}, actor_id="u1")
     with pytest.raises(ArtifactError) as exc:
-        _submit(svc, pub, actor={"id": "u2", "level": level})
+        _submit(svc, pub, actor={"id": "u2"})
     assert exc.value.code == "insufficient_level"
     assert "comment" in (exc.value.hint or "")
     assert svc.repo.get(pub["id"])["head_version"] == 1
@@ -481,7 +514,9 @@ def test_the_daily_version_counter_rejects_and_stays_at_the_cap(make_svc):
 def test_the_version_counter_is_charged_per_actor(make_svc):
     svc = make_svc(limits=_limits(max_versions_per_day=1))
     pub = _create(svc)
-    assert _submit(svc, pub, actor={"id": "u2", "level": "manage"})["state"] == "live"
+    with svc.repo.engine.begin() as conn:
+        svc.repo.replace_user_grants(conn, pub["id"], {"u2": "manage"}, actor_id="u1")
+    assert _submit(svc, pub, actor={"id": "u2"})["state"] == "live"
 
 
 def test_oversized_html_is_refused_before_anything_is_stored(make_svc, store):
@@ -865,7 +900,7 @@ def test_final_still_allows_sharing_password_and_rotation(svc):
     pub = _create(svc, visibility="instance", instance_audience="shared")
     svc.update_settings(actor=U1, artifact_id=pub["id"], status="final")
     assert svc.set_visibility(actor=U1, artifact_id=pub["id"], visibility="public")["visibility"] == "public"
-    assert svc.set_password(actor=U1, artifact_id=pub["id"], password="hunter2")["has_password"] is True
+    assert svc.set_password(actor=U1, artifact_id=pub["id"], password="hunter22")["has_password"] is True
     assert svc.rotate_link(actor=U1, artifact_id=pub["id"])["share_id"] != pub["share_id"]
     assert svc.trash(actor=U1, artifact_id=pub["id"])["status"] == "trashed"
 
@@ -884,7 +919,7 @@ def test_public_visibility_is_refused_when_external_access_is_denied(make_svc):
 def test_setting_and_clearing_a_password_moves_the_epoch(svc):
     pub = _create(svc)
     assert pub["has_password"] is False and "password_hash" not in pub
-    locked = svc.set_password(actor=U1, artifact_id=pub["id"], password="hunter2")
+    locked = svc.set_password(actor=U1, artifact_id=pub["id"], password="hunter22")
     assert locked["has_password"] is True and locked["password_epoch"] == 1
     cleared = svc.set_password(actor=U1, artifact_id=pub["id"], password=None)
     assert cleared["has_password"] is False and cleared["password_epoch"] == 2
@@ -897,25 +932,50 @@ def test_an_empty_password_is_refused_rather_than_treated_as_a_clear(svc):
     assert exc.value.code == "invalid_content"
 
 
+@pytest.mark.parametrize("too_short", ["x", "seven77", "  seven77  "])
+def test_a_short_password_is_refused_on_every_write_and_leaves_nothing_behind(svc, too_short):
+    pub = _create(svc)
+    with pytest.raises(ArtifactError) as on_password:
+        svc.set_password(actor=U1, artifact_id=pub["id"], password=too_short)
+    with pytest.raises(ArtifactError) as on_visibility:
+        svc.set_visibility(actor=U1, artifact_id=pub["id"], visibility="public", password=too_short)
+    assert on_password.value.code == on_visibility.value.code == "invalid_content"
+    assert svc.repo.get(pub["id"])["password_hash"] is None
+
+    existing = svc.repo.list_all()
+    with pytest.raises(ArtifactError) as on_create:
+        _create(svc, password=too_short)
+    assert on_create.value.code == "invalid_content"
+    assert svc.repo.list_all() == existing
+
+
+def test_a_short_password_stored_before_the_minimum_survives_a_link_rotation(svc):
+    pub = _create(svc)
+    stored = hash_secret("x")
+    svc.repo.update_settings(pub["id"], password_hash=stored)
+    assert svc.rotate_link(actor=U1, artifact_id=pub["id"])["has_password"] is True
+    assert svc.repo.get(pub["id"])["password_hash"] == stored
+
+
 def test_a_password_is_refused_on_a_signed_in_only_artifact(svc):
     """Passwords protect public links only: signed-in access is decided by
     sharing, so a password there would be a lock nobody but the owner sees."""
     pub = _create(svc, visibility="instance", instance_audience="shared")
     with pytest.raises(ArtifactError) as exc:
-        svc.set_password(actor=U1, artifact_id=pub["id"], password="hunter2")
+        svc.set_password(actor=U1, artifact_id=pub["id"], password="hunter22")
     assert exc.value.code == "password_requires_public_link" and exc.value.status == 409
     assert "public link" in exc.value.message
 
 
 def test_creating_a_signed_in_only_artifact_with_a_password_is_refused(svc):
     with pytest.raises(ArtifactError) as exc:
-        _create(svc, visibility="instance", instance_audience="shared", password="hunter2")
+        _create(svc, visibility="instance", instance_audience="shared", password="hunter22")
     assert exc.value.code == "password_requires_public_link"
 
 
 def test_clearing_a_password_is_allowed_on_any_visibility(svc):
     pub = _create(svc)
-    svc.set_password(actor=U1, artifact_id=pub["id"], password="hunter2")
+    svc.set_password(actor=U1, artifact_id=pub["id"], password="hunter22")
     svc.set_visibility(actor=U1, artifact_id=pub["id"], visibility="instance")
     cleared = svc.set_password(actor=U1, artifact_id=pub["id"], password=None)
     assert cleared["has_password"] is False
@@ -923,7 +983,7 @@ def test_clearing_a_password_is_allowed_on_any_visibility(svc):
 
 def test_a_stored_password_goes_inert_on_instance_and_returns_on_public(svc):
     pub = _create(svc)
-    locked = svc.set_password(actor=U1, artifact_id=pub["id"], password="hunter2")
+    locked = svc.set_password(actor=U1, artifact_id=pub["id"], password="hunter22")
     assert locked["has_password"] is True and locked["password_active"] is True
     inert = svc.set_visibility(actor=U1, artifact_id=pub["id"], visibility="instance")
     assert inert["has_password"] is True and inert["password_active"] is False
@@ -933,7 +993,7 @@ def test_a_stored_password_goes_inert_on_instance_and_returns_on_public(svc):
 
 def test_rotate_link_burns_the_url_and_the_epoch(svc):
     pub = _create(svc)
-    svc.set_password(actor=U1, artifact_id=pub["id"], password="hunter2")
+    svc.set_password(actor=U1, artifact_id=pub["id"], password="hunter22")
     rotated = svc.rotate_link(actor=U1, artifact_id=pub["id"])
     assert rotated["share_id"] != pub["share_id"]
     assert rotated["password_epoch"] == 2
@@ -1078,6 +1138,23 @@ def test_purge_deletes_the_rows_and_queues_every_blob_in_one_go(svc, store):
     assert {row["object_key"] for row in svc.repo.pending_blob_deletions()} == keys
     # The blobs themselves are the worker's job, not the purge's.
     assert keys <= set(store.objects)
+
+
+def test_a_restore_that_lands_before_the_purge_commits_keeps_the_artifact(svc, monkeypatch):
+    pub = _create(svc)
+    svc.trash(actor=U1, artifact_id=pub["id"])
+    listed = svc._derived_cover_keys
+
+    def restore_meanwhile(artifact_id):
+        svc.restore(actor=U1, artifact_id=artifact_id)
+        return listed(artifact_id)
+
+    monkeypatch.setattr(svc, "_derived_cover_keys", restore_meanwhile)
+    with pytest.raises(ArtifactError) as exc:
+        svc.purge(actor=U1, artifact_id=pub["id"])
+    assert exc.value.code == "invalid_state"
+    assert svc.repo.get(pub["id"])["status"] == "draft"
+    assert svc.repo.pending_blob_deletions() == []
 
 
 class _Catalog:

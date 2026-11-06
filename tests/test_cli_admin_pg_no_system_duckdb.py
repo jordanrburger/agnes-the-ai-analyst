@@ -38,7 +38,6 @@ class _StubRegistryRepo:
 
 def test_metrics_export_and_validate_never_open_system_duckdb_on_pg(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(db_mod, "get_system_db", _boom)
-    monkeypatch.setattr(metrics_mod, "use_pg", lambda: True)
     monkeypatch.setattr(repos_mod, "use_pg", lambda: True)
     monkeypatch.setattr(metrics_mod, "metric_repo", lambda: _StubMetricRepo())
     monkeypatch.setattr(metrics_mod, "table_registry_repo", lambda: _StubRegistryRepo())

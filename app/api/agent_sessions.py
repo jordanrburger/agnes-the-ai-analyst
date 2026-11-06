@@ -103,6 +103,7 @@ from app.chat.agent_conversations import (
     refuse_agent_thread,
 )
 from app.chat.artifact_chat import is_artifact_bound
+from app.chat.context_clear import ContextClearRefused, is_clear_command
 from app.chat.manager import (
     APPROVAL_DECISIONS,
     CANCEL_TURN_CHANGED,
@@ -113,6 +114,7 @@ from app.chat.manager import (
     SessionNotFound,
     SessionRuntimeUnavailable,
     get_current_chat_manager,
+    is_blank_message,
 )
 from app.chat.streaming_sink import StreamingSink
 from app.chat.structured_output import schema_directive
@@ -337,7 +339,7 @@ class SendSessionMessageBody(BaseModel):
     @field_validator("input")
     @classmethod
     def _non_empty(cls, v: str) -> str:
-        if not v or not v.strip():
+        if is_blank_message(v):
             raise ValueError("input must be non-empty")
         max_chars = chat_message_max_chars()
         if len(v) > max_chars:
@@ -952,7 +954,7 @@ async def post_session_message(
         raise
 
     effective_input = body.input
-    if body.response_format is not None:
+    if body.response_format is not None and not is_clear_command(body.input):
         effective_input = f"{body.input}\n\n{schema_directive(body.response_format)}"
 
     if lease_lost.is_set():
@@ -970,6 +972,12 @@ async def post_session_message(
         await manager.send_user_message(
             session_id, effective_input, sender_email=principal.user["email"], **output_kwargs
         )
+    except ContextClearRefused as exc:
+        try:
+            await manager.detach_sink(session_id, sink)
+        finally:
+            await _release_lease()
+        raise HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)}) from exc
     except ConcurrencyCapHit as exc:
         # TEAG-214: this send would have resumed an idle/awaiting-answer
         # session into a running turn while the sender is already at their
@@ -992,7 +1000,7 @@ async def post_session_message(
         if reason == "topic_closed":
             raise HTTPException(status_code=409, detail={"code": "topic_closed"}) from exc
         if reason in SENDER_LIMIT_REASONS:
-            status = 422 if reason == "message_too_long" else 429
+            status = 422 if reason in ("message_too_long", "message_empty") else 429
             raise HTTPException(status_code=status, detail={"code": reason}) from exc
         if isinstance(exc, SessionRuntimeUnavailable):
             raise HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)}) from exc

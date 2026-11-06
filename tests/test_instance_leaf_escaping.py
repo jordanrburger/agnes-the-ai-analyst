@@ -139,6 +139,7 @@ def _get(seeded_app, path: str, who: str | None) -> str:
     return resp.text
 
 
+@pytest.mark.usefixtures("server_rail")
 def test_text_leaves_are_escaped_unless_they_are_the_raw_markup_ones(seeded_app, tmp_path, monkeypatch):
     instance = {leaf: _canary(leaf) for leaf in TEXT_LEAVES}
     instance["custom_scripts"] = [

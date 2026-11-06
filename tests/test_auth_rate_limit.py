@@ -13,6 +13,7 @@ import uuid
 
 import pytest
 from fastapi.testclient import TestClient
+from tests.helpers.auth import LINK_PAGE_CSRF_HEADERS
 
 
 @pytest.fixture
@@ -183,6 +184,7 @@ def test_reset_confirm_rate_limited_after_10_requests(app_with_ratelimit, fresh_
                 "password": "newpassword123",
                 "confirm_password": "newpassword123",
             },
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
         statuses.append(resp.status_code)
     # Pre-limit returns the form re-rendered with 'Invalid or expired'
@@ -213,16 +215,14 @@ def test_password_setup_json_rate_limited_after_10_requests(app_with_ratelimit, 
     assert statuses[10] == 429, f"expected 11th to 429, got {statuses[10]} (full: {statuses})"
 
 
-def test_email_verify_get_rate_limited_after_10_requests(app_with_ratelimit, fresh_db):
-    """11th GET /auth/email/verify → 429. Closes the click-through bypass:
-    the GET variant is what we embed in outgoing emails, so leaving it
-    unthrottled while throttling POST would let an attacker just hit the
-    GET endpoint to brute-force tokens at unbounded RPS."""
+def test_email_verify_confirm_rate_limited_after_10_requests(app_with_ratelimit, fresh_db):
+    app_with_ratelimit.cookies.set("web_csrf", "rate-csrf")
     statuses = []
     for i in range(11):
-        resp = app_with_ratelimit.get(
-            f"/auth/email/verify?email=x@example.com&token=guess-{i}",
-            follow_redirects=False,
+        resp = app_with_ratelimit.post(
+            "/auth/email/verify/confirm",
+            json={"email": "x@example.com", "token": f"guess-{i}"},
+            headers={"X-CSRF-Token": "rate-csrf"},
         )
         statuses.append(resp.status_code)
     assert statuses[10] == 429, f"expected 11th to 429, got {statuses[10]} (full: {statuses})"

@@ -5,13 +5,10 @@
   },
   "route": {
     "spa": true,
-    "legacy": false,
     "title": "API & CLI",
     "chrome": "app",
+    "full_width": true,
     "admin": false
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": []
-  }
+  "gate": {}
 }

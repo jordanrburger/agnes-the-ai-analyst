@@ -426,8 +426,8 @@ export function TriggersSection({
           {inboundEnabled === false && (
             <Note tone="warn">
               Inbound triggers are off on this instance: every fire URL answers <code>404</code>{' '}
-              until an admin sets <code>agents.inbound_triggers.enabled</code>. You can still create
-              and edit triggers ahead of time.
+              until an admin sets <code>agents.inbound_triggers.enabled</code>. New triggers cannot
+              be created until then.
             </Note>
           )}
           {revealed && <RevealBox revealed={revealed} onDone={() => setRevealed(null)} />}
@@ -453,7 +453,14 @@ export function TriggersSection({
               </Note>
             )}
             <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-3">
-              <Button variant="primary" disabled={creating || atLimit} onClick={create}>
+              <Button
+                variant="primary"
+                disabled={creating}
+                disabledReason={
+                  atLimit ? `An agent can have at most ${TRIGGER_LIMIT} triggers.` : undefined
+                }
+                onClick={create}
+              >
                 {atLimit
                   ? `Limit reached (${TRIGGER_LIMIT})`
                   : creating

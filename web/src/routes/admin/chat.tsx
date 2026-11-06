@@ -7,6 +7,8 @@ import { adminChatApi } from '../../features/admin-chat/api'
 import { CHAT_SESSION_COLUMNS, chatSessionRowActions } from '../../features/admin-chat/columns'
 import { SessionTail } from '../../features/admin-chat/SessionTail'
 import type { ChatSession } from '../../features/admin-chat/types'
+import { humanError } from '../../api/errorMessages'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 const QUERY_KEY = ['admin-chat-sessions'] as const
 const REFRESH_MS = 5000
@@ -21,6 +23,7 @@ function AdminChatRoute() {
   const queryClient = useQueryClient()
   const [killing, setKilling] = useState<ChatSession | null>(null)
   const [tailing, setTailing] = useState<ChatSession | null>(null)
+  const { term, setTerm } = useUrlSearchTerm()
 
   const sessions = useQuery({
     queryKey: QUERY_KEY,
@@ -29,7 +32,8 @@ function AdminChatRoute() {
   })
 
   useEffect(() => {
-    if (sessions.error) toast('Failed to load chat sessions: ' + sessions.error.message, 'error')
+    if (sessions.error)
+      toast('Failed to load chat sessions: ' + humanError(sessions.error), 'error')
   }, [sessions.error])
 
   const kill = useMutation({
@@ -38,7 +42,7 @@ function AdminChatRoute() {
       setKilling((current) => (current?.id === id ? null : current))
       return queryClient.invalidateQueries({ queryKey: QUERY_KEY })
     },
-    onError: (e: Error) => toast('Kill failed: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Kill failed: ' + humanError(e), 'error'),
   })
 
   const closeConfirm = useCallback(() => setKilling(null), [])
@@ -57,6 +61,13 @@ function AdminChatRoute() {
         isPending: sessions.isPending,
         isError: sessions.isError,
         error: sessions.error,
+      }}
+      search={{
+        label: 'Search chat sessions',
+        placeholder: 'Search by user, session or state…',
+        value: term,
+        onChange: setTerm,
+        searchText: (s: ChatSession) => [s.user_email, s.id, s.state],
       }}
       body={{
         columns: CHAT_SESSION_COLUMNS,

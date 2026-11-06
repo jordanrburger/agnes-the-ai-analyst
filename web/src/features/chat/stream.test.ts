@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ServerFrame } from '../../api/chatFrames'
 import type { TurnCancel, TurnStatus } from './api'
-import { QUIESCE_COPY, RECONNECT_FAILED_COPY, SESSION_READ_ONLY_COPY } from './errorCopy'
+import { QUIESCE_COPY, readOnlyCopy, RECONNECT_FAILED_COPY } from './errorCopy'
 import { STOP_COPY } from './turnStatus'
 import {
   CLOSE,
@@ -64,6 +64,7 @@ const setup = (overrides: Partial<StreamDeps> = {}) => {
     onStatus: (status: StreamStatus) => statuses.push(status),
     onUndelivered: vi.fn(),
     onTurn: vi.fn(),
+    onConnected: vi.fn(),
     onReadOnly: vi.fn(),
     ...overrides,
   }
@@ -293,6 +294,17 @@ describe('chat stream: close codes', () => {
     expect(t.sockets).toHaveLength(1)
   })
 
+  it('treats a 1012 close as a restart: shows the notice and keeps retrying past three attempts', async () => {
+    const t = await connected()
+    t.drop(CLOSE.serviceRestart)
+    expect(t.frames.some((f) => f.type === 'error' && f.kind === 'server_restarting')).toBe(true)
+    const mint = vi.mocked(t.deps.mintTicket)
+    mint.mockRejectedValue(new Error('down'))
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(mint.mock.calls.length).toBeGreaterThan(4)
+    expect(t.phase()).toBe('reconnecting')
+  })
+
   it('waits out a quiescing turn (1013) and reopens with its own backoff', async () => {
     const t = await connected()
     t.drop(CLOSE.tryAgainLater, 'chat_turn_quiescing')
@@ -306,23 +318,26 @@ describe('chat stream: close codes', () => {
     expect(t.sockets).toHaveLength(2)
   })
 
-  it('becomes read-only after session_plugins_changed and 4409, with no reconnect', async () => {
-    const t = await connected()
-    await t.stream.send('m1', 'refused')
-    t.serve({
-      type: 'error',
-      kind: 'session_plugins_changed',
-      message: 'Plugins changed.',
-      persisted: false,
-      seq: 1,
-    })
-    t.drop(CLOSE.refused, 'session_plugins_changed')
-    expect(t.phase()).toBe('readOnly')
-    expect(t.deps.onReadOnly).toHaveBeenCalledWith(SESSION_READ_ONLY_COPY)
-    expect(await t.stream.send('m2', 'more')).toBe(false)
-    await vi.advanceTimersByTimeAsync(60_000)
-    expect(t.sockets).toHaveLength(1)
-  })
+  it.each(['session_plugins_changed', 'session_awaiting_import'])(
+    'becomes read-only after %s and 4409, with no reconnect',
+    async (kind) => {
+      const t = await connected()
+      await t.stream.send('m1', 'refused')
+      t.serve({
+        type: 'error',
+        kind,
+        message: 'Cannot continue.',
+        persisted: false,
+        seq: 1,
+      })
+      t.drop(CLOSE.refused, kind)
+      expect(t.phase()).toBe('readOnly')
+      expect(t.deps.onReadOnly).toHaveBeenCalledWith(readOnlyCopy(kind))
+      expect(await t.stream.send('m2', 'more')).toBe(false)
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(t.sockets).toHaveLength(1)
+    },
+  )
 
   it('stays closed after a normal close (1000)', async () => {
     const t = await connected()

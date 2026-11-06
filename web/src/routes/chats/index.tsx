@@ -15,6 +15,7 @@ import {
 } from '../../patterns'
 import type { IndexAsk } from '../../patterns/AskSearch'
 import { useLookNext } from '../../patterns/look'
+import { validationMessage, humanError } from '../../api/errorMessages'
 import { chatsApi } from '../../features/chats/api'
 import {
   chatAskSearch,
@@ -37,6 +38,7 @@ import {
 } from '../../features/chats/parts'
 import { RenameField } from '../../features/chats/RenameField'
 import type { ChatRow, ChatView } from '../../features/chats/types'
+import { pluralWord } from '../../patterns/pluralize'
 
 type ChatsSearch = {
   view?: Exclude<ChatView, 'active'>
@@ -99,7 +101,7 @@ function writeLayout(layout: DisplayLayout) {
 }
 
 function noun(count: number): string {
-  return count === 1 ? 'conversation' : 'conversations'
+  return pluralWord(count, 'conversation')
 }
 
 function ChatsRoute() {
@@ -121,7 +123,7 @@ function ChatsRoute() {
   const overview = useQuery({ queryKey: QUERY_KEY, queryFn: client.overview })
 
   useEffect(() => {
-    if (overview.error) toast('Failed to load: ' + overview.error.message, 'error')
+    if (overview.error) toast('Failed to load: ' + humanError(overview.error), 'error')
   }, [overview.error])
 
   const setSearch = (patch: Partial<ChatsSearch>) =>
@@ -185,9 +187,10 @@ function ChatsRoute() {
     const failures = failed.length
     if (failures === 0) return failed
     const n = targets.length
+    const rejection = results.find((r) => r.status === 'rejected')
     toast(
       n === 1
-        ? `That conversation could not be ${label}.`
+        ? (validationMessage(rejection?.reason) ?? `That conversation could not be ${label}.`)
         : failures === n
           ? `None of the ${n} conversations could be ${label}.`
           : `${failures} of ${n} ${noun(n)} could not be ${label}. The rest were.`,

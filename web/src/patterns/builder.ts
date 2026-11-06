@@ -37,6 +37,7 @@ export interface BuilderConversationOptions<D, P> {
   ) => Promise<BuilderTurnReply<P>>
   onPatch: (patch: P) => void
   suggestions?: string[]
+  initialMessages?: BuilderMessage[]
 }
 
 export interface BuilderConversation {
@@ -71,8 +72,9 @@ export function useBuilderConversation<D, P>({
   send,
   onPatch,
   suggestions: initialSuggestions = [],
+  initialMessages = [],
 }: BuilderConversationOptions<D, P>): BuilderConversation {
-  const [messages, setMessages] = useState<BuilderMessage[]>([])
+  const [messages, setMessages] = useState<BuilderMessage[]>(initialMessages)
   const [suggestions, setSuggestions] = useState<string[]>(initialSuggestions)
   const [engine, setEngine] = useState<string | null>(null)
   const [slots, setSlots] = useState<BuilderSlot[]>([])

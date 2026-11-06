@@ -42,6 +42,7 @@ _VALIDATION_STUB_CONTEXT = {
     "semantic_layer": {"has_models": True},
     "graph": {"enabled": True},
     "cant_answer_reports": {"enabled": True},
+    "chief_of_staff": {"enabled": True},
     "collections": {
         "entries": [
             {
@@ -89,6 +90,7 @@ _VALIDATION_STUB_CONTEXT = {
     "data_overview": {"shipped": False},
     "user_memory": {"enabled": False},
     "company_decisions": {"enabled": False},
+    "tool_search": {"enabled": False},
     "chat_icons": list(CHAT_INLINE_ICON_NAMES),
 }
 

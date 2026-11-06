@@ -132,9 +132,11 @@ from typing import Any, Dict, List, Optional
 import typer
 from rich.console import Console
 from rich.table import Table
+from rich.text import Text
 
 from cli.client import api_get, api_patch, api_post
 from cli.commands.admin_sharepoint_access import access_app, webhook_secret_app
+from cli.lib.terminal_text import terminal_plain, terminal_row, terminal_text
 from cli.lib.user_input import decode_user_text
 from cli.query_hints import sharepoint_connection_not_found_hint
 
@@ -186,8 +188,10 @@ def _fail(resp, hint: str | None = None) -> None:
     else:
         msg = resp.text or f"HTTP {resp.status_code}"
     typer.echo(f"Error ({resp.status_code}): {msg}", err=True)
-    if hint:
-        typer.echo(hint, err=True)
+    server_hint = detail.get("hint") if isinstance(detail, dict) else None
+    for line in (hint, server_hint):
+        if isinstance(line, str) and line:
+            typer.echo(line, err=True)
     raise typer.Exit(1)
 
 
@@ -415,6 +419,15 @@ def retry_empty(
     )
 
 
+def _reread_conflict_detail(resp: Any) -> Dict[str, Any]:
+    try:
+        body = resp.json()
+    except ValueError:
+        return {}
+    detail = body.get("detail") if isinstance(body, dict) else None
+    return detail if isinstance(detail, dict) else {}
+
+
 @admin_sharepoint_app.command("facts-extract", rich_help_panel=_SECTION_CRAWLS)
 def facts_extract(
     connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
@@ -427,6 +440,13 @@ def facts_extract(
         help="Hard ceiling for this one run, seconds (0 = unbounded). Default: the configured "
         "extraction.facts.run_timeout_s.",
     ),
+    reread: bool = typer.Option(
+        False,
+        "--reread",
+        help="Read again every document extracted under an older model, prompt or ontology. Shows the document "
+        "count and estimated cost, then asks before starting.",
+    ),
+    yes: bool = typer.Option(False, "--yes", help="With --reread: start without asking, after showing the count."),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Build the Knowledge Graph over the already-indexed corpus, without a crawl.
@@ -446,6 +466,9 @@ def facts_extract(
     ``graph.enabled`` is off), ``409 facts_extraction_already_running`` (one
     is already queued/running for this connection), ``404`` (unknown or
     non-SharePoint connection id).
+
+    With ``--doc-id`` it runs while ``extraction.facts.enabled`` is off, and
+    reads only those documents. With ``--reread`` it needs the switch on.
     """
     payload: dict = {}
     if doc_id:
@@ -453,10 +476,24 @@ def facts_extract(
     if timeout_s is not None:
         payload["timeout_s"] = timeout_s
 
-    resp = api_post(
-        f"/api/admin/sharepoint/connections/{connection_id}/facts-extract",
-        json=payload or None,
-    )
+    if reread:
+        payload["reread"] = True
+    resp = api_post(f"/api/admin/sharepoint/connections/{connection_id}/facts-extract", json=payload or None)
+    if reread and resp.status_code == 409:
+        detail = _reread_conflict_detail(resp)
+        if detail.get("error") == "facts_reread_confirmation_required":
+            documents = int(detail.get("documents") or 0)
+            typer.echo(detail.get("message"))
+            if not documents:
+                return
+            cost = detail.get("estimated_cost_usd")
+            typer.echo(f"Estimated cost: {'unknown, no cost history yet' if cost is None else f'${cost:.2f}'}")
+            if not yes and not typer.confirm(f"Read {documents} documents?"):
+                raise typer.Exit(1)
+            resp = api_post(
+                f"/api/admin/sharepoint/connections/{connection_id}/facts-extract",
+                json={**payload, "confirm_documents": documents},
+            )
     if resp.status_code != 202:
         _fail(resp)
     body = resp.json()
@@ -480,22 +517,23 @@ def facts_prune_excluded(
     """Remove fact-graph evidence from documents the exclude paths keep out.
 
     Deletes the claims of every document matching the connection's
-    ``exclude_paths`` (set with ``facts-config --exclude-path``), then
-    removes the nodes and edges left with no evidence. Works in bounded
-    requests and repeats until nothing is left, so it can be stopped and
-    run again. ``--dry-run`` reports the counts only. Collections another
-    connection also routes into are left alone.
+    ``exclude_paths`` (set with ``facts-config --exclude-path``), then removes
+    the nodes and edges left with no evidence, in bounded requests until none
+    are left; it can be stopped and run again. ``--dry-run`` only counts. In a
+    collection other connections route into, only what all exclude goes. A file
+    whose claims a kept identical copy relies on stays, as files_kept_for_copy.
 
     Needs the ``facts_exclude_paths`` switch (``404`` while it is off) and at
     least one exclude path (``409 facts_exclude_paths_empty``). Refuses while
     a facts-extraction pass runs or a submitted batch is still being
-    collected for the connection.
+    collected for any connection feeding a pruned collection.
     """
     totals = {"files_pruned": 0, "claims_deleted": 0, "edges_swept": 0, "nodes_swept": 0}
     while True:
         resp = api_post(
             f"/api/admin/sharepoint/connections/{connection_id}/facts/prune-excluded",
             json={"dry_run": dry_run, "max_files": batch, "sweep_limit": sweep_limit},
+            timeout=600.0,
         )
         if resp.status_code != 200:
             _fail(resp)
@@ -504,10 +542,14 @@ def facts_prune_excluded(
             if as_json:
                 typer.echo(json.dumps(body, indent=2))
                 return
+            skipped = body.get("shared_collections_skipped")
+            why = " (another connection has no exclude paths, so nothing there can match)" if skipped else ""
             typer.echo(
                 f"[dry run] patterns={body.get('patterns')} files_excluded={body.get('files_excluded')} "
                 f"files_with_claims={body.get('files_with_claims')} claims={body.get('claims')} "
-                f"shared_collections_skipped={body.get('shared_collections_skipped')}"
+                f"files_kept_for_copy={body.get('files_kept_for_copy')} "
+                f"claims_kept_for_copy={body.get('claims_kept_for_copy')} "
+                f"shared_collections_skipped={skipped}{why}"
             )
             return
         for key in totals:
@@ -526,9 +568,14 @@ def facts_prune_excluded(
             time.sleep(5)
     if not as_json:
         state = "done" if body.get("done") else "stopped after one request"
+        kept = (
+            f" files_kept_for_copy={body.get('files_kept_for_copy')} claims_kept_for_copy={body.get('claims_kept_for_copy')}"
+            if body.get("done")
+            else ""
+        )
         typer.echo(
             f"{state}: files_pruned={totals['files_pruned']} claims_deleted={totals['claims_deleted']} "
-            f"edges_swept={totals['edges_swept']} nodes_swept={totals['nodes_swept']}"
+            f"edges_swept={totals['edges_swept']} nodes_swept={totals['nodes_swept']}{kept}"
         )
 
 
@@ -608,7 +655,9 @@ def scope_bulk_add(
         help='JSON file: a list of folder paths, or {"paths": [...]}. Combined with any --path.',
     ),
     path: List[str] = typer.Option(
-        [], "--path", help="One folder path to add, admin-typed (e.g. 'Folder A/Sub') — repeatable"
+        [],
+        "--path",
+        help="One folder path to add, admin-typed (e.g. 'Folder A/Sub'; '/' adds the whole library) — repeatable",
     ),
     drive_id: Optional[str] = typer.Option(
         None,
@@ -755,10 +804,12 @@ def scope_list(
             mm_cell = f"since {value} (default)"
         collection = item.get("collection") or {}
         table.add_row(
-            str(item.get("source_scope_id")),
-            str(item.get("display_path")),
-            str(collection.get("name") or "-"),
-            mm_cell,
+            *terminal_row(
+                item.get("source_scope_id"),
+                item.get("display_path"),
+                collection.get("name") or "-",
+                mm_cell,
+            )
         )
     _console.print(table)
 
@@ -923,7 +974,9 @@ def _print_shard_plan(body: Dict[str, Any]) -> None:
         )
         return
 
-    table = Table(title=f"Shard plan — {body.get('signal')} signal, target {body.get('target_docs')} docs/shard")
+    table = Table(
+        title=terminal_text(f"Shard plan — {body.get('signal')} signal, target {body.get('target_docs')} docs/shard")
+    )
     table.add_column("DRIVE", style="bold")
     table.add_column("#", justify="right")
     table.add_column("LABEL")
@@ -931,11 +984,13 @@ def _print_shard_plan(body: Dict[str, Any]) -> None:
     table.add_column("UNITS", justify="right")
     for shard in body.get("shards") or []:
         table.add_row(
-            str(shard.get("drive_id")),
-            str(shard.get("index")),
-            str(shard.get("label")),
-            str(shard.get("expected")),
-            str(shard.get("targets_count")),
+            *terminal_row(
+                shard.get("drive_id"),
+                shard.get("index"),
+                shard.get("label"),
+                shard.get("expected"),
+                shard.get("targets_count"),
+            )
         )
     _console.print(table)
     total_expected = sum(int(s.get("expected") or 0) for s in (body.get("shards") or []))
@@ -1092,12 +1147,12 @@ def _split_collection_flags_checked(
 
 
 def _print_split_plan(body: Dict[str, Any]) -> None:
-    table = Table(title=f"Split plan — drive {body.get('drive_id')}")
+    table = Table(title=terminal_text(f"Split plan — drive {body.get('drive_id')}"))
     table.add_column("GROUP", style="bold")
     table.add_column("FOLDERS", justify="right")
     table.add_column("DOCUMENTS", justify="right")
     for group in body.get("groups") or []:
-        table.add_row(group["name"], str(len(group.get("folders") or [])), str(group.get("documents", 0)))
+        table.add_row(*terminal_row(group["name"], len(group.get("folders") or []), group.get("documents", 0)))
     _console.print(table)
     _console.print(f"Total documents across all folders: {body.get('total_documents', 0)}")
     collection = body.get("collection")
@@ -1421,9 +1476,9 @@ _COMPLETENESS_STATUS_STYLE = {
 
 def _print_completeness_table(body: Dict[str, Any]) -> None:
     rows = sorted(body.get("rows") or [], key=lambda r: r.get("gap") if r.get("gap") is not None else -1, reverse=True)
-    title = f"SharePoint completeness — connection {body.get('connection_id')}"
+    title = Text(terminal_plain(f"SharePoint completeness — connection {body.get('connection_id')}"))
     if body.get("provisional"):
-        title += " [yellow](provisional — a crawl is running)[/yellow]"
+        title.append(" (provisional — a crawl is running)", style="yellow")
     table = Table(title=title)
     table.add_column("SCOPE / FOLDER", style="bold")
     table.add_column("EXPECTED", justify="right")
@@ -1438,19 +1493,21 @@ def _print_completeness_table(body: Dict[str, Any]) -> None:
 
     def _add(row: Dict[str, Any], *, indent: bool = False) -> None:
         style = _COMPLETENESS_STATUS_STYLE.get(row.get("status") or "", "")
-        status = f"[{style}]{row.get('status')}[/{style}]" if style else str(row.get("status"))
+        status = Text(terminal_plain(row.get("status")), style=style)
         label = f"  {row['label']}" if indent else row["label"]
         table.add_row(
-            label,
-            _fmt_count(row.get("expected")),
-            _fmt_count(row.get("indexed")),
-            _fmt_count(row.get("rejected")),
-            _fmt_count(row.get("failed")),
-            _fmt_count(row.get("empty")),
-            _fmt_count(row.get("skipped_unsupported")),
-            _fmt_count(row.get("oversize")),
-            _fmt_count(row.get("gap")),
-            status,
+            *terminal_row(
+                label,
+                _fmt_count(row.get("expected")),
+                _fmt_count(row.get("indexed")),
+                _fmt_count(row.get("rejected")),
+                _fmt_count(row.get("failed")),
+                _fmt_count(row.get("empty")),
+                _fmt_count(row.get("skipped_unsupported")),
+                _fmt_count(row.get("oversize")),
+                _fmt_count(row.get("gap")),
+                status,
+            )
         )
 
     for row in rows:
@@ -1596,14 +1653,16 @@ def _print_breakdown(
     ext_table.add_column("EMPTY TEXT", justify="right")
     for row in body.get("by_extension") or []:
         ext_table.add_row(
-            row.get("extension") or "(none)",
-            _fmt_count_bytes(row.get("indexed")),
-            _fmt_count_bytes(row.get("rejected")),
-            _fmt_count_bytes(row.get("processing")),
-            _fmt_count_bytes(row.get("pending")),
-            _fmt_count_bytes(row.get("needs_review")),
-            _fmt_count(row.get("failed")),
-            _fmt_count(row.get("empty_text")),
+            *terminal_row(
+                row.get("extension") or "(none)",
+                _fmt_count_bytes(row.get("indexed")),
+                _fmt_count_bytes(row.get("rejected")),
+                _fmt_count_bytes(row.get("processing")),
+                _fmt_count_bytes(row.get("pending")),
+                _fmt_count_bytes(row.get("needs_review")),
+                _fmt_count(row.get("failed")),
+                _fmt_count(row.get("empty_text")),
+            )
         )
     _console.print(ext_table)
 
@@ -1619,7 +1678,7 @@ def _print_breakdown(
             f"{ext or '(none)'}: {n}"
             for ext, n in sorted((row.get("by_extension") or {}).items(), key=lambda kv: -kv[1])
         )
-        reason_table.add_row(row.get("reason") or "", _fmt_count(row.get("count")), exts)
+        reason_table.add_row(*terminal_row(row.get("reason") or "", _fmt_count(row.get("count")), exts))
     _console.print(reason_table)
 
 
@@ -1737,6 +1796,11 @@ def _fmt_facts_backlog_suffix(facts: Dict[str, Any]) -> str:
     n = facts.get("facts_pending_documents")
     if not n:
         return ""
+    if facts.get("facts_stop"):
+        return f" · [bold yellow]{n} left, limit reached[/bold yellow]"
+    skipped = facts.get("facts_pass_skipped")
+    if skipped:
+        return f" · [bold yellow]{n} waiting, pass skipped during a {skipped.get('by')}[/bold yellow]"
     state = "continuing" if facts.get("facts_pass_running") else "not running"
     return f" · {n} backlog, {state}"
 
@@ -1854,17 +1918,25 @@ def _print_provider_limit_conditions(conditions: Optional[List[Dict[str, Any]]])
         retry_after = condition.get("retry_after_s")
         retry_hint = f"retrying in {max(1, round(retry_after / 60))}m" if retry_after else "retrying automatically"
         _console.print(
-            f"[bold yellow]{_condition_label(condition)}:[/bold yellow] {condition.get('provider')}{scope} — "
-            f"{condition.get('message') or condition.get('reason')}; {retry_hint}."
+            Text.assemble(
+                (terminal_plain(f"{_condition_label(condition)}:"), "bold yellow"),
+                terminal_plain(
+                    f" {condition.get('provider')}{scope} — "
+                    f"{condition.get('message') or condition.get('reason')}; {retry_hint}."
+                ),
+            )
         )
 
 
 def _print_fleet_table(body: Dict[str, Any], *, show_all: bool) -> None:
     _print_provider_limit_conditions(body.get("conditions"))
+    spend_cap = body.get("facts_spend_cap") or {}
+    if spend_cap.get("status") not in (None, "off"):
+        _console.print(terminal_text(spend_cap.get("message")))
     rows = body.get("connections") or []
     totals = body.get("totals") or {}
     scope = "all connections" if show_all else "active"
-    table = Table(title=f"SharePoint extraction fleet ({len(rows)} {scope}, as of {body.get('as_of', '')})")
+    table = Table(title=terminal_text(f"SharePoint extraction fleet ({len(rows)} {scope}, as of {body.get('as_of', '')})"))
     table.add_column("CONNECTION", style="bold")
     table.add_column("PHASE")
     table.add_column("FILES DONE/SEEN", justify="right")
@@ -1880,20 +1952,21 @@ def _print_fleet_table(body: Dict[str, Any], *, show_all: bool) -> None:
         files_done = run.get("files_done") if run else None
         files_seen = run.get("files_seen") if run else None
         files_cell = "—" if files_done is None else f"{files_done:,} / {files_seen:,}"
-        phase = _fmt_phase(run)
-        if row.get("stuck"):
-            phase = f"[bold red]{phase} STUCK?[/bold red]"
+        phase_text = terminal_plain(_fmt_phase(run))
+        phase = Text(f"{phase_text} STUCK?", style="bold red") if row.get("stuck") else Text(phase_text)
         error = _fmt_error_cell(run)
         table.add_row(
-            str(row.get("connection_name") or row.get("connection_id")),
-            phase,
-            files_cell,
-            _fmt_rate(row.get("files_per_min")),
-            _fmt_facts(row.get("facts")),
-            _fmt_tokens((run or {}).get("usage") or {}),
-            _fmt_cost(row.get("estimated_cost_usd")),
-            _fmt_ago(row.get("checkpoint_age_s")),
-            error[:60],
+            *terminal_row(
+                row.get("connection_name") or row.get("connection_id"),
+                phase,
+                files_cell,
+                _fmt_rate(row.get("files_per_min")),
+                _fmt_facts(row.get("facts")),
+                _fmt_tokens((run or {}).get("usage") or {}),
+                _fmt_cost(row.get("estimated_cost_usd")),
+                _fmt_ago(row.get("checkpoint_age_s")),
+                error[:60],
+            )
         )
     _console.print(table)
     doomed = totals.get("skipped_doomed") or 0

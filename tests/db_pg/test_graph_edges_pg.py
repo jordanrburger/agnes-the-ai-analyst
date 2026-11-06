@@ -23,6 +23,8 @@ from __future__ import annotations
 
 import datetime as dt
 
+import sqlalchemy as sa
+
 from src.sharepoint_access.scope import read_scope_for_user as _scope
 
 from tests.db_pg.test_graph_read_pg import (  # noqa: F401  (pg_env/repo are fixtures)
@@ -30,6 +32,7 @@ from tests.db_pg.test_graph_read_pg import (  # noqa: F401  (pg_env/repo are fix
     CORPUS_B,
     _agent_principal,
     _dict_user,
+    _make_admin,
     _make_group_with_grant,
     _seed_collection,
     _seed_corpus_file,
@@ -211,6 +214,56 @@ def test_edges_endpoint_type_and_id_filters_narrow_in_sql(pg_env, repo):
     assert [e["id"] for e in by_src_type["edges"]] == [ids["e_c1_i1"]]
 
 
+def test_edges_pinned_read_is_the_unpinned_read_limited_to_the_pin(pg_env, repo):
+    _seed_two_collections()
+    ids = _seed_g1_graph(repo)
+    c1 = ids["c1"]
+
+    def _into_new_industry(corpus, file_id):
+        industry = repo.create_node(type="industry")
+        _claim(repo, fact_id=industry, quote="An industry.")
+        edge = repo.create_edge(src=c1, type="in_industry", dst=industry)
+        _claim(repo, edge_id=edge, corpus=corpus, file_id=file_id, quote="c1 in an industry.")
+        return edge, industry
+
+    hidden, hidden_dst = _into_new_industry(CORPUS_B, "cf_b1")
+    withheld, withheld_dst = _into_new_industry(CORPUS_A, "cf_a1")
+    revealed, revealed_dst = _into_new_industry(CORPUS_B, "cf_b1")
+    for edge, verdict in ((withheld, "wrong"), (revealed, "revealed")):
+        repo.upsert_correction(
+            subject_kind="edge",
+            subject_id=edge,
+            natural_keys={"aliases": []},
+            verdict=verdict,
+            reason="test",
+            decided_by="uploader1",
+        )
+
+    _make_admin("root")
+    callers = (
+        (_reader(pg_env, "alice", CORPUS_A), {ids["e_c1_i1"], revealed}),
+        (_dict_user("root"), {ids["e_c1_i1"], hidden, revealed}),
+    )
+    repo.rebuild_collection_stats([CORPUS_A, CORPUS_B])
+
+    for _ in ("membership path", "fallback path once the stats are empty"):
+        for caller, visible in callers:
+            scope = _scope(caller)
+            whole = repo.edges(scope, edge_type="in_industry")["edges"]
+            pinned = repo.edges(scope, edge_type="in_industry", src_id=c1)["edges"]
+            assert pinned == [e for e in whole if e["src"] == c1]
+            assert {e["id"] for e in pinned} == visible
+            for dst in (hidden_dst, withheld_dst, revealed_dst, ids["i1"]):
+                by_dst = repo.edges(scope, edge_type="in_industry", dst_id=dst)["edges"]
+                assert by_dst == [e for e in whole if e["dst"] == dst]
+            extended = repo.edges(
+                scope, edge_type="owned_by", src_id=c1, extend_edge_type="in_industry", extend_from="src"
+            )
+            assert {e["id"] for e in extended["edges"] if e["type"] == "in_industry"} == visible
+        with pg_env.begin() as conn:
+            conn.execute(sa.text("DELETE FROM graph_collection_stats"))
+
+
 def test_edges_truncation_flag_is_the_callers_own_shortfall_never_a_grant_oracle(pg_env, repo):
     """S6: ``truncated.result`` is true only when the caller's OWN visible
     set exceeds ``limit`` — an unreadable edge beyond the page must not flip
@@ -267,6 +320,54 @@ def test_edges_extension_is_capped_and_flagged_independently(pg_env, repo):
     assert result["truncated"]["result"] is True
     assert result["truncated"]["extension"] is False
     assert len([e for e in result["edges"] if e["type"] == "in_industry"]) == 1
+
+
+def test_edges_endpoint_filtered_reads_match_the_unfiltered_read(pg_env, repo):
+    _seed_two_collections()
+    ids = _seed_g1_graph(repo)
+    c3 = repo.create_node(type="client")
+    _claim(repo, fact_id=c3, corpus=CORPUS_B, file_id="cf_b1", quote="c3 exists.")
+    e3 = repo.create_edge(src=c3, type="owned_by", dst=ids["sponsor"])
+    _claim(repo, edge_id=e3, corpus=CORPUS_B, file_id="cf_b1", quote="c3 owned by Acme.")
+    unit = repo.create_node(type="business_unit")
+    _claim(repo, fact_id=unit, quote="The retail unit.")
+    e_unit = repo.create_edge(src=unit, type="owned_by", dst=ids["sponsor"])
+    _claim(repo, edge_id=e_unit, quote="The retail unit is owned by Acme.")
+    table = repo.create_node(type="table")
+    _claim(repo, fact_id=table, quote="The orders table.")
+    uses = {}
+    for corpus, file_id in ((CORPUS_A, "cf_a2"), (CORPUS_B, "cf_b1")):
+        artifact = repo.create_node(type="artifact")
+        _claim(repo, fact_id=artifact, corpus=corpus, file_id=file_id, quote=f"A report in {corpus}.")
+        uses[corpus] = repo.create_edge(src=artifact, type="uses", dst=table)
+        _claim(repo, edge_id=uses[corpus], corpus=corpus, file_id=file_id, quote="It reads the orders table.")
+    partial = _reader(pg_env, "rex", CORPUS_A)
+    wide = _reader(pg_env, "wanda", CORPUS_A, CORPUS_B)
+
+    cases = [
+        (partial, "owned_by", {"src_type": "client"}, {ids["e_c1_sponsor"], ids["e_c2_sponsor"]}),
+        (partial, "owned_by", {"dst_type": "industry"}, set()),
+        (partial, "owned_by", {"src_type": "business_unit"}, {e_unit}),
+        (partial, "uses", {"src_type": "artifact", "dst_type": "table"}, {uses[CORPUS_A]}),
+        (wide, "owned_by", {"src_type": "client"}, {ids["e_c1_sponsor"], ids["e_c2_sponsor"], e3}),
+        (wide, "uses", {"dst_type": "table"}, {uses[CORPUS_A], uses[CORPUS_B]}),
+    ]
+    for user, edge_type, endpoint, expected in cases:
+        filtered = repo.edges(_scope(user), edge_type=edge_type, **endpoint)
+        unfiltered = repo.edges(_scope(user), edge_type=edge_type)
+        node_type = {n["id"]: n["type"] for n in unfiltered["nodes"]}
+        kept = [
+            e
+            for e in unfiltered["edges"]
+            if node_type[e["src"]] == endpoint.get("src_type", node_type[e["src"]])
+            and node_type[e["dst"]] == endpoint.get("dst_type", node_type[e["dst"]])
+        ]
+        ends = {e["src"] for e in kept} | {e["dst"] for e in kept}
+        assert {e["id"] for e in filtered["edges"]} == expected, endpoint
+        assert filtered["edges"] == kept, endpoint
+        by_id = {n["id"]: n for n in filtered["nodes"]}
+        assert by_id == {n["id"]: n for n in unfiltered["nodes"] if n["id"] in ends}, endpoint
+        assert filtered["truncated"] == unfiltered["truncated"], endpoint
 
 
 def test_edges_s5_restricted_agent_principal_sees_its_scoped_subset(pg_env, repo):

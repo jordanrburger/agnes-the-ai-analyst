@@ -53,7 +53,7 @@ describe('the Diagram chip in the chat', () => {
     const editor = open()
     mount(editor, vi.fn())
     const chip = screen.getByRole('button', { name: 'Diagram' })
-    expect(chip).toBeDisabled()
+    expect(chip).toHaveAttribute('aria-disabled', 'true')
     await userEvent.type(screen.getByRole('textbox'), 'schema')
     expect(chip).toBeEnabled()
   })

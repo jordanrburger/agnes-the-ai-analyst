@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { dataAppsApi } from '../../features/data-apps-index/api'
 import { SHARING_QUERY_KEYS } from '../../features/data-app-detail/keys'
 import { AppDetailsPanel } from '../../features/data-apps-index/AppDetailsPanel'
@@ -23,7 +23,7 @@ import {
 import type { DataAppRow } from '../../features/data-apps-index/types'
 import { CollaboratorsEditor } from '../../features/data-app-detail/collaborators'
 import { ShareDialog } from '../../features/share-dialog/ShareDialog'
-import { toast } from '../../patterns/toast'
+import { copyText } from '../../patterns/useCopy'
 import type { OverflowMenuItem } from '../../patterns'
 import {
   AppLink,
@@ -33,6 +33,7 @@ import {
   type FacetSelection,
   type IndexView,
 } from '../../patterns'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 const DISABLED_MESSAGE = {
   title: 'Apps aren’t turned on here',
@@ -65,30 +66,11 @@ function AppsIndexRoute() {
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
   const page = useQuery({ queryKey: ['data-apps'], queryFn: client.list })
-  const [term, setTerm] = useState(search.q ?? '')
+  const { term, setTerm } = useUrlSearchTerm()
   const [layout, setLayout] = useState<IndexView>('cards')
   const [creating, setCreating] = useState<NewAppKind | null>(null)
   const [sharing, setSharing] = useState<DataAppRow | null>(null)
   const queryClient = useQueryClient()
-
-  useEffect(() => {
-    setTerm(search.q ?? '')
-  }, [search.q])
-
-  useEffect(() => {
-    if (term === (search.q ?? '')) return
-    const timer = window.setTimeout(() => {
-      void navigate({
-        resetScroll: false,
-        search: (prev: AppsSearch) => ({
-          ...prev,
-          q: term.trim() === '' ? undefined : term.trim(),
-        }),
-        replace: true,
-      })
-    }, 250)
-    return () => window.clearTimeout(timer)
-  }, [term, search.q, navigate])
 
   const userId = bootstrap.user.id ?? ''
   const view: ViewId = search.view ?? 'all'
@@ -116,9 +98,9 @@ function AppsIndexRoute() {
     items.push({
       label: 'Copy link',
       onSelect: () => {
-        void navigator.clipboard
-          .writeText(new URL(row.url, window.location.origin).toString())
-          .then(() => toast('Link copied', 'success'))
+        void copyText(new URL(row.url, window.location.origin).toString(), {
+          copied: 'Link copied',
+        })
       },
     })
     if (row.kind === 'hosted' && (row.owner_user_id === userId || bootstrap.user.is_admin)) {

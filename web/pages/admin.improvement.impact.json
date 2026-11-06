@@ -5,7 +5,6 @@
   },
   "route": {
     "spa": true,
-    "legacy": false,
     "title": "Impact",
     "chrome": "admin",
     "guard": "corporate_memory_v2",
@@ -13,7 +12,6 @@
     "section_tabs": true
   },
   "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": []
+    "skip": "Impact is part of Health & impact since improvement_five_tabs went on by default; this path redirects to /admin/improvement/health."
   }
 }

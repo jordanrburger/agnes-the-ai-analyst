@@ -43,6 +43,8 @@ export const PAGE_LOADERS: Record<string, PageLoader> = {
       'chat_media_upload',
       'chat_pin_to_home',
       'voice',
+      'chat_stream_block_sealing',
+      'chat_merge_follow_ups',
     ],
     applies: (_b, _pathname, entry) => entry?.guard === 'chat',
     load: async (api) => {
@@ -56,6 +58,8 @@ export const PAGE_LOADERS: Record<string, PageLoader> = {
         chat_media_upload: chat.media_upload,
         chat_pin_to_home: chat.pin_to_home,
         voice: chat.voice,
+        chat_stream_block_sealing: chat.stream_block_sealing,
+        chat_merge_follow_ups: chat.merge_follow_ups,
       }
     },
   },
@@ -91,6 +95,11 @@ function valid(fields: Record<string, unknown>): PageFields {
   )
 }
 
+export async function loadPage(api: ApiClient, kind: string): Promise<PageFields> {
+  const loader = PAGE_LOADERS[kind]
+  return loader ? valid(await loader.load(api).catch(() => ({}))) : {}
+}
+
 export function chatReturn(search: URLSearchParams): Bootstrap['chat_return'] {
   const session = search.get('from_chat') ?? ''
   return CHAT_SESSION.test(session)
@@ -117,9 +126,8 @@ export async function pageBootstrap(
   await Promise.all(
     wanted
       .filter(([kind]) => !loaded.has(kind))
-      .map(async ([kind, loader]) => {
-        const fields = await loader.load(api).catch(() => ({}))
-        loaded.set(kind, valid(fields))
+      .map(async ([kind]) => {
+        loaded.set(kind, await loadPage(api, kind))
       }),
   )
   const page = Object.assign({}, ...wanted.map(([kind]) => loaded.get(kind) ?? {})) as PageFields

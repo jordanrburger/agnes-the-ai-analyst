@@ -7,7 +7,7 @@ import httpx
 import pytest
 import sqlalchemy as sa
 
-from connectors.sharepoint import content_delta, graph_client
+from connectors.sharepoint import content_delta, crawler, graph_client
 from connectors.sharepoint.access.http import AccessHttp
 from connectors.sharepoint.settings import SharePointSettings
 from src.repositories import corpus_file_sources_repo, source_connections_repo
@@ -211,6 +211,7 @@ def test_new_file_in_scope_is_ingested_and_gets_an_unverified_binding(env, pg_en
 def test_file_moved_out_of_every_scope_is_deleted(env, pg_env):  # noqa: F811
     _seed_corpus_file(corpus_id="col_a", file_id="f-item-moved", path="folder-a/item-moved.md")
     _link("f-item-moved", "col_a", "graph:item-moved")
+    crawler.save_state("conn1", {"ctags": {"graph:item-moved": "c0"}}, shard_key=f"sp-delta:{DRIVE}")
     env.page = [_file("item-moved", "folder-b")]
     result = content_delta.run_content_delta("conn1", DRIVE)
     assert result["status"] == "done" and result["deleted"] == 1
@@ -290,3 +291,42 @@ def test_first_activation_seeds_the_latest_cursor_and_asks_for_the_catch_up_once
     assert [u for u in env.delta_urls if "token=seed" in u] != []
     assert not any(u.endswith("token=c0") for u in env.delta_urls)
     assert _rows(pg_env, "SELECT content_read_at IS NOT NULL FROM sp_drives") == [(True,)]
+
+
+def test_a_connection_never_deletes_a_file_another_connection_of_the_collection_tracks(env, pg_env):  # noqa: F811
+    from src.repositories import sharepoint_acl_repo
+
+    source_connections_repo().create(
+        id="conn2",
+        name="conn2",
+        source_type="sharepoint",
+        config={"scopes": [{"source_scope_id": "folder-b", "drive_id": DRIVE, "collection_id": "col_a"}]},
+    )
+    sharepoint_acl_repo().ensure_drive("conn2", DRIVE, SITE_ID, "https://contoso.sharepoint.com/sites/x")
+    with pg_env.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE sp_drives SET delta_synced_at = now(), content_cursor = :c, requested_gen = 1, "
+                "content_read_at = now() WHERE connection_id = 'conn2'"
+            ),
+            {"c": f"{DELTA}?token=c0"},
+        )
+    env.page = [_file("item-shared", "folder-a")]
+    assert content_delta.run_content_delta("conn1", DRIVE)["new"] == 1
+
+    result = content_delta.run_content_delta("conn2", DRIVE)
+
+    assert result["status"] == "done" and result["deleted"] == 0
+    assert _rows(pg_env, "SELECT id FROM corpus_files") == [("f-item-shared",)]
+
+    with pg_env.begin() as conn:
+        conn.execute(sa.text("DELETE FROM corpus_files"))
+        conn.execute(sa.text("UPDATE sp_drives SET requested_gen = 9 WHERE connection_id = 'conn1'"))
+    assert content_delta.run_content_delta("conn1", DRIVE)["new"] == 1
+    assert _rows(pg_env, "SELECT id FROM corpus_files") == [("f-item-shared",)]
+
+    with pg_env.begin() as conn:
+        conn.execute(sa.text("DELETE FROM sharepoint_crawl_items WHERE connection_id = 'conn1'"))
+        conn.execute(sa.text("UPDATE sp_drives SET requested_gen = 9 WHERE connection_id = 'conn2'"))
+    assert content_delta.run_content_delta("conn2", DRIVE)["deleted"] == 0
+    assert _rows(pg_env, "SELECT id FROM corpus_files") == [("f-item-shared",)]

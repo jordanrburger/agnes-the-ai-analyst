@@ -1,12 +1,26 @@
 import '@testing-library/jest-dom/vitest'
-import { toast as designToast } from '@keboola/design'
+import { TooltipProvider, toast as designToast } from '@keboola/design'
 import { act, cleanup, configure } from '@testing-library/react'
-import { createElement } from 'react'
+import { createElement, type ComponentType, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach } from 'vitest'
+import { afterEach, beforeEach, vi } from 'vitest'
 import { ToastHost } from './patterns/toast'
 
 const realSetTimeout = globalThis.setTimeout
+
+vi.mock('@testing-library/react', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@testing-library/react')>()
+  const render: typeof actual.render = ((
+    ui: ReactNode,
+    options?: { wrapper?: ComponentType<{ children: ReactNode }> },
+  ) => {
+    const Inner = options?.wrapper
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(TooltipProvider, null, Inner ? createElement(Inner, null, children) : children)
+    return actual.render(ui, { ...options, wrapper })
+  }) as typeof actual.render
+  return { ...actual, render }
+})
 
 // vitest runs without `globals`, so Testing Library never registers its own
 // auto-cleanup — without this every render leaks into the next test's DOM and

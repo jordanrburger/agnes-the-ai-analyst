@@ -284,6 +284,21 @@ one wins, identical to how Claude Code behaves when a user adds two upstream
 marketplaces with overlapping plugin names directly. `/marketplace/info` exposes
 both `name` and `prefixed_name` so operators can disambiguate.
 
+**The served `plugin.json`.** Every channel (ZIP, git, Cowork) serves a
+plugin's own `plugin.json` through `packager._sanitize_served_plugin_json` (the
+Cowork packager through `reconcile_component_paths`), which forces `name` to
+the catalog name and rewrites component keys into shapes `claude plugin
+install` accepts: a `skills` or `commands` folder with no real file is dropped,
+an `agents` folder becomes the list of `.md` files under it, a `hooks` folder
+becomes its `hooks.json` (dropped when that is the standard `hooks/hooks.json`,
+which Claude Code loads on its own), and any other entry that is not such a
+file inside the plugin is dropped (`src/plugin_component_paths.py`). The Store
+refuses a new bundle (upload or new version) whose `agents` or `hooks` would
+need that rewrite (`plugin_manifest_agents_not_installable`,
+`plugin_manifest_hooks_not_installable`); an access change or version restore
+on an existing bundle is not refused for it, since serving repairs it.
+A change to these rules bumps `SERVED_FORMAT_VERSION` so cached clients refetch.
+
 **Where a plugin's files come from (`source`).** Each entry in the upstream
 `.claude-plugin/marketplace.json` declares a `source`. Agnes serves files it has
 on disk inside the clone, so it resolves the entry like this
@@ -357,6 +372,18 @@ next successful sync simply serves whatever is now in the clone:
 in-place updates: `PUT /api/store/entities/{entity_id}` re-uploads a new
 bundle onto the **same entity** rather than requiring a new one.
 
+- Plugin names, including the `-by-<username>` suffix, must fit within 64
+  characters. Upload and rename refuse longer combined names with HTTP 400
+  `plugin_name_too_long`, before baking or modifying a bundle. The message
+  gives the available original-name length, or explains when the owner's
+  username leaves no room for any name. A stored plugin whose baked name
+  (`synthetic_name`) is already over the limit gets the same 400 on a bundle
+  replacement or a change to `access=everyone`, asking for a rename first.
+  On Postgres, archiving changes only `name`, so an archived plugin keeps its
+  baked name; the DuckDB backend also rewrites `synthetic_name` with the archive
+  marker, which can push it over the limit. Upload and composed-plugin
+  previews report the same problem as a `name` field issue, also when the
+  name conflicts with one of the owner's existing items.
 - The entity's `type` (skill/agent/plugin) is locked — a PUT that tries to
   change it is rejected (400 `type_locked`); that really is "publish a new
   entity instead."

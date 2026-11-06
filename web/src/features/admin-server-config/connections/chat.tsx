@@ -35,7 +35,14 @@ function ChatKeyConnection({ client }: { client: ServerConfigApi }) {
   const overview = useQuery({ queryKey: OVERVIEW_QUERY_KEY, queryFn: client.overview })
   const keyPending = !!overview.data?.restart.pending.some((p) => p.key === 'card:chat-section')
   const r = readiness.data
-  if (!r) return <Loading failed={readiness.isError} what="the chat key" />
+  if (!r)
+    return (
+      <Loading
+        failed={readiness.isError}
+        what="the chat key"
+        onRetry={() => void readiness.refetch()}
+      />
+    )
   const key = r.secrets.anthropic_api_key ?? { set: false, required: false }
   const pendingChange = !keyPending
     ? null

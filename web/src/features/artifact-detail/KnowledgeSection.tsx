@@ -1,22 +1,22 @@
 import { Badge, Button, TextInput } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { AppLink, KnowledgeMap, Note, Segmented } from '../../patterns'
 import { StateView } from '../../patterns/StateView'
 import { toast } from '../../patterns/toast'
 import { KEYS, type ArtifactDetailApi } from './api'
 import { LinkRows } from './LinkRows'
 import {
-  MAP_GROUPS,
+  MAP_HEIGHT,
   hasConnections,
   isKnowledgeView,
-  mapLinks,
-  mapNodes,
+  mapView,
   nodeCaption,
   rememberView,
   rememberedView,
   type KnowledgeView,
 } from './knowledge'
+import { humanError } from '../../api/errorMessages'
 
 export interface KnowledgeSectionProps {
   client: ArtifactDetailApi
@@ -43,6 +43,7 @@ export function KnowledgeSection({
     queryKey: KEYS.links(artifactId),
     queryFn: () => client.links(artifactId),
   })
+  const map = useMemo(() => (graph.data ? mapView(graph.data) : null), [graph.data])
   const term = search.trim()
   const results = useQuery({
     queryKey: ['artifact-detail', artifactId, 'related-search', term],
@@ -102,10 +103,13 @@ export function KnowledgeSection({
           <>
             <KnowledgeMap
               bare
+              legend
               label="Knowledge map"
-              nodes={mapNodes(graph.data)}
-              links={mapLinks(graph.data)}
-              groups={MAP_GROUPS}
+              nodes={map?.nodes ?? []}
+              links={map?.links ?? []}
+              groups={map?.groups ?? []}
+              height={MAP_HEIGHT}
+              rings={map?.rings}
               selectedId={selected}
               onSelect={setSelected}
             />
@@ -127,7 +131,7 @@ export function KnowledgeSection({
           </>
         )
       ) : links.isError ? (
-        <Note tone="danger">Could not load the links: {links.error.message}</Note>
+        <Note tone="danger">Could not load the links: {humanError(links.error)}</Note>
       ) : !links.data ? (
         <StateView state="loading" message="Loading the links" />
       ) : (

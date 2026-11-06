@@ -379,3 +379,165 @@ def lease_release(
     if resp.status_code != 204:
         _fail(resp)
     typer.echo("The writer lease is free." if not force else "The writer lease is free; its old holder is fenced.")
+
+
+capture_app = typer.Typer(
+    help="Personal notes drawn from the pages of your repository.\n\n"
+    "Agnes reads your entity, topic, project and source pages, never your daily action items.",
+    no_args_is_help=True,
+)
+knowledge_repo_app.add_typer(capture_app, name="capture")
+
+
+def _print_capture(data: dict) -> None:
+    if not data["enabled"]:
+        typer.echo("Memory about you is off, so nothing is read from your repository.")
+    typer.echo(
+        f"Read: {data['captured_files']} of {data['eligible_files']} pages; {data['remaining_files']} still to read"
+    )
+    typer.echo(f"Notes from your repository: {data['active_notes']} saved, {data['waiting_notes']} waiting for you")
+
+
+@capture_app.command("status")
+def capture_status(as_json: bool = typer.Option(False, "--json", help="Emit raw JSON")):
+    """Show how far your repository has been read into your personal notes."""
+    resp = api_get(f"{_PATH}/capture")
+    if resp.status_code != 200:
+        _fail(resp)
+    data = resp.json()
+    if as_json:
+        typer.echo(json.dumps(data, indent=2))
+        return
+    _print_capture(data)
+
+
+@capture_app.command("backfill")
+def capture_backfill(as_json: bool = typer.Option(False, "--json", help="Emit raw JSON")):
+    """Read the unread pages of your repository into your personal notes.
+
+    It reads ten pages at a time until none is left. Follow it with `agnes knowledge-repo capture status`.
+    """
+    resp = api_post(f"{_PATH}/capture/backfill")
+    if resp.status_code != 202:
+        _fail(resp)
+    data = resp.json()
+    if as_json:
+        typer.echo(json.dumps(data, indent=2))
+        return
+    typer.echo("Started reading your repository into your personal notes.")
+    _print_capture(data)
+
+
+shared_app = typer.Typer(
+    help="Notes other people share with you from their repositories.\n\n"
+    "Only what its owner shared with you, read-only. Which notes you were shown is recorded for the owner.",
+    invoke_without_command=True,
+)
+knowledge_repo_app.add_typer(shared_app, name="shared")
+
+_SHARED_PATH = "/api/v1/me/shared-knowledge"
+
+
+@shared_app.callback()
+def shared_list(
+    ctx: typer.Context,
+    owner: str | None = typer.Option(None, "--owner", help="Only this person, by email or user id"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """List who shares notes with you, and the folders and counts.
+
+    Server-only: shared notes live in their owners' repositories in Agnes, never on your computer.
+    """
+    if ctx.invoked_subcommand is not None:
+        return
+    resp = api_get(_SHARED_PATH, params={"owner": owner} if owner else None)
+    if resp.status_code != 200:
+        _fail(resp)
+    data = resp.json()
+    from src.mcp_tooling import fence_knowledge_text, mark_knowledge_json
+
+    if as_json:
+        typer.echo(json.dumps(mark_knowledge_json(data), indent=2))
+        return
+    if not data["owners"]:
+        typer.echo("Nobody shares notes with you yet.")
+    lines = []
+    for entry in data["owners"]:
+        lines.append(f"{entry['owner_name']} <{entry['owner_email']}>: {entry['notes']} note(s)")
+        for folder in entry["folders"]:
+            lines.append(f"  {folder['folder'] or '.'}/  {folder['notes']} note(s)  ({folder['origin_label']})")
+    if lines:
+        typer.echo(fence_knowledge_text("\n".join(lines)))
+    typer.echo("source: server")
+
+
+@shared_app.command("search")
+def shared_search(
+    query: str = typer.Argument(..., help="Words to look for"),
+    owner: str | None = typer.Option(None, "--owner", help="Only notes this person shares, by email or user id"),
+    path_prefix: str | None = typer.Option(None, "--path-prefix", help="Only notes under this folder"),
+    limit: int = typer.Option(10, "--limit", min=1, max=25, help="How many hits to return"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Search the notes other people share with you.
+
+    Server-only: it searches the notes their owners shared with you in Agnes.
+    Every hit names whose repository it is from and who else it is shared with.
+    """
+    params: dict = {"q": query, "k": limit}
+    if owner:
+        params["owner"] = owner
+    if path_prefix:
+        params["path_prefix"] = path_prefix
+    resp = api_get(f"{_SHARED_PATH}/search", params=params)
+    if resp.status_code != 200:
+        _fail(resp)
+    data = resp.json()
+    from src.mcp_tooling import fence_knowledge_text, mark_knowledge_json
+
+    if as_json:
+        typer.echo(json.dumps(mark_knowledge_json(data), indent=2))
+        return
+    if not data["results"]:
+        typer.echo("Nothing shared with you matched. Matching is on whole words; try other words.")
+    lines = []
+    for hit in data["results"]:
+        section = f" > {hit['section']}" if hit.get("section") else ""
+        lines.append(f"{hit['owner_email']}: {hit['path']}{section}  ({hit['origin_label']})")
+        if hit.get("title"):
+            lines.append(f"  {hit['title']}")
+        lines.append(f"  {hit['snippet']}")
+    if lines:
+        typer.echo(fence_knowledge_text("\n".join(lines)))
+    typer.echo(f"source: server ({data['retrieval_mode']})")
+
+
+@shared_app.command("read")
+def shared_read(
+    owner: str = typer.Argument(..., help="The owner's email or user id"),
+    path: str = typer.Argument(..., help="The note's path, as search shows it"),
+    offset: int = typer.Option(0, "--offset", min=0, help="Character offset to start from"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Read one note another person shares with you.
+
+    Server-only: it reads the owner's copy in Agnes, 20,000 characters at a time; --offset continues.
+    Links to notes you cannot see show their text only.
+    """
+    from src.mcp_tooling import fence_knowledge_text, mark_knowledge_json
+
+    resp = api_get(
+        f"{_SHARED_PATH}/{quote(owner.strip(), safe='@')}/files/{quote(path.lstrip('/'), safe='/')}",
+        params={"offset": offset},
+    )
+    if resp.status_code != 200:
+        _fail(resp)
+    data = resp.json()
+    if as_json:
+        typer.echo(json.dumps(mark_knowledge_json(data), indent=2))
+        return
+    typer.echo(f"{data['path']} ({data['origin_label']})")
+    typer.echo(fence_knowledge_text(data["text"]))
+    if data.get("next_offset") is not None:
+        typer.echo(f"... continue with --offset {data['next_offset']} of {data['total_chars']} characters")
+    typer.echo("source: server")

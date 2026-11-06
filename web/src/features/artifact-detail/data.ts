@@ -77,11 +77,26 @@ export function audienceHint(names: readonly string[] | undefined): string {
     : 'This account may not serve any group yet.'
 }
 
-export function dataMeta(mode: DataMode, review: CodeReview | undefined): string {
+export function dataMeta(
+  mode: DataMode,
+  review: CodeReview | undefined,
+  manifest?: DataManifest,
+  now: Date = new Date(),
+): string {
   if (mode === 'none') return 'No live data'
-  if (mode === 'shared') return 'Same for everyone'
+  if (mode === 'shared')
+    return manifest ? `Same for everyone · ${freshness(manifest, now)}` : 'Same for everyone'
   if (!review?.applies) return 'Each reader sees their own'
   return `Each reader sees their own · ${review.data_released ? 'data released' : 'data held'}`
+}
+
+function freshness(manifest: DataManifest, now: Date): string {
+  if (manifest.queries.some((q) => q.last_error)) return 'last refresh failed'
+  const oldest = manifest.queries
+    .flatMap((q) => (q.refreshed_at ? [q.refreshed_at] : []))
+    .sort()
+    .at(0)
+  return oldest ? `refreshed ${formatTimestamp(oldest, { now })}` : 'not refreshed yet'
 }
 
 export interface StatusLine {

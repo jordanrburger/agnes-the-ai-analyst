@@ -199,6 +199,7 @@ def _env_reason(env_var: str) -> str:
 
 
 def _load_static_config() -> dict:
+    from app.instance_config import normalize_renamed_feature_keys
     from config.loader import CONFIG_DIR
 
     for path in (CONFIG_DIR / "instance.yaml", Path("./config/instance.yaml")):
@@ -208,7 +209,7 @@ def _load_static_config() -> dict:
             loaded = yaml.safe_load(path.read_text())
         except (OSError, yaml.YAMLError):
             return {}
-        return loaded if isinstance(loaded, dict) else {}
+        return normalize_renamed_feature_keys(loaded) if isinstance(loaded, dict) else {}
     return {}
 
 
@@ -286,6 +287,13 @@ def build_settings_response() -> ServerConfigSettingsResponse:
         if wildcard and section == "auth" and path == ["google"] and os.environ.get("GOOGLE_CLIENT_ID"):
             pinned = True
             env_var = "GOOGLE_CLIENT_ID"
+
+        if key == "email.from_address":
+            sender_env = next((v for v in ("SMTP_FROM", "EMAIL_FROM_ADDRESS") if os.environ.get(v)), None)
+            if sender_env:
+                pinned = True
+                env_var = sender_env
+                raw_value = os.environ[sender_env]
 
         if pinned and env_var:
             locked = True

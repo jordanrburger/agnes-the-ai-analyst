@@ -299,7 +299,7 @@ def test_a_source_connected_on_the_data_sources_page_counts_as_connected(seeded_
 
 def test_slack_connected_shows_in_integrations(seeded_app, quiet, monkeypatch):
     monkeypatch.setattr("app.api.server_config_overview._slack_connected", lambda: True)
-    assert _overview(seeded_app)["areas"]["integrations"] == {"status": "ok", "summary": "Slack connected"}
+    assert _overview(seeded_app)["areas"]["integrations"] == {"status": "ok", "summary": "Slack connected, Email relay set up"}
 
 
 def test_privacy_summary_for_forever_and_days(seeded_app, quiet, monkeypatch):
@@ -773,3 +773,4 @@ def test_a_chat_key_does_not_stand_in_for_a_gateway_ai_key(seeded_app, quiet, mo
     monkeypatch.setattr("app.instance_config.get_value", gateway)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-chat-only")
     assert "ai_key_missing" in _attention(_overview(seeded_app))
+

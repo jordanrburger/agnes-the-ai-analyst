@@ -19,6 +19,20 @@ CHANNEL_CAPABILITIES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("GET", re.compile(r"^/api/collections/[^/]+$")),
     ("GET", re.compile(r"^/api/collections/[^/]+/files$")),
     ("GET", re.compile(r"^/api/collections/[^/]+/files/[^/]+/preview$")),
+    ("GET", re.compile(r"^/api/v1/channel-seat/context$")),
+    ("GET", re.compile(r"^/api/v1/channel-seat/context/[^/]+$")),
+    ("POST", re.compile(r"^/api/v1/channel-seat/context/[^/]+/call$")),
+    ("GET", re.compile(r"^/api/v1/channel-seat/collab/changes$")),
+    ("GET", re.compile(r"^/api/v1/channel-seat/collab/events$")),
+    ("GET", re.compile(r"^/api/v1/channel-seat/collab/requests$")),
+    ("GET", re.compile(r"^/api/v1/channel-seat/collab/artifact$")),
+    ("POST", re.compile(r"^/api/v1/channel-seat/collab/artifact$")),
+    ("PUT", re.compile(r"^/api/v1/channel-seat/collab/artifact$")),
+    ("POST", re.compile(r"^/api/v1/channel-seat/collab/post-to-main$")),
+    ("POST", re.compile(r"^/api/v1/channel-seat/collab/message-session$")),
+    ("POST", re.compile(r"^/api/v1/channel-seat/collab/requests$")),
+    ("POST", re.compile(r"^/api/v1/channel-seat/collab/requests/[^/]+/done$")),
+    ("POST", re.compile(r"^/api/v1/agent-handoffs$")),
 )
 
 CHANNEL_TICKET_SCOPES = frozenset({"main", "llm", "kai_mcp", "kai_otlp"})

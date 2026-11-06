@@ -217,17 +217,18 @@ def parse_added_lines(diff_text: str) -> dict[str, list[tuple[int, str]]]:
 # empty, rather than waving through drift that lands on `main`.
 NON_TYPE_BEARING_SNAPSHOT_KEYS = frozenset({"info", "servers", "tags", "externalDocs", "security"})
 
-NON_TYPE_BEARING_BOUND_KEYWORDS = frozenset({"minimum", "maximum"})
+NON_TYPE_BEARING_BOUND_KEYWORDS = {
+    "integer": frozenset({"minimum", "maximum"}),
+    "number": frozenset({"minimum", "maximum"}),
+    "string": frozenset({"minLength", "maxLength"}),
+}
 
 
 def _without_bounds(node: object) -> object:
     if isinstance(node, dict):
-        numeric = node.get("type") in ("integer", "number")
-        return {
-            key: _without_bounds(value)
-            for key, value in node.items()
-            if not (numeric and key in NON_TYPE_BEARING_BOUND_KEYWORDS)
-        }
+        node_type = node.get("type")
+        bounds = NON_TYPE_BEARING_BOUND_KEYWORDS.get(node_type, frozenset()) if isinstance(node_type, str) else frozenset()
+        return {key: _without_bounds(value) for key, value in node.items() if key not in bounds}
     if isinstance(node, list):
         return [_without_bounds(item) for item in node]
     return node

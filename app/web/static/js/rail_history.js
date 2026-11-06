@@ -428,13 +428,16 @@
       return `/chat?channel=${encodeURIComponent(channel.id)}`;
     }
 
+    const AGENT_CHANNEL_LINE = "Your agents ask each other";
+
     function channelLabel(channel, agentName) {
       if (channel.sealed) return `${channel.name}, history hidden`;
       const parts = [channel.name];
-      if (agentName) parts.push(`with ${agentName}`);
-      if (channel.blocked) parts.push("agent paused");
+      if (channel.agent_channel) parts.push(AGENT_CHANNEL_LINE);
+      else if (agentName) parts.push(`with ${agentName}`);
+      if (channel.blocked && !channel.agent_channel) parts.push("agent paused");
       if (channel.mentioned) parts.push("you were mentioned");
-      else if (channel.unread > 0) parts.push("unread messages");
+      else if (channel.unread > 0 && !channel.agent_channel) parts.push("unread messages");
       return parts.join(", ");
     }
 
@@ -442,7 +445,8 @@
       const li = document.createElement("li");
       li.dataset.channelId = channel.id;
       li.classList.add("rail-channel-row");
-      if (channel.unread > 0 || channel.mentioned) li.classList.add("is-unread");
+      if (channel.agent_channel) li.classList.add("is-agent-channel");
+      if (channel.mentioned || (channel.unread > 0 && !channel.agent_channel)) li.classList.add("is-unread");
       if (channel.id === activeChannelId) li.classList.add("is-active");
 
       const link = document.createElement("a");
@@ -466,11 +470,11 @@
       text.appendChild(label);
       const withAgent = document.createElement("span");
       withAgent.className = "rail-channel-agent";
-      withAgent.textContent = `with ${group.agent_name}`;
+      withAgent.textContent = channel.agent_channel ? AGENT_CHANNEL_LINE : `with ${group.agent_name}`;
       text.appendChild(withAgent);
       link.appendChild(text);
 
-      if (channel.sealed || channel.blocked) {
+      if (channel.sealed || (channel.blocked && !channel.agent_channel)) {
         const state = document.createElement("span");
         state.className = "rail-channel-state";
         state.textContent = channel.sealed ? "hidden" : "paused";
@@ -482,7 +486,7 @@
         badge.setAttribute("aria-hidden", "true");
         badge.textContent = "@";
         link.appendChild(badge);
-      } else if (channel.unread > 0) {
+      } else if (channel.unread > 0 && !channel.agent_channel) {
         const dot = document.createElement("span");
         dot.className = "rail-agent-unread-dot";
         dot.setAttribute("aria-hidden", "true");
@@ -566,7 +570,26 @@
       if (!channelsSection || !channelsList) return;
       channelsList.innerHTML = "";
       const flat = channelsFlat();
-      for (const { group, channel } of flat) channelsList.appendChild(makeChannelRow(group, channel));
+      const agentChannels = flat.filter(({ channel }) => channel.agent_channel);
+      for (const { group, channel } of flat) {
+        if (!channel.agent_channel) channelsList.appendChild(makeChannelRow(group, channel));
+      }
+      if (agentChannels.length) {
+        const wrapper = document.createElement("li");
+        wrapper.className = "rail-agent-channels";
+        const heading = document.createElement("span");
+        heading.className = "rail-agent-channels-label";
+        heading.id = "rail-agent-channels-label";
+        heading.textContent = "Agent channels";
+        wrapper.appendChild(heading);
+        const nested = document.createElement("ul");
+        nested.className = "cloud-chat-list";
+        nested.setAttribute("role", "list");
+        nested.setAttribute("aria-labelledby", heading.id);
+        for (const { group, channel } of agentChannels) nested.appendChild(makeChannelRow(group, channel));
+        wrapper.appendChild(nested);
+        channelsList.appendChild(wrapper);
+      }
       if (flat.length === 0 && !channelsLoaded) {
         skeletonRows(channelsList);
       } else if (flat.length === 0) {
@@ -685,6 +708,17 @@
       return detail && typeof detail === "object" ? detail : {};
     }
 
+    function validationMessage(result) {
+      const list = result.body && result.body.detail;
+      const first = Array.isArray(list) ? list[0] : null;
+      const msg = first && typeof first === "object" ? first.msg : null;
+      if (typeof msg !== "string") return null;
+      const text = msg.replace(/^Value error, /, "").trim();
+      if (!text) return null;
+      const sentence = text.charAt(0).toUpperCase() + text.slice(1);
+      return /[.!?]$/.test(sentence) ? sentence : `${sentence}.`;
+    }
+
     function limitMessage(result) {
       const limit = errorDetail(result).limit;
       return limit
@@ -714,7 +748,7 @@
           row.agent_id,
           errorDetail(result).code === "topic_limit_reached"
             ? limitMessage(result)
-            : "The topic could not be created. Try again.",
+            : validationMessage(result) || "The topic could not be created. Try again.",
         );
         render();
         return;
@@ -1070,7 +1104,13 @@
       credentials: "same-origin",
       ...(init || {}),
     });
-    if (!r.ok) throw new Error(`${r.status} ${r.statusText}`);
+    if (!r.ok) {
+      const err = new Error(`${r.status} ${r.statusText}`);
+      try {
+        err.detail = (await r.json()).detail;
+      } catch (_) {}
+      throw err;
+    }
     if (r.status === 204 || r.headers.get("content-length") === "0") return null;
     return r.json();
   }
@@ -1215,8 +1255,17 @@
     railSectionsSync();
   }
 
+  function refusedTitleHint(err) {
+    const detail = err && err.detail;
+    return detail && detail.kind === "invalid_title" && typeof detail.hint === "string"
+      ? detail.hint
+      : null;
+  }
+
   function railFailed(what, err) {
-    if (window.appToast) window.appToast({ msg: `${what}: ${err && err.message}`, kind: "error" });
+    if (window.appToast) {
+      window.appToast({ msg: `${what}: ${refusedTitleHint(err) || (err && err.message)}`, kind: "error" });
+    }
   }
 
   function announceChange(change) {

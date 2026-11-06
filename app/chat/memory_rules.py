@@ -145,7 +145,7 @@ def render_check_session_rules(session: Any) -> dict[str, str] | None:
         memory_checks_repo().mark_materialised(
             delivery.session_id,
             rules_fingerprint=rules_fingerprint(files),
-            overlay_fingerprint=delivery.overlay.fingerprint() if delivery.overlay else None,
+            overlay_fingerprint=delivery.overlay_fingerprint(),
             delivered_ids=[item["id"] for item in bundle.get("approved") or []],
         )
         return files
@@ -181,9 +181,7 @@ def materialize_memory_rules(user_email: str, workspace: Path, *, conn: Any | No
         return 0
 
 
-def delivered_memory_refs(
-    session: Any, *, owner: dict | None = None, selection: Any = None
-) -> list[tuple[str, int]]:
+def delivered_memory_refs(session: Any, *, owner: dict | None = None, selection: Any = None) -> list[tuple[str, int]]:
     from src.corporate_memory.delivery import delivery_enabled
 
     if session is None or getattr(session, "is_co_session", False) or not delivery_enabled():
@@ -211,14 +209,13 @@ def links_user_rules(session: Any) -> bool:
         return False
     if not getattr(session, "agent_id", None):
         return True
-    from app.chat.session_identity import content_principal, narrows_the_caller
+    from app.chat.session_identity import session_narrows_the_caller
     from src.repositories import users_repo
 
     person = users_repo().get_by_email(getattr(session, "user_email", None) or "")
     if not person:
         return False
-    principal = content_principal(session, dict(person))
-    return principal is not None and not narrows_the_caller(principal, dict(person))
+    return not session_narrows_the_caller(session, dict(person))
 
 
 def user_memory_refs(user_email: str) -> list[tuple[str, int]]:

@@ -13,6 +13,7 @@ import { toServer } from './lister'
 import { readApps, type FetchState } from './model'
 import { Preview } from './Preview'
 import { ServerSection } from './ServerSection'
+import { pluralize } from '../../patterns/pluralize'
 
 function blockedReason(
   serverId: string | null,
@@ -205,7 +206,7 @@ export function useLinkedApps(api: ApiClient, initialSource?: string) {
         failed={servers.isError}
         onRetry={() => void servers.refetch()}
         chosenId={serverId}
-        disabled={publishing}
+        pending={publishing}
         onChoose={choose}
       />
       <AppsSection
@@ -223,17 +224,13 @@ export function useLinkedApps(api: ApiClient, initialSource?: string) {
         mapSaving={mapSaving}
         mapError={mapError}
         onSaveMap={() => void saveMap()}
-        disabled={publishing}
+        pending={publishing}
         appsPage={appsPage}
       />
       <BuilderSection
         number={3}
         title="Access"
-        summary={
-          chosenGroups.size > 0
-            ? `${chosenGroups.size} ${chosenGroups.size === 1 ? 'group' : 'groups'}`
-            : 'nobody'
-        }
+        summary={chosenGroups.size > 0 ? pluralize(chosenGroups.size, 'group') : 'nobody'}
       >
         <p className="tw:m-0">
           {appsPage
@@ -271,7 +268,8 @@ export function useLinkedApps(api: ApiClient, initialSource?: string) {
       {reason && <span className="tw:text-xs tw:text-muted-foreground">{reason}</span>}
       <Button
         variant="primary"
-        disabled={reason !== null || publishing}
+        disabled={publishing}
+        disabledReason={reason ?? undefined}
         onClick={() => void publish()}
       >
         {publishing ? 'Publishing…' : appsPage ? 'Publish to Apps' : 'Publish to the Library'}

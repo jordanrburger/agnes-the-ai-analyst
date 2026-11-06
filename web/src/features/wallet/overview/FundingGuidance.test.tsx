@@ -61,10 +61,9 @@ describe('FundingGuidance', () => {
     render(<FundingGuidance {...PROPS} />)
     expect(screen.getByText('$100.00')).toBeInTheDocument()
     expect(screen.getByText(/2026-10-01 12:00:00 UTC/)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'View deposit on explorer' })).toHaveAttribute(
-      'href',
-      `https://sepolia.basescan.org/tx/${TX}`,
-    )
+    expect(
+      screen.getByRole('link', { name: /^View deposit on explorer\s?\(opens in a new tab\)$/ }),
+    ).toHaveAttribute('href', `https://sepolia.basescan.org/tx/${TX}`)
   })
 
   it('says when no deposit is recorded', () => {

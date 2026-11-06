@@ -60,6 +60,7 @@ Deploying, configuring, and running an Agnes instance.
 - [`RBAC.md`](RBAC.md) — access control: groups, members, resource grants
 - [`embedded-pages.md`](embedded-pages.md) — the reviewed list of older pages Agnes may frame inside its own Inbox pane, and the rule that keeps every other page unframeable
 - [`facts-fragmentation-audit.md`](facts-fragmentation-audit.md) — read-only report on duplicate nodes in the fact graph: surplus nodes per type, which clusters span disjoint collections, and what today's ingest rules already catch
+- [`facts-quality-report.md`](facts-quality-report.md) — read-only before-and-after measure of Knowledge Graph quality: counts, known Entities, named checks and a capped evidence sample, with what each number can't tell you
 - [`table-access-policies.md`](table-access-policies.md) — per-table SQL policies: row filtering + column masking by caller identity
 - [`source-permissions.md`](source-permissions.md) — BigQuery passthrough: reads under each person's own Google credential, refusals and their next steps
 - [`user-documentation.md`](user-documentation.md) — the end-user guide shipped in every instance (`app/user_docs/`, served at `/documentation`): page format, the per-instance rules, and how to keep it true
@@ -95,6 +96,7 @@ Deploying, configuring, and running an Agnes instance.
 - [`corporate-memory-v2.md`](corporate-memory-v2.md) — corporate memory (the only store since the legacy `knowledge_items` store was removed in M7 part B, #3838): the item store, the review queue, the `memory_domain_curation` grant, the hourly improvement agent and delivery. The legacy governance design and v1 ADR are in [`archive/`](archive/README.md)
 - [`gcp-logging.md`](gcp-logging.md) — shipping container logs to Google Cloud Logging (fluentd driver + Ops Agent)
 - [`datadog-logging.md`](datadog-logging.md) — shipping container logs to Datadog instead (json-file driver + host agent)
+- [`otel-collector.md`](otel-collector.md) — sending VM monitoring to an OpenTelemetry backend, next to Datadog
 - [`load-testing.md`](load-testing.md) — measuring a live instance under concurrent load: throwaway identities, a journey driven over the web-chat WebSocket, and the server-side capture the dashboards cannot see
 - [`operator/news-content-guide.md`](operator/news-content-guide.md) — editorial guidelines for in-app news content
 - [Cloud-hosted Claude Code](cloud-chat.md) — zero-install web + Slack
@@ -124,11 +126,11 @@ Working on the Agnes codebase.
 - [`feature-flags.md`](feature-flags.md) — canonical feature-flag convention (`feature_enabled`, the `FEATURE_FLAGS` registry, admin inventory)
 - [`superpowers/specs/2026-09-23-web-frontend-contracts-and-react-design.md`](superpowers/specs/2026-09-23-web-frontend-contracts-and-react-design.md) — the web frontend direction: language-agnostic contracts (brand schema, UI vocabulary, typed OpenAPI) under a React + TypeScript SPA replacing Jinja pages route by route
 - [`local-development.md`](local-development.md) — `LOCAL_DEV_MODE` setup (what's mocked vs. real)
-- [`frontend-gates.md`](frontend-gates.md) — the frontend parity and accessibility gates (`web/gates/`): the rendering contract, the gate manifest in `web/pages/`, the shrink-only a11y allowlist, running them locally
+- [`frontend-gates.md`](frontend-gates.md) — the frontend accessibility, layout and guard gates (`web/gates/`): the rendering contract, the gate manifest in `web/pages/`, the shrink-only a11y allowlist, running them locally
 - [`RELEASING.md`](RELEASING.md) — release process, deploy workflows, CI quirks
 - [`container-images.md`](container-images.md) — the private registries every image comes from, how a bumped version reaches them, the approved manual-copy procedure and the references still to migrate
 - [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md) — pre-merge checks for bootstrap-path changes
-- [`frontend-spa.md`](frontend-spa.md) — React SPA pages: the shell, `web/pages/`, the `/_legacy` twin, adding or flipping a page.
+- [`frontend-spa.md`](frontend-spa.md) — React SPA pages: the shell, `web/pages/`, the patterns, adding a page.
 - [`ux-principles/`](ux-principles/) — UX principles: user-facing rules every UI change follows, one entry per principle with its enforcement and known gaps; the agent index is `.claude/rules/ux-principles.md`.
 - [`marketplace.md`](marketplace.md) — Claude Code marketplace ingestion + re-serving internals
 - [`global-distribution.md`](global-distribution.md) — Agnes skills + data in every repository (user-scope layer, remote MCP, fleet managed settings)

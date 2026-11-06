@@ -94,6 +94,7 @@ class FakeArtifactsRepo:
         design_system_ref=None,
         content_system_ref=None,
         writing_style_ref=None,
+        origin="person",
     ) -> dict:
         pub_id = self._new_id("pub_")
         row = {
@@ -102,6 +103,7 @@ class FakeArtifactsRepo:
             "owner_user_id": owner_user_id,
             "created_by_agent_id": created_by_agent_id,
             "created_by_context": created_by_context,
+            "origin": origin,
             "title": title or "Untitled",
             "visibility": visibility,
             "instance_audience": instance_audience,
@@ -217,6 +219,9 @@ class FakeArtifactsRepo:
             self._pubs[artifact_id].update(fields)
             self._pubs[artifact_id]["updated_at"] = _now()
 
+    def stamp_edited(self, conn, artifact_id: str) -> None:
+        return None
+
     def bump_share_generation(self, conn, artifact_id: str) -> int:
         row = self._pubs[artifact_id]
         row["share_generation"] = int(row.get("share_generation") or 0) + 1
@@ -276,6 +281,7 @@ class FakeArtifactsRepo:
         writing_style_digest=None,
         publish_token=None,
         inherit_keywords=False,
+        properties=None,
     ) -> None:
         if inherit_keywords and keywords is None:
             head = self._versions.get((artifact_id, self._pubs[artifact_id].get("head_version")))
@@ -283,6 +289,7 @@ class FakeArtifactsRepo:
         self._versions[(artifact_id, number)] = {
             "summary": summary,
             "keywords": keywords,
+            "properties": properties or {},
             "summary_source": "author" if summary else None,
             "artifact_id": artifact_id,
             "number": number,
@@ -442,11 +449,14 @@ class FakeCommentsRepo:
         origin="comment",
         events=None,
         in_transaction=None,
+        page_id=None,
+        before_insert=None,
     ) -> dict:
         thread_id = self._new_id("pct_")
         row = {
             "id": thread_id,
             "artifact_id": artifact_id,
+            "page_id": page_id,
             "version_number": version_number,
             "selector": selector,
             "kind": "passage" if selector else "document",
@@ -471,7 +481,16 @@ class FakeCommentsRepo:
         return dict(row) if row else None
 
     def list_threads(
-        self, artifact_id: str, *, version_number=None, status=None, kind=None, author_user_id=None, origin=None
+        self,
+        artifact_id: str,
+        *,
+        version_number=None,
+        status=None,
+        kind=None,
+        author_user_id=None,
+        origin=None,
+        page_id=None,
+        exclude_page_ids=(),
     ) -> list[dict]:
         return [
             dict(t)
@@ -482,11 +501,16 @@ class FakeCommentsRepo:
             and (kind is None or t["kind"] == kind)
             and (origin is None or t["origin"] == origin)
             and (author_user_id is None or t["author_user_id"] == author_user_id)
+            and (page_id is None or t["page_id"] == page_id)
+            and t["page_id"] not in exclude_page_ids
         ]
 
-    def counts(self, artifact_id: str, *, author_user_id=None) -> dict:
+    def counts(self, artifact_id: str, *, author_user_id=None, page_id=None, exclude_page_ids=()) -> dict:
         out = {"open": 0, "addressed": 0, "dismissed": 0}
-        for t in self.list_threads(artifact_id, author_user_id=author_user_id):
+        threads = self.list_threads(
+            artifact_id, author_user_id=author_user_id, page_id=page_id, exclude_page_ids=exclude_page_ids
+        )
+        for t in threads:
             out[t["status"]] += 1
         return out
 
@@ -500,6 +524,7 @@ class FakeCommentsRepo:
         by=None,
         expected_status=None,
         events=None,
+        before_update=None,
     ):
         row = self._threads[thread_id]
         if expected_status is not None and row["status"] != expected_status:
@@ -516,7 +541,9 @@ class FakeCommentsRepo:
     def delete_thread(self, thread_id: str, *, events=None) -> bool:
         return self._threads.pop(thread_id, None) is not None
 
-    def count_threads_referencing(self, artifact_id: str, version_number: int, *, open_only=True) -> int:
+    def count_threads_referencing(
+        self, artifact_id: str, version_number: int, *, open_only=True, conn=None, page_id=None
+    ) -> int:
         return sum(
             1
             for t in self._threads.values()
@@ -672,6 +699,13 @@ def test_page_context_describes_the_detail_page(client: TestClient, auth_headers
     assert body["can_edit_summary"] is True
     assert body["data_panel"]["settings"]["data_mode"] == "none"
     assert {c["seconds"] for c in body["data_panel"]["cadence_choices"]} >= {3600, 86400}
+
+
+def test_page_context_lists_people_shared_directly(client: TestClient, auth_headers, created_pub, fake_repo):
+    fake_repo.set_user_grant(created_pub["id"], "u-ana", "ana@x.io", "Ana", "contribute")
+    body = client.get(f"/api/artifacts/{created_pub['id']}/page-context", headers=auth_headers).json()
+    assert body["shared_people"] == [{"user_id": "u-ana", "name": "Ana", "level": "contribute"}]
+    assert body["shared_people_count"] == 1
 
 
 def test_reader_menu_hidden_create_and_patch_round_trip(client: TestClient, auth_headers):
@@ -930,6 +964,15 @@ def test_submit_version_is_live(client: TestClient, auth_headers, created_pub):
     assert r.status_code == 201, r.text
     v = r.json()
     assert v["number"] == 2 and v["state"] == "live"  # owner submit is live immediately
+
+
+def test_publish_response_reports_a_pinned_head(client: TestClient, auth_headers, created_pub, fake_repo):
+    url = f"/api/artifacts/{created_pub['id']}/versions"
+    latest = client.post(url, json={"markdown": "# v2", "base_version": 1}, headers=auth_headers).json()
+    assert latest["head_pinned"] is False and latest["head_version"] == 2
+    fake_repo._pubs[created_pub["id"]].update(head_mode="pinned", head_version=1)
+    pinned = client.post(url, json={"markdown": "# v3", "base_version": 2}, headers=auth_headers).json()
+    assert pinned["number"] == 3 and pinned["head_pinned"] is True and pinned["head_version"] == 1
 
 
 def test_a_new_version_inherits_the_head_tags_and_an_explicit_empty_list_clears_them(client: TestClient, auth_headers):

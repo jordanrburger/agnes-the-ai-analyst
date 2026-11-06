@@ -1208,6 +1208,12 @@ def _record_synced_manifest_dir(repo: Any, spec: dict[str, Any], manifest_dir: s
         repo.set_synced_manifest_dir(spec["id"], manifest_dir)
 
 
+def _sweep_graph_records() -> None:
+    from src.record_route import sweep_skills_after_sync
+
+    sweep_skills_after_sync()
+
+
 def sync_one(marketplace_id: str) -> Dict[str, Any]:
     """Sync a single marketplace by id. Updates registry row with result.
 
@@ -1254,7 +1260,6 @@ def sync_one(marketplace_id: str) -> Dict[str, Any]:
             )
             result["token_warning"] = token_warning
             _invalidate_served_caches()
-            return result
         except (RuntimeError, ValueError) as e:
             repo.update_sync_status(
                 marketplace_id,
@@ -1262,6 +1267,8 @@ def sync_one(marketplace_id: str) -> Dict[str, Any]:
                 error=str(e),
             )
             raise
+    _sweep_graph_records()
+    return result
 
 
 def sync_marketplaces() -> Dict[str, Any]:
@@ -1323,6 +1330,7 @@ def sync_marketplaces() -> Dict[str, Any]:
 
     if synced:
         _invalidate_served_caches()
+        _sweep_graph_records()
 
     return {"synced": synced, "errors": errors, "warnings": warnings}
 
@@ -1335,6 +1343,7 @@ def sync_marketplaces() -> Dict[str, Any]:
 #: seeded by seed_builtin_marketplace() and is therefore excluded from the
 #: nightly git-sync path.
 BUILTIN_MARKETPLACE_SLUG = "agnes-builtin"
+STORE_MARKETPLACE_LABEL = "Flea Market"
 
 #: Path to the bundled content tree inside the wheel.
 _BUILTIN_CONTENT_DIR = Path(__file__).parent / "_builtin_marketplace"

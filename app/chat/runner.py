@@ -292,6 +292,9 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
     {
         "agent_attention",
         "agent_builder_propose",
+        "agent_exchange_get",
+        "agent_exchanges_list",
+        "agent_handoffs_list",
         "agent_job_file_download",
         "agent_job_files",
         "agent_job_get",
@@ -306,10 +309,20 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "agent_session_files",
         "agent_tools",
         "agent_usage",
+        "colleagues_find",
+        "my_sharing_rules_get",
         "agnes_data_app_close",
         "agnes_data_app_credentials",
         "agnes_data_app_refresh",
         "artifact_access_requests",
+        "artifact_agent_content_grants",
+        "artifact_utm_link",
+        "artifact_visits",
+        "artifact_space_curation",
+        "artifact_space_index",
+        "artifact_space_map",
+        "artifact_space_members",
+        "artifact_spaces",
         "artifact_comment_get",
         "artifact_comments",
         "artifact_data",
@@ -320,14 +333,24 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "artifact_facets",
         "artifact_follow_list",
         "assigned_issues_list",
+        "shared_issues_list",
         "personal_agent_digests",
         "personal_agent_rules",
         "personal_agent_settings",
         "personal_agent_status",
+        "artifact_asset_get",
+        "artifact_asset_list",
         "artifact_get",
         "artifact_knowledge",
         "artifact_links",
         "artifact_list",
+        "artifact_page_get",
+        "artifact_page_links",
+        "artifact_page_list",
+        "artifact_page_outline",
+        "artifact_page_read",
+        "artifact_page_section_read",
+        "artifact_page_versions",
         "artifact_query",
         "artifact_read",
         "artifact_reads",
@@ -382,6 +405,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "get_semantic_schema",
         "glossary_get",
         "glossary_search",
+        "graph_aggregate",
         "graph_claims",
         "graph_edges",
         "graph_facets",
@@ -401,6 +425,9 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "knowledge_repository_links",
         "knowledge_repository_read",
         "knowledge_repository_search",
+        "shared_knowledge_read",
+        "shared_knowledge_search",
+        "shared_with_me",
         "query",
         "schema",
         "semantic_model_get",
@@ -436,6 +463,10 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "wallet_status",
         "workflow_approvals",
         "workflow_tasks",
+        "collaborative_session_get",
+        "collaborative_session_guard_rails_get",
+        "collaborative_session_questions",
+        "collaborative_sessions_list",
         "wallet_top_spend",
         "whoami",
         "workflow_dsl",
@@ -451,6 +482,8 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "workflow_readiness",
         "workflow_show",
         "workflow_validate",
+        "my_schedules_list",
+        "my_settings_get",
     }
 )
 
@@ -584,8 +617,19 @@ _POSTING_TOOLS = frozenset(
         "task_continue",
         "agent_task_list",
         "ask_contact",
+        "task_wait",
+        "my_schedules_list",
+        "my_schedule_set",
+        "my_schedule_delete",
+        "my_task_start",
+        "my_settings_get",
+        "my_settings_update",
+        "my_settings_undo",
         "remember_standing_instruction",
         "agent_schedule_propose",
+        "channel_reply_propose",
+        "channel_reply_send",
+        "channel_thread_wait",
         "agent_schedule_list",
     )
 )
@@ -3200,12 +3244,15 @@ async def _dispatch_frame(frame: dict, queue: asyncio.Queue[dict]) -> None:
     await queue.put(frame)
 
 
+STDIN_FRAME_LIMIT_BYTES = 32 * 1024 * 1024
+
+
 async def _stdin_lines() -> asyncio.Queue[dict]:
     queue: asyncio.Queue[dict] = asyncio.Queue()
 
     async def reader() -> None:
         loop = asyncio.get_running_loop()
-        reader_obj = asyncio.StreamReader()
+        reader_obj = asyncio.StreamReader(limit=STDIN_FRAME_LIMIT_BYTES)
         protocol = asyncio.StreamReaderProtocol(reader_obj)
         await loop.connect_read_pipe(lambda: protocol, sys.stdin)
         while True:
@@ -3973,6 +4020,8 @@ async def _real_agent_loop(
         "BASH_MAX_TIMEOUT_MS": timeout_ms,
         "MCP_TOOL_TIMEOUT": timeout_ms,
     }
+    if os.environ.get("AGNES_TOOL_SEARCH", "").strip() == "1":
+        timeout_env["ENABLE_TOOL_SEARCH"] = "true"
     timeout_stop_failure = asyncio.get_running_loop().create_future()
     options_kwargs: dict = {
         "permission_mode": "bypassPermissions",
@@ -4071,6 +4120,9 @@ async def _real_agent_loop(
     )
     if partial_streaming:
         options_kwargs["include_partial_messages"] = True
+
+    if "extra_args" in getattr(ClaudeAgentOptions, "__dataclass_fields__", {}):
+        options_kwargs["extra_args"] = {"name": "Agnes chat"}
 
     # Per-agent turn cap (agent execution profile, AGNES_MAX_TURNS — set by
     # the manager only when the session's agent has a profile). Field-guarded
@@ -4191,6 +4243,7 @@ async def _real_agent_loop(
         running_turn_id: str | None = None
         dropped_turn_ids: set[str] = set()
         facts = RunFacts()
+        merge = TurnMerge()
         current_model: str | None = None
 
         def _cancel_action(cancel: dict) -> str:
@@ -4280,6 +4333,13 @@ async def _real_agent_loop(
 
             text = frame.get("text", "")
             running_turn_id = frame.get("turn_id")
+            mergeable = bool(frame.get("mergeable"))
+            follow_ups = _take_follow_ups(pending_frames, dropped_turn_ids) if mergeable else []
+            cut_short = merge.cut_short and mergeable
+            if follow_ups or cut_short:
+                text = _merged_prompt([text, *(f.get("text", "") for f in follow_ups)], cut_short=cut_short)
+            merge.cut_short = False
+            merge.begin(mergeable)
             turn_active = True
             facts.begin_turn(running_turn_id)
 
@@ -4307,9 +4367,11 @@ async def _real_agent_loop(
                     gate=gate,
                     question_gate=question_gate,
                     facts=facts,
+                    merge=merge,
                 )
             )
             interrupted_this_turn = False
+            merge_task: asyncio.Task | None = asyncio.create_task(merge.ready.wait())
             # Woken when a gate gives up on an absent user — the first
             # unanswered question, or the cap-th unanswered approval.
             # Watched HERE, alongside the cancel frame, because this task
@@ -4323,11 +4385,19 @@ async def _real_agent_loop(
                     watched: set[asyncio.Future] = {turn_task, ft, timeout_stop_failure}
                     if stop_task is not None:
                         watched.add(stop_task)
+                    if merge_task is not None:
+                        watched.add(merge_task)
                     await asyncio.wait(watched, return_when=asyncio.FIRST_COMPLETED)
                     if timeout_stop_failure.done():
                         turn_task.cancel()
                         await asyncio.gather(turn_task, return_exceptions=True)
                         raise timeout_stop_failure.result()
+                    if merge_task is not None and merge_task.done():
+                        merge_task = None
+                        if not turn_task.done():
+                            interrupted_this_turn = True
+                            facts.note_cause("follow_up_merged")
+                            await _interrupt(client)
                     if stop_task is not None and stop_task.done():
                         # Nobody is answering. End the turn exactly the way
                         # Stop does, rather than let the model spend the rest
@@ -4368,6 +4438,11 @@ async def _real_agent_loop(
                         mid_action = _cancel_action(mid) if mid.get("type") == "cancel" else None
                         if mid_action == "drop":
                             dropped_turn_ids.add(mid["turn_id"])
+                            if merge.waiting and not _live_follow_ups(pending_frames, dropped_turn_ids):
+                                if merge_task is not None and not merge_task.done():
+                                    merge_task.cancel()
+                                    merge.withdraw()
+                                    merge_task = asyncio.create_task(merge.ready.wait())
                         elif mid_action == "ignore":
                             pass
                         elif mid.get("type") == "cancel":
@@ -4403,12 +4478,16 @@ async def _real_agent_loop(
                         else:
                             # user_msg / _eof: keep for after the turn, in order.
                             pending_frames.append(mid)
+                            if mid.get("type") == "user_msg" and _all_user_msgs_mergeable(pending_frames):
+                                merge.follow_up()
             finally:
                 # A turn that ends normally leaves this task parked on an
                 # Event nobody will set, so without the cancel the runner
                 # accumulates one dangling waiter per turn for its whole life.
                 if stop_task is not None:
                     stop_task.cancel()
+                if merge_task is not None:
+                    merge_task.cancel()
             if interrupted_this_turn and turn_task.exception() is not None:
                 # Some SDK/CLI builds surface a user interrupt as an exception
                 # out of receive_response() instead of a graceful
@@ -4435,10 +4514,120 @@ async def _real_agent_loop(
             # handler (not `done`) is what runs — preserving the turn buffer
             # so the partial answer already streamed to the user gets saved
             # (Devin Review on #975).
+            if merge.merged_away():
+                if _live_follow_ups(pending_frames, dropped_turn_ids):
+                    _emit({"type": "turn_merged"})
+                    merge.cut_short = True
+                else:
+                    recovered = merge.recover()
+                    if recovered is not None:
+                        _emit(recovered)
             _emit({"type": "done"})
+            for _absorbed in follow_ups:
+                _emit({"type": "turn_merged"})
+                _emit({"type": "done"})
             # Between turns: a late cancel for the turn just finished is moot.
             turn_active = False
             running_turn_id = None
+
+
+FOLLOW_UP_CUT_SHORT_NOTE = (
+    "[You were still answering my previous message when I sent this, so that answer was stopped before I saw it. "
+    "Answer everything I asked in one reply.]"
+)
+FOLLOW_UPS_QUEUED_NOTE = "[I sent these messages one after another. Answer them together in one reply.]"
+_USAGE_KEYS = ("tokens_in", "tokens_out", "cache_read_tokens", "cache_creation_tokens")
+
+
+class TurnMerge:
+    def __init__(self) -> None:
+        self.mergeable = False
+        self.waiting = False
+        self.answered = False
+        self.cut_short = False
+        self.suppressed: dict | None = None
+        self.open_tools: set[str] = set()
+        self.ready = asyncio.Event()
+        self.carried = dict.fromkeys(_USAGE_KEYS, 0)
+
+    def begin(self, mergeable: bool) -> None:
+        self.mergeable = mergeable
+        self.waiting = False
+        self.answered = False
+        self.suppressed = None
+        self.open_tools.clear()
+        self.ready.clear()
+
+    def follow_up(self) -> None:
+        if self.mergeable and not self.waiting:
+            self.waiting = True
+            if not self.open_tools:
+                self.ready.set()
+
+    def withdraw(self) -> None:
+        self.waiting = False
+        self.ready.clear()
+
+    def tool_started(self, tool_use_id: str) -> None:
+        self.open_tools.add(tool_use_id)
+
+    def tool_finished(self, tool_use_id: str) -> None:
+        self.open_tools.discard(tool_use_id)
+        if self.waiting and not self.open_tools:
+            self.ready.set()
+
+    def recover(self) -> dict | None:
+        suppressed = self.suppressed
+        self.suppressed = None
+        self.waiting = False
+        if suppressed is None or not str(suppressed.get("content") or "").strip():
+            return None
+        self.answered = True
+        recovered = {**suppressed, **{key: self.carried[key] for key in _USAGE_KEYS}}
+        self.carried = dict.fromkeys(_USAGE_KEYS, 0)
+        return recovered
+
+    def merged_away(self) -> bool:
+        return self.waiting and not self.answered
+
+    def settle_usage(self, usage: dict) -> dict | None:
+        if self.waiting:
+            for key in _USAGE_KEYS:
+                self.carried[key] += int(usage.get(key) or 0)
+            return None
+        self.answered = True
+        settled = {key: int(usage.get(key) or 0) + self.carried[key] for key in _USAGE_KEYS}
+        self.carried = dict.fromkeys(_USAGE_KEYS, 0)
+        return settled
+
+
+def _all_user_msgs_mergeable(frames: list[dict]) -> bool:
+    return all(f.get("mergeable") for f in frames if f.get("type") == "user_msg")
+
+
+def _live_follow_ups(pending_frames: list[dict], dropped_turn_ids: set[str]) -> bool:
+    live = [
+        f for f in pending_frames if f.get("type") == "user_msg" and f.get("turn_id") not in dropped_turn_ids
+    ]
+    return bool(live) and _all_user_msgs_mergeable(live)
+
+
+def _take_follow_ups(pending_frames: list[dict], dropped_turn_ids: set[str]) -> list[dict]:
+    taken: list[dict] = []
+    for frame in pending_frames:
+        if frame.get("type") != "user_msg":
+            continue
+        if not frame.get("mergeable") or frame.get("turn_id") in dropped_turn_ids:
+            break
+        taken.append(frame)
+    for frame in taken:
+        pending_frames.remove(frame)
+    return taken
+
+
+def _merged_prompt(texts: list[str], *, cut_short: bool) -> str:
+    note = FOLLOW_UP_CUT_SHORT_NOTE if cut_short else FOLLOW_UPS_QUEUED_NOTE
+    return "\n\n".join([note, *(t for t in texts if t.strip())])
 
 
 async def _consume_turn(
@@ -4448,6 +4637,7 @@ async def _consume_turn(
     gate: ApprovalGate | None = None,
     question_gate: QuestionGate | None = None,
     facts: RunFacts | None = None,
+    merge: TurnMerge | None = None,
 ) -> None:
     """Drain one turn's ``receive_response()`` stream into outbound frames.
 
@@ -4492,6 +4682,8 @@ async def _consume_turn(
         if frame["tool"] is None:
             del frame["tool"]
         _emit(frame)
+        if merge is not None:
+            merge.tool_finished(block.tool_use_id)
 
     collected_text: list[str] = []
     tokens_in = 0
@@ -4605,6 +4797,8 @@ async def _consume_turn(
                         "model": model,
                     }
                 )
+            if merge is not None:
+                merge.answered = True
             if facts is not None:
                 facts.stream_abandoned = True
             _emit(
@@ -4698,6 +4892,8 @@ async def _consume_turn(
                     # carries the human-readable name for the inline
                     # block header.
                     tool_names_by_id[block.id] = block.name
+                    if merge is not None:
+                        merge.tool_started(block.id)
                     _emit(
                         {
                             "type": "tool_call",
@@ -4770,17 +4966,22 @@ async def _consume_turn(
             # boundaries into mid-word runs ("…znovu:Z MCP pull…" in the
             # persisted history). Deltas keep "" — they are sub-block
             # fragments of one segment.
-            _emit(
-                {
-                    "type": "assistant_message",
-                    "content": "\n\n".join(t for t in collected_text if t.strip()) or "".join(streamed_pieces),
-                    "tokens_in": tokens_in,
-                    "tokens_out": tokens_out,
-                    "cache_read_tokens": cache_read_tokens,
-                    "cache_creation_tokens": cache_creation_tokens,
-                    "model": model,
-                }
-            )
+            usage = {
+                "tokens_in": tokens_in,
+                "tokens_out": tokens_out,
+                "cache_read_tokens": cache_read_tokens,
+                "cache_creation_tokens": cache_creation_tokens,
+            }
+            settled = merge.settle_usage(usage) if merge is not None else usage
+            answer = {
+                "type": "assistant_message",
+                "content": "\n\n".join(t for t in collected_text if t.strip()) or "".join(streamed_pieces),
+                "model": model,
+            }
+            if settled is not None:
+                _emit({**answer, **settled})
+            elif merge is not None:
+                merge.suppressed = answer
 
 
 async def _start_relay() -> int:

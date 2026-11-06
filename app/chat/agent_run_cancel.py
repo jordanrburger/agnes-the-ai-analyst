@@ -89,13 +89,13 @@ def finalize_legacy(
     completion: str | None = None,
     retry_in_seconds: int | None = None,
 ) -> dict[str, Any]:
-    from app.chat.agent_jobs import deliveries_for
+    from app.chat.agent_jobs import deliveries_for, without_run_report
 
     return _runs().finalize_legacy_agent_job(
         job["id"],
         lease_token,
         status,
-        result=dict(result) if isinstance(result, dict) else result,
+        result=without_run_report(job, dict(result)) if isinstance(result, dict) else result,
         error=error,
         retry_in_seconds=retry_in_seconds,
         run_terms=_run_terms(job, status, result, error),

@@ -18,6 +18,8 @@ import {
   DialogShell,
   FactList,
   Note,
+  byUrgency,
+  type NoteItem,
   SidePanelSection,
   StateView,
   StatusMark,
@@ -35,6 +37,7 @@ import {
   STATUS_POLL_RUNNING_MS,
   REJECTION_CATEGORIES,
   claimExtractionBusy,
+  contentSyncStale,
   crawlQueued,
   factsLines,
   rejectionGroups,
@@ -49,6 +52,7 @@ import {
   factsUnreadyText,
   isFactsPhase,
   liveLine,
+  runClock,
   notIndexedRows,
   notIndexedTotal,
   retryDelay,
@@ -62,6 +66,8 @@ import {
   type SpStatus,
 } from './spOps'
 import type { DataSource } from './types'
+import { formatNumber, formatUsd } from '../../patterns/numberFormat'
+import { pluralWord } from '../../patterns/pluralize'
 
 function message(error: unknown, fallback: string): string {
   if (error instanceof ApiError && error.detail && typeof error.detail === 'object') {
@@ -102,6 +108,9 @@ interface Props {
   api: ApiClient
 }
 
+const RUN_NOW_DOCUMENT_MODE =
+  'The content sync keeps documents current. Run now walks every library once by hand.'
+
 export function SharePointOps({ source, client, api }: Props) {
   const id = source.id
   const queryClient = useQueryClient()
@@ -128,6 +137,10 @@ export function SharePointOps({ source, client, api }: Props) {
   const [formError, setFormError] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<Confirm>(null)
   const [confirmError, setConfirmError] = useState<string | null>(null)
+  const [reread, setReread] = useState<{
+    documents: number
+    estimatedCostUsd: number | null
+  } | null>(null)
   const [busy, setBusy] = useState(false)
   const [stopping, setStopping] = useState(false)
   const [completenessOpen, setCompletenessOpen] = useState(false)
@@ -143,6 +156,7 @@ export function SharePointOps({ source, client, api }: Props) {
 
   const data = status.data
   const running = data?.running ?? null
+  const documentMode = Boolean(data?.content_sync)
   const queued = data ? crawlQueued(data) : false
   const crawlBusy = running !== null || queued
   useEffect(() => {
@@ -238,6 +252,33 @@ export function SharePointOps({ source, client, api }: Props) {
       .finally(() => setBusy(false))
   }
 
+  const previewReread = () => {
+    setBusy(true)
+    client
+      .spFactsRereadPreview(id)
+      .then((preview) => {
+        if (preview.documents > 0) setReread(preview)
+        else toast.success('Nothing to re-read: every document is on the current version.')
+      })
+      .catch((e: unknown) => toast.error(message(e, 'Could not work out the re-read.')))
+      .finally(() => setBusy(false))
+  }
+
+  const startReread = () => {
+    if (!reread) return
+    setBusy(true)
+    client
+      .spFactsReread(id, reread.documents)
+      .then(async () => {
+        setReread(null)
+        setConfirmError(null)
+        toast.success('Re-read queued.')
+        await refresh()
+      })
+      .catch((e: unknown) => setConfirmError(message(e, 'Could not start the re-read.')))
+      .finally(() => setBusy(false))
+  }
+
   const runFacts = () => {
     setBusy(true)
     client
@@ -282,8 +323,10 @@ export function SharePointOps({ source, client, api }: Props) {
     <Tooltip
       tooltip={
         extractionReady
-          ? 'Index what changed since the last crawl'
-          : extractionUnreadyText(fs?.extraction_unready_reason)
+          ? documentMode
+            ? RUN_NOW_DOCUMENT_MODE
+            : 'Index what changed since the last crawl'
+          : undefined
       }
       triggerAsChild
     >
@@ -291,7 +334,10 @@ export function SharePointOps({ source, client, api }: Props) {
         type="button"
         variant="secondary"
         size="small"
-        disabled={!extractionReady || busy}
+        disabled={busy}
+        disabledReason={
+          extractionReady ? undefined : extractionUnreadyText(fs?.extraction_unready_reason)
+        }
         onClick={() => setRunNowOpen(true)}
       >
         Run now
@@ -328,57 +374,113 @@ export function SharePointOps({ source, client, api }: Props) {
       : last
   const live =
     liveLine(data) ?? (queued ? 'Queued — waiting for a worker to start the crawl.' : null)
+  const clock = runClock(data)
   const indexingFacts: Fact[] = [
+    ...(clock
+      ? [
+          {
+            label: 'Current crawl',
+            value: (
+              <>
+                Started <Timestamp value={clock.startedAt} />
+                {clock.elapsed ? ` · ${clock.elapsed} elapsed` : ''}
+                {clock.asOf && (
+                  <>
+                    {' · as of '}
+                    <Timestamp value={clock.asOf} />
+                  </>
+                )}
+              </>
+            ),
+          },
+        ]
+      : []),
     {
       label: 'Indexed',
       value:
-        data.indexed_documents === null
-          ? '—'
-          : data.indexed_documents.toLocaleString() + ' documents',
+        data.indexed_documents === null ? '—' : formatNumber(data.indexed_documents) + ' documents',
     },
     {
       label: 'Not indexed',
-      value: notIndexedTotal(data).toLocaleString(),
+      value: formatNumber(notIndexedTotal(data)),
       tone: notIndexedTotal(data) > 0 ? 'warn' : undefined,
     },
-    {
-      label: 'Last run',
-      value: (
-        <>
-          <StatusMark {...runTone(shownLast)} />
-          {shownLast && triggerText((shownLast as Record<string, unknown>).trigger)
-            ? ` · ${triggerText((shownLast as Record<string, unknown>).trigger)}`
-            : ''}
-          {shownLast && (
+    data.content_sync
+      ? {
+          label: 'Last sync',
+          tone: contentSyncStale(data.content_sync.synced_at) ? 'warn' : undefined,
+          value: data.content_sync.synced_at ? (
+            <Timestamp value={data.content_sync.synced_at} />
+          ) : (
+            'Not synced yet'
+          ),
+        }
+      : {
+          label: 'Last run',
+          value: (
             <>
-              {' · '}
-              <Timestamp value={String(shownLast.started_at ?? '')} />
+              <StatusMark {...runTone(shownLast)} />
+              {shownLast && triggerText((shownLast as Record<string, unknown>).trigger)
+                ? ` · ${triggerText((shownLast as Record<string, unknown>).trigger)}`
+                : ''}
+              {shownLast && (
+                <>
+                  {' · '}
+                  <Timestamp value={String(shownLast.started_at ?? '')} />
+                </>
+              )}
             </>
-          )}
-        </>
-      ),
-    },
+          ),
+        },
     ...(spent !== null
       ? [
           {
             label: 'Spent',
-            value: `$${spent.toFixed(2)}${
+            value: `${formatUsd(spent)}${
               spentByStage(data).length > 1
                 ? ` (${spentByStage(data)
-                    .map((e) => `${e.stage} $${e.usd.toFixed(2)}`)
+                    .map((e) => `${e.stage} ${formatUsd(e.usd)}`)
                     .join(', ')})`
                 : ''
             }`,
           },
         ]
       : []),
-    {
-      label: 'Next run',
-      value: data.next_run_at ? <Timestamp value={data.next_run_at} /> : 'Not scheduled',
-    },
+    ...(data.content_sync
+      ? []
+      : [
+          {
+            label: 'Next run',
+            value: data.next_run_at ? <Timestamp value={data.next_run_at} /> : 'Not scheduled',
+          },
+        ]),
   ]
   const rows = notIndexedRows(data)
   const factsBusy = claimExtractionBusy(data)
+  const olderVersion = data.facts_older_version_documents ?? 0
+  const factsNotes: NoteItem[] = factsLines(data)
+    .filter((line) => line.warn)
+    .map((line) => ({
+      id: line.text,
+      tone: 'warn',
+      title: line.text,
+      ...(line.settings
+        ? { action: { label: 'Open Instance settings', href: '/admin/server-config' } }
+        : {}),
+    }))
+  if (olderVersion > 0) {
+    factsNotes.push({
+      id: 'older-version',
+      tone: 'neutral',
+      title: `${formatNumber(olderVersion)} ${pluralWord(olderVersion, 'document')} extracted under an older model, prompt or ontology`,
+      detail: factsBusy
+        ? 'They change only when you start a re-read. You can start one once the current pass finishes.'
+        : 'They change only when you start a re-read.',
+      ...(factsBusy || busy
+        ? {}
+        : { action: { label: 'Re-read documents', onClick: previewReread } }),
+    })
+  }
 
   return (
     <>
@@ -411,7 +513,7 @@ export function SharePointOps({ source, client, api }: Props) {
               label: row.label,
               value: row.action ? (
                 <>
-                  {row.count.toLocaleString()} ·{' '}
+                  {formatNumber(row.count)} ·{' '}
                   <ButtonInline
                     disabled={busy || crawlBusy}
                     onClick={() => row.action && retry(row.action.kind)}
@@ -420,7 +522,7 @@ export function SharePointOps({ source, client, api }: Props) {
                   </ButtonInline>
                 </>
               ) : (
-                row.count.toLocaleString()
+                formatNumber(row.count)
               ),
             }))}
           />
@@ -438,18 +540,17 @@ export function SharePointOps({ source, client, api }: Props) {
           .join(' · ')}
         end={
           <Tooltip
-            tooltip={
-              factsReady
-                ? 'Extract claims from the documents indexed so far'
-                : factsUnreadyText(fs?.facts_extraction_unready_switch)
-            }
+            tooltip={factsReady ? 'Extract claims from the documents indexed so far' : undefined}
             triggerAsChild
           >
             <Button
               type="button"
               variant="secondary"
               size="small"
-              disabled={!factsReady || factsBusy || busy}
+              disabled={factsBusy || busy}
+              disabledReason={
+                factsReady ? undefined : factsUnreadyText(fs?.facts_extraction_unready_switch)
+              }
               onClick={runFacts}
             >
               Run claim extraction
@@ -457,21 +558,21 @@ export function SharePointOps({ source, client, api }: Props) {
           </Tooltip>
         }
       >
-        {factsLines(data)
-          .filter((line) => line.warn)
-          .map((line) => (
-            <Note key={line.text} tone="warn">
-              {line.text}
-            </Note>
-          ))}
+        {factsNotes.length > 0 && <Note items={byUrgency(factsNotes)} />}
         <RejectedClaims lastRun={source.file_source?.last_run ?? null} />
         {facts.data ? (
           <FactList
             layout="properties"
             label="Knowledge graph"
             facts={[
-              { label: 'Nodes', value: facts.data.facts?.toLocaleString() ?? '—' },
-              { label: 'Edges', value: facts.data.edges?.toLocaleString() ?? '—' },
+              {
+                label: 'Nodes',
+                value: facts.data.facts == null ? '—' : formatNumber(facts.data.facts),
+              },
+              {
+                label: 'Edges',
+                value: facts.data.edges == null ? '—' : formatNumber(facts.data.edges),
+              },
             ]}
           />
         ) : (
@@ -487,7 +588,7 @@ export function SharePointOps({ source, client, api }: Props) {
       </SidePanelSection>
 
       <SidePanelSection
-        title={`Crawls (${data.runs_total})`}
+        title={data.content_sync ? 'Crawls' : `Crawls (${data.runs_total})`}
         end={
           <>
             <Button
@@ -501,7 +602,7 @@ export function SharePointOps({ source, client, api }: Props) {
           </>
         }
       >
-        <RunHistory client={client} connectionId={id} />
+        <RunHistory client={client} connectionId={id} recentOnly={data.content_sync !== null} />
       </SidePanelSection>
 
       <DialogShell
@@ -530,7 +631,11 @@ export function SharePointOps({ source, client, api }: Props) {
           </>
         }
       >
-        <p>Index what changed since the last crawl. Documents already indexed are not touched.</p>
+        <p>
+          {documentMode
+            ? `${RUN_NOW_DOCUMENT_MODE} Documents already indexed are not touched.`
+            : 'Index what changed since the last crawl. Documents already indexed are not touched.'}
+        </p>
         {RUN_OPTIONS.map((option) => (
           <FormGroup key={option.key}>
             <Checkbox
@@ -602,6 +707,25 @@ export function SharePointOps({ source, client, api }: Props) {
         }}
         onConfirm={cancelNow}
       />
+      <ConfirmAction
+        open={reread !== null}
+        title={`Re-read ${formatNumber(reread?.documents ?? 0)} ${pluralWord(reread?.documents ?? 0, 'document')}?`}
+        body={
+          reread?.estimatedCostUsd !== null && reread?.estimatedCostUsd !== undefined
+            ? `Each one goes to the model again, about ${formatUsd(reread.estimatedCostUsd)} in total, estimated from this instance's recent extraction costs.`
+            : 'Each one goes to the model again. There is no cost history on this instance yet, so no estimate is available.'
+        }
+        confirmLabel="Re-read"
+        busyLabel="Starting…"
+        tone="primary"
+        busy={busy}
+        error={confirmError ?? undefined}
+        onCancel={() => {
+          setReread(null)
+          setConfirmError(null)
+        }}
+        onConfirm={startReread}
+      />
       {shardsOpen && (
         <ShardPreviewDialog
           client={client}
@@ -620,12 +744,16 @@ export function SharePointOps({ source, client, api }: Props) {
   )
 }
 
+const RECENT_CRAWL_DAYS = 7
+
 function RunHistory({
   client,
   connectionId,
+  recentOnly,
 }: {
   client: AdminDataSourcesClient
   connectionId: string
+  recentOnly: boolean
 }) {
   const runs = useQuery({
     queryKey: ['admin-data-sources', 'sp-runs', connectionId],
@@ -645,15 +773,28 @@ function RunHistory({
         }
       />
     )
-  if (runs.data.runs.length === 0)
-    return <StateView state="empty" message="No crawls yet — Run now starts the first one." />
-  const older = runs.data.total - runs.data.runs.length
+  const since = Date.now() - RECENT_CRAWL_DAYS * 24 * 60 * 60 * 1000
+  const shown = recentOnly
+    ? runs.data.runs.filter((run) => run.started_at && Date.parse(String(run.started_at)) >= since)
+    : runs.data.runs
+  if (shown.length === 0)
+    return (
+      <StateView
+        state="empty"
+        message={
+          recentOnly
+            ? `No crawls in the last ${RECENT_CRAWL_DAYS} days. Run now starts one.`
+            : 'No crawls yet — Run now starts the first one.'
+        }
+      />
+    )
+  const older = recentOnly ? 0 : runs.data.total - runs.data.runs.length
   return (
     <>
       <CollapsibleList
         label="Runs"
         initialCount={10}
-        items={runs.data.runs.map((run, index) => ({
+        items={shown.map((run, index) => ({
           id: String(run.id ?? index),
           summary: <RunHead run={run} />,
           detail: hasRunDetail(run) ? (
@@ -844,8 +985,7 @@ function RejectedClaims({ lastRun }: { lastRun: LastRun | null }) {
             value:
               n > 0 ? (
                 <>
-                  {n.toLocaleString()} ·{' '}
-                  <ButtonInline onClick={() => setOpen(key)}>View</ButtonInline>
+                  {formatNumber(n)} · <ButtonInline onClick={() => setOpen(key)}>View</ButtonInline>
                 </>
               ) : (
                 '0'

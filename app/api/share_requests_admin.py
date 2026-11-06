@@ -34,7 +34,7 @@ from typing import Annotated, Any, Dict, List, Optional
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from app.auth.access import require_admin
+from app.auth.access import require_admin, require_admin_not_agent_token
 from app.cursor import MAX_OFFSET
 from app.services.admin_queue_notify import refreshes_admin_queue
 from app.services.agent_share_notify import notify_decision, notify_shared_with_you
@@ -325,7 +325,7 @@ async def decide_share_request(
     request_id: str,
     payload: ShareRequestDecisionRequest,
     background_tasks: BackgroundTasks,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_admin_not_agent_token),
 ):
     if payload.decision not in _DECISIONS:
         raise HTTPException(

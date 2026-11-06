@@ -6,6 +6,7 @@ import { currentTarget } from './assistant/proposal'
 import { quoteHighlightKey } from './highlight'
 import spec from './typography.json'
 import { faceUrl, type Family } from './typography'
+import { sessionFetch } from '../../api/sessionExpiry'
 
 export const COVER_WIDTH = 1200
 export const COVER_HEIGHT = 630
@@ -22,7 +23,7 @@ export const COVER_MAX_FONT_BYTES = 900 * 1024
 const FONT_PATH = '/static/artifacts/fonts/'
 const BLANK_IMAGE = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
 const CHROME =
-  'button, .ProseMirror-widget, .ProseMirror-gapcursor, .ProseMirror-separator, .collaboration-cursor__caret, [data-cover-skip]'
+  'button, .ProseMirror-widget, .ProseMirror-gapcursor, .ProseMirror-separator, .collaboration-cursor__caret, [data-cover-skip], .katex-mathml'
 const RENDERABLE = 'img, table, hr, svg, canvas'
 const QUALITIES = [0.85, 0.7, 0.55, 0.4]
 
@@ -189,7 +190,7 @@ async function embedFaces(family: Family, faces: Family['faces']): Promise<Embed
     for (const face of faces) {
       const url = faceUrl(family, face)
       if (!bundled(url)) return null
-      const response = await fetch(url, { credentials: 'same-origin' })
+      const response = await sessionFetch(url, { credentials: 'same-origin' })
       if (!response.ok) return null
       const buffer = await response.arrayBuffer()
       bytes += buffer.byteLength
@@ -246,6 +247,55 @@ async function fontCss(root: HTMLElement, state: Run, cropHeight: number): Promi
   return rules.join('\n')
 }
 
+function katexFamilies(root: HTMLElement, rootTop: number, cropHeight: number): Set<string> {
+  const used = new Set<string>()
+  let checked = 0
+  for (const el of root.querySelectorAll('.katex, .katex *')) {
+    if (++checked > COVER_MAX_NODES) break
+    if (top(el, rootTop) >= cropHeight) continue
+    const first = getComputedStyle(el).fontFamily.split(',')[0]?.trim().replace(/["']/g, '')
+    if (first?.startsWith('KaTeX_')) used.add(first)
+  }
+  return used
+}
+
+async function katexFontCss(
+  root: HTMLElement,
+  state: Run,
+  cropHeight: number,
+): Promise<string | null> {
+  const families = katexFamilies(root, root.getBoundingClientRect().top, cropHeight)
+  if (families.size === 0) return ''
+  const rules: string[] = []
+  let bytes = 0
+  try {
+    for (const sheet of Array.from(document.styleSheets)) {
+      for (const rule of Array.from(sheet.cssRules)) {
+        if (!(rule instanceof CSSFontFaceRule)) continue
+        const family = rule.style.getPropertyValue('font-family').replace(/["']/g, '').trim()
+        if (!families.has(family)) continue
+        const source = /url\(["']?([^"')]+\.woff2)["']?\)/.exec(rule.style.getPropertyValue('src'))
+        if (!source?.[1]) continue
+        const url = new URL(source[1], sheet.href ?? window.location.href)
+        if (url.origin !== window.location.origin || state.expired) return null
+        const response = await sessionFetch(url.href, { credentials: 'same-origin' })
+        if (!response.ok) return null
+        const buffer = await response.arrayBuffer()
+        bytes += buffer.byteLength
+        if (bytes > COVER_MAX_FONT_BYTES) return null
+        rules.push(
+          `@font-face{font-family:"${family}";font-style:${rule.style.getPropertyValue('font-style') || 'normal'};` +
+            `font-weight:${rule.style.getPropertyValue('font-weight') || 'normal'};` +
+            `src:url(data:font/woff2;base64,${toBase64(buffer)}) format("woff2");}`,
+        )
+      }
+    }
+  } catch {
+    return null
+  }
+  return rules.join('\n')
+}
+
 async function fetchAllowed(url: string): Promise<string | false> {
   if (url.startsWith('data:') || bundled(url)) return false
   return BLANK_IMAGE
@@ -295,13 +345,15 @@ async function run(input: CoverInput, state: Run): Promise<string | null> {
     if (state.expired || !image.complete || image.naturalWidth === 0) return null
   }
   if (overflowsFlow(clone, cropHeight, cloneTop)) return null
+  const mathFonts = await katexFontCss(clone, state, cropHeight)
+  if (mathFonts === null || state.expired) return null
   let visited = 0
   const options: Options = {
     width: COVER_FLOW_WIDTH,
     height: cropHeight,
     scale,
     backgroundColor: background,
-    font: { cssText: await fontCss(clone, state, cropHeight) },
+    font: { cssText: `${await fontCss(clone, state, cropHeight)}\n${mathFonts}` },
     fetchFn: fetchAllowed,
     fetch: { placeholderImage: BLANK_IMAGE },
     timeout: COVER_TIMEOUT_MS,

@@ -1,9 +1,10 @@
 import { TIER_LABEL } from '../../patterns/sharing'
 import type { MemoryDomain } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 export const KEEP_LOCAL = 'Keep a local copy'
 
-export const itemsCount = (n: number): string => `${n} item${n === 1 ? '' : 's'}`
+export const itemsCount = (n: number): string => pluralize(n, 'item')
 
 export const askPrompt = (domain: MemoryDomain): string =>
   `Tell me what you know about ${domain.name ?? domain.slug} from our corporate memory.`

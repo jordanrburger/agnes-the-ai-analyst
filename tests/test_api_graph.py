@@ -35,6 +35,7 @@ _ROUTES = {
     "type_map": ("GET", "/api/graph/type-map", None),
     "facets": ("GET", "/api/graph/facets", None),
     "edges": ("POST", "/api/graph/edges", {"edge_type": "owned_by"}),
+    "aggregate": ("POST", "/api/graph/aggregate", {"metric": "count", "type": "person"}),
 }
 
 
@@ -42,13 +43,13 @@ def _call(app, method, path, body, headers=None):
     return app["client"].request(method, path, json=body, headers=headers)
 
 
-@pytest.mark.parametrize("route", ["search", "neighbors", "claims", "type_map", "facets", "edges"])
+@pytest.mark.parametrize("route", ["search", "neighbors", "claims", "type_map", "facets", "edges", "aggregate"])
 def test_graph_route_404s_when_flag_off(seeded_app, route):
     r = _call(seeded_app, *_ROUTES[route], headers=_headers(seeded_app))
     assert r.status_code == 404
 
 
-@pytest.mark.parametrize("route", ["search", "type_map", "facets", "edges"])
+@pytest.mark.parametrize("route", ["search", "type_map", "facets", "edges", "aggregate"])
 def test_graph_route_requires_authentication(graph_client, route):
     r = _call(graph_client, *_ROUTES[route])
     assert r.status_code == 401

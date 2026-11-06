@@ -14,6 +14,7 @@ says why.
 from __future__ import annotations
 
 import json as json_lib
+import re
 from typing import Any, List, Optional
 
 import typer
@@ -32,6 +33,18 @@ _SERVER_LABEL = (
 
 def _echo_server_label() -> None:
     typer.echo(_SERVER_LABEL, err=True)
+
+
+def _echo_marked_json(data: dict) -> None:
+    from src.mcp_tooling import mark_knowledge_json
+
+    typer.echo(json_lib.dumps(mark_knowledge_json(data), indent=2, default=str))
+
+
+def _echo_fenced(lines: List[str]) -> None:
+    from src.mcp_tooling import fence_knowledge_text
+
+    typer.echo(fence_knowledge_text("\n".join(lines)))
 
 
 def _parse_filter(raw: str) -> "tuple[str, Any]":
@@ -132,7 +145,7 @@ def search_facts(
     _echo_server_label()
     data = resp.json()
     if json:
-        typer.echo(json_lib.dumps(data, indent=2, default=str))
+        _echo_marked_json(data)
         return
 
     subjects = data.get("subjects", [])
@@ -151,13 +164,14 @@ def search_facts(
             )
         return
 
-    typer.echo(f"{'ID':20s}  {'TYPE':14s}  {'CLAIMS':6s}  {'QUOTES':6s}  ATTRS")
+    lines = [f"{'ID':20s}  {'TYPE':14s}  {'CLAIMS':6s}  {'QUOTES':6s}  ATTRS"]
     for s in subjects:
         marker = " [revealed]" if s.get("revealed") else ""
-        typer.echo(
+        lines.append(
             f"{s['id']:20s}  {s['type']:14s}  {s.get('claim_count', 0):<6d}  "
             f"{s.get('quote_count', 0):<6d}  {_format_attrs(s.get('attrs'))}{marker}"
         )
+    _echo_fenced(lines)
     if capped:
         _echo_candidates_capped_note()
     if data.get("limit_applied"):
@@ -192,7 +206,7 @@ def facts_type_map(
     _echo_server_label()
     data = resp.json()
     if json:
-        typer.echo(json_lib.dumps(data, indent=2, default=str))
+        _echo_marked_json(data)
         return
 
     types = data.get("types", [])
@@ -205,19 +219,22 @@ def facts_type_map(
         )
         return
 
+    lines: List[str] = []
     if types:
         width = max(len(t["type"]) for t in types)
-        typer.echo(f"{'TYPE':{width}s}  COUNT")
-        for t in types:
-            typer.echo(f"{t['type']:{width}s}  {t['count']}")
-        typer.echo(f"\n{data.get('total', 0)} subjects across {len(types)} types.")
-        typer.echo("Run `agnes graph search <TYPE>` to list the subjects behind a row.", err=True)
+        lines.append(f"{'TYPE':{width}s}  COUNT")
+        lines.extend(f"{t['type']:{width}s}  {t['count']}" for t in types)
+        lines.append(f"\n{data.get('total', 0)} subjects across {len(types)} types.")
 
     if edge_types:
         ewidth = max(len(t["type"]) for t in edge_types)
-        typer.echo(f"\n{'EDGE TYPE':{ewidth}s}  COUNT")
-        for t in edge_types:
-            typer.echo(f"{t['type']:{ewidth}s}  {t['count']}")
+        lines.append(f"\n{'EDGE TYPE':{ewidth}s}  COUNT")
+        lines.extend(f"{t['type']:{ewidth}s}  {t['count']}" for t in edge_types)
+
+    _echo_fenced(lines)
+    if types:
+        typer.echo("Run `agnes graph search <TYPE>` to list the subjects behind a row.", err=True)
+    if edge_types:
         typer.echo("Run `agnes graph neighbors <ID> --edge-types <TYPE>` to traverse just that relationship.", err=True)
 
 
@@ -246,7 +263,7 @@ def facts_facets(
     _echo_server_label()
     data = resp.json()
     if json:
-        typer.echo(json_lib.dumps(data, indent=2, default=str))
+        _echo_marked_json(data)
         return
 
     facets = data.get("facets", {})
@@ -258,12 +275,13 @@ def facts_facets(
         )
         return
 
+    lines: List[str] = []
     for ftype, values in facets.items():
         if not values:
             continue
-        typer.echo(f"\n{ftype}")
-        for v in values:
-            typer.echo(f"  {v['document_count']:>5}  {v['label']}")
+        lines.append(f"\n{ftype}")
+        lines.extend(f"  {v['document_count']:>5}  {v['label']}" for v in values)
+    _echo_fenced(lines)
 
 
 @graph_app.command("neighbors")
@@ -283,8 +301,8 @@ def facts_neighbors(
     Pass --edge-types when you know it — a well-connected subject can carry
     many relationship types, and omitting --edge-types returns ALL of them.
     Run `agnes graph type-map` first for a cheap list of valid edge type
-    names with a count each. For EVERY relationship of one type (not just
-    one subject's), use `agnes graph edges <edge_type>` instead.
+    names with a count each. To list one relationship type across subjects
+    (up to 100, not a total), use `agnes graph edges <edge_type>` instead.
 
     Re-checks visibility at EVERY hop: an edge into a subject whose claims
     you cannot read is dropped silently, never revealed as "there but
@@ -307,19 +325,20 @@ def facts_neighbors(
     _echo_server_label()
     data = resp.json()
     if json:
-        typer.echo(json_lib.dumps(data, indent=2, default=str))
+        _echo_marked_json(data)
         return
 
     nodes = data.get("nodes", [])
     edges = data.get("edges", [])
     typer.echo(f"{len(nodes)} node(s), {len(edges)} edge(s)")
-    typer.echo(f"{'ID':20s}  TYPE")
+    lines = [f"{'ID':20s}  TYPE"]
     for n in nodes:
         marker = " [revealed]" if n.get("revealed") else ""
-        typer.echo(f"{n['id']:20s}  {n.get('type', '')}{marker}")
+        lines.append(f"{n['id']:20s}  {n.get('type', '')}{marker}")
     if edges:
-        typer.echo("")
-        _echo_edge_table(edges)
+        lines.append("")
+        lines.extend(_edge_table_lines(edges))
+    _echo_fenced(lines)
 
     truncated = data.get("truncated") or {}
     hit = [k for k, v in truncated.items() if v]
@@ -327,19 +346,23 @@ def facts_neighbors(
         typer.echo(f"(truncated: {', '.join(hit)} — narrow --edge-types, lower --depth or --claims)", err=True)
 
 
-def _echo_edge_table(edges: List[dict]) -> None:
+def _edge_table_lines(edges: List[dict]) -> List[str]:
     """The shared edge rendering for `neighbors` and `edges`: one row per
     edge, then any inline claims (``--claims``) indented under it."""
-    typer.echo(f"{'EDGE':20s}  {'TYPE':14s}  {'SRC':20s}  DST")
+    lines = [f"{'EDGE':20s}  {'TYPE':14s}  {'SRC':20s}  DST"]
     for e in edges:
-        typer.echo(f"{e['id']:20s}  {e.get('type', ''):14s}  {e.get('src', ''):20s}  {e.get('dst', '')}")
+        lines.append(f"{e['id']:20s}  {e.get('type', ''):14s}  {e.get('src', ''):20s}  {e.get('dst', '')}")
         for c in e.get("claims") or []:
             doc = c.get("document") or {}
             quote = c.get("quote") or "(quote withheld)"
             suffix = " …" if c.get("quote_truncated") else ""
-            typer.echo(
+            lines.append(
                 f"    [{c.get('id', '?')}] {doc.get('name', '?')} ({c.get('document_date') or 'undated'}): {quote}{suffix}"
             )
+            record = c.get("source_record")
+            if record:
+                lines.append(f"    {record['kind']} {record['label']}: {record['url'] or record['id']}")
+    return lines
 
 
 @graph_app.command("edges")
@@ -359,12 +382,16 @@ def facts_edges(
     limit: Optional[int] = typer.Option(None, "--limit", min=1, max=100, help="Max edges per hop (server caps at 100)"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ) -> None:
-    """Every readable relationship of ONE type, both ends included, in one
-    call (TCRD-295) — the shape of "which A relate to which B": list the
+    """Up to 100 readable relationships of ONE type, both ends included, in
+    one call (TCRD-295) — the shape of "which A relate to which B": list the
     type, optionally filter by endpoint type or anchor on one id, follow a
     second type one hop with --extend, and get the quotes to cite with
     --claims. Use `agnes graph neighbors` only when you start from ONE
     known subject.
+
+    No paging, count or sum: a `(truncated: ...)` note naming `result`,
+    `extension` or `output` means edges were cut, so don't report the list as
+    a total. `agnes graph type-map` has the exact count per type.
 
     Edges and both endpoints are filtered to what YOU can read; an unknown
     or unreadable type is an empty page, not an error (spec §5 rule 2).
@@ -394,7 +421,7 @@ def facts_edges(
     _echo_server_label()
     data = resp.json()
     if json:
-        typer.echo(json_lib.dumps(data, indent=2, default=str))
+        _echo_marked_json(data)
         return
 
     nodes = data.get("nodes", [])
@@ -406,13 +433,14 @@ def facts_edges(
             "an unknown type and one outside your access look the same on purpose."
         )
         return
-    typer.echo(f"{'ID':20s}  {'TYPE':14s}  ALIASES")
+    lines = [f"{'ID':20s}  {'TYPE':14s}  ALIASES"]
     for n in nodes:
         marker = " [revealed]" if n.get("revealed") else ""
         aliases = ", ".join(n.get("aliases") or [])
-        typer.echo(f"{n['id']:20s}  {n.get('type', ''):14s}  {aliases}{marker}")
-    typer.echo("")
-    _echo_edge_table(edges)
+        lines.append(f"{n['id']:20s}  {n.get('type', ''):14s}  {aliases}{marker}")
+    lines.append("")
+    lines.extend(_edge_table_lines(edges))
+    _echo_fenced(lines)
 
     truncated = data.get("truncated") or {}
     hit = [k for k, v in truncated.items() if v]
@@ -421,6 +449,143 @@ def facts_edges(
             f"(truncated: {', '.join(hit)} — narrow with --src-type/--dst-type/--src/--dst, or lower --claims)",
             err=True,
         )
+
+
+_FILTER_RE = re.compile(r"^(?:(node|src|dst|edge)\.)?([^<>=.]+)(>=|<=|>|<|=)(.*)$")
+_FILTER_OPS = {">=": "gte", "<=": "lte", ">": "gt", "<": "lt", "=": "eq"}
+
+
+def _parse_period(raw: str) -> dict:
+    attribute, separator, value = raw.partition("=")
+    if not separator or not attribute or not value:
+        raise typer.BadParameter(f"a period must be attribute=value, got {raw!r}")
+    return {"attribute": attribute, "value": value}
+
+
+def _parse_filter_periods(raw_periods: List[str]) -> dict:
+    periods: dict = {}
+    for raw in raw_periods:
+        attribute, separator, period = raw.partition(":")
+        if not separator or not attribute:
+            raise typer.BadParameter(f"--filter-period must be attribute:period=value, got {raw!r}")
+        periods[attribute] = _parse_period(period)
+    return periods
+
+
+def _parse_aggregate_filter(raw: str) -> dict:
+    match = _FILTER_RE.match(raw)
+    if match is None:
+        raise typer.BadParameter(f"--filter must look like src.revenue>=100 or status=active, got {raw!r}")
+    on, attribute, op, value = match.groups()
+    try:
+        parsed: Any = json_lib.loads(value)
+    except (json_lib.JSONDecodeError, ValueError):
+        parsed = value
+    item: dict = {"attribute": attribute, "op": _FILTER_OPS[op], "value": parsed}
+    if on:
+        item["on"] = on
+    return item
+
+
+def _parse_group_by(raw: str) -> dict:
+    if raw in ("src", "dst"):
+        return {"node": raw}
+    on, separator, attribute = raw.partition(".")
+    return {"attribute": attribute, "on": on} if separator else {"attribute": raw}
+
+
+@graph_app.command("aggregate")
+def facts_aggregate(
+    metric: str = typer.Argument(..., help="count, sum, avg, median, min or max"),
+    node_type: str = typer.Option("", "--type", help="One node type, from `agnes graph type-map`"),
+    edge_type: str = typer.Option("", "--edge-type", help="One relationship type, from `agnes graph type-map`"),
+    src_type: str = typer.Option("", "--src-type", help="Only edges whose source has this type"),
+    dst_type: str = typer.Option("", "--dst-type", help="Only edges whose destination has this type"),
+    src_id: str = typer.Option("", "--src", help="Only edges out of this node id"),
+    dst_id: str = typer.Option("", "--dst", help="Only edges into this node id"),
+    of: str = typer.Option("", "--of", help="What to count with --edge-type: edge, src or dst"),
+    attribute: str = typer.Option("", "--attribute", help="The attribute to calculate over; count takes none"),
+    divided_by: str = typer.Option("", "--divided-by", help="Second attribute, for a per-subject ratio"),
+    period: str = typer.Option("", "--period", help="attribute=value, exact match, such as fiscal_year=2023"),
+    filter: List[str] = typer.Option([], "--filter", help="src.revenue>=100 or status=active (repeatable)"),
+    filter_period: List[str] = typer.Option(
+        [], "--filter-period", help="The period one --filter reads, such as revenue:fiscal_year=2023 (repeatable)"
+    ),
+    group_by: str = typer.Option("", "--group-by", help="An attribute (src.industry), or an endpoint: src or dst"),
+    limit: int = typer.Option(50, "--limit", min=1, max=1000, help="Rows and groups per page (at most 1000)"),
+    rows_after: str = typer.Option("", "--rows-after", help="Next-rows cursor from the last answer"),
+    groups_after: str = typer.Option("", "--groups-after", help="Next-groups cursor from the last answer"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+) -> None:
+    """Give an exact number over one node or relationship type.
+
+    It covers what YOU can read, so it isn't the company's true number. Facts left out are counted next to it, never guessed at: `conflicted`
+    (two values for one subject, or several periods with none named),
+    `unparsed` (not a plain number, such as $90,000) and `no_value`. Rows and
+    groups come in pages; the number and its counts always arrive whole.
+    """
+    body: dict = {"metric": metric, "limit": limit}
+    optional = {
+        "type": node_type,
+        "edge_type": edge_type,
+        "src_type": src_type,
+        "dst_type": dst_type,
+        "src_id": src_id,
+        "dst_id": dst_id,
+        "of": of,
+        "attribute": attribute,
+        "divided_by": divided_by,
+        "rows_after": rows_after,
+        "groups_after": groups_after,
+    }
+    body.update({key: value for key, value in optional.items() if value})
+    if period:
+        body["period"] = _parse_period(period)
+    filters = [_parse_aggregate_filter(raw) for raw in filter]
+    periods = _parse_filter_periods(filter_period)
+    unknown = sorted(set(periods) - {item["attribute"] for item in filters})
+    if unknown:
+        raise typer.BadParameter(f"--filter-period names no --filter attribute: {', '.join(unknown)}")
+    if filters:
+        body["filters"] = [
+            {**item, "period": periods[item["attribute"]]} if item["attribute"] in periods else item
+            for item in filters
+        ]
+    if group_by:
+        body["group_by"] = _parse_group_by(group_by)
+
+    resp = api_post("/api/graph/aggregate", json=body)
+    if resp.status_code != 200:
+        typer.echo(render_error(resp.status_code, resp.json()), err=True)
+        raise typer.Exit(1)
+
+    _echo_server_label()
+    data = resp.json()
+    if json:
+        _echo_marked_json(data)
+        return
+
+    typer.echo(f"{data['metric']}: {data['value']}")
+    typer.echo(
+        f"counted {data['counted']}, conflicted {data['conflicted']}, unparsed {data['unparsed']}, "
+        f"no value {data['no_value']}"
+    )
+    typer.echo(data["scope_note"], err=True)
+    lines: List[str] = []
+    for group in data.get("groups") or []:
+        lines.append(
+            f"{group.get('group')}: {group.get('value')} (counted {group['counted']}, "
+            f"conflicted {group['conflicted']}, unparsed {group['unparsed']}, no value {group['no_value']})"
+        )
+    for row in data.get("rows") or []:
+        name = ", ".join(row.get("aliases") or [])
+        lines.append("  ".join(str(part) for part in (row["id"], row.get("value", ""), row.get("group", ""), name)))
+    if lines:
+        _echo_fenced(lines)
+    if data.get("next_groups_after"):
+        typer.echo(f"(more groups: --groups-after {data['next_groups_after']})", err=True)
+    if data.get("next_rows_after"):
+        typer.echo(f"(more rows: --rows-after {data['next_rows_after']})", err=True)
 
 
 @graph_app.command("claims")
@@ -451,7 +616,7 @@ def facts_claims(
     _echo_server_label()
     data = resp.json()
     if json:
-        typer.echo(json_lib.dumps(data, indent=2, default=str))
+        _echo_marked_json(data)
         return
 
     claims = data.get("claims", [])
@@ -461,14 +626,19 @@ def facts_claims(
         typer.echo("No readable claims.")
         return
 
+    lines: List[str] = []
     for c in claims:
         doc = c.get("document") or {}
-        typer.echo(f"[{c['id']}] {doc.get('name', '?')} ({c.get('document_date') or 'undated'})")
+        lines.append(f"[{c['id']}] {doc.get('name', '?')} ({c.get('document_date') or 'undated'})")
+        record = c.get("source_record")
+        if record:
+            lines.append(f"  {record['kind']} {record['label']}: {record['url'] or record['id']}")
         quote = c.get("quote") or ""
-        typer.echo(f"  {quote}" if quote else "  (quote withheld)")
+        lines.append(f"  {quote}" if quote else "  (quote withheld)")
         attrs = c.get("attrs")
         if attrs:
-            typer.echo(f"  attrs: {_format_attrs(attrs)}")
+            lines.append(f"  attrs: {_format_attrs(attrs)}")
+    _echo_fenced(lines)
     if data.get("limit_applied"):
         typer.echo(
             f"(showing the newest {len(claims)} — more readable claims exist; raise --limit for older evidence)",

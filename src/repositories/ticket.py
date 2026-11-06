@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import secrets
+import threading
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional, Sequence
 
@@ -52,6 +53,9 @@ def _hash(token: str) -> str:
 #: rows when asked explicitly, and every such ticket carries a TTL, so nothing
 #: outlives its expiry.
 SWEEP_EXEMPT_SCOPES: frozenset[str] = frozenset({"kai_session"})
+
+_ROTATION_LOCK = threading.Lock()
+
 
 class TicketRepository:
     def __init__(self, conn: duckdb.DuckDBPyConnection) -> None:
@@ -119,3 +123,8 @@ class TicketRepository:
             f"DELETE FROM chat_broker_tickets WHERE session_id = ? AND scope IN ({placeholders})",  # noqa: S608
             [session_id, *scopes],
         )
+
+    def rotate_session_scopes(self, session_id: str, scopes: Sequence[str], ttl_seconds: int = 3600) -> Dict[str, str]:
+        with _ROTATION_LOCK:
+            self.revoke_session_scopes(session_id, scopes)
+            return {scope: self.mint(session_id, scope, ttl_seconds=ttl_seconds) for scope in scopes}

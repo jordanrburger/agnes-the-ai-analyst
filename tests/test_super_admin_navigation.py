@@ -3,8 +3,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from app.resource_types import ResourceType
 from app.web.admin_nav import ADMIN_NAV_SECTIONS, holder_entries, visible_sections
+
+pytestmark = pytest.mark.usefixtures("server_rail")
 
 ROOT_ID = "root1"
 ROOT_EMAIL = "root@test.com"
@@ -196,6 +200,26 @@ def test_the_inventory_hides_each_restricted_entry_behind_its_flag():
         hrefs = _hrefs(visible_sections(lambda name, off=flag: name != off))
         assert not hidden & hrefs
         assert (set(RESTRICTED) - hidden) <= hrefs
+
+
+def _react_admin_hrefs(seeded_app, token: str) -> set[str]:
+    response = seeded_app["client"].get("/admin/users", headers=_bearer(token))
+    assert response.status_code == 200, response.text
+    raw = response.text.split('id="agnes-bootstrap" type="application/json">', 1)[1].split("</script>", 1)[0]
+    return _hrefs(json.loads(raw)["nav"]["admin"]["sections"])
+
+
+def test_the_react_navigation_follows_the_rights(seeded_app, super_admin_on, monkeypatch):
+    monkeypatch.setattr("app.web.spa.client_navigation_enabled", lambda: True)
+    token = seeded_app["admin_token"]
+
+    assert set(RESTRICTED) <= _react_admin_hrefs(seeded_app, token)
+
+    super_admin_on([ROOT_EMAIL])
+    assert not set(RESTRICTED) & _react_admin_hrefs(seeded_app, token)
+
+    _hold_right("admin1", ResourceType.TRANSCRIPT_ACCESS)
+    assert set(RESTRICTED) & _react_admin_hrefs(seeded_app, token) == {"/admin/sessions", "/admin/session-analysis"}
 
 
 def test_the_holder_entries_follow_the_rights_in_inventory_order():

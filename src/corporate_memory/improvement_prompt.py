@@ -47,6 +47,8 @@ SUPERSEDED_DEFAULT_POLICY_SHA256 = frozenset(
     }
 )
 
+DEFINED_TERM_RULE = """- The signal names an agreed definition. The statement records one team's rule or a suggested change, not a new definition of the figure, so say whose rule it is. Send it to the domain shared with that team, never to the domain shared with everyone, and leave the list empty when no listed domain fits."""
+
 OUTPUT_CONTRACT = """action: one of create, update, retire, resolve_conflict, attach, no_change.
 target_id: an id shown in square brackets, or an empty string for create and no_change. For resolve_conflict, the item the signal contradicts.
 conflict_item_ids: for resolve_conflict, ids of shown items other than target_id that make the same contradicted claim; empty when only target_id does, and empty for every other action.
@@ -88,6 +90,10 @@ def system_prompt(policy: str | None = None) -> str:
     return f"{TRUST_PREAMBLE}\n\n{body}\n\n{OUTPUT_CONTRACT}"
 
 
+def with_defined_term_rule(policy: str | None) -> str:
+    return f"{(policy or '').strip() or DEFAULT_POLICY}\n{DEFINED_TERM_RULE}"
+
+
 def collapse(value: Any, limit: int | None = None) -> str:
     return " ".join(str(value or "").split())[:limit]
 
@@ -116,6 +122,11 @@ def _reported_item_line(signal: dict) -> list[str]:
     return [f"- reports a problem with the existing memory item [item {collapse(signal.get('thread_id'))}]"]
 
 
+def _defined_terms_line(signal: dict) -> list[str]:
+    terms = ", ".join(t for t in (collapse(t) for t in signal.get("defined_terms") or []) if t)
+    return [f"- agreed definitions it names: {terms}"] if terms else []
+
+
 def build_decision_prompt(signal: dict, ranked: Sequence[tuple[Candidate, float]], domains: Sequence[dict]) -> str:
     items = [c for c, _ in ranked if c.kind == "item"]
     proposals = [c for c, _ in ranked if c.kind == "proposal"]
@@ -132,6 +143,7 @@ def build_decision_prompt(signal: dict, ranked: Sequence[tuple[Candidate, float]
         f"- entities: {entities or 'none'}",
         f"- audience hint: {collapse(signal.get('audience_hint')) or 'unknown'}",
         f"- author's teams: {teams or 'unknown'}",
+        *_defined_terms_line(signal),
         "",
         "Existing memory items",
         *([_candidate_line(c) for c in items] or ["(none)"]),

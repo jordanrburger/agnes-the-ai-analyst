@@ -1,6 +1,5 @@
 {
   "routes": [
-    "admin/access/index.tsx",
     "agents/index.tsx",
     "artifacts-access.tsx",
     "artifacts/edit/$working_copy_id.tsx",

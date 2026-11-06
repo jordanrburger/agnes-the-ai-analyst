@@ -20,6 +20,7 @@ from tests.remote._config import (
     RemoteConfig,
     get_config,
 )
+from tests.remote._fast import EXCLUDED_MARKERS, is_fast
 from tests.remote._seed import Seeder, SeedError
 
 REMOTE_DIR = Path(__file__).resolve().parent
@@ -29,6 +30,7 @@ TRACKER_ID = re.compile(r"^(?:TEAG-[1-9][0-9]*|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[
 _TEARDOWN_KEY = pytest.StashKey[list[str]]()
 _KEPT_KEY = pytest.StashKey[list[str]]()
 _SEEDER_KEY = pytest.StashKey[Seeder]()
+ASSERT_OPERAND_MAX_CHARS = 240
 
 
 class RemoteSeedTeardownWarning(UserWarning):
@@ -120,6 +122,8 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
         if node_id is None:
             continue
         item.add_marker(pytest.mark.timeout(cfg.test_timeout_s))
+        if is_fast(node_id) and not any(item.get_closest_marker(m) for m in EXCLUDED_MARKERS):
+            item.add_marker(pytest.mark.remote_fast)
         if not cfg.configured:
             item.add_marker(pytest.mark.skip(reason=MISSING_ENV_REASON))
             continue
@@ -142,6 +146,27 @@ def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo):
     entry = item.stash.get(_KNOWN_KEY, None)
     if entry is not None:
         hold_to_known_issue(outcome.get_result(), call, entry)
+
+
+def _is_body(value: object) -> bool:
+    return isinstance(value, (str, bytes)) and len(value) > ASSERT_OPERAND_MAX_CHARS
+
+
+def _operand(value: object) -> str:
+    if isinstance(value, bytes) and _is_body(value):
+        return f"<{len(value)} bytes>"
+    if isinstance(value, str) and _is_body(value):
+        return f"<text of {len(value)} characters>"
+    shown = repr(value)
+    if len(shown) > ASSERT_OPERAND_MAX_CHARS:
+        return f"<{type(value).__name__} of {len(shown)} characters>"
+    return shown
+
+
+def pytest_assertrepr_compare(config: pytest.Config, op: str, left: object, right: object) -> list[str] | None:
+    if not (_is_body(left) or _is_body(right)):
+        return None
+    return [f"{_operand(left)} {op} {_operand(right)}"]
 
 
 def pytest_terminal_summary(terminalreporter, exitstatus: int, config: pytest.Config) -> None:

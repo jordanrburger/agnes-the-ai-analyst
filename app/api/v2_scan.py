@@ -11,7 +11,7 @@ import duckdb
 import pyarrow as pa
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from app.api.access_policy_http import assert_no_empty_policy_mapping, policied_remote_surfaces_enabled
 from app.api.v2_arrow import CONTENT_TYPE, arrow_to_ipc_bytes_capped
@@ -62,6 +62,17 @@ class ScanRequest(BaseModel):
     where: str | None = None
     limit: int | None = Field(default=None, ge=1)
     order_by: list[str] | None = None
+
+
+def _parse_scan_request(raw_request: dict) -> ScanRequest:
+    try:
+        return ScanRequest(**raw_request)
+    except ValidationError as exc:
+        problems = [
+            f"{'.'.join(str(part) for part in err['loc']) or 'request'}: {err['msg']}"
+            for err in exc.errors(include_url=False)
+        ]
+        raise ValueError("; ".join(problems)) from None
 
 
 def _resolve_schema(conn, user, table_id: str, bq: BqAccess) -> dict:
@@ -531,7 +542,7 @@ def _build_bq_sql(
 def estimate(conn, user, raw_request: dict, *, bq: BqAccess) -> dict:
     if isinstance(raw_request, dict) and raw_request.get("from_query") and policied_remote_surfaces_enabled():
         return _estimate_from_query(conn, user, raw_request, bq=bq)
-    req = ScanRequest(**raw_request)
+    req = _parse_scan_request(raw_request)
     repo = table_registry_repo()
     row = repo.get(req.table_id)
     if not row:
@@ -979,7 +990,7 @@ def run_scan(
             raise ValueError("from_query is mutually exclusive with select/where/order_by/limit")
         return _materialize_remote_select(conn, user, raw_request["from_query"], bq=bq, quota=quota, job_info=job_info)
 
-    req = ScanRequest(**raw_request)
+    req = _parse_scan_request(raw_request)
     repo = table_registry_repo()
     row = repo.get(req.table_id)
     if not row:

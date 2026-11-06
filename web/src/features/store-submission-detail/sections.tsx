@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Badge } from '@keboola/design'
 import { Fragment, type ReactNode } from 'react'
 import {
@@ -19,6 +20,7 @@ import type {
 } from './types'
 import { sentenceWord, type StatusTone } from '../../patterns/statusWords'
 import { submissionStatus } from '../store-submissions/columns'
+import { pluralWord } from '../../patterns/pluralize'
 
 interface ManifestCheck {
   status?: string
@@ -222,8 +224,8 @@ function deleteScopeHelp(d: StoreSubmissionDetailResponse): ReactNode {
         No delete here — people depend on this {type}: {d.delete_blocked_reason}. A rejected version
         never goes live on its own (the last approved one keeps serving), so nothing needs removing
         to keep users safe. Removing the whole {type} is an item-level decision: do it from{' '}
-        <a href={d.entity_manage_url}>its own page</a>, where the confirm covers every version and
-        install.
+        <AppLink href={d.entity_manage_url}>its own page</AppLink>, where the confirm covers every
+        version and install.
       </p>
     )
   }
@@ -587,9 +589,9 @@ function llmBody(sub: StoreSubmissionAdminItem): ReactNode {
       {llm.reused_from_submission_id && (
         <p>
           ✓ Verdict reused from prior approved submission{' '}
-          <a href={`/admin/store/submissions/${llm.reused_from_submission_id}`}>
+          <AppLink href={`/admin/store/submissions/${llm.reused_from_submission_id}`}>
             {llm.reused_from_submission_id.slice(0, 8)}
-          </a>{' '}
+          </AppLink>{' '}
           (byte-identical bundle — LLM was not re-called).
         </p>
       )}
@@ -655,10 +657,12 @@ function otherAttemptsSection(d: StoreSubmissionDetailResponse): DetailSection |
     id: 'subdet-other-attempts',
     title: 'Other attempts',
     body: (
-      <a href={`/admin/store/submissions?submitter=${encodeURIComponent(d.sub.submitter_id)}`}>
-        View {d.other_count} other submission{d.other_count === 1 ? '' : 's'} by{' '}
+      <AppLink
+        href={`/admin/store/submissions?submitter=${encodeURIComponent(d.sub.submitter_id)}`}
+      >
+        View {d.other_count} other {pluralWord(d.other_count, 'submission')} by{' '}
         {d.sub.submitter_email || d.sub.submitter_id} →
-      </a>
+      </AppLink>
     ),
   }
 }

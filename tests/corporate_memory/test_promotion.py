@@ -41,7 +41,7 @@ def _holder(status, *, action="create", target_kind="memory", target_id=None, cr
         (_signal(), [_holder("rejected", policy="retargeted"), _holder("verified")], None),
         (_signal(consumed_at=NOW), [], ("not_applied", None, None, None)),
         (_signal(attempts=3), [], ("not_applied", None, None, None)),
-        (_signal(attempts=3, claimed_until=datetime.now(UTC) + timedelta(days=1)), [], None),
+        (_signal(attempts=3, claimed_until=timedelta(days=1)), [], None),
         (_signal(attempts=1), [], None),
         (None, [], ("withdrawn", None, None, None)),
         (_signal(withdrawn_at=NOW), [_holder("verified")], ("withdrawn", None, None, None)),
@@ -62,6 +62,8 @@ def _holder(status, *, action="create", target_kind="memory", target_id=None, cr
     ],
 )
 def test_a_link_settles_by_what_last_held_its_signal(signal, holders, expected):
+    if signal is not None and isinstance(signal["claimed_until"], timedelta):
+        signal = {**signal, "claimed_until": datetime.now(UTC) + signal["claimed_until"]}
     outcome = settle_link(signal, holders, max_attempts=3)
     got = None if outcome is None else (outcome.status, outcome.target_kind, outcome.target_action, outcome.target_ref)
     assert got == expected

@@ -28,22 +28,40 @@ INTERRUPTION_NOTICES = {
         'Send "continue" to pick up where it left off.'
     ),
     "subprocess_crashed": "The sandbox stopped at this point. Everything above is what ran before it stopped.",
+    "server_restarting": "The server restarted at this point. Everything above is what ran before it restarted.",
 }
+TURN_FAILED_REASON = "turn_failed"
+TURN_FAILED_NOTICE = "The agent could not finish this answer."
 
 
 def fixed_interruption_notice(content: str | None, tool_calls: Any) -> str:
-    reason = _interruption_reason(tool_calls)
-    fixed = INTERRUPTION_NOTICES.get(reason or "", "")
+    fixed = _fixed_notice(_interruption_marker(tool_calls))
     return "" if not fixed or _compact(fixed) in _compact(content or "") else fixed
 
 
-def _interruption_reason(tool_calls: Any) -> str | None:
+def _fixed_notice(marker: dict[str, Any] | None) -> str:
+    if marker is None:
+        return ""
+    reason = str(marker.get("reason") or "")
+    if reason != TURN_FAILED_REASON:
+        return INTERRUPTION_NOTICES.get(reason, "")
+    message = marker.get("error_message")
+    message = message.strip() if isinstance(message, str) else ""
+    return message if message and message != marker.get("error_kind") else TURN_FAILED_NOTICE
+
+
+def _interruption_marker(tool_calls: Any) -> dict[str, Any] | None:
     if not isinstance(tool_calls, list):
         return None
     for call in tool_calls:
         if isinstance(call, dict) and call.get("interrupted"):
-            return str(call.get("reason") or "")
+            return call
     return None
+
+
+def _interruption_reason(tool_calls: Any) -> str | None:
+    marker = _interruption_marker(tool_calls)
+    return None if marker is None else str(marker.get("reason") or "")
 
 
 def _compact(text: str) -> str:
@@ -76,7 +94,12 @@ def synthesize_parts(*, content: str | None, parts: Any, tool_calls: Any) -> lis
     if isinstance(parts, list) and parts:
         stored = [p for p in parts if isinstance(p, dict)]
         reason = _interruption_reason(tool_calls)
-        notice = "" if reason is None else interruption_notice(content, stored) or INTERRUPTION_NOTICES.get(reason, "")
+        if reason is None:
+            notice = ""
+        elif reason == TURN_FAILED_REASON:
+            notice = fixed_interruption_notice(content, tool_calls)
+        else:
+            notice = interruption_notice(content, stored) or INTERRUPTION_NOTICES.get(reason, "")
         return [*stored, {"type": "text", "text": notice, "notice": True}] if notice else stored
     out: list[dict[str, Any]] = []
     if content:

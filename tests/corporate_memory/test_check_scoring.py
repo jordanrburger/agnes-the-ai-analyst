@@ -6,6 +6,7 @@ from src.corporate_memory.check_scoring import (
     ArmResult,
     cannot_verify,
     futile_verdict,
+    proven_verdict,
     run_verdict,
     score_evaluation,
     score_recheck,
@@ -147,6 +148,7 @@ def test_an_evaluation_stops_only_when_even_the_best_remaining_outcome_misses_th
         ([_open("c1", "candidate", 0, 2), _open("c1", "baseline", 3, 3)], "regression", (1.0, 0.0)),
         ([_open("c1", "candidate", 0, 2), _open("c1", "baseline", 0, 1)], "no_lift", (None, 0.0)),
         ([_open("c1", "candidate", 0, 0), _open("c1", "baseline", 3, 3)], "no_lift", (1.0, None)),
+        ([_open("c1", "candidate", 1, 2), _open("c1", "baseline", 2, 2)], "no_lift", (1.0, 0.5)),
     ],
 )
 def test_a_futile_verdict_matches_the_full_scoring_when_every_arm_is_complete_and_hides_partial_rates(
@@ -165,3 +167,16 @@ def test_a_futile_verdict_of_a_revised_check_with_no_lift_is_a_regression_like_t
     assert futile_verdict(results, margin=0.5).reason == "no_lift"
     assert futile_verdict(results, margin=0.5, revised={"c1"}).reason == "regression"
     assert score_evaluation(results, margin=0.5, revised={"c1"}).reason == "regression"
+
+
+@pytest.mark.parametrize(
+    ("results", "reason", "rates"),
+    [
+        ([_open("c1", "candidate", 1, 1), _open("c1", "baseline", 3, 3)], "no_lift", (1.0, None)),
+        ([_open("c1", "candidate", 0, 1), _open("c1", "baseline", 3, 3)], "regression", (1.0, None)),
+        ([_open("c1", "candidate", 2, 2), _open("c1", "baseline", 2, 2)], "no_lift", (None, None)),
+    ],
+)
+def test_an_early_stop_settles_only_what_every_remaining_attempt_would_leave_standing(results, reason, rates):
+    verdict = proven_verdict(results, futile_verdict(results, margin=0.5), margin=0.5)
+    assert (verdict.reason, verdict.baseline_rate, verdict.candidate_rate) == (reason, *rates)

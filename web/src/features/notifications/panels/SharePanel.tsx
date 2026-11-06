@@ -1,3 +1,4 @@
+import { AppLink } from '../../../patterns/AppLink'
 import { Button, Skeleton } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
@@ -108,9 +109,9 @@ export function SharePanel({
         <>
           {openUrl && (
             <Button asChild variant="primary" size="small">
-              <a href={openUrl} target="_blank" rel="noreferrer" onClick={() => onMarkRead(item)}>
+              <AppLink href={openUrl} external onClick={() => onMarkRead(item)}>
                 Open
-              </a>
+              </AppLink>
             </Button>
           )}
           <Button variant={openUrl ? 'secondary' : 'primary'} size="small" onClick={onViewDetails}>

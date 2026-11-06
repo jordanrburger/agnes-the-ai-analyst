@@ -401,6 +401,19 @@ use `require_collection_edit`, which runs the read gate first and then
 `{"reason": "collection_edit_required", "collection_id", "hint"}`. The MCP
 tools reach these routes through REST and inherit the gate.
 
+Moving the last file out of a collection deletes the emptied collection and its
+grants only when the caller may delete it (its owner or an admin) and no source
+connection feeds it. For an edit grantee the empty collection stays with its
+owner.
+
+A file's derived table (`source_type='collection'`) moves with the file: it
+keeps its id and is re-filed under the target collection (`bucket`), so
+collection grants, purge and the owner-visibility rule follow the new
+collection. Grants made on the table itself, data-package memberships and an
+access policy stay with the table id; they were set on the table, not obtained
+through the collection. Its parquet and `extract.duckdb` entry stay where they
+were written; purge and delete find them by table id, not by the collection.
+
 Restricted principals: an `AgentPrincipal` may edit only when the collection
 is in its intersection and its owner (and its caller, when it has one) can
 edit without the admin short-circuit; every other principal is read-only.
@@ -418,7 +431,8 @@ asking for `edit` answers the typed `501`.
 Collections are private to their creator by default — without a grant, only
 the owner (and admins on a full-surface credential, via god-mode; a
 narrowed `surface='stack'` admin credential reaches collections like any
-analyst) can see an upload, in every surface at
+analyst, so the Library offers it no Share or Manage control and the
+web-chat sandbox prompt does not name the collection) can see an upload, in every surface at
 once: the Library (both `/library`'s index and each collection's own
 `/library/{slug}` page — an admin-only-visible row on the index carries a
 "Not shared with you" note, so an admin can tell it apart from an ordinary
@@ -459,6 +473,19 @@ The `path_template` argument is a Python format string resolved against the requ
 
 Admin short-circuits both helpers — admins never need explicit grants.
 
+### Admin routes and feature switches
+
+An admin route checks that the caller is an admin before it checks the
+route's feature switch. A non-admin gets `403` whether the feature is on or
+off, so an admin route never tells them which features are switched off; an
+admin gets the feature-off answer (`404 <feature>_disabled`, or
+`409 feature_disabled`). Put `Depends(require_admin)` first in the route's
+`dependencies`, or serve the admin routes of a feature from an admin router
+whose dependencies start with it; a router-level feature gate resolves before
+anything the route declares.
+`tests/test_route_auth_guard.py::test_admin_check_resolves_before_feature_gates_on_admin_routes`
+fails when anything other than authentication resolves before the admin check.
+
 ### Exists but not shared: what a refused caller learns
 
 A member who opens a table, data package, memory domain or data app that
@@ -476,9 +503,9 @@ sent, never the object's name, so a guessed id confirms that the object exists
 and nothing more. `GET /api/memory/domains/{slug}` (403
 `access_denied:memory_domain:<slug>`), `GET /api/chat/citation` with
 `kind=table` (403 naming the cited id, 200 with `status: missing` for an
-unregistered one) and `GET /api/v2/schema/{table_id}`
-with the MCP `schema` and `describe` tools and `agnes schema` (403 "not in
-your stack", 404 not found) draw the same line.
+unregistered one), and `GET /api/v2/schema/{table_id}` and
+`GET /api/v2/sample/{table_id}` with the MCP `schema` and `describe` tools and
+`agnes schema` (403 "not in your stack", 404 not found) draw the same line.
 
 Collections do not. A collection's slug is built from its name, and a folder
 is often named after a client, so confirming that a slug exists can disclose
@@ -492,6 +519,16 @@ open a collection but is neither its owner nor an admin keeps `PATCH` and
 `DELETE`'s 403 `collection_not_owned`. A non-admin who opens
 `/admin/data-packages/{pkg_id}` gets a link to the package's catalog page only
 when they can read the package.
+
+A metric draws the same line without naming its tables:
+`GET /api/metrics/{metric_id}` and `GET /api/chat/citation` with `kind=metric`
+answer 403 "Metric '<id>' reads data that is not shared with you" when the
+caller cannot read one of the metric's tables, and 404 (or `status: missing`)
+for an unknown metric. The metric approval routes refuse anyone but the
+metric's owner or an admin with 403 `approval_forbidden` first; an owner or
+admin who cannot read one of the tables gets the same metric sentence. The
+detail names only the metric id the caller sent, never the backing table,
+which the caller did not ask about and the metric list hides from them.
 
 `POST /api/query`, `/api/data/{table_id}/check-access`,
 `/api/catalog/profile/{table_name}`, `/api/collections/{collection_id}` and the
@@ -552,6 +589,30 @@ same rule: only the owner takes, renews, releases or force-releases it, through
 the owner reader. There is no admin route to it, so an admin can neither free
 nor take a person's lease; their own calls reach only their own repository.
 
+### Contributed channels and Collaborative Sessions: who runs the channel's agent
+
+In a contributed channel (`context_mode: contributed`, which every
+Collaborative Session is; switch `channel_shared_context`), any current member
+may make the channel's agent answer, without a grant of their own on that
+agent. This was ruled on 31 Oct 2026 and differs from a team channel, where a
+member without access to the agent gets `403 mention_requires_agent_access`.
+It does not widen anyone's access:
+
+- **The agent's own authority is never used.** In such a channel the agent's
+  reach is replaced by what the members contribute (`contributed_reach` in
+  `src/chat_channels/contributions.py`). It sees none of the agent's or its
+  owner's data, only the items members brought.
+- **The agent's owner must opt in.** The owner must have allowed the agent in
+  channels (`allow_in_channels`). Promotion never turns that on for them.
+- **Each contribution runs as its contributor, checked at every use.** A lent
+  harness offers only the read-only tools, tables, collections and Store
+  skills its lender picked, and each use is decided against the lender's guard
+  rails. It never carries the lender's memory notes, standing instructions or
+  Personal Knowledge Repository, and no channel accepts a memory note captured
+  from a repository.
+- **Member sessions are private.** A Collaborative Session's member session is
+  read only by its member (`404 thread_not_found` for anyone else).
+
 ### Admin elevation consent gate
 
 The short-circuit is subject to a per-browser consent gate
@@ -605,6 +666,72 @@ routes are unaffected, because the stamping middleware is
 `@app.middleware("http")` and never runs for a `ws` scope, so those
 connections read the contextvar default (elevated). Each case fails toward
 the historical behavior and none can grant a non-admin anything.
+
+Artifacts follow the same rule. On a `surface='stack'` credential an admin has
+no Admin level on an artifact (`app/artifacts/access.py::admin_sees_every_artifact`,
+which `effective_level`, the list and the facets all ask): they reach what they
+own, what is shared with them or their groups, and what is open to everyone. Someone
+else's private artifact answers `404` on the API, the CLI and every MCP tool, and
+`view=instance` answers `403 admin_required`. The same credential cannot share
+that artifact, answer its access requests, list everyone's watches on it, or
+change its reach. A chat about an artifact is refused at the door by the same
+test even from a browser session (`sandbox_read_level`), because the chat's agent
+reads under the sandbox's stack credential and could not open it. `require_admin`
+routes stay available to a stack credential as everywhere else: this keeps agents
+and tools from reaching private content on an admin's behalf, it does not contain
+the admin. A browser session, a regular PAT and `agnes init --as-admin` keep the
+Admin level.
+
+The admin access-management lists narrow the same way, in collection mode and
+in SharePoint document mode alike. On a `surface='stack'` credential
+`GET /api/admin/access/resources/{resource_type}/search` (the grant picker) and
+the `collection` and `corpus_file` blocks of `GET /api/admin/access-overview`
+list only the collections and files the credential reaches;
+`GET /api/graph/corrections` and `GET /api/graph/ingest-runs` withhold
+subjects and run details from collections it cannot read, and
+`PUT /api/graph/corrections/{subject_kind}/{subject_id}` answers
+`404 subject_not_found` for such a subject;
+`GET /api/admin/sharepoint/connections/{connection_id}/facts-graph-counts`
+answers `graph_counts_kind: "unavailable"`; and
+`GET /api/v1/agents/{agent_id}/reach` and `GET /api/v1/agents/{agent_id}/panel`
+name only the agent's items the credential reaches and count the rest. A
+narrowed admin's lists are therefore partial: the grants themselves
+(`grants` in the overview, `GET /api/admin/grants`) stay listed, and the grant
+write routes are unchanged, but an item it cannot reach does not appear in the
+picker, and `GET /api/admin/users/{user_id}/effective-access` and the
+overview's `grant_names` show such an item by its id instead of its name.
+In collection mode `GET /api/me/effective-access` still names a file shared
+with the caller on its own, outside any collection they can open. Complete grant management needs
+a full-surface credential: a browser session (the `/admin/access` page), a
+regular PAT or `agnes init --as-admin`. A full-surface admin whose collection
+reach is narrowed anyway (a paused admin while `admin_pause_covers_reads` is
+on, or an admin who is not a super admin while super-admin mode is on) gets
+the same partial lists.
+
+Sharing someone else's item follows too (`app/api/sharing.py::_admin_shares_for_others`,
+every shareable type): on a stack credential an admin shares only what they own,
+or what no person owns and the credential can read through that type's own read
+check, such as a linked data app. A stack credential never shares what it cannot
+read, so sharing cannot become a way to read. Owners keep sharing their own items
+from any credential.
+
+Writing access with admin authority is for a person. A chat or agent sandbox token
+and an MCP connector token (`scope=chat` or `mcp-oauth`) get `403
+sandbox_credential_not_allowed` on the routes that write a grant or a group
+membership, delete a group, change super admins, decide a share request or
+transfer ownership (`refuse_agent_surface_credential`). A stack PAT keeps them
+for `agnes admin grant` and `agnes admin group`. The three ownership-transfer MCP
+tools therefore work only over a person's own token, not from a chat agent or a
+connector. The other `require_admin` routes are not covered by this refusal.
+
+The same refusal covers one route that is not admin-gated:
+`POST /api/data-apps/{slug}/git-credential`, when the token belongs to an admin
+who does not own the app, even if that admin is also a collaborator. The
+credential it issues carries the app owner's identity for 24 hours, so an agent
+token must not obtain it. `POST /api/data-apps/{slug}/drafts` still creates the
+draft on such a token but returns a URL with no credential. The app's owner and a
+collaborator who is not an admin keep both routes on their own connector and Kai
+tokens, and a browser session and a stack PAT are unchanged.
 
 The pause belongs to the admin who set it. `can_access` is also asked about
 OTHER users (co-drive invites check the invitee), so the request also carries

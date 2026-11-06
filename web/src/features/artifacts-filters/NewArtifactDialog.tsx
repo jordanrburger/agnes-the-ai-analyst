@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import {
   Alert,
   Button,
@@ -13,6 +14,7 @@ import { Upload } from '@keboola/design/icons'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useContext, useEffect, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
+import { Note } from '../../patterns'
 import { startWriting } from '../artifact-editor/WorkingCopiesSection'
 import { NEW_REPORT_PATH } from './api'
 import type { DesignSystemRow } from './DesignSystems'
@@ -340,6 +342,16 @@ function NewArtifactForm({
               value={choices.contentSystem}
               onValueChange={(next) => onChoices({ contentSystem: next })}
             />
+            {structures.error && !structures.data ? (
+              <Note
+                tone="neutral"
+                icon="danger"
+                details={{ summary: 'Technical details', body: structures.error.message }}
+                actions={[{ label: 'Retry', onClick: () => void structures.refetch() }]}
+              >
+                Could not load document types, so only None is listed.
+              </Note>
+            ) : null}
             <FormGroup.Help>
               The structure of the document: which sections it has and in what order. It does not
               change what you paste.
@@ -353,6 +365,16 @@ function NewArtifactForm({
               value={choices.writingStyle}
               onValueChange={(next) => onChoices({ writingStyle: next })}
             />
+            {styles.error && !styles.data ? (
+              <Note
+                tone="neutral"
+                icon="danger"
+                details={{ summary: 'Technical details', body: styles.error.message }}
+                actions={[{ label: 'Retry', onClick: () => void styles.refetch() }]}
+              >
+                Could not load writing styles, so only None is listed.
+              </Note>
+            ) : null}
             <FormGroup.Help>
               How the text is written: sentence length and word choice. It does not change what you
               paste.
@@ -366,8 +388,18 @@ function NewArtifactForm({
               value={choices.designSystem}
               onValueChange={(next) => onChoices({ designSystem: next })}
             />
+            {designSystems.error && !designSystems.data ? (
+              <Note
+                tone="neutral"
+                icon="danger"
+                details={{ summary: 'Technical details', body: designSystems.error.message }}
+                actions={[{ label: 'Retry', onClick: () => void designSystems.refetch() }]}
+              >
+                Could not load design systems, so only None is listed.
+              </Note>
+            ) : null}
             <FormGroup.Help>
-              Manage them under <a href="/artifacts?view=systems">Systems</a>.
+              Manage them under <AppLink href="/artifacts?view=systems">Systems</AppLink>.
             </FormGroup.Help>
           </FormGroup>
         </div>

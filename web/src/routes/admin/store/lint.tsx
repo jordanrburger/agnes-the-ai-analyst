@@ -12,6 +12,7 @@ import {
 } from '../../../features/store-lint/columns'
 import { LintToolbar } from '../../../features/store-lint/Toolbar'
 import type { LintFinding } from '../../../features/store-lint/types'
+import { humanError } from '../../../api/errorMessages'
 
 const SUBTITLE =
   'Advisory craft findings across published skills. Findings never block publication — they flag bloat, weak triggers, and likely duplicates for authors and curators.'
@@ -61,6 +62,7 @@ function StoreLintRoute() {
   // by the first's — React Query's own `isPending` reports only the most
   // recent mutation call, which would disable the wrong row's button.
   const [writing, setWriting] = useState<readonly string[]>([])
+  const [term, setTerm] = useState('')
   const beginWrite = useCallback((target: string) => {
     setWriting((current) => [...current, target])
   }, [])
@@ -74,7 +76,7 @@ function StoreLintRoute() {
   })
 
   useEffect(() => {
-    if (findings.error) toast('Failed to load findings: ' + findings.error.message, 'error')
+    if (findings.error) toast('Failed to load findings: ' + humanError(findings.error), 'error')
   }, [findings.error])
 
   const invalidateAll = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY_PREFIX })
@@ -100,7 +102,7 @@ function StoreLintRoute() {
       )
       return invalidateAll()
     },
-    onError: (e: Error) => toast('Audit failed: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Audit failed: ' + humanError(e), 'error'),
   })
 
   const dismiss = useMutation({
@@ -112,7 +114,7 @@ function StoreLintRoute() {
       toast('Dismissed.', 'success')
       return invalidateAll()
     },
-    onError: (e: Error) => toast('Dismiss failed: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Dismiss failed: ' + humanError(e), 'error'),
   })
 
   return (
@@ -142,6 +144,19 @@ function StoreLintRoute() {
         isPending: findings.isPending,
         isError: findings.isError,
         error: findings.error,
+      }}
+      search={{
+        label: 'Search findings',
+        placeholder: 'Search by skill, rule or message…',
+        value: term,
+        onChange: setTerm,
+        searchText: (f: LintFinding) => [
+          f.entity_name,
+          f.entity_id,
+          f.rule_id,
+          f.message,
+          f.severity,
+        ],
       }}
       body={{
         columns: LINT_FINDING_COLUMNS,

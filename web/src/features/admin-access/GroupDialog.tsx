@@ -34,6 +34,7 @@ export function GroupDialog({
   }, [open, initial.name, initial.description])
 
   const save = async () => {
+    if (busy || name.trim() === '') return
     setBusy(true)
     setError(undefined)
     try {
@@ -58,7 +59,11 @@ export function GroupDialog({
           <Button variant="invisible" onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <Button disabled={busy || name.trim() === ''} onClick={() => void save()}>
+          <Button
+            disabled={busy}
+            disabledReason={name.trim() === '' ? 'Enter a group name.' : undefined}
+            onClick={() => void save()}
+          >
             {busy ? 'Saving…' : mode === 'create' ? 'Create group' : 'Save'}
           </Button>
         </>
@@ -66,7 +71,18 @@ export function GroupDialog({
     >
       <FormGroup>
         <Label htmlFor={nameId}>Name</Label>
-        <TextInput id={nameId} value={name} disabled={nameLocked} onValueChange={setName} />
+        <TextInput
+          id={nameId}
+          value={name}
+          disabled={nameLocked}
+          onValueChange={setName}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+              event.preventDefault()
+              void save()
+            }
+          }}
+        />
       </FormGroup>
       <FormGroup>
         <Label htmlFor={descriptionId}>Description</Label>

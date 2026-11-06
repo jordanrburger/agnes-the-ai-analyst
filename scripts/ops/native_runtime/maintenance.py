@@ -27,11 +27,14 @@ STATE_ROOT = Path("/data/state")
 LOCK_ROOT = Path("/var/lock")
 RUNTIME_UID = 999
 RUNTIME_GID = 999
+SYSTEMCTL_UNIT_NOT_LOADED = 5
 UNITS = (
     "cron.service",
     "agnes-state-applier.timer",
     "agnes-watchdog.timer",
     "agnes-db-backup.timer",
+    "agnes-db-restore-full.timer",
+    "agnes-db-backup-schedule.timer",
     "agnes-datadog-pg-role.timer",
 )
 WRITERS = {
@@ -47,7 +50,7 @@ DATABASES = {"postgres", "kai-agent-pg"}
 BOOT_HOLD = ("docker.service", "docker.socket")
 
 
-def run(args, *, source=None, timeout=180):
+def run(args, *, source=None, timeout=180, tolerated_returncodes=()):
     result = subprocess.run(
         check=False,
         args=args,
@@ -56,7 +59,7 @@ def run(args, *, source=None, timeout=180):
         text=True,
         timeout=timeout,
     )
-    if result.returncode:
+    if result.returncode and result.returncode not in tolerated_returncodes:
         raise ValueError("Operation failed; private command output withheld: " + args[0])
     return result.stdout
 
@@ -513,6 +516,10 @@ def stop(directory, state, configuration):
     run(["systemctl", "mask", *state["boot_hold_units"]])
     for unit in state["active_units"]:
         run(["systemctl", "stop", unit])
+    run(
+        ["systemctl", "stop", "agnes-db-restore-full.service"],
+        tolerated_returncodes=(SYSTEMCTL_UNIT_NOT_LOADED,),
+    )
     pending = STATE_ROOT / "db-jobs"
     if pending.exists():
         for path in pending.glob("*.json"):

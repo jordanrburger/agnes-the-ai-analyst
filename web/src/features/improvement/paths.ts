@@ -41,6 +41,8 @@ export interface ReviewRoles {
   curatorTools: boolean
   curatedDomainIds: readonly string[]
   questions: boolean
+  skillProposals?: boolean
+  skillApply?: boolean
 }
 
 export function reviewRoles(bootstrap: Bootstrap): ReviewRoles {
@@ -53,6 +55,8 @@ export function reviewRoles(bootstrap: Bootstrap): ReviewRoles {
     curatorTools: roles?.curator_tools === true,
     curatedDomainIds: roles?.curated_domain_ids ?? [],
     questions: roles?.questions ?? true,
+    skillProposals: roles?.skill_proposals === true,
+    skillApply: roles?.skill_apply === true,
   }
 }
 
@@ -75,6 +79,7 @@ export function improvementTabs(bootstrap: Bootstrap, path: string): SectionTab[
       (tab) =>
         (tab.href !== FINDINGS_PATH || topicFindingsOn(bootstrap)) &&
         (tab.href !== QUESTIONS_PATH || roles.questions) &&
+        (tab.href !== DATA_REQUESTS_PATH || dataRequestsOn(bootstrap)) &&
         !(fiveTabs && FOLDED_TABS.has(tab.href)) &&
         (tab.href === IMPROVEMENT_PATH ||
           (roles.curator &&
@@ -89,6 +94,10 @@ export function improvementTabs(bootstrap: Bootstrap, path: string): SectionTab[
 
 export function topicFindingsOn(bootstrap: Bootstrap): boolean {
   return bootstrap.memory_review?.topic_findings === true
+}
+
+export function dataRequestsOn(bootstrap: Bootstrap): boolean {
+  return bootstrap.memory_review?.data_requests === true
 }
 
 export function reviewCountsOn(bootstrap: Bootstrap): boolean {

@@ -1,3 +1,4 @@
+import { hostedIn } from '../../patterns/leaveGuard'
 import { lazy, Suspense, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import {
   Alert,
@@ -14,6 +15,7 @@ import {
   ConfirmAction,
   ExpandableImage,
   FactList,
+  Note,
   StateView,
   StatusMark,
   Timestamp,
@@ -44,6 +46,8 @@ import {
 import { isInlineImage, uploadUrl } from './uploads'
 import { useReplyFileDrop } from './useReplyFileDrop'
 
+hostedIn('SidePanel')
+
 const IssueCommentEditor = lazy(() =>
   import('./IssueCommentEditor').then((module) => ({ default: module.IssueCommentEditor })),
 )
@@ -58,6 +62,7 @@ interface CommentFacet {
 
 const COMMENT_FACETS = new Map<string, CommentFacet>([
   ['reporter', { label: 'Reporter', align: 'tw:self-start', style: COMMENT }],
+  ['participant', { label: 'Participant', align: 'tw:self-start', style: COMMENT }],
   ['admin', { label: 'Admin', align: 'tw:self-end', style: COMMENT }],
   ['support', { label: 'Support', align: 'tw:self-end', style: COMMENT_SUPPORT }],
 ])
@@ -227,7 +232,7 @@ function CommentItem({
     <li className={'tw:flex tw:flex-col tw:gap-1 ' + facet.align} style={facet.style}>
       <div className="tw:flex tw:items-center tw:gap-2" style={COMMENT_META}>
         <span style={COMMENT_AUTHOR}>{authorName(comment)}</span>
-        <Badge variant="pill">{facet.label}</Badge>
+        <Badge variant="pill">{comment.author_team ?? facet.label}</Badge>
         <Timestamp value={comment.created_at} />
       </div>
       {comment.body ? (
@@ -348,6 +353,34 @@ function RepliesClosed({ admin, onReportNew }: { admin: boolean; onReportNew?: (
   )
 }
 
+function TrackedElsewhere({
+  original,
+  onOpenReport,
+}: {
+  original: NonNullable<IssueDetail['duplicate_of']>
+  onOpenReport?: (id: string) => void
+}) {
+  const id = original.can_open ? original.id : null
+  return (
+    <Note
+      tone="neutral"
+      id="iss-tracked-in"
+      actions={
+        onOpenReport && id
+          ? [{ label: 'Open #' + original.number, onClick: () => onOpenReport(id) }]
+          : undefined
+      }
+    >
+      {'This report is a duplicate of #' +
+        original.number +
+        ', where it is tracked.' +
+        (id
+          ? ' Reply there.'
+          : ' You were not added to it: report a new problem if you still need help.')}
+    </Note>
+  )
+}
+
 export interface IssueDetailSheetBodyProps {
   detail: IssueDetail | undefined
   loading: boolean
@@ -355,7 +388,9 @@ export interface IssueDetailSheetBodyProps {
   composer: CommentComposer
   viewer?: IssueViewer
   adminPanel?: ReactNode
+  participantsPanel?: ReactNode
   onReportNew?: () => void
+  onOpenReport?: (id: string) => void
 }
 
 export function IssueDetailSheetBody({
@@ -365,7 +400,9 @@ export function IssueDetailSheetBody({
   composer,
   viewer = 'reporter',
   adminPanel,
+  participantsPanel,
   onReportNew,
+  onOpenReport,
 }: IssueDetailSheetBodyProps) {
   const [deleting, setDeleting] = useState<IssueCommentUpload | null>(null)
   const [deleteBusy, setDeleteBusy] = useState(false)
@@ -444,6 +481,8 @@ export function IssueDetailSheetBody({
 
         {adminPanel}
 
+        {participantsPanel}
+
         <section className="tw:flex tw:flex-col tw:gap-3">
           <h3 className="tw:text-sm tw:font-semibold">
             Comments{detail.comments.length > 0 ? ' (' + detail.comments.length + ')' : ''}
@@ -461,7 +500,11 @@ export function IssueDetailSheetBody({
 
         {detail.replies_open === false ? (
           <div className="tw:flex tw:flex-col tw:gap-2">
-            <RepliesClosed admin={reply} onReportNew={onReportNew} />
+            {detail.duplicate_of ? (
+              <TrackedElsewhere original={detail.duplicate_of} onOpenReport={onOpenReport} />
+            ) : (
+              <RepliesClosed admin={reply} onReportNew={onReportNew} />
+            )}
             <PendingChips attachments={attachments} closed />
           </div>
         ) : (
@@ -505,7 +548,17 @@ export function IssueDetailSheetBody({
               </FileUpload>
             </div>
             <div>
-              <Button type="submit" disabled={!canSend}>
+              <Button
+                type="submit"
+                disabled={composer.posting}
+                disabledReason={
+                  canSend || composer.posting
+                    ? undefined
+                    : composer.draft.length > COMMENT_MAX_LENGTH
+                      ? `Keep it under ${COMMENT_MAX_LENGTH} characters.`
+                      : 'Write a comment first.'
+                }
+              >
                 {composer.posting ? 'Posting…' : reply ? 'Send reply' : 'Post comment'}
               </Button>
             </div>

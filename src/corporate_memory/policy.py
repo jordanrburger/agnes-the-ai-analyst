@@ -16,6 +16,9 @@ CONFLICT_AWARE_KEY = "conflict_aware"
 ALREADY_KNOWN_ACTIONS = frozenset({"create"})
 ALREADY_KNOWN_BAR = 1.0
 PROMOTION_EVIDENCE = "promotion"
+DEFINED_TERMS_KEY = "defined_terms"
+SCOPE_HELD_KEY = "scope_held"
+OUTSIDE_LISTED_GROUPS_KEY = "outside_listed_groups"
 
 
 def _legacy_agent_update(proposal: dict[str, Any], payload: dict[str, Any]) -> bool:
@@ -99,6 +102,10 @@ def policy_decision(
     payload = proposal.get("payload") or {}
     if payload.get("admin_only") is True:
         return "review"
+    if payload.get(DEFINED_TERMS_KEY):
+        return "review"
+    if payload.get(SCOPE_HELD_KEY):
+        return "review"
     if _legacy_agent_update(proposal, payload):
         return "review"
     if widened_scope(proposal, target_scope) is not None:
@@ -143,11 +150,12 @@ def already_known(proposal: dict[str, Any], config: dict[str, Any] | None, evalu
     payload = proposal.get("payload") or {}
     if proposal.get("action") not in ALREADY_KNOWN_ACTIONS or proposal.get("status") != "unverified":
         return False
-    if payload.get("admin_only") is True or _contradicts(proposal, payload):
+    held = payload.get(DEFINED_TERMS_KEY) or payload.get(SCOPE_HELD_KEY)
+    if payload.get("admin_only") is True or _contradicts(proposal, payload) or held:
         return False
     if not evaluation or (evaluation.get("status"), evaluation.get("reason")) != ("unverified", "no_lift"):
         return False
     baseline, candidate = evaluation.get("baseline_rate"), evaluation.get("candidate_rate")
-    if baseline is None or candidate is None:
+    if baseline is None or got_worse(float(baseline), ALREADY_KNOWN_BAR):
         return False
-    return not got_worse(float(baseline), ALREADY_KNOWN_BAR) and not got_worse(float(baseline), float(candidate))
+    return candidate is None or not got_worse(float(baseline), float(candidate))

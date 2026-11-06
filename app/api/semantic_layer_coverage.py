@@ -41,7 +41,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth.access import require_admin
 from src.models.semantic_health_mutes import MUTE_SCOPE_FORMS, parse_mute_scope
-from src.semantic.coverage import LOCAL_BUCKET_ID, TAG_DOMAIN_BY_RESOURCE_TYPE
+from src.semantic.coverage import LOCAL_BUCKET_ID, TAG_DOMAIN_BY_RESOURCE_TYPE, tag_resource_exists
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -413,6 +413,11 @@ def create_coverage_tag(
             status_code=404,
             detail={"error": "unknown_source", "message": f"no source connection {source_id!r}"},
         )
+    if not tag_resource_exists(resource_type, resource_id):
+        raise HTTPException(
+            status_code=404,
+            detail={"error": "unknown_resource", "message": f"no {resource_type} {resource_id!r}"},
+        )
 
     try:
         return tags_repo.create(
@@ -475,22 +480,11 @@ class MuteCreate(BaseModel):
 
 
 def _parsed_scope(raw: str) -> tuple[str, str | None]:
-    """Normalize + validate a scope, returning ``(scope, source_id)``, or raise
-    the typed 400.
+    from src.semantic.coverage import DOMAINS
 
-    A malformed scope is refused rather than stored: the row would otherwise
-    sit in the muted list looking like a silenced check while the check it
-    meant to silence carries on firing — the one outcome worse than either
-    "muted" or "not muted".
-
-    Only the source half comes back: it is the one part this endpoint can check
-    against something (the connections table). The domain half is validated for
-    shape and then travels inside the stored scope string, which is what F4.2's
-    roll-up matches on.
-    """
     scope = (raw or "").strip()
     try:
-        source_id, _domain = parse_mute_scope(scope)
+        source_id, domain = parse_mute_scope(scope)
     except ValueError as exc:
         raise HTTPException(
             status_code=400,
@@ -500,6 +494,15 @@ def _parsed_scope(raw: str) -> tuple[str, str | None]:
                 "expected": list(MUTE_SCOPE_FORMS),
             },
         ) from None
+    if domain is not None and domain not in DOMAINS:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": "unknown_domain",
+                "message": f"{domain!r} is not a coverage domain — expected one of {', '.join(DOMAINS)}",
+                "expected": list(DOMAINS),
+            },
+        )
     return scope, source_id
 
 

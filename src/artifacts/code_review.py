@@ -111,13 +111,19 @@ LLM_MAX_OUTPUT_TOKENS = 1500
 # ---------------------------------------------------------------------------
 
 
+def legacy_model() -> str | None:
+    from app.instance_config import artifacts_config
+
+    return artifacts_config().get("code_review_model")
+
+
 def review_config() -> dict:
     from app.instance_config import artifacts_config
 
     cfg = artifacts_config()
     return {
         "enabled": bool(cfg.get("code_review_enabled", True)),
-        "model": cfg.get("code_review_model"),
+        "model": legacy_model(),
         "timeout_seconds": int(cfg.get("code_review_timeout_seconds") or 120),
         "max_input_chars": int(cfg.get("code_review_max_input_chars") or 200_000),
         "chunk_chars": int(cfg.get("code_review_chunk_chars") or 60_000),
@@ -154,7 +160,9 @@ def _repo() -> Any:
 # ---------------------------------------------------------------------------
 
 
-def request_review(artifact_id: str, number: int, *, force: bool = False, repo: Any = None) -> bool:
+def request_review(
+    artifact_id: str, number: int, *, force: bool = False, repo: Any = None, strict: bool = False
+) -> bool:
     """Mark ``(artifact, version)`` pending and enqueue the job.
 
     Not forced, a version that already has a state is left alone — safe to
@@ -166,7 +174,12 @@ def request_review(artifact_id: str, number: int, *, force: bool = False, repo: 
     repo = repo or _repo()
     run = uuid4().hex
     if not repo.request_code_review(artifact_id, number, run=run, force=force):
-        return False
+        if not strict:
+            return False
+        version = repo.get_version(artifact_id, number) or {}
+        if version.get("code_review_state") != "pending" or not version.get("code_review_run"):
+            return False
+        run = str(version["code_review_run"])
     try:
         from src.repositories import jobs_repo
 
@@ -176,11 +189,13 @@ def request_review(artifact_id: str, number: int, *, force: bool = False, repo: 
             idempotency_key=f"{JOB_KIND}:{artifact_id}:{number}:{run}",
         )
     except Exception:
+        if strict:
+            raise
         log.exception("artifacts: could not enqueue a code review for %s/v%s", artifact_id, number)
     return True
 
 
-def ensure_head_reviewed(artifact: dict, repo: Any = None) -> None:
+def ensure_head_reviewed(artifact: dict, repo: Any = None, *, strict: bool = False) -> None:
     """For a ``viewer`` artifact, make sure its head version is (being)
     reviewed. Called after a publish, a head change and a switch to viewer
     mode, so the check has usually finished before the first reader arrives."""
@@ -198,8 +213,10 @@ def ensure_head_reviewed(artifact: dict, repo: Any = None) -> None:
             # No model spend on code whose data could not be served anyway;
             # the data routes request it lazily once the author is approved.
             return
-        request_review(str(artifact["id"]), int(head), repo=repo)
+        request_review(str(artifact["id"]), int(head), repo=repo, strict=strict)
     except Exception:
+        if strict:
+            raise
         log.exception("artifacts: could not request a code review for %s", artifact.get("id"))
 
 
@@ -958,12 +975,14 @@ def run_code_review_job(payload: dict) -> dict:
 
     svc = service()
     repo = svc.repo
+    artifact = repo.get(artifact_id)
+    if artifact is None:
+        return {"status": "skipped", "reason": "artifact is gone"}
     version = repo.get_version(artifact_id, number)
     if version is None or version.get("state") != "live":
         return {"status": "skipped", "reason": "version is gone or not published"}
     if version.get("code_review_run") != run:
         return {"status": "skipped", "reason": "superseded by a newer request or an admin decision"}
-    artifact = repo.get(artifact_id) or {"id": artifact_id}
 
     def finish(state: str, findings: list[dict], *, reviewer: str | None, note: str | None) -> dict:
         written = repo.set_code_review_result(

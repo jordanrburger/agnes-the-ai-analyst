@@ -391,6 +391,7 @@ def _is_distributable(row: dict) -> bool:
 def _data_package_grants() -> list[dict]:
     from connectors.internal.registry import SYSTEM_PACKAGE_SLUGS
     from src.repositories import data_packages_repo, resource_grants_repo
+    from src.semantic_drafter_access import drafter_system_group_id
 
     repo = data_packages_repo()
     seeded_ids = {
@@ -400,7 +401,8 @@ def _data_package_grants() -> list[dict]:
         ("resource_grants_list_all", "data_package"),
         lambda: resource_grants_repo().list_all(resource_type="data_package"),
     )
-    return [g for g in grants if g["resource_id"] not in seeded_ids]
+    drafter_group_id = drafter_system_group_id()
+    return [g for g in grants if g["resource_id"] not in seeded_ids and g["group_id"] != drafter_group_id]
 
 
 def _plural(n: int, one: str, many: str) -> str:

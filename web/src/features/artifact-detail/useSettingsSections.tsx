@@ -1,7 +1,14 @@
-import { useQueryClient } from '@tanstack/react-query'
-import type { ReactNode } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useRef, type ReactNode } from 'react'
 import type { DetailSection } from '../../patterns'
-import { useFormSections, type FormField, type FormValues } from '../../patterns/FormPage'
+import {
+  useFormSections,
+  type FormField,
+  type FormSection,
+  type FormValues,
+} from '../../patterns/FormPage'
+import { ReaderSettingsForm } from './ReaderSettingsForm'
+import { LeaveGuard } from '../../patterns/leaveGuard'
 import { toast } from '../../patterns/toast'
 import { KEYS, type ArtifactDetail, type ArtifactDetailApi, type PageContext } from './api'
 import {
@@ -19,6 +26,7 @@ import {
 export interface SettingsSections {
   sections: (artifact: ArtifactDetail, context: PageContext, brand: string) => DetailSection[]
   guard: ReactNode
+  dirty: boolean
 }
 
 const slidesIntro = (slides: number | null | undefined, presentation: string | null | undefined) =>
@@ -39,9 +47,17 @@ const slidesIntro = (slides: number | null | undefined, presentation: string | n
 export function useSettingsSections(
   client: ArtifactDetailApi,
   artifactId: string,
+  redesigned = false,
+  reminderOwner = false,
 ): SettingsSections {
   const forms = useFormSections()
+  const formRecord = useRef<{ artifact: ArtifactDetail; context: PageContext } | null>(null)
   const queryClient = useQueryClient()
+  const agents = useQuery({
+    queryKey: ['artifact-detail', artifactId, 'reminder-agents'],
+    queryFn: () => client.reminderAgents(),
+    enabled: redesigned && reminderOwner,
+  })
   const saved = (message: string) => {
     toast.success(message)
     void queryClient.invalidateQueries({ queryKey: KEYS.detail(artifactId) })
@@ -59,12 +75,42 @@ export function useSettingsSections(
   }
 
   return {
-    guard: forms.guard,
-    sections: (artifact, context, brand) => {
+    guard: redesigned ? <LeaveGuard dirty={forms.dirty} tabParam="page" /> : forms.guard,
+    dirty: forms.dirty,
+    sections: (currentArtifact, currentContext, brand) => {
+      const record =
+        currentContext.settings_redesign_enabled &&
+        forms.dirty &&
+        formRecord.current?.artifact.id === currentArtifact.id
+          ? formRecord.current
+          : { artifact: currentArtifact, context: currentContext }
+      formRecord.current = record
+      const { artifact } = record
+      const context = currentContext
       const key = String(artifact.updated_at ?? '')
-      const enforced = Boolean(artifact.expiry_reminder_enforced)
+      const recordKey = context.settings_redesign_enabled ? artifact.id : key
+      const enforced = Boolean(currentArtifact.expiry_reminder_enforced)
       const owner = context.level === 'owner' || context.level === 'admin'
-      const lifecycleInitial = lifecycleValues(artifact, context.remind_agent_ref ?? '')
+      const lifecycleInitial = lifecycleValues(
+        artifact,
+        redesigned && reminderOwner
+          ? (artifact.expiry_reminder_agent_id ?? '')
+          : (record.context.remind_agent_ref ?? ''),
+        redesigned,
+      )
+      const agentOptions = [
+        { value: '', label: 'Do not send to an agent' },
+        ...(agents.data ?? []).map((agent) => ({
+          value: agent.id,
+          label: agent.name || agent.slug || 'Unnamed agent',
+        })),
+      ]
+      const assignedAgent = artifact.expiry_reminder_agent_id
+      if (assignedAgent && !agentOptions.some((option) => option.value === assignedAgent))
+        agentOptions.push({
+          value: assignedAgent,
+          label: record.context.remind_agent_ref || 'Currently selected agent',
+        })
       const lifecycleFields: FormField[] = [
         {
           kind: 'select',
@@ -80,41 +126,62 @@ export function useSettingsSections(
           type: 'date',
           name: 'expires_at',
           label: 'Valid until',
+          help: context.settings_redesign_enabled
+            ? 'After this date, content is marked as out of date. Access and live data stay unchanged.'
+            : undefined,
           visibleWhen: (values) => values.status === 'final',
         },
         enforced
           ? {
               kind: 'readonly',
               name: 'expiry_reminder_days',
-              label: 'Remind before expiry (days)',
-              value: String(artifact.effective_expiry_reminder_days ?? ''),
+              label: redesigned
+                ? 'Remind me before validity ends (days)'
+                : 'Remind before expiry (days)',
+              value: String(currentArtifact.effective_expiry_reminder_days ?? ''),
               help: 'An admin enforces one reminder lead time for every artifact.',
             }
           : {
               kind: 'number',
               name: 'expiry_reminder_days',
-              label: 'Remind before expiry (days)',
+              label: redesigned
+                ? 'Remind me before validity ends (days)'
+                : 'Remind before expiry (days)',
               min: 0,
               max: 365,
-              help: `0 turns reminders off; leave blank for the instance default (${artifact.effective_expiry_reminder_days ?? '—'} days).`,
+              help: redesigned
+                ? `Choose when to send a reminder before validity ends. The currently effective lead time is ${artifact.effective_expiry_reminder_days ?? '—'} days.`
+                : `0 turns reminders off; leave blank for the instance default (${artifact.effective_expiry_reminder_days ?? '—'} days).`,
             },
-        owner
+        redesigned && reminderOwner
           ? {
-              kind: 'text',
+              kind: 'select',
               name: 'expiry_reminder_agent_id',
-              label: 'Send to agent',
-              placeholder: 'Agent slug (optional)',
+              label: 'Reminder agent',
+              options: agentOptions,
+              help: agents.isError
+                ? 'Could not load agents. Your current choice is preserved; reload to try again.'
+                : agents.isPending
+                  ? 'Loading available agents…'
+                  : 'Choose an agent you can run. The reminder uses the artifact owner’s access.',
             }
-          : {
-              kind: 'readonly',
-              name: 'expiry_reminder_agent_id',
-              label: 'Send to agent',
-              value: context.remind_agent_ref || '—',
-              help: 'Only the owner can choose the agent — it runs as the owner.',
-            },
+          : owner && !redesigned
+            ? {
+                kind: 'text',
+                name: 'expiry_reminder_agent_id',
+                label: 'Send to agent',
+                placeholder: 'Agent slug (optional)',
+              }
+            : {
+                kind: 'readonly',
+                name: 'expiry_reminder_agent_id',
+                label: 'Send to agent',
+                value: context.remind_agent_ref || '—',
+                help: 'Only the owner can choose the agent — it runs as the owner.',
+              },
         { kind: 'toggle', name: 'expiry_remind_editors', label: 'Also remind editors' },
       ]
-      const items = context.reader_menu_items ?? []
+      const items = record.context.reader_menu_items ?? []
       const readersInitial = readersValues(artifact, items)
       const readerFields: FormField[] = [
         {
@@ -141,51 +208,108 @@ export function useSettingsSections(
       const hidden = items.filter((item) => !item.checked).length
       const chatInitial = chatValues(artifact)
       const limits = context.chat_questions_limits
+      const formBody = (section: FormSection, key: string) =>
+        forms.body(
+          redesigned
+            ? {
+                id: section.id,
+                title: section.title,
+                body: (onDirtyChange) => (
+                  <ReaderSettingsForm
+                    section={{
+                      ...section,
+                      submitLabel:
+                        section.id === 'readers'
+                          ? 'Save reader experience'
+                          : section.id === 'chat'
+                            ? `Save Ask ${brand}`
+                            : 'Save publication settings',
+                    }}
+                    menuItems={section.id === 'readers' ? items : undefined}
+                    onDirtyChange={onDirtyChange}
+                  />
+                ),
+              }
+            : section,
+          key,
+        )
       const sections: DetailSection[] = [
         {
           id: 'lifecycle',
-          title: 'Lifecycle',
+          title: redesigned ? 'Publication & review' : 'Lifecycle',
           meta: artifact.status === 'final' ? 'Final' : 'Draft',
           collapsible: 'closed',
-          body: forms.body(
+          body: formBody(
             {
               id: 'lifecycle',
-              title: 'Lifecycle',
-              intro:
-                'Draft — work in progress; you can still change anything. Final — the finished, agreed version; readers see a Final badge. Expiry marks the content as out of date; it does not remove access or stop live data.',
+              title: redesigned ? 'Publication & review' : 'Lifecycle',
+              revision: key,
+              disableSubmitUntilDirty: context.settings_redesign_enabled,
+              intro: context.settings_redesign_enabled
+                ? 'Final marks a completed creation phase for the current published version. You can keep editing. Validity, sharing and live data remain separate; unpublished edits are not included.'
+                : 'Draft — work in progress; you can still change anything. Final — the finished, agreed version; readers see a Final badge. Expiry marks the content as out of date; it does not remove access or stop live data.',
               fields: lifecycleFields,
               values: lifecycleInitial,
               onSubmit: (values) =>
-                save(lifecycleBody(values, lifecycleInitial, enforced, owner), 'Saved'),
+                save(
+                  lifecycleBody(
+                    values,
+                    lifecycleInitial,
+                    enforced,
+                    redesigned ? reminderOwner : owner,
+                    context.settings_redesign_enabled,
+                  ),
+                  'Saved',
+                ),
             },
-            key,
+            recordKey,
           ),
         },
         {
           id: 'pd-readers',
-          title: 'For readers',
+          title: redesigned ? 'How readers see it' : 'For readers',
           meta: readersStatus(artifact, context.author_slides, hidden),
           collapsible: 'open',
-          body: forms.body(
+          body: formBody(
             {
               id: 'readers',
-              title: 'For readers',
+              title: redesigned ? 'How readers see it' : 'For readers',
+              revision: key,
+              disableSubmitUntilDirty: context.settings_redesign_enabled,
               intro: (
                 <>
                   <p>
-                    What a reader sees when they open this document — whether it plays as a slide
-                    presentation, whether the document menu shows, and which of its shortcuts you
-                    choose to show.
+                    {redesigned
+                      ? 'Choose how the document opens and which actions its menu offers.'
+                      : 'What readers see when they open this document, including its presentation and menu shortcuts.'}
                   </p>
-                  {slidesIntro(context.author_slides, artifact.presentation)}
-                  <p>Hiding a shortcut does not restrict access through its URL.</p>
+                  {redesigned ? (
+                    context.author_slides ? (
+                      <p>
+                        This document includes {context.author_slides} slides prepared by its
+                        author.
+                      </p>
+                    ) : (
+                      <p>
+                        Presentation mode divides the document into slides using its headings and
+                        page breaks.
+                      </p>
+                    )
+                  ) : (
+                    slidesIntro(context.author_slides, artifact.presentation)
+                  )}
+                  <p>
+                    {redesigned
+                      ? 'Menu visibility does not change who can open the document or use its features.'
+                      : 'Hiding a shortcut does not restrict access through its URL.'}
+                  </p>
                 </>
               ),
               fields: readerFields,
               values: readersInitial,
               onSubmit: (values) => save(readersBody(values, items), 'Saved'),
             },
-            key,
+            recordKey,
           ),
         },
       ]
@@ -195,10 +319,12 @@ export function useSettingsSections(
           title: `Ask ${brand}`,
           meta: artifact.chat_enabled ? 'On' : 'Off',
           collapsible: 'open',
-          body: forms.body(
+          body: formBody(
             {
               id: 'chat',
               title: `Ask ${brand}`,
+              revision: key,
+              disableSubmitUntilDirty: context.settings_redesign_enabled,
               intro: `A companion chat beside the document, grounded in what the reader sees. Turning it on adds “Ask ${brand}” to the reader menu and to this page.`,
               fields: [
                 {
@@ -230,7 +356,7 @@ export function useSettingsSections(
               values: chatInitial,
               onSubmit: (values) => save(chatBody(values, chatInitial), 'Saved'),
             },
-            key,
+            recordKey,
           ),
         })
       return sections

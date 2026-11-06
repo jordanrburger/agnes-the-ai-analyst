@@ -8,14 +8,12 @@ def _auth(token):
 
 
 class TestDatasourceCredentialsPageAuth:
-    def test_admin_gets_the_spa_shell_and_no_legacy_twin(self, seeded_app):
+    def test_admin_gets_the_spa_shell(self, seeded_app):
         c = seeded_app["client"]
         headers = _auth(seeded_app["admin_token"])
         spa = c.get(PAGE, headers=headers)
-        legacy = c.get(f"/_legacy{PAGE}", headers=headers)
         assert spa.status_code == 200, spa.text
         assert 'id="agnes-spa"' in spa.text and 'id="agnes-bootstrap"' in spa.text
-        assert legacy.status_code == 404
 
     def test_non_admin_cannot_load_page(self, seeded_app):
         c = seeded_app["client"]

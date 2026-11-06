@@ -52,7 +52,6 @@ export const MASKS = [
 
 const TEXT_ONLY = new Set(['last4', 'email_partial', 'pseudonymize_keyed'])
 const NO_GROUPS = new Set(['hide', 'tiered'])
-const TIER_REVEAL_IDS = ['show', 'nullify', 'hash', 'last4', 'email_partial', 'pseudonymize_keyed']
 
 export function isTextType(type: string): boolean {
   const base = type.trim().toUpperCase()
@@ -84,29 +83,43 @@ export interface Tier {
   reveal: string
 }
 
-function revealId(word: string): string | null {
-  const key = word.trim().toLowerCase()
-  if (key === 'show') return 'show'
-  for (const id of TIER_REVEAL_IDS) {
-    const label = MASKS.find((m) => m.value === id)?.label.toLowerCase()
-    if (key === id || key === label) return id
-  }
+const TIER_REVEALS = new Set(['nullify', 'hash', 'last4', 'email_partial', 'pseudonymize_keyed'])
+
+export function newTier(): Tier {
+  return { groups: [], reveal: 'show' }
+}
+
+export function tierRevealOptions(column: PolicyColumn | undefined, remote: boolean) {
+  return [
+    { value: 'show', label: 'Show (verbatim)' },
+    ...maskOptions(column, remote)
+      .filter((mask) => TIER_REVEALS.has(mask.value))
+      .map((mask) => ({ value: mask.value, label: mask.label })),
+  ]
+}
+
+export function tierProblem(
+  tiers: readonly Tier[],
+  reveals?: readonly { value: string }[],
+): string | null {
+  if (tiers.length === 0)
+    return 'Add at least one tier: a tiered mask needs at least one group and what it reveals.'
+  if (tiers.some((tier) => tier.groups.length === 0))
+    return 'Every tier needs at least one group: an empty group list matches nobody.'
+  const allowed = reveals && new Set(reveals.map((reveal) => reveal.value))
+  const stale = allowed ? tiers.findIndex((tier) => !allowed.has(tier.reveal)) : -1
+  if (stale >= 0)
+    return `Tier ${stale + 1} reveals something this column doesn't allow. Pick what it reveals again.`
   return null
 }
 
-export function parseTiers(text: string): Tier[] | string {
-  const tiers: Tier[] = []
-  for (const chunk of text.split(';')) {
-    if (!chunk.trim()) continue
-    const [groups = '', reveal = ''] = chunk.split('=').map((part) => part.trim())
-    const names = splitList(groups)
-    if (names.length === 0) return 'Every tier needs at least one group, as Group=Reveal.'
-    const id = revealId(reveal)
-    if (!id)
-      return `"${reveal || chunk.trim()}" is not something a tier can reveal. Use Show, Nullify, Pseudonymize (hash), Last 4, Email (partial) or Pseudonymize (keyed).`
-    tiers.push({ groups: names, reveal: id })
-  }
-  return tiers.length > 0 ? tiers : 'Add at least one tier, as Group=Reveal.'
+export function moveTier(tiers: readonly Tier[], index: number, by: -1 | 1): Tier[] {
+  const target = index + by
+  const moved = tiers[index]
+  if (!moved || target < 0 || target >= tiers.length) return [...tiers]
+  const next = tiers.filter((_, n) => n !== index)
+  next.splice(target, 0, moved)
+  return next
 }
 
 export interface RuleValues {
@@ -119,7 +132,7 @@ export interface MaskValues {
   column: string
   mask: string
   groups: string
-  tiers: string
+  tiers: Tier[]
   fallback: string
 }
 
@@ -141,9 +154,12 @@ export function compileBody(
   for (const m of masks) {
     if (!m.column || !m.mask) continue
     if (m.mask === 'tiered') {
-      const tiers = parseTiers(m.tiers)
-      if (typeof tiers === 'string') continue
-      column_masks[m.column] = { choice: 'tiered', tiers, default: m.fallback || 'nullify' }
+      if (tierProblem(m.tiers)) continue
+      column_masks[m.column] = {
+        choice: 'tiered',
+        tiers: m.tiers.map((tier) => ({ groups: [...tier.groups], reveal: tier.reveal })),
+        default: m.fallback || 'nullify',
+      }
     } else if (maskTakesGroups(m.mask) && splitList(m.groups).length > 0) {
       column_masks[m.column] = { choice: m.mask, groups: splitList(m.groups) }
     } else {
@@ -174,6 +190,8 @@ export interface PreviewTable {
   columns: string[]
   rows: ResultCell[][]
   changed: Set<string>
+  removedRows: Set<number>
+  hiddenColumns: Set<number>
   dropped: number
   comparable: boolean
 }
@@ -183,27 +201,34 @@ export function previewTable(preview: PolicyPreview): PreviewTable {
   const policied = preview.sample_rows.slice(0, 20)
   const rows = policied.slice(0, 10).map((row) => visible.map((name) => row[name] as ResultCell))
   if (!preview.base_sample_comparable) {
-    return { columns: visible, rows, changed: new Set(), dropped: 0, comparable: false }
+    return {
+      columns: visible,
+      rows,
+      changed: new Set(),
+      removedRows: new Set(),
+      hiddenColumns: new Set(),
+      dropped: 0,
+      comparable: false,
+    }
   }
-  const base = preview.base_sample_rows
+  const base = preview.base_sample_rows.slice(0, 20)
   const pairs = new Map<number, number>()
   const claimed = new Set<number>()
-  base.forEach((row, baseIndex) => {
-    let best = -1
-    let bestScore = 0
-    policied.forEach((candidate, index) => {
-      if (claimed.has(index)) return
-      const score = visible.filter((name) => same(candidate[name], row[name])).length
-      if (score > bestScore) {
-        best = index
-        bestScore = score
-      }
-    })
-    if (best >= 0) {
-      pairs.set(baseIndex, best)
-      claimed.add(best)
-    }
-  })
+  const candidates = base
+    .flatMap((row, baseIndex) =>
+      policied.map((candidate, index) => ({
+        baseIndex,
+        index,
+        score: visible.filter((name) => same(candidate[name], row[name])).length,
+      })),
+    )
+    .filter((c) => c.score > 0)
+    .sort((a, b) => b.score - a.score)
+  for (const { baseIndex, index } of candidates) {
+    if (pairs.has(baseIndex) || claimed.has(index)) continue
+    pairs.set(baseIndex, index)
+    claimed.add(index)
+  }
   const dropped = Math.max(0, base.length - policied.length)
   const unclaimed = policied.map((_, index) => index).filter((index) => !claimed.has(index))
   const unmatched = base.map((_, index) => index).filter((index) => !pairs.has(index))
@@ -211,14 +236,29 @@ export function previewTable(preview: PolicyPreview): PreviewTable {
     const index = unclaimed[n]
     if (index !== undefined) pairs.set(baseIndex, index)
   })
+  const columns = preview.columns.map((c) => c.name)
+  const hiddenColumns = new Set(preview.columns.flatMap((c, column) => (c.hidden ? [column] : [])))
   const changed = new Set<string>()
-  for (const [baseIndex, index] of pairs) {
-    if (index >= 10) continue
-    visible.forEach((name, column) => {
-      if (!same(policied[index]![name], base[baseIndex]![name])) changed.add(`${index}:${column}`)
+  const removedRows = new Set<number>()
+  const shown = base.map((raw, baseIndex) => {
+    const index = pairs.get(baseIndex)
+    const row = index === undefined ? undefined : policied[index]
+    if (!row) removedRows.add(baseIndex)
+    return preview.columns.map((c, column) => {
+      if (c.hidden) return '—'
+      if (row && !same(row[c.name], raw[c.name])) changed.add(`${baseIndex}:${column}`)
+      return (row ?? raw)[c.name] as ResultCell
     })
+  })
+  return {
+    columns,
+    rows: shown,
+    changed,
+    removedRows,
+    hiddenColumns,
+    dropped,
+    comparable: true,
   }
-  return { columns: visible, rows, changed, dropped, comparable: true }
 }
 
 export function revisionSummary(revision: PolicyRevision): string {

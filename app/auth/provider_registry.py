@@ -3,11 +3,8 @@
 
 ``auth.providers`` in instance.yaml (env override ``AGNES_AUTH_PROVIDERS``,
 comma-separated) narrows which login methods this instance offers. Unset =
-every available provider EXCEPT ``email``: the magic link's ``GET /auth/
-email/verify`` consumes its single-use token on the request, so a corporate
-mail scanner that opens the link before the human clicks silently burns it —
-a structural UX flaw the magic link should never be handed to a user by
-default. Every other provider (google/password/keboola/microsoft) keeps the
+every available provider EXCEPT ``email``. Every other
+provider (google/password/keboola/microsoft) keeps the
 original "offered when configured" default; an operator who wants the magic
 link back adds ``email`` to ``auth.providers`` explicitly (``**BREAKING**``:
 an instance that relied on the implicit offering must do this after
@@ -39,10 +36,11 @@ import importlib
 import logging
 import os
 from collections.abc import Callable
+from dataclasses import dataclass
 
 from fastapi import HTTPException
 
-from app.instance_config import get_value
+from app.instance_config import get_allowed_domains, get_value
 
 logger = logging.getLogger(__name__)
 
@@ -386,6 +384,36 @@ def provider_allowed(name: str) -> bool:
             return _email_default_offering()
         return True
     return name in allowlist
+
+
+@dataclass(frozen=True)
+class SignInDoor:
+    path: str
+    label: str | None = None
+
+
+_DOMAIN_CHECKED_DOORS: tuple[tuple[str, SignInDoor], ...] = (
+    ("google", SignInDoor(path="/auth/google/login", label="Google")),
+    ("microsoft", SignInDoor(path="/auth/microsoft/login", label="Microsoft")),
+)
+
+
+def sign_in_door_for_email(email: str) -> SignInDoor | None:
+    from app.auth.providers import sso
+
+    if sso.sso_forced_for_email(email):
+        return SignInDoor(path="/auth/sso/login", label=sso.login_offering())
+    domain = email.strip().lower().rpartition("@")[2]
+    doors = (
+        [door for name, door in _DOMAIN_CHECKED_DOORS if provider_allowed(name) and _provider_available(name)]
+        if domain in get_allowed_domains()
+        else []
+    )
+    if len(doors) == 1:
+        return doors[0]
+    if doors or not provider_allowed("password"):
+        return SignInDoor(path="/login")
+    return None
 
 
 def probe_providers() -> list[dict]:

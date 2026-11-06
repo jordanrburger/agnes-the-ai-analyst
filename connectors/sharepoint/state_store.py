@@ -181,6 +181,14 @@ def get(kind: str, connection_id: str) -> Optional[Dict[str, Any]]:
     return imported
 
 
+def unimported_legacy(kind: str, connection_id: str) -> Optional[Dict[str, Any]]:
+    from src.repositories import use_pg
+
+    if not use_pg() or kind not in _SUBDIR_BY_KIND or _pg_repo().has_row(connection_id, kind):
+        return None
+    return _read_file(kind, connection_id)
+
+
 def get_doc_entry(kind: str, connection_id: str, doc_key: str) -> Optional[Dict[str, Any]]:
     """ONE document's entry from this connection's ``kind`` ledger ``docs``
     map, or ``None``. The per-file read the Library file page uses to say
@@ -319,6 +327,14 @@ def crawl_item_has_ctag(connection_id: str, kinds: Sequence[str], stable_id: str
     if not use_pg():
         return False
     return bool(_crawl_items_repo().has_ctag(connection_id, kinds, stable_id, ctag))
+
+
+def crawl_item_tracked(connection_id: str, kinds: Sequence[str], stable_id: str) -> bool:
+    from src.repositories import use_pg
+
+    if not use_pg():
+        return False
+    return bool(_crawl_items_repo().tracks(connection_id, kinds, stable_id))
 
 
 def delete(kind: str, connection_id: str) -> None:

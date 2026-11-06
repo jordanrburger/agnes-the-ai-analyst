@@ -5,6 +5,7 @@ import { Note } from '../../patterns'
 import { OwnerPicker, type OwnerChoice } from '../owner-picker/OwnerPicker'
 import type { CertifiedQueriesClient } from './api'
 import type { CertifiedQueryDetail } from './types'
+import { humanError } from '../../api/errorMessages'
 
 export interface OwnerAdminProps {
   api: ApiClient
@@ -27,7 +28,7 @@ export function OwnerAdmin({ api, client, row, onChanged, toast }: OwnerAdminPro
       toast(done, 'success')
       await onChanged()
     } catch (error) {
-      toast(error instanceof Error ? error.message : 'Saving failed.', 'error')
+      toast(error instanceof Error ? humanError(error) : 'Saving failed.', 'error')
     } finally {
       setBusy(false)
     }
@@ -46,7 +47,8 @@ export function OwnerAdmin({ api, client, row, onChanged, toast }: OwnerAdminPro
         <Button
           type="button"
           size="small"
-          disabled={busy || owner === null}
+          disabled={busy}
+          disabledReason={owner === null ? 'Pick an owner.' : undefined}
           onClick={() =>
             owner && void run(() => client.assignOwner(row.id, owner.id), 'Owner assigned.')
           }

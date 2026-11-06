@@ -4,6 +4,7 @@ Kept out of `dependencies.py` so it doesn't pull FastAPI auth machinery into
 thin provider modules that only need these stdlib-only helpers.
 """
 
+import logging
 import os
 from dataclasses import dataclass
 
@@ -146,6 +147,16 @@ def send_smtp_email(to_email: str, subject: str, body_text: str, body_html: str 
         s.send_message(msg)
 
 
+def _has_seen_tool_setup(user_id: str) -> bool:
+    from src.repositories import user_journey_repo
+
+    try:
+        return bool((user_journey_repo().get(user_id) or {}).get("use_anywhere"))
+    except Exception:
+        logging.getLogger(__name__).warning("could not read journey state for %s", user_id, exc_info=True)
+        return False
+
+
 def resolve_post_login_redirect(user_id: str | None = None) -> str:
     """Post-login landing target, onboarding-aware.
 
@@ -164,9 +175,14 @@ def resolve_post_login_redirect(user_id: str | None = None) -> str:
     if user_id:
         from src.repositories import users_repo
 
+        from src.chief_of_staff.provisioning import home_route
+
+        cos_home = home_route(str(user_id))
         urow = users_repo().get_by_id(user_id)
-        if urow and not urow.get("onboarded"):
+        if urow and not urow.get("onboarded") and not _has_seen_tool_setup(user_id):
             return "/home#connect"
+        if cos_home:
+            return cos_home
     return get_home_route()
 
 

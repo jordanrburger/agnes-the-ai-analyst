@@ -841,6 +841,7 @@ class TestDataSourcesOverviewEndpoint:
             {
                 "certificate": {"status": "expired", "thumbprint": "ab"},
                 "last_crawl": {"status": "stalled", "files_done": 3},
+                "content_sync": {"synced_at": "2026-11-02T09:46:36+00:00", "drives": 2},
                 "identity": {"collections_no_group": 2, "group_names": []},
                 "schedule": {
                     "text": "built-in crawler",
@@ -858,6 +859,7 @@ class TestDataSourcesOverviewEndpoint:
         assert cell.model_dump() == {
             "certificate_status": "expired",
             "crawl_status": "stalled",
+            "content_sync": {"synced_at": "2026-11-02T09:46:36+00:00", "drives": 2},
             "collections_no_group": 2,
             "collections_total": 0,
             "groups_matched": 0,

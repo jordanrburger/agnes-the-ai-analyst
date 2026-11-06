@@ -126,7 +126,14 @@ export function useReportActionPage({
     <Button
       type="button"
       variant={preview ? 'secondary' : 'primary'}
-      disabled={stale || !target.action.runnable || prepare.isPending}
+      disabled={prepare.isPending}
+      disabledReason={
+        stale
+          ? 'The report has a newer version. Reload it first.'
+          : target.action.runnable
+            ? undefined
+            : 'This action cannot be run.'
+      }
       onClick={() => prepare.mutate(target)}
     >
       {label}
@@ -169,11 +176,7 @@ export function useReportActionPage({
                       {
                         label: 'Result',
                         value: (
-                          <AppLink
-                            href={earlierRun.external_link}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                          >
+                          <AppLink href={earlierRun.external_link} external>
                             {earlierRun.external_link}
                           </AppLink>
                         ),

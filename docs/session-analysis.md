@@ -54,8 +54,27 @@ before anything else happens:
   `version`-bump backfill unchanged.
 
   Only `user` and `assistant` lines (and the legacy top-level
-  `tool_use_result`) become messages. Every other line Claude Code writes
-  (`attachment`, `last-prompt`, `cost-state`, `summary`,
+  `tool_use_result`) become messages, plus one kind of `attachment`: a
+  message queued while the assistant was busy (`queued_command` in prompt
+  mode). Claude Code records those only as attachments, so without this a
+  correction typed mid-task never reached the facets. A queued message the
+  person typed (origin `human`, or no origin and no leading tag) becomes a
+  `user` message and counts as a turn, including a repeat of an earlier
+  message: no id ties a queued message to a user line, so the two are never
+  treated as one. A queued message from another agent session
+  (origin `peer`, or a `<cross-session-message>`) becomes an `other_session`
+  message with its wrapper tags removed: it is shown to the model but is not
+  the person's words, so it is never a turn and never user evidence for a
+  memory signal. Anything else is dropped: task notifications and other
+  non-human origins, leading `<system-reminder>` blocks, and anything that
+  starts with one of the injected-prompt prefixes in
+  `services/session_pipeline/lib.py` (`INJECTED_PROMPT_PREFIXES`, the list
+  usage counting uses), even when marked human. A person's own text that
+  starts with other markup is kept.
+  Sessions the telemetry store owns are rebuilt from store events, and
+  importing a transcript into the store does not keep attachments yet, so for
+  those sessions queued messages are still missing. Every other line Claude Code writes
+  (other `attachment` kinds, `last-prompt`, `cost-state`, `summary`,
   `file-history-snapshot`, …) is bookkeeping, so it never sets
   `message_count` or `last_message_role`. A transcript with no user or
   assistant text at all is skipped before the LLM call and stores no row. The
@@ -110,6 +129,9 @@ before anything else happens:
     seconds and the conversation is re-extracted once, on the merged
     transcript. A file analysed before its telemetry arrived is likewise
     re-extracted once by the store pass. Either way there is one row.
+  - **Stopping it.** `session_analysis_telemetry_sessions` stops this pass
+    from analysing telemetry: see
+    [Stopping analysis of telemetry sessions](#stopping-analysis-of-telemetry-sessions).
   - **Budget.** Both producers run in the same `facets` tick. The store pass
     runs first with half the attempt cap (rounded up) and a deadline at half
     the time budget, measured from the start of the tick so its candidate
@@ -144,6 +166,63 @@ shared.
 `source` is part of the row's primary key specifically so a chat thread id
 and an analyst session id can never collide with each other.
 
+### Stopping analysis of telemetry sessions
+
+`session_analysis.corpora` turns uploads and telemetry off together. The
+`session_analysis_telemetry_sessions` switch
+(`session_analysis.telemetry_sessions_enabled`, **Analyse telemetry sessions**
+in `/admin/server-config`, on by default) stops telemetry alone. It is read for
+each session in a pass, so turning it off takes effect on a running instance
+with no restart; a call already in flight finishes. It has no environment
+override.
+
+While it is off:
+
+| Session | What happens |
+|---|---|
+| Telemetry only | Not analysed: no AI call, no facets, no memory signals, no ledger row. It waits. |
+| Telemetry with a merged file (`has_telemetry` and `has_file`) | Analysed as an upload, from the file on disk alone, and its memory signals are captured. One call for each file that has not been analysed, even when `conversation_end` did not move, because a file can add an earlier turn. No call when this exact file was already analysed (its `facets` ledger row holds the file's hash with items extracted), so telemetry arriving later does not pay for the same file again; a pending memory capture is retried without a new extraction. No call either when the stored row ends later than the file, because the file's analysis could not replace it. |
+| The same, marked private by its owner | Not read, because a private mark erases stored events but leaves the uploaded file on disk. |
+| The same, with its file missing or retracted | Skipped with no ledger row, so it is retried. |
+| Uploaded file with no telemetry session, or a file the merge refused | Unchanged: the file driver analyses it. |
+| Chat conversation | Unchanged. |
+
+`POST /api/admin/session-analysis/facets/analyst/{thread_id}/reextract` answers
+`409` for any session with telemetry, with or without a merged file, because it
+reads the stored events. `GET /api/admin/session-analysis/status` carries
+`telemetry_sessions`, and `/admin/session-analysis` shows **Telemetry sessions:
+Not analysed**.
+
+**It stops new analysis and deletes nothing.** Facets, Conversation Topics,
+embeddings, findings and memory signals that already came from telemetry
+sessions stay, and later stages keep reading them. To erase a session, purge it
+or mark it private; both work as usual while the switch is off. Telemetry keeps
+arriving and is stored, its usage is counted, and admins can still read the
+transcripts. A memory signal capture pending for a telemetry session is not
+retried while the switch is off, and one for a merged session is retried from the
+file.
+
+**Turning it back on.** Waiting sessions are picked up by the next pass, oldest
+first, within the usual cap. A merged session already analysed from its file is
+not analysed again at the same revision. The exception is a session whose stored
+events hold a prompt or reply from telemetry that the file does not, such as one
+that arrived after the upload: its ledger value carries an `upload-only:` marker, so it is re-offered
+and analysed once from the store, and those turns are not lost. A file analysed
+while the switch was off whose session had not merged by the time it came back on is
+re-extracted once, the same as when the switch has always been on.
+
+**One extra call to expect.** A merged session the store pass analysed before the
+switch went off, and that receives more telemetry while it is off, can cost one more
+call, on its file text only, when the stored row does not end later than the file.
+The store pass does not record which file it read, so this pass cannot tell that the
+file is unchanged, and it prefers one call to missing a turn. It happens once for
+each such file.
+
+**Reading a session's extraction while off.** `GET
+/api/admin/session-analysis/facets/analyst/{thread_id}/extraction` rebuilds the
+transcript from the stored events, so for a session analysed from its file it can
+show telemetry turns the model did not see.
+
 ## Configuration
 
 All keys live under `session_analysis:` in `instance.yaml`:
@@ -156,6 +235,7 @@ All keys live under `session_analysis:` in `instance.yaml`:
 | `interval` | `1 hour` | How often each enabled corpus is swept, as a duration: `1 day`, `1 week`, `12h`, `90m`, `every 6 hours`, or a bare number meaning minutes. Clamped to `[5 minutes, 1 week]`. Wins over `interval_minutes` when both are set. A value this cannot read falls through to `interval_minutes` (and then to the default) with a logged warning rather than raising — same posture as every other knob here. `/admin/server-config` rejects an unreadable value at save time, which is the only moment a typo is visible to the operator who made it. |
 | `interval_minutes` | `60` | The same cadence, in minutes — kept working for configs written before `interval` existed. Clamped to `[5, 10080]`. Prefer `interval`: it is the only spelling that can say `1 week`. |
 | `max_conversations_per_run` | `500` | Clamped to `[1, 10000]`. Applies per scheduler tick, per corpus — it is the chat driver's page size, and the analyst driver's per-tick attempt cap. On the analyst side the platform-wide `SESSION_PROCESSOR_MAX_PER_RUN` env ceiling (default 50) still applies and the **tighter of the two wins**, so lowering this knob always bounds a run but raising it above the env ceiling does not. A non-numeric value falls back to the default rather than raising. |
+| `telemetry_sessions_enabled` | `true` | The `session_analysis_telemetry_sessions` kill switch: see [Stopping analysis of telemetry sessions](#stopping-analysis-of-telemetry-sessions). Read for each session in a pass, so a save applies with no restart. |
 | `quiet_minutes` | `5` | Honoured only while the `session_analysis_quiet_window` switch (`quiet_window_enabled`, off by default) is on; off, the walk uses the 5-minute floor whatever this says. Read by `session_analysis_quiet_minutes()` on every chat walk, not by `get_session_analysis_config()`. Clamped to `[5, 1440]`; the walk lags by the larger of this and the export's 5-minute settle window. Chat corpus only: a conversation is analysed once its newest message is at least this old, and again, one more call, whenever it changes after that. A conversation that goes quiet for more than the wait and then continues is therefore billed once per burst; raising the wait merges bursts into one call, at the price of the facets and memory signals of a fresh conversation appearing that much later. The default is the 5-minute floor the export's settle window already imposed. To see whether it pays on an instance, compare the `session_facets` calls with the distinct `subject_id`s in `llm_calls` over a week: the ratio is the re-analysis rate. The analyst corpus keeps its own 30-minute quiet window. |
 | `max_concurrent` | `8` | Clamped to `[1, 32]`. In-flight LLM calls for the **chat** driver's per-tick page (extracted concurrently via a bounded thread pool). The analyst driver has no equivalent: the session-pipeline framework walks its sessions one at a time, and this knob does not change that. |
 
@@ -559,6 +639,47 @@ lesson's evidence is a verbatim quote, stored in `memory_signals` rather than
 only to admins. If sending transcripts to your LLM provider is not
 acceptable for a given deployment, leave this feature off — there is no
 pseudonymized mode for it.
+
+## Workspace export policy and live telemetry
+
+`session_content_export: false` in a workspace's
+`.claude/agnes/content-export.json` always governed `agnes push`. With
+`features.telemetry_honours_content_export` on it also reaches telemetry, with no
+server pipeline of its own: the workspace's session-start hook runs the existing
+`agnes mark-private`, and the session is then treated as any private session.
+
+- **Content:** erased and kept out. **Usage:** kept. When a group requires telemetry
+  but the folder says `false`, the folder wins on content and the requirement wins
+  on usage: people still count and their words stay out.
+- **Analysis:** `analysis_candidates` skips a session its owner marked private, so
+  it costs no call, not even for a slash command, and leaves no facet row or memory
+  signal.
+- **How the CLI learns it:** the switch is advertised as the
+  `telemetry-honours-content-export` token of `X-Agnes-Accepts`, cached by
+  `agnes update`. Without the token (switch off, or an older server) no Claude Code
+  hook is written, the Codex hook does nothing, and `agnes telemetry status` says
+  nothing about it. The hook itself reads only the cache and never calls the server
+  in the foreground.
+- **Which session:** the id comes from the hook's stdin payload, which both clients
+  send (`session_id`, the same id OTLP carries as `session.id`). Codex does not set
+  `CODEX_THREAD_ID` in a hook, so the environment is only a fallback.
+- **Which folder:** Claude Code runs a workspace's project hooks only for a session
+  started in that folder itself, so a session started in a subfolder is not marked.
+  The Codex hook runs in every folder and looks for the workspace at the session's
+  folder and upward. Codex runs it only once the person has trusted it; the hook's
+  definition did not change, so a trust given earlier still holds.
+- **An unreadable policy file counts as off**, as it does for `agnes push`. A folder
+  with no policy is not a workspace and is never marked.
+
+**Limits, stated plainly.** Content sent before the mark lands is erased by it, not
+prevented: with Claude Code on a local server the first batch arrived about a second
+before the mark. If the mark cannot reach the server, the session stays on the private
+list and `agnes push` and `agnes update` retry it, and until then any content the server
+received stays and can be analysed once the session goes quiet. The mark applies to
+telemetry attributed to the account that made it, so it does not cover a session sent
+through a shared token under a claim that resolves to nobody. A session in a git worktree
+outside the workspace counts as another folder unless that worktree carries the policy
+file.
 
 ## Memory signals
 
@@ -1537,8 +1658,7 @@ clustering on, and is Postgres-only. The scheduler registers its row at
   when the job's previous successful run had already seen the condition
   clear for a full window, so a stretch with the job off never reopens a
   dismissed finding by itself. `acted` is set when a
-  proposal is made from a finding (the skill-proposal slice); this slice
-  never sets it.
+  skill proposal is drafted from a finding (see *Skill proposals* below).
 - **A finding changes nothing by itself.** It is read, routed and
   dismissed; nothing is applied, proposed or filed from it here.
 
@@ -1621,6 +1741,180 @@ workspace prompt, and not a deleted one. Design: spec
 - **Who sees them.** Admins only, on the same list, CLI and MCP tool as Topic
   Findings (`level` `agent`), and only while the switch is on. Nothing is
   drafted from a finding yet.
+
+### Skill proposals
+
+A low-success Topic Finding whose failures are procedural (how to do the
+work, not what is true) becomes a skill proposal: an `improvement_proposals`
+row with `target_kind='skill'`. Design: spec §3.6. It is off by default
+behind the `session_analysis_skill_proposals` rollout switch
+(`session_analysis.skill_proposals.enabled`), needs Topic Findings on, and
+is Postgres-only.
+
+- **When it runs.** Each Topic Findings run that succeeds queues one
+  `skill-draft` job (LIGHT lane). The job reads the open low-success
+  findings on active Conversation Topics that have no routing decision yet,
+  oldest first, and makes at most ten LLM calls per run; findings the rule
+  decides cost no call, so they never wait behind ones that need the model. A Category finding is never drafted from: it
+  has no single Topic, so it stays on the Topic Findings tab as context.
+- **The procedural-or-not decision.** It is recorded on the finding
+  (`routing`: `route`, `reason`, `decided_by`, `decided_at`, `model`,
+  `problem`) and made once per finding.
+  - *By rule, with no LLM call:* when fewer than 3 of the finding's sampled
+    failures, or less than half of them, are misunderstandings, incomplete
+    responses or quality issues, the finding stays with memory
+    (`route=memory`, `decided_by=rule`). Capability gaps and tool errors
+    never count: they become issue reports for the Agnes team (*Recurring
+    failures become issues*), never a skill.
+  - *By the model, otherwise:* one structured call to the instance's
+    configured provider (`session_analysis.model` when set) decides and,
+    when the answer is procedural, drafts one skill (name, description,
+    body). A `not procedural` answer leaves the finding with memory
+    (`route=memory`, `decided_by=model`).
+- **What the drafter reads.** The Topic's name and description; the facets
+  (label, summary, `improvement_suggestion`, failure type) of the finding's
+  sampled failed conversations and of up to five succeeded ones in the
+  Topic; up to ten `knowledge_missing` statements from the Topic, of which
+  only those about how to do something count toward a skill; up to five
+  active memory items that match the Topic and that everyone may read
+  (organisation-wide scope, no memory domain and, while SharePoint access is
+  enforced, no dependency on a SharePoint file); and up to fifteen existing
+  marketplace and Store skills that match it, skipping a marketplace
+  `SKILL.md` that resolves outside its plugin directory. Never a
+  transcript, a conversation key, a person or a group-scoped or
+  domain-restricted memory item.
+  Every sample is fenced as data and the rules sit in the `system` channel.
+- **Overlap.** Existing skills are shown to the model under short refs
+  (`s1`…`s15`). Only a shown skill can become a target: a ref that was not
+  shown is ignored, and a draft named exactly like one shown skill becomes
+  an update of it. A skill that was not shown is never a target, whatever
+  the draft is called.
+  An update names its target: a marketplace's id and the repository path
+  of its `SKILL.md`, or a Store item id. When the marketplace or the Store
+  could not be listed in full, including a marketplace `SKILL.md` that could
+  not be read, the proposal says so (`overlap_checked=false`).
+- **What the draft may contain.** No conversation content, personal data or
+  customer names. The model is told so, and that instruction is the only
+  guard against a name. Mechanically, email addresses and phone numbers are
+  redacted, and a draft that repeats any eight-word run from the
+  conversation summaries, suggestions or questions it read is refused
+  (`route=held`, `problem=copies_conversation`), as is an incomplete one
+  (`problem=incomplete_draft`) or an answer that does not parse
+  (`problem=unusable_output`). A reason that repeats conversation text is
+  replaced by a generic one. A failed call (timeout, rate limit, no LLM)
+  records nothing, so the finding is tried again on a later run.
+- **The proposal.** `action` is `create` or `update`, `target_id` names the
+  existing skill for an update, and the status starts `drafted` (queued for
+  checks) while `session_analysis_skill_apply` is on, `unverified` otherwise. The payload carries the skill,
+  its target, `finding_id`, `node_id`, `topic_name`, the routing reason and
+  `admin_only: true`. It has no evidence rows and `support_distinct_users`
+  is 0: the conversations behind it stay on the finding, which only the
+  admin REST route and the admin CLI return. The finding moves to `acted`
+  with `proposal_id` set, in the same transaction.
+- **Review.** Admins review it on the Improvement page beside memory and
+  semantic-layer proposals, so reviewing needs `corporate_memory_v2` on like
+  the rest of that page; curators and metric owners never see it. It is
+  never applied automatically. While `session_analysis_skill_apply` is off,
+  approving answers `409 skill_apply_unavailable` and the page offers only
+  Reject. Rejecting closes it; the finding stays `acted`.
+
+### Skill checks and apply
+
+Behind the `session_analysis_skill_apply` rollout switch
+(`session_analysis.skill_proposals.apply`, off by default, needs
+`session_analysis_skill_proposals` and corporate memory checks), a skill
+proposal is checked like a memory proposal and an admin can apply it. Design:
+spec §3.6 and §9 (SA2-14).
+
+- **The shadow agent.** A skill check runs the instance's default agent as the
+  check-runner user, the same base memory checks use. It is not a stored
+  agent profile, so a draft never reaches anyone's session. At spawn
+  (`ChatManager`, `src/session_analysis/skill_checks.py::check_session_skill`)
+  the session's attempt row names its arm:
+  - the candidate arm gets the drafted skill;
+  - the baseline arm gets the target skill's current text for an update, and
+    nothing for a new skill.
+
+  For an update both arms use the target skill's own name, so the draft is
+  tried where it would be installed. The skill is written into that session's
+  own `.claude/skills` (the draft-skill preview path, so both chat engines
+  carry it). Its fingerprint is stamped as the attempt's
+  `overlay_fingerprint`, and an attempt without it is discarded: a candidate
+  attempt always, and a baseline attempt for an update. An update whose target
+  text cannot be read is not checked at all; its evaluation ends as `error`, so
+  it can be re-run but not approved. Memory rules are the same in both arms.
+- **The queue.** Skill proposals join the memory check queue only while the
+  switch is on (`checked_target_kinds()`). They share the daily check budget,
+  and memory proposals are claimed first.
+- **Checks.** Two at most per proposal, drafted from the Topic's name, the
+  skill's name and description (never its body) and up to five failed facets
+  from the finding.
+  - Each check is a task and a rubric of two to four criteria (`rubric` in the
+    check's expectations).
+  - The same filters as the drafter apply: data fenced, contact details
+    redacted, and a task or criterion that repeats an eight-word run from the
+    facets is dropped.
+  - The judge (the memory-check judge's extractor, `skill_check_grade`) sees
+    the task, the answer and the tools called, and an attempt passes when
+    every criterion is met.
+  - Regression checks are the two memory items nearest the skill's
+    description, as for memory. A check that got worse makes the verdict
+    *Failed*.
+  - A skill proposal's verdict is shown (`evaluation` in its summary) only
+    while the switch is on, so turning it off returns the review page to its
+    unchecked view; a check run the switch paused mid-way still reads
+    *Checking* until it is turned back on. A skill with no clear gain waits under *Needs your
+    input*, since it may still be approved.
+- **Approve and apply** (`PATCH /api/memory/proposals/{id}` with
+  `decision=approve`, admin only). Approval is refused:
+  - while the checks run (`409 skill_checks_running`);
+  - before any check run, for a proposal drafted while the switch was off
+    (`409 skill_not_checked`: re-run its checks first);
+  - when its last check run did not finish, because the daily budget ran out
+    or a run failed (`409 skill_check_incomplete`: re-run its checks first);
+  - after a check got worse (`409 skill_check_failed`);
+  - while the switch is off.
+
+  Verified and no clear gain may be approved, with the verdict shown; a skill
+  whose checks could not finish is never published. Where the skill goes:
+  - **A new skill** is published to the Store as an organisation skill, owned
+    by the approving admin.
+    - The Store's safety review runs first, as a dry run with the LLM review.
+      A refusal is `409 skill_store_blocked`, with nothing created.
+    - Like every organisation item it is listed for everyone (`access=everyone`)
+      once the Store's review approves it, and it is served to nobody before
+      that.
+    - It is installed (`required` grant) for the `groups` the admin picks,
+      through the Access page's own grant path (`app/api/access.py::create_grant`),
+      so its invariants, audit row and review release all apply. `everyone` is
+      a choice, never a default, and no group is `422 skill_groups_required`.
+    - A grant that fails after publishing is listed in `applied.groups_failed`
+      for an admin to add on the Access page. The proposal still closes, so a
+      retry never publishes a second copy.
+  - **An update to a Store skill** passes the same safety dry run first (a
+    refusal is `409 skill_store_blocked` and the proposal stays open), then
+    becomes a pending Store version. Installers keep the approved version
+    until the Store's review promotes it, and a version already under review
+    is `409 skill_target_pending`.
+  - **An update to a curated-marketplace skill** is not written anywhere.
+    Agnes has no write access to marketplace repositories. Approval records
+    the decision, and the page shows the finished skill with its repository
+    path for the maintainers to apply.
+
+  The proposal moves to `applied` with `payload.applied` (`destination`,
+  `entity_id`, `version`, `groups`, or the marketplace path). The Store's
+  current review state is read live into `skill.applied.store_review`.
+
+Surfaces: `GET /api/memory/proposals?target_kind=skill`, `GET` and `PATCH
+/api/memory/proposals/{id}` (the `skill` field), `routing` on `GET
+/api/admin/session-analysis/taxonomy/findings`, `agnes admin memory
+proposals list --target skill` and `show`, and `agnes admin session-analysis
+findings list`. No MCP tool reads skill proposals or a finding's routing.
+While the switch is off every one of them hides skill proposals: the list
+answers `404 skill_proposals_disabled`, a skill proposal's detail and
+decision answer `404 proposal_not_found`, and Topic Findings leave out
+`routing` and a skill proposal's `proposal_id`. Drafts made while it was on
+are kept and come back when it is turned on again.
 
 ### Impact per node
 

@@ -353,7 +353,9 @@ class LiveDataService:
                 manifest.get(name), mode="viewer", row=served, has_object=True, now=now
             )
             withheld = verified_metrics.withholds_rows(verification)
+            connection = result.get("error_connection") if result.get("error") else None
             return {
+                **({"error_connection": connection} if connection else {}),
                 "columns": [] if withheld else result.get("columns") or [],
                 "rows": [] if withheld else result.get("rows") or [],
                 "row_count": None if withheld else result.get("row_count") or 0,
@@ -909,10 +911,14 @@ class LiveDataService:
                 **dependencies,
             )
         except Exception as exc:
+            from src.source_access.refusals import refused_connection
+
             message = self._error_text(exc)
             log.warning("artifacts: viewer query %s of %s failed: %s", query.name, pid, message)
             carried = None if _is_authorization_failure(exc) else previous.get(query.name)
-            return _viewer_carry_forward(carried, prior_cache.get("refreshed_at"), message, attempt)
+            entry = _viewer_carry_forward(carried, prior_cache.get("refreshed_at"), message, attempt)
+            connection = refused_connection(exc)
+            return {**entry, "error_connection": connection} if connection else entry
         return entry
 
     @staticmethod
@@ -1305,6 +1311,15 @@ class LiveDataService:
                 if table_id not in missing and not self._can_read(identity, table_id):
                     missing.append(table_id)
         return missing
+
+    def dependencies_of(self, manifest: Manifest | None) -> dict[str, list[str]]:
+        tables: list[str] = []
+        metrics: list[str] = []
+        for query in manifest.queries if manifest is not None else ():
+            tables.extend(self._query_table_ids(query))
+            if query.metric is not None:
+                metrics.append(query.metric_id)
+        return {"tables": tables, "metrics": metrics}
 
     def _query_table_ids(self, query: Any) -> list[str]:
         if query.metric is not None or query.certified is not None:

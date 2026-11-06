@@ -1,6 +1,7 @@
 """HTTP client wrapper for CLI — handles auth, retries, streaming."""
 
 import atexit
+import contextlib
 import glob
 import json as _json
 import os
@@ -607,6 +608,17 @@ def api_get(
     return _request("GET", path, timeout=timeout, on_client=on_client, **kwargs)
 
 
+@contextlib.contextmanager
+def api_get_stream(path: str, *, timeout: float = 30.0, **kwargs) -> Iterator[httpx.Response]:
+    """`GET path` as a streamed response: the body is read by the caller, chunk by chunk."""
+    with get_client(timeout=timeout) as client:
+        try:
+            with client.stream("GET", path, **kwargs) as resp:
+                yield resp
+        except httpx.HTTPError as exc:
+            raise _translate_transport_error(exc, context=f"GET {path}", timeout_s=timeout) from exc
+
+
 def api_post(
     path: str, *, timeout: float = 30.0, on_client: Callable[[httpx.Client], None] | None = None, **kwargs
 ) -> httpx.Response:
@@ -660,11 +672,11 @@ def error_detail(resp: httpx.Response) -> str:
         body = None
     if isinstance(body, dict) and body.get("detail") is not None:
         detail = body["detail"]
-        from cli.error_render import credential_refusal_text, super_admin_refusal_text
+        from cli.error_render import credential_refusal_text, super_admin_refusal_text, validation_errors_text
 
-        refusal = credential_refusal_text(detail) or super_admin_refusal_text(detail)
-        if refusal is not None:
-            return refusal
+        readable = credential_refusal_text(detail) or super_admin_refusal_text(detail) or validation_errors_text(detail)
+        if readable is not None:
+            return readable
         return detail if isinstance(detail, str) else _json.dumps(detail)
     text = " ".join((resp.text or "").split())
     if len(text) > _ERROR_DETAIL_TEXT_CAP:

@@ -246,6 +246,22 @@ def test_env_pinned_switch_is_locked(seeded_app, monkeypatch):
     assert row["kind"] == "toggle"
 
 
+def test_env_pinned_email_sender_is_locked(seeded_app, monkeypatch):
+    monkeypatch.delenv("SMTP_FROM", raising=False)
+    monkeypatch.setenv("EMAIL_FROM_ADDRESS", "ops@example.com")
+    row = _settings(seeded_app)["email.from_address"]
+    assert row["source"] == "env"
+    assert row["locked"] is True
+    assert row["env_var"] == "EMAIL_FROM_ADDRESS"
+    assert row["value"] == "ops@example.com"
+
+
+def test_email_sender_is_editable_without_an_env_pin(seeded_app, monkeypatch):
+    monkeypatch.delenv("SMTP_FROM", raising=False)
+    monkeypatch.delenv("EMAIL_FROM_ADDRESS", raising=False)
+    assert _settings(seeded_app)["email.from_address"]["locked"] is False
+
+
 def test_auth_leaf_and_danger_field_need_confirmation(seeded_app):
     rows = _settings(seeded_app)
     assert rows["auth.allowed_domain"]["needs_confirmation"] is True
@@ -321,6 +337,15 @@ def test_reset_goes_back_to_the_config_file_value_when_it_sets_one(seeded_app, m
     assert row["overridden"] is True
     assert row["reset_source"] == "config_file"
     assert row["reset_value"] == "From the file"
+
+
+def test_reset_reads_a_renamed_static_key_as_the_new_name(seeded_app, monkeypatch, tmp_path):
+    (tmp_path / "instance.yaml").write_text("features:\n  artifact_collection_reader: true\n")
+    monkeypatch.setattr("config.loader.CONFIG_DIR", tmp_path)
+    _write_overlay({"features": {"artifact_space_reader": False}})
+    row = _settings(seeded_app)["features.artifact_space_reader"]
+    assert row["reset_source"] == "config_file"
+    assert row["reset_value"] is True
 
 
 def test_needs_confirmation_matches_the_servers_danger_rules(seeded_app):

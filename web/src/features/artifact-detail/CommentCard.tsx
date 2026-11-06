@@ -18,6 +18,7 @@ export interface CommentCardProps {
   foldUrl: string | null | undefined
   reviewUrl: string | null | undefined
   liveVersions: number[]
+  importedFirst?: boolean
   busy: boolean
   onAddressed: (version: number) => void
   onDismiss: () => void
@@ -31,6 +32,7 @@ export function CommentCard({
   foldUrl,
   reviewUrl,
   liveVersions,
+  importedFirst = false,
   busy,
   onAddressed,
   onDismiss,
@@ -43,16 +45,16 @@ export function CommentCard({
   return (
     <li className="tw:flex tw:flex-col tw:gap-2 tw:border-b tw:py-3">
       <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-        <span className="tw:font-semibold">{commentHeading(row)}</span>
+        <span className="tw:font-semibold tw:wrap-anywhere">{commentHeading(row)}</span>
         <Badge variant="pill" color="gray-inverse">
           {isDocument(row) ? 'document' : 'passage'}
         </Badge>
         <span className="tw:text-sm">{commentStatusText(row)}</span>
         <span className="tw:text-sm tw:text-muted-foreground">
-          {commentMeta(row)} · <Timestamp value={row.created_at ?? null} />
+          {commentMeta(row, importedFirst)} · <Timestamp value={row.created_at ?? null} />
         </span>
       </div>
-      <p className="tw:m-0 tw:text-sm">{commentPreview(row)}</p>
+      <p className="tw:m-0 tw:text-sm tw:wrap-anywhere">{commentPreview(row)}</p>
       {row.status_note && (
         <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">Note: {row.status_note}</p>
       )}
@@ -83,7 +85,8 @@ export function CommentCard({
             <Button
               variant="secondary"
               size="small"
-              disabled={busy || !version}
+              disabled={busy}
+              disabledReason={version ? undefined : 'Pick a version first.'}
               onClick={() => onAddressed(Number(version))}
             >
               Mark addressed in

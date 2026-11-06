@@ -72,6 +72,8 @@ MigrationTask = GenericCopyTask
 # (the inspector would need a live connection), so we maintain an explicit
 # map for tables whose PK is NOT a single column named "id".
 _PK_COLUMNS: dict[str, list[str]] = {
+    "agent_channels": ["channel_id"],
+    "agent_exchange_policies": ["owner_user_id"],
     "workflow_event_webhooks": ["workflow_artifact_id"],
     "workflow_triggers": ["workflow_artifact_id"],
     "workflow_run_inputs": ["run_id"],
@@ -96,6 +98,15 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "notification_inbox_seen": ["user_id"],
     "chat_broker_tickets": ["token"],
     "chat_owner": ["chat_id"],
+    "artifact_search_sections": ["artifact_id", "page_id", "ordinal"],
+    "artifact_page_aliases": ["artifact_id", "alias"],
+    "artifact_revision_link_scans": ["page_id", "revision"],
+    "artifact_revision_links": ["page_id", "revision", "ordinal"],
+    "artifact_assets": ["artifact_id", "sha256"],
+    "artifact_asset_refs": ["artifact_id", "sha256", "holder_kind", "holder_id", "revision"],
+    "artifact_asset_leases": ["artifact_id", "sha256", "holder"],
+    "artifact_revision_outlines": ["page_id", "revision"],
+    "artifact_media_conversions": ["page_id", "publish_token"],
     "chat_turns": ["chat_id", "turn_id"],
     "client_session_events": ["part", "session_id", "event_key"],
     "client_session_projections": ["session_id"],
@@ -105,6 +116,10 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "otlp_lock_wait_minutes": ["minute", "replica"],
     "private_client_sessions": ["client_session_id", "user_id"],
     "artifact_user_grants": ["artifact_id", "user_id"],
+    "artifact_agent_content_grants": ["artifact_id", "agent_id"],
+    "artifact_page_versions": ["page_id", "number"],
+    "artifact_spaces": ["artifact_id"],
+    "artifact_space_members": ["space_artifact_id", "member_artifact_id"],
     "purchased_access_groups": ["access_id", "group_id"],
     "wallet_notice_settings": ["user_id"],
     "spending_mandate_spenders": ["mandate_id", "principal_type", "principal_id"],
@@ -127,6 +142,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     # 2026-09-23 autonomous coding agents (PG-only; keep the map honest)
     "agent_execution_profiles": ["agent_id"],
     "agent_pauses": ["agent_id"],
+    "agent_priorities": ["agent_id"],
     "agent_avatars": ["agent_id"],
     "home_layouts": ["user_id"],
     "agent_contacts": ["agent_id", "user_id"],
@@ -143,6 +159,9 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "mcp_source_instructions": ["source_id"],
     "issue_triage": ["issue_id"],
     "issue_released_keys": ["issue_id", "external_key"],
+    "issue_relinks": ["issue_id", "from_key"],
+    "issue_participants": ["issue_id", "user_id"],
+    "issue_duplicates": ["issue_id"],
     "agent_trigger_deliveries": ["trigger_id", "delivery_id"],
     "facts_llm_cache": ["cache_key"],  # 0097: content-hash LLM response cache (PG-only, but keep the map honest)
     "user_group_members": ["user_id", "group_id"],
@@ -268,6 +287,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     # artifacts personal tags (0125) — PG-only with no DuckDB source; one
     # row per (user, artifact, tag), so the triple IS the identity.
     "artifact_user_tags": ["user_id", "artifact_id", "tag"],
+    "data_app_user_tags": ["user_id", "app_id", "tag"],
     # session facet extraction (0122) — PG-only with no DuckDB source; keyed
     # by (source, thread_id) so a chat thread and an analyst session id
     # never collide, not "id".
@@ -316,6 +336,12 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "sp_walk_reads": ["connection_id", "drive_id", "epoch", "item_id"],
     "artifact_follows": ["user_id", "artifact_id"],
     "personal_agent_settings": ["user_id"],
+    "chat_channel_context_blocks": ["channel_id", "kind", "ref_id"],
+    "chat_channel_context_policy": ["channel_id"],
+    "chat_channel_member_guard_rails": ["channel_id", "user_id"],
+    "chat_channel_contribution_guard_rails": ["contribution_id", "position"],
+    "chat_channel_contribution_uses": ["contribution_id", "turn_id"],
+    "chat_channel_artifact_grants": ["channel_id", "user_id", "artifact_id"],
 }
 
 

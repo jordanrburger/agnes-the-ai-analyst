@@ -590,21 +590,6 @@ def _require_session_credential(request: Request) -> dict[str, Any]:
 
 
 def _rotate_egress_tickets(session_id: str, scopes: dict[str, str]) -> dict[str, str]:
-    """The synchronous DB half of ticket minting — one offload hop for the
-    whole revoke-then-mint sequence.
-
-    One hop keeps the two statements adjacent *within this call*; it does NOT
-    serialize concurrent calls, and an earlier version of this docstring
-    claimed otherwise. ``asyncio.to_thread`` hands the body to a worker
-    thread, so two rotations for the same chat can still interleave as
-    revoke(A) → mint(A) → revoke(B) → mint(B), leaving A holding a ticket that
-    was retired a moment after it was issued. Not reachable through the engine
-    as it stands — its host contract is one rotation per turn per chat, and a
-    turn's tickets are minted before the turn starts — so this is a documented
-    limit rather than a live bug. If parallel turns per chat ever become
-    possible the fix is a per-session lock, or folding revoke+mint into one
-    statement that retires only rows older than the new mint; a second offload
-    hop would not help. Found by Devin Review on this PR."""
     # Scope-limited on purpose. `revoke_session` would also delete the
     # long-lived session credential the request authenticated with, and the
     # engine has no way to be handed a replacement: its ticket-response schema
@@ -621,11 +606,8 @@ def _rotate_egress_tickets(session_id: str, scopes: dict[str, str]) -> dict[str,
     # ZdenekSrotyr.) A previously-issued `kai_mcp` ticket is not proactively
     # retired here, which costs nothing: short TTL, and `/api/kai/mcp` refuses
     # outright while the switch is off. Found by Copilot on this PR.
-    ticket_repo().revoke_session_scopes(session_id, list(scopes.values()))
-    return {
-        egress_scope: ticket_repo().mint(session_id, broker_scope, ttl_seconds=_TICKET_TTL_SECONDS)
-        for egress_scope, broker_scope in scopes.items()
-    }
+    tickets = ticket_repo().rotate_session_scopes(session_id, list(scopes.values()), ttl_seconds=_TICKET_TTL_SECONDS)
+    return {egress_scope: tickets[broker_scope] for egress_scope, broker_scope in scopes.items()}
 
 
 @router.post("/tickets")
@@ -1246,19 +1228,6 @@ def _workspace_prompt_for(session: Any, *, override_active: bool = False, data_o
     cannot be expressed in a static render), expressed as a downgrade rather
     than a refusal because this route's contract is closed (``200`` or
     ``204``) and a ``403`` would fail the turn instead of degrading it.
-
-    An agent session — scope-limited included — DOES get the render, for
-    native parity: ``WorkdirManager`` seeds every agent session's workdir
-    from the session user's own rendered prompt regardless of agent scope
-    (the prompt is advisory text for that same user; enforcement is the live
-    ``AgentPrincipal`` intersection at the tool seams, which
-    ``_mint_mcp_access_token`` now applies on this provider too). Only a
-    deleted agent still falls back — the same fail-closed direction
-    ``_mint_identity_jwt`` takes, so a session attributed to a deleted agent
-    cannot recover a filtered view under an identity that no longer resolves.
-    Note the render is skipped entirely when the agent carries a persona —
-    ``_agent_workspace_members`` then replaces ``CLAUDE.md`` outright,
-    exactly as ``WorkdirManager._materialize_profile`` does natively.
     """
     if override_active and not _editor_prompt_overrides_a_git_template():
         # Git-bound prompt (or none): the clone's own CLAUDE.md ships verbatim,
@@ -1269,11 +1238,16 @@ def _workspace_prompt_for(session: Any, *, override_active: bool = False, data_o
         return None
     agent_id = getattr(session, "agent_id", None)
     agent = None
+    access_reader = None
     if agent_id:
+        from app.chat.session_identity import narrowed_reader
         from src.repositories import agents_repo
 
         agent = agents_repo().get_by_id(agent_id)
         if agent is None or agent.get("deleted_at") is not None:
+            return None
+        resolved, access_reader = narrowed_reader(session)
+        if not resolved:
             return None
 
     from app.chat.agent_profile import graph_enabled_for
@@ -1302,6 +1276,7 @@ def _workspace_prompt_for(session: Any, *, override_active: bool = False, data_o
         now=getattr(session, "started_at", None),
         data_overview=data_overview,
         graph_enabled=agent is None or graph_enabled_for(agent),
+        access_reader=access_reader,
     )
     # Same emptiness guard as `WorkdirManager`: a prompt that renders blank
     # must not blank out the template's own instructions.
@@ -1552,6 +1527,9 @@ def _data_overview_members(
         user = _overview_user(user_email, conn)
         if user is None:
             return {}
+        from app.chat.workspace_prompt import sandbox_reader
+
+        user = sandbox_reader(user)
         inputs = _gather_overview_inputs(user, conn, as_of=started_at)
         if inputs is None:
             return {}
@@ -2137,6 +2115,10 @@ def _build_workspace_archive_once(
                     paths[rel.as_posix()] = path
     except Exception:
         logger.exception("kai workspace: preview skill overlay failed")
+        from app.auth.system_users import is_check_runner
+
+        if is_check_runner(getattr(session, "user_email", None)):
+            raise
 
     # Synthesized members: the agent overlay (persona CLAUDE.md, identity
     # skill, memories), the rendered prompt, plus the two config files a

@@ -9,6 +9,7 @@ import {
   zoneWords,
   type Cadence,
 } from './cadence'
+import { pluralWord } from '../../patterns/pluralize'
 
 export interface CadenceEditorProps {
   cadence: Cadence
@@ -58,7 +59,7 @@ export function CadenceEditor({
               disabled={disabled}
               onValueChange={(n) => set({ n: clampTo(n, 1, 23, 1) })}
             />
-            <span className="tw:text-sm">{cadence.n === 1 ? 'hour' : 'hours'}</span>
+            <span className="tw:text-sm">{pluralWord(cadence.n, 'hour')}</span>
           </>
         )}
         {cadence.kind === 'monthly' && (

@@ -52,20 +52,23 @@ def _prepare(mention: dict) -> dict[str, Any] | None:
     if (
         thread is None
         or artifact is None
-        or not user_can_read_thread(recipient_id, artifact, author_user_id=thread.get("author_user_id"))
+        or not user_can_read_thread(recipient_id, artifact, author_user_id=thread.get("author_user_id"), thread=thread)
     ):
         return None
     sender_user = users_repo().get_by_id(mention["mentioned_by_user_id"]) if mention["mentioned_by_user_id"] else None
     title = artifact.get("title") or "Untitled"
     body_text, reply_id = _content(mention, thread)
     short = excerpt(body_text)
-    link = service().comment_url(artifact, thread["id"], reply_id)
+    link = service().comment_url(artifact, thread["id"], reply_id, page_id=thread.get("page_id"))
     return {
         "recipient_id": recipient_id,
         "sender": _name_of(sender_user),
         "title": title,
         "short": short,
         "link": link,
+        "artifact_id": artifact["id"],
+        "thread_id": thread["id"],
+        "reply_id": reply_id,
         "payload": _hint(person_name(sender_user), title, short, link, artifact["id"], mention["id"]),
     }
 

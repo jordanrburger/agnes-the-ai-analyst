@@ -20,6 +20,7 @@ import pytest
 from app.chat.config import ChatConfig
 from app.chat.manager import ChatManager, ChatShuttingDown, LiveSession, SinkEntry
 from app.chat.persistence import ChatRepository
+from app.chat.provider import RUNNER_UNREACHABLE_RC
 from app.chat.runner import turn_stopped_no_answer_message
 from app.chat.types import SessionState, Surface
 from app.chat.workdir import WorkdirManager
@@ -1088,6 +1089,106 @@ def test_crash_respawns_with_notice(manager: ChatManager):
 
         await manager.kill(s.id, reason="test_done")
         handles[1].emit_eof()
+        await attach_task
+
+    asyncio.run(_run())
+
+
+def test_runner_exit_during_shutdown_is_restart_not_crash(manager: ChatManager):
+    async def _run():
+        handle = FakeHandle()
+
+        async def fake_spawn(**kw):
+            return handle
+
+        manager._provider.spawn = fake_spawn
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        attach_task = asyncio.create_task(manager.attach(s.id, ws))
+        await _wait_until(lambda: _ws_seated(manager, s.id, ws))
+        live = manager._live[s.id]
+        live.turn_in_flight = True
+        manager._shutting_down = True
+        handle.emit_eof()
+        handle.killed = True
+        await _wait_until(
+            lambda: any(m.get("type") == "error" and m.get("kind") == "server_restarting" for m in ws.sent)
+        )
+        assert live.crash_count == 0
+        assert not any(m.get("kind") == "subprocess_crashed" for m in ws.sent)
+
+        await manager.kill(s.id, reason="test_done")
+        await attach_task
+
+    asyncio.run(_run())
+
+
+def test_runner_unreachable_respawns_as_restart_not_crash(manager: ChatManager):
+    async def _run():
+        class UnreachableHandle(FakeHandle):
+            async def wait(self) -> int:
+                await super().wait()
+                return RUNNER_UNREACHABLE_RC
+
+        handles = [UnreachableHandle(), FakeHandle()]
+        spawn_calls = iter(handles)
+
+        async def fake_spawn(**kw):
+            return next(spawn_calls)
+
+        manager._provider.spawn = fake_spawn
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        attach_task = asyncio.create_task(manager.attach(s.id, ws))
+        await _wait_until(lambda: _ws_seated(manager, s.id, ws))
+        live = manager._live[s.id]
+        handles[0].emit_eof()
+        handles[0].killed = True
+        await _wait_until(lambda: live.handle is handles[1])
+        assert live.crash_count == 0
+        assert live.restart_count == 1
+        assert any(m.get("type") == "error" and m.get("kind") == "server_restarting" for m in ws.sent)
+        assert not any(m.get("kind") == "subprocess_crashed" for m in ws.sent)
+        assert any(m.get("type") == "ready" for m in ws.sent)
+
+        await manager.kill(s.id, reason="test_done")
+        handles[1].emit_eof()
+        await attach_task
+
+    asyncio.run(_run())
+
+
+def test_runner_unreachable_respawn_failure_is_terminal(manager: ChatManager):
+    async def _run():
+        class UnreachableHandle(FakeHandle):
+            async def wait(self) -> int:
+                await super().wait()
+                return RUNNER_UNREACHABLE_RC
+
+        first = UnreachableHandle()
+        calls = {"n": 0}
+
+        async def fake_spawn(**kw):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return first
+            raise RuntimeError("runner down")
+
+        manager._provider.spawn = fake_spawn
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        attach_task = asyncio.create_task(manager.attach(s.id, ws))
+        await _wait_until(lambda: _ws_seated(manager, s.id, ws))
+        first.emit_eof()
+        first.killed = True
+        await _wait_until(lambda: any(m.get("kind") == "subprocess_crashed" for m in ws.sent))
+        kinds = [m.get("kind") for m in ws.sent if m.get("type") == "error"]
+        assert kinds == ["server_restarting", "subprocess_crashed"]
+
+        await manager.kill(s.id, reason="test_done")
         await attach_task
 
     asyncio.run(_run())
@@ -3763,6 +3864,10 @@ def test_spawn_env_vertex_carries_routing_hints_but_no_credentials(tmp_path: Pat
 
     monkeypatch.setattr(manager_mod, "ticket_repo", lambda: _FakeTicketRepo())
 
+    import app.instance_config as ic
+
+    monkeypatch.setattr(ic, "_instance_config", {"chat": {"vertex_background_model": "claude-haiku-4-5@20251001"}})
+
     conn = migrated_system_db()
     repo = ChatRepository(conn)
     mgr = ChatManager(
@@ -3796,6 +3901,7 @@ def test_spawn_env_vertex_carries_routing_hints_but_no_credentials(tmp_path: Pat
     assert env["AGNES_LLM_PROVIDER"] == "vertex"
     assert env["AGNES_VERTEX_PROJECT_ID"] == "proj-1"
     assert env["AGNES_VERTEX_REGION"] == "europe-west1"
+    assert env["ANTHROPIC_DEFAULT_HAIKU_MODEL"] == "claude-haiku-4-5@20251001"
     # Credentials still never enter the sandbox env — in either mode.
     assert env.get("ANTHROPIC_API_KEY") in (None, "", "sk-dummy-broker")
     assert "GOOGLE_APPLICATION_CREDENTIALS" not in env
@@ -8239,15 +8345,17 @@ def test_resume_from_row_hands_an_engine_conversation_over_to_the_native_runtime
 
 def test_engine_handoff_requires_verified_local_files_and_preserves_original_ref(tmp_path, monkeypatch):
     async def run():
-        from app.chat.manager import SessionRuntimeUnavailable
+        from app.chat.manager import SessionAwaitingImport
 
         monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
         mgr = _make_pause_manager(tmp_path)
         session = await mgr.create_session(user_email="handoff@example.test", surface=Surface.WEB)
         ref = f"kai-engine:{session.id}"
         mgr._repo.set_sandbox_ref(session.id, sandbox_id=ref, runner_pid=0)
-        with pytest.raises(SessionRuntimeUnavailable, match="verified workspace export"):
+        with pytest.raises(SessionAwaitingImport) as caught:
             await mgr._resume_from_row(mgr._repo.get_session(session.id))
+        assert caught.value.code == "session_awaiting_import"
+        assert "verified workspace export" in str(caught.value.__cause__)
         assert mgr._repo.get_session(session.id).sandbox_id == ref
         assert not mgr._provider.spawned
 

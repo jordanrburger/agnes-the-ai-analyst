@@ -14,6 +14,11 @@ while to start, the waiting dots carry a short word saying what {{ brand }} is
 doing: **Getting the agent ready…** while the agent starts up, **Thinking…**,
 or the kind of step it is preparing.
 
+An answer you stop keeps what {{ brand }} had written so far and ends with the
+note **This answer was stopped.** The note stays in place when you reload the
+page. When the same conversation is open in two browser tabs, a question you
+type in one tab appears in the other tab beside its answer.
+
 A few things on the new-chat page are worth knowing:
 
 - **Starter questions.** Under the message box you will often see suggested
@@ -24,9 +29,11 @@ A few things on the new-chat page are worth knowing:
   another artifact you can read; see [Artifacts](/documentation/artifacts)).
   Every write in it asks for your approval; it closes when the artifact's
   chat is turned off or its pinned agent changes, and **New conversation**
-  starts over. It says what it is about ("Discussing: …"), and if the
-  artifact's Editor wrote suggested questions they appear as chips there
-  while the conversation is empty. Clicking one fills the question into the
+  starts over. It says what it is about ("Discussing: …") and, while it is
+  empty, opens on the message box alone, without the new-chat greeting or the
+  general starter questions. If the artifact's Editor wrote suggested
+  questions they appear right under the message box (in a chat with an agent,
+  under the "Discussing" line). Clicking one fills the question into the
   message box for you to edit and send — nothing is sent on its own — and the chips go away once
   the conversation has its first message. See
   [Artifacts](/documentation/artifacts#suggested-questions).
@@ -60,6 +67,12 @@ Files that a chat only kept in its working area and never saved to
 `outputs/` do not come across; if the old runtime is still available,
 {{ brand }} copies what it can before letting it go. Save anything you want
 to keep as an output.
+
+Some switches need your administrator to move each conversation's files over
+by hand. Until they have moved a conversation, opening it and sending a
+message tells you it was started before the upgrade and can't continue yet.
+Its history stays readable, and your message is not lost: start a new
+conversation and ask there.
 
 ### Following what {{ brand }} is doing
 
@@ -204,8 +217,8 @@ tries again by itself after each answer finishes.
 
 ### If the server restarts while an answer is being written
 
-When your administrator has turned on durable answers, an answer that is being
-written when {{ brand }} restarts, or when the server running it is lost, ends
+On an instance with durable answers on, which is the default when {{ brand }} runs on
+Postgres, an answer that is being written when {{ brand }} restarts, or when the server running it is lost, ends
 as interrupted. You keep the part that had been written, and the conversation
 shows it marked as interrupted. Your question is not sent again by itself, so
 ask it again if you still need the answer. Work the answer had already done in
@@ -225,11 +238,15 @@ point", and the answer continues below it. Files the answer wrote are kept;
 software it installed may have to be installed again. If the sandbox stops a
 third time, the answer ends there and you can ask again.
 
+### If {{ brand }} restarts while an answer is being written
+
+When {{ brand }} is updated or restarted, a notice says "{{ brand }} is restarting…" and that your conversation is saved. The page keeps trying to reconnect for up to two minutes. When it is back, the notice changes to say so. The conversation keeps what had been written, marked "The server restarted at this point"; if the answer does not continue on its own, ask again. With durable answers on, the answer ends as interrupted instead, as described above. If the page cannot reconnect in that time, reload it.
+
 ### Stopping an answer
 
-Press **Stop** while an answer is being written. When your administrator has
-turned on durable answers, Stop also works after you reload the page or lose the
-connection. {{ brand }} first says "Stop requested" and keeps checking; it says
+Press **Stop** while an answer is being written. With durable answers on (the
+default when {{ brand }} runs on Postgres), Stop also works after you reload the page
+or lose the connection. {{ brand }} first says "Stop requested" and keeps checking; it says
 "Stopped" only once it has proof the answer is no longer running. If the answer
 had already finished by then, the page says "Stopped — the answer had already
 finished" and keeps the answer. Questions you had sent that were waiting behind
@@ -244,6 +261,18 @@ the page sends Stop to the server directly instead and says "Stop sent — reloa
 to see where the answer ended". When nothing is running on the server, it says
 "Nothing is running to stop"; when it cannot reach the server at all, it says
 "Stop not confirmed". Stop never ends silently.
+
+### Sending another message while {{ brand }} is answering
+
+While an answer is being written, the send button is **Stop**, and you send
+your next message once the answer is done. When your administrator has turned
+on answering follow-up messages together, you can send while {{ brand }} is
+answering: with text in the box, Enter sends it, and with the box empty the
+button still stops the answer. A message you send mid-answer stops that answer
+at the next safe point, never in the middle of a step that is running. The
+unfinished answer disappears, and {{ brand }} answers your earlier and your new
+message together in one reply. Several messages sent during one answer are
+answered together too. This works in the web chat only.
 
 ### If you send messages very quickly
 
@@ -289,6 +318,8 @@ backoff, not a fixed delay.
 ### What the answer rests on
 
 When an answer used data, a **Sources** row under it lists what it rested on: a chip for every table it queried, every metric definition it read and every document its searches found, together with the sources the answer names itself. A chip that nothing in the turn actually touched is marked unverified. Select a chip to read what it is beside the conversation.
+
+With the new look, what opens beside the conversation takes the room it needs: a preview of an artifact, a deck or an app gets half the chat area, a source's detail or the agent panel a narrower column. Drag the divider to change the width; it is kept for each kind until you reload the page. On a screen narrower than 1280 pixels a preview folds the navigation to icons while it is open and brings it back when you close it; if you open the navigation yourself in the meantime, it stays as you left it.
 
 **How I got this** opens the steps behind the answer: each query with its SQL (which you can copy), the filters it applied and how many rows it returned, the definitions it read and the documents it matched.
 
@@ -345,7 +376,9 @@ Labels on a row tell you more about it:
 | Slack DM, Slack thread, API… | Where the conversation happened, when it was not the web chat. |
 
 A conversation keeps its title automatically once it gets going; rename it
-to something you will recognize later.
+to something you will recognize later. A title is plain text of up to 200
+characters: line breaks, control characters and invisible formatting
+characters (such as right-to-left overrides or zero-width spaces) are refused.
 
 Your pinned and most recent conversations are also listed in the navigation
 on every page. Each one is a link: Cmd-click (Ctrl-click on Windows and Linux)
@@ -370,8 +403,8 @@ You can also **paste** a file (a screenshot from your clipboard, for
 example) or **drag** one onto the conversation. It appears as a chip above
 the message box and is sent along with your next message.
 After you send, the conversation shows the file as a chip with your question,
-and the file appears in the **Files** panel straight away, even if the panel is
-already open. **Show original text** under the message reveals what was sent
+and the file appears in the **Files** panel (in the new look, the **Artifacts and
+files** list) straight away, even if it is already open. **Show original text** under the message reveals what was sent
 to {{ brand }}.
 
 **Attaching an artifact.** Choose **Artifact** and pick from the list of
@@ -390,7 +423,8 @@ artifact.
 Good to know:
 
 - An uploaded file is available in the conversation you added it to, and
-  is listed under `uploads/` in that conversation's **Files** panel. To use
+  is listed under `uploads/` in that conversation's **Files** panel (on the
+  Agents page, the agent panel's **Files** tab). To use
   it in another conversation, pick it from **Previous upload** instead of
   uploading it again.
 - A file you attach before sending your first message stays on the message
@@ -462,7 +496,9 @@ Ask for the form you need and {{ brand }} delivers it in one of these ways:
   to preview it. Each file has a **Download** button, and its **⋮** menu shows
   the full name with **Preview**, **Download**, **Save to Library** (**Open in
   Library** once saved) and, for HTML and Markdown files, **Publish as
-  artifact**.
+  artifact**. In the new look the same files, with the same ⋮ menu, are in the
+  **Files** section of the **Files** side panel; there is no separate
+  **Download** button on a row.
 - **As pictures:** when {{ brand }} saves PNG, JPEG, WebP or GIF images,
   they appear as a gallery of thumbnails above the file chips of that answer
   (twelve at first, then **+N more**). Click a thumbnail to open the full
@@ -477,7 +513,8 @@ Ask for the form you need and {{ brand }} delivers it in one of these ways:
   conversation has several decks, switch between them in the pane's title.
   On a phone the pane opens only when you tap the deck.
 - **As a published page:** if your instance has Artifacts turned on, an
-  HTML or Markdown file in the Files panel also has a **Publish** action that
+  HTML or Markdown file in the Files panel
+  also has a **Publish** action that
   turns it into a page with its own link. See
   [Artifacts](/documentation/artifacts).
 
@@ -525,6 +562,16 @@ in two places:
   disappears — once those recent messages no longer touch any artifact,
   except in a conversation opened from an artifact, which always keeps
   that artifact as **discussed**.
+- **In the new look**, there is no strip. The conversation's **Files**
+  button counts both and opens the **Files** side panel: artifacts first, writes on top, each saying what
+  happened (**Published vN**, **Commented on vN**, **Discussed** or
+  **Read vN**), then the conversation's files. Click an artifact to open it
+  in a new tab, or a file to preview it beside the chat. The ⋮ menu has
+  **Open comments**, **Show beside chat** where available, and the file
+  actions (**Preview**, **Download**, **Save to Library**, **Publish as
+  artifact**). Past six entries a filter appears at the top. On the Agents
+  page the same artifacts head the agent panel's **Files** tab, above the
+  conversation's files and the files from its runs.
 
 Both only ever show an artifact you are allowed to open. In a shared
 (co-drive) conversation an artifact appears only if everyone in it can read
@@ -540,12 +587,11 @@ Transcript access, can read conversation transcripts — see
 [Privacy and your data](/documentation/privacy-and-your-data). To share what
 you found:
 
-- **Copy transcript.** The **Copy transcript** button at the top of a
-  conversation copies the whole thing — your questions, the answers and the
+- **Copy transcript.** **Copy transcript** in a conversation's ⋯ menu
+  copies the whole thing — your questions, the answers and the
   steps {{ brand }} took — as text you can paste into an email, a document
   or a ticket. This is also the most useful thing to send someone who is
-  helping you with a wrong or confusing answer. On a phone it's in the
-  conversation's ⋮ menu. Each step appears where it happened in the answer,
+  helping you with a wrong or confusing answer. Each step appears where it happened in the answer,
   with what it was given and what came back (or the error it hit); a very
   long result is shortened and says how long it was. `agnes chat transcript
   <id>` prints the same. Token, cookie, API-key and payment values in the

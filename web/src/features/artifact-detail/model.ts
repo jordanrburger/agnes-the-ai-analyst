@@ -1,5 +1,6 @@
 import { SHARING_LABEL } from '../../patterns'
 import type { ArtifactDetail, ArtifactVersion, PageContext } from './api'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 export type Level = PageContext['level']
 export type Reach = 'public' | 'everyone' | 'groups'
@@ -34,12 +35,23 @@ export const reachLabel = (artifact: ArtifactDetail, publicLinks: boolean): stri
   return SHARING_LABEL[choice === 'public' && !publicLinks ? 'groups' : choice]
 }
 
-export const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`
+export const peopleCount = (count: number) =>
+  `${pluralize(count, 'person', 'people')} shared directly`
+
+export const accessMeta = (artifact: ArtifactDetail, context: PageContext): string => {
+  const groups = (context.shared_groups ?? []).length
+  const people = context.shared_people_count
+  return [
+    reachLabel(artifact, context.public_links),
+    ...(groups > 0 || people === 0 ? [pluralize(groups, 'group')] : []),
+    ...(people > 0 ? [peopleCount(people)] : []),
+  ].join(' · ')
+}
 
 export const metaLine = (artifact: ArtifactDetail, context: PageContext): string[] => [
   reachLabel(artifact, context.public_links),
   ...(artifact.head_version ? [`Current version v${artifact.head_version}`] : []),
-  ...(context.threads_open > 0 ? [`${plural(context.threads_open, 'open comment')}`] : []),
+  ...(context.threads_open > 0 ? [`${pluralize(context.threads_open, 'open comment')}`] : []),
 ]
 
 export interface ShareLink {
@@ -56,6 +68,116 @@ export const shareLinks = (artifact: ArtifactDetail): ShareLink[] =>
         ...(artifact.raw_url ? [{ label: 'raw', url: artifact.raw_url }] : []),
       ]
     : []
+
+const hasSpaceShareId = (value: string | null | undefined): value is string =>
+  Boolean(value && /^[A-Za-z0-9_-]{1,128}$/.test(value))
+
+export const spacePath = (
+  space: unknown,
+  value: unknown,
+  currentShareId?: string | null,
+): string[] => {
+  if (!hasSpaceShareId(typeof space === 'string' ? space : undefined)) return []
+  const parent = space as string
+  if (parent === currentShareId) return []
+  if (typeof value !== 'string' || value.length > 1031) return [parent]
+  const ids = value.split(',')
+  return ids.length <= 8 &&
+    ids.every(hasSpaceShareId) &&
+    new Set(ids).size === ids.length &&
+    ids.at(-1) === parent &&
+    !ids.includes(currentShareId ?? '')
+    ? ids
+    : [parent]
+}
+
+export const memberSpacePath = (ancestors: string[], shareId?: string | null): string[] => {
+  if (!hasSpaceShareId(shareId)) return []
+  const path = [...ancestors, shareId]
+  return path.length <= 8 && new Set(path).size === path.length ? path : [shareId]
+}
+
+export const spaceManageHref = (
+  artifactId: string,
+  spaceShareId?: string | null,
+  path?: string[],
+) => {
+  const canonical = `/artifacts/${encodeURIComponent(artifactId)}`
+  const ids = spacePath(spaceShareId, path?.join(','))
+  if (!ids.length) return canonical
+  const query = new URLSearchParams({ space: ids.at(-1)! })
+  if (path?.length) query.set('space_path', ids.join(','))
+  return `${canonical}?${query}`
+}
+
+export const spaceReaderHref = (
+  memberUrl: string | null | undefined,
+  spaceUrl: string | null | undefined,
+  spaceShareId?: string | null,
+  path?: string[],
+  hints?: Record<string, string>,
+): string | null => {
+  if (!memberUrl) return null
+  try {
+    const homepage = new URL(spaceUrl || memberUrl)
+    const member = new URL(memberUrl, homepage)
+    if (
+      !['https:', 'http:'].includes(homepage.protocol) ||
+      member.origin !== homepage.origin ||
+      !/^\/p\/[A-Za-z0-9_-]+(?:\/pages\/[A-Za-z0-9_-]+)?(?:\/v\/[1-9]\d*)?\/?$/.test(
+        member.pathname,
+      )
+    )
+      return memberUrl
+    const ids = spacePath(spaceShareId, path?.join(','), member.pathname.split('/')[2])
+    const query = new URLSearchParams()
+    for (const key of ['v', 'vs']) {
+      const value = member.searchParams.get(key)
+      if (value && /^[1-9]\d{0,8}$/.test(value)) query.set(key, value)
+    }
+    if (ids.length) {
+      query.set('space', ids.at(-1)!)
+      if (path?.length) query.set('space_path', ids.join(','))
+      for (const [key, value] of Object.entries(spaceViewHints(hints ?? {}))) query.set(key, value)
+    }
+    member.search = query.toString()
+    member.hash = ''
+    return member.href
+  } catch {
+    return memberUrl
+  }
+}
+
+export const readerVersion = (value: unknown): number | undefined => {
+  const number =
+    typeof value === 'number'
+      ? value
+      : typeof value === 'string' && /^[1-9]\d{0,8}$/.test(value)
+        ? Number(value)
+        : NaN
+  return Number.isSafeInteger(number) && number > 0 && number <= 999999999 ? number : undefined
+}
+
+export const spaceViewHints = (raw: Record<string, unknown>): Record<string, string> => {
+  const result: Record<string, string> = {}
+  for (const [key, maximum, minimum] of [
+    ['space_position', 10000000, 0],
+    ['space_offset', 100000, 0],
+    ['space_limit', 100, 1],
+  ] as const) {
+    const input = raw[key]
+    const value = typeof input === 'number' && Number.isSafeInteger(input) ? String(input) : input
+    if (
+      typeof value === 'string' &&
+      /^\d{1,8}$/.test(value) &&
+      Number(value) >= minimum &&
+      Number(value) <= maximum
+    )
+      result[key] = String(Number(value))
+  }
+  if (typeof raw.space_q === 'string' && raw.space_q.length <= 200) result.space_q = raw.space_q
+  return result
+}
 
 export const isTrashed = (artifact: ArtifactDetail) => artifact.status === 'trashed'
 
@@ -127,7 +249,7 @@ export const parseUnified = (unified: string): DiffLine[] => {
     .filter((line) => line.kind !== 'meta' && !(line.kind === 'hunk' && line.gap === 0))
 }
 
-export const foldText = (gap: number) => `⋯ ${gap} unchanged line${gap === 1 ? '' : 's'}`
+export const foldText = (gap: number) => `⋯ ${gap} unchanged ${pluralWord(gap, 'line')}`
 
 export const gateText = (reason: unknown) =>
   reason === 'password'
@@ -151,3 +273,9 @@ export const comparePair = (a: number, b: number): [number, number] => (a < b ? 
 
 export const topicHref = (keyword: string) =>
   `/artifacts?topic=${encodeURIComponent(JSON.stringify(keyword.replace(/\\/g, '\\\\').replace(/,/g, '\\,')))}`
+
+export const retainedSectionOpen = (
+  chosen: Readonly<Record<string, boolean>>,
+  sectionId: string,
+  hash: string,
+): boolean | undefined => chosen[sectionId] ?? (sectionId === hash ? true : undefined)

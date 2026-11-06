@@ -1,3 +1,4 @@
+import '../../randomUuidPolyfill'
 import '../../styles.css'
 import './transcript-items.css'
 import { StrictMode } from 'react'

@@ -14,8 +14,10 @@ Two halves:
 
 from __future__ import annotations
 
+import functools
 import re
 from pathlib import Path
+from urllib.parse import parse_qsl
 
 import pytest
 
@@ -41,13 +43,24 @@ _PUBLIC_PAGES: dict[str, str] = {
 }
 
 
+@functools.cache
 def _spa_only_pages() -> set[str]:
     manifest = routes_document()
-    return {
-        r["path"]
-        for r in manifest["routes"]
-        if r.get("spa") and not r.get("admin", True) and "{" not in r["path"]
-    }
+    return {r["path"] for r in manifest["routes"] if r.get("spa") and "{" not in r["path"]}
+
+
+@functools.cache
+def _settings_area_pages() -> set[str]:
+    from app.api.server_config_layout import AREAS
+
+    return {f"/admin/server-config/{area['id']}" for area in AREAS}
+
+
+@functools.cache
+def _setting_links() -> set[str]:
+    from app.api.server_config_layout import FIELDS, setting_path
+
+    return {setting_path(key) for key in FIELDS}
 
 
 def _auth(token: str) -> dict:
@@ -80,13 +93,19 @@ def test_in_app_links_point_at_live_pages(page):
         _user_facing_page_routes()
         | _spa_only_pages()
         | _admin_nav_paths()
+        | _settings_area_pages()
         | set(ALLOWED_EXTRA_PATHS)
         | set(_PUBLIC_PAGES)
     )
     slugs = {p.slug: p for p in documentation.all_pages()}
     for target in _LINK_RE.findall(page.prose()):
         path, _, anchor = target.partition("#")
-        path = path.split("?", 1)[0].rstrip("/") or "/"
+        path, _, query = path.partition("?")
+        path = path.rstrip("/") or "/"
+        gated = {k for k in documentation.GATED_PATHS if k.startswith(f"{path}?")}
+        for name, value in parse_qsl(query):
+            if any(k.startswith(f"{path}?{name}=") for k in gated):
+                assert f"{path}?{name}={value}" in gated, f"{page.slug}: {target!r} selects no gated tab"
         if path.startswith("/documentation/"):
             slug = path.removeprefix("/documentation/")
             assert slug in slugs or slug == "api", f"{page.slug}: links to unknown docs page {target!r}"
@@ -94,6 +113,8 @@ def test_in_app_links_point_at_live_pages(page):
                 anchors = {documentation._anchor(h) for h in slugs[slug].headings()}
                 assert anchor in anchors, f"{page.slug}: {target!r} — no heading with that anchor"
             continue
+        if anchor.startswith("setting-") and path in _settings_area_pages():
+            assert f"{path}#{anchor}" in _setting_links(), f"{page.slug}: {target!r} names no setting in that area"
         assert path == "/documentation" or path in live, (
             f"{page.slug}: links to {target!r}, which is not a live page. Link the page "
             "that replaced it (retired browse URLs redirect into /library), or drop the link."
@@ -226,28 +247,32 @@ def test_api_page_urls_use_the_public_origin(seeded_app, two_pages, monkeypatch)
 
 
 def test_links_to_a_switched_off_product_page_become_text(docs_dir, monkeypatch):
-    _write(docs_dir, "p", body="Open [Agents](/agents) or the [Library](/library).\n")
-    state = {"on": False}
+    _write(
+        docs_dir,
+        "p",
+        body="Open [Agents](/agents) or the [Library](/library). [Shared](/me/issues?status=open&scope=shared).\n",
+    )
+    state = {"on": False, "reports": True}
     monkeypatch.setitem(documentation.FEATURE_GATES, "agent_profiles", lambda: state["on"])
+    monkeypatch.setitem(documentation.FEATURE_GATES, "issue_participants", lambda: state["on"])
+    monkeypatch.setitem(documentation.FEATURE_GATES, "issue_reports", lambda: state["reports"])
     page = documentation.get_page("p")
     assert page is not None
     assert documentation.page_markdown(page, brand="B", server_url="").startswith(
-        "Open Agents or the [Library](/library)."
+        "Open Agents or the [Library](/library). Shared."
     )
     state["on"] = True
-    assert "[Agents](/agents)" in documentation.page_markdown(page, brand="B", server_url="")
+    rendered = documentation.page_markdown(page, brand="B", server_url="")
+    assert "[Agents](/agents)" in rendered and "[Shared](/me/issues?status=open&scope=shared)" in rendered
+    state["reports"] = False
+    assert "[Shared]" not in documentation.page_markdown(page, brand="B", server_url="")
 
 
 def test_gated_paths_are_live_routes_with_known_gates():
-    flipped = {
-        r["path"]
-        for r in routes_document()["routes"]
-        if r.get("spa") and not r.get("admin", True) and "{" not in r["path"]
-    }
-    live = _user_facing_page_routes() | _spa_only_pages() | flipped
+    live = _user_facing_page_routes() | _spa_only_pages()
     for key, gate in documentation.GATED_PATHS.items():
         assert gate in documentation.FEATURE_GATES, f"{key}: unknown gate {gate!r}"
-        assert key.split("#", 1)[0] in live, f"{key} is not a live signed-in page"
+        assert re.split(r"[?#]", key, maxsplit=1)[0] in live, f"{key} is not a live signed-in page"
 
 
 def test_search_ranks_title_over_body(docs_dir):
@@ -279,7 +304,6 @@ def test_web_index_and_page(seeded_app, two_pages):
         index = client.get(path, headers=_auth(token))
         assert index.status_code == 200
         assert 'id="agnes-spa"' in index.text and 'id="agnes-bootstrap"' in index.text
-    assert client.get("/_legacy/documentation", headers=_auth(token)).status_code == 404
 
     page = client.get("/documentation/getting-started", headers=_auth(token))
     assert page.status_code == 200
@@ -302,6 +326,7 @@ def test_web_requires_auth(seeded_app, two_pages, path):
     assert resp.status_code in (302, 401, 403)
 
 
+@pytest.mark.usefixtures("server_rail")
 def test_account_menu_links_the_documentation(seeded_app):
     resp = seeded_app["client"].get("/skills", headers=_auth(seeded_app["analyst_token"]))
     assert 'href="/documentation">' in resp.text and "<span>Documentation</span></a>" in resp.text

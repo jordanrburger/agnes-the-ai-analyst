@@ -171,7 +171,7 @@ describe('Workflow runs', () => {
     })
     await openRun(/Test/)
     fireEvent.click(await screen.findByRole('button', { name: /notify/i }))
-    expect(await screen.findByText(/Too large to show \(292 KB\)/)).toBeInTheDocument()
+    expect(await screen.findByText(/Too large to show \(293 KB\)/)).toBeInTheDocument()
     expect(screen.getByText(/Live runs still check permissions/)).toBeInTheDocument()
     expect(screen.queryByText('Simulated receipt')).toBeNull()
     fireEvent.click(screen.getByText('Show technical details'))

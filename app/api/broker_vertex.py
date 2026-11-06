@@ -163,6 +163,31 @@ def sanitize_beta_header(value: str) -> tuple[str, tuple[str, ...]]:
     return ", ".join(kept), tuple(dropped)
 
 
+_ADAPTIVE_THINKING_UNSUPPORTED_KEYS = ("display", "block_binding")
+
+
+def _drop_unsupported_thinking_fields(body: dict[str, Any]) -> bool:
+    thinking = body.get("thinking")
+    if not isinstance(thinking, dict) or thinking.get("type") != "adaptive":
+        return False
+    dropped = [key for key in _ADAPTIVE_THINKING_UNSUPPORTED_KEYS if key in thinking]
+    for key in dropped:
+        del thinking[key]
+    return bool(dropped)
+
+
+def strip_unsupported_thinking_fields(raw_body: bytes) -> bytes:
+    if b'"adaptive"' not in raw_body and b"\\u" not in raw_body:
+        return raw_body
+    try:
+        body = json.loads(raw_body)
+    except (ValueError, TypeError, RecursionError):
+        return raw_body
+    if not isinstance(body, dict) or not _drop_unsupported_thinking_fields(body):
+        return raw_body
+    return json.dumps(body).encode("utf-8")
+
+
 def _hoist_message_output_config(body: dict[str, Any]) -> None:
     messages = body.get("messages")
     if not isinstance(messages, list):
@@ -212,6 +237,7 @@ def messages_to_vertex(raw_body: bytes, project_id: str, region: str) -> tuple[s
         raise ValueError("model contains characters not allowed in a Vertex model id")
     body.setdefault("anthropic_version", VERTEX_ANTHROPIC_VERSION)
     _hoist_message_output_config(body)
+    _drop_unsupported_thinking_fields(body)
     verb = "streamRawPredict" if body.get("stream") is True else "rawPredict"
     target = VertexTarget(project=project_id, location=(region or "").strip().lower(), model=vertex_model, verb=verb)
     return target.upstream_path, json.dumps(body).encode("utf-8"), model
@@ -236,6 +262,7 @@ def count_tokens_to_vertex(raw_body: bytes, project_id: str, region: str) -> tup
     body["model"] = to_vertex_model_id(model)
     body.setdefault("anthropic_version", VERTEX_ANTHROPIC_VERSION)
     _hoist_message_output_config(body)
+    _drop_unsupported_thinking_fields(body)
     target = VertexTarget(
         project=project_id,
         location=(region or "").strip().lower(),

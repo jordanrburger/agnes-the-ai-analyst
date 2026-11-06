@@ -21,6 +21,7 @@ import {
   chatErrorCopy,
   forbiddenCopy,
   HISTORY_COPY,
+  isReadOnlyKind,
   OFFLINE_ANSWER_COPY,
   OFFLINE_APPROVAL_COPY,
   HISTORY_RETRY_WAIT,
@@ -58,6 +59,7 @@ import {
   TURN_OUTCOME_COPY,
   turnStateReconcileAction,
   type StopEntry,
+  frameLine,
 } from './turnStatus'
 import { createTurnWatcher, type TurnWatcher } from './turnWatcher'
 
@@ -110,8 +112,8 @@ export interface ChatSession {
   hasOlder: boolean
   toolsNote: ToolsSnapshot | null
   loadOlder: () => void
-  send: (text: string, taken?: TakenAttachments, context?: ComposerContext) => void
-  localExchange: (text: string, reply: string) => void
+  send: (text: string, taken?: TakenAttachments, context?: ComposerContext, reuse?: string) => void
+  localExchange: (text: string, reply: string) => string
   localReply: (text: string) => void
   ensureChat: () => Promise<string>
   reconcile: (chatId: string) => Promise<boolean>
@@ -583,6 +585,7 @@ export const useChatSession = ({
       },
       onRefused: (error) => handlers.current.handleAccess(error),
       onTurn: (inFlight) => dispatch({ type: 'turn', inFlight }),
+      onConnected: (inFlight) => dispatch({ type: 'connected', inFlight }),
       onReadOnly: (text) => dispatch({ type: 'readOnly', text }),
     })
     holder.stream = stream
@@ -649,6 +652,8 @@ export const useChatSession = ({
         handleTurnState(frame)
         break
     }
+    const status = frameLine(frame)
+    if (status) setLine(status)
     live.current.onFrame?.(frame)
     dispatch({ type: 'frame', frame, now: Date.now(), brand: live.current.brand })
   }
@@ -930,8 +935,9 @@ export const useChatSession = ({
       text: string,
       taken: TakenAttachments = EMPTY_TAKEN,
       context: ComposerContext = EMPTY_CONTEXT,
+      reuse?: string,
     ) => {
-      const clientMsgId = newClientMsgId()
+      const clientMsgId = reuse ?? newClientMsgId()
       live.current.journeys.start('chat_first_token')
       const begin = (body: string, extras: TakenAttachments) => {
         if (extras.uploads.length > 0 || extras.artifacts.length > 0)
@@ -940,6 +946,7 @@ export const useChatSession = ({
         dispatch({
           type: 'send',
           clientMsgId,
+          ...(reuse ? { reuse: true } : {}),
           text: body,
           at: new Date().toISOString(),
           artifacts: extras.artifacts.map(artifactLabel),
@@ -1066,10 +1073,11 @@ export const useChatSession = ({
     if (Date.now() - last < PREWARM_GAP_MS) return
     prewarmed.current.set(id, Date.now())
     live.current.client.prepare(id).catch((error: unknown) => {
-      if (errorCode(error) === 'session_plugins_changed') {
+      const code = errorCode(error)
+      if (isReadOnlyKind(code)) {
         dispatch({
           type: 'readOnly',
-          text: chatErrorCopy(live.current.brand, '', 'session_plugins_changed'),
+          text: chatErrorCopy(live.current.brand, '', code),
         })
         return
       }
@@ -1078,13 +1086,15 @@ export const useChatSession = ({
   }, [])
 
   const localExchange = useCallback((text: string, reply: string) => {
+    const clientMsgId = newClientMsgId()
     dispatch({
       type: 'localExchange',
-      clientMsgId: newClientMsgId(),
+      clientMsgId,
       text,
       reply,
       at: new Date().toISOString(),
     })
+    return clientMsgId
   }, [])
 
   const localReply = useCallback((text: string) => {

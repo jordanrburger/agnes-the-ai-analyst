@@ -203,7 +203,7 @@ def _seed_usage_events(**age_in_days_by_id: int) -> None:
 def _usage_event_ids() -> set[str]:
     from src.repositories import usage_repo
 
-    columns, rows = usage_repo().export_events({})
+    columns, rows = usage_repo().export_events({}, timeout_ms=60_000)
     return {row[columns.index("id")] for row in rows}
 
 

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
+import { statusMessage } from '../../api/errorMessages'
 import {
   addGroup,
+  addPerson,
   applyAct,
   audienceCount,
   availableGroups,
@@ -10,7 +12,11 @@ import {
   desiredGroupIds,
   needsSharingSave,
   newModel,
+  peopleBody,
+  removePerson,
   savedToast,
+  setPersonLevel,
+  sharingSaveError,
 } from './model'
 
 const GROUPS = [
@@ -128,5 +134,66 @@ describe('the count beside Who can use it', () => {
 
   it('says nothing when nobody has it', () => {
     expect(audienceCount(newModel(template, GROUPS, { group_ids: [] }))).toBe('')
+  })
+})
+
+describe('direct people in the artifact dialog', () => {
+  const PEOPLE = {
+    group_ids: [],
+    users: [{ user_id: 'u1', email: 'ana@x.io', name: 'Ana', level: 'contribute' }],
+  }
+  const own = (editPeople: boolean) =>
+    newModel({ resourceType: 'artifact', resourceId: 'x1', editPeople }, GROUPS, PEOPLE)
+
+  it('counts them beside Who can see it', () => {
+    expect(audienceCount(own(true))).toBe('1 person')
+    expect(audienceCount(removePerson(own(true), 'u1'))).toBe('')
+  })
+
+  it('lists them once, as editable people, when the dialog edits people', () => {
+    expect(buildRows(own(true)).some((r) => r.id === 'user:u1')).toBe(false)
+    expect(own(true).people).toEqual([
+      { id: 'u1', email: 'ana@x.io', name: 'Ana', level: 'contribute' },
+    ])
+  })
+
+  it('keeps the locked row where the dialog cannot edit people', () => {
+    expect(buildRows(own(false)).find((r) => r.id === 'user:u1')).toMatchObject({
+      kind: 'locked',
+      name: 'Ana',
+    })
+  })
+
+  it('counts adds, role changes and removals as unsaved changes', () => {
+    const m = own(true)
+    expect(changeSummary(m).dirty).toBe(false)
+    const added = addPerson(m, { id: 'u2', email: 'bo@x.io', name: 'Bo', level: 'read' })
+    expect(changeSummary(added)).toMatchObject({ dirty: true, text: 'Saving adds 1 person.' })
+    expect(needsSharingSave(added)).toBe(true)
+    const changed = setPersonLevel(m, 'u1', 'manage')
+    expect(changeSummary(changed).text).toBe('Saving changes the role of 1 person.')
+    const removed = removePerson(m, 'u1')
+    expect(changeSummary(removed).text).toBe('Saving removes 1 person. Only you will see it.')
+    expect(changeSummary(setPersonLevel(changed, 'u1', 'contribute')).dirty).toBe(false)
+  })
+
+  it('sends every kept person with their role', () => {
+    const m = setPersonLevel(
+      addPerson(own(true), { id: 'u2', email: 'bo@x.io', name: 'Bo', level: 'read' }),
+      'u2',
+      'contribute',
+    )
+    expect(peopleBody(m)).toEqual([
+      { email: 'ana@x.io', level: 'contribute' },
+      { email: 'bo@x.io', level: 'contribute' },
+    ])
+    expect(peopleBody(own(true))).toBeNull()
+  })
+})
+
+describe('sharing save refusal', () => {
+  it.each([true, false])('sends an expired session to sign in again (agent=%s)', (agent) => {
+    expect(sharingSaveError(401, undefined, agent)).toBe(statusMessage(401))
+    expect(sharingSaveError(500, undefined, agent)).not.toBe(statusMessage(401))
   })
 })

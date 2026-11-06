@@ -99,8 +99,9 @@ class TestAuthLogin:
     def test_login_password_mode(self, monkeypatch):
         """--password keeps the terminal-only email+password path."""
         monkeypatch.setenv("AGNES_SERVER", "https://example.test")
-        resp = _make_response(200, {"access_token": "tokP", "email": "bob@example.com"})
-        with patch("cli.commands.auth.api_post", return_value=resp) as mock_post:
+        session = _make_response(200, {"access_token": "sessionJWT", "email": "bob@example.com"})
+        pat = _make_response(201, {"id": "pat-1", "token": "patJWT"})
+        with patch("cli.commands.auth.api_post", side_effect=[session, pat]) as mock_post:
             with patch("cli.commands.auth.save_token") as mock_save:
                 result = runner.invoke(
                     app,
@@ -108,9 +109,30 @@ class TestAuthLogin:
                     input="bob@example.com\nhunter2\n",
                 )
         assert result.exit_code == 0, result.output
-        mock_save.assert_called_once_with("tokP", "bob@example.com")
-        assert mock_post.call_args[0][0] == "/auth/token"
-        assert mock_post.call_args[1]["json"] == {"email": "bob@example.com", "password": "hunter2"}
+        mock_save.assert_called_once_with("patJWT", "bob@example.com")
+        login_call, mint_call = mock_post.call_args_list
+        assert login_call[0][0] == "/auth/token"
+        assert login_call[1]["json"] == {"email": "bob@example.com", "password": "hunter2"}
+        assert mint_call[0][0] == "/auth/tokens"
+        assert mint_call[1]["headers"] == {"Authorization": "Bearer sessionJWT"}
+        assert mint_call[1]["json"]["expires_in_days"] == 30
+
+    def test_login_password_mode_fails_when_no_personal_token_is_minted(self, monkeypatch):
+        monkeypatch.setenv("AGNES_SERVER", "https://example.test")
+        session = _make_response(200, {"access_token": "sessionJWT", "email": "bob@example.com"})
+        refused = _make_response(403, {"detail": "interactive_session_required"})
+        with (
+            patch("cli.commands.auth.api_post", side_effect=[session, refused]),
+            patch("cli.commands.auth.save_token") as mock_save,
+        ):
+            result = runner.invoke(
+                app,
+                ["auth", "login", "--password"],
+                input="bob@example.com\nhunter2\n",
+            )
+        assert result.exit_code == 1
+        mock_save.assert_not_called()
+        assert "could not create a personal access token" in result.output
 
     def test_login_password_mode_invalid_credentials(self, monkeypatch):
         """Bad password creds exit with error under --password."""
@@ -232,8 +254,9 @@ class TestAuthLogin:
     def test_login_password_persists_server_after_success(self, tmp_path, monkeypatch):
         """The --password path persists too — one behavior on both doors."""
         monkeypatch.delenv("AGNES_SERVER", raising=False)
-        resp = _make_response(200, {"access_token": "tokP", "email": "bob@example.com"})
-        with patch("cli.commands.auth.api_post", return_value=resp), patch("cli.commands.auth.save_token"):
+        session = _make_response(200, {"access_token": "tokP", "email": "bob@example.com"})
+        pat = _make_response(201, {"id": "pat-1", "token": "patJWT"})
+        with patch("cli.commands.auth.api_post", side_effect=[session, pat]), patch("cli.commands.auth.save_token"):
             result = runner.invoke(
                 app,
                 ["auth", "login", "--password", "--server", "https://pw.example.com"],
@@ -485,6 +508,12 @@ class TestAuthImportToken:
         # from group memberships server-side). It does record the server the
         # token was issued for, so `get_token()` never sends it elsewhere.
         assert data == {"access_token": token, "email": "bob@example.com", "server": "http://example.test"}
+
+    def test_import_token_refused_before_saving_the_server(self, tmp_path):
+        result = runner.invoke(app, ["auth", "import-token", "--token", "not-a-jwt", "--server", "http://example.test"])
+
+        assert result.exit_code == 1
+        assert not (tmp_path / "config" / "config.yaml").exists()
 
     def test_import_token_asks_for_the_token_without_echo_when_omitted(self, tmp_path, monkeypatch):
         monkeypatch.setenv("AGNES_SERVER", "http://example.test")
@@ -795,6 +824,8 @@ def test_da_login_sends_password(monkeypatch):
     captured = {}
 
     def fake_post(path, json=None, **kwargs):
+        if path == "/auth/tokens":
+            return httpx.Response(201, json={"id": "pat-1", "token": "patJWT"})
         captured["path"] = path
         captured["json"] = json
         return httpx.Response(

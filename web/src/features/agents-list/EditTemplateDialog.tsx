@@ -153,7 +153,17 @@ export function EditTemplateDialog({
           <Button variant="invisible" onClick={onCancel} disabled={busy}>
             Cancel
           </Button>
-          <Button onClick={() => onSave(changes)} disabled={busy || !valid || !dirty}>
+          <Button
+            onClick={() => onSave(changes)}
+            disabled={busy}
+            disabledReason={
+              !valid
+                ? 'Enter a name and a description.'
+                : !dirty
+                  ? 'Nothing to save yet.'
+                  : undefined
+            }
+          >
             {busy ? 'Saving…' : 'Save'}
           </Button>
         </>

@@ -3,9 +3,10 @@ from __future__ import annotations
 import json
 import logging
 import uuid
+from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
@@ -51,6 +52,7 @@ _FILLABLE = (
 _PARTITIONED = frozenset({"client_session_events", "telemetry_batches"})
 _PARTITION_FORMAT = {"client_session_events": "%Y_%m", "telemetry_batches": "%Y_%m_%d"}
 _DROP_LOCK_TIMEOUT = "5s"
+_IDENTITY_SEEN_REFRESH = timedelta(minutes=5)
 _PURGE_LOCK_TIMEOUT_SECONDS = 5
 _PURGE_LOCK_TIMEOUT_MAX_SECONDS = 600
 _LOCK_NOT_AVAILABLE = "55P03"
@@ -128,6 +130,45 @@ class SessionOwnerConflict(Exception):
         self.new_user_id = new_user_id
 
 
+@dataclass(frozen=True)
+class GroupEntry:
+    client: str
+    client_session_id: str
+    events: tuple[SessionEvent, ...]
+    owner: Owner | None
+    claimant: str | None
+    os_type: str | None
+    folder: str | None
+    received_at: datetime
+
+
+@dataclass(frozen=True)
+class PrivateMarksLock:
+    client_session_ids: frozenset[str]
+
+
+@dataclass(frozen=True)
+class GroupOutcome:
+    session_id: str | None
+    private: bool
+    conflict: bool
+
+
+@dataclass
+class _GroupSession:
+    id: str
+    part: date
+    owner: Owner
+    folder: str | None
+    awaiting_creation: bool
+    os_type: str | None = None
+    received_at: datetime | None = None
+    owner_changed: bool = False
+    appended: bool = False
+    rows: dict[str, dict[str, Any]] = field(default_factory=dict)
+    refs: set[str] = field(default_factory=set)
+
+
 def _month(day: date) -> tuple[date, date]:
     lower = day.replace(day=1)
     upper = date(lower.year + (lower.month == 12), lower.month % 12 + 1, 1)
@@ -194,6 +235,13 @@ def identity_of(owner_source: str | None, owner_user_id: str | None) -> str:
     if owner_source in ASSIGNED_SOURCES:
         return "assigned"
     return "unassigned"
+
+
+def _lock_identities(conn: Connection, identity_ids: Sequence[str]) -> None:
+    conn.execute(
+        sa.text("select id from client_identities where id = any(:ids) order by kind, value, id for update"),
+        {"ids": list(identity_ids)},
+    ).all()
 
 
 def _email_identities(conn: Connection, email: str) -> list[str]:
@@ -354,6 +402,129 @@ _FILL_EVENT = _with_attrs(
         + " or (:attrs || attrs) is distinct from attrs) returning 1"
     )
 )
+_ROW_TYPES = {
+    "part": "date",
+    "session_id": "text",
+    "event_key": "text",
+    "source": "text",
+    "received_at": "timestamptz",
+    "occurred_at": "timestamptz",
+    "rank": "smallint",
+    "seq": "bigint",
+    "kind": "text",
+    "model": "text",
+    "input_tokens": "bigint",
+    "output_tokens": "bigint",
+    "cache_read_tokens": "bigint",
+    "cache_write_tokens": "bigint",
+    "agent": "text",
+    "tool_name": "text",
+    "ref": "text",
+    "is_error": "boolean",
+    "attrs": "jsonb",
+    "content": "text",
+}
+_EVENT_RECORD = ", ".join(f"{c} {_ROW_TYPES[c]}" for c in _ROW_COLUMNS)
+_GROUP_UPSERT_EVENTS = sa.text(
+    f"with v as materialized (select * from jsonb_to_recordset(cast(:rows as jsonb)) as x({_EVENT_RECORD})), "
+    f"inserted as (insert into client_session_events ({', '.join(_ROW_COLUMNS)}) "
+    f"select {', '.join(_ROW_COLUMNS)} from v order by session_id, event_key "
+    "on conflict (part, session_id, event_key) do nothing returning session_id), "
+    "filled as (update client_session_events e set "
+    + ", ".join(f"{c} = coalesce(e.{c}, v.{c})" for c in _FILLABLE)
+    + ", attrs = v.attrs || e.attrs from v where e.part = cast(:part as date) and e.session_id = v.session_id "
+    "and e.event_key = v.event_key and e.source <> 'file' and ("
+    + " or ".join(f"coalesce(e.{c}, v.{c}) is distinct from e.{c}" for c in _FILLABLE)
+    + " or (v.attrs || e.attrs) is distinct from e.attrs) returning e.session_id) "
+    "select 'inserted', session_id from inserted union all select 'filled', session_id from filled"
+)
+_GROUP_ANCHOR = sa.text(
+    "update client_session_events c set occurred_at = p.occurred_at "
+    "from jsonb_to_recordset(cast(:items as jsonb)) as v(session_id text, refs text[]), client_session_events p "
+    "where c.part = cast(:part as date) and p.part = cast(:part as date) and c.session_id = v.session_id "
+    "and p.session_id = v.session_id and c.ref = p.ref and c.ref = any(v.refs) and p.ref = any(v.refs) "
+    "and c.source = 'telemetry' and c.occurred_at <> p.occurred_at and ((c.kind = 'response' and p.kind = 'usage') "
+    "or (c.kind = 'tool_result' and p.kind = 'tool_call')) returning c.session_id"
+)
+_GROUP_INSERT_SESSIONS = sa.text(
+    "insert into client_sessions (id, client, client_session_id, part, owner_user_id, owner_source, "
+    "identity_id, os_type, first_received_at, last_received_at) "
+    "select id, client, client_session_id, part, owner_user_id, owner_source, identity_id, os_type, now, now "
+    "from jsonb_to_recordset(cast(:rows as jsonb)) as x(id text, client text, client_session_id text, part date, "
+    "owner_user_id text, owner_source text, identity_id text, os_type text, now timestamptz) "
+    "order by client, client_session_id on conflict (client, client_session_id) do nothing "
+    "returning client, client_session_id"
+)
+_GROUP_SESSIONS = (
+    "select s.id, s.client, s.client_session_id, s.part, s.owner_user_id, s.owner_source, s.identity_id, s.folder "
+    "from client_sessions s "
+    "join unnest(cast(:clients as text[]), cast(:ids as text[])) as k(client, client_session_id) "
+    "on s.client = k.client and s.client_session_id = k.client_session_id "
+    "order by s.client, s.client_session_id"
+)
+_GROUP_UPDATE_SESSIONS = sa.text(
+    "update client_sessions s set last_received_at = greatest(s.last_received_at, v.now), "
+    "revision = s.revision + v.bump, events = s.events + v.delta, "
+    "first_event_at = (select min(e.occurred_at) from client_session_events e "
+    "where e.part = s.part and e.session_id = s.id), "
+    "last_event_at = (select max(e.occurred_at) from client_session_events e "
+    "where e.part = s.part and e.session_id = s.id), "
+    "has_telemetry = true, last_telemetry_at = greatest(s.last_telemetry_at, v.now), "
+    "owner_user_id = v.owner_user_id, owner_source = v.owner_source, identity_id = v.identity_id, "
+    "os_type = coalesce(s.os_type, v.os_type), folder = v.folder, projection_full = s.projection_full or v.rebuild "
+    "from jsonb_to_recordset(cast(:rows as jsonb)) as v(id text, now timestamptz, bump int, delta int, "
+    "owner_user_id text, owner_source text, identity_id text, os_type text, folder text, rebuild boolean) "
+    "where s.id = v.id"
+)
+_INSERT_BATCH = sa.text(
+    "insert into telemetry_batches (received_on, received_at, signal, token_id, owner_user_id, body, session_refs) "
+    "values (:day, :at, :signal, :token, :owner, :body, :refs)"
+)
+
+
+def _jsonb(rows: Sequence[Mapping[str, Any]]) -> str:
+    def encode(value: Any) -> str:
+        if isinstance(value, datetime | date):
+            return value.isoformat()
+        raise TypeError(f"{type(value).__name__} has no jsonb form")
+
+    return json.dumps(list(rows), default=encode)
+
+
+def _fold_event(rows: dict[str, dict[str, Any]], row: dict[str, Any]) -> None:
+    prior = rows.get(row["event_key"])
+    if prior is None:
+        rows[row["event_key"]] = row
+        return
+    for column in _FILLABLE:
+        if prior[column] is None:
+            prior[column] = row[column]
+    prior["attrs"] = {**row["attrs"], **prior["attrs"]}
+
+
+def _batch_params(batch: Mapping[str, Any]) -> dict[str, Any]:
+    at = _utc(batch["received_at"])
+    return {
+        "day": at.date(),
+        "at": at,
+        "signal": batch["signal"],
+        "token": batch["token_id"],
+        "owner": batch["owner_user_id"],
+        "body": batch["body"],
+        "refs": sorted(set(batch["session_refs"])),
+    }
+
+
+def _claim_outcome(
+    entry: GroupEntry, marks: set[str], session: _GroupSession | None, row: Mapping[str, Any] | None
+) -> GroupOutcome:
+    if session is not None and not session.awaiting_creation:
+        holder, session_id = session.owner.user_id, session.id
+    elif session is None and row is not None:
+        holder, session_id = row["owner_user_id"], row["id"]
+    else:
+        holder, session_id = None, None
+    return GroupOutcome(session_id, bool(marks & ({entry.claimant, holder} - {None})), False)
 
 
 def _event_row(event: SessionEvent, part: date, sid: str, source: str, now: datetime) -> dict[str, Any]:
@@ -452,33 +623,51 @@ class ClientSessionsPgRepository:
         body: bytes,
         session_refs: Sequence[str],
     ) -> None:
-        at = _utc(received_at)
         conn.execute(
-            sa.text(
-                "insert into telemetry_batches "
-                "(received_on, received_at, signal, token_id, owner_user_id, body, session_refs) "
-                "values (:day, :at, :signal, :token, :owner, :body, :refs)"
+            _INSERT_BATCH,
+            _batch_params(
+                {
+                    "received_at": received_at,
+                    "signal": signal,
+                    "token_id": token_id,
+                    "owner_user_id": owner_user_id,
+                    "body": body,
+                    "session_refs": session_refs,
+                }
             ),
-            {
-                "day": at.date(),
-                "at": at,
-                "signal": signal,
-                "token": token_id,
-                "owner": owner_user_id,
-                "body": body,
-                "refs": sorted(set(session_refs)),
-            },
         )
 
-    def lock_private_marks_in(self, conn: Connection, client_session_ids: Sequence[str]) -> None:
-        keys = conn.execute(
-            sa.text("select distinct hashtext(s) from unnest(cast(:ids as text[])) as s order by 1"),
-            {"ids": list(client_session_ids)},
-        ).scalars()
-        for key in list(keys):
+    def insert_batches_in(self, conn: Connection, batches: Sequence[Mapping[str, Any]]) -> None:
+        if batches:
+            conn.execute(_INSERT_BATCH, [_batch_params(batch) for batch in batches])
+
+    def lock_private_marks_in(self, conn: Connection, client_session_ids: Sequence[str]) -> PrivateMarksLock:
+        ids = frozenset(client_session_ids)
+        conn.execute(
+            sa.text(
+                "select pg_advisory_xact_lock(:ns, k) from "
+                "(select distinct hashtext(s) as k from unnest(cast(:ids as text[])) as s) as keys order by k"
+            ),
+            {"ns": _PRIVATE_LOCK_NAMESPACE, "ids": sorted(ids)},
+        )
+        return PrivateMarksLock(ids)
+
+    def user_by_email_in(self, conn: Connection, email: str) -> dict[str, Any] | None:
+        row = (
             conn.execute(
-                sa.text("select pg_advisory_xact_lock(:ns, :key)"), {"ns": _PRIVATE_LOCK_NAMESPACE, "key": key}
+                sa.text(
+                    "select * from users where lower(email) = lower(:email) order by created_at nulls last, id limit 1"
+                ),
+                {"email": email},
             )
+            .mappings()
+            .first()
+        )
+        return dict(row) if row else None
+
+    def user_by_id_in(self, conn: Connection, user_id: str) -> dict[str, Any] | None:
+        row = conn.execute(sa.text("select * from users where id = :id"), {"id": user_id}).mappings().first()
+        return dict(row) if row else None
 
     def session_row_id_in(self, conn: Connection, client: str, client_session_id: str) -> str | None:
         return conn.execute(
@@ -505,17 +694,43 @@ class ClientSessionsPgRepository:
             return False
         return bool(markers & ({*user_ids, self.session_owner_in(conn, client, client_session_id)} - {None}))
 
-    def upsert_identity_in(self, conn: Connection, identity: Any, seen_at: datetime) -> tuple[str, str | None]:
-        row = conn.execute(
+    def upsert_identity_in(
+        self, conn: Connection, identity: Any, seen_at: datetime, later: Sequence[datetime] = ()
+    ) -> tuple[str, str | None]:
+        at = _utc(seen_at)
+        known = conn.execute(
             sa.text(
-                "insert into client_identities (id, kind, value, first_seen_at, last_seen_at) "
-                "values (:id, :kind, :value, :at, :at) "
-                "on conflict (kind, value) do update set last_seen_at = greatest(client_identities.last_seen_at, excluded.last_seen_at) "
-                "returning id, user_id"
+                "select id, user_id, last_seen_at from client_identities "
+                "where kind = :kind and value = :value for key share"
             ),
-            {"id": str(uuid.uuid4()), "kind": identity.kind, "value": identity.value, "at": _utc(seen_at)},
-        ).one()
-        return row.id, row.user_id
+            {"kind": identity.kind, "value": identity.value},
+        ).first()
+        if known is None:
+            known = conn.execute(
+                sa.text(
+                    "insert into client_identities (id, kind, value, first_seen_at, last_seen_at) "
+                    "values (:id, :kind, :value, :at, :at) "
+                    "on conflict (kind, value) do update set last_seen_at = greatest(client_identities.last_seen_at, excluded.last_seen_at) "
+                    "returning id, user_id, last_seen_at"
+                ),
+                {"id": str(uuid.uuid4()), "kind": identity.kind, "value": identity.value, "at": at},
+            ).one()
+            sightings = [_utc(when) for when in later]
+        else:
+            sightings = [at, *(_utc(when) for when in later)]
+        seen = known.last_seen_at
+        for when in sightings:
+            if seen is None or seen < when - _IDENTITY_SEEN_REFRESH:
+                seen = when if seen is None else max(seen, when)
+        if seen != known.last_seen_at:
+            conn.execute(
+                sa.text(
+                    "update client_identities set last_seen_at = greatest(last_seen_at, :at) "
+                    "where id = (select id from client_identities where id = :id for no key update skip locked)"
+                ),
+                {"id": known.id, "at": seen},
+            )
+        return known.id, known.user_id
 
     def append_in(
         self,
@@ -660,7 +875,7 @@ class ClientSessionsPgRepository:
             sa.text(
                 "update client_sessions set last_received_at = greatest(last_received_at, :now), "
                 "revision = revision + :bump, "
-                "events = (select count(*) from client_session_events where part = :p and session_id = :sid), "
+                "events = events + :delta, "
                 "first_event_at = (select min(occurred_at) from client_session_events "
                 "where part = :p and session_id = :sid), "
                 "last_event_at = (select max(occurred_at) from client_session_events "
@@ -675,6 +890,7 @@ class ClientSessionsPgRepository:
             {
                 "now": now,
                 "bump": 1 if changed else 0,
+                "delta": inserted - removed,
                 "rebuild": rebuild,
                 "p": part,
                 "sid": sid,
@@ -725,6 +941,189 @@ class ClientSessionsPgRepository:
             {"p": part, "sid": sid, "refs": refs},
         ).rowcount
 
+    def append_group_in(
+        self, conn: Connection, marks: PrivateMarksLock, entries: Sequence[GroupEntry]
+    ) -> tuple[list[GroupOutcome], list[str]]:
+        keys = sorted({(entry.client, entry.client_session_id) for entry in entries})
+        unlocked = {client_session_id for _, client_session_id in keys} - marks.client_session_ids
+        if unlocked:
+            raise ValueError(f"private marks of {sorted(unlocked)} are not locked in this transaction")
+        markers = self._private_markers_of(conn, sorted({client_session_id for _, client_session_id in keys}))
+        creators: dict[tuple[str, str], GroupEntry] = {}
+        for entry in entries:
+            if entry.events:
+                creators.setdefault((entry.client, entry.client_session_id), entry)
+        created = self._insert_group_sessions(conn, creators)
+        sessions = {
+            key: _GroupSession(
+                id=row["id"],
+                part=row["part"],
+                owner=Owner(row["owner_user_id"], row["owner_source"], row["identity_id"]),
+                folder=row["folder"],
+                awaiting_creation=key in created,
+            )
+            for key, row in self._group_sessions(conn, sorted(creators), lock=True).items()
+        }
+        others = self._group_sessions(conn, [key for key in keys if key not in creators], lock=False)
+        theirs: dict[tuple[str, str], bool] = {}
+        outcomes = []
+        for entry in entries:
+            key = (entry.client, entry.client_session_id)
+            marks = markers.get(entry.client_session_id, set())
+            if entry.events:
+                outcomes.append(self._append_group_entry(conn, entry, marks, sessions[key], theirs))
+            else:
+                outcomes.append(_claim_outcome(entry, marks, sessions.get(key), others.get(key)))
+        active = sorted((session for session in sessions.values() if session.appended), key=lambda s: s.id)
+        inserted, touched = self._upsert_group_events(conn, active)
+        touched.update(self._anchor_group(conn, active))
+        changed = [session.id for session in active if touched[session.id] or session.owner_changed]
+        if active:
+            conn.execute(
+                _GROUP_UPDATE_SESSIONS,
+                {
+                    "rows": _jsonb(
+                        [
+                            {
+                                "id": session.id,
+                                "now": session.received_at,
+                                "bump": 1 if session.id in changed else 0,
+                                "delta": inserted[session.id],
+                                "owner_user_id": session.owner.user_id,
+                                "owner_source": session.owner.source,
+                                "identity_id": session.owner.identity_id,
+                                "os_type": session.os_type,
+                                "folder": session.folder,
+                                "rebuild": session.owner_changed,
+                            }
+                            for session in active
+                        ]
+                    )
+                },
+            )
+        return outcomes, changed
+
+    def _append_group_entry(
+        self,
+        conn: Connection,
+        entry: GroupEntry,
+        marks: set[str],
+        session: _GroupSession,
+        theirs: dict[tuple[str, str], bool],
+    ) -> GroupOutcome:
+        current = session.owner
+        created = session.awaiting_creation
+        session.awaiting_creation = False
+        claimant = entry.owner.user_id if entry.owner else None
+        identity_is_theirs = False
+        if current.user_id is None and current.identity_id and claimant:
+            pair = (current.identity_id, claimant)
+            if pair not in theirs:
+                theirs[pair] = _identity_is_theirs(conn, *pair)
+            identity_is_theirs = theirs[pair]
+        try:
+            resolved = _resolve_owner(
+                entry.client,
+                entry.client_session_id,
+                current,
+                entry.owner,
+                created=created,
+                identity_is_theirs=identity_is_theirs,
+            )
+        except SessionOwnerConflict as conflict:
+            involved = {conflict.current_user_id, conflict.new_user_id, current.user_id} - {None}
+            return GroupOutcome(session.id, bool(marks & involved), True)
+        private = resolved.user_id is not None and resolved.user_id in marks
+        events = [_private_event(event) for event in entry.events] if private else list(entry.events)
+        received_at = _utc(entry.received_at)
+        session.owner_changed = session.owner_changed or resolved != current
+        session.owner = resolved
+        session.folder = None if private else (session.folder if session.folder is not None else entry.folder)
+        session.os_type = session.os_type if session.os_type is not None else entry.os_type
+        session.received_at = received_at if session.received_at is None else max(session.received_at, received_at)
+        for event in events:
+            _fold_event(session.rows, _event_row(event, session.part, session.id, "telemetry", received_at))
+        session.refs.update(event.ref for event in events if event.ref)
+        session.appended = True
+        return GroupOutcome(session.id, private, False)
+
+    def _private_markers_of(self, conn: Connection, client_session_ids: Sequence[str]) -> dict[str, set[str]]:
+        markers: dict[str, set[str]] = {}
+        for client_session_id, user_id in conn.execute(
+            sa.text(
+                "select client_session_id, user_id from private_client_sessions "
+                "where client_session_id = any(cast(:ids as text[]))"
+            ),
+            {"ids": list(client_session_ids)},
+        ).all():
+            markers.setdefault(client_session_id, set()).add(user_id)
+        return markers
+
+    def _insert_group_sessions(
+        self, conn: Connection, creators: Mapping[tuple[str, str], GroupEntry]
+    ) -> set[tuple[str, str]]:
+        if not creators:
+            return set()
+        rows = [
+            {
+                "id": str(uuid.uuid4()),
+                "client": client,
+                "client_session_id": client_session_id,
+                "part": _month(_utc(entry.received_at).date())[0],
+                "owner_user_id": entry.owner.user_id if entry.owner else None,
+                "owner_source": entry.owner.source if entry.owner else None,
+                "identity_id": entry.owner.identity_id if entry.owner else None,
+                "os_type": entry.os_type,
+                "now": _utc(entry.received_at),
+            }
+            for (client, client_session_id), entry in sorted(creators.items())
+        ]
+        return {
+            (row.client, row.client_session_id)
+            for row in conn.execute(_GROUP_INSERT_SESSIONS, {"rows": _jsonb(rows)}).all()
+        }
+
+    def _group_sessions(
+        self, conn: Connection, keys: Sequence[tuple[str, str]], *, lock: bool
+    ) -> dict[tuple[str, str], Mapping[str, Any]]:
+        if not keys:
+            return {}
+        rows = (
+            conn.execute(
+                sa.text(_GROUP_SESSIONS + (" for update of s" if lock else "")),
+                {"clients": [client for client, _ in keys], "ids": [sid for _, sid in keys]},
+            )
+            .mappings()
+            .all()
+        )
+        return {(row["client"], row["client_session_id"]): row for row in rows}
+
+    def _upsert_group_events(
+        self, conn: Connection, sessions: Sequence[_GroupSession]
+    ) -> tuple[Counter[str], Counter[str]]:
+        inserted: Counter[str] = Counter()
+        touched: Counter[str] = Counter()
+        by_part: dict[date, list[dict[str, Any]]] = {}
+        for session in sessions:
+            by_part.setdefault(session.part, []).extend(session.rows.values())
+        for part, rows in sorted(by_part.items()):
+            for outcome, session_id in conn.execute(_GROUP_UPSERT_EVENTS, {"part": part, "rows": _jsonb(rows)}).all():
+                touched[session_id] += 1
+                if outcome == "inserted":
+                    inserted[session_id] += 1
+        return inserted, touched
+
+    def _anchor_group(self, conn: Connection, sessions: Sequence[_GroupSession]) -> Counter[str]:
+        anchored: Counter[str] = Counter()
+        by_part: dict[date, list[dict[str, Any]]] = {}
+        for session in sessions:
+            if session.refs:
+                by_part.setdefault(session.part, []).append({"session_id": session.id, "refs": sorted(session.refs)})
+        for part, items in sorted(by_part.items()):
+            for (session_id,) in conn.execute(_GROUP_ANCHOR, {"part": part, "items": _jsonb(items)}).all():
+                anchored[session_id] += 1
+        return anchored
+
     def get(self, session_id: str) -> dict | None:
         with self._engine.connect() as conn:
             row = (
@@ -739,10 +1138,13 @@ class ClientSessionsPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        "select s.id, s.client, s.client_session_id, s.legacy_key, s.owner_user_id, s.revision "
+                        "select s.id, s.client, s.client_session_id, s.legacy_key, s.owner_user_id, s.revision, "
+                        "s.has_file "
                         "from client_sessions s left join session_processor_state p "
                         "on p.processor_name = :ledger and p.session_file = s.legacy_key "
                         "where s.has_telemetry and s.legacy_key is not null and s.owner_user_id is not null "
+                        "and not exists (select 1 from private_client_sessions pc "
+                        "where pc.client_session_id = s.client_session_id and pc.user_id = s.owner_user_id) "
                         "and s.last_received_at < :settled and not coalesce("
                         "substring(p.file_hash from '^v[0-9]+:(.*)$') = ('r' || s.revision || ':' || s.owner_user_id) "
                         "and cast(substring(p.file_hash from '^v([0-9]+):') as integer) >= :version, false) "
@@ -771,6 +1173,20 @@ class ClientSessionsPgRepository:
         for client_session_id, owner in rows:
             owners.setdefault(client_session_id, set()).add(owner)
         return owners
+
+    def private_session_of(self, user_id: str, client_session_ids: Sequence[str]) -> str | None:
+        ids = [i for i in dict.fromkeys(client_session_ids) if i]
+        if not ids:
+            return None
+        with self._engine.connect() as conn:
+            return conn.execute(
+                sa.text(
+                    "select client_session_id from private_client_sessions "
+                    "where user_id = :u and client_session_id = any(:ids) "
+                    'order by client_session_id collate "C" limit 1'
+                ),
+                {"u": user_id, "ids": ids},
+            ).scalar()
 
     def find(self, client: str, client_session_id: str) -> dict | None:
         with self._engine.connect() as conn:
@@ -1472,6 +1888,7 @@ class ClientSessionsPgRepository:
 
     def assign_identity_sessions(self, identity_id: str, user_id: str, by_user_id: str) -> list[str] | None:
         with self._engine.begin() as conn:
+            _lock_identities(conn, [identity_id])
             found = conn.execute(
                 sa.text(
                     "update client_identities set user_id = :u, assigned_by = :by, assigned_at = now() "
@@ -1501,6 +1918,7 @@ class ClientSessionsPgRepository:
 
     def unassign_identity_sessions(self, identity_id: str) -> list[str] | None:
         with self._engine.begin() as conn:
+            _lock_identities(conn, [identity_id])
             found = conn.execute(
                 sa.text(
                     "update client_identities set user_id = null, assigned_by = null, assigned_at = null "
@@ -1523,6 +1941,13 @@ class ClientSessionsPgRepository:
 
     def purge_owner(self, user_id: str, email: str | None = None) -> int:
         with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "select id from client_identities where user_id = :u "
+                    "or (kind = 'email' and value = lower(:e)) order by kind, value, id for update"
+                ),
+                {"u": user_id, "e": (email or "").strip()},
+            )
             conn.execute(
                 sa.text(
                     "update client_identities set user_id = null, assigned_by = null, assigned_at = null "

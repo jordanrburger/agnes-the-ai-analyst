@@ -1,6 +1,7 @@
 import { domainLabel } from './format'
 import type { ReviewRoles } from './paths'
 import type { Domain } from './types'
+import { pluralWord } from '../../patterns/pluralize'
 
 const joinNames = (names: readonly string[]): string =>
   names.length < 2
@@ -10,6 +11,6 @@ const joinNames = (names: readonly string[]): string =>
 export const curatorEmptyText = (roles: ReviewRoles, domains: readonly Domain[]): string | null => {
   if (roles.isAdmin || !roles.curatorTools || roles.curatedDomainIds.length === 0) return null
   const names = roles.curatedDomainIds.map((id) => domainLabel(domains, id))
-  const which = names.length === 1 ? 'the domain you curate' : 'the domains you curate'
+  const which = pluralWord(names.length, 'the domain you curate', 'the domains you curate')
   return `Nothing waiting in ${joinNames(names)}, ${which}. Proposals appear after Agnes analyses conversations.`
 }

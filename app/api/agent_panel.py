@@ -9,11 +9,12 @@ from pydantic import BaseModel
 from app.agents_model import is_admin_manageable_system_agent, may_manage_agent
 from app.api.agents_admin import AgentReachResponse, _load_agent
 from app.api.agents_builder_shared import _granted_agent_ids
-from app.auth.access import is_user_admin, require_agent_profiles_enabled
+from app.auth.access import is_user_admin, require_agent_profiles_enabled, unrestricted_admin_reaches
 from app.auth.dependencies import _get_db, get_current_user, require_person_credential
 from app.auth.super_admin import admin_reaches_item
 from app.services.agent_recipient_reach import build_recipient_reach
 from src.personal_agent.provisioning import is_personal_agent
+from src.rbac import _credential_surface
 from src.repositories import RequiresPostgresBackend, chat_channel_repo, use_pg
 from src.request_memo import request_memo_scope
 from src.standing_instructions import settings as standing_settings
@@ -117,7 +118,12 @@ def get_agent_panel(
     reach = None
     owner_name = None
     if kind != "default":
-        reach = build_recipient_reach(agent, caller_id=uid, caller_is_admin=is_admin)
+        reach = build_recipient_reach(
+            agent,
+            caller_id=uid,
+            caller_is_admin=unrestricted_admin_reaches(user, agent["owner_user_id"], conn),
+            caller_surface=_credential_surface(user),
+        )
         owner_name = reach.get("owner_name")
     channels, other = _owner_channels(agent["id"], uid) if owner and kind != "default" else ([], 0)
     can_manage = may_manage_agent(agent, uid=uid, is_admin=is_admin) and kind != "default"

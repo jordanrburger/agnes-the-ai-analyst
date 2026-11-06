@@ -10,11 +10,7 @@ import {
   SETTINGS_QUERY_KEY,
   type SettingsResponse,
 } from './api'
-import { locator, pendingChanges, toItems } from './model'
-
-function plural(n: number, word: string) {
-  return `${n} ${word}${n === 1 ? '' : 's'}`
-}
+import { locator, pendingChanges, savedMessage, toItems } from './model'
 
 export function useServerConfig(api: ApiClient) {
   const client = useMemo(() => serverConfigApi(api), [api])
@@ -30,13 +26,7 @@ export function useServerConfig(api: ApiClient) {
     if (!data) throw new Error('Settings are still loading.')
     const result = await client.save(patchFor(changes, locator(data)), confirmations)
     await refresh()
-    const restart = Object.values(result.sections_effect ?? {}).some((e) => e !== 'live')
-    const saved = !restart
-      ? `Saved ${plural(changes.length, 'change')}.`
-      : changes.length === 1
-        ? 'Saved 1 change. It applies after Agnes restarts.'
-        : `Saved ${plural(changes.length, 'change')}. Some apply after Agnes restarts.`
-    return [saved, ...(result.warnings ?? [])].join(' ')
+    return [savedMessage(changes.length, result), ...(result.warnings ?? [])].join(' ')
   }
 
   const importValues = async (

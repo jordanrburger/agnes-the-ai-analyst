@@ -1,6 +1,8 @@
 import type { SourceCardProps, StatusTone, StripFact } from '../../patterns'
 import { relativeAgo } from '../../patterns/moment'
+import { contentSyncStale } from './spOps'
 import type { DataSource } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 const KIND: Record<string, string> = {
   keboola: 'Keboola',
@@ -14,8 +16,6 @@ const KIND: Record<string, string> = {
 
 const SYNC_LABEL: Record<string, string> = { jira: 'Webhook', local: 'Freshness' }
 const NEVER_SYNCED: Record<string, string> = { jira: 'No events yet', local: 'Never updated' }
-
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
 export function searchText(s: DataSource): string[] {
   return [s.name, kindLabel(s.source_type), s.subtitle ?? '']
@@ -36,18 +36,24 @@ export function sourceStatus(s: DataSource): { tone: StatusTone; reason: string 
     const f = s.file_source
     if (!f) return null
     if (f.certificate_status === 'expired') return { tone: 'failed', reason: 'Certificate expired' }
-    if (f.crawl_status === 'failed') return { tone: 'failed', reason: 'Failed' }
+    if (f.crawl_status === 'failed' && !f.content_sync) return { tone: 'failed', reason: 'Failed' }
     if (f.crawl_status === 'stalled') return { tone: 'stuck', reason: 'Stalled' }
+    if (contentSyncStale(f.content_sync?.synced_at ?? null))
+      return { tone: 'stuck', reason: 'Stalled' }
     if (f.crawl_status === 'running') return { tone: 'running', reason: 'Running' }
     if (f.collections_no_group > 0 || f.certificate_status === 'expiring_soon')
       return { tone: 'needs-you', reason: 'Needs attention' }
+    if (f.content_sync) {
+      if (!f.content_sync.synced_at) return { tone: 'scheduled', reason: 'Not synced yet' }
+      return { tone: 'ready', reason: 'Up to date' }
+    }
     if (!f.crawl_status) return { tone: 'scheduled', reason: 'Never run' }
     if (f.crawl_status !== 'done') return { tone: 'needs-you', reason: 'Last run did not finish' }
     return { tone: 'ready', reason: 'Up to date' }
   }
   if (!s.tables && !s.sync && !s.feeds) return null
   const errors = s.sync?.errors ?? 0
-  if (errors) return { tone: 'failed', reason: plural(errors, 'failing sync') }
+  if (errors) return { tone: 'failed', reason: pluralize(errors, 'failing sync') }
   if (!s.tables?.count && !s.tables?.unlinked) return { tone: 'needs-you', reason: 'No tables yet' }
   const next = s.feeds?.next?.key
   if (next) return { tone: 'needs-you', reason: NEXT_REASON[next] }
@@ -88,7 +94,7 @@ function semanticFact(s: DataSource): StripFact | null {
   const value = !sem.token
     ? 'Token not set'
     : sem.metrics || sem.terms
-      ? `✓ ${plural(sem.metrics, 'metric')} · ${plural(sem.terms, 'term')}`
+      ? `✓ ${pluralize(sem.metrics, 'metric')} · ${pluralize(sem.terms, 'term')}`
       : 'Nothing imported yet'
   return { label: 'Semantic layer', value }
 }
@@ -101,14 +107,23 @@ function feedsFact(s: DataSource): StripFact {
       value: '0 packages',
       hint: 'Tables reach analysts only through a data package',
     }
-  const reach = f.people === -1 ? 'everyone' : plural(f.people, 'person', 'people')
-  return { label: 'Feeds', value: `${plural(f.packages, 'package')} → ${reach}` }
+  const reach = f.people === -1 ? 'everyone' : pluralize(f.people, 'person', 'people')
+  return { label: 'Feeds', value: `${pluralize(f.packages, 'package')} → ${reach}` }
 }
 
 function fileSourceFacts(s: DataSource): StripFact[] {
   const f = s.file_source
   if (!f) return []
-  const facts: StripFact[] = [{ label: 'Last run', value: f.crawl_status ?? 'Never run' }]
+  const facts: StripFact[] = [
+    f.content_sync
+      ? {
+          label: 'Last sync',
+          value: f.content_sync.synced_at
+            ? relativeAgo(f.content_sync.synced_at)
+            : 'Not synced yet',
+        }
+      : { label: 'Last run', value: f.crawl_status ?? 'Never run' },
+  ]
   if (f.certificate_status) facts.push({ label: 'Certificate', value: f.certificate_status })
   if (f.collections_no_group)
     facts.push({ label: 'Collections', value: `${f.collections_no_group} shared with nobody` })
