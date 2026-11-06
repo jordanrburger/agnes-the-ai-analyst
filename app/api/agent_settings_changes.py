@@ -421,7 +421,7 @@ def _tell_owner(agent: dict[str, Any], owner_id: str, row: dict[str, Any]) -> No
             return
         with repo.engine.begin() as conn:
             repo.lock_thread_on(conn, main.id)
-            repo.append_agent_post(
+            post = repo.append_agent_post(
                 conn,
                 session_id=main.id,
                 content=content,
@@ -429,6 +429,27 @@ def _tell_owner(agent: dict[str, Any], owner_id: str, row: dict[str, Any]) -> No
             )
     except (TopicClosed, LookupError):
         logger.info("settings change %s: the owner's conversation is closed or gone", row["id"])
+        return
+    if post.created:
+        _announce(owner_id, main.id, str(post.message.id))
+
+
+def _announce(owner_id: str, session_id: str, message_id: str) -> None:
+    from urllib.parse import quote
+
+    from app.notifications import publish_notification
+
+    payload = {
+        "kind": "agent_post",
+        "title": "New message from your agent",
+        "body": "",
+        "event_key": f"agent_post:{message_id}",
+        "url": f"/chat?session={quote(session_id, safe='')}",
+    }
+    try:
+        publish_notification(owner_id, payload, inbox=False)
+    except Exception:
+        logger.warning("settings change: live notification failed", exc_info=True)
 
 
 def propose_change(
