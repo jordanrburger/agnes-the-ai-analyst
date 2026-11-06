@@ -27,6 +27,11 @@ def _entry_files(key: str, entry: Any, plugin_dir: Path, base: Path) -> list[Any
     if not isinstance(entry, str):
         return [entry] if key == "hooks" and isinstance(entry, dict) else []
     target = plugin_dir / entry
+    try:
+        if not target.resolve().is_relative_to(base):
+            return []
+    except (OSError, RuntimeError):
+        return []
     if key == "hooks" and target.is_dir():
         target = target / "hooks.json"
         if target.resolve() == base / "hooks" / "hooks.json":

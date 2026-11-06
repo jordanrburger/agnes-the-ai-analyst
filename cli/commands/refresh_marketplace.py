@@ -1093,9 +1093,7 @@ def _reconcile_with_manifest(
             )
             if result.stderr:
                 typer.echo(result.stderr.rstrip(), err=True)
-            if remove_ids is None:
-                remove_ids = _stack_remove_ids()
-            _echo_drop_hint(name, remove_ids)
+            remove_ids = _echo_drop_hint(name, remove_ids)
             _record_plugin_failure(events, name, "install", result)
             continue
         events["installed"].append(name)
@@ -1119,9 +1117,7 @@ def _reconcile_with_manifest(
             )
             if result.stderr:
                 typer.echo(result.stderr.rstrip(), err=True)
-            if remove_ids is None:
-                remove_ids = _stack_remove_ids()
-            _echo_drop_hint(name, remove_ids)
+            remove_ids = _echo_drop_hint(name, remove_ids)
             _record_plugin_failure(events, name, "update", result)
             continue
         events["updated"].append(name)
@@ -1202,7 +1198,9 @@ def _stack_remove_ids() -> dict[str, str | None]:
     return ids
 
 
-def _echo_drop_hint(name: str, remove_ids: dict[str, str | None]) -> None:
+def _echo_drop_hint(name: str, remove_ids: dict[str, str | None] | None) -> dict[str, str | None]:
+    if remove_ids is None:
+        remove_ids = _stack_remove_ids()
     if name not in remove_ids:
         typer.echo(
             f"To drop {name} from your stack: find its id with `agnes marketplace search`, "
@@ -1213,6 +1211,7 @@ def _echo_drop_hint(name: str, remove_ids: dict[str, str | None]) -> None:
         typer.echo(f"{name} is required for you, so only an admin can take it out of your stack.", err=True)
     else:
         typer.echo(f"To drop {name} from your stack: agnes marketplace remove {remove_ids[name]}", err=True)
+    return remove_ids
 
 
 def _record_plugin_failure(
