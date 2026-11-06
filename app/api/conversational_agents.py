@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.api.agent_topics import require_posting_session
 from app.api.agents_admin import CreateAgentRequest, create_agent_profile
 from app.api.agents_builder_shared import (
+    _BUILDER_ITEM_TYPES,
     _canonical_plugin_id,
     _classify_knowledge,
     scope_item_refused,
@@ -30,6 +31,7 @@ from src.agent_chat_setup.switch import require_enabled
 from src.agent_scope_intersection import identity_ids_for_type, resolve_caller_authority
 from src.human_turn import HUMAN_CHAT_SURFACES, HumanTurnRefused, verified_human_turn
 from src.repositories import (
+    agent_action_policy_repo,
     agent_conversation_repo,
     agents_repo,
     chat_session_repo,
@@ -164,19 +166,47 @@ def _validate_scope(
 
 
 @contextmanager
-def _released_on_failure(replay: Any, key: str, owner_id: str, agent_id: str, claim: Any) -> Iterator[None]:
+def _released_on_failure(replay: Any, key: str, owner_id: str, agent_id: str, lease: dict[str, Any]) -> Iterator[None]:
     try:
         yield
     except BaseException:
-        replay.release_operation(key, owner_id, agent_id, claim)
+        replay.release_operation(key, owner_id, agent_id, lease["claim"])
         raise
+
+
+def _hold_lease(replay: Any, key: str, owner_id: str, agent_id: str, lease: dict[str, Any]) -> None:
+    claim = replay.renew_operation(key, owner_id, agent_id, lease["claim"], OPERATION_LEASE_S)
+    if claim is None:
+        raise _err("creation_in_progress")
+    lease["claim"] = claim
+
+
+def _requested_scope(body: ConversationalAgentRequest) -> set[tuple[str, str]]:
+    declared = set(_classify_knowledge(body.knowledge))
+    declared |= {("plugin", _canonical_plugin_id(p.strip())) for p in body.plugins if p.strip()}
+    declared |= {("connection", c) for c in body.connections}
+    return declared
+
+
+def _draft_untouched(draft: dict[str, Any], body: ConversationalAgentRequest) -> bool:
+    if draft.get("updated_at") != draft.get("created_at"):
+        return False
+    owned = _BUILDER_ITEM_TYPES | {"connection"}
+    held = {(row["item_type"], row["item_id"]) for row in agents_repo().get_scope(draft["id"])}
+    held = {pair for pair in held if pair[0] in owned}
+    return not held or held == _requested_scope(body)
 
 
 @router.post(
     "",
     status_code=201,
     response_model=ConversationalAgentOut,
-    responses={200: {"model": ConversationalAgentOut, "description": "The same creation, replayed"}},
+    responses={
+        200: {
+            "model": ConversationalAgentOut,
+            "description": "An earlier creation under the same key, replayed or resumed",
+        }
+    },
 )
 def create_from_conversation(
     body: ConversationalAgentRequest,
@@ -242,7 +272,8 @@ def create_from_conversation(
             raise _err("agent_no_longer_available")
         response.status_code = 200
         return {**result, "created": False}
-    with _released_on_failure(replay, key, owner_id, witness["agent_id"], saved["claim"]):
+    lease = {"claim": saved["claim"]}
+    with _released_on_failure(replay, key, owner_id, witness["agent_id"], lease):
         operation_agent_id = result["agent_id"]
         conversation_id = result["conversation_id"]
         prior = agents_repo().get_by_id(operation_agent_id)
@@ -260,16 +291,21 @@ def create_from_conversation(
             raise HTTPException(
                 status_code=409, detail={"code": "creation_requires_recovery", "agent_id": legacy_agent["id"]}
             )
+        if prior is not None and prior.get("status") != "ready" and not _draft_untouched(prior, body):
+            raise HTTPException(status_code=409, detail={"code": "creation_requires_recovery", "agent_id": prior["id"]})
         if prior is not None and prior.get("status") == "ready":
             created = prior
         else:
+            source_policy = agent_action_policy_repo().policy_for_agent(witness["agent_id"]) if body.connections else {}
             payload = CreateAgentRequest(
                 **body.model_dump(exclude={"key", "name"}, exclude_unset=True),
                 name=body.name or generated_agent_name(operation),
                 slug=slug,
                 status="draft",
                 graph_mode="none",
+                action_policy=source_policy or None,
             )
+            _hold_lease(replay, key, owner_id, witness["agent_id"], lease)
             created = create_agent_profile(
                 payload,
                 owner,
@@ -280,6 +316,7 @@ def create_from_conversation(
                     owner_id, witness["agent_id"], authenticated, knowledge, plugins, connections
                 ),
             )
+        _hold_lease(replay, key, owner_id, witness["agent_id"], lease)
         conversation, _ = agent_conversation_repo().ensure_main(
             user_email=owner["email"], agent_id=created["id"], session_id=conversation_id
         )
@@ -293,6 +330,7 @@ def create_from_conversation(
             "url": f"/chat?session={quote(conversation.id, safe='')}",
             "created": True,
         }
+        _hold_lease(replay, key, owner_id, witness["agent_id"], lease)
         replay.fulfill(key, owner_id, witness["agent_id"], request_hash, json.dumps(result), 201, REPLAY_TTL)
         if prior is not None:
             response.status_code = 200

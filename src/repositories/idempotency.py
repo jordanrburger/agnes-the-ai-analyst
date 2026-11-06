@@ -158,6 +158,17 @@ class IdempotencyRepository:
             raise RuntimeError("Operation receipt disappeared")
         return {**record, "claimed": bool(claimed), "claim": lease_until if claimed else None}
 
+    def renew_operation(
+        self, key: str, owner_user_id: str, agent_id: str, claim: datetime, lease_s: int
+    ) -> datetime | None:
+        renewed = datetime.now(timezone.utc) + timedelta(seconds=lease_s)
+        rows = self.conn.execute(
+            "UPDATE idempotency_keys SET expires_at=? WHERE key=? AND owner_user_id=? AND agent_id=? "
+            "AND status_code IS NULL AND expires_at=? RETURNING key",
+            [renewed, key, owner_user_id, agent_id, claim],
+        ).fetchall()
+        return renewed if rows else None
+
     def release_operation(self, key: str, owner_user_id: str, agent_id: str, claim: datetime) -> None:
         self.conn.execute(
             "UPDATE idempotency_keys SET expires_at=? WHERE key=? AND owner_user_id=? AND agent_id=? "

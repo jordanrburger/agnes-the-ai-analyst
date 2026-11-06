@@ -177,6 +177,30 @@ def test_legacy_interrupted_creation_exposes_owned_conflict_without_overwriting_
     assert repeated.status_code == 409 and repeated.json() == replayed.json()
 
 
+def test_resume_refuses_a_draft_the_owner_edited(creation_world, monkeypatch):
+    from fastapi import HTTPException
+
+    from src.repositories import agent_conversation_repo, agents_repo
+
+    world = creation_world
+    session = _live_turn(world)
+    repo_type = type(agent_conversation_repo())
+    original = repo_type.ensure_main
+
+    def interrupted(*args, **kwargs):
+        raise HTTPException(status_code=503, detail="interrupted")
+
+    monkeypatch.setattr(repo_type, "ensure_main", interrupted)
+    assert _create(world, session).status_code == 503
+    monkeypatch.setattr(repo_type, "ensure_main", original)
+    draft = next(agent for agent in agents_repo().list_for_user("owner1") if agent["status"] == "draft")
+    agents_repo().update(draft["id"], name="Owner's own name")
+    refused = _create(world, session)
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == {"code": "creation_requires_recovery", "agent_id": draft["id"]}
+    assert agents_repo().get_by_id(draft["id"])["name"] == "Owner's own name"
+
+
 @pytest.mark.parametrize("kind", ["delegated", "co-session", "scheduled", "no-turn", "api"])
 def test_unattended_or_shared_turn_cannot_create_agent(creation_world, kind):
     from src.repositories import agent_runs_repo, chat_session_repo
@@ -335,8 +359,17 @@ def test_source_agent_cannot_create_a_target_beyond_its_own_authority(creation_w
     assert refused.json()["detail"]["code"] == "scope_item_not_accessible"
     assert {row["id"] for row in agents_repo().list_for_user("owner1")} == before
     agents_repo().set_scope(world.agent_id, [(item_type, item_id)], granted_by="owner1")
+    if axis == "connections":
+        from src.repositories import agent_action_policy_repo
+
+        mcp_sources_repo().upsert(
+            id=item_id, name="Finance source", transport="http", url="https://example.com/mcp", scope="per_user"
+        )
+        agent_action_policy_repo().replace(world.agent_id, {"finance-read": {}}, "owner1")
     allowed = _create(world, session, key="allowed-after-source-grant", **terms)
     assert allowed.status_code == 201, allowed.text
     assert [(row["item_type"], row["item_id"]) for row in agents_repo().get_scope(allowed.json()["agent_id"])] == [
         (item_type, item_id)
     ]
+    if axis == "connections":
+        assert agent_action_policy_repo().policy_for_agent(allowed.json()["agent_id"]) == {"finance-read": {}}

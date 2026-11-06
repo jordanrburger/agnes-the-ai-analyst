@@ -154940,7 +154940,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The same creation, replayed */
+            /** @description An earlier creation under the same key, replayed or resumed */
             200: {
                 headers: {
                     [name: string]: unknown;
