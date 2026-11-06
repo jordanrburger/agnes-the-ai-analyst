@@ -113,6 +113,32 @@ class IdempotencyRepository:
             [key, owner_user_id, agent_id, request_hash, response_body, status_code, now, expires_at],
         )
 
+    def reserve_operation(
+        self,
+        key: str,
+        owner_user_id: str,
+        agent_id: str,
+        request_hash: str,
+        progress_body: str,
+        recovery_body: str | None = None,
+    ) -> dict[str, Any]:
+        self.conn.execute(
+            "INSERT INTO idempotency_keys "
+            "(key, owner_user_id, agent_id, request_hash, response_body, created_at) "
+            "VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP) "
+            "ON CONFLICT (key, owner_user_id, agent_id) DO UPDATE SET response_body=?, expires_at=NULL "
+            "WHERE idempotency_keys.request_hash=? AND idempotency_keys.response_body IS NULL",
+            [key, owner_user_id, agent_id, request_hash, progress_body, recovery_body or progress_body, request_hash],
+        )
+        row = self.conn.execute(
+            "SELECT * FROM idempotency_keys WHERE key=? AND owner_user_id=? AND agent_id=?",
+            [key, owner_user_id, agent_id],
+        ).fetchone()
+        record = self._row_to_dict(row)
+        if record is None:
+            raise RuntimeError("Operation receipt disappeared")
+        return record
+
     def reserve(
         self,
         key: str,

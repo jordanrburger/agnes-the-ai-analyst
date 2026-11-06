@@ -22,6 +22,47 @@ class IdempotencyPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
 
+    def reserve_operation(
+        self,
+        key: str,
+        owner_user_id: str,
+        agent_id: str,
+        request_hash: str,
+        progress_body: str,
+        recovery_body: str | None = None,
+    ) -> dict[str, Any]:
+        with self._engine.begin() as conn:
+            params = {
+                "key": key,
+                "owner": owner_user_id,
+                "agent": agent_id,
+                "hash": request_hash,
+                "body": progress_body,
+                "recovery": recovery_body or progress_body,
+            }
+            conn.execute(
+                sa.text(
+                    "INSERT INTO idempotency_keys "
+                    "(key, owner_user_id, agent_id, request_hash, response_body, created_at) "
+                    "VALUES (:key, :owner, :agent, :hash, :body, CURRENT_TIMESTAMP) "
+                    "ON CONFLICT (key, owner_user_id, agent_id) DO UPDATE "
+                    "SET response_body=:recovery, expires_at=NULL "
+                    "WHERE idempotency_keys.request_hash=:hash AND idempotency_keys.response_body IS NULL"
+                ),
+                params,
+            )
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM idempotency_keys WHERE key=:key AND owner_user_id=:owner AND agent_id=:agent"
+                    ),
+                    params,
+                )
+                .mappings()
+                .one()
+            )
+        return dict(row)
+
     def reserve(
         self,
         key: str,
