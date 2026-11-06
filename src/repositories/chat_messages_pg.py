@@ -572,7 +572,7 @@ class ChatMessagePgRepository:
     def delete_message(self, session_id: str, message_id: str) -> None:
         with self._engine.begin() as conn:
             conn.execute(
-                sa.text("SELECT 1 FROM chat_sessions WHERE id = :session_id FOR UPDATE"),
+                sa.text("SELECT 1 FROM chat_sessions WHERE id = :session_id FOR NO KEY UPDATE"),
                 {"session_id": session_id},
             )
             deleted = conn.execute(
