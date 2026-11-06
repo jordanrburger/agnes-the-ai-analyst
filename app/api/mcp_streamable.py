@@ -57,6 +57,16 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.api.mcp.client_name_capture import McpClientNameCapture
 from app.api.mcp.foundation_tools import MCP_MAX_REQUEST_BODY_SIZE, SERVER_INSTRUCTIONS, register_foundation_tools
+from app.auth.mcp_edge_identity import STATE_KEY as EDGE_STATE_KEY
+from app.auth.mcp_edge_identity import (
+    EdgeAssertionError,
+    EdgeIdentity,
+    is_edge_client,
+    mint_edge_token,
+    user_for_claims,
+    verify_assertion,
+)
+from app.auth.mcp_edge_identity import active_config as edge_active_config
 from app.auth.mcp_oauth import MCP_OAUTH_DEFAULT_SCOPES, AgnesMCPOAuthProvider
 from app.auth.public_url import (
     alias_hosts,
@@ -129,6 +139,8 @@ def _transport_label() -> str:
         return "kai"
     if client_id == NATIVE_SANDBOX_BROKER_CLIENT_ID:
         return "native"
+    if is_edge_client(client_id):
+        return "edge"
     return "mcp_streamable"
 
 
@@ -136,7 +148,59 @@ def _admin_gate_closed() -> bool:
     from app.auth.mcp_oauth import NATIVE_SANDBOX_BROKER_CLIENT_ID
 
     access = get_access_token()
-    return getattr(access, "client_id", None) == NATIVE_SANDBOX_BROKER_CLIENT_ID
+    client_id = getattr(access, "client_id", None)
+    return client_id == NATIVE_SANDBOX_BROKER_CLIENT_ID or is_edge_client(client_id)
+
+
+class _EdgeIdentityMiddleware:
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+        state = getattr(app, "state", None)
+        if state is not None:
+            self.state = state
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        cfg = edge_active_config()
+        if cfg is None:
+            await self.app(scope, receive, send)
+            return
+        wanted = cfg.header.lower().encode("latin-1")
+        assertion = next((v for k, v in scope["headers"] if k.lower() == wanted), None)
+        if assertion is None:
+            await self.app(scope, receive, send)
+            return
+        from starlette.concurrency import run_in_threadpool
+        from starlette.responses import JSONResponse
+
+        try:
+            claims = await run_in_threadpool(verify_assertion, assertion.decode("latin-1").strip(), cfg)
+        except EdgeAssertionError as exc:
+            logger.warning("edge identity assertion refused: %s", exc)
+            await JSONResponse({"error": "invalid_edge_assertion"}, status_code=401)(scope, receive, send)
+            return
+        if claims is None:
+            await self.app(scope, receive, send)
+            return
+        user = await run_in_threadpool(user_for_claims, claims, cfg)
+        if user is None:
+            await JSONResponse({"error": "no_active_account"}, status_code=403)(scope, receive, send)
+            return
+        token = await run_in_threadpool(mint_edge_token, user)
+        request_id_header = cfg.request_id_header.lower().encode("latin-1")
+        request_id = next(
+            (v.decode("latin-1") for k, v in scope["headers"] if request_id_header and k.lower() == request_id_header),
+            "",
+        )
+        headers = [(k, v) for k, v in scope["headers"] if k.lower() != b"authorization"]
+        headers.append((b"authorization", f"Bearer {token}".encode("latin-1")))
+        state = dict(scope.get("state") or {})
+        state[EDGE_STATE_KEY] = EdgeIdentity(
+            subject=str(claims["sub"]), email=str(claims["email"]), user_id=user["id"], request_id=request_id
+        )
+        await self.app({**scope, "headers": headers, "state": state}, receive, send)
 
 
 def _current_caller_id() -> str | None:
@@ -787,7 +851,11 @@ def _make_streamable_app() -> ASGIApp:
     patched.state = inner.state  # type: ignore[attr-defined]
     discovery = _UnpinnedDiscoveryFromRequestMiddleware(patched)
     discovery.state = inner.state  # type: ignore[attr-defined]
-    return McpClientNameCapture(discovery)
+    captured = McpClientNameCapture(discovery)
+    captured.state = inner.state  # type: ignore[attr-defined]
+    edge = _EdgeIdentityMiddleware(captured)
+    edge.state = inner.state  # type: ignore[attr-defined]
+    return edge
 
 
 def _caller_graph_disabled() -> bool:

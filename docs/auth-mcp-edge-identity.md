@@ -1,0 +1,70 @@
+# Identity from an edge proxy on the MCP endpoint — setup + trust model
+
+A cloud agent can reach the streamable MCP endpoint (`/api/mcp/http`) through an identity-aware edge proxy, for example Cloudflare Access with managed OAuth. The edge authenticates the caller and forwards a signed identity assertion; Agnes verifies it and runs the call as the matching, already existing, active account. Every other request to the endpoint behaves exactly as without this feature.
+
+Everything is off until an admin sets the `features.mcp_edge_identity` switch (see [`feature-flags.md`](feature-flags.md)) and fills the `mcp_edge_identity` section of `instance.yaml` (`/admin/server-config`). Both are read on every request: no restart.
+
+## What the edge must forward
+
+A request header (default `Cf-Access-Jwt-Assertion`) carrying a JWT that is:
+
+- signed with RS256; the signing keys are published at an https JWKS URL, and the token header names the key by `kid`;
+- issued by the configured issuer (`iss`);
+- addressed to the edge application in front of the endpoint (`aud`, a string or a list);
+- carrying `exp`, `iat`, `email` and `sub`.
+
+Optionally a request id header (default `Cf-Ray`) that is recorded on every audited tool call.
+
+## Configuration
+
+| Key | Meaning |
+|---|---|
+| `header` | Header carrying the assertion. Default `Cf-Access-Jwt-Assertion`. |
+| `request_id_header` | Header carrying the edge request id. Default `Cf-Ray`. |
+| `jwks_url` | https URL of the edge's signing keys. Private networks are refused. |
+| `issuer` | Expected `iss`. |
+| `audience` | Expected `aud`: the edge application. Only assertions for this audience are trusted. |
+| `allowed_email_domains` | Domains an assertion's email may carry. |
+| `tool_allowlist` | MCP tools the edge client may list and call. |
+
+The feature is inert until `jwks_url`, `issuer`, `audience` and `allowed_email_domains` are all set.
+
+## Request flow
+
+1. A request reaches `/api/mcp/http` with the assertion header. With the switch off, the section incomplete or the header absent, nothing changes.
+2. An assertion whose `aud` does not contain the configured audience is not ours: the request passes through untouched and is judged by the endpoint's normal authentication.
+3. Otherwise Agnes verifies it: RS256 only (`none`, HS256 and every other algorithm are refused), key chosen by `kid` from the JWKS (fetched over https with the SSRF guard, cached for five minutes, refetched at most every 30 seconds for an unknown `kid`), issuer and audience matched, `exp`, `iat`, `email` and `sub` required, 30 seconds of clock leeway. A failure answers `401 {"error": "invalid_edge_assertion"}`.
+4. The email is lower-cased; its domain must be in `allowed_email_domains`; an existing account is looked up case-insensitively and must be active and a person (not a service account). Otherwise `403 {"error": "no_active_account"}`. No account is ever created.
+5. Any incoming `Authorization` header is dropped and replaced by a short-lived (five minutes) token of the edge client, bound to that account. The tools run as that account, with the account's own access rights.
+
+## Tool profile and audit
+
+The edge client is served a restricted profile: only tools that are both in `tool_allowlist` and read-only are listed and callable, and admin tools are closed regardless of the account's own role. Every call, allowed or refused, is audited with the edge subject and request id.
+
+## Security model
+
+- Only assertions for the configured audience are trusted; others are ignored, not rejected.
+- With the switch off, the header is ignored.
+- When an assertion is present, an incoming bearer token is ignored, so an assertion cannot be combined with a more powerful token.
+- Accounts are matched, never created; a service account is never matched.
+- The assertion is never logged or returned.
+- Only the edge holds the signing key, so a forged assertion fails verification. Keep the endpoint reachable through the proxy only if you want every caller identified by it: direct requests without an assertion keep their normal authentication.
+
+## Example: Cloudflare Access
+
+1. In Cloudflare Zero Trust, add a self-hosted application for the Agnes MCP URL and enable managed OAuth for it. Copy its **Application Audience (AUD) tag**.
+2. Note the team domain, `https://<team>.cloudflareaccess.com`: that is the issuer, and the keys are at `https://<team>.cloudflareaccess.com/cdn-cgi/access/certs`.
+3. Configure Agnes:
+
+```yaml
+features:
+  mcp_edge_identity: true
+mcp_edge_identity:
+  jwks_url: https://<team>.cloudflareaccess.com/cdn-cgi/access/certs
+  issuer: https://<team>.cloudflareaccess.com
+  audience: <application AUD tag>
+  allowed_email_domains: [example.com]
+  tool_allowlist: [whoami]
+```
+
+4. Make sure each person or agent owner already has an active Agnes account with that email.
