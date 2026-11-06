@@ -122,7 +122,7 @@ def test_compare_ignores_keys_unknown_on_either_release(tmp_path):
     assert fp.main(["compare", str(candidate), str(baseline)]) == fp.EXIT_EQUAL
 
 
-def test_compare_sees_a_locked_switch_that_differs_and_skips_one_a_release_lacks(tmp_path, capsys):
+def test_compare_sees_a_pinned_switch_that_differs_and_skips_defaults_and_unknown_ones(tmp_path, capsys):
     def write(name: str, switches: dict) -> Path:
         out = tmp_path / f"{name}.json"
         out.write_text(
@@ -130,12 +130,24 @@ def test_compare_sees_a_locked_switch_that_differs_and_skips_one_a_release_lacks
         )
         return out
 
-    locked_on = {"effective": True, "locked": True}
-    baseline = write("baseline", {"data_apps": locked_on, "news": {"effective": True, "locked": False}})
-    newer = write(
-        "newer", {"data_apps": locked_on, "news": {"effective": False, "locked": False}, "only_new": locked_on}
+    locked_on = {"value": True, "pinned": True}
+    baseline = write(
+        "baseline",
+        {"data_apps": locked_on, "news": {"value": True, "pinned": False}, "mode": {"value": "auto", "pinned": True}},
     )
-    unlocked = write("unlocked", {"data_apps": {"effective": False, "locked": False}})
+    newer = write(
+        "newer",
+        {
+            "data_apps": locked_on,
+            "news": {"value": False, "pinned": False},
+            "mode": {"value": "auto", "pinned": True},
+            "only_new": locked_on,
+        },
+    )
+    unlocked = write("unlocked", {"data_apps": {"value": False, "pinned": False}})
+    reselected = write("reselected", {"mode": {"value": "select", "pinned": False}})
     assert fp.main(["compare", str(baseline), str(newer)]) == fp.EXIT_EQUAL
     assert fp.main(["compare", str(baseline), str(unlocked)]) == fp.EXIT_DIFFERENT
-    assert "differs: locked_switch.data_apps" in capsys.readouterr().out
+    assert fp.main(["compare", str(baseline), str(reselected)]) == fp.EXIT_DIFFERENT
+    out = capsys.readouterr().out
+    assert "differs: switch.data_apps" in out and "differs: switch.mode" in out

@@ -102,9 +102,15 @@ def build_fingerprint(profile: Any, client: httpx.Client) -> dict[str, Any]:
     }
 
 
+DEFAULT_SWITCH_SOURCES = frozenset({"default", "preset"})
+
+
 def switch_states(snapshot: Any) -> dict[str, dict[str, Any]]:
     return {
-        name: {"effective": row.get("effective"), "locked": row.get("editable") is not True}
+        name: {
+            "value": row["value_label"] if row.get("value_label") is not None else row.get("effective"),
+            "pinned": row.get("editable") is not True or row.get("source") not in DEFAULT_SWITCH_SOURCES,
+        }
         for name, row in sorted(snapshot.flags.items())
     }
 
@@ -137,10 +143,10 @@ def differing_keys(a: Mapping[str, Any], b: Mapping[str, Any]) -> list[str]:
     switches_b = _mapping(b.get("switches"))
     for name in sorted(set(switches_a) & set(switches_b)):
         state_a, state_b = _mapping(switches_a[name]), _mapping(switches_b[name])
-        if not (state_a.get("locked") or state_b.get("locked")):
+        if not (state_a.get("pinned") or state_b.get("pinned")):
             continue
-        if state_a.get("effective") != state_b.get("effective"):
-            differing.append(f"locked_switch.{name}")
+        if state_a.get("value") != state_b.get("value"):
+            differing.append(f"switch.{name}")
     leaves_a = _mapping(a.get("leaves"))
     leaves_b = _mapping(b.get("leaves"))
     for path in sorted(set(leaves_a) | set(leaves_b)):
