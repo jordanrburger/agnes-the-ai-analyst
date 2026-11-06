@@ -26,6 +26,12 @@ Test B has reported.
 - **#6288 keeps its place in the build order.** Running merges on `<instance>` waits until after its last planned re-extraction.
   [Ticket 17](17-reviewed-decisions-survive-re-extraction.md) asks how reviewed decisions could survive one.
 
+## Update (6 Nov)
+
+Ticket 13 is done, so step 5 of the order below no longer waits on it. Instances in SharePoint document mode can get source
+anchors through `graph_source_anchors_document_mode` (#6704), off by default. Turn it on only once #6705 is released on that
+instance, one instance at a time, by Jordan's choice. The checks before any customer still apply.
+
 ## Ruling (Jordan, 4 Nov)
 
 **The checks below must pass before any customer gets the record route.** The internal instance does not wait for them,

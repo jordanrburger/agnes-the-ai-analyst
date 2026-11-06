@@ -143,6 +143,20 @@ reads the type map, then `edges` for its 8 largest relationship types in paralle
 - **Exact answers keep refusing in document mode.** Slice 1's shapes measured at most 7 s at low load, but the
   second hop (#6689) was not timed, so lifting the refusal is ticket 14's slice 3.
 
+**Update (6 Nov).** #6705 fixed the first two limits without a migration. Its one set-based selection of readable edges,
+shared by the edge count, node evidence and facets, kept facets at no more than 12.1 s and the Map's whole opening at no more
+than 10.9 s for every reader shape, anchors on or off, at load 9.7 to 15.8 on synthetic data. Edges and nodes admitted matched
+the current gate exactly in 16 of 16 runs.
+
+**What ships:**
+- **#6703** (`graph.type_first_edges`) and **#6704** (`graph_source_anchors_document_mode`), both off by default.
+- **The order to turn them on:** #6704's switch turns the type-first read on with it, and its text says to leave it off until
+  #6705 is released. Turning it on for an instance is Jordan's call.
+
+**Still open:** an endpoint-filtered `edges` read in collection mode (`led`, person to engagement) takes about 29 s on main for a
+reader on one collection. It needs #6703's type-first plan extended to collection mode, with its own equivalence run, and that
+work has its own card.
+
 ### How many permission sets a real reader holds
 
 A permission set is one list of principals, shared by every document that list covers. The synthetic shape is
