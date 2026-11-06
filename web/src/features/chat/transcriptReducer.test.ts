@@ -206,9 +206,11 @@ describe('transcript reducer', () => {
       frame({ type: 'assistant_message', content: 'both answered', turn_id: 'b' }),
       frame({ type: 'done', turn_id: 'b' }),
     ])
-    expect(messages(state).filter((m) => m.role === 'assistant').map((m) => m.parts)).toEqual([
-      [{ type: 'text', text: 'both answered' }],
-    ])
+    expect(
+      messages(state)
+        .filter((m) => m.role === 'assistant')
+        .map((m) => m.parts),
+    ).toEqual([[{ type: 'text', text: 'both answered' }]])
   })
 
   it('keeps undelivered submits across a history reload unless the server has them', () => {
