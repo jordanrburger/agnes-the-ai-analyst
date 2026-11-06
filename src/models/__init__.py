@@ -283,7 +283,7 @@ from src.models.telemetry import (
 )
 from src.models.user_journey import UserJourneyState
 from src.models.user_memory_settings import UserMemorySetting
-from src.models.user_preferences import UserPreference
+from src.models.user_preferences import UserAgentApprovalLevel, UserPreference
 from src.models.voice import (
     AgentInstructionArtifact,
     AgentVoiceExtension,
@@ -681,6 +681,7 @@ __all__ = [
     "AgentVoiceSettings",
     "PhoneEnrolmentChallenge",
     "UserPhoneNumber",
+    "UserAgentApprovalLevel",
     "UserPreference",
     "VoiceCall",
     "VoiceCallTranscriptChunk",

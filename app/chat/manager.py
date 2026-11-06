@@ -27,6 +27,7 @@ from app.chat import (
     agent_profile,
     agent_run_cancel,
     approval_actions,
+    approval_level,
     approval_policy,
     approval_preview,
     artifact_state_notes,
@@ -9112,7 +9113,10 @@ class ChatManager:
         from app.chat import tool_approvals
 
         engine = getattr(self._provider, "provides_own_credentials", False) is True
-        grant_key = await asyncio.to_thread(
+        grant_key = await self._unattended_level_grant(live, frame)
+        if grant_key is False:
+            return False
+        grant_key = grant_key or await asyncio.to_thread(
             tool_approvals.approved_grant_key_for_frame, tool, live.agent_id, engine=engine
         )
         if not grant_key:
@@ -9372,6 +9376,19 @@ class ChatManager:
         await self._deliver_local_approval(live, request_id, "deny")
         return False
 
+    async def _unattended_level_grant(self, live: LiveSession, frame: dict) -> str | bool | None:
+        if not approval_level.enabled():
+            return None
+        arguments = approval_level.frame_arguments(frame)
+        try:
+            if await asyncio.to_thread(approval_level.is_critical, frame.get("tool"), arguments, frame.get("command")):
+                return False
+            level = await asyncio.to_thread(approval_level.effective_level, live.user_email, live.agent_id)
+        except Exception:
+            logger.warning("approval level check failed for session %s", live.chat_id, exc_info=True)
+            return None
+        return f"approval_level:{level}" if approval_level.skips_card(level, human_turn=False) else None
+
     async def _allow_without_prompt(self, live: LiveSession, frame: dict) -> bool:
         request_id = str(frame.get("request_id") or "")
         if is_action_mode_session(live) or live.approvals_shadowed:
@@ -9381,21 +9398,10 @@ class ChatManager:
         if live.surface == Surface.API.value or is_artifact_profile(live.profile):
             return False
         engine = getattr(self._provider, "provides_own_credentials", False) is True
-        tool = approval_preview.bare_tool_name(frame.get("tool"), engine=engine)
-        if tool not in approval_policy.PROMPT_FREE_TOOLS:
-            return False
-        arguments = approval_preview.arguments_of(frame)
-        try:
-            if await asyncio.to_thread(approval_preview.artifact_write_kind, frame.get("tool"), engine=engine) is None:
-                return False
-            principal = await asyncio.to_thread(
-                lambda: approval_preview.lookup_principal(self._repo.get_session(live.chat_id), live.user_email)
-            )
-            allowed = await asyncio.to_thread(approval_policy.skips_prompt, tool, arguments, principal)
-        except Exception:
-            logger.warning("approval policy check failed for session %s", live.chat_id, exc_info=True)
-            return False
-        if not allowed:
+        grant_key = await self._private_artifact_grant(live, frame, engine) or await self._live_level_grant(
+            live, frame, engine
+        )
+        if grant_key is None:
             return False
         live.prompt_free_approvals.add(request_id)
         if not await self._deliver_local_approval(live, request_id, "allow"):
@@ -9407,11 +9413,54 @@ class ChatManager:
             details={
                 "session_id": live.chat_id,
                 "request_id": request_id,
-                "tool": tool,
-                "grant_key": "private_artifact",
+                "tool": frame.get("tool"),
+                "grant_key": grant_key,
             },
         )
         return True
+
+    async def _private_artifact_grant(self, live: LiveSession, frame: dict, engine: bool) -> str | None:
+        tool = approval_preview.bare_tool_name(frame.get("tool"), engine=engine)
+        if tool not in approval_policy.PROMPT_FREE_TOOLS:
+            return None
+        arguments = approval_preview.arguments_of(frame)
+        try:
+            if await asyncio.to_thread(approval_preview.artifact_write_kind, frame.get("tool"), engine=engine) is None:
+                return None
+            principal = await asyncio.to_thread(
+                lambda: approval_preview.lookup_principal(self._repo.get_session(live.chat_id), live.user_email)
+            )
+            allowed = await asyncio.to_thread(approval_policy.skips_prompt, tool, arguments, principal)
+        except Exception:
+            logger.warning("approval policy check failed for session %s", live.chat_id, exc_info=True)
+            return None
+        return "private_artifact" if allowed else None
+
+    async def _live_level_grant(self, live: LiveSession, frame: dict, engine: bool) -> str | None:
+        if not approval_level.enabled():
+            return None
+        arguments = approval_level.frame_arguments(frame)
+        try:
+            if await asyncio.to_thread(approval_level.is_critical, frame.get("tool"), arguments, frame.get("command")):
+                return None
+            level = await asyncio.to_thread(approval_level.effective_level, live.user_email, live.agent_id)
+            human_turn = await asyncio.to_thread(
+                approval_level.is_human_turn, live.user_email, live.chat_id, live.agent_id
+            )
+            if approval_level.skips_card(level, human_turn=human_turn):
+                return f"approval_level:{level}"
+            if not human_turn or not await asyncio.to_thread(
+                approval_level.owns_agent, live.user_email, live.agent_id
+            ):
+                return None
+            from app.chat import tool_approvals
+
+            return await asyncio.to_thread(
+                tool_approvals.approved_grant_key_for_frame, frame.get("tool"), live.agent_id, engine=engine
+            )
+        except Exception:
+            logger.warning("approval level check failed for session %s", live.chat_id, exc_info=True)
+            return None
 
     async def _deliver_local_approval(self, live: LiveSession, request_id: str, decision: str) -> bool:
         """Write one ``approval_decision`` frame to the runner's stdin.

@@ -2,11 +2,13 @@ from __future__ import annotations
 
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+import duckdb
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from app import switches
-from app.auth.dependencies import require_session_or_user_pat
+from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
+from app.auth.human_witnessed import deny_non_human
 from src.audit_helpers import log_safe
 from src.repositories import user_preferences_repo
 
@@ -80,3 +82,110 @@ def set_artifact_comment_emails(
         params={"artifact_comment_emails": value},
     )
     return ArtifactCommentEmails(artifact_comment_emails=value)
+
+
+ApprovalLevelValue = Literal["ask", "except_critical", "everything"]
+
+
+class ApprovalLevel(BaseModel):
+    """How much your agents may do without asking: `ask` (every action asks), `except_critical` (everything you ask for in a chat runs at once; critical actions still ask) or `everything` (also what agents do on their own and in unattended runs). Deleting an agent, sharing with everyone and spending over a wallet budget always ask."""
+
+    level: ApprovalLevelValue
+
+
+class AgentApprovalLevel(BaseModel):
+    """Your approval level for one agent: `level` is your override (null uses your default), `effective` is what applies."""
+
+    agent_id: str
+    level: ApprovalLevelValue | None = None
+    effective: ApprovalLevelValue
+
+
+class AgentApprovalLevelUpdate(BaseModel):
+    """Set or clear your approval level for one agent; null goes back to your default."""
+
+    level: ApprovalLevelValue | None = None
+
+
+def _require_approval_levels() -> None:
+    if not switches.switch_value("approval_levels"):
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "error": "approval_levels_disabled",
+                "message": "approval levels are switched off on this instance",
+            },
+        )
+
+
+def _usable_agent(agent_id: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict:
+    from app.api.agents_admin import _load_agent
+
+    return _load_agent(agent_id, user, conn, require_owner=False)
+
+
+def _agent_level(user_id: str, agent_id: str) -> AgentApprovalLevel:
+    repo = user_preferences_repo()
+    return AgentApprovalLevel(
+        agent_id=agent_id,
+        level=repo.get_agent_approval_level(user_id, agent_id),
+        effective=repo.effective_approval_level(user_id, agent_id),
+    )
+
+
+@router.get("/approval-level", response_model=ApprovalLevel)
+def get_approval_level(user: dict = Depends(current_user)) -> ApprovalLevel:
+    """Your default approval level for every agent you use. `ask` until you choose otherwise."""
+    _require_approval_levels()
+    return ApprovalLevel(level=user_preferences_repo().get_approval_level(str(user["id"])))
+
+
+@router.put("/approval-level", response_model=ApprovalLevel)
+def set_approval_level(
+    body: ApprovalLevel, request: Request, user: dict = Depends(require_session_token)
+) -> ApprovalLevel:
+    """Choose your default approval level. Only you, signed in, can change it: never an agent or a token."""
+    _require_approval_levels()
+    deny_non_human(user, request, what="Your approval level")
+    level = user_preferences_repo().set_approval_level(str(user["id"]), body.level)
+    log_safe(
+        user_id=user["id"],
+        action="user.approval_level.update",
+        resource=f"user:{user['id']}",
+        params={"level": level},
+    )
+    return ApprovalLevel(level=level)
+
+
+@router.get("/approval-level/agents/{agent_id}", response_model=AgentApprovalLevel)
+def get_agent_approval_level(
+    agent_id: str,
+    user: dict = Depends(current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+) -> AgentApprovalLevel:
+    """Your approval level for one agent you own or that is shared with you."""
+    _require_approval_levels()
+    _usable_agent(agent_id, user, conn)
+    return _agent_level(str(user["id"]), agent_id)
+
+
+@router.put("/approval-level/agents/{agent_id}", response_model=AgentApprovalLevel)
+def set_agent_approval_level(
+    agent_id: str,
+    body: AgentApprovalLevelUpdate,
+    request: Request,
+    user: dict = Depends(require_session_token),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+) -> AgentApprovalLevel:
+    """Set your approval level for one agent, or null to use your default. It applies to you only, also on an agent shared with you."""
+    _require_approval_levels()
+    deny_non_human(user, request, what="Your approval level")
+    _usable_agent(agent_id, user, conn)
+    level = user_preferences_repo().set_agent_approval_level(str(user["id"]), agent_id, body.level)
+    log_safe(
+        user_id=user["id"],
+        action="user.approval_level.agent_update",
+        resource=f"agent:{agent_id}",
+        params={"agent_id": agent_id, "level": level},
+    )
+    return _agent_level(str(user["id"]), agent_id)

@@ -930,6 +930,17 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A user chose which artifact comments email them: all, mentions only or none.",
     ),
+    "user.approval_level.update": AuditEvent(
+        "user.approval_level.update",
+        "mutation",
+        "A user chose how much their agents may do without asking: always ask, everything except critical or "
+        "everything.",
+    ),
+    "user.approval_level.agent_update": AuditEvent(
+        "user.approval_level.agent_update",
+        "mutation",
+        "A user set or cleared their own approval level for one agent.",
+    ),
     "phone.call.report": AuditEvent(
         "phone.call.report",
         "mutation",

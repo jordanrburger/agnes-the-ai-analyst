@@ -25015,6 +25015,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/preferences/approval-level": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Approval Level
+         * @description Your default approval level for every agent you use. `ask` until you choose otherwise.
+         */
+        get: operations["get_approval_level_api_me_preferences_approval_level_get"];
+        /**
+         * Set Approval Level
+         * @description Choose your default approval level. Only you, signed in, can change it: never an agent or a token.
+         */
+        put: operations["set_approval_level_api_me_preferences_approval_level_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/preferences/approval-level/agents/{agent_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Agent Approval Level
+         * @description Your approval level for one agent you own or that is shared with you.
+         */
+        get: operations["get_agent_approval_level_api_me_preferences_approval_level_agents__agent_id__get"];
+        /**
+         * Set Agent Approval Level
+         * @description Set your approval level for one agent, or null to use your default. It applies to you only, also on an agent shared with you.
+         */
+        put: operations["set_agent_approval_level_api_me_preferences_approval_level_agents__agent_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/preferences/artifact-comment-emails": {
         parameters: {
             query?: never;
@@ -39774,6 +39822,29 @@ export interface components {
              */
             window: "24h" | "7d" | "30d";
         };
+        /**
+         * AgentApprovalLevel
+         * @description Your approval level for one agent: `level` is your override (null uses your default), `effective` is what applies.
+         */
+        AgentApprovalLevel: {
+            /** Agent Id */
+            agent_id: string;
+            /**
+             * Effective
+             * @enum {string}
+             */
+            effective: "ask" | "except_critical" | "everything";
+            /** Level */
+            level?: ("ask" | "except_critical" | "everything") | null;
+        };
+        /**
+         * AgentApprovalLevelUpdate
+         * @description Set or clear your approval level for one agent; null goes back to your default.
+         */
+        AgentApprovalLevelUpdate: {
+            /** Level */
+            level?: ("ask" | "except_critical" | "everything") | null;
+        };
         /** AgentAvatarLook */
         AgentAvatarLook: {
             /** Accessory */
@@ -41488,6 +41559,17 @@ export interface components {
             stage: number;
             /** Step */
             step?: string | null;
+        };
+        /**
+         * ApprovalLevel
+         * @description How much your agents may do without asking: `ask` (every action asks), `except_critical` (everything you ask for in a chat runs at once; critical actions still ask) or `everything` (also what agents do on their own and in unattended runs). Deleting an agent, sharing with everyone and spending over a wallet budget always ask.
+         */
+        ApprovalLevel: {
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "ask" | "except_critical" | "everything";
         };
         /** ApprovalList */
         ApprovalList: {
@@ -68646,6 +68728,8 @@ export interface components {
         /** ProfileResponse */
         ProfileResponse: {
             account: components["schemas"]["ProfileAccount"];
+            /** Approval Level */
+            approval_level?: ("ask" | "except_critical" | "everything") | null;
             /** Artifact Comment Emails */
             artifact_comment_emails?: ("all" | "mentions" | "none") | null;
             /** Debug Auth Enabled */
@@ -136314,6 +136398,198 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_approval_level_api_me_preferences_approval_level_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalLevel"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_approval_level_api_me_preferences_approval_level_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApprovalLevel"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalLevel"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_agent_approval_level_api_me_preferences_approval_level_agents__agent_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentApprovalLevel"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_agent_approval_level_api_me_preferences_approval_level_agents__agent_id__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentApprovalLevelUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentApprovalLevel"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

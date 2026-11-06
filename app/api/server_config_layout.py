@@ -3940,6 +3940,16 @@ FIELDS: dict[str, _Field] = {
         "without an approval card. The new agent never gets more access than the person has. Off by default.",
         "control": "toggle",
     },
+    "features.approval_levels": {
+        "label": "Choose how much agents may do without asking",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "Each person picks in their settings, with an override per agent: always ask, everything except "
+        "critical, or everything. Deleting an agent, sharing with everyone and spending over a wallet budget "
+        "always ask. Off by default.",
+        "control": "toggle",
+    },
     "features.semantic_drafter_access": {
         "label": "Show tables the auto-draft sweep cannot read",
         "area": "knowledge",
