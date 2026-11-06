@@ -591,9 +591,10 @@ sharing controls; they do not change who can open the document.
 
 Open the artifact from [Artifacts](/artifacts) and use **Share** (the
 **People & access** section). Give groups — or, as the owner, individual
-people — one of three roles. The dialog saves people and groups together with
-**Save**. Link access and comment rules have their own save actions, and remain
-open after saving recipients:
+people — one of three roles. One **Save** at the bottom of the dialog saves
+everything in it: people, groups, who can open the link, and comment rules. If a
+setting is invalid, such as a link password that is too short, nothing is saved
+and the dialog shows what to fix:
 
 | Role | Can |
 |---|---|
