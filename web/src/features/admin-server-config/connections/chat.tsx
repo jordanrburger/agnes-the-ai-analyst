@@ -68,6 +68,7 @@ function ChatGatewayConnection({
   switchLabel: string
 }) {
   const queryClient = useQueryClient()
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ['server-config'] })
   const switchOn = !!r.secrets.chat_llm_gateway_switch?.set
   const addressSet = !!r.secrets.chat_gateway_base_url?.set
   const keySet = !!r.secrets.chat_gateway_api_key?.set
@@ -115,23 +116,37 @@ function ChatGatewayConnection({
     lockedReason: switchOn ? undefined : turnOn,
     onSave: async (value) => {
       await client.saveChatGatewayKey(value)
-      await queryClient.invalidateQueries({ queryKey: ['server-config'] })
-      return 'Saved. Testing it now…'
+      await refresh()
+      return addressSet ? 'Saved. Testing it now…' : 'Saved.'
     },
     onRemove: keySet
       ? async () => {
           await client.removeChatGatewayKey()
-          await queryClient.invalidateQueries({ queryKey: ['server-config'] })
+          await refresh()
           return "Removed. Chat on the gateway can't answer until a new key is added."
         }
       : undefined,
     removeNote: "Chat on the gateway can't answer until a new key is added.",
   }
-  const anthropicKey = r.secrets.anthropic_api_key?.set
-    ? anthropicKeyField(r, client, () =>
-        queryClient.invalidateQueries({ queryKey: ['server-config'] }),
-      )
-    : undefined
+  const anthropicKey: ConnectionKey | undefined =
+    r.anthropic_api_key_source === 'page'
+      ? {
+          ...anthropicKeyField(r, client, refresh),
+          hint: 'Not used while chat runs through your LLM gateway.',
+          removeNote:
+            'Chat runs through your LLM gateway, so removing this key does not change chat.',
+          onRemove: async () => {
+            await client.removeChatKey()
+            await refresh()
+            return 'Removed. Chat is not affected.'
+          },
+          onSave: async (value) => {
+            await client.saveChatKey(value)
+            await refresh()
+            return 'Saved. Chat keeps running through your LLM gateway.'
+          },
+        }
+      : undefined
   return (
     <TrackedConnectionCard
       id="card-chat-section"
