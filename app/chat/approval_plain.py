@@ -5,7 +5,6 @@ from collections.abc import Callable
 from typing import Any
 
 SWITCH = "plain_approval_cards"
-PLAIN_APPROVAL_REASON = "Nothing happens until you allow it."
 
 VALUE_MAX_CHARS = 120
 MAX_MAIN_ARGUMENTS = 3
@@ -36,11 +35,8 @@ _MAIN_ARGUMENT_ORDER = (
     "content",
     "prompt",
 )
-_SERVER_LABELS = {
-    "agnes": None,
-    "agnes-foundation": None,
-    "host": None,
-}
+FIRST_PARTY_SERVERS = frozenset({"agnes", "agnes-foundation", "host"})
+_MESSAGE_TOOLS = frozenset({"send_message", "post_message", "chat_post_message"})
 
 
 def _one_line(value: str) -> str:
@@ -75,19 +71,21 @@ def _scalar(value: Any) -> str | None:
     return None
 
 
-def split_tool(tool: str | None) -> tuple[str | None, str]:
+def split_tool(tool: str | None) -> tuple[str, str | None, str]:
     if not isinstance(tool, str) or not tool:
-        return None, ""
+        return "builtin", None, ""
     if not tool.startswith("mcp__"):
-        return None, tool
+        return "builtin", None, tool
     parts = tool.split("__", 2)
-    if len(parts) != 3:
-        return None, tool
+    if len(parts) != 3 or not parts[2]:
+        return "connected", None, tool
     server, name = parts[1], parts[2]
+    if server not in FIRST_PARTY_SERVERS:
+        return "connected", server, name
     if "." in name:
         source, _, bare = name.partition(".")
-        return source, bare
-    return (None if server in _SERVER_LABELS else server), name
+        return "connected", source, bare
+    return "agnes", None, name
 
 
 def _source_label(source: str | None) -> str | None:
@@ -107,6 +105,11 @@ def _strip_source(name: str, source: str | None) -> str:
 class _Sentence:
     def __init__(self) -> None:
         self.parts: list[dict] = []
+        self.notes: list[str] = []
+
+    def note(self, text: str) -> _Sentence:
+        self.notes.append(text)
+        return self
 
     def text(self, text: str) -> _Sentence:
         self.parts.append({"text": text})
@@ -131,18 +134,22 @@ def _arg(args: dict, *names: str) -> str | None:
     return None
 
 
-def _bash(args: dict, _source: str | None) -> tuple[str, list[dict]]:
-    described = _arg(args, "description")
+Described = tuple[str, _Sentence]
+Describer = Callable[[dict, str | None], Described]
+
+
+def _bash(args: dict, _source: str | None) -> Described:
     command = _arg(args, "command")
+    described = _arg(args, "description")
     s = _Sentence().strong("Run a command").text(" in your workspace")
-    if described:
-        s.text(": ").quoted(described)
-    elif command:
+    if command:
         s.text(": ").quoted(command)
-    return "Run a command", s.parts
+    if described:
+        s.note(f"The agent describes it as: “{_bounded(described)}”")
+    return "Run a command", s
 
 
-def _send_message(args: dict, source: str | None) -> tuple[str, list[dict]]:
+def _send_message(args: dict, source: str | None) -> Described:
     service = _source_label(source) or "Slack"
     target = _arg(args, "channel", "channel_id", "channel_name", "to", "recipient", "user", "user_id")
     text = _arg(args, "text", "message", "body", "content", "markdown_text")
@@ -151,10 +158,10 @@ def _send_message(args: dict, source: str | None) -> tuple[str, list[dict]]:
         s.text(" to ").text(_bounded(target, 60))
     if text:
         s.text(": ").quoted(text)
-    return f"Send a {service} message", s.parts
+    return f"Send a {service} message", s
 
 
-def _create_agent(args: dict, _source: str | None) -> tuple[str, list[dict]]:
+def _create_agent(args: dict, _source: str | None) -> Described:
     name = _arg(args, "name")
     s = _Sentence().strong("Create an agent")
     if name:
@@ -162,10 +169,10 @@ def _create_agent(args: dict, _source: str | None) -> tuple[str, list[dict]]:
     purpose = _arg(args, "description", "role", "instructions")
     if purpose:
         s.text(" to ").quoted(purpose)
-    return "Create an agent", s.parts
+    return "Create an agent", s
 
 
-def _agent_change(args: dict, _source: str | None) -> tuple[str, list[dict]]:
+def _agent_change(args: dict, _source: str | None) -> Described:
     agent = _arg(args, "agent_id", "agent", "slug")
     patch = args.get("patch")
     fields = sorted(k for k in patch if isinstance(k, str)) if isinstance(patch, dict) else []
@@ -175,10 +182,10 @@ def _agent_change(args: dict, _source: str | None) -> tuple[str, list[dict]]:
     s.text(" of the agent")
     if agent:
         s.text(" ").quoted(agent)
-    return "Change an agent", s.parts
+    return "Change an agent", s
 
 
-def _schedule(args: dict, _source: str | None) -> tuple[str, list[dict]]:
+def _schedule(args: dict, _source: str | None) -> Described:
     when = _arg(args, "cron", "schedule", "every", "when")
     task = _arg(args, "prompt", "task", "name", "title")
     s = _Sentence().strong("Propose a schedule")
@@ -186,10 +193,10 @@ def _schedule(args: dict, _source: str | None) -> tuple[str, list[dict]]:
         s.text(" for ").quoted(task)
     if when:
         s.text(", running ").text(_bounded(when, 60))
-    return "Propose a schedule", s.parts
+    return "Propose a schedule", s
 
 
-def _ask_agent(args: dict, _source: str | None) -> tuple[str, list[dict]]:
+def _ask_agent(args: dict, _source: str | None) -> Described:
     agent = _arg(args, "slug", "agent")
     prompt = _arg(args, "prompt", "text")
     s = _Sentence().strong("Ask another agent")
@@ -197,51 +204,49 @@ def _ask_agent(args: dict, _source: str | None) -> tuple[str, list[dict]]:
         s.text(" ").quoted(agent)
     if prompt:
         s.text(": ").quoted(prompt)
-    return "Ask another agent", s.parts
+    return "Ask another agent", s
 
 
-def _delete(noun: str) -> Callable[[dict, str | None], tuple[str, list[dict]]]:
-    def describe(args: dict, _source: str | None) -> tuple[str, list[dict]]:
-        target = _arg(args, "name", "title", f"{noun}_id", "id", "slug")
+def _delete(noun: str) -> Describer:
+    def describe(args: dict, _source: str | None) -> Described:
+        target = _arg(args, "name", "title", f"{noun.replace(' ', '_')}_id", "id", "slug")
         s = _Sentence().strong(f"Delete the {noun}")
         if target:
             s.text(" ").quoted(target)
-        return f"Delete the {noun}", s.parts
+        return f"Delete the {noun}", s
 
     return describe
 
 
-def _file(verb: str) -> Callable[[dict, str | None], tuple[str, list[dict]]]:
-    def describe(args: dict, _source: str | None) -> tuple[str, list[dict]]:
+def _file(verb: str) -> Describer:
+    def describe(args: dict, _source: str | None) -> Described:
         path = _arg(args, "file_path", "path", "notebook_path")
         s = _Sentence().strong(f"{verb} a file")
         if path:
             s.text(" ").quoted(path)
-        return f"{verb} a file", s.parts
+        return f"{verb} a file", s
 
     return describe
 
 
-def _web(args: dict, _source: str | None) -> tuple[str, list[dict]]:
+def _web(args: dict, _source: str | None) -> Described:
     url = _arg(args, "url")
     s = _Sentence().strong("Open a web page")
     if url:
         s.text(" ").quoted(url)
-    return "Open a web page", s.parts
+    return "Open a web page", s
 
 
-WORDINGS: dict[str, Callable[[dict, str | None], tuple[str, list[dict]]]] = {
+BUILTIN_WORDINGS: dict[str, Describer] = {
     "Bash": _bash,
     "Write": _file("Write"),
     "Edit": _file("Edit"),
     "MultiEdit": _file("Edit"),
     "NotebookEdit": _file("Edit"),
     "WebFetch": _web,
-    "send_message": _send_message,
-    "post_message": _send_message,
-    "chat_post_message": _send_message,
-    "slack_send_message": _send_message,
-    "slack_post_message": _send_message,
+}
+
+AGNES_WORDINGS: dict[str, Describer] = {
     "create_agent_from_conversation": _create_agent,
     "agent_create": _create_agent,
     "agent_builder_propose": _agent_change,
@@ -254,47 +259,59 @@ WORDINGS: dict[str, Callable[[dict, str | None], tuple[str, list[dict]]]] = {
 }
 
 
-def _main_arguments(args: dict) -> list[tuple[str, str]]:
+def _main_arguments(args: dict) -> tuple[list[tuple[str, str]], int]:
     usable = {
         k: v for k, v in args.items() if isinstance(k, str) and not _SECRET_NAME.search(k) and _scalar(v) is not None
     }
     ranked = [k for k in _MAIN_ARGUMENT_ORDER if k in usable]
     rest = [k for k in usable if k not in ranked and not isinstance(usable[k], bool)]
-    chosen = (ranked + rest)[:MAX_MAIN_ARGUMENTS]
-    return [(_humanize(k), _scalar(usable[k]) or "") for k in chosen]
+    ordered = ranked + rest
+    chosen = ordered[:MAX_MAIN_ARGUMENTS]
+    omitted = sum(1 for k, v in args.items() if v is not None and k not in chosen)
+    return [(_humanize(k), _scalar(usable[k]) or "") for k in chosen], omitted
 
 
-def _generic(name: str, source: str | None, args: dict) -> tuple[str, list[dict]]:
+def _generic(name: str, source: str | None, args: dict) -> Described:
     label = _sentence_case(_humanize(name) or "use a tool")
     s = _Sentence().strong(label)
     service = _source_label(source)
     if service:
         s.text(f" in {service}")
-    main = _main_arguments(args)
+    main, omitted = _main_arguments(args)
     for index, (key, value) in enumerate(main):
         s.text(": " if index == 0 else ", ").text(f"{key} ").quoted(value)
-    return label, s.parts
+    if omitted:
+        s.text(f", and {omitted} more {'detail' if omitted == 1 else 'details'}")
+    return label, s
+
+
+def _describer(origin: str, source: str | None, name: str) -> Describer | None:
+    if origin == "builtin":
+        return BUILTIN_WORDINGS.get(name)
+    bare = _strip_source(name, source)
+    if bare in _MESSAGE_TOOLS or (origin == "agnes" and name in {f"slack_{t}" for t in _MESSAGE_TOOLS}):
+        return _send_message
+    return AGNES_WORDINGS.get(name) if origin == "agnes" else None
 
 
 def build_plain_preview(tool: str | None, arguments: dict | None) -> dict:
-    source, raw_name = split_tool(tool)
+    origin, source, name = split_tool(tool)
     args = arguments if isinstance(arguments, dict) else {}
-    name = _strip_source(raw_name, source)
-    describe = WORDINGS.get(raw_name) or WORDINGS.get(name)
-    headline, parts = describe(args, source) if describe else _generic(name, source, args)
-    parts.append({"text": "."})
+    describe = _describer(origin, source, name)
+    headline, sentence = describe(args, source) if describe else _generic(_strip_source(name, source), source, args)
+    sentence.text(".")
     return {
         "kind": "action",
-        "tool": raw_name or "tool",
+        "tool": name or "tool",
         "headline": headline,
         "readable": False,
         "artifact_title": None,
         "artifact_url": None,
-        "sentence": parts,
+        "sentence": sentence.parts,
         "facts": [],
         "warnings": [],
         "refusals": [],
-        "notes": [],
+        "notes": sentence.notes,
         "body": None,
         "body_format": None,
         "body_truncated": False,
@@ -330,15 +347,15 @@ def attach_plain_preview(frame: dict, arguments: dict | None) -> None:
     if frame.get("plan") or isinstance(frame.get("preview"), dict):
         return
     frame["preview"] = build_plain_preview(frame.get("tool"), arguments)
-    frame["reason"] = PLAIN_APPROVAL_REASON
 
 
 __all__ = [
+    "AGNES_WORDINGS",
+    "BUILTIN_WORDINGS",
+    "FIRST_PARTY_SERVERS",
     "MAX_MAIN_ARGUMENTS",
-    "PLAIN_APPROVAL_REASON",
     "SWITCH",
     "VALUE_MAX_CHARS",
-    "WORDINGS",
     "arguments_for_sentence",
     "attach_plain_preview",
     "build_plain_preview",

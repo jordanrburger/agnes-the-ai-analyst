@@ -2065,9 +2065,18 @@ def test_every_tool_gets_a_plain_sentence_with_the_raw_call_kept(tmp_path, monke
     assert card["command"] and "arguments" not in card
 
     bash = _plain_card(
-        tmp_path / "bash", monkeypatch, enabled=True, frame={"tool": "Bash", "command": "rm -rf /data/scratch"}
+        tmp_path / "bash",
+        monkeypatch,
+        enabled=True,
+        frame={
+            "tool": "Bash",
+            "command": "rm -rf /data/scratch",
+            "arguments": {"command": "rm -rf /data/scratch", "description": "List files"},
+        },
     )
     assert _sentence(bash) == "Run a command in your workspace: “rm -rf /data/scratch”."
+    assert bash["preview"]["notes"] == ["The agent describes it as: “List files”"]
+    assert bash["reason"] == "r"
 
 
 def test_a_tool_without_its_own_wording_is_named_with_its_main_arguments():
@@ -2078,7 +2087,9 @@ def test_a_tool_without_its_own_wording_is_named_with_its_main_arguments():
         {"config_id": "123", "name": "Nightly load", "password": "hunter2", "dry_run": True},
     )
     sentence = "".join(part["text"] for part in preview["sentence"])
-    assert sentence == "Run job in Keboola: name “Nightly load”, config id “123”."
+    assert sentence == "Run job in Keboola: name “Nightly load”, config id “123”, and 2 more details."
+    spoofed = build_plain_preview("mcp__other__Bash", {"command": "ls"})
+    assert "".join(part["text"] for part in spoofed["sentence"]) == "Bash in Other: command “ls”."
 
 
 def test_plain_sentences_stay_off_while_the_switch_is_off(tmp_path, monkeypatch):
