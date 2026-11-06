@@ -74,8 +74,8 @@ structure (a type, a guard in CI) before it becomes another rule —
    [`command-ux.md`](.claude/skills/agnes-conventions/references/command-ux.md).
 11. **Every page is React:** one archetype from `web/src/patterns/`, slots from the
    catalogue, so pages of one kind look and behave alike; read `web/src/patterns/README.md`
-   before planning. The one catch-all serves the SPA document for every page and there
-   is no Jinja page to extend (D66) — `web/src/patterns/archetype-guard.test.ts`, `web/src/patterns/catalogue-coverage.test.ts`,
+   before planning. One catch-all serves every page; there is no Jinja page
+   to extend (D66) — `web/src/patterns/archetype-guard.test.ts`, `web/src/patterns/catalogue-coverage.test.ts`,
    `tests/test_design_system_contract.py` · [`web-page.md`](.claude/skills/agnes-conventions/references/web-page.md), [decisions](.claude/rules/frontend-decisions.md).
 12. **Artifact data settings and versions** go through `ArtifactsService`,
     because that is where the approved-author gate lives — `tests/test_artifacts_invariants.py` ·
