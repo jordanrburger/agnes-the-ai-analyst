@@ -1,0 +1,147 @@
+from __future__ import annotations
+
+import pytest
+
+from tests.db_pg.test_agent_schedule_proposals_pg import _auth, _live_turn
+from tests.db_pg.test_agent_schedule_proposals_pg import world as _schedule_world
+
+schedule_world = _schedule_world
+
+pytestmark = pytest.mark.pg_only
+
+PATH = "/api/v1/agent-settings-changes"
+
+
+@pytest.fixture
+def settings_world(schedule_world, monkeypatch):
+    from src.chief_of_staff.provisioning import SWITCH
+
+    monkeypatch.setenv("AGNES_CHAT_ENABLED", "true")
+    schedule_world.flags["agent_chat_setup"] = True
+    schedule_world.flags[SWITCH] = True
+    return schedule_world
+
+
+def _chat(world, session, method, path, **kwargs):
+    from app.api.broker import _mint_identity_jwt
+
+    return getattr(world.client, method)(path, headers=_auth(_mint_identity_jwt(session.id)), **kwargs)
+
+
+def _scheduled(world):
+    from src.repositories import agent_runs_repo
+
+    session = _live_turn(world)
+    agent_runs_repo().open_run(
+        id=f"run-{session.id}",
+        agent_id=world.agent_id,
+        owner_user_id="owner1",
+        prompt="Check invoices",
+        session_id=session.id,
+        status="running",
+        trigger_kind="schedule",
+    )
+    return session
+
+
+def _agent(world):
+    from src.repositories import agents_repo
+
+    return agents_repo().get_by_id(world.agent_id)
+
+
+def test_owner_turn_applies_at_once_and_undo_restores(settings_world):
+    world = settings_world
+    session = _live_turn(world)
+    changed = _chat(world, session, "post", PATH, json={"patch": {"name": "Invoice Watch", "check_before": "deletes"}})
+    assert changed.status_code == 201, changed.text
+    body = changed.json()
+    assert body["status"] == "applied" and body["origin"] == "person"
+    assert {row["field"] for row in body["changes"]} == {"name", "check_before"}
+    agent = _agent(world)
+    assert agent["name"] == "Invoice Watch"
+    assert agent["system_prompt"] == "Before acting, check with me: before deleting anything or spending money."
+    undone = world.client.post(f"{PATH}/{body['id']}/undo", headers=_auth(world.owner))
+    assert undone.status_code == 200, undone.text
+    assert undone.json()["status"] == "undone"
+    agent = _agent(world)
+    assert agent["name"] == "Biller" and not (agent["system_prompt"] or "")
+    again = world.client.post(f"{PATH}/{body['id']}/undo", headers=_auth(world.owner))
+    assert again.status_code == 409
+
+
+def test_undo_refuses_when_the_field_changed_again(settings_world):
+    world = settings_world
+    session = _live_turn(world)
+    first = _chat(world, session, "post", PATH, json={"patch": {"tone": "friendly"}}).json()
+    _chat(world, _live_turn(world), "post", PATH, json={"patch": {"tone": "formal"}})
+    stale = world.client.post(f"{PATH}/{first['id']}/undo", headers=_auth(world.owner))
+    assert stale.status_code == 409 and stale.json()["detail"]["code"] == "changed_since"
+    assert _agent(world)["tone"] == "formal"
+
+
+def test_unattended_run_only_proposes_and_the_owner_confirms(settings_world):
+    world = settings_world
+    proposed = _chat(world, _scheduled(world), "post", PATH, json={"patch": {"instructions": "Chase late invoices."}})
+    assert proposed.status_code == 201, proposed.text
+    body = proposed.json()
+    assert body["status"] == "pending" and body["origin"] == "agent"
+    assert not (_agent(world)["system_prompt"] or "")
+    from app.api.broker import _mint_identity_jwt
+
+    from_chat = world.client.post(
+        f"{PATH}/{body['id']}/confirm", headers=_auth(_mint_identity_jwt(_live_turn(world).id))
+    )
+    assert from_chat.status_code in (401, 403)
+    confirmed = world.client.post(f"{PATH}/{body['id']}/confirm", headers=_auth(world.owner))
+    assert confirmed.status_code == 200, confirmed.text
+    assert confirmed.json()["status"] == "applied"
+    assert _agent(world)["system_prompt"] == "Chase late invoices."
+
+
+def test_critical_change_waits_for_the_owner_even_in_their_turn(settings_world):
+    world = settings_world
+    proposed = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"action_policy": {"tool-send": {}}}})
+    assert proposed.status_code == 201, proposed.text
+    assert proposed.json()["status"] == "pending" and proposed.json()["critical"] is True
+    declined = world.client.post(f"{PATH}/{proposed.json()['id']}/decline", headers=_auth(world.owner))
+    assert declined.status_code == 200 and declined.json()["status"] == "declined"
+
+
+def test_own_setup_from_an_unattended_run_becomes_a_proposal(settings_world):
+    world = settings_world
+    session = _scheduled(world)
+    patched = _chat(world, session, "patch", "/api/v1/own-settings", json={"instructions": "Be brief."})
+    assert patched.status_code == 202, patched.text
+    assert patched.json()["status"] == "pending"
+    routine = _chat(
+        world,
+        session,
+        "put",
+        "/api/v1/own-schedules/Morning",
+        json={"schedule": "daily 07:30", "prompt": "Brief me on invoices."},
+    )
+    assert routine.status_code == 202, routine.text
+    from src.repositories import agent_schedules_repo
+
+    assert not (_agent(world)["system_prompt"] or "")
+    assert agent_schedules_repo().list_for_agent(world.agent_id) == []
+
+
+def test_new_agent_conversation_opens_with_the_setup_questions(settings_world):
+    from app.api.broker import _mint_identity_jwt
+    from src.repositories import chat_message_repo
+
+    world = settings_world
+    session = _live_turn(world)
+    created = world.client.post(
+        "/api/v1/conversational-agents",
+        headers=_auth(_mint_identity_jwt(session.id)),
+        json={"key": "pipeline", "name": "Pipeline Watch"},
+    )
+    assert created.status_code == 201, created.text
+    conversation = created.json()["conversation_id"]
+    messages = chat_message_repo().list_recent_messages(conversation, limit=10)
+    assert [m.role for m in messages] == ["assistant"]
+    assert "What should I do for you?" in messages[0].content
+    assert "```setup_choices" in messages[0].content

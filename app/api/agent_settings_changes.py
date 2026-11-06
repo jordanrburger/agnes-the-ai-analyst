@@ -194,7 +194,11 @@ def is_critical(values: dict[str, Any], current: dict[str, Any]) -> bool:
     modes = values.get("sign_in_modes") or {}
     if any(mode in OWNER_SIGN_IN_MODES and current["sign_in_modes"].get(sid) != mode for sid, mode in modes.items()):
         return True
-    return bool(set(values.get("action_policy") or {}) - set(current["action_policy"]))
+    policy = values.get("action_policy")
+    if policy is None:
+        return False
+    held = current["action_policy"]
+    return any(tool_id not in held or held[tool_id] != rules for tool_id, rules in policy.items())
 
 
 def _owner(owner_id: str) -> dict[str, Any]:
@@ -229,6 +233,11 @@ def _connection_name(source_id: str) -> str:
     return str((source or {}).get("name") or source_id)
 
 
+def _routine(item: dict[str, Any]) -> str:
+    state = "" if item.get("enabled", True) else ", paused"
+    return f"{item['name']} ({item['schedule']} UTC{state}): {item['prompt']}"
+
+
 def _change_rows(values: dict[str, Any], before: dict[str, Any]) -> list[dict[str, Any]]:
     shown = [key for key in SETTING_FIELDS if key in values]
     if "check_before" in values and values.get("_instructions_asked") is not True:
@@ -242,8 +251,10 @@ def _change_rows(values: dict[str, Any], before: dict[str, Any]) -> list[dict[st
             row["added"] = [name(v) for v in new if v not in (old or [])]
             row["removed"] = [name(v) for v in (old or []) if v not in new]
         elif field == "schedules":
-            row["before"] = [s["name"] for s in old or []]
-            row["after"] = [s["name"] for s in new]
+            was = {_routine(item) for item in old or []}
+            now = {_routine(item) for item in new}
+            row["added"] = sorted(now - was)
+            row["removed"] = sorted(was - now)
         elif field == "check_before":
             row["before"] = CHECK_BEFORE.get(old or "")
             row["after"] = CHECK_BEFORE[new]
