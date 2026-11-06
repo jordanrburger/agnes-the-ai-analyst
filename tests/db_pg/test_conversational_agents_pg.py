@@ -177,7 +177,7 @@ def test_legacy_interrupted_creation_exposes_owned_conflict_without_overwriting_
     assert repeated.status_code == 409 and repeated.json() == replayed.json()
 
 
-def test_resume_refuses_a_draft_the_owner_edited(creation_world, monkeypatch):
+def test_resume_after_the_profile_was_written_keeps_the_owners_edits(creation_world, monkeypatch):
     from fastapi import HTTPException
 
     from src.repositories import agent_conversation_repo, agents_repo
@@ -194,11 +194,15 @@ def test_resume_refuses_a_draft_the_owner_edited(creation_world, monkeypatch):
     assert _create(world, session).status_code == 503
     monkeypatch.setattr(repo_type, "ensure_main", original)
     draft = next(agent for agent in agents_repo().list_for_user("owner1") if agent["status"] == "draft")
-    agents_repo().update(draft["id"], name="Owner's own name")
-    refused = _create(world, session)
-    assert refused.status_code == 409, refused.text
-    assert refused.json()["detail"] == {"code": "creation_requires_recovery", "agent_id": draft["id"]}
-    assert agents_repo().get_by_id(draft["id"])["name"] == "Owner's own name"
+    agents_repo().update(draft["id"], name="Owner's own name", system_prompt="Owner's own instructions")
+    resumed = _create(world, session)
+    assert resumed.status_code == 200, resumed.text
+    agent = agents_repo().get_by_id(draft["id"])
+    assert (agent["name"], agent["system_prompt"], agent["status"]) == (
+        "Owner's own name",
+        "Owner's own instructions",
+        "ready",
+    )
 
 
 @pytest.mark.parametrize("kind", ["delegated", "co-session", "scheduled", "no-turn", "api"])

@@ -159,13 +159,19 @@ class IdempotencyRepository:
         return {**record, "claimed": bool(claimed), "claim": lease_until if claimed else None}
 
     def renew_operation(
-        self, key: str, owner_user_id: str, agent_id: str, claim: datetime, lease_s: int
+        self,
+        key: str,
+        owner_user_id: str,
+        agent_id: str,
+        claim: datetime,
+        lease_s: int,
+        progress_body: str | None = None,
     ) -> datetime | None:
         renewed = datetime.now(timezone.utc) + timedelta(seconds=lease_s)
         rows = self.conn.execute(
-            "UPDATE idempotency_keys SET expires_at=? WHERE key=? AND owner_user_id=? AND agent_id=? "
-            "AND status_code IS NULL AND expires_at=? RETURNING key",
-            [renewed, key, owner_user_id, agent_id, claim],
+            "UPDATE idempotency_keys SET expires_at=?, response_body=COALESCE(?, response_body) "
+            "WHERE key=? AND owner_user_id=? AND agent_id=? AND status_code IS NULL AND expires_at=? RETURNING key",
+            [renewed, progress_body, key, owner_user_id, agent_id, claim],
         ).fetchall()
         return renewed if rows else None
 

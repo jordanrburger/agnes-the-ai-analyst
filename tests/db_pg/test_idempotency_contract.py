@@ -234,8 +234,9 @@ def test_reserve_operation_admits_one_writer_until_released_or_expired(repo):
     resumed = repo.reserve_operation(*args, '{"claim": "c"}', '{"claim": "recovered"}', 120)
     assert resumed["claimed"] and resumed["response_body"] == '{"claim": "a"}'
     assert repo.renew_operation("op-1", "owner-1", "agent-1", first["claim"], 120) is None
-    renewed = repo.renew_operation("op-1", "owner-1", "agent-1", resumed["claim"], 120)
+    renewed = repo.renew_operation("op-1", "owner-1", "agent-1", resumed["claim"], 120, '{"claim": "written"}')
     assert renewed is not None
+    assert repo.reserve_operation(*args, "{}", "{}", 120)["response_body"] == '{"claim": "written"}'
     resumed = {**resumed, "claim": renewed}
     repo.release_operation("op-1", "owner-1", "agent-1", first["claim"])
     assert not repo.reserve_operation(*args, "{}", "{}", 120)["claimed"]
