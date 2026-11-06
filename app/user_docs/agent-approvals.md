@@ -11,11 +11,11 @@ your OK with an approval card. You choose how often that happens.
 
 Open **Settings → Notifications** and find **Agent approvals**. There are three choices:
 
-- **Never: always ask me first.** Every action shows an approval card. This is the default.
-- **What I ask for in a chat, except critical actions.** When you ask for something in a chat,
+- **Always ask.** Every action shows an approval card. This is the default.
+- **Everything except critical.** When you ask for something in a chat,
   the agent does it without a card. What an agent does on its own, in a scheduled run, from a
   trigger or for another agent still asks or waits for you.
-- **Everything, also on their own and in scheduled runs.** No cards, including for runs nobody is
+- **Everything.** No cards, including for runs nobody is
   watching.
 
 Some actions always ask, whatever you choose:

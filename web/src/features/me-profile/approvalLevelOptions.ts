@@ -1,13 +1,13 @@
 import type { ApprovalLevel } from './api'
 
 export const APPROVAL_LEVEL_OPTIONS: { value: ApprovalLevel; label: string }[] = [
-  { value: 'ask', label: 'Never: always ask me first' },
-  { value: 'except_critical', label: 'What I ask for in a chat, except critical actions' },
-  { value: 'everything', label: 'Everything, also on their own and in scheduled runs' },
+  { value: 'ask', label: 'Always ask' },
+  { value: 'except_critical', label: 'Everything except critical: what I ask for in a chat' },
+  { value: 'everything', label: 'Everything: also on their own and in scheduled runs' },
 ]
 
 export const APPROVAL_LEVEL_HELP =
-  'Deleting an agent, sharing with everyone and spending over a wallet budget always ask. You can choose differently for one agent in its Unattended approvals section.'
+  'Deleting an agent, sharing with everyone and plans always ask; spending over a wallet budget is refused by the wallet. You can choose differently for one agent in its Unattended approvals section.'
 
 const LEVELS: readonly string[] = APPROVAL_LEVEL_OPTIONS.map((option) => option.value)
 

@@ -1,7 +1,7 @@
 import { FormGroup, Label, Select } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError } from '../../api/errors'
-import { Note } from '../../patterns'
+import { Note, StateView } from '../../patterns'
 import { BuilderItem } from '../../patterns/BuilderShell'
 import { toast } from '../../patterns/toast'
 import { APPROVAL_LEVEL_OPTIONS, approvalLevelOf } from '../me-profile/approvalLevelOptions'
@@ -32,7 +32,13 @@ export function MyApprovalLevel({ autonomy }: { autonomy: Autonomy }) {
     onError: () => toast.error('Could not save your approvals for this agent — try again.'),
   })
   if (query.error instanceof ApiError && query.error.status === 404) return null
-  if (!query.data) return null
+  if (query.isError)
+    return (
+      <Note tone="danger" actions={[{ label: 'Try again', onClick: () => void query.refetch() }]}>
+        Could not load your approvals for this agent.
+      </Note>
+    )
+  if (!query.data) return <StateView state="loading" message="Loading your approvals…" />
   const effective = APPROVAL_LEVEL_OPTIONS.find((o) => o.value === query.data.effective)?.label
   return (
     <BuilderItem title="Your approvals for this agent">
@@ -50,7 +56,7 @@ export function MyApprovalLevel({ autonomy }: { autonomy: Autonomy }) {
         />
       </FormGroup>
       <Note tone="neutral">
-        {`Now: ${effective ?? 'always ask'}. This applies to you only, also when the agent is shared with you. Tools pre-approved below also skip the card in your own chats with an agent you own.`}
+        {`Now: ${effective ?? 'Always ask'}. Saved as soon as you choose, separate from Save at the top. This applies to you only, also when the agent is shared with you. Tools pre-approved below also skip the card in your own chats with an agent you own.`}
       </Note>
     </BuilderItem>
   )
