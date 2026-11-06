@@ -1067,27 +1067,35 @@ if [ "${#API_REPLICAS[@]}" -ge 1 ]; then
     # them is a valid drift reference; `worker` is never gated behind the
     # tls/gcplogs profile logic above, unlike `app` itself under mtier
     # (profiles: ["standalone"], never started there).
-    DRIFT_REF_SERVICE=worker
+    DRIFT_REF_SERVICES=(worker)
 else
     ROLE_SPLIT=0
-    DRIFT_REF_SERVICE=app
+    DRIFT_REF_SERVICES=(app)
     _services=$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} config --services 2>/dev/null || true)
     if ! grep -qx app <<<"$_services" && grep -qx worker <<<"$_services"; then
-        DRIFT_REF_SERVICE=worker
+        DRIFT_REF_SERVICES=()
+        while IFS= read -r _ref_svc; do
+            [ -n "$_ref_svc" ] && DRIFT_REF_SERVICES+=("$_ref_svc")
+        done < <(grep -xE 'api|gateway|worker|worker-[a-z0-9-]+' <<<"$_services" || true)
     fi
 fi
 
 TAG_ID=$(docker images --no-trunc --format '{{.ID}}' "$IMAGE" | head -1)
-RUNNING_CID=$(docker compose ps -q "$DRIFT_REF_SERVICE" 2>/dev/null | head -1)
-RUNNING_ID=""
-if [ -n "$RUNNING_CID" ]; then
-    RUNNING_ID=$(docker inspect --format '{{.Image}}' "$RUNNING_CID" 2>/dev/null || true)
-fi
 # No local tag image (pull failed on a fresh host) → nothing to compare,
 # skip. No running reference container → recreate (compose up starts it).
 IMAGE_DRIFT=0
-if [ -n "$TAG_ID" ] && [ "$RUNNING_ID" != "$TAG_ID" ]; then
-    IMAGE_DRIFT=1
+if [ -n "$TAG_ID" ]; then
+    for _ref_svc in "${DRIFT_REF_SERVICES[@]}"; do
+        RUNNING_CID=$(docker compose ps -q "$_ref_svc" 2>/dev/null | head -1)
+        RUNNING_ID=""
+        if [ -n "$RUNNING_CID" ]; then
+            RUNNING_ID=$(docker inspect --format '{{.Image}}' "$RUNNING_CID" 2>/dev/null || true)
+        fi
+        if [ "$RUNNING_ID" != "$TAG_ID" ]; then
+            IMAGE_DRIFT=1
+            break
+        fi
+    done
 fi
 
 # Config drift had the same lost-defer hole — the re-fetch above already
