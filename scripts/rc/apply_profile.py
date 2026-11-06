@@ -190,9 +190,13 @@ def parse_profile(raw: object, source: str) -> Profile:
         raise ProfileError(f"{source}: path(s) {nested} are both a value and a parent of another path")
     if not all(isinstance(group, str) and group.strip() for group in groups_raw):
         raise ProfileError(f"{source}: 'required_groups' must list non-empty group names")
-    sections_raw = raw.get("fingerprint_sections") or []
-    if not isinstance(sections_raw, list) or not all(isinstance(s, str) and s.strip() for s in sections_raw):
-        raise ProfileError(f"{source}: 'fingerprint_sections' must list non-empty section names")
+    sections_raw = raw.get("fingerprint_sections", [])
+    if (
+        not isinstance(sections_raw, list)
+        or not all(isinstance(s, str) and SEGMENT.fullmatch(s) for s in sections_raw)
+        or len(set(sections_raw)) != len(sections_raw)
+    ):
+        raise ProfileError(f"{source}: 'fingerprint_sections' must list distinct section names")
     return Profile(name.strip(), tuple(switches), tuple(settings), tuple(groups_raw), tuple(sections_raw))
 
 
