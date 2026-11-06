@@ -4,11 +4,7 @@ import { ApiError } from '../../api/errors'
 import { Note } from '../../patterns'
 import { BuilderItem } from '../../patterns/BuilderShell'
 import { toast } from '../../patterns/toast'
-import {
-  APPROVAL_LEVEL_HELP,
-  APPROVAL_LEVEL_OPTIONS,
-  approvalLevelOf,
-} from '../me-profile/approvalLevelOptions'
+import { APPROVAL_LEVEL_OPTIONS, approvalLevelOf } from '../me-profile/approvalLevelOptions'
 import type { Autonomy } from './useAutonomy'
 
 const DEFAULT = 'default'
@@ -45,7 +41,7 @@ export function MyApprovalLevel({ autonomy }: { autonomy: Autonomy }) {
         <Select
           id="my-approval-level"
           items={[
-            { value: DEFAULT, label: 'Use my default from my profile' },
+            { value: DEFAULT, label: 'Use my default from Settings' },
             ...APPROVAL_LEVEL_OPTIONS,
           ]}
           value={query.data.level ?? DEFAULT}
@@ -54,7 +50,7 @@ export function MyApprovalLevel({ autonomy }: { autonomy: Autonomy }) {
         />
       </FormGroup>
       <Note tone="neutral">
-        {`Now: ${effective ?? 'always ask'}. ${APPROVAL_LEVEL_HELP} This applies to you only, also when the agent is shared with you. The tools pre-approved below also skip the card in your own chats with an agent you own.`}
+        {`Now: ${effective ?? 'always ask'}. This applies to you only, also when the agent is shared with you. Tools pre-approved below also skip the card in your own chats with an agent you own.`}
       </Note>
     </BuilderItem>
   )

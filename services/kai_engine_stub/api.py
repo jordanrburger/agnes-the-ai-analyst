@@ -871,6 +871,14 @@ SCENARIOS: dict[str, list[dict]] = {
         _text('{"kind": "none", "headline": "Replied PONG as requested."}\n```'),
         {"type": "finish"},
     ],
+    "criticalcard": [
+        _text("Deleting the agent needs your OK.\n\n"),
+        _tool_call("call_del", "Bash", {"command": "agnes agent delete pipeline-watch"}),
+        {"type": "tool-approval-request", "toolCallId": "call_del"},
+        _tool_output("call_del", "deleted"),
+        _text("\n\nDeleted."),
+        {"type": "finish"},
+    ],
     "default": [
         _text("You said something I have no script for, so here is the default turn. "),
         _tool_call("call_d", "server_info", {}),
@@ -878,7 +886,7 @@ SCENARIOS: dict[str, list[dict]] = {
         _text(
             "\n\nTry `interleaved`, `wall`, `table`, `fail`, `approval`, `askuser`, `error`, `markdown`, "
             "`tabular`, `onenumber`, `nextactions`, `builder`, `propose`, `preview`, `deliverable`, `longanswer`, `manysteps`, "
-            "`remember`, `remember-replace`, `remember-observed` or `pong`."
+            "`remember`, `remember-replace`, `remember-observed`, `criticalcard` or `pong`."
         ),
         {"type": "finish"},
     ],

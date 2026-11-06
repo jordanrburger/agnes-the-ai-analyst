@@ -7,7 +7,7 @@ export const APPROVAL_LEVEL_OPTIONS: { value: ApprovalLevel; label: string }[] =
 ]
 
 export const APPROVAL_LEVEL_HELP =
-  'Deleting an agent, sharing with everyone and spending over a wallet budget always ask. You can choose differently for one agent on its Approvals section.'
+  'Deleting an agent, sharing with everyone and spending over a wallet budget always ask. You can choose differently for one agent in its Unattended approvals section.'
 
 const LEVELS: readonly string[] = APPROVAL_LEVEL_OPTIONS.map((option) => option.value)
 

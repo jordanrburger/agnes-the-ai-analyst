@@ -9,7 +9,7 @@ requires: approval_levels
 Before an agent changes something, sends a message or runs a command, it normally asks for
 your OK with an approval card. You choose how often that happens.
 
-Open your profile and find **Agent approvals**. There are three choices:
+Open **Settings → Notifications** and find **Agent approvals**. There are three choices:
 
 - **Never: always ask me first.** Every action shows an approval card. This is the default.
 - **What I ask for in a chat, except critical actions.** When you ask for something in a chat,
@@ -30,7 +30,7 @@ first if you want the purchase to go through.
 ## A different choice for one agent
 
 Open the agent, go to its **Unattended approvals** section, and pick **Your approvals for this
-agent**. **Use my default from my profile** goes back to your profile choice.
+agent**. **Use my default** goes back to your choice in Settings.
 
 Your choice applies only to you. On an agent someone shared with you, your own choice counts, not
 the owner's.
