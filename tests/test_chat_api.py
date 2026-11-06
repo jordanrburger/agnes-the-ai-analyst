@@ -729,29 +729,58 @@ def test_ws_stream_answers_delivery_failed_on_an_unexpected_send_error(fake_prov
     assert calls["n"] == 2
 
 
-def test_ws_stream_acks_a_persisted_submit_with_its_client_msg_id(fake_provider_client: TestClient, monkeypatch):
-    """Devin Review on #2701: the client needs ONE frame it may take as proof
-    this submit was persisted — `runner_ready` or another turn's frames are
-    not it. The ack carries the submit's own client_msg_id."""
+@pytest.mark.parametrize("joiner", [False, True], ids=["owner", "co-driver"])
+@pytest.mark.parametrize(
+    ("client_msg_id", "expected_id"),
+    [
+        pytest.param("submit-abc", "submit-abc", id="short-id"),
+        pytest.param("submit-" + "x" * 121 + "overflow", "submit-" + "x" * 121, id="id-capped-at-128"),
+    ],
+)
+def test_ws_stream_acks_a_persisted_submit_with_its_client_msg_id(
+    fake_provider_client: TestClient, monkeypatch, joiner, client_msg_id, expected_id
+):
+    from contextlib import ExitStack
+
+    from app.api.chat import _issue_ticket
+
     app = fake_provider_client.app
-    mgr = app.state.chat_manager
+    repo = app.state.chat_repo
     created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
     chat_id = created["id"]
+    sender = "driver@example.com" if joiner else TEST_USER["email"]
     ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
 
-    async def _persisted(*args, **kwargs):
-        return "msg-row-1"
-
-    monkeypatch.setattr(mgr, "send_user_message", _persisted)
-
-    with fake_provider_client.websocket_connect(ws_url) as ws:
+    with ExitStack() as sockets:
+        ws = sockets.enter_context(fake_provider_client.websocket_connect(ws_url))
         assert ws.receive_json()["type"] == "ready"
-        ws.send_json({"type": "user_msg", "text": "hello", "client_msg_id": "submit-abc"})
-        frame = ws.receive_json()
-        while frame["type"] != "user_message_ack":
-            frame = ws.receive_json()
-        assert frame["client_msg_id"] == "submit-abc"
-        assert frame["message_id"] == "msg-row-1"
+        if joiner:
+            monkeypatch.setattr("app.api.chat.mark_driven_by_foreign_principal", lambda _chat_id: None)
+            repo.add_session_participant(session_id=chat_id, user_email=sender, user_id="driver", role="participant")
+            ticket = _issue_ticket(chat_id, sender)
+            ws = sockets.enter_context(
+                fake_provider_client.websocket_connect(f"/api/chat/sessions/{chat_id}/join?ticket={ticket}")
+            )
+            assert ws.receive_json()["type"] == "ready"
+        ws.send_json({"type": "user_msg", "text": "hello", "client_msg_id": client_msg_id})
+        frame = _receive_delivery_frame(ws)
+        rows = repo.list_messages(chat_id)
+        assert [(row.role, row.content, row.sender_email) for row in rows] == [("user", "hello", sender)]
+        assert frame == {"type": "user_message_ack", "client_msg_id": expected_id, "message_id": rows[0].id}
+        ws.send_json({"type": "user_msg", "text": "hello", "client_msg_id": expected_id})
+        for _ in range(8):
+            duplicate = _receive_delivery_frame(ws)
+            if duplicate["type"] == "user_message_ack":
+                break
+            assert duplicate["type"] in {"user_msg", "session_renamed"}
+        else:
+            pytest.fail("Expected the repeated submit's acknowledgement")
+        assert duplicate == {
+            "type": "user_message_ack",
+            "client_msg_id": expected_id,
+            "duplicate": True,
+        }
+        assert [row.id for row in repo.list_messages(chat_id)] == [rows[0].id]
 
 
 def test_ws_stream_reports_a_persisted_but_undelivered_submit_without_inviting_a_retry(

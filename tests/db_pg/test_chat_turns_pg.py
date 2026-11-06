@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 
 import pytest
 import sqlalchemy as sa
@@ -910,7 +911,14 @@ def pending_manager(tmp_path, monkeypatch, pg_engine_at_head):
     monkeypatch.setenv("DATABASE_URL", url_string(pg_engine_at_head))
     monkeypatch.delenv("AGNES_DB_URL", raising=False)
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "runtime-data"))
-    settings = {"features": {"chat_durable_turns": True, "chat_early_admission": True}}
+    settings = {
+        "features": {
+            "chat_durable_turns": True,
+            "copilot_conversations": True,
+            "agent_job_durable_runs": True,
+            "agent_run_cancel": True,
+        }
+    }
     monkeypatch.setattr(instance_config, "_instance_config", settings)
     db_pg.dispose()
     reset_coordination_for_tests()
@@ -933,6 +941,7 @@ def pending_manager(tmp_path, monkeypatch, pg_engine_at_head):
 
     provider = GatedProvider()
     mgr = _manager(tmp_path, provider, ChatRepository(conn))
+    mgr._config = replace(mgr.config, harness="copilot")
     monkeypatch.setattr(mgr, "_maybe_start_auto_title", lambda live: None)
     try:
         yield mgr, provider, settings
@@ -941,7 +950,7 @@ def pending_manager(tmp_path, monkeypatch, pg_engine_at_head):
         db_pg.dispose()
 
 
-@pytest.mark.parametrize("mode", ["dispatch", "stop", "revoke", "notice_failure"])
+@pytest.mark.parametrize("mode", ["dispatch", "stop", "revoke", "notice_failure", "rollout_off"])
 def test_managed_admission_survives_boot_and_only_the_claimed_question_reaches_stdin(pending_manager, mode):
     from app.chat.early_admission import request_digest
     from src.repositories import chat_turns_repo, users_repo
@@ -985,7 +994,8 @@ def test_managed_admission_survives_boot_and_only_the_claimed_question_reaches_s
                 await mgr.publish_admitted_turn_state(session.id, accepted.turn_id)
             elif mode == "revoke":
                 users_repo().update("pending-owner", active=False)
-            settings["features"]["chat_early_admission"] = False
+            elif mode == "rollout_off":
+                settings["features"]["copilot_conversations"] = False
             provider.release.set()
             await asyncio.wait_for(mgr._pending_dispatch_tasks[session.id], 5)
             row = turns.get_turn(session.id, accepted.turn_id)
@@ -1003,6 +1013,8 @@ def test_managed_admission_survives_boot_and_only_the_claimed_question_reaches_s
                 assert frames == []
                 assert (row["exec_state"], row["evidence_source"]) == ("ended", "not_submitted")
                 assert row["outcome"] == ("stopped" if mode == "stop" else "not_answered")
+                if mode == "rollout_off":
+                    assert row["outcome_reason"] == "admission_disabled"
                 assert history_messages(mgr._repo, session) == []
             assert len([m for m in mgr._repo.list_messages(session.id) if m.role == "user"]) == 1
         finally:
@@ -1098,6 +1110,7 @@ def test_pending_gateway_recovery_never_replays_an_already_claimed_question(
             old_generation = turns.get_owner(session.id)["generation"]
             gateway["id"] = "after-gateway"
             second = _manager(tmp_path / "successor", provider, first._repo)
+            second._config = first.config
             await second._dispatch_pending_chat(session.id)
             assert turns.get_owner(session.id)["generation"] == old_generation
             assert session.id not in second._live

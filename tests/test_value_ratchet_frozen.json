@@ -406,7 +406,6 @@
     "tests/test_chat_onboarding_gap_resolver_resubmit.py": 4,
     "tests/test_chat_open_renders_once.py": 1,
     "tests/test_chat_pin_conversations.py": 1,
-    "tests/test_chat_restore_lifecycle.py": 1,
     "tests/test_chat_row_links.py": 1,
     "tests/test_chat_selection_images_ws.py": 1,
     "tests/test_chat_session_status_ui.py": 6,

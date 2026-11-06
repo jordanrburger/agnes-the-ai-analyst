@@ -3137,7 +3137,7 @@ def test_fixed_executor_crash_recovery_and_remote_stop_preserve_ownership(fixed_
             assert calls == [("kill", session.id)]
             assert chat_session_repo().get_session(session.id).sandbox_id == reference
             assert chat_session_repo().get_session(session.id).archived
-            assert ticket_repo().resolve(old_ticket) is not None
+            assert ticket_repo().resolve(old_ticket) is None
             return
 
         old = FakeHandle()
