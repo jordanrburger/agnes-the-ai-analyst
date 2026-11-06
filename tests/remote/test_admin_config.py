@@ -338,6 +338,7 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "channel_shared_context_enabled"), inert_while_off=("chat_channels", "agent_conversations")
     ),
     "chat_clear_command": SweptFlag(("features", "chat_clear_command_enabled")),
+    "channel_answer_scratch_filter": SweptFlag(("features", "channel_answer_scratch_filter_enabled")),
     "desktop_app_download": SweptFlag(
         ("features", "desktop_app_download"),
         (

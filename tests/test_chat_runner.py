@@ -1020,6 +1020,43 @@ def test_real_agent_loop_lets_a_running_tool_finish_before_merging(monkeypatch):
     assert [f["content"] for f in emitted if f["type"] == "assistant_message"] == ["both answered"]
 
 
+def test_real_agent_loop_keeps_the_answer_when_the_queued_follow_up_is_cancelled(monkeypatch):
+    from app.chat import runner
+
+    mod = _make_fake_sdk(monkeypatch, with_stream_event=True)
+    emitted: list = []
+    monkeypatch.setattr(runner, "_emit", emitted.append)
+
+    later: dict = {}
+
+    def _first(client, interrupted):
+        async def _gen():
+            yield mod.AssistantMessage(content=[mod.ToolUseBlock(id="t1", name="Bash", input={})])
+            later["queue"].put_nowait({"type": "user_msg", "text": "two", "turn_id": "b", "mergeable": True})
+            later["queue"].put_nowait({"type": "cancel", "turn_id": "b"})
+            later["queue"].put_nowait({"type": "_eof"})
+            for _ in range(1000):
+                if later["queue"].empty():
+                    break
+                await asyncio.sleep(0)
+            for _ in range(50):
+                await asyncio.sleep(0)
+            yield mod.UserMessage(content=[mod.ToolResultBlock(tool_use_id="t1", content="ok")])
+            yield mod.AssistantMessage(content=[mod.TextBlock(text="answer to one")])
+            yield mod.ResultMessage(usage={"input_tokens": 1, "output_tokens": 1})
+
+        return _gen()
+
+    _install_merge_client(monkeypatch, mod, _first)
+    _run_frames(runner, [{"type": "user_msg", "text": "one", "turn_id": "a", "mergeable": True}], later=later)
+
+    calls = [c[0] for c in mod.ClaudeSDKClient.instances[-1].calls]
+    assert "interrupt" not in calls
+    assert [f["content"] for f in emitted if f["type"] == "assistant_message"] == ["answer to one"]
+    assert not [f for f in emitted if f["type"] == "turn_merged"]
+    assert [f["type"] for f in emitted if f["type"] == "done"] == ["done", "done"]
+
+
 def test_real_agent_loop_answers_queued_follow_ups_together(monkeypatch):
     from app.chat import runner
 

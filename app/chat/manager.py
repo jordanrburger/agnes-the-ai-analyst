@@ -3519,7 +3519,7 @@ class ChatManager:
             ):
                 return None
             live = self._live.get(chat_id)
-            if live is not None and live.turn_in_flight:
+            if live is not None and (live.turn_in_flight or live.turns_undone):
                 raise ContextClearRefused("turn_running", TURN_RUNNING_MESSAGE)
             if live is None:
                 owner = await asyncio.to_thread(routing.owner_of, chat_id)

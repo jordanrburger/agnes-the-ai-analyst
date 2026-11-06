@@ -163,3 +163,22 @@ def test_a_fresh_engine_period_gets_a_new_key_and_no_seed(tmp_path, monkeypatch)
     runtime_handoff.start_fresh_engine_period(chat_id)
     assert runtime_handoff.engine_chat_key(chat_id) not in (chat_id, first)
     assert not runtime_handoff.engine_seed_pending(chat_id)
+
+
+def test_clear_is_refused_while_a_queued_turn_has_not_finished(manager: ChatManager):
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        attach = asyncio.create_task(manager.attach(s.id, ws))
+        await _wait_until(lambda: s.id in manager._live and any(e.sink is ws for e in manager._live[s.id].sinks))
+        live = manager._live[s.id]
+        live.turn_in_flight = False
+        live.turns_undone.append("b")
+        with _switch(True), pytest.raises(ContextClearRefused) as refused:
+            await manager.send_user_message(s.id, "/clear", sender_email="u@x")
+        assert refused.value.code == "turn_running"
+        assert manager._repo.list_messages(s.id) == []
+        assert manager._live[s.id] is live
+        attach.cancel()
+
+    asyncio.run(_run())

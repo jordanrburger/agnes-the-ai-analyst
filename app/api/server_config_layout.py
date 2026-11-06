@@ -5106,6 +5106,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Keeps track of every running answer, so a restart or a lost server marks it "
         "interrupted instead of leaving it spinning. Needs a Postgres-backed server.",
     },
+    "features.channel_answer_scratch_filter_enabled": {
+        "label": "Leave the agent's lead-in note out of channel answers",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "A short line such as Let me check, which the agent writes right before a tool call, is not "
+        "posted into the team channel with the answer. Off by default: the whole answer is posted.",
+        "control": "toggle",
+    },
     "features.chat_merge_follow_ups_enabled": {
         "label": "Answer follow-up messages together",
         "area": "chat",

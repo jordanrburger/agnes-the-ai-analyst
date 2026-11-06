@@ -8761,6 +8761,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "ordinary text."
             ),
         },
+        "channel_answer_scratch_filter_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "channel_answer_scratch_filter_enabled", False),
+            "hint": (
+                "Leave the agent's lead-in note (a short line such as Let me check, written right before a tool "
+                "call) out of the answer posted to a team channel. OFF posts the whole answer."
+            ),
+        },
         "chat_merge_follow_ups_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "chat_merge_follow_ups_enabled", False),

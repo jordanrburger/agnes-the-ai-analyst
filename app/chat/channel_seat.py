@@ -6,6 +6,26 @@ from typing import Any
 
 _ERROR_CODE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 SCRATCH_NOTE_MAX_CHARS = 120
+_SCRATCH_LEAD_IN = re.compile(
+    r"^(let me|let's|i'll|i will|i'm going to|i am going to|i need to|first,|now,|next,|checking|looking|searching|"
+    r"fetching|querying|pulling|running|reading|opening|trying)\b",
+    re.IGNORECASE,
+)
+
+
+def scratch_filter_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("channel_answer_scratch_filter"))
+
+
+def is_scratch_note(text: str) -> bool:
+    return (
+        bool(text)
+        and "\n" not in text
+        and len(text) <= SCRATCH_NOTE_MAX_CHARS
+        and _SCRATCH_LEAD_IN.match(text) is not None
+    )
 
 
 class ChannelSeatRefused(RuntimeError):
@@ -36,7 +56,7 @@ class ChannelBufferSink:
             return
         if kind == "tool_call":
             note = self._segment.strip()
-            if note and "\n" not in note and len(note) <= SCRATCH_NOTE_MAX_CHARS:
+            if is_scratch_note(note) and scratch_filter_enabled():
                 self._scratch.append(note)
             self._segment = ""
             return

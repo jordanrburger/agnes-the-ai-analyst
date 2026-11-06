@@ -4438,6 +4438,11 @@ async def _real_agent_loop(
                         mid_action = _cancel_action(mid) if mid.get("type") == "cancel" else None
                         if mid_action == "drop":
                             dropped_turn_ids.add(mid["turn_id"])
+                            if merge.waiting and not _live_follow_ups(pending_frames, dropped_turn_ids):
+                                if merge_task is not None and not merge_task.done():
+                                    merge_task.cancel()
+                                    merge.withdraw()
+                                    merge_task = asyncio.create_task(merge.ready.wait())
                         elif mid_action == "ignore":
                             pass
                         elif mid.get("type") == "cancel":
@@ -4552,6 +4557,10 @@ class TurnMerge:
             if not self.open_tools:
                 self.ready.set()
 
+    def withdraw(self) -> None:
+        self.waiting = False
+        self.ready.clear()
+
     def tool_started(self, tool_use_id: str) -> None:
         self.open_tools.add(tool_use_id)
 
@@ -4576,6 +4585,13 @@ class TurnMerge:
 
 def _all_user_msgs_mergeable(frames: list[dict]) -> bool:
     return all(f.get("mergeable") for f in frames if f.get("type") == "user_msg")
+
+
+def _live_follow_ups(pending_frames: list[dict], dropped_turn_ids: set[str]) -> bool:
+    live = [
+        f for f in pending_frames if f.get("type") == "user_msg" and f.get("turn_id") not in dropped_turn_ids
+    ]
+    return bool(live) and _all_user_msgs_mergeable(live)
 
 
 def _take_follow_ups(pending_frames: list[dict], dropped_turn_ids: set[str]) -> list[dict]:
