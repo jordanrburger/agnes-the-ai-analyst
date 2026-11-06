@@ -12239,13 +12239,15 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=False, destructive=True)
-    async def data_app_delete(slug: str, confirm_slug: str, keep_tables: bool = False) -> dict:
+    async def data_app_delete(
+        slug: str, confirm_slug: str, delete_tables: bool = False, keep_tables: bool = False
+    ) -> dict:
         """Permanently delete a hosted or linked app - IRREVERSIBLE - owner/Admin only.
 
         Stops the container, revokes its credentials, deletes its drafts, files
         and secrets, the git repository Agnes hosts for it with its whole
-        history and its sharing, and removes the registry row; its app-owned tables are deleted unless ``keep_tables`` is true,
-        and then stay in the catalog for an admin. A linked app only loses
+        history and its sharing, and removes the registry row; the tables the app collected stay in the catalog for an
+        admin unless ``delete_tables`` is true. A linked app only loses
         its registry row and collaborators: the groups that can open it are
         kept and get it back only if an MCP server lists it again under the
         same slug; an app linked again by hand starts shared with nobody.
@@ -12256,10 +12258,11 @@ def register_foundation_tools(
         Args:
             slug:         The app's slug.
             confirm_slug: The same slug again, as an explicit confirmation.
-            keep_tables:  Keep the tables the app collected (default false).
+            delete_tables: Also delete the tables the app collected (default false: they stay in the catalog).
+            keep_tables:  Deprecated and ignored; the tables are kept unless ``delete_tables`` is true.
 
         Returns ``{"status": "deleted"}``. Mirrors
-        ``DELETE /api/data-apps/{slug}[?delete_tables=]`` and ``agnes app delete [--keep-tables]``.
+        ``DELETE /api/data-apps/{slug}[?delete_tables=]`` and ``agnes app delete [--delete-tables]``.
         """
         if confirm_slug != slug:
             raise ValueError("data_app_delete refused: confirm_slug must equal slug exactly")
@@ -12267,7 +12270,7 @@ def register_foundation_tools(
             r = await c.request(
                 "DELETE",
                 f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}",
-                params={"delete_tables": "false"} if keep_tables else None,
+                params={"delete_tables": "true"} if delete_tables else None,
                 headers=headers_fn(),
                 timeout=120,
             )

@@ -1218,9 +1218,14 @@ def stop_app(
 def delete_app(
     slug: str = typer.Argument(..., help="App slug"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
-    keep_tables: bool = typer.Option(False, "--keep-tables", help="Keep the tables the app collected"),
+    delete_tables: bool = typer.Option(
+        False, "--delete-tables", help="Also delete the tables the app collected (default: they stay in the catalog)"
+    ),
+    keep_tables: bool = typer.Option(False, "--keep-tables", hidden=True),
 ):
     """Delete a data app with the code Agnes hosts for it and its sharing.
+
+    The tables the app collected stay in the catalog unless you pass --delete-tables.
 
     A linked app keeps the groups that can open it, which get it back only if an MCP server lists it again; an app linked again by hand starts shared with nobody.
     """
@@ -1230,8 +1235,8 @@ def delete_app(
             raise typer.Abort()
 
     resp = (
-        api_delete(f"/api/data-apps/{slug}", params={"delete_tables": "false"})
-        if keep_tables
+        api_delete(f"/api/data-apps/{slug}", params={"delete_tables": "true"})
+        if delete_tables
         else api_delete(f"/api/data-apps/{slug}")
     )
     if resp.status_code == 404:
