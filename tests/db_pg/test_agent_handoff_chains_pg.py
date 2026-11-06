@@ -118,3 +118,8 @@ def test_stop_stops_every_agent_in_the_chain(world):
     assert [a["name"] for a in view["agents"]] == ["Pipeline Watch", "Deal Desk"]
     assert all(a["openable"] for a in view["agents"])
     assert _task_state(started["handoff_id"]) == "cancelled"
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn, pytest.raises(TaskRefusal) as late:
+        service._lock_live_parent_on(conn, service._repo().get(started["handoff_id"]))
+    assert late.value.code == "handoff_chain_stopped"

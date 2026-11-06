@@ -8885,6 +8885,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Read on every request."
             ),
         },
+        "agent_handoff_chains": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_handoff_chains", False),
+            "hint": (
+                "Agents pass work along in chains: an agent hands work to any agent the person uses and that agent "
+                "may hand part of it on; the person allows each pair once and can stop a whole chain. Needs agent "
+                "handoffs. OFF answers 404 agent_handoff_chains_disabled. Read on every request."
+            ),
+        },
         "agent_topics_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "agent_topics_enabled", False),

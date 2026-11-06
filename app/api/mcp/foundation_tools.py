@@ -5016,7 +5016,7 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def agent_handoffs_list(limit: int = 20) -> dict:
-        """Where the work handed between your owner's agents stands, newest first: which agent got what (`goal`), `status` (`queued`, `working`, `retrying`, `done` with the `result`, `failed`) and `status_text`. Use it when your owner asks how handed-off work is going. Free and read-only.
+        """Where the work handed between your owner's agents stands, newest first: which agent got what (`goal`), `status` (`queued`, `working`, `retrying`, `done` with the `result`, `failed`, `waiting_for_permission`, `denied`) and `status_text`. Use it when your owner asks how handed-off work is going. Free and read-only.
 
         Args:
             limit: How many to return, at most 200.

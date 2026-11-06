@@ -355,6 +355,8 @@ def hand_off(*, session_id: str, caller_user_id: str, agent_ref: str, goal: str,
     chain_id = (parent_handoff or {}).get("chain_id") or (parent_handoff or {}).get("id") or handoff_id
     try:
         with _engine().begin() as conn:
+            if parent_handoff is not None:
+                _lock_live_parent_on(conn, parent_handoff)
             if parent_handoff is not None and parent_handoff.get("parent_session_id"):
                 parent = str(parent_handoff["parent_session_id"])
             else:
@@ -445,6 +447,15 @@ def hand_off(*, session_id: str, caller_user_id: str, agent_ref: str, goal: str,
         "when it lands. Tell your owner in one line and carry on; do not offer to check back."
     )
     return result
+
+
+def _lock_live_parent_on(conn: Any, parent: dict[str, Any]) -> None:
+    from src.repositories.agent_handoffs_pg import OPEN_STATE, AgentHandoffsPgRepository
+
+    root = AgentHandoffsPgRepository.get_on(conn, str(parent.get("chain_id") or parent["id"]), lock=True)
+    current = AgentHandoffsPgRepository.get_on(conn, str(parent["id"]), lock=True)
+    if root is None or current is None or current["state"] != OPEN_STATE:
+        raise TaskRefusal(409, "handoff_chain_stopped")
 
 
 def _insert_on(
@@ -699,6 +710,7 @@ def stop_chain(chain_id: str, person_id: str) -> dict[str, Any]:
     flagged: list[dict[str, Any]] = []
     stopped = 0
     with _engine().begin() as conn:
+        AgentHandoffsPgRepository.get_on(conn, str(chain_id), lock=True)
         rows = AgentHandoffsPgRepository.chain_on(conn, str(chain_id))
         if rows and rows[0].get("parent_session_id"):
             _conversations().lock_thread_on(conn, rows[0]["parent_session_id"])
@@ -873,6 +885,10 @@ def deliver_finished(now: datetime | None = None) -> int:
 
 def _status(row: dict[str, Any]) -> tuple[str, str]:
     to_name = agent_label(_agent(row["to_agent_id"]))
+    if row["state"] == "awaiting_permission":
+        return "waiting_for_permission", f"Waiting for your owner to allow handing this to {to_name}."
+    if row["state"] == "denied":
+        return "denied", f"Your owner did not allow handing this to {to_name}."
     if row["state"] == "done" or row.get("task_state") == "done":
         return "done", f"{to_name} finished."
     if row["state"] in ("failed", "cancelled") or row.get("task_state") in ("failed", "cancelled"):
@@ -903,10 +919,9 @@ def _view(row: dict[str, Any]) -> dict[str, Any]:
 
 def list_for_session(session_id: str, caller_user_id: str, *, limit: int = 20) -> list[dict[str, Any]]:
     require_enabled()
-    _session, agent = _session_agent(session_id)
-    if not _caller_is_owner(agent, caller_user_id):
-        raise TaskRefusal(403, "handoff_owner_only")
-    rows = _repo().list_for(owner_user_id=str(agent["owner_user_id"]), agent_id=str(agent["id"]), limit=limit)
+    session, agent = _session_agent(session_id)
+    person_id = _person_id(session, agent, caller_user_id, chains=settings.chains_enabled())
+    rows = _repo().list_for(owner_user_id=person_id, agent_id=str(agent["id"]), limit=limit)
     return [_view(r) for r in rows]
 
 

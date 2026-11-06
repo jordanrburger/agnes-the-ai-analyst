@@ -1,3 +1,4 @@
+import { Button } from '@keboola/design'
 import { StateView } from '../../patterns'
 import type { HandoffsApi } from './api'
 import { HandoffChainSection } from './HandoffChainSection'
@@ -15,7 +16,17 @@ export const HandoffsTab = ({
   const query = useAgentChains(api, agentId, active)
   if (query.isPending) return <StateView state="loading" message="Loading handoffs…" />
   if (query.error)
-    return <StateView state="failed" message="Couldn’t load the handoffs. Try again." />
+    return (
+      <StateView
+        state="failed"
+        message="Couldn’t load the handoffs."
+        action={
+          <Button variant="secondary" size="small" onClick={() => void query.refetch()}>
+            Try again
+          </Button>
+        }
+      />
+    )
   if (query.data.length === 0)
     return (
       <StateView

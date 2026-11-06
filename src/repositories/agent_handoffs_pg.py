@@ -202,8 +202,8 @@ class AgentHandoffsPgRepository:
         with self._engine.connect() as conn:
             return int(
                 conn.execute(
-                    sa.text("SELECT COUNT(*) FROM agent_handoffs WHERE from_agent_id = :a AND state = :s"),
-                    {"a": from_agent_id, "s": OPEN_STATE},
+                    sa.text("SELECT COUNT(*) FROM agent_handoffs WHERE from_agent_id = :a AND state IN (:s, :w)"),
+                    {"a": from_agent_id, "s": OPEN_STATE, "w": AWAITING_STATE},
                 ).scalar()
                 or 0
             )
