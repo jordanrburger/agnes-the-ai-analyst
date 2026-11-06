@@ -164,11 +164,11 @@ def _validate_scope(
 
 
 @contextmanager
-def _released_on_failure(replay: Any, key: str, owner_id: str, agent_id: str) -> Iterator[None]:
+def _released_on_failure(replay: Any, key: str, owner_id: str, agent_id: str, claim: Any) -> Iterator[None]:
     try:
         yield
     except BaseException:
-        replay.release_operation(key, owner_id, agent_id)
+        replay.release_operation(key, owner_id, agent_id, claim)
         raise
 
 
@@ -237,7 +237,7 @@ def create_from_conversation(
             raise _err("agent_no_longer_available")
         response.status_code = 200
         return {**result, "created": False}
-    with _released_on_failure(replay, key, owner_id, witness["agent_id"]):
+    with _released_on_failure(replay, key, owner_id, witness["agent_id"], saved["claim"]):
         operation_agent_id = result["agent_id"]
         conversation_id = result["conversation_id"]
         prior = agents_repo().get_by_id(operation_agent_id)

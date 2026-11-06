@@ -150,7 +150,7 @@ def _gate_voice_calls() -> bool:
 def _gate_agent_chat_setup() -> bool:
     from src.agent_chat_setup.switch import enabled
 
-    return enabled() and _gate_agent_profiles()
+    return enabled() and _gate_agent_profiles() and _gate_agent_conversations()
 
 
 def _gate_push_notifications() -> bool:

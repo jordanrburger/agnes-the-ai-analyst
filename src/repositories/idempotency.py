@@ -156,13 +156,13 @@ class IdempotencyRepository:
         record = self._row_to_dict(row)
         if record is None:
             raise RuntimeError("Operation receipt disappeared")
-        return {**record, "claimed": bool(claimed)}
+        return {**record, "claimed": bool(claimed), "claim": lease_until if claimed else None}
 
-    def release_operation(self, key: str, owner_user_id: str, agent_id: str) -> None:
+    def release_operation(self, key: str, owner_user_id: str, agent_id: str, claim: datetime) -> None:
         self.conn.execute(
             "UPDATE idempotency_keys SET expires_at=? WHERE key=? AND owner_user_id=? AND agent_id=? "
-            "AND status_code IS NULL",
-            [datetime.now(timezone.utc), key, owner_user_id, agent_id],
+            "AND status_code IS NULL AND expires_at=?",
+            [datetime.now(timezone.utc), key, owner_user_id, agent_id, claim],
         )
 
     def reserve(
