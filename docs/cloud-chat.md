@@ -2617,6 +2617,12 @@ overlay pins application and sidecar to the same image repository and tag. A
 sidecar image override must provide the same capability; update it before
 adopting the gateway.
 
+An older standard installed updater that receives the shared compose resolver
+first installs the current upgrade driver and ends its tick before migration
+or service adoption. The next allowed tick runs the preparation checks. The
+serving release and applied markers stay unchanged during this handoff, and a
+failed driver installation holds the upgrade.
+
 For a source-less ordinary release, run the matching
 `agnes-chat-sandbox-image.sh` from the image's host bundle; the [on-prem
 instructions](on-prem-deployment.md#chat)

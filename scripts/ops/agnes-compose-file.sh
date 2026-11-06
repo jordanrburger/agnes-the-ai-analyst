@@ -44,6 +44,19 @@
 # in CONFIG_FILES) so a running VM picks up a fix within 5 minutes, not
 # only at the next reboot.
 
+if [ "$0" = /usr/local/bin/agnes-auto-upgrade.sh ] && ! declare -F prepare_native_sidecar >/dev/null 2>&1; then
+    if [ -z "${EXTRACT_CID:-}" ] \
+        || ! docker cp "$EXTRACT_CID:/opt/agnes-host/agnes-auto-upgrade.sh" /usr/local/bin/agnes-auto-upgrade.sh.new >/dev/null 2>&1 \
+        || ! chmod 0755 /usr/local/bin/agnes-auto-upgrade.sh.new \
+        || ! mv -f /usr/local/bin/agnes-auto-upgrade.sh.new /usr/local/bin/agnes-auto-upgrade.sh; then
+        rm -f /usr/local/bin/agnes-auto-upgrade.sh.new
+        logger -t agnes-auto-upgrade "ERROR: cannot install the candidate upgrade driver; keeping the running release for the next tick"
+        exit 1
+    fi
+    logger -t agnes-auto-upgrade "installed the candidate upgrade driver; deferring release adoption to the next tick"
+    exit 0
+fi
+
 # agnes_tls_active <compose_dir> <state_dir>
 #
 # True (exit 0) when Caddy should front the app: both cert files are

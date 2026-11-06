@@ -15,6 +15,8 @@
 
 ### Fixed
 
+- Older standard updaters adopt the current driver before preparing or migrating a native chat release, retaining the serving release when the driver cannot be installed.
+
 - Database moves preserve model-call intents using their call identifiers, and instance settings expose the Copilot rollout switch.
 - Idle Copilot crashes can recreate their runner without clearing a replacement. Cancelling a queued question preserves the running answer's identity, and Stop after reopening includes both running and queued questions.
 - Stop records its request before signalling, preserves already completed answers and works through the owning gateway. Kai conversations mark a stopped answer only after the engine confirms its end, including a stop before the first text. Run details share Stop progress and errors with conversation controls; task-update controls recover from history receipts after reconnecting.

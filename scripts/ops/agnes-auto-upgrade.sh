@@ -507,6 +507,19 @@ extract_host_artifact() {
   return 1
 }
 
+prepare_native_sidecar() {
+    local probe_service=app
+    [ "$ROLE_SPLIT" = "1" ] && probe_service=gateway
+    if ! docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d --no-deps --wait --wait-timeout "$READYZ_POLL_TIMEOUT" apps-runner; then
+        send_rollout_alert "agnes-auto-upgrade: apps-runner did not become ready; serving gateway and api replicas were not replaced"
+        return 1
+    fi
+    if ! docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} run --rm --no-deps -T "$probe_service" python -c 'import asyncio, os, sys; from dataclasses import replace; from app.chat.config import load_chat_config; from app.secrets import _state_dir; from app.main import _chat_docker_sandbox_ok; os.environ.pop("TESTING", None); config = replace(load_chat_config(_state_dir() / "instance.yaml"), enabled=True); sys.exit(0 if asyncio.run(_chat_docker_sandbox_ok(config)) else 1)'; then
+        send_rollout_alert "agnes-auto-upgrade: configured sandbox or apps-runner is not ready; verify its image, Docker socket access and immutable identity support before adopting the gateway"
+        return 1
+    fi
+}
+
 RESOLVER="/opt/agnes/scripts/ops/agnes-compose-file.sh"
 if [ -n "$EXTRACT_CID" ]; then
     mkdir -p "$(dirname "$RESOLVER")"
@@ -1033,19 +1046,6 @@ wait_for_readyz() {
 # there (bad image, compose config error, daemon hiccup) must not fall
 # through into recreating api replicas against a worker/gateway pair that
 # never came up — alert and abort before touching any api replica.
-prepare_native_sidecar() {
-    local probe_service=app
-    [ "$ROLE_SPLIT" = "1" ] && probe_service=gateway
-    if ! docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d --no-deps --wait --wait-timeout "$READYZ_POLL_TIMEOUT" apps-runner; then
-        send_rollout_alert "agnes-auto-upgrade: apps-runner did not become ready; serving gateway and api replicas were not replaced"
-        return 1
-    fi
-    if ! docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} run --rm --no-deps -T "$probe_service" python -c 'import asyncio, os, sys; from dataclasses import replace; from app.chat.config import load_chat_config; from app.secrets import _state_dir; from app.main import _chat_docker_sandbox_ok; os.environ.pop("TESTING", None); config = replace(load_chat_config(_state_dir() / "instance.yaml"), enabled=True); sys.exit(0 if asyncio.run(_chat_docker_sandbox_ok(config)) else 1)'; then
-        send_rollout_alert "agnes-auto-upgrade: configured sandbox or apps-runner is not ready; verify its image, Docker socket access and immutable identity support before adopting the gateway"
-        return 1
-    fi
-}
-
 recreate_role_split() {
     if ! docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d --no-deps worker gateway; then
         send_rollout_alert "agnes-auto-upgrade: ABORTED role-split rolling recreate — worker/gateway recreate failed (docker compose up -d --no-deps worker gateway exited non-zero). Api replicas were not touched and remain on the previous image."

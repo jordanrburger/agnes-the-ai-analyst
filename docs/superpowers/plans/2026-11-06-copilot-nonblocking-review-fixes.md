@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Keep branch renat-test; new private branches use renatmagadiev/.
+- Preserve the active review branch and its configured ownership.
 - Preserve published migrations and existing independent rollout prerequisites.
 - No new flags, environment variables, cloud dependencies, code comments or test files.
 - Retain transactional deletion scrubbing and live parent/account validation.
@@ -61,7 +61,21 @@
 ## Task 4: Integrate and publish
 
 - [x] Fold the existing changelog fragment and report each re-review disposition in the PR.
-- [ ] Run sync-map, selected owner/contract guards and the smoke lane; check suite CPU declarations without budget changes.
+- [x] Run sync-map, selected owner/contract guards and the smoke lane; check suite CPU declarations without budget changes.
 - [x] Independently review the integrated diff.
-- [ ] Push with verified author metadata.
-- [ ] Verify current-head CI, request renewed review as appropriate, and follow the ordinary merge/deployment workflow.
+- [x] Push with verified author metadata.
+- [x] Verify current-head CI and obtain independent review.
+- [ ] Follow the ordinary merge/deployment workflow after the driver handoff repair.
+
+## Task 5: Adopt the current upgrade driver before native preparation
+
+**Files:** scripts/ops/agnes-auto-upgrade.sh, scripts/ops/agnes-compose-file.sh, tests/test_auto_upgrade_role_split.sh, docs/on-prem-deployment.md, docs/cloud-chat.md, existing changelog fragment.
+
+**Interface:** The standard installed updater sources the candidate's shared compose resolver before copying release configuration or migrating. The new driver defines its actual native-sidecar preparation function before that source. Other POSIX callers retain resolver-only behavior.
+
+- [x] Reproduce an installed older driver continuing after it replaces its own file, without executing the candidate's native preparation.
+- [x] In the fresh resolver, recognize only the canonical installed updater lacking the actual preparation function; atomically install its candidate driver and exit the old tick before migration, recreation or applied-marker writes.
+- [x] Keep the serving release on copy or installation failure; retain the existing lock, extraction cleanup, freeze and managed-runtime boundaries.
+- [x] Verify the next allowed tick prepares the matching sandbox and sidecar before migration, including a blank deployment pin with Docker selected in the writable configuration.
+- [x] Verify generic POSIX resolver callers do not install drivers or exit, and map every canonical path into isolated test scratch space.
+- [x] Document the extra scheduled tick, independently review the transition, and verify the complete integrated revision before publication.

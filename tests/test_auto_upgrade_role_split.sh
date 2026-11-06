@@ -227,8 +227,10 @@ else
             exit 0
             ;;
         image)
-            if [ "${2:-}" = "inspect" ] && [ "${3:-}" = "agnes-chat-sandbox:latest" ] && [ "${FAKE_SANDBOX_MISSING:-0}" = "1" ]; then
-                exit 1
+            if [ "${2:-}" = "inspect" ] && [ "${3:-}" = "agnes-chat-sandbox:latest" ]; then
+                [ "${FAKE_SANDBOX_MISSING:-0}" != "1" ] || exit 1
+                printf '[{"Config":{"Labels":{"agnes.chat-sandbox.contract":"9"}}}]\n'
+                exit 0
             fi
             if [ -n "${FAKE_GC_IMAGES:-}" ]; then
                 last="${*: -1}"
@@ -374,6 +376,16 @@ FAKE
 # flock lockfile, the shared webhook-config file) onto sandbox-local paths,
 # same sed-a-copy technique as tests/test_state_applier_host_script.sh /
 # tests/test_db_backup_pg_canary.sh.
+sandbox_host_paths() {
+    local tmp=$1
+    sed \
+        -e "s|/opt/agnes|$tmp/opt/agnes|g" \
+        -e "s|/usr/local/bin|$tmp/usr-local-bin|g" \
+        -e "s|/var/lock/agnes-auto-upgrade.lock|$tmp/agnes-auto-upgrade.lock|g" \
+        -e "s|/etc/agnes-watchdog.env|$tmp/nonexistent-agnes-watchdog.env|g" \
+        "$2"
+}
+
 make_sandboxed_script() {
     local tmp=$1
     mkdir -p "$tmp/opt/agnes"
@@ -383,7 +395,7 @@ make_sandboxed_script() {
     # skips the tick when it is absent, so the sandbox has to provide it or
     # every scenario below exits early without exercising anything.
     mkdir -p "$tmp/opt/agnes/scripts/ops"
-    cp "$(dirname "$script")/agnes-compose-file.sh" "$tmp/opt/agnes/scripts/ops/agnes-compose-file.sh"
+    sandbox_host_paths "$tmp" "$(dirname "$script")/agnes-compose-file.sh" > "$tmp/opt/agnes/scripts/ops/agnes-compose-file.sh"
 
     # Self-update target dir (the sed below relocates /usr/local/bin here);
     # seed it with the current script so `cmp -s` has a real comparand.
@@ -391,12 +403,7 @@ make_sandboxed_script() {
     cp "$script" "$tmp/usr-local-bin/agnes-auto-upgrade.sh"
 
     local sandboxed=$tmp/agnes-auto-upgrade.sh
-    sed \
-        -e "s|/opt/agnes|$tmp/opt/agnes|g" \
-        -e "s|/usr/local/bin|$tmp/usr-local-bin|g" \
-        -e "s|/var/lock/agnes-auto-upgrade.lock|$tmp/agnes-auto-upgrade.lock|g" \
-        -e "s|/etc/agnes-watchdog.env|$tmp/nonexistent-agnes-watchdog.env|g" \
-        "$script" > "$sandboxed"
+    sandbox_host_paths "$tmp" "$script" > "$sandboxed"
     chmod +x "$sandboxed"
     echo "$sandboxed"
 }
@@ -1328,6 +1335,152 @@ grep -qxF native-builder "$transcript" \
 grep -qF "docker compose up -d" "$transcript" \
     && fail "native-no-drift-missing: a retry must not replace the running app"
 echo "OK: native-no-drift-missing"
+rm -rf "$tmp"
+
+for handoff_case in ready build-failed probe-failed helper-missing copy-failed chmod-failed install-failed; do
+    run_scenario "driver-handoff-$handoff_case"
+    canonical_driver="$tmp/usr-local-bin/agnes-auto-upgrade.sh"
+    host_artifacts="$tmp/host-artifacts"
+    mkdir -p "$host_artifacts/scripts/ops"
+    sandbox_host_paths "$tmp" "$(dirname "$script")/agnes-compose-file.sh" > "$host_artifacts/scripts/ops/agnes-compose-file.sh"
+    cp "$sandboxed" "$host_artifacts/agnes-auto-upgrade.sh"
+    cat > "$host_artifacts/scripts/ops/agnes-chat-sandbox-image.sh" <<'NATIVE'
+#!/bin/bash
+printf 'native-builder\n' >> "$TRANSCRIPT"
+exit "${FAKE_NATIVE_BUILD_RC:-0}"
+NATIVE
+    chmod +x "$host_artifacts/scripts/ops/agnes-chat-sandbox-image.sh"
+    [ "$handoff_case" != helper-missing ] || rm "$host_artifacts/scripts/ops/agnes-chat-sandbox-image.sh"
+    printf 'chat:\n  provider: docker\n' > "$tmp/opt/agnes/state/instance.yaml"
+    printf 'serving-compose\n' > "$tmp/opt/agnes/docker-compose.yml"
+    printf 'candidate-compose\n' > "$host_artifacts/docker-compose.yml"
+    printf 'serving-config\n' > "$tmp/opt/agnes/.agnes-config-applied"
+    printf 'serving-config-hash\n' > "$tmp/opt/agnes/state/config-hash"
+    sandbox_host_paths "$tmp" /dev/stdin > "$canonical_driver" <<'LEGACY'
+#!/bin/bash
+set -euo pipefail
+cd /opt/agnes
+exec 9>/var/lock/agnes-auto-upgrade.lock
+flock -n 9
+EXTRACT_CID=$(docker create candidate@sha256:pinned)
+trap 'docker rm -f "$EXTRACT_CID" >/dev/null 2>&1 || true' EXIT
+docker cp "$EXTRACT_CID:/opt/agnes-host/scripts/ops/agnes-compose-file.sh" scripts/ops/agnes-compose-file.sh.new
+mv -f scripts/ops/agnes-compose-file.sh.new scripts/ops/agnes-compose-file.sh
+. /opt/agnes/scripts/ops/agnes-compose-file.sh
+printf 'legacy-release-config-loop\n' >> "$TRANSCRIPT"
+docker compose run --rm --no-deps -T migrate
+docker compose up -d --no-deps worker gateway
+printf 'candidate-config\n' > .agnes-config-applied
+printf 'candidate-config-hash\n' > state/config-hash
+LEGACY
+    chmod +x "$canonical_driver"
+    cp "$canonical_driver" "$tmp/legacy-driver"
+    printf '#!/bin/bash\nexit 0\n' > "$fake_bin/prepare_native_sidecar"
+    chmod +x "$fake_bin/prepare_native_sidecar"
+    cat > "$fake_bin/flock" <<'FLOCK'
+#!/usr/bin/env bash
+exec "$(dirname "$0")/runtime-python" -c 'import fcntl, sys; fcntl.flock(int(sys.argv[-1]), fcntl.LOCK_EX | fcntl.LOCK_NB)' "$@"
+FLOCK
+    chmod +x "$fake_bin/flock"
+    case "$handoff_case" in
+        copy-failed) rm "$host_artifacts/agnes-auto-upgrade.sh" ;;
+        chmod-failed|install-failed)
+            command_name=chmod
+            [ "$handoff_case" != install-failed ] || command_name=mv
+            command_path=$(command -v "$command_name")
+            {
+                printf '#!/usr/bin/env bash\n'
+                printf 'case "$*" in *usr-local-bin/agnes-auto-upgrade.sh*) exit 1 ;; esac\n'
+                printf 'exec %q "$@"\n' "$command_path"
+            } > "$fake_bin/$command_name"
+            chmod +x "$fake_bin/$command_name"
+            ;;
+    esac
+    rc=0
+    TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
+        READYZ_STATE_DIR="$readyz_state_dir" FAKE_EXTRACT_CID=extractcid123 \
+        FAKE_HOST_ARTIFACTS_DIR="$host_artifacts" PATH="$fake_bin:$PATH" \
+        bash "$canonical_driver" || rc=$?
+    case "$handoff_case" in
+        copy-failed|chmod-failed|install-failed)
+            [ "$rc" -ne 0 ] || fail "driver-handoff-$handoff_case: installation failure must stop the old process"
+            cmp -s "$canonical_driver" "$tmp/legacy-driver" \
+                || fail "driver-handoff-$handoff_case: installation failure must retain the installed driver"
+            ;;
+        *)
+            [ "$rc" -eq 0 ] || fail "driver-handoff-$handoff_case: bootstrap must exit successfully"
+            cmp -s "$canonical_driver" "$host_artifacts/agnes-auto-upgrade.sh" \
+                || fail "driver-handoff-$handoff_case: bootstrap must install the candidate driver"
+            [ -x "$canonical_driver" ] || fail "driver-handoff-$handoff_case: installed driver must be executable"
+            ;;
+    esac
+    [ ! -e "$canonical_driver.new" ] || fail "driver-handoff-$handoff_case: bootstrap must remove its temporary install"
+    [ "$(cat "$tmp/opt/agnes/docker-compose.yml")" = serving-compose ] \
+        || fail "driver-handoff-$handoff_case: bootstrap must preserve release configuration"
+    [ "$(cat "$tmp/opt/agnes/.agnes-config-applied")" = serving-config ] \
+        || fail "driver-handoff-$handoff_case: bootstrap must preserve the applied marker"
+    [ "$(cat "$tmp/opt/agnes/state/config-hash")" = serving-config-hash ] \
+        || fail "driver-handoff-$handoff_case: bootstrap must preserve the published config hash"
+    grep -qF 'docker rm -f extractcid123' "$transcript" \
+        || fail "driver-handoff-$handoff_case: bootstrap must run the old extraction cleanup"
+    grep -qE 'legacy-release-config-loop|docker compose|native-builder' "$transcript" \
+        && fail "driver-handoff-$handoff_case: the old process must stop before release application"
+    "$runtime_python" -c 'import fcntl, sys; handle = open(sys.argv[1], "a"); fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)' "$tmp/agnes-auto-upgrade.lock" \
+        || fail "driver-handoff-$handoff_case: the old process must release its lock"
+    case "$handoff_case" in
+        copy-failed|chmod-failed|install-failed)
+            printf 'OK: driver-handoff-%s\n' "$handoff_case"
+            rm -rf "$tmp"
+            continue
+            ;;
+    esac
+    : > "$transcript"
+    build_rc=0
+    probe_rc=0
+    [ "$handoff_case" != build-failed ] || build_rc=1
+    [ "$handoff_case" != probe-failed ] || probe_rc=1
+    rc=0
+    TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
+        READYZ_STATE_DIR="$readyz_state_dir" FAKE_EXTRACT_CID=extractcid123 \
+        FAKE_HOST_ARTIFACTS_DIR="$host_artifacts" \
+        FAKE_TOPOLOGY=role_split FAKE_API_REPLICA_LIST=$'api1\napi2' \
+        FAKE_HAS_MIGRATE=1 FAKE_HAS_APPS=1 \
+        FAKE_NATIVE_BUILD_RC="$build_rc" FAKE_NATIVE_PROBE_RC="$probe_rc" \
+        PATH="$fake_bin:$PATH" bash "$canonical_driver" || rc=$?
+    if [ "$handoff_case" = ready ]; then
+        [ "$rc" -eq 0 ] || fail "driver-handoff-ready: the next tick must adopt the candidate"
+        builder_line=$(line_num native-builder)
+        probe_line=$(line_num 'gateway python -c')
+        migrate_line=$(line_num 'run --rm --no-deps -T migrate')
+        gateway_line=$(line_num 'up -d --no-deps worker gateway')
+        [ -n "$builder_line" ] && [ -n "$probe_line" ] && [ -n "$migrate_line" ] && [ -n "$gateway_line" ] \
+            || fail "driver-handoff-ready: the next tick must build, probe, migrate and adopt"
+        [ "$builder_line" -lt "$probe_line" ] && [ "$probe_line" -lt "$migrate_line" ] && [ "$migrate_line" -lt "$gateway_line" ] \
+            || fail "driver-handoff-ready: native preparation must precede migration and adoption"
+        [ "$(cat "$tmp/opt/agnes/.agnes-config-applied")" != serving-config ] \
+            || fail "driver-handoff-ready: successful adoption must update the applied marker"
+        [ "$(cat "$tmp/opt/agnes/state/config-hash")" != serving-config-hash ] \
+            || fail "driver-handoff-ready: successful adoption must publish the config hash"
+    else
+        [ "$rc" -ne 0 ] || fail "driver-handoff-$handoff_case: the next tick must refuse an unready runtime"
+        grep -qE 'run --rm --no-deps -T migrate|up -d --no-deps worker gateway' "$transcript" \
+            && fail "driver-handoff-$handoff_case: refusal must preserve the schema and serving release"
+        [ "$(cat "$tmp/opt/agnes/.agnes-config-applied")" = serving-config ] \
+            || fail "driver-handoff-$handoff_case: refusal must preserve the applied marker"
+        [ "$(cat "$tmp/opt/agnes/state/config-hash")" = serving-config-hash ] \
+            || fail "driver-handoff-$handoff_case: refusal must preserve the published config hash"
+    fi
+    printf 'OK: driver-handoff-%s\n' "$handoff_case"
+    rm -rf "$tmp"
+done
+
+run_scenario resolver-callers
+for resolver_caller in sh startup-script.sh agnes-state-applier.sh "$tmp/custom/agnes-auto-upgrade.sh"; do
+    result=$(TRANSCRIPT="$transcript" PATH="$fake_bin:$PATH" sh -c '. "$1"; command -v agnes_config_hash >/dev/null; printf "resolver-returned\n"' "$resolver_caller" "$tmp/opt/agnes/scripts/ops/agnes-compose-file.sh")
+    [ "$result" = resolver-returned ] || fail "resolver-callers: generic POSIX callers must continue after sourcing"
+done
+[ ! -s "$transcript" ] || fail "resolver-callers: generic POSIX callers must not bootstrap a driver"
+echo "OK: resolver-callers"
 rm -rf "$tmp"
 
 echo "OK"

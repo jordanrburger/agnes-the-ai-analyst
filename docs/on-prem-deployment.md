@@ -893,6 +893,14 @@ the serving API need not be healthy. An unreadable or invalid configuration,
 unsupported provider, or unavailable parser runtime holds the running release
 and sends the configured upgrade alert with a corrective action.
 
+When an older standard installed updater receives this host bundle through the
+shared compose resolver, it first installs the current driver and ends that
+tick. The serving release, database schema and applied-configuration markers
+remain unchanged. The next allowed scheduled tick runs the current driver and
+prepares the matching sandbox and sidecar before migration. A failed driver
+installation holds the upgrade for a later retry. No manual restart or extra
+configuration switch is needed for this transition.
+
 With the Postgres compose overlays from Phase 2, pull the candidate and run its
 one-shot migration while the previous application still serves:
 
