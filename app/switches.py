@@ -300,7 +300,9 @@ SWITCHES: tuple[Switch, ...] = (
             "and gets a generated name only when the request gives neither a name nor a purpose. Scheduled, "
             "delegated and shared turns are refused. The workspace prompt tells agents that a request to create "
             "an agent, bot or assistant means this lasting agent, never a subagent in the session. Off: the tool "
-            "is hidden, the prompt says nothing about it and the route answers 404."
+            "is hidden, the prompt says nothing about it and the route answers 404. A person also creates, edits "
+            "and duplicates agents from Claude and the CLI with their own credential; agent runs are refused. "
+            "Off: creating or duplicating there needs the web session."
         ),
     ),
     Switch(

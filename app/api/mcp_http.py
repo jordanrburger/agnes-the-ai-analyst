@@ -347,6 +347,12 @@ def _caller_has_interactive_session() -> bool:
     return non_interactive_token_kind(token) is None
 
 
+def _caller_is_person() -> bool:
+    from app.auth.agent_management import is_person_agent_token
+
+    return is_person_agent_token(_current_token.get() or None)
+
+
 def _register_dynamic_tools() -> None:
     try:
         from app.api.mcp.tools_generator import install_passthrough, install_tool_call_audit
@@ -362,6 +368,7 @@ def _register_dynamic_tools() -> None:
             caller_may_read_repository_fn=_caller_may_read_repository,
             caller_has_interactive_session_fn=_caller_has_interactive_session,
             caller_has_shared_notes_fn=_caller_has_shared_notes,
+            caller_is_person_fn=_caller_is_person,
         )
     except Exception:
         logger.exception("MCP HTTP: passthrough tool serving install failed")
