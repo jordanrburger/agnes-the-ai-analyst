@@ -91,7 +91,8 @@ Two more things can happen on top of this:
   {{ brand }} through an AI agent on their own computer, the agent keeps a
   search copy of the collections that person can read. Very large
   collections are left out. When the person's access ends, the copy is
-  removed.
+  removed the next time their agent syncs with {{ brand }}; until then it
+  stays on their computer.
 
 A document's status in its collection tells you where it is: **Pending**,
 **Processing**, **Indexed**, **Needs review** (no usable text came out of
@@ -133,7 +134,7 @@ the AI provider bills every call:
 | Step | Runs | What makes it cost more | Row in **LLM cost** |
 |---|---|---|---|
 | Transcribe images with AI | On by default | One call per image file, roughly a cent each at the default model: uploaded, attached in a chat, inside a ZIP file or from SharePoint. Pictures inside Word or PowerPoint files are not sent | `vision` |
-| Scan OCR | When an admin turns it on, for uploads or for SharePoint | One call per page of a scanned PDF, roughly a cent per page, up to 50 pages by default | `ocr` |
+| Scan OCR | When an admin turns it on, for uploads or for SharePoint | One call per page of a scanned PDF, roughly a cent per page, up to 50 pages by default, plus one short check after the first 5 pages that can stop a document not worth reading | `ocr` |
 | Facts for the knowledge graph | When an admin turns it on | Every document read; a re-read shows its estimated cost first, see [what limits it](/documentation/admin-sharepoint#what-fact-extraction-reads-and-what-limits-it) | `extraction` |
 | Name detection by an AI model | When the server operator switches Anonymize to it | Every document in an anonymized folder, about $5 per 1,000 documents at the default model | `anonymization` |
 
@@ -143,7 +144,9 @@ used AI (the **Workload** column) for the last 24 hours, 7 days, 30 days or
 all time. Image transcription is the row named `vision`, separate from
 `chat`. An image attached in a chat shows up in both: the chat reads it
 (`chat`), and its copy in the Library is transcribed (`vision`). From the
-command line, `agnes admin telemetry llm-cost` shows the same numbers.
+command line, `agnes admin telemetry llm-cost` shows the same numbers. The
+cost view needs an instance whose app state is on Postgres; on other
+instances the section says so and shows no totals.
 
 **Nothing caps image transcription.** No budget or spend limit stops it, so
 a ZIP file with hundreds of images, or a SharePoint folder full of photos
