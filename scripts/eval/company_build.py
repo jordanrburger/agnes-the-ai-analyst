@@ -15,7 +15,7 @@ from typing import Any
 import httpx
 import yaml
 
-from scripts.bench_memory.budget import Budget
+from scripts.bench_memory.budget import Budget, BudgetExceeded
 from scripts.bench_memory.cbb_agnes import Driver
 from scripts.bench_memory.cost import GenerationLedger
 from scripts.eval.corpus_gen import EVERYONE, load_company, load_jsonl
@@ -292,7 +292,8 @@ class ScriptedClient:
         text = content if isinstance(content, str) else "".join(block["text"] for block in content)
         match = re.search(r'"doc_id":\s*"([^"]+)"', text)
         if match:
-            reply = scripted_reply(self.texts[match.group(1)], self.facts[match.group(1)])
+            shown = _fenced_text(text)
+            reply = scripted_reply(self.texts[match.group(1)] if shown is None else shown, self.facts[match.group(1)])
         else:
             reply = yaml.safe_dump(scripted_ontology(self.fixture))
         usage = SimpleNamespace(
@@ -383,6 +384,30 @@ def document_work(document: Document, limits: tuple[int, int] | None) -> Any:
         sent_chars=len(document.text),
     )
     return with_table_parts(work, text=document.text, metadata=metadata, limits=limits)
+
+
+def document_calls(documents: Iterable[Document], limits: tuple[int, int] | None) -> int:
+    return sum(max(1, len(document_work(d, limits).parts or ())) for d in documents)
+
+
+def reserve_calls(budget: Budget, kind: str, calls: int) -> float:
+    reserved = 0.0
+    try:
+        for _ in range(calls):
+            reserved += budget.reserve(kind)
+    except BudgetExceeded:
+        budget.settle(kind, reserved)
+        raise
+    return reserved
+
+
+def _fenced_text(message: str) -> str | None:
+    from connectors.sharepoint.facts_extraction import _FENCE_BEGIN, _FENCE_END
+
+    match = re.search(
+        re.escape(_FENCE_BEGIN) + r" (\w+)>>>\n(.*)\n" + re.escape(_FENCE_END) + r" \1>>>", message, re.DOTALL
+    )
+    return match.group(2) if match else None
 
 
 def document_estimate(system_chars: int, doc_chars: int, model: str, estimate: Mapping[str, float]) -> float:
@@ -940,7 +965,7 @@ def extract_all(
             budget.settle("extract", 0.0, float(saved.get("cost_usd") or 0.0))
         else:
             work = document_work(document, limits)
-            estimate = budget.reserve("extract")
+            estimate = reserve_calls(budget, "extract", max(1, len(work.parts or ())))
             before = extractor.usage_snapshot()
             truncated_before = extractor.truncated_replies
             cost = estimate
@@ -1018,7 +1043,8 @@ def build_company(
     longest = max(len(d.text) for d in fixture.documents)
     per_document = document_estimate(len(DEFAULT_EXTRACTION_PROMPT) * 2, longest, extraction_model, estimate)
     ontology_cost = ontology_estimate(system, user, ontology_model, estimate)
-    total = round(per_document * len(fixture.documents) + ontology_cost, 2)
+    calls = document_calls(fixture.documents, table_part_limits(lock))
+    total = round(per_document * calls + ontology_cost, 2)
     key = f"${request.api_key_env}" if request.provider == "anthropic" else request.provider
     log(
         f"build-company: command=`{request.command}` documents={len(fixture.documents)} "

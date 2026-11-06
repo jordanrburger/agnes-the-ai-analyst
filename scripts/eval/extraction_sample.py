@@ -18,11 +18,13 @@ from scripts.eval.company_build import (
     GuardedClient,
     build_client,
     build_settings,
+    document_calls,
     document_estimate,
     document_work,
     import_ontology,
     load_fixture,
     pinned_build,
+    reserve_calls,
     table_part_limits,
 )
 from scripts.eval.extraction_score import score_extraction
@@ -54,13 +56,21 @@ class RecordingExtractor:
     def __init__(self, extractor: Any) -> None:
         self._inner = extractor
         self.replies: list[str] = []
+        self.calls: list[dict[str, Any]] = []
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._inner, name)
 
     def call(self, message: str, **kwargs: Any) -> str:
         reply = self._inner.call(message, **kwargs)
+        part = re.search(r'"part": "(\d+ of \d+)"', str(kwargs.get("cache_prefix") or message))
         self.replies.append(reply)
+        self.calls.append(
+            {
+                "call": "first" if message == kwargs.get("cache_prefix", message) else "retry",
+                "part": part.group(1) if part else None,
+            }
+        )
         return reply
 
 
@@ -116,6 +126,7 @@ def analyse_document(
     replies: Sequence[str],
     kept: Mapping[str, Any],
     facts: Sequence[Mapping[str, Any]],
+    calls: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     from connectors.sharepoint.facts_extraction import parse_streams, verbatim_failures
 
@@ -131,7 +142,8 @@ def analyse_document(
         )
         attempts.append(
             {
-                "call": "first" if index == 0 else "retry",
+                "call": calls[index]["call"] if calls else ("first" if index == 0 else "retry"),
+                "part": calls[index]["part"] if calls else None,
                 "reply": reply,
                 "facts": len(nodes) + len(edges),
                 "parse_errors": parse_errors,
@@ -235,7 +247,7 @@ def sample_extraction(
         )
     longest = max(len(documents[doc_id].text) for doc_id in ids)
     per_document = document_estimate(len(DEFAULT_EXTRACTION_PROMPT) * 2, longest, extraction_model, estimate)
-    total = round(per_document * len(ids), 2)
+    total = round(per_document * document_calls([documents[doc_id] for doc_id in ids], limits), 2)
     key = f"${request.api_key_env}" if request.provider == "anthropic" else request.provider
     kinds = Counter(document_kind(doc_id) for doc_id in ids)
     log(
@@ -308,7 +320,7 @@ def sample_extraction(
         document = documents[doc_id]
         recorder = RecordingExtractor(extractor)
         work = document_work(document, limits)
-        reserved = budget.reserve("extract")
+        reserved = reserve_calls(budget, "extract", max(1, len(work.parts or ())))
         before = extractor.usage_snapshot()
         cost = reserved
         try:
@@ -332,7 +344,7 @@ def sample_extraction(
             "repaired": result.repaired,
             "cost_usd": cost,
         }
-        row = analyse_document(document, recorder.replies, kept, facts_by_doc.get(doc_id, []))
+        row = analyse_document(document, recorder.replies, kept, facts_by_doc.get(doc_id, []), recorder.calls)
         with path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(row, sort_keys=True, ensure_ascii=False) + "\n")
         log(f"sample: {index}/{len(ids)} {doc_id} dropped={result.dropped} spent=${budget.spent():.3f}")
