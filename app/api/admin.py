@@ -4075,6 +4075,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "issue_triage",
     "jira",
     "group_sources",
+    "mcp_edge_identity",
     # `retention` carries the opt-in retention-sweep windows
     # (`retention.<trail>_days`, `src/audit_retention.py`). Only
     # `web_journeys_days` is declared in `_KNOWN_FIELDS` (so the panel
@@ -4418,6 +4419,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "observability": "live",  # its one editable leaf, otlp.endpoint, is read per span and per export batch (src/observability/otel.py::configured_endpoint -> get_value), and the exporter rebuilds itself when it changed
     "jira": "live",
     "group_sources": "live",
+    "mcp_edge_identity": "live",
     "query": "live",
     "upload": "live",
     "agent_runtime": "live",
@@ -5394,6 +5396,45 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": "Only Entra groups whose mail (or display name, for a group without mail) starts with this are mirrored. Empty mirrors all.",
                 },
             },
+        },
+    },
+    "mcp_edge_identity": {
+        "header": {
+            "kind": "string",
+            "default": "Cf-Access-Jwt-Assertion",
+            "hint": "Request header in which the edge proxy forwards its signed identity assertion.",
+        },
+        "request_id_header": {
+            "kind": "string",
+            "default": "Cf-Ray",
+            "hint": "Request header carrying the edge's request id, recorded on each audited tool call.",
+        },
+        "jwks_url": {
+            "kind": "string",
+            "default": "",
+            "hint": "https URL of the edge's signing keys, e.g. https://<team>.cloudflareaccess.com/cdn-cgi/access/certs.",
+        },
+        "issuer": {
+            "kind": "string",
+            "default": "",
+            "hint": "Expected iss of the assertion, e.g. https://<team>.cloudflareaccess.com.",
+        },
+        "audience": {
+            "kind": "string",
+            "default": "",
+            "hint": "Expected aud of the assertion: the edge application in front of the MCP endpoint. Only assertions for this audience are trusted.",
+        },
+        "allowed_email_domains": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": "Email domains an assertion may name. The account must already exist and be active; none is created.",
+        },
+        "tool_allowlist": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": "MCP tools the edge client may list and call. Only read-only tools on this list are served.",
         },
     },
     "jira": {
@@ -9238,6 +9279,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Tables marks a partitioned Keboola table whose NUMERIC columns are stored as floating "
                 "point. OFF by default. Takes effect on the next page load."
+            ),
+        },
+        "mcp_edge_identity": {
+            "kind": "bool",
+            "default": _flag_default("features", "mcp_edge_identity", False),
+            "hint": (
+                "The streamable MCP endpoint trusts a signed identity assertion from an identity-aware edge proxy "
+                "(configured in the mcp_edge_identity section) and serves that caller only allowlisted read-only "
+                "tools. OFF by default. Takes effect on the next request."
             ),
         },
         "semantic_drafter_access": {
