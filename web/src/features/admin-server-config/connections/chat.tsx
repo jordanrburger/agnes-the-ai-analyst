@@ -12,7 +12,6 @@ import {
   Loading,
   text,
   TrackedConnectionCard,
-  useRecordedTest,
   valueOf,
   type ConnectionModule,
 } from './shared'
@@ -242,7 +241,6 @@ function ChatKeyConnection({ client, data }: { client: ServerConfigApi; data: Se
   const readiness = useQuery({ queryKey: CHAT_READINESS_QUERY_KEY, queryFn: client.chatReadiness })
   const overview = useQuery({ queryKey: OVERVIEW_QUERY_KEY, queryFn: client.overview })
   const keyPending = !!overview.data?.restart.pending.some((p) => p.key === 'card:chat-section')
-  const recorded = useRecordedTest('card-chat-section')
   const r = readiness.data
   if (!r)
     return (
@@ -261,7 +259,6 @@ function ChatKeyConnection({ client, data }: { client: ServerConfigApi; data: Se
           pending,
           r.secrets.chat_llm_gateway_switch?.set,
           text(valueOf(data, GATEWAY_ADDRESS_KEY)),
-          recorded?.stale === true,
         )}
         r={r}
         client={client}
