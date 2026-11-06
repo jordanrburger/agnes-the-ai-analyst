@@ -318,7 +318,7 @@ def _token_env_name(slug: str) -> str:
 
 
 @router.get("", response_model=list[MarketplaceResponse])
-async def list_marketplaces(
+def list_marketplaces(
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -330,7 +330,7 @@ async def list_marketplaces(
 
 
 @router.get("/{marketplace_id}/plugins", response_model=list[PluginResponse])
-async def list_plugins(
+def list_plugins(
     marketplace_id: str,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
