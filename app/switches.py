@@ -243,7 +243,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="inline_agent_output",
         purpose="rollout",
-        issue=1,
+        issue=6766,
         introduced="2026-11-06",
         config_keys=("features", "inline_agent_output"),
         env_var="",
