@@ -127,10 +127,11 @@ def _approvable_foundation_names(engine: bool) -> list[str]:
     from app.api.mcp.foundation_tools import (
         ADMIN_TOOL_NAMES,
         INTERACTIVE_SESSION_ONLY_TOOL_NAMES,
+        PERSON_AGENT_TOOL_NAMES,
         feature_hidden_tool_names,
     )
 
-    hidden = feature_hidden_tool_names() | INTERACTIVE_SESSION_ONLY_TOOL_NAMES
+    hidden = feature_hidden_tool_names() | INTERACTIVE_SESSION_ONLY_TOOL_NAMES | PERSON_AGENT_TOOL_NAMES
     names = ta.approvable_agnes_tool_names(engine)
     if not engine and ta.native_foundation_approvals_available():
         names = names | ta.approvable_native_foundation_tool_names()
