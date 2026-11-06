@@ -13,6 +13,7 @@ from typing import Any, Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
@@ -378,14 +379,14 @@ def list_plugins(
 
 
 @router.post("", response_model=MarketplaceResponse, status_code=201)
-def create_marketplace(
+async def create_marketplace(
     payload: CreateMarketplaceRequest,
     request: Request,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     if payload.token:
-        require_super_admin(user, conn)
+        await run_in_threadpool(require_super_admin, user, conn)
     slug = (payload.slug or "").strip().lower()
     if not is_valid_slug(slug):
         raise HTTPException(
@@ -477,7 +478,7 @@ def create_marketplace(
 
 
 @router.patch("/{marketplace_id}", response_model=MarketplaceResponse)
-def update_marketplace(
+async def update_marketplace(
     marketplace_id: str,
     payload: UpdateMarketplaceRequest,
     user: dict = Depends(require_admin),
@@ -492,7 +493,7 @@ def update_marketplace(
         existing.get("token_env") and payload.url is not None and payload.url.strip() != existing["url"]
     )
     if payload.token is not None or repoints_bound_token:
-        require_super_admin(user, conn)
+        await run_in_threadpool(require_super_admin, user, conn)
 
     # Start with the existing row; override fields the caller provided.
     updated = {
@@ -625,7 +626,7 @@ def update_marketplace(
 
 
 @router.delete("/{marketplace_id}", status_code=204)
-def delete_marketplace(
+async def delete_marketplace(
     marketplace_id: str,
     purge: bool = False,
     user: dict = Depends(require_admin),
@@ -852,7 +853,7 @@ class AdminDisableResponse(BaseModel):
     "/{marketplace_id}/plugins/{plugin_name}/disable",
     response_model=AdminDisableResponse,
 )
-def disable_plugin(
+async def disable_plugin(
     marketplace_id: str,
     plugin_name: str,
     payload: DisablePluginRequest | None = None,
@@ -912,7 +913,7 @@ def disable_plugin(
     "/{marketplace_id}/plugins/{plugin_name}/enable",
     response_model=AdminDisableResponse,
 )
-def enable_plugin(
+async def enable_plugin(
     marketplace_id: str,
     plugin_name: str,
     user: dict = Depends(require_admin),
