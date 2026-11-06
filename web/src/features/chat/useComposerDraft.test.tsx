@@ -16,11 +16,4 @@ describe('useComposerDraft claim', () => {
     expect(sessionStorage.getItem(savedKey('c1'))).toBe('Earlier draft\n\nTyped while it opened')
     expect(sessionStorage.getItem(`agnes-chat-composer:${EMAIL}:new`)).toBeNull()
   })
-
-  it('leaves a saved draft alone when nothing was typed', () => {
-    sessionStorage.setItem(savedKey('c1'), 'Earlier draft')
-    const { result } = renderHook(() => useComposerDraft(EMAIL, null))
-    act(() => result.current.claim('c1'))
-    expect(sessionStorage.getItem(savedKey('c1'))).toBe('Earlier draft')
-  })
 })

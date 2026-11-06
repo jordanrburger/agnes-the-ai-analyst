@@ -13,12 +13,13 @@ const read = (key: string) => {
   }
 }
 
-const write = (key: string, value: string) => {
+const write = (key: string, value: string): boolean => {
   try {
     if (value.trim()) sessionStorage.setItem(key, value)
     else sessionStorage.removeItem(key)
+    return true
   } catch {
-    return
+    return false
   }
 }
 
@@ -70,10 +71,10 @@ export const useComposerDraft = (email: string, chatId: string | null) => {
       const from = draftKey(email, null)
       const to = draftKey(email, createdId)
       const text = read(from)
+      if (!text.trim()) return
       const saved = read(to)
-      if (saved.trim() && !text.trim()) return
-      write(from, '')
-      if (text.trim()) write(to, saved.trim() ? `${saved.trimEnd()}\n\n${text}` : text)
+      const merged = saved.trim() ? `${saved.trimEnd()}\n\n${text}` : text
+      if (write(to, merged)) write(from, '')
     },
     [email],
   )
