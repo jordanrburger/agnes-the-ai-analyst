@@ -154,8 +154,9 @@ def edge_page(
 
 def _type_first_edges() -> bool:
     from app.switches import switch_value
+    from src.source_anchors import anchors_enabled
 
-    return bool(switch_value("graph_type_first_edges"))
+    return bool(switch_value("graph_type_first_edges")) or anchors_enabled()
 
 
 def _type_first_edge_page(
@@ -888,17 +889,22 @@ class ReadScope:
             )
         collection = self._collection_clause("sf.corpus_id")
         file_rule = self.file_visible("sf")
+        anchored = f" OR {arm.text}" if arm else ""
         return Sql(
             "(EXISTS (SELECT 1 FROM node_alias_file_sources s JOIN corpus_files sf ON sf.id = s.corpus_file_id "
             f"WHERE s.type = {alias}.type AND s.natural_key = {alias}.natural_key"
-            f" AND {_and(collection.text, file_rule.text)})"
+            f" AND {_and(collection.text, file_rule.text)}){anchored}"
             " OR EXISTS (SELECT 1 FROM node_alias_sources s "
             f"WHERE s.type = {alias}.type AND s.natural_key = {alias}.natural_key"
             " AND s.corpus_id = ANY(:rs_alias_collections)"
             f" AND (EXISTS (SELECT 1 FROM claims sc WHERE sc.fact_id = {alias}.fact_id AND sc.corpus_id = s.corpus_id)"
             " OR EXISTS (SELECT 1 FROM claims sc JOIN edges se ON se.id = sc.edge_id"
             f" WHERE (se.src = {alias}.fact_id OR se.dst = {alias}.fact_id) AND sc.corpus_id = s.corpus_id))))",
-            {**merge_params(collection, file_rule), "rs_alias_collections": self._legacy_alias_collections},
+            {
+                **merge_params(collection, file_rule),
+                **(arm.params if arm else {}),
+                "rs_alias_collections": self._legacy_alias_collections,
+            },
         )
 
     def any_evidence_sql(self, vis_ec: Sql) -> AnyEvidenceSql:
@@ -946,12 +952,25 @@ class ReadScope:
             )
         membership = self.acl_membership_visible(f"{alias}_m")
         audience = self.audience_claims_visible(alias)
+        anchored = self.anchored_claims_visible(f"{alias}_a")
+        anchored_or = (
+            ""
+            if anchored.text == "FALSE"
+            else f" OR EXISTS (SELECT 1 FROM claims {alias}_a WHERE {alias}_a.fact_id = {fact_expr} AND {anchored.text})"
+        )
         return Sql(
             f"(EXISTS (SELECT 1 FROM node_collection_acl_membership {alias}_m"
             f" WHERE {alias}_m.fact_id = {fact_expr} AND {membership.text})"
-            f" OR EXISTS (SELECT 1 FROM claims {alias} WHERE {alias}.fact_id = {fact_expr} AND {audience.text}))",
-            merge_params(membership, audience),
+            f" OR EXISTS (SELECT 1 FROM claims {alias} WHERE {alias}.fact_id = {fact_expr} AND {audience.text}){anchored_or})",
+            merge_params(membership, audience, anchored),
         )
+
+    def anchored_claims_visible(self, alias: str) -> Sql:
+        arm = self._anchor_arm(f"{alias}.corpus_file_id", f"{alias}.corpus_id")
+        if arm is None:
+            return Sql("FALSE")
+        rule = self.revealed_claim_visible(alias)
+        return Sql(_and(f"({arm.text})", rule.text), merge_params(arm, rule))
 
     def node_visible(self, expr: str) -> Sql:
         vis = self.claim_visible("rc")
@@ -1130,8 +1149,15 @@ class ReadScope:
         readable = self._readable_edges()
         membership = self.acl_membership_visible("m")
         audience = self.audience_claims_visible("ac")
+        anchored = self.anchored_claims_visible("an")
         revealed = self.revealed_with_evidence("TRUE", "rv.fact_id = r.subject_id")
         typed = "" if types_bind is None else " AND {} IN (SELECT id FROM typed_nodes)"
+        anchored_union = (
+            ""
+            if anchored.text == "FALSE"
+            else f" UNION SELECT an.fact_id FROM claims an WHERE an.fact_id IS NOT NULL AND {anchored.text}"
+            + typed.format("an.fact_id")
+        )
         typed_cte = (
             ""
             if types_bind is None
@@ -1147,6 +1173,7 @@ class ReadScope:
             f" CROSS JOIN LATERAL (VALUES (e.src), (e.dst)) AS x(subject_id) WHERE TRUE{typed.format('x.subject_id')}"
             f" UNION SELECT m.fact_id FROM node_collection_acl_membership m WHERE {membership.text}{typed.format('m.fact_id')}"
             f" UNION SELECT ac.fact_id FROM claims ac WHERE ac.fact_id IS NOT NULL AND {audience.text}{typed.format('ac.fact_id')}"
+            f"{anchored_union}"
             f" UNION SELECT r.subject_id FROM revealed_ids r WHERE {revealed}{typed.format('r.subject_id')}),"
             " visible AS MATERIALIZED (SELECT ev.subject_id,"
             " (ev.subject_id IN (SELECT subject_id FROM revealed_ids)) AS is_revealed FROM evidenced ev"
@@ -1155,7 +1182,7 @@ class ReadScope:
             " AND EXISTS (SELECT 1 FROM graph_collection_stats))"
             " OR (EXISTS (SELECT 1 FROM claims nc WHERE nc.fact_id = ev.subject_id)"
             " AND NOT EXISTS (SELECT 1 FROM graph_collection_stats))))",
-            merge_params(readable, membership, audience),
+            merge_params(readable, membership, audience, anchored),
         )
 
     def ranked_facets(self, visible: Sql) -> Sql:

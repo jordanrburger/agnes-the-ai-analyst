@@ -2026,8 +2026,9 @@ FIELDS: dict[str, _Field] = {
         "group": "Knowledge Graph",
         "tier": "advanced",
         "help": "Lets a graph claim cite a source such as an artifact, a table or a metric instead of a document. Each read checks whether the "
-        "person may open that source. Stays off while SharePoint permissions are read per document, because those "
-        "reads take too long there. Off, claims already written this way are hidden from everyone.",
+        "person may open that source. While SharePoint permissions are read per document it stays off unless "
+        "artifacts and tables as graph evidence with per-document permissions is turned on too. Off, claims already "
+        "written this way are hidden from everyone.",
         "control": "toggle",
     },
     "graph.record_route": {
@@ -2038,6 +2039,18 @@ FIELDS: dict[str, _Field] = {
         "help": "An hourly sweep records tables, metrics and artifacts in the graph, and which artifact uses which "
         "table or metric, with no LLM call. Needs artifacts and tables as graph evidence turned on too. Off, the "
         "sweep does nothing and what it already wrote stays.",
+        "control": "toggle",
+    },
+    "graph.source_anchors_document_mode": {
+        "label": "Use artifacts and tables as graph evidence with per-document permissions",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "Lets artifacts and tables be graph evidence while SharePoint permissions are read per document. Each "
+        "read still checks whether the person may open the source. Needs artifacts and tables as graph evidence "
+        "turned on too. Leave it off until the faster facets and type map for per-document permissions are "
+        "released: until then the Knowledge Map can fail for people who can open most documents. Off, claims "
+        "evidenced this way are hidden from everyone while permissions are read per document.",
         "control": "toggle",
     },
     "graph.type_first_edges": {

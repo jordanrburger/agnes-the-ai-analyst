@@ -4436,8 +4436,31 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Graph claims evidenced by a Source Record (such as an artifact, a table or a metric) instead of a Document: on every "
             "read, the source's own access rule decides whether the caller may use the claim. Off, or while "
-            "`sharepoint_read_model` is `document`: no such claim can be written, and any already written are "
-            "hidden from everyone, admins included. Graph reads run unchanged until the first one exists."
+            "`sharepoint_read_model` is `document` and `graph_source_anchors_document_mode` is off: no such claim "
+            "can be written, and any already written are hidden from everyone, admins included. Graph reads run "
+            "unchanged until the first one exists."
+        ),
+    ),
+    Switch(
+        name="graph_source_anchors_document_mode",
+        purpose="rollout",
+        issue=6500,
+        introduced="2026-11-05",
+        config_keys=("graph", "source_anchors_document_mode"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Lets `graph_source_anchors` work while `sharepoint_read_model` is `document`: claims evidenced by a "
+            "Source Record are read there too, each source asking its own access rule on every read, and a graph read "
+            "of one relationship type starts from that type's own edges so it fits the time limit. Needs "
+            "`graph_source_anchors` on too. Off: in document mode no such claim can be written and any already "
+            "written are hidden from everyone. Turn it on only once a release has the faster document-mode facets "
+            "and type map: before it, those reads time out for readers who can open half or more of the documents, "
+            "and the Knowledge Map fails for them. Read on every graph read."
         ),
     ),
     Switch(

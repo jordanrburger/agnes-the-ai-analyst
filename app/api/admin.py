@@ -7967,8 +7967,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("graph", "source_anchors", False),
             "hint": (
                 "Graph claims evidenced by a Source Record (such as an artifact, a table or a metric): on every read the source's "
-                "own access rule decides. OFF, or while sharepoint.read_model is document: none can be written "
-                "and any already written are hidden from everyone, admins included."
+                "own access rule decides. OFF, or while sharepoint.read_model is document and "
+                "graph.source_anchors_document_mode is off: none can be written and any already written are "
+                "hidden from everyone, admins included."
             ),
         },
         "record_route": {
@@ -7977,6 +7978,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "An hourly sweep writes tables, metrics and artifacts into the graph as claims, with no LLM call. "
                 "Needs graph.source_anchors on too. OFF: the sweep does nothing and what it wrote stays."
+            ),
+        },
+        "source_anchors_document_mode": {
+            "kind": "bool",
+            "default": _flag_default("graph", "source_anchors_document_mode", False),
+            "hint": (
+                "Lets graph.source_anchors work while sharepoint.read_model is document, with each source asking its "
+                "own access rule on every read. Needs graph.source_anchors on too. Leave it off until the faster "
+                "document-mode facets and type map are released, or the Knowledge Map can fail for people who can "
+                "open most documents. OFF: in document mode anchored claims are hidden from everyone."
             ),
         },
         "type_first_edges": {
@@ -12107,8 +12118,12 @@ def _source_anchor_warnings(sections: dict[str, dict[str, Any]]) -> list[str]:
     if not isinstance(patch, dict):
         return []
     warnings: list[str] = []
-    if patch.get("source_anchors") and read_model.current() == "document":
+    in_document_mode = patch.get("source_anchors_document_mode", switch_value("graph_source_anchors_document_mode"))
+    if patch.get("source_anchors") and read_model.current() == "document" and not in_document_mode:
         warnings.append(f"graph.source_anchors: {DOCUMENT_MODE_REFUSAL}")
+    anchors_on = patch.get("source_anchors", switch_value("graph_source_anchors"))
+    if patch.get("source_anchors_document_mode") and not anchors_on:
+        warnings.append("graph.source_anchors_document_mode: nothing changes until graph.source_anchors is on too.")
     if patch.get("record_route") and not patch.get("source_anchors", switch_value("graph_source_anchors")):
         warnings.append("graph.record_route: the sweep does nothing until graph.source_anchors is on too.")
     if patch.get("record_skills_memory") and not patch.get("record_route", switch_value("graph_record_route")):

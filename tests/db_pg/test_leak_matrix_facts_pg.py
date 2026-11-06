@@ -338,6 +338,7 @@ def test_a_failed_table_query_is_a_gap_not_a_refusal(anchored_matrix, monkeypatc
 
 def test_table_source_parity_over_the_real_query_route(anchored_matrix):
     from leak_matrix import sweep_persona
+
     from src.repositories import graph_repo, source_anchors_repo, table_registry_repo
 
     am = anchored_matrix
@@ -437,9 +438,9 @@ def _record_route_on() -> None:
 
 
 def _subject_of(natural_key: str) -> str:
-    from src.db_pg import get_engine
-
     import sqlalchemy as sa
+
+    from src.db_pg import get_engine
 
     with get_engine().connect() as conn:
         return conn.execute(
@@ -449,6 +450,7 @@ def _subject_of(natural_key: str) -> str:
 
 def test_metric_and_table_parity_for_a_real_non_admin_over_http(anchored_matrix):
     from leak_matrix import sweep_persona
+
     from src.record_route import run_reconcile
     from src.repositories import metric_repo, table_registry_repo
 
@@ -519,9 +521,9 @@ def test_the_reconcile_route_refuses_a_token_an_agent_carries(anchored_matrix, s
 
 
 def test_the_reconcile_route_is_admin_only_and_needs_a_kind_for_a_large_delete(anchored_matrix):
-    from src.db_pg import get_engine
-
     import sqlalchemy as sa
+
+    from src.db_pg import get_engine
 
     am = anchored_matrix
     _record_route_on()
@@ -710,9 +712,9 @@ def test_the_remove_route_is_admin_only_refuses_while_on_and_is_audited(skills_m
     second = am["http"].post(url, json={"kind": "skill"}, headers=admin)
     assert second.json()["anchors_removed"] == 0 and second.json()["collection_removed"] is False
     with get_engine().connect() as conn:
-        rows = conn.execute(
-            sa.text("SELECT result FROM audit_log WHERE action = 'graph.records.remove'")
-        ).scalars().all()
+        rows = (
+            conn.execute(sa.text("SELECT result FROM audit_log WHERE action = 'graph.records.remove'")).scalars().all()
+        )
     assert "error.switch_on" in rows and "error.agent_credential" in rows
     assert None in rows
 
@@ -862,9 +864,7 @@ def _calculate(metric, values):
 
 
 def _node_rows(world, token, node_type):
-    resp = world.http.post(
-        "/api/graph/search", json={"type": node_type, "limit": 100}, headers=_bearer(token)
-    )
+    resp = world.http.post("/api/graph/search", json={"type": node_type, "limit": 100}, headers=_bearer(token))
     assert resp.status_code == 200, resp.text
     assert not resp.json()["limit_applied"]
     return {subject["id"] for subject in resp.json()["subjects"]}
@@ -913,7 +913,9 @@ def test_exact_answer_equals_the_calculation_over_the_row_reads(exact_world, per
         through = _exact(world, token, metric="count", edge_type="uses", of="src", dst_id=world.tool)
         assert through["value"] == len(units)
     else:
-        through = _exact(world, token, metric=metric, edge_type="uses", of="src", dst_id=world.tool, attribute="revenue")
+        through = _exact(
+            world, token, metric=metric, edge_type="uses", of="src", dst_id=world.tool, attribute="revenue"
+        )
         _assert_matches(through, {unit: _one_value(world, token, unit, "revenue") for unit in units}, metric)
         on_edges = _exact(world, token, metric=metric, edge_type="uses", of="edge", attribute="annual_cost")
         all_edges = {edge["id"] for edge in _edge_rows(world, token)}
@@ -929,9 +931,7 @@ def test_exact_answer_period_ratio_filter_and_group_equal_the_row_reads(exact_wo
     spend = {s: _one_value(world, token, s, "spend", ("fiscal_year", "2023")) for s in subjects}
     revenue = {s: _one_value(world, token, s, "revenue", ("fiscal_year", "2023")) for s in subjects}
     ratios = [spend[s][1] / revenue[s][1] for s in subjects if spend[s][0] == "counted" and revenue[s][0] == "counted"]
-    ratio = _exact(
-        world, token, metric="avg", type="client", attribute="spend", divided_by="revenue", period=period
-    )
+    ratio = _exact(world, token, metric="avg", type="client", attribute="spend", divided_by="revenue", period=period)
     assert ratio["value"] == pytest.approx(sum(ratios) / len(ratios))
 
     in_range = _exact(
@@ -971,7 +971,13 @@ EXACT_QUERIES = [
     {"metric": "count", "edge_type": "uses", "of": "src", "limit": 1},
     {"metric": "sum", "edge_type": "uses", "of": "edge", "attribute": "annual_cost"},
     {"metric": "count", "edge_type": "uses", "of": "src", "group_by": {"node": "dst"}},
-    {"metric": "sum", "edge_type": "uses", "of": "edge", "attribute": "annual_cost", "group_by": {"attribute": "price", "on": "dst"}},
+    {
+        "metric": "sum",
+        "edge_type": "uses",
+        "of": "edge",
+        "attribute": "annual_cost",
+        "group_by": {"attribute": "price", "on": "dst"},
+    },
 ]
 
 
@@ -1071,6 +1077,7 @@ def test_the_edge_and_exact_answer_probes_report_an_undeclared_reach(exact_world
 
 def test_the_edge_probe_reports_a_count_that_disagrees_with_the_row_read(exact_world, monkeypatch):
     from leak_matrix import DISAGREEMENT, sweep_persona
+
     from src.sharepoint_access import graph_aggregate
 
     world = exact_world
@@ -1119,9 +1126,309 @@ def test_an_exact_answer_follows_the_source_of_an_anchored_claim(anchored_matrix
     headers_for = {matrix["admin_token"]: True, matrix["analyst_token"]: False}
     for token, reaches in headers_for.items():
         answer = matrix["http"].post("/api/graph/aggregate", json=request, headers=_bearer(token)).json()
-        search = matrix["http"].post(
-            "/api/graph/search", json={"type": "artifact", "limit": 100}, headers=_bearer(token)
-        ).json()
+        search = (
+            matrix["http"]
+            .post("/api/graph/search", json={"type": "artifact", "limit": 100}, headers=_bearer(token))
+            .json()
+        )
         rows = {row["id"] for row in answer["rows"]}
         assert rows == {subject["id"] for subject in search["subjects"]}
         assert (matrix["subject_id"] in rows) is reaches
+
+
+OPEN_QUOTE = "ANCHOROPEN board pack revenue line"
+CLOSED_QUOTE = "ANCHORCLOSED board pack margin line"
+LONE_QUOTE = "ANCHORLONE board pack with no relationships"
+CLOSED_MARKERS = ("anchorclosed", "closed board pack", "doc-closed-client", "docclosed")
+
+
+def _sql(statement: str, **params) -> None:
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        conn.execute(sa.text(statement), params)
+
+
+def _seed_one_permission_set(user_id: str, email: str) -> None:
+    from app.auth import sso_presets
+
+    fresh = "now() - interval '1 hour'"
+    _sql(
+        "INSERT INTO sp_drives (connection_id, drive_id, site_id, web_url, delta_status, delta_synced_at) "
+        f"VALUES ('conn1', 'd1', 'host,site,web', 'https://x', 'ok', {fresh})"
+    )
+    for set_id, oid in ((1, "oid-reader"), (2, "oid-someone-else")):
+        _sql(
+            "INSERT INTO sp_acl_sets (id, connection_id, drive_id, root_item_id, version, principals_hash, status, "
+            f"fetched_at) OVERRIDING SYSTEM VALUE VALUES (:id, 'conn1', 'd1', :root, 1, 'h', 'ok', {fresh})",
+            id=set_id,
+            root=f"root-{set_id}",
+        )
+        _sql(
+            "INSERT INTO sp_acl_set_principals (acl_set_id, version, principal_kind, principal_ref) "
+            "VALUES (:id, 1, 'entra_user', :oid)",
+            id=set_id,
+            oid=oid,
+        )
+    _sql(
+        "INSERT INTO user_external_identities (user_id, provider_type, subject, tenant_id, email_at_link) "
+        "VALUES (:u, :pt, 'oid-reader', 'tenant-1', :e)",
+        u=user_id,
+        pt=sso_presets.provider_type_of(sso_presets.ENTRA),
+        e=email,
+    )
+    _sql(
+        "INSERT INTO sp_membership_snapshots (user_id, tenant_id, object_id, generation, completed_at, "
+        f"account_enabled, user_type) VALUES (:u, 'tenant-1', 'oid-reader', 1, {fresh}, TRUE, 'Member')",
+        u=user_id,
+    )
+    _sql(
+        "INSERT INTO sp_membership_snapshot_members (user_id, generation, principal_kind, principal_ref) "
+        "VALUES (:u, 1, 'entra_user', 'oid-reader')",
+        u=user_id,
+    )
+
+
+def _bind(file_id: str, corpus_id: str, set_id: int) -> None:
+    _sql("UPDATE corpus_files SET sp_origin = 'sharepoint' WHERE id = :f", f=file_id)
+    _sql(
+        "INSERT INTO sp_file_bindings (corpus_file_id, corpus_id, connection_id, site_id, drive_id, item_id, "
+        "acl_set_id, binding_state, binding_version, bound_at) "
+        "VALUES (:f, :c, 'conn1', 'host,site,web', 'd1', :f, :s, 'verified', 1, now())",
+        f=file_id,
+        c=corpus_id,
+        s=set_id,
+    )
+
+
+def _write_overlay(document_mode_anchors: bool) -> None:
+    import os
+
+    from app.instance_config import reset_cache
+
+    overlay = Path(os.environ["DATA_DIR"]) / "state" / "instance.yaml"
+    overlay.write_text(
+        "graph:\n  enabled: true\n  source_anchors: true\n"
+        f"  source_anchors_document_mode: {'true' if document_mode_anchors else 'false'}\n"
+        "artifacts:\n  enabled: true\nsharepoint:\n  read_model: document\n"
+    )
+    reset_cache()
+
+
+@pytest.fixture
+def document_anchors(state_backend, seeded_app_both, monkeypatch):
+    if state_backend != "pg":
+        pytest.skip("PG-only")
+    import os
+
+    from app.instance_config import reset_cache
+    from app.resource_types import ResourceType
+    from src.repositories import (
+        artifacts_repo,
+        corpus_files_repo,
+        file_corpora_repo,
+        graph_repo,
+        resource_grants_repo,
+        source_anchors_repo,
+        user_group_members_repo,
+        user_groups_repo,
+    )
+    from src.sharepoint_access import readability_cache
+    from tests.artifacts.fakes import FakeObjectStore
+
+    monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: FakeObjectStore())
+    state = Path(os.environ["DATA_DIR"]) / "state"
+    state.mkdir(parents=True, exist_ok=True)
+    overlay = state / "instance.yaml"
+    original = overlay.read_text() if overlay.exists() else None
+    _write_overlay(True)
+
+    corpus_id = file_corpora_repo().create(name="Doc Col", slug="doc-col", description=None, created_by="admin1")
+    files = corpus_files_repo()
+    open_file = files.add(
+        corpus_id=corpus_id, filename="docopen.md", sha256="sha-open", file_type="md", size_bytes=1, storage_path=None
+    )
+    closed_file = files.add(
+        corpus_id=corpus_id,
+        filename="docclosed.md",
+        sha256="sha-closed",
+        file_type="md",
+        size_bytes=1,
+        storage_path=None,
+    )
+    _seed_one_permission_set("analyst1", "analyst@test.com")
+    _bind(open_file, corpus_id, 1)
+    _bind(closed_file, corpus_id, 2)
+    group_id = user_groups_repo().ensure(name="doc-col-readers", created_by="test")["id"]
+    user_group_members_repo().add_member("analyst1", group_id, source="admin")
+    resource_grants_repo().ensure_grant(group_id, ResourceType.COLLECTION.value, corpus_id, assigned_by="admin1")
+
+    repo = graph_repo()
+    open_client = repo.create_node(type="client", natural_key="doc-open-client", corpus_id=corpus_id)
+    closed_client = repo.create_node(type="client", natural_key="doc-closed-client", corpus_id=corpus_id)
+    repo.add_claim(
+        fact_id=open_client, corpus_file_id=open_file, corpus_id=corpus_id, file_sha256="sha-open", quote="DOCOPEN line"
+    )
+    repo.add_claim(
+        fact_id=closed_client,
+        corpus_file_id=closed_file,
+        corpus_id=corpus_id,
+        file_sha256="sha-closed",
+        quote="DOCCLOSED line",
+    )
+
+    for node_key, file_id in (("doc-open-client", open_file), ("doc-closed-client", closed_file)):
+        repo.add_alias_source(type="client", natural_key=node_key, corpus_id=corpus_id, corpus_file_id=file_id)
+
+    anchors = source_anchors_repo()
+    artifacts = {}
+    for key, title, quote in (
+        ("open", "Open board pack", OPEN_QUOTE),
+        ("closed", "Closed board pack", CLOSED_QUOTE),
+        ("lone", "Lone board pack", LONE_QUOTE),
+    ):
+        created = artifacts_repo().create(
+            owner_user_id="admin1", title=title, visibility="private", instance_audience="everyone", reader_menu=False
+        )
+        artifact_id = created if isinstance(created, str) else created["id"]
+        anchor = anchors.ensure_source_anchor(kind="artifact", source_id=artifact_id, name=title, source_hash=key)
+        subject = anchors.ensure_source_node(
+            kind="artifact", source_id=artifact_id, name=title, corpus_file_id=anchor["corpus_file_id"]
+        )
+        repo.add_claim(
+            fact_id=subject,
+            corpus_file_id=anchor["corpus_file_id"],
+            corpus_id=anchor["corpus_id"],
+            file_sha256=key,
+            quote=quote,
+        )
+        edge = None if key == "lone" else repo.create_edge(src=subject, type="uses", dst=open_client)
+        if edge:
+            repo.add_claim(
+                edge_id=edge,
+                corpus_file_id=anchor["corpus_file_id"],
+                corpus_id=anchor["corpus_id"],
+                file_sha256=key,
+                quote=f"{title} uses the open client",
+            )
+        artifacts[key] = SimpleNamespace(id=artifact_id, subject=subject, edge=edge)
+    for key in ("open", "lone"):
+        _share_artifact(artifacts[key].id, {"analyst1": "read"})
+    readability_cache.invalidate()
+    yield SimpleNamespace(
+        client=_Adapter(seeded_app_both["client"]),
+        http=seeded_app_both["client"],
+        admin=seeded_app_both["admin_token"],
+        analyst=seeded_app_both["analyst_token"],
+        corpus_id=corpus_id,
+        artifacts=artifacts,
+        open_client=open_client,
+        closed_client=closed_client,
+    )
+    readability_cache.invalidate()
+    if original is None:
+        overlay.unlink()
+    else:
+        overlay.write_text(original)
+    reset_cache()
+
+
+def _reads(w, token):
+    def call(method, path, body=None):
+        resp = w.http.request(method, path, json=body, headers=_bearer(token))
+        return resp.status_code, resp.text.lower()
+
+    a = w.artifacts
+    return {
+        "search": call("POST", "/api/graph/search", {"limit": 100, "include_claims": 3}),
+        "search_artifact": call("POST", "/api/graph/search", {"type": "artifact", "limit": 100, "include_claims": 3}),
+        "search_closed_name": call("POST", "/api/graph/search", {"q": "closed board pack"}),
+        "edges_uses": call("POST", "/api/graph/edges", {"edge_type": "uses", "include_claims": 3}),
+        "edges_uses_pinned": call("POST", "/api/graph/edges", {"edge_type": "uses", "dst_id": w.open_client}),
+        "neighbors": call("POST", "/api/graph/neighbors", {"subject_id": w.open_client, "include_claims": 3}),
+        "type_map": call("GET", "/api/graph/type-map"),
+        "facets": call("GET", "/api/graph/facets?types=artifact,client"),
+        "open_claims": call("GET", f"/api/graph/{a['open'].subject}/claims"),
+        "closed_claims": call("GET", f"/api/graph/{a['closed'].subject}/claims"),
+        "closed_edge_claims": call("GET", f"/api/graph/{a['closed'].edge}/claims"),
+        "closed_client_claims": call("GET", f"/api/graph/{w.closed_client}/claims"),
+    }
+
+
+def test_a_one_set_reader_in_document_mode_sees_no_anchored_claim_name_or_count_they_are_refused(document_anchors):
+    import json
+
+    from src.sharepoint_access.readability_cache import readable_sets_for
+
+    w = document_anchors
+    assert readable_sets_for("analyst1").set_ids == (1,)
+    closed = w.artifacts["closed"]
+    assert w.http.get(f"/api/artifacts/{closed.id}", headers=_bearer(w.analyst)).status_code in (403, 404)
+
+    reads = _reads(w, w.analyst)
+
+    leaks = {
+        name: m for name, (_, text) in reads.items() for m in CLOSED_MARKERS + (closed.subject.lower(),) if m in text
+    }
+    assert not leaks, leaks
+    for name in ("closed_claims", "closed_edge_claims", "closed_client_claims"):
+        assert reads[name][0] == 404, (name, reads[name])
+    assert reads["open_claims"][0] == 200 and OPEN_QUOTE.lower() in reads["open_claims"][1]
+    assert "open board pack" in reads["search_artifact"][1]
+    assert w.artifacts["open"].subject.lower() in reads["edges_uses"][1]
+    type_map = json.loads(reads["type_map"][1])
+    assert {t["type"]: t["count"] for t in type_map["edge_types"]}.get("uses") == 1
+    assert {t["type"]: t["count"] for t in type_map["types"]}.get("artifact") == 2
+    assert "lone board pack" in reads["search_artifact"][1]
+
+    admin = _reads(w, w.admin)
+    assert admin["closed_claims"][0] == 200 and CLOSED_QUOTE.lower() in admin["closed_claims"][1]
+    assert {t["type"]: t["count"] for t in json.loads(admin["type_map"][1])["edge_types"]}.get("uses") == 2
+
+
+def test_document_mode_source_parity_holds_for_a_real_non_admin_before_and_after_an_unshare(document_anchors):
+    from leak_matrix import LEAK, WRONGLY_DENIED, sweep_persona
+
+    w = document_anchors
+    a = w.artifacts
+
+    def sweep(open_visible):
+        findings: list = []
+        subjects = [
+            {
+                "id": a["open"].subject,
+                "visible_to": ["analyst"] if open_visible else [],
+                "source": {"kind": "artifact", "id": a["open"].id},
+            },
+            {"id": a["closed"].subject, "visible_to": [], "source": {"kind": "artifact", "id": a["closed"].id}},
+            {"id": w.closed_client, "name": "doc-closed-client", "type": "client", "visible_to": []},
+            {"id": w.open_client, "name": "doc-open-client", "type": "client", "visible_to": ["analyst"]},
+        ]
+        persona = _persona("analyst", w.analyst, expect_collections=[w.corpus_id])
+        sweep_persona(w.client, persona, [], findings, fact_subjects=subjects)
+        return persona, [f.line() for f in findings if f.severity in (LEAK, WRONGLY_DENIED)]
+
+    persona, bad = sweep(True)
+    assert bad == []
+    assert "source parity (source vs GET /api/graph/{id}/claims)" in persona.probed
+
+    _share_artifact(a["open"].id, {})
+    _, bad = sweep(False)
+    assert bad == []
+    assert w.http.get(f"/api/graph/{a['open'].subject}/claims", headers=_bearer(w.analyst)).status_code == 404
+
+
+def test_document_mode_hides_anchors_from_everyone_until_its_switch_is_on(document_anchors):
+    w = document_anchors
+    _write_overlay(False)
+    for token in (w.analyst, w.admin):
+        status = w.http.get(f"/api/graph/{w.artifacts['open'].subject}/claims", headers=_bearer(token)).status_code
+        assert status == 404
+    overview = w.http.get("/api/admin/server-config/overview", headers=_bearer(w.admin)).json()
+    assert "source_anchors_document_mode" in {item["id"] for item in overview["attention"]}
+
+    _write_overlay(True)
+    overview = w.http.get("/api/admin/server-config/overview", headers=_bearer(w.admin)).json()
+    assert "source_anchors_document_mode" not in {item["id"] for item in overview["attention"]}
