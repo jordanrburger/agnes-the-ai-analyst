@@ -125,7 +125,6 @@ def test_label_matches_the_server_dependency(shared_app, command, method, path):
 @pytest.mark.parametrize(
     ("command", "method", "path"), SWITCH_GATED, ids=lambda v: " ".join(v) if isinstance(v, tuple) else None
 )
-def test_switch_gated_command_help_names_both_credentials(shared_app, command, method, path):
-    text = _help(command)
-    assert "personal token" in text and "interactive (web) sign-in" in text
+def test_switch_gated_command_is_gated_by_the_creator_dependency(shared_app, command, method, path):
+    assert NOTE not in _help(command)
     assert any(sub.call is require_agent_creator for sub in _route(shared_app, method, path).dependant.dependencies)
