@@ -213,9 +213,9 @@ class Facets:
         }
 
 
-def rendered_prompt_hash(record: ConversationRecord, *, knowledge_signals: bool) -> str:
+def rendered_prompt_hash(record: ConversationRecord, *, knowledge_signals: bool, model: str) -> str:
     prompt = build_prompt(record, compute_deterministic(record), knowledge_signals=knowledge_signals)
-    return hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:32]
+    return hashlib.sha256(f"{model}\n{prompt}".encode()).hexdigest()[:32]
 
 
 def extract_facets(

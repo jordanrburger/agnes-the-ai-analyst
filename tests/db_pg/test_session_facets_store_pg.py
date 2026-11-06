@@ -185,6 +185,13 @@ def test_a_new_revision_that_renders_the_same_text_makes_no_call(store, tmp_path
     assert tick()["store"]["processed"] == 1
     assert len(extractor.prompts) == 2 and "now count the refunds" in extractor.prompts[1]
 
+    extractor._model = "another-scripted-model"
+    with store.begin() as conn:
+        conn.execute(sa.text("update client_sessions set revision = revision + 1 where id = :i"), {"i": sid})
+
+    assert tick()["store"]["processed"] == 1
+    assert len(extractor.prompts) == 3
+
 
 @pytest.mark.parametrize(("store_sessions", "files"), [(3, 1), (1, 3)])
 def test_a_backlog_in_one_source_leaves_the_other_its_share_of_the_cap(store, tmp_path, store_sessions, files):

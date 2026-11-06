@@ -362,6 +362,10 @@ class FacetsProcessor:
     def knowledge_signals(self) -> bool:
         return self._knowledge_signals
 
+    @property
+    def model(self) -> str:
+        return extractor_model(self._extractor) or self._model
+
     def process_session(
         self,
         session_path: Path,

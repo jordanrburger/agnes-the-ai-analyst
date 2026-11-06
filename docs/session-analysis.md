@@ -117,10 +117,16 @@ before anything else happens:
     merged file can add an earlier turn without changing the end, and the
     conversation cache alone would keep the old facets. After a store
     session is analysed, its fingerprint also carries `#t<hash>`: a SHA-256
-    of the exact prompt sent to the model (the platform metadata and the
-    clipped transcript). When a later revision renders the same prompt for
-    the same owner at a current prompt version, and the facet row is still
-    there, the new revision is recorded at no cost and makes no call. A
+    of the model and the exact prompt sent to it (the platform metadata and
+    the clipped transcript). A later revision is recorded at no cost, with no
+    call, when all of these hold:
+    - it renders the same prompt, for the same owner and the same model;
+    - it is at a current prompt version;
+    - it is not marked private, checked again just before the skip;
+    - its facet row is still there.
+    A changed model or prompt version therefore still pays for a fresh call.
+    `ledger_fingerprint` in `facets_store.py` is the one parser of these
+    values. A
     merge that adds no text therefore costs nothing, while an earlier turn
     or a new tool error still changes the prompt and is extracted. The row
     keeps the totals from the call it came from. A failed call records no

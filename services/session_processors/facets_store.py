@@ -51,22 +51,34 @@ def _fingerprint(session: Mapping[str, Any]) -> str:
     return f"r{session['revision']}:{session['owner_user_id']}"
 
 
+def ledger_fingerprint(stored: str | None) -> tuple[int | None, str, str | None]:
+    head, _, rest = (stored or "").partition(":")
+    version, value = (int(head[1:]), rest) if head[:1] == "v" and head[1:].isdigit() else (None, stored or "")
+    fingerprint, mark, text = value.partition(_TEXT_MARK)
+    return version, fingerprint, text if mark else None
+
+
 def _renders_as(session: Mapping[str, Any], text: str, version: int) -> bool:
-    stored_version, _, content = (session.get("analysed_as") or "").partition(":")
-    if not stored_version[1:].isdigit() or int(stored_version[1:]) < version:
-        return False
-    revision_and_owner, mark, stored_text = content.partition(_TEXT_MARK)
-    return bool(mark) and stored_text == text and revision_and_owner.partition(":")[2] == session["owner_user_id"]
+    stored_version, fingerprint, stored_text = ledger_fingerprint(session.get("analysed_as"))
+    return (
+        stored_version is not None
+        and stored_version >= version
+        and stored_text == text
+        and fingerprint.startswith("r")
+        and fingerprint.partition(":")[2] == session["owner_user_id"]
+    )
 
 
 def _analyse_store(
     processor: FacetsProcessor, session: Mapping[str, Any], store: Any, fingerprint: str
 ) -> tuple[ProcessorResult, str]:
     record = record_from_store(session, store.events(session["id"]))
-    text = rendered_prompt_hash(record, knowledge_signals=processor.knowledge_signals)
+    text = rendered_prompt_hash(record, knowledge_signals=processor.knowledge_signals, model=processor.model)
     analysed_as = f"{fingerprint}{_TEXT_MARK}{text}"
-    if _renders_as(session, text, processor.version) and session_facets_repo().get_cache_key(
-        "analyst", record.thread_id
+    if (
+        _renders_as(session, text, processor.version)
+        and not store.private_session_of(session["owner_user_id"], [session["client_session_id"]])
+        and session_facets_repo().get_cache_key("analyst", record.thread_id)
     ):
         return ProcessorResult(items_count=0, free=True), analysed_as
     return processor.analyse(record, force=True), analysed_as
