@@ -177,6 +177,19 @@ def test_a_new_revision_that_renders_the_same_text_makes_no_call(store, tmp_path
     assert len(extractor.prompts) == 1
     assert tick()["store"]["scanned"] == 0
 
+    [before] = _analyst_rows()
+    with store.begin() as conn:
+        conn.execute(
+            sa.text("update client_session_events set occurred_at = occurred_at + interval '1 minute' where session_id = :i"),
+            {"i": sid},
+        )
+        conn.execute(sa.text("update client_sessions set revision = revision + 1 where id = :i"), {"i": sid})
+
+    assert tick()["store"]["processed"] == 0
+    [after] = _analyst_rows()
+    assert len(extractor.prompts) == 1
+    assert after["conversation_end"] > before["conversation_end"]
+
     later = {"prompt.id": "same-1-p2", "event.timestamp": "2026-10-04T08:05:00Z"}
     ingest("logs", claude_prompt_batch("same-1", "now count the refunds", attrs=later), token_user=PERSON, token_id="tok")
     project_session(sid)

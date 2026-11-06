@@ -124,12 +124,14 @@ before anything else happens:
     - it is at a current prompt version;
     - it is not marked private, checked again just before the skip;
     - its facet row is still there.
-    A changed model or prompt version therefore still pays for a fresh call.
+    A merge that adds no text therefore costs nothing. An earlier turn, a new
+    tool error, a changed model or a new prompt version still changes what is
+    checked, and pays for a fresh call. A skipped revision still moves the
+    facet row's `conversation_start`, `conversation_end`, `total_tokens` and
+    `total_cost` to the new record's, unless the stored row ends later, so
+    date windows place a merged session where its file puts it.
     `ledger_fingerprint` in `facets_store.py` is the one parser of these
-    values. A
-    merge that adds no text therefore costs nothing, while an earlier turn
-    or a new tool error still changes the prompt and is extracted. The row
-    keeps the totals from the call it came from. A failed call records no
+    values. A failed call records no
     hash, so the next revision is extracted. Purge, file retraction and key
     adoption clear the row through the store's own `legacy_key` cleanup.
   - **One source per conversation.** When the store holds a session, the

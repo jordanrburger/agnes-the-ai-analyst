@@ -345,6 +345,34 @@ class SessionFacetsPgRepository:
 
     # -- reads ----------------------------------------------------------
 
+    def refresh_conversation(
+        self,
+        *,
+        source: str,
+        thread_id: str,
+        conversation_start: datetime | None,
+        conversation_end: datetime | None,
+        total_tokens: int | None,
+        total_cost: float | None,
+    ) -> bool:
+        table = SessionFacet.__table__
+        stmt = (
+            sa.update(table)
+            .where(
+                table.c.source == source,
+                table.c.thread_id == thread_id,
+                sa.or_(table.c.conversation_end.is_(None), table.c.conversation_end <= conversation_end),
+            )
+            .values(
+                conversation_start=conversation_start,
+                conversation_end=conversation_end,
+                total_tokens=total_tokens,
+                total_cost=total_cost,
+            )
+        )
+        with self._engine.begin() as conn:
+            return conn.execute(stmt).rowcount > 0
+
     def rows_for_threads(self, source: str, thread_ids: list[str]) -> dict[str, dict[str, Any]]:
         """Stored rows for an explicit list of thread ids, keyed by thread id.
 
