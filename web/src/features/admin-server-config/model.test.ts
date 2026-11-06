@@ -40,7 +40,10 @@ describe('savedMessage', () => {
 
   it('says Agnes restarts it when Agnes can restart what reads it', () => {
     expect(
-      savedMessage(2, { sections_effect: { chat: 'restart' }, restart_targets: ['api', 'gateway'] }),
+      savedMessage(2, {
+        sections_effect: { chat: 'restart' },
+        restart_targets: ['api', 'gateway'],
+      }),
     ).toBe('Saved 2 changes. Some apply after Agnes restarts.')
   })
 

@@ -576,7 +576,8 @@ def build_overview_response() -> ServerConfigOverviewResponse:
                 id="email_relay",
                 severity="warn",
                 text="Agnes can't send email, so invitations and reminders won't arrive. "
-                "Whoever runs the server needs to set SMTP_HOST, SMTP_USER and SMTP_PASSWORD.",
+                "Whoever runs the server needs to set SMTP_HOST, plus SMTP_USER and SMTP_PASSWORD "
+                "if the mail server asks for a login.",
                 action="See what's needed",
                 area="integrations",
                 target="email.from_address",
@@ -711,11 +712,11 @@ def build_overview_response() -> ServerConfigOverviewResponse:
         summary="Session analysis on" if analysis_on else "Session analysis off",
     )
 
-    parts = (["Slack connected"] if slack else []) + (["Email works"] if email_ready else ["Email can't send"])
+    parts = (["Slack connected"] if slack else []) + (["Email relay set up"] if email_ready else ["Email can't send"])
     if slack or not email_ready:
         areas["integrations"] = AreaStatus(status="ok" if slack and email_ready else "warn", summary=", ".join(parts))
     else:
-        areas["integrations"] = AreaStatus(status="off", summary="Email works, nothing else connected")
+        areas["integrations"] = AreaStatus(status="off", summary="Email relay set up, nothing else connected")
 
     days = get_value("retention", "session_transcripts_days", default=0)
     try:
