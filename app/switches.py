@@ -257,7 +257,8 @@ SWITCHES: tuple[Switch, ...] = (
             "schedule and resizes a backend that is too small or needlessly large, "
             "telling admins what it changed. Off by default while it proves itself: "
             "turning it on starts in the mode set by data_app_autoscaling_mode, which "
-            "itself defaults to dry_run, so nothing is resized until an admin opts in."
+            "itself defaults to dry_run, so nothing is resized until an admin opts in. "
+            "This release adds only the setting; the agent follows."
         ),
     ),
     Switch(
