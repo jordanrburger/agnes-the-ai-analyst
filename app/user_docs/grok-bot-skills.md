@@ -53,7 +53,7 @@ mkdir -p ~/.agnes && touch ~/.agnes/grok-bot-skills
 agnes update
 ```
 
-The `touch` line opts the Bot in to skills; leave it out for a Bot that should only get your data.
+The `touch` line opts the Bot in to skills. For a Bot that should only get your data, run `rm -f ~/.agnes/grok-bot-skills` instead; that also switches skills off on a Bot that was opted in earlier.
 
 `agnes init` creates the workspace folder once; afterwards `agnes update` works from any folder.
 
