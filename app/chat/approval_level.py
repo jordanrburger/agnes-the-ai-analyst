@@ -21,13 +21,16 @@ _CRITICAL_TOOLS = frozenset({"agent_delete", "delete_agent", "agents_delete", "E
 _FILE_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
 _SENSITIVE_TEXT = re.compile(
     r"share|sharing|visibility|everyone|\bpublic\b|--group|--audience|--access"
-    r"|agents?\b[^\n|;&]{0,2000}\b(delete|rm|remove)\b|-X\s*DELETE|--request[=\s]+DELETE|/api/(v1/)?agents/",
+    r"|-X\s*DELETE|--request[=\s]+DELETE|/api/(v1/)?agents/",
     re.IGNORECASE,
 )
 _INDIRECTION = re.compile(
     r"\$|`|\beval\b|\b(ba|z|da)?sh\s+-c\b|\bbase64\b|\bxxd\b|\b(python3?|perl|node|ruby)\s+-[ce]\b",
     re.IGNORECASE,
 )
+_SEGMENT_BREAK = re.compile(r"[\n|;&]")
+_AGENT_WORD = re.compile(r"\bagents?\b", re.IGNORECASE)
+_DELETE_WORD = re.compile(r"\b(delete|rm|remove)\b", re.IGNORECASE)
 _QUOTING = re.compile(r"[\\'\"]")
 _REACHES_AGNES = re.compile(r"\bagnes\b|\bcurl\b|\bwget\b|https?://", re.IGNORECASE)
 _SHARE_TOOL = re.compile(r"share|visibility|audience", re.IGNORECASE)
@@ -116,9 +119,13 @@ def _normalized(text: str) -> str:
     return _QUOTING.sub("", text)
 
 
+def _deletes_agent(text: str) -> bool:
+    return any(_AGENT_WORD.search(part) and _DELETE_WORD.search(part) for part in _SEGMENT_BREAK.split(text))
+
+
 def _mentions_critical(text: str) -> bool:
     flat = _normalized(text)
-    if _SENSITIVE_TEXT.search(text) or _SENSITIVE_TEXT.search(flat):
+    if _SENSITIVE_TEXT.search(text) or _SENSITIVE_TEXT.search(flat) or _deletes_agent(flat):
         return True
     return bool(_INDIRECTION.search(text) and _REACHES_AGNES.search(flat))
 
