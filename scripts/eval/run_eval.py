@@ -180,6 +180,34 @@ def _cmd_build_company(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_sample_extraction(args: argparse.Namespace) -> int:
+    from scripts.eval.extraction_sample import SampleRequest, sample_extraction
+
+    request = SampleRequest(
+        lock=args.lock,
+        documents=args.documents,
+        max_usd=args.max_usd,
+        provider=args.provider,
+        out=args.out,
+        api_key_env=args.api_key_env,
+        base_url=args.base_url,
+        instance_dir=args.instance_dir,
+        vertex_project=args.vertex_project,
+        vertex_region=args.vertex_region,
+        command=_resume_hint(args),
+        plan_only=args.plan_only,
+    )
+    try:
+        result = sample_extraction(request)
+    except BudgetExceeded as exc:
+        return _budget_stop(exc, args)
+    except _build_errors() as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(result, indent=2, sort_keys=True, default=str))
+    return 0
+
+
 def _cmd_load_build(args: argparse.Namespace) -> int:
     from scripts.eval.checks import CheckRefused, connect
     from scripts.eval.company_build import load_build
@@ -302,6 +330,23 @@ def _build_parser() -> argparse.ArgumentParser:
     score_p.add_argument("--lock", required=True, type=Path, help="A protocol.lock that pins a saved build")
     score_p.add_argument("--out", type=Path, default=None, help="Write extraction_score.json and .md here")
     score_p.set_defaults(func=_cmd_score_build)
+
+    sample_p = sub.add_parser(
+        "sample-extraction",
+        help="Extract listed documents again with the pinned build's ontology, keeping every reply and failed quote.",
+    )
+    sample_p.add_argument("--lock", required=True, type=Path, help="A protocol.lock that pins a saved build")
+    sample_p.add_argument("--documents", required=True, type=Path, help="A file with one document id per line")
+    sample_p.add_argument("--max-usd", required=True, type=float, help="Stop before a call would pass this spend")
+    sample_p.add_argument("--provider", required=True, choices=("anthropic", "vertex", "scripted"))
+    sample_p.add_argument("--api-key-env", default=None, help="Env var holding the Anthropic key (--provider anthropic)")
+    sample_p.add_argument("--vertex-project", default=None)
+    sample_p.add_argument("--vertex-region", default=None)
+    sample_p.add_argument("--base-url", default="http://127.0.0.1:8765", help="The bench stack")
+    sample_p.add_argument("--instance-dir", type=Path, default=Path(".bench-runs/instance"))
+    sample_p.add_argument("--out", required=True, type=Path, help="Keeps sample.jsonl and summary.json; resumes")
+    sample_p.add_argument("--plan-only", action="store_true", help="Print the command and estimate, then stop")
+    sample_p.set_defaults(func=_cmd_sample_extraction)
 
     return parser
 
