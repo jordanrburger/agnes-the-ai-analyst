@@ -2509,7 +2509,8 @@ async def duplicate_agent(
         kept_plugins = [p for p in (str(x) for x in plugins) if admin or _plugin_visible(p, user, conn)]
         _leave_out("skill", len(plugins) - len(kept_plugins))
     dropped = sum(left_out.values())
-    created = await create_agent(
+    created = await run_in_threadpool(
+        create_agent_profile,
         CreateAgentRequest(
             name=f"{_plain_agent_name(row['name'] or '', AGENT_NAME_MAX - len(' (copy)'))} (copy)",
             description=(row.get("description") or "")[:DESCRIPTION_MAX] or None,
@@ -2526,8 +2527,8 @@ async def duplicate_agent(
             connections=kept_connections,
             status=status,
         ),
-        user=user,
-        conn=conn,
+        user,
+        conn,
     )
     if stored_run_review(row) != created.get("run_review"):
         agents_repo().update(created["id"], run_review=stored_run_review(row))

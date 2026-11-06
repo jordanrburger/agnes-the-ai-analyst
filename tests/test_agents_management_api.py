@@ -1021,7 +1021,9 @@ def test_a_connector_edits_content_but_not_spending(mgmt_env, selected_agent_id,
     edited = mgmt_env["client"].put(url, json={"tone": "Friendly"}, headers=_auth(token))
     budget = mgmt_env["client"].put(url, json={"token_budget_monthly": 10**9}, headers=_auth(token))
     foreign = mgmt_env["client"].put(url, json={"tone": "Rude"}, headers=_auth(_connector_token(mgmt_env, "other")))
+    copied = mgmt_env["client"].post(f"{url}/duplicate", headers=_auth(token))
     assert edited.status_code == 200, edited.text
+    assert copied.status_code == 201, copied.text
     assert budget.status_code == 403
     assert budget.json()["detail"]["code"] == "full_surface_credential_required"
     assert foreign.status_code == 404
