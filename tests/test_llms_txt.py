@@ -154,4 +154,5 @@ class TestLlmsTxtGrokBotVariant:
         assert "sleep 300" in body and "--profile default update --quiet" in body and "grok-bot-update.pid" in body
         assert "crontab" not in body
         assert "~/agent-data/workflows" in body
+        assert body.index("touch ~/.agnes/grok-bot-skills") < body.index("## Step 3")
         assert not _JWT_LOOKING.search(body)

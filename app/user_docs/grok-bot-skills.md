@@ -11,8 +11,9 @@ that folder with the skills you are allowed to use, and keeps them current.
 
 ## Set it up from Home
 
-1. Open [Home](/home), pick **Grok Bot** under *Which agent are you using?*, and copy the prompt.
-2. Paste the prompt into a conversation with your Bot.
+1. Open [Home](/home), pick **Grok Bot** under *Which agent are you using?*. The option
+   **Copy my skills into the Bot** is on by default; untick it if the Bot should only get your data.
+2. Copy the prompt and paste it into a conversation with your Bot.
 
 The Bot installs the `agnes` command-line tool on its own computer, signs in with the
 one-time code in the prompt (there is no token for you to create or paste), creates the
@@ -23,8 +24,11 @@ conversation starts, so a skill added in the middle of one shows up in the next.
 
 ## What you get
 
-On a Grok Bot computer, `agnes update` copies the skills from your {{ brand }}
-marketplace into the Bot's skill folder. Skills you lose access to are removed
+When you left **Copy my skills into the Bot** on, the Bot marks itself as opted in and
+`agnes update` copies the skills from your {{ brand }} marketplace into the Bot's skill folder.
+A Bot set up with the option unticked never gets skills copied. To change your mind later, set
+the Bot up again from Home, or ask it to run `rm ~/.agnes/grok-bot-skills` to stop copying
+(skills already copied stay). Skills you lose access to are removed
 on the next run. A skill folder the Bot owner created by hand is never
 overwritten. If two plugins ship a skill with the same name, both arrive and the
 plugin name is added to the second folder name.

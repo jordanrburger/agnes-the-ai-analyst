@@ -24,6 +24,10 @@ class SyncResult:
     failed: list[str] = field(default_factory=list)
 
 
+def opted_in() -> bool:
+    return (Path.home() / ".agnes" / "grok-bot-skills").is_file()
+
+
 def library_dir() -> Path | None:
     data_dir = Path.home() / "agent-data"
     return data_dir / "workflows" if data_dir.is_dir() else None

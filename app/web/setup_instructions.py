@@ -948,8 +948,9 @@ def _grok_bot_llms_body(server_url: str, brand: str) -> str:
             "- Stores a personal access token in `~/.config/agnes/token.json`, exchanged",
             "  from the setup code. The code itself is invalid after that exchange.",
             "- Copies the skills of the person's marketplace plugins into the Bot's own skill",
-            "  folder, `~/agent-data/workflows`, when this instance has `Skills in Grok Bot` switched on.",
-            "  A Bot reads that folder when a conversation starts, so skills show up in a new conversation.",
+            "  folder, `~/agent-data/workflows`, only when the person's message asks for their skills in the",
+            "  Bot (see Step 2) and this instance has `Skills in Grok Bot` switched on. A Bot reads that",
+            "  folder when a conversation starts, so skills show up in a new conversation.",
             "- Starts one background shell loop that runs `agnes update --quiet`",
             "  every 5 minutes, which keeps the CLI, the data and those skills current.",
             "",
@@ -983,19 +984,29 @@ def _grok_bot_llms_body(server_url: str, brand: str) -> str:
             "server than the one above, this computer is set up for that server: stop and ask the person",
             "what to do instead of creating a second profile.",
             "",
+            "### Skills in the Bot (only when the person's message asks for them)",
+            "",
+            "Skills are copied only for a Bot that is opted in. When the message asks for the person's skills",
+            "in the Bot, run this before Step 3:",
+            "",
+            "    mkdir -p ~/.agnes && touch ~/.agnes/grok-bot-skills",
+            "",
+            "Without that file `agnes update` leaves the Bot's skill folder alone. To stop copying later,",
+            "remove it with `rm ~/.agnes/grok-bot-skills`; skills already copied stay where they are.",
+            "",
             "## Step 3 — Download the data and the skills",
             "",
             "    agnes update",
             "    agnes update",
             "",
             "The first run may upgrade the CLI itself and says so; the second finishes converging.",
-            "The report lists every step. A `grok-bot-skills` row says how many skills were written to",
-            "`~/agent-data/workflows`; a `skipped` row names the reason. A row that says the person has no",
-            "skills lists no plugin turned on for their agents: tell them to switch one on in the Library.",
-            "With no such row at all, run `agnes self-upgrade` and `agnes update` again before concluding",
-            "anything: the CLI may be older than the server. Only then is `Skills in Grok Bot` switched off",
-            "on this instance (an administrator turns it on in the server configuration). The data and the",
-            "rest work either way.",
+            "The report lists every step. For an opted-in Bot a `grok-bot-skills` row says how many skills",
+            "were written to `~/agent-data/workflows`; a `skipped` row names the reason. A row that says the",
+            "person has no skills lists no plugin turned on for their agents: tell them to switch one on in the",
+            "Library. If the Bot is opted in and no such row appears, run `agnes self-upgrade` and `agnes update`",
+            "again before concluding anything: the CLI may be older than the server. Only then is `Skills in",
+            "Grok Bot` switched off on this instance (an administrator turns it on in the server configuration).",
+            "A Bot that is not opted in has no such row, which is correct. The data and the rest work either way.",
             "",
             "## Step 4 — Keep it current every 5 minutes",
             "",
@@ -1134,7 +1145,7 @@ def render_llms_txt(
         confirm = (
             "\n## When it is done\n\n"
             "A finished run has a stored token (`agnes auth whoami` names the person), a\n"
-            "`grok-bot-skills` row in the `agnes update` report where the instance enables it,\n"
+            "`grok-bot-skills` row in the `agnes update` report when skills were asked for and the instance enables them,\n"
             "and a running update loop (`~/.agnes/grok-bot-update.pid`). A new conversation shows the skills.\n"
         )
 
