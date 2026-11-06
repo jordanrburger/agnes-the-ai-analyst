@@ -16,7 +16,6 @@ _COLUMNS = (
 )
 
 
-LOCK_TIMEOUT = "15s"
 LOCK_POOL_SIZE = 4
 LOCK_POOL_WAIT_SECONDS = 2
 _lock_engines: dict[str, Engine] = {}
@@ -65,18 +64,14 @@ class AgentSettingsChangesPgRepository:
         except sa.exc.TimeoutError as exc:
             raise AgentLockBusy(agent_id) from exc
         try:
-            try:
-                conn.execute(sa.text(f"SET lock_timeout = '{LOCK_TIMEOUT}'"))
-                conn.execute(sa.text("SELECT pg_advisory_lock(hashtext(:k))"), key)
-                conn.commit()
-            except sa.exc.OperationalError as exc:
-                conn.rollback()
-                raise AgentLockBusy(agent_id) from exc
+            acquired = conn.execute(sa.text("SELECT pg_try_advisory_lock(hashtext(:k))"), key).scalar()
+            conn.commit()
+            if not acquired:
+                raise AgentLockBusy(agent_id)
             try:
                 yield
             finally:
                 conn.execute(sa.text("SELECT pg_advisory_unlock(hashtext(:k))"), key)
-                conn.execute(sa.text("RESET lock_timeout"))
                 conn.commit()
         finally:
             conn.close()
