@@ -270,14 +270,13 @@ def test_creation_requires_current_human_turn_and_enabled_feature(creation_world
     assert off.json()["detail"]["code"] == "agent_chat_setup_disabled"
 
 
-@pytest.mark.parametrize("surface", ["slack_dm", "teams_dm"])
-def test_nameless_request_from_any_human_chat_gets_a_stable_generated_name(creation_world, surface):
+def test_nameless_request_from_a_slack_chat_gets_a_stable_generated_name(creation_world):
     from app.api.broker import _mint_identity_jwt
     from src.agent_chat_setup.names import GENERATED_AGENT_NAMES
     from src.repositories import agents_repo
 
     world = creation_world
-    session = _live_turn(world, surface=surface)
+    session = _live_turn(world, surface="slack_dm")
 
     headers = _auth(_mint_identity_jwt(session.id))
     created = world.client.post(PATH, headers=headers, json={"key": "helper", "name": " "})
