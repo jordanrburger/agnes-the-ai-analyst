@@ -2080,6 +2080,8 @@ async def update_agent(
     if "slug" in supplied:
         raise _err(400, "slug_immutable", "slug cannot be changed after creation")
     refuse_restricted_control_fields(user, set(supplied))
+    if before["owner_user_id"] != user["id"] and user.get("credential_surface") not in (None, "all"):
+        raise _err(403, "agent_not_owned", "Only the owner can edit this agent with this credential")
     _refuse_new_items_beyond_creator(agent_id, before, supplied, user, conn)
 
     # Builder-shape wire fields (Task C1.1): `instructions` aliases the
