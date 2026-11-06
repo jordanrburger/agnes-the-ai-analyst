@@ -900,6 +900,28 @@ def _refuse_beyond_creator(
             raise scope_item_refused("plugin", plugin_id)
 
 
+def _refuse_new_items_beyond_creator(
+    agent_id: str,
+    before: dict[str, Any],
+    supplied: dict[str, Any],
+    user: dict[str, Any],
+    conn: duckdb.DuckDBPyConnection,
+) -> None:
+    if not (supplied.get("knowledge") or supplied.get("plugins")):
+        return
+    from app.api.agents_builder_shared import _decode, _hydrate_builder_axes
+
+    held_knowledge, held_plugins = _hydrate_builder_axes(
+        agent_id, _decode(before.get("knowledge"), []), _decode(before.get("plugins"), [])
+    )
+    _refuse_beyond_creator(
+        user,
+        conn,
+        [k for k in supplied.get("knowledge") or [] if k not in held_knowledge],
+        [p for p in supplied.get("plugins") or [] if p not in held_plugins],
+    )
+
+
 def _plain_agent_name(value: str, limit: int = AGENT_NAME_MAX) -> str:
     return to_plain_text(value or "").strip()[:limit].strip()
 
@@ -2058,6 +2080,7 @@ async def update_agent(
     if "slug" in supplied:
         raise _err(400, "slug_immutable", "slug cannot be changed after creation")
     refuse_restricted_control_fields(user, set(supplied))
+    _refuse_new_items_beyond_creator(agent_id, before, supplied, user, conn)
 
     # Builder-shape wire fields (Task C1.1): `instructions` aliases the
     # canonical `system_prompt` column (an explicit `system_prompt` in the
@@ -2267,12 +2290,6 @@ async def update_agent(
             agent_id,
             _decode(before.get("knowledge"), []),
             _decode(before.get("plugins"), []),
-        )
-        _refuse_beyond_creator(
-            user,
-            conn,
-            [k for k in supplied.get("knowledge") or [] if k not in held_knowledge],
-            [p for p in supplied.get("plugins") or [] if p not in held_plugins],
         )
         _sync_builder_scope(
             agent_id,

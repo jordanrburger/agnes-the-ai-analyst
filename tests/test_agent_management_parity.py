@@ -19,7 +19,15 @@ CLI_WIRE = {
 
 CLI_ONLY = {
     "create": {"as_json"},
-    "update": {"as_json", "clear_model", "clear_budget", "slug"},
+    "update": {
+        "as_json",
+        "clear_model",
+        "clear_budget",
+        "clear_knowledge",
+        "clear_plugins",
+        "clear_connections",
+        "slug",
+    },
 }
 
 NOT_ON_MCP = {

@@ -10544,6 +10544,11 @@ def register_foundation_tools(
         Returns the new agent with ``id``, ``slug``, ``name`` and ``status``. Mirrors
         ``POST /api/v1/agents`` and ``agnes agent create``.
         """
+        from src.agent_chat_setup.switch import DISABLED_CODE
+        from src.agent_chat_setup.switch import enabled as agent_chat_setup_enabled
+
+        if not agent_chat_setup_enabled():
+            return {"status": "denied", "reason": DISABLED_CODE}
         body: dict[str, Any] = {"name": name.strip()}
         if job.strip():
             body["instructions"] = job.strip()
@@ -10613,6 +10618,11 @@ def register_foundation_tools(
             "runtime": runtime,
             "surfaces": surfaces,
         }
+        from src.agent_chat_setup.switch import DISABLED_CODE
+        from src.agent_chat_setup.switch import enabled as agent_chat_setup_enabled
+
+        if not agent_chat_setup_enabled():
+            return {"status": "denied", "reason": DISABLED_CODE}
         body = {key: value for key, value in fields.items() if value is not None}
         if not body:
             return {"status": "denied", "reason": "no_changes"}

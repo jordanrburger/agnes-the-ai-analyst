@@ -973,7 +973,7 @@ def test_update_accepts_ready_status_on_the_default_agent(mgmt_client, default_a
 
 @pytest.fixture
 def chat_setup_on(monkeypatch):
-    import src.agent_chat_setup.switch as switch
+    from src.agent_chat_setup import switch
 
     monkeypatch.setattr(switch, "enabled", lambda: True)
 
@@ -1031,10 +1031,20 @@ def test_a_connector_edits_content_but_not_spending(mgmt_env, selected_agent_id,
     assert (row["tone"], row["token_budget_monthly"]) == ("Friendly", None)
 
 
-def test_a_new_agent_gets_no_plugin_its_creator_cannot_use(mgmt_env, chat_setup_on):
+def test_an_agent_gets_no_plugin_its_creator_cannot_use(mgmt_env, selected_agent_id, chat_setup_on):
+    from src.repositories import agents_repo
+
     token = _user_pat(mgmt_env, "stack")
-    response = mgmt_env["client"].post(
+    before = agents_repo().get_by_id(selected_agent_id)
+    created = mgmt_env["client"].post(
         "/api/v1/agents", json={"name": "Wide", "plugins": ["not-yours"]}, headers=_auth(token)
     )
-    assert response.status_code == 403
-    assert response.json()["detail"]["code"] == "scope_item_not_accessible"
+    edited = mgmt_env["client"].put(
+        f"/api/v1/agents/{selected_agent_id}",
+        json={"name": "Renamed", "plugins": ["not-yours"]},
+        headers=_auth(token),
+    )
+    assert (created.status_code, edited.status_code) == (403, 403)
+    assert created.json()["detail"]["code"] == "scope_item_not_accessible"
+    after = agents_repo().get_by_id(selected_agent_id)
+    assert (after["name"], after["plugins"]) == (before["name"], before["plugins"])

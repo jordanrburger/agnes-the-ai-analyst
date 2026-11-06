@@ -9,9 +9,7 @@ with either a session token or an agent PAT scoped to that agent). READ-only
 management routes (`list`, `show`, `schedule list`, `memory list`) accept a
 user PAT as well as a session token (`require_session_or_user_pat`) so a
 normally-logged-in analyst can discover their own agents without a fresh
-interactive session. ``update`` also accepts a full-surface user PAT. With
-the ``agent_chat_setup`` switch on, ``create``, ``update`` and ``duplicate``
-accept any personal token of a person, never an agent's.
+interactive session. ``update`` also accepts a full-surface user PAT.
 
 Each subcommand maps 1:1 to one HTTP endpoint:
 
@@ -871,6 +869,9 @@ def update_agent(
     plugin: list[str] = typer.Option([], "--plugin", help="Plugin id; replaces the list"),
     connection: list[str] = typer.Option([], "--connection", help="Connection id; replaces the list"),
     surface: list[str] = typer.Option([], "--surface", help="Surface switch as NAME=on|off (repeatable)"),
+    clear_knowledge: bool = typer.Option(False, "--clear-knowledge", help="Remove all knowledge"),
+    clear_plugins: bool = typer.Option(False, "--clear-plugins", help="Remove all plugins"),
+    clear_connections: bool = typer.Option(False, "--clear-connections", help="Remove all connections"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Update an agent's settings. Changes save at once.
@@ -903,7 +904,17 @@ def update_agent(
         "instructions": instructions,
     }
     payload = {key: value for key, value in fields.items() if value is not None}
-    payload.update(_scope_lists(knowledge, plugin, connection, surface))
+    payload.update(_scope_lists(knowledge, plugin, connection, []))
+    for given, clear, key in (
+        (knowledge, clear_knowledge, "knowledge"),
+        (plugin, clear_plugins, "plugins"),
+        (connection, clear_connections, "connections"),
+    ):
+        if given and clear:
+            typer.echo(f"Error: a --{key} value and --clear-{key} cannot be used together.", err=True)
+            raise typer.Exit(2)
+        if clear:
+            payload[key] = []
     if description == "":
         payload["description"] = None
     if clear_model:
@@ -912,16 +923,19 @@ def update_agent(
         payload["token_budget_monthly"] = None
     if prompt_file is not None:
         payload["system_prompt"] = _read_prompt_file(prompt_file)
-    if not payload:
+    if not payload and not surface:
         typer.echo(
             "Error: supply at least one change: --name, --description, --prompt-file, --model, --clear-model, "
             "--budget, --clear-budget, --role, --tone, --greeting, --status, --memory-write-mode, "
             "--plugins-mode, --connections-mode, --tables-mode, --memory-mode, --graph-mode, --runtime, --run-review, "
-            "--instructions, --knowledge, --plugin, --connection, --surface.",
+            "--instructions, --knowledge, --plugin, --connection, --surface, --clear-knowledge, --clear-plugins, "
+            "--clear-connections.",
             err=True,
         )
         raise typer.Exit(2)
     agent = _resolve_agent(slug)
+    if surface:
+        payload["surfaces"] = {**(agent.get("surfaces") or {}), **_parsed_surfaces(surface)}
     resp = api_put(f"/api/v1/agents/{agent['id']}", json=payload)
     if resp.status_code != 200:
         _fail(resp)
