@@ -331,6 +331,8 @@ def hand_off(*, session_id: str, caller_user_id: str, agent_ref: str, goal: str,
         raise TaskRefusal(403, "agent_owner_deactivated")
     target = _resolve_target(owner_id, agent_ref, from_agent, chains=chains)
     parent_handoff = _parent_handoff(str(session_id), held) if chains and handed_here else None
+    if parent_handoff is not None and str(parent_handoff["owner_user_id"]) != owner_id:
+        raise TaskRefusal(403, "handoff_owner_only")
     chain = _chain_of(parent_handoff, from_agent, target) if chains else None
     if _repo().count_open_from(str(from_agent["id"])) >= settings.max_open():
         raise TaskRefusal(429, "handoff_limit_open")
@@ -672,9 +674,10 @@ def chain_view(chain_id: str, person_id: str) -> dict[str, Any]:
     }
 
 
-def chains_for_session(session_id: str, person_id: str) -> list[dict[str, Any]]:
+def chains_for(person_id: str, *, session_id: str | None = None, agent_id: str | None = None) -> list[dict[str, Any]]:
     require_chains()
-    return [chain_view(c, person_id) for c in _repo().chains_for_session(str(session_id), str(person_id))]
+    ids = _repo().chain_ids_for(str(person_id), session_id=session_id, agent_id=agent_id)
+    return [chain_view(c, person_id) for c in ids]
 
 
 def stop_chain(chain_id: str, person_id: str) -> dict[str, Any]:

@@ -1,5 +1,7 @@
 import { MessageBubble } from '@keboola/design'
 import { ChatAnswerFrame, ChatProcess, ChatSuggestions, useLookNext } from '../../patterns'
+import { HandoffChainLine } from '../agent-handoffs/HandoffChainLine'
+import { HandoffPermissionCard } from '../agent-handoffs/HandoffPermissionCard'
 import { AgentQuestionCard } from './AgentQuestionCard'
 import { notesOf } from './userNotes'
 import { UserNoteLine } from './UserNoteLine'
@@ -200,6 +202,19 @@ export const AssistantMessage = ({
             ))}
           {message.agentQuestion && (
             <AgentQuestionCard question={message.agentQuestion} client={decisionHandlers.client} />
+          )}
+          {message.agentHandoff?.permission && (
+            <HandoffPermissionCard
+              handoffId={message.agentHandoff.handoff_id}
+              permission={message.agentHandoff.permission}
+              api={decisionHandlers.client.handoffs}
+            />
+          )}
+          {message.agentHandoff?.chain && (
+            <HandoffChainLine
+              chain={message.agentHandoff.chain}
+              api={decisionHandlers.client.handoffs}
+            />
           )}
         </div>
       </MessageBubble>

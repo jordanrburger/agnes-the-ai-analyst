@@ -180,14 +180,21 @@ class AgentHandoffsPgRepository:
             )
         return {str(r["id"]): dict(r) for r in rows}
 
-    def chains_for_session(self, session_id: str, owner_user_id: str, *, limit: int = 20) -> list[str]:
+    def chain_ids_for(
+        self, owner_user_id: str, *, session_id: str | None = None, agent_id: str | None = None, limit: int = 20
+    ) -> list[str]:
+        where = ["owner_user_id = :o", "chain_id IS NOT NULL"]
+        if session_id:
+            where.append("parent_session_id = :s")
+        if agent_id:
+            where.append("(from_agent_id = :a OR to_agent_id = :a)")
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT chain_id FROM agent_handoffs WHERE owner_user_id = :o AND chain_id IS NOT NULL "
-                    "AND parent_session_id = :s GROUP BY chain_id ORDER BY MAX(created_at) DESC LIMIT :n"
+                    f"SELECT chain_id FROM agent_handoffs WHERE {' AND '.join(where)} "
+                    "GROUP BY chain_id ORDER BY MAX(created_at) DESC LIMIT :n"
                 ),
-                {"o": owner_user_id, "s": session_id, "n": int(limit)},
+                {"o": owner_user_id, "s": session_id, "a": agent_id, "n": int(limit)},
             ).all()
         return [str(r[0]) for r in rows]
 

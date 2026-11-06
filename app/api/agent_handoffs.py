@@ -151,11 +151,13 @@ def deny_handoff(handoff_id: str, user: dict = Depends(require_human_credential)
 
 @router.get("/agent-handoff-chains", response_model=ChainListOut)
 def list_chains(
-    session_id: str = Query(min_length=1, max_length=200), user: dict = Depends(require_human_credential)
+    session_id: str | None = Query(default=None, min_length=1, max_length=200),
+    agent_id: str | None = Query(default=None, min_length=1, max_length=200),
+    user: dict = Depends(require_human_credential),
 ) -> dict:
-    """The chains of handed-off work started in one of your conversations, newest first: which agents passed the work on (`agents`, in order, with `openable` false for an agent you cannot open), each step and where the chain stands. Needs `agent_handoff_chains`."""
+    """Your chains of handed-off work, newest first, narrowed to those started in one conversation (`session_id`) or those one agent took part in (`agent_id`): which agents passed the work on (`agents`, in order, with `openable` false for an agent you cannot open), each step and where the chain stands. Needs `agent_handoff_chains`."""
     try:
-        return {"data": service.chains_for_session(session_id, str(user["id"]))}
+        return {"data": service.chains_for(str(user["id"]), session_id=session_id, agent_id=agent_id)}
     except TaskRefusal as exc:
         raise _refuse(exc) from exc
 
