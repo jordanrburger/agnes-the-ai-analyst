@@ -10969,6 +10969,8 @@ class ChatManager:
             return False
         if is_artifact_profile(live.profile):
             return False
+        if is_designer_session(live) and not await self._designer_still_allowed(live):
+            return False
         engine = self._is_kai_session(live) is True
         api = live.surface == Surface.API.value
         grant_key = (None if api else await self._private_artifact_grant(live, frame, engine)) or (
