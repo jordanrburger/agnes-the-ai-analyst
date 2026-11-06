@@ -574,10 +574,16 @@ def asker_audiences(email: str) -> set[str]:
 
 
 def expected_ids(
-    extracted: Iterable[Mapping[str, Any]], audience_of: Mapping[str, str], audiences: set[str] | None
+    extracted: Iterable[Mapping[str, Any]],
+    audience_of: Mapping[str, str],
+    audiences: set[str] | None,
+    *,
+    endpoints_need_a_claim: bool = True,
 ) -> dict[str, set[str]]:
+    rows = list(extracted)
+    claimed = {str(node["id"]) for row in rows for node in row.get("nodes") or [] if node.get("evidence")}
     seen: dict[str, set[str]] = {}
-    for row in extracted:
+    for row in rows:
         if audiences is not None and audience_of.get(str(row["doc_id"])) not in audiences:
             continue
         for node in row.get("nodes") or []:
@@ -587,7 +593,8 @@ def expected_ids(
             if not edge.get("evidence"):
                 continue
             for key in ("src", "dst"):
-                seen.setdefault(_type_of(edge[key]), set()).add(str(edge[key]))
+                if str(edge[key]) in claimed or not endpoints_need_a_claim:
+                    seen.setdefault(_type_of(edge[key]), set()).add(str(edge[key]))
     return seen
 
 
@@ -678,10 +685,11 @@ def identity_problems(build: SavedBuild, fixture: Fixture, driver: Any) -> list[
     wanted_edges = expected_edge_counts(build.extracted)
     if seen_edges != wanted_edges:
         problems.append(f"the stack's edge types are {seen_edges}, the saved build says {wanted_edges}")
+    named = expected_ids(build.extracted, audience_of, None, endpoints_need_a_claim=False)
     for name, wanted in sorted(expected_ids(build.extracted, audience_of, None).items()):
         body = driver.call("POST", "/api/graph/search", json={"type": name, "limit": IDENTITY_SEARCH_LIMIT})
         rows = [set(map(str, subject.get("aliases") or [])) for subject in body.get("subjects") or []]
-        foreign = sorted(str(sorted(aliases)) for aliases in rows if not aliases & wanted)
+        foreign = sorted(str(sorted(aliases)) for aliases in rows if not aliases & named.get(name, set()))
         if foreign:
             problems.append(f"the stack holds {name} facts not in the saved build: {', '.join(foreign[:5])}")
         absent = sorted(wanted - set().union(*rows)) if not body.get("limit_applied") else []
