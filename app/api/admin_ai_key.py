@@ -171,7 +171,7 @@ def chat_gateway_key_status(admin: dict = Depends(require_admin)) -> ChatGateway
     uses the gateway. Only while the chat_llm_gateway switch is on."""
     _chat_gateway_switch_on()
     present = system_secrets_repo().has(CHAT_GATEWAY_KEY_SECRET)
-    log_safe(user_id=admin.get("id"), action="ai.key.read", resource="ai", params={"provider": CHAT_GATEWAY})
+    log_safe(user_id=admin.get("id"), action="ai.key.read", resource=CHAT_GATEWAY)
     return ChatGatewayKeyStatus(set=present, configured=_chat_gateway_configured())
 
 
@@ -190,8 +190,8 @@ def set_chat_gateway_key(body: AiKeyBody, admin: dict = Depends(require_super_ad
     log_safe(
         user_id=admin.get("id"),
         action="ai.key.update",
-        resource="ai",
-        params={"provider": CHAT_GATEWAY, "changed": ["api_key"]},
+        resource=CHAT_GATEWAY,
+        params={"changed": ["api_key"]},
     )
 
 
@@ -204,6 +204,6 @@ def remove_chat_gateway_key(admin: dict = Depends(require_super_admin)) -> None:
     log_safe(
         user_id=admin.get("id"),
         action="ai.key.update",
-        resource="ai",
-        params={"provider": CHAT_GATEWAY, "removed": ["api_key"]},
+        resource=CHAT_GATEWAY,
+        params={"removed": ["api_key"]},
     )

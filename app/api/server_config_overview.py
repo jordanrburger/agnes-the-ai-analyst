@@ -954,8 +954,11 @@ _SOURCE_CONNECTION_ACTIONS = (
     "source_connection.secret.clear",
 )
 _CONNECTION_CHANGED_BY: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
-    "setting-ai-api-key": (("ai.key.update",), ("ai.",)),
-    "card-chat-section": (("chat.secrets.update",), ("chat.provider",)),
+    "setting-ai-api-key": (("ai.key.update|ai",), ("ai.",)),
+    "card-chat-section": (
+        ("chat.secrets.update", "ai.key.update|chat.llm.gateway"),
+        ("chat.provider", "chat.llm.", "features.chat_llm_gateway_enabled"),
+    ),
     "card-source-keboola": (
         (
             "datasource.secret.set|datasource_secret:KEBOOLA_STORAGE_TOKEN",
@@ -979,7 +982,7 @@ _CONNECTION_CHANGED_BY: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
         ("artifact.usage_telemetry.headers.set", "artifact.usage_telemetry.headers.clear"),
         ("artifacts.usage_telemetry.",),
     ),
-    "card-cfg-s-artifacts": (("ai.key.update",), ("artifacts.code_review.", "ai.")),
+    "card-cfg-s-artifacts": (("ai.key.update|ai",), ("artifacts.code_review.", "ai.")),
     "card-sso-section": (
         (
             "sso.config.set",

@@ -686,11 +686,12 @@ pinned to another model also needs this model listed in
 
 Chat can also run through an LLM gateway your organization runs, such as a
 LiteLLM proxy, so nothing goes to the AI company directly. Whoever runs the
-server first allows the gateway's address. Then turn on **Chat through your LLM
-gateway** under **Chat → Advanced settings** in
-[Instance settings](/admin/server-config), and apply `chat.llm.provider:
-gateway` with the gateway's address in `chat.llm.gateway.base_url` through
-`agnes admin config apply`. A gateway your instance does not use yet receives
+server first allows the gateway's address. Then, under **Chat → Advanced
+settings** in [Instance settings](/admin/server-config), turn on **Chat through
+your LLM gateway**, pick **Your LLM gateway** under **Where chat's model calls
+go**, enter the **LLM gateway address** and save (`agnes admin config apply`
+sets the same `chat.llm.provider` and `chat.llm.gateway.base_url`). A gateway
+your instance does not use yet receives
 customer data, so {{ brand }} asks you to confirm it as a new subprocessor
 before it saves. Add the gateway's key on the **Chat key** card under
 **Connections** in the Chat area, or with `agnes admin ai-key set

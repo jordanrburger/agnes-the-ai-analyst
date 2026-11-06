@@ -1102,7 +1102,9 @@ chat:
 
 - **The address.** `chat.llm.gateway.base_url` is the address the Anthropic
   SDK would take as its base URL, the part before `/v1/messages`; a path in it
-  is kept (`https://gw.example.com/anthropic`). Its host must be in
+  is kept (`https://gw.example.com/anthropic`). It and `chat.llm.provider` are
+  in `/admin/server-config` under Chat → Advanced settings while the switch is
+  on (**LLM gateway address**, **Where chat's model calls go**). Its host must be in
   `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, the default-closed list `ai.base_url`
   and named providers use, which whoever runs the server sets. It carries no
   user name, password, query or fragment. It is read on every call.
@@ -1151,7 +1153,9 @@ chat:
 - **What is recorded.** Broker calls land in `llm_calls` with `upstream`
   `gateway`. The chat readiness check lists the switch, the address and the key
   (`chat_llm_gateway_switch`, `chat_gateway_base_url`, `chat_gateway_api_key`),
-  and the overview counts the gateway key as chat's key. Server calls through
+  and the overview counts the gateway key as chat's key. A recorded **Test
+  chat** result goes stale when `chat.llm.*`, the switch or the gateway key
+  (audited as `ai.key.update` on resource `chat.llm.gateway`) changes after it. Server calls through
   the gateway are recorded with the provider `anthropic`, the API they speak.
 
 ### `LLM_DISPATCHER_URL` is deprecated

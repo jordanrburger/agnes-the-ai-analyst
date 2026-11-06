@@ -4617,6 +4617,7 @@ _KEY_EFFECT: dict[tuple[str, ...], str] = {
     ("chat", "sidecar_progress_ttl_hours"): "live",
     ("chat", "replay_stream_ttl_hours"): "live",
     ("chat", "tool_search_always_load"): "live",
+    ("chat", "llm", "gateway", "base_url"): "live",
     ("auth", "sso", "group_sync_enabled"): "live",
     ("auth", "max_rescope_ancestors"): "live",
 }
@@ -4953,6 +4954,38 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
     # and what keeps them out of the secret redactor via
     # `_declared_boolean_fields()`.
     "chat": {
+        "llm": {
+            "kind": "object",
+            "hint": "Where chat's model calls go.",
+            "fields": {
+                "provider": {
+                    "kind": "select",
+                    "options": ["anthropic", "vertex", "gateway"],
+                    "default": "anthropic",
+                    "hint": (
+                        "anthropic (default): the Anthropic API with the chat key. vertex: Claude on Google Vertex AI, "
+                        "with chat.llm.vertex.project_id and region set in instance.yaml. gateway: an "
+                        "Anthropic-compatible LLM gateway the instance's owner runs, at chat.llm.gateway.base_url, with "
+                        "the gateway's own key; needs the chat_llm_gateway switch on. Read when Agnes starts, so a "
+                        "change applies after a restart."
+                    ),
+                },
+                "gateway": {
+                    "kind": "object",
+                    "hint": "The LLM gateway chat uses when chat.llm.provider is gateway.",
+                    "fields": {
+                        "base_url": {
+                            "kind": "string",
+                            "default": "",
+                            "hint": (
+                                "The gateway's Anthropic-compatible address, the part before /v1/messages. Its host "
+                                "must be on AGNES_LLM_BASE_URL_HOST_ALLOWLIST. Read on every call."
+                            ),
+                        },
+                    },
+                },
+            },
+        },
         "vertex_background_model": {
             "kind": "string",
             "default": "",
