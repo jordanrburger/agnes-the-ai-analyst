@@ -249,8 +249,9 @@ All pending revisions run in one transaction, so a failed run leaves the
 database exactly where it started and the running image keeps serving. The
 cost is that Postgres-side work one revision leaves queued reaches every later
 revision of the same run. A table carrying a `DEFERRABLE INITIALLY DEFERRED`
-constraint queues a deferred check for each row a revision changes, when that
-row was written earlier in the run (a table rewrite counts), and any later
+constraint queues a deferred check for every row a revision inserts, every
+update that changes the constrained columns, and every update of a row already
+written earlier in the run (a table rewrite counts), and any later
 `ALTER TABLE` on it in the run fails with `cannot ALTER TABLE ... because it
 has pending trigger events`. So, for such a table: inside a revision, put
 every `ALTER TABLE` before any `UPDATE`, `INSERT` or `DELETE` of its rows, and
