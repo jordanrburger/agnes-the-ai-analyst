@@ -46,7 +46,7 @@ import {
   waitingColumns,
 } from '../../../features/improvement/proposal-columns'
 import { waitingDisplay } from '../../../features/improvement/review-display'
-import { listSearch, useListState, viewHref } from '../../../features/improvement/listState'
+import { listSearch, useListState, viewHref } from '../../../patterns/listState'
 import {
   queuedProposalHref,
   type ReviewSearch,

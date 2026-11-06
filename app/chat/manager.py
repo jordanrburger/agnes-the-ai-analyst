@@ -118,7 +118,6 @@ from app.coordination.factory import coordination
 from app.coordination.leases import default_holder_id
 from app.observability import metrics as _metrics
 from app.services.journey import mark_journey_by_email
-from app.switches import switch_value
 from src.agent_runs import COMPLETION_UNVERIFIED, COMPLETIONS, completion_verified, summarize_answer
 from src.artifacts import action_dispatch
 from src.audit_helpers import log_safe
@@ -272,6 +271,7 @@ _UNPERSISTED_TURN_ERRORS = frozenset(
         "companion_access",
         "job_session_busy",
         "session_plugins_changed",
+        "session_awaiting_import",
     }
 )
 
@@ -791,6 +791,30 @@ class SessionPluginsChanged(SessionRuntimeUnavailable):
             "Plugin access for this conversation has changed or its runtime snapshot cannot be verified. "
             "Its history and saved files remain readable; start a new conversation to continue with current plugin access."
         )
+
+
+class SessionAwaitingImport(SessionRuntimeUnavailable):
+    code = "session_awaiting_import"
+
+    def __init__(self, chat_id: str) -> None:
+        self.chat_id = chat_id
+        super().__init__(
+            "This conversation was started before chat on this instance was upgraded, and its files have not been "
+            "moved over yet. Its history stays readable; start a new conversation to keep working."
+        )
+
+
+def _workspace_transfer_refusal(chat_id: str, exc: Exception) -> SessionRuntimeUnavailable:
+    from app.chat.runtime_workspace import WorkspaceTransferError, prepared
+
+    try:
+        imported = prepared(chat_id)
+    except (WorkspaceTransferError, OSError):
+        imported = True
+    if imported:
+        return SessionRuntimeUnavailable(str(exc))
+    logger.warning("runtime handoff: %s is not imported yet: %s", chat_id, exc)
+    return SessionAwaitingImport(chat_id)
 
 
 class AgentRunCancelled(SessionNotFound):
@@ -5483,7 +5507,7 @@ class ChatManager:
         try:
             files = await asyncio.to_thread(load_workspace, session.id, revision=prepared_revision(self._repo, session))
         except WorkspaceTransferError as exc:
-            raise SessionRuntimeUnavailable(str(exc)) from exc
+            raise _workspace_transfer_refusal(session.id, exc) from exc
         return len(files)
 
     def engine_history_seed(self, chat_id: str) -> str | None:
@@ -5538,7 +5562,7 @@ class ChatManager:
         try:
             restore_workspace(session.id, session_dir, revision=prepared_revision(self._repo, session))
         except WorkspaceTransferError as exc:
-            raise SessionRuntimeUnavailable(str(exc)) from exc
+            raise _workspace_transfer_refusal(session.id, exc) from exc
         return True
 
     async def _resume_from_row(self, session: ChatSession) -> LiveSession | None:
@@ -7865,8 +7889,6 @@ class ChatManager:
         so a second tab sees the question beside the answer it is about to get.
         The tab that sent it already echoes it and matches this frame by
         ``client_msg_id`` / ``message_id``."""
-        if not switch_value("chat_user_message_echo"):
-            return
         live = self._live.get(chat_id)
         if live is None or getattr(live, "channel_seat", False):
             return

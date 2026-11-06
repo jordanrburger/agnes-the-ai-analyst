@@ -158,7 +158,7 @@ class ArtifactAccessRequestsPgRepository:
                         "FROM artifact_access_requests r "
                         "JOIN artifacts a ON a.id = r.artifact_id "
                         "JOIN users u ON u.id = r.requester_user_id "
-                        "WHERE (CAST(:owner AS text) IS NULL OR a.owner_user_id = :owner) "
+                        "WHERE a.import_state IS NULL AND (CAST(:owner AS text) IS NULL OR a.owner_user_id = :owner) "
                         "AND (CAST(:aid AS text) IS NULL OR r.artifact_id = :aid) "
                         "AND (CAST(:status AS text) IS NULL OR r.status = :status) "
                         "ORDER BY r.created_at DESC, r.id DESC LIMIT :limit OFFSET :offset"

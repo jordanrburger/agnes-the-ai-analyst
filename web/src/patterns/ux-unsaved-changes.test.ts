@@ -1,23 +1,15 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
-import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
+import { SCANNED, PRINCIPLE, unguardedForms } from './ux-detectors/unsaved-changes'
 
 const SRC = join(__dirname, '..')
-const EXEMPTIONS = join(SRC, '..', 'ux-exemptions.json')
-const SCANNED = ['routes', 'features']
-const PRINCIPLE = 'unsaved-changes'
-const KINDS = ['debt', 'not-a-draft']
-const DEBT_CEILING = 0
 
-const GUARDED_HOSTS = new Set([
-  'DialogShell',
-  'ConfirmAction',
-  'SidePanel',
-  'PanelSteps',
-  'FormPage',
-  'BuilderShell',
-])
+const EXEMPTIONS = join(SRC, '..', 'ux-exemptions.json')
+
+const KINDS = ['debt', 'not-a-draft']
+
+const DEBT_CEILING = 0
 
 interface Exemption {
   kind: string
@@ -31,70 +23,6 @@ function sourceFiles(dir: string): string[] {
     if (statSync(full).isDirectory()) return sourceFiles(full)
     return name.endsWith('.tsx') && !/\.(test|stories)\.tsx$/.test(name) ? [full] : []
   })
-}
-
-function tagOf(node: ts.Node): string | null {
-  if (ts.isJsxElement(node)) return node.openingElement.tagName.getText()
-  if (ts.isJsxSelfClosingElement(node)) return node.tagName.getText()
-  return null
-}
-
-function hasOnSubmit(attrs: ts.JsxAttributes): boolean {
-  return attrs.properties.some(
-    (attr) => ts.isJsxAttribute(attr) && attr.name.getText() === 'onSubmit',
-  )
-}
-
-export function unguardedForms(source: string): number[] {
-  const sf = ts.createSourceFile(
-    'file.tsx',
-    source,
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.TSX,
-  )
-  let guarded: boolean
-  let forms: number[] = []
-  const visit = (node: ts.Node, hosted: boolean): void => {
-    if (
-      ts.isCallExpression(node) &&
-      ts.isIdentifier(node.expression) &&
-      (node.expression.text === 'useBlocker' || node.expression.text === 'useFormSections')
-    )
-      guarded = true
-    const tag = tagOf(node)
-    if (tag === 'LeaveGuard') guarded = true
-    const head = ts.isJsxElement(node)
-      ? node.openingElement
-      : ts.isJsxSelfClosingElement(node)
-        ? node
-        : null
-    if (tag === 'form' && head && hasOnSubmit(head.attributes) && !hosted)
-      forms.push(sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1)
-    const inside = hosted || (tag !== null && GUARDED_HOSTS.has(tag))
-    ts.forEachChild(node, (child) => visit(child, inside))
-  }
-  const marked = sf.statements.some((statement) => {
-    if (!ts.isExpressionStatement(statement) || !ts.isCallExpression(statement.expression))
-      return false
-    const [host] = statement.expression.arguments
-    return (
-      ts.isIdentifier(statement.expression.expression) &&
-      statement.expression.expression.text === 'hostedIn' &&
-      host !== undefined &&
-      ts.isStringLiteral(host) &&
-      GUARDED_HOSTS.has(host.text)
-    )
-  })
-  if (marked) return []
-  const unguarded: number[] = []
-  for (const statement of sf.statements) {
-    guarded = false
-    forms = []
-    visit(statement, false)
-    if (!guarded) unguarded.push(...forms)
-  }
-  return unguarded
 }
 
 let scanned: Map<string, number[]> | null = null

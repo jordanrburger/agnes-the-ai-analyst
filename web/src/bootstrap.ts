@@ -181,6 +181,7 @@ export const BootstrapSchema = z.object({
     .object({
       web_editor: z.boolean().optional(),
       space_reader_enabled: z.boolean().optional(),
+      confluence_import_enabled: z.boolean().optional(),
       editor_assistant: z
         .object({
           enabled: z.boolean(),
@@ -241,6 +242,9 @@ export const BootstrapSchema = z.object({
   switches: z
     .object({
       plugins_destination: z.boolean(),
+      knowledge: z.boolean().optional(),
+      company_decisions: z.boolean().optional(),
+      metric_governance: z.boolean().optional(),
       agents_inbox_next: z.boolean(),
       data_app_discuss_chat: z.boolean().optional(),
       named_browse_destinations: z.boolean().optional(),

@@ -450,6 +450,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/graph/search": ("facts search", "graph_search"),
     "/api/graph/neighbors": ("facts neighbors", "graph_neighbors"),
     "/api/graph/edges": ("facts edges", "graph_edges"),
+    "/api/graph/aggregate": ("facts aggregate", "graph_aggregate"),
     "/api/graph/{subject_id}/claims": ("facts claims", "graph_claims"),
     # Owner-scoped sharing (TCRD-291) — was _EXEMPT (a web-only affordance on
     # /library) until `agnes app share` / `data_app_share_get` / `data_app_share`
@@ -561,6 +562,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     # deliberately no separate MCP tool; removing one webhook is `_EXEMPT`
     # below (single-webhook path).
     "/api/artifacts/{artifact_id}/reads": ("artifact reads", "artifact_reads"),
+    "/api/artifacts/{artifact_id}/visits": ("artifact visits", "artifact_visits"),
     "/api/artifacts/{artifact_id}/links": ("artifact connections", "artifact_links"),
     "/api/artifacts/{artifact_id}/knowledge": ("artifact knowledge", "artifact_knowledge"),
     "/api/artifacts/{artifact_id}/space-curation": ("artifact space curate", "artifact_space_curate"),
@@ -586,6 +588,19 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/{artifact_id}/pages/{page_id}/content": ("artifact page read", "artifact_page_read"),
     "/api/artifacts/{artifact_id}/pages/{page_id}/versions": ("artifact page versions", "artifact_page_versions"),
     "/api/artifacts/{artifact_id}/pages/{page_id}/restore": ("artifact page restore", "artifact_page_restore"),
+    "/api/artifacts/{artifact_id}/pages/{page_id}/move": ("artifact page move", "artifact_page_move"),
+    "/api/artifacts/{artifact_id}/pages/{page_id}/links": ("artifact page links", "artifact_page_links"),
+    "/api/artifacts/{artifact_id}/assets": ("artifact asset list", "artifact_asset_list"),
+    "/api/artifacts/{artifact_id}/assets/{sha256}": ("artifact asset show", "artifact_asset_get"),
+    "/api/artifacts/{artifact_id}/pages/{page_id}/outline": ("artifact page outline", "artifact_page_outline"),
+    "/api/artifacts/{artifact_id}/pages/{page_id}/convert-media": (
+        "artifact page convert-media",
+        "artifact_page_convert_media",
+    ),
+    "/api/artifacts/{artifact_id}/pages/{page_id}/sections/{section_id}": (
+        "artifact page section",
+        "artifact_page_section_read",
+    ),
     "/api/artifacts/{artifact_id}/related": ("artifact link add", "artifact_link_add"),
     "/api/artifacts/{artifact_id}/related/{target_id}": ("artifact link remove", "artifact_link_remove"),
     "/api/artifacts/{artifact_id}/webhooks": ("artifact webhook add", "artifact_webhook_add"),
@@ -1894,6 +1909,35 @@ _EXEMPT: dict[str, str] = {
     "/api/chat/uploads/{upload_id}/attach": (
         "composer picker action, not an independent analyst/agent task — see the TEAG-212 comment above"
     ),
+    "/api/knowledge/definition-usage": (
+        "read behind the Knowledge definitions side panel's 'Used in' section, web UI only — "
+        "CLI/MCP callers read a data package's own definitions through the catalog tools."
+    ),
+    "/api/knowledge/memory-items": (
+        "read behind the Knowledge Memory list, web UI only — CLI/MCP callers read the items that reach "
+        "them through the memory bundle and the memory search tools."
+    ),
+    "/api/knowledge/topics": (
+        "Web Knowledge pages only: groups definitions, decisions and memory into topics for the Knowledge home and "
+        "topic pages. Agents and the CLI read the same items through the glossary, decision and memory tools."
+    ),
+    "/api/knowledge/reports": (
+        "Report or ask on a Knowledge item, web UI only — agents file the same things through the issue, "
+        "semantic feedback, memory report, decision request and certification request tools."
+    ),
+    "/api/knowledge/reports/open": (
+        "the reports waiting on the viewer, shown on a Knowledge item's page and panel, web UI only."
+    ),
+    "/api/knowledge/reports/{report_id}/resolution": (
+        "Mark resolved on a Knowledge item's waiting report, web UI only."
+    ),
+    "/api/knowledge/reports/route": (
+        "preview of who a Knowledge report reaches, shown in the Report or ask dialog, web UI only."
+    ),
+    "/api/decisions/people": (
+        "type-ahead behind the 'Decided by' picker on the record-a-decision and decide-a-request "
+        "forms, web UI only — CLI/MCP callers name the decider by user id directly."
+    ),
     "/api/issues/{issue_id}/participant-search": (
         "type-ahead behind a report's 'Add a participant' picker, web UI only. "
         "`agnes issue participants add` and the MCP `issue_participant_add` tool "
@@ -1927,6 +1971,14 @@ _EXEMPT: dict[str, str] = {
     "/api/artifacts/{artifact_id}/comments/mentionable": (
         "type-ahead behind the review page's @ mention autocomplete, web UI only — CLI/MCP "
         "callers pass the person's email in `mentions` and the server resolves it"
+    ),
+    "/api/artifacts/imports": (
+        "whole-artifact ZIP upload, reached by `agnes artifact import`; no MCP tool by design: the request "
+        "body is a binary archive an agent cannot hand over as a tool argument"
+    ),
+    "/api/artifacts/imports/{artifact_id}": (
+        "status and report of a ZIP import, reached by `agnes artifact import` and `agnes artifact import-status`; "
+        "no MCP tool by design: it only exists to follow the binary upload above"
     ),
     "/api/artifacts/{artifact_id}/archive": (
         "whole-artifact ZIP download, reached by `agnes artifact export`; no MCP tool by design: the response "
@@ -2930,6 +2982,13 @@ _EXEMPT: dict[str, str] = {
         "(presence-only) is the 'operator security-posture diagnostics' standing "
         "exemption in CONTRIBUTING.md, PUT/DELETE the 'admin credential-provisioning "
         "writes' one — same reasoning as `/api/admin/artifacts/usage-telemetry/headers`"
+    ),
+    "/api/admin/search/api-key": (
+        "the search embedding and re-ranking models' API key presence/set/clear - write-only "
+        "vault write; CLI-reachable via `agnes admin search-key status|set|clear`, deliberately "
+        "never MCP-exposed. GET (presence-only) is the 'operator security-posture diagnostics' "
+        "standing exemption in CONTRIBUTING.md, PUT/DELETE the 'admin credential-provisioning writes' "
+        "one (same reasoning as `/api/admin/kai/e2b-key`)"
     ),
     "/api/admin/kai/e2b-key": (
         "the Kai agent engine's E2B API key presence/set/clear — write-only vault "
@@ -4347,10 +4406,31 @@ _EXEMPT: dict[str, str] = {
         "deliberately not MCP-exposed: an unscoped call recomputes every "
         "collection in the graph, an operator decision no analyst query needs"
     ),
+    "/api/admin/graph/merges": (
+        "admin Knowledge Graph repair — CLI-reachable (agnes admin graph merges) but not MCP-exposed, "
+        "because the undo and apply routes beside it rewrite which evidence a Node holds"
+    ),
+    "/api/admin/graph/merges/apply": (
+        "admin Knowledge Graph repair — CLI-reachable (agnes admin graph merge) but not MCP-exposed: a person "
+        "reviews the plan file first, and a wrong merge can join evidence from different permission groups"
+    ),
+    "/api/admin/graph/merges/{merge_id}/undo": (
+        "admin Knowledge Graph repair — CLI-reachable (agnes admin graph undo) but not MCP-exposed, same reason "
+        "as /api/admin/graph/merges/apply"
+    ),
+    "/api/admin/graph/nodes/{node_id}/separate": (
+        "admin Knowledge Graph repair — CLI-reachable (agnes admin graph separate) but not MCP-exposed, same "
+        "reason as /api/admin/graph/merges/apply"
+    ),
     "/api/admin/graph/records/reconcile": (
         "admin/ops maintenance trigger for the Record Route's sweep, CLI-reachable (agnes admin graph records "
         "reconcile) and refused to an MCP connector token on purpose: it can delete graph evidence, which an "
         "agent must not be able to reach"
+    ),
+    "/api/admin/graph/records/remove": (
+        "admin/ops cleanup after a rollout switch is turned off, CLI-reachable (agnes admin graph records remove) and "
+        "refused to an MCP connector token on purpose: it deletes graph evidence, which an agent must not be able "
+        "to reach"
     ),
     "/api/admin/graph/alias-provenance/rebuild": (
         "admin/ops maintenance trigger for per-document alias provenance — "
@@ -4940,6 +5020,11 @@ _EXEMPT: dict[str, str] = {
         "session and answers the `/chat` URL to open. A companion only ever existed on "
         "the interactive web surface, so a CLI or MCP caller never holds one to copy; "
         "the full chat itself is what `agnes chat` and the MCP session tools already reach"
+    ),
+    "/api/artifacts/{artifact_id}/assets/{sha256}/preview": (
+        "web editor only: streams a stored asset to the editor's own page so a pasted image shows before it is "
+        "published, a browser image request an agent or script has no use for. Their reading path is "
+        "artifact asset show / artifact_asset_get, which answers the metadata and the `agnes-asset:` marker"
     ),
     "/api/artifacts/{artifact_id}/embed-codes": (
         "UI-only helper for the compare modal's side-by-side frames and the chat's "

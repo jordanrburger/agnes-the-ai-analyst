@@ -16,9 +16,8 @@ or the kind of step it is preparing.
 
 An answer you stop keeps what {{ brand }} had written so far and ends with the
 note **This answer was stopped.** The note stays in place when you reload the
-page. When the same conversation is open in two browser tabs, an admin can
-turn on showing a question you type in one tab in the other tab as well; until
-then the other tab shows only the answer.
+page. When the same conversation is open in two browser tabs, a question you
+type in one tab appears in the other tab beside its answer.
 
 A few things on the new-chat page are worth knowing:
 
@@ -68,6 +67,12 @@ Files that a chat only kept in its working area and never saved to
 `outputs/` do not come across; if the old runtime is still available,
 {{ brand }} copies what it can before letting it go. Save anything you want
 to keep as an output.
+
+Some switches need your administrator to move each conversation's files over
+by hand. Until they have moved a conversation, opening it and sending a
+message tells you it was started before the upgrade and can't continue yet.
+Its history stays readable, and your message is not lost: start a new
+conversation and ask there.
 
 ### Following what {{ brand }} is doing
 

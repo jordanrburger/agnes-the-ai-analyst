@@ -18,6 +18,7 @@ class HeadAsGetMiddleware:
 
         inner = dict(scope)
         inner["method"] = "GET"
+        inner["agnes_head"] = True
 
         def publish() -> None:
             scope.update({key: value for key, value in inner.items() if key != "method"})

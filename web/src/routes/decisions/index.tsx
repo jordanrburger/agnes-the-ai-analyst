@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useInfiniteQuery } from '@tanstack/react-query'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { IndexPage, ViewTabs } from '../../patterns'
 import { LoadMore } from '../../features/certified-queries/LoadMore'
 import { DECISIONS_PAGE_SIZE, decisionsApi } from '../../features/decisions/api'
@@ -14,6 +14,7 @@ import {
   type Decision,
   type DecisionSearch,
 } from '../../features/decisions/types'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 const STATUSES = ['pending', 'all'] as const
 
@@ -50,23 +51,7 @@ function DecisionsRoute() {
   const search = useMemo(() => validateSearch(routed), [routed])
   const navigate = Route.useNavigate()
   const status = search.status ?? 'active'
-  const [term, setTerm] = useState(search.q ?? '')
-
-  useEffect(() => {
-    setTerm(search.q ?? '')
-  }, [search.q])
-
-  useEffect(() => {
-    if (term === (search.q ?? '')) return
-    const timer = window.setTimeout(() => {
-      void navigate({
-        resetScroll: false,
-        search: (prev) => ({ ...prev, q: term.trim() === '' ? undefined : term.trim() }),
-        replace: true,
-      })
-    }, 250)
-    return () => window.clearTimeout(timer)
-  }, [term, search.q, navigate])
+  const { term, setTerm } = useUrlSearchTerm()
 
   const list = useInfiniteQuery({
     queryKey: ['decisions', 'list', status, search.q ?? ''],
@@ -86,7 +71,7 @@ function DecisionsRoute() {
   return (
     <IndexPage
       header={{
-        eyebrow: 'Knowledge',
+        eyebrow: 'Brain',
         title: 'Decisions',
         subtitle: 'What the organization has decided. Every agent follows the binding ones.',
       }}

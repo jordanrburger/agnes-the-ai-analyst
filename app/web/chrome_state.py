@@ -111,7 +111,11 @@ def memory_review_nav_enabled(user: dict | None) -> bool:
         from app.auth.access import is_admin_session
         from src.corporate_memory.curation import memory_review_reachable
 
-        return not is_admin_session(user) and memory_review_reachable(user)
+        from app.web.router import _curator_work_in_knowledge
+
+        if is_admin_session(user) or _curator_work_in_knowledge(user):
+            return False
+        return memory_review_reachable(user)
     except Exception:
         logger.warning("memory review nav visibility could not be resolved", exc_info=True)
         return False

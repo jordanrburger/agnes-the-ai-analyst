@@ -4,11 +4,20 @@ Type: task
 Status: open
 Blocked by: —
 
-**Slice 0 is done and slice 1 is being built, so don't start anything here unasked.** Jordan ruled on 5 Nov to build slices 0
-and 1 alongside the record route, and to decide slices 2 and 3 once slice 1 reports. #6564 shipped slice 0, and #6568 shipped the
-narrower starting set slice 1 reuses. The frontier query still lists this ticket, but the Company brain coordinator holds the
-build cards. The Knowledge Graph Coordinator owns the question and the measure ([ticket 16](16-exact-answers-measure.md)). This
-map owns the tool build.
+**Slices 0 and 1 are done, and a bounded second hop is being built, so don't start anything here unasked.**
+- **Slice 0:** #6564 shipped it.
+- **Slice 1:** #6662 shipped the aggregate read, behind `graph.exact_answers`, off by default. #6568 shipped the narrower starting
+  set it reuses.
+- **Slice 2:** Jordan chose a bounded second hop next on 5 Nov ("Yes, plan it next"). The plan is
+  `docs/superpowers/plans/2026-11-05-exact-answers-second-hop.md` on branch `claude/company-graph-second-hop-plan`. It adds one
+  optional `via` edge type for questions 10, 11, 12 and 15, and leaves unions, negation and three hops (2, 8, 13, 14 and 16) until
+  someone asks. The plan's own timing comes first, under the same 20 s stop. Jordan's part 3 ruling covers one edge type, so a
+  different hidden-row cost on two types comes back to him as a new question.
+- **Slice 3:** Jordan hasn't decided it. The recommendation is to time document mode only, and not build on it until ticket 13
+  moves.
+
+The frontier query still lists this ticket, but the Company brain coordinator holds the build cards. The Knowledge Graph
+Coordinator owns the question and the measure ([ticket 16](16-exact-answers-measure.md)). This map owns the tool build.
 
 ## Question
 
@@ -46,12 +55,23 @@ filters timed out at 20 s (question 9).
 |---|---|---|
 | 0 | Fix the tool text. `graph_search` and `graph_edges` stop calling themselves the tool for aggregation, and `graph_edges` stops saying it lists every relationship. Say that a projected value is the latest document date's, and that `graph_claims` holds the others. | Small, one PR. It can ship on its own now, because it corrects agents today. |
 | 1 | The aggregate read: count, sum, average, median, min and max, range filters and group-by, on one type and through one hop. One value per fact per period, rows paged, REST, CLI and MCP, behind a rollout switch, and all three parts of the proof. | The largest. Most of the work is the gate and the proof, not the arithmetic. |
-| 2 | Up to three hops, unions and negation. These cover questions 2, 8, 13, 14 and 16. | Medium. |
+| 2 | A bounded second hop, as Jordan chose on 5 Nov: one optional `via` edge type for questions 10, 11, 12 and 15, which each need two edge types. Question 15 also needs named attributes on rows. | Medium. Its plan times the shapes first. |
+| Later | Three hops, unions and negation, for questions 2, 8, 13, 14 and 16. Held until someone asks. | Not sized. |
 | 3 | Time document mode, then either turn it on or say it waits for ticket 13. | Small to time. Its result decides the rest. |
 
-**It's done when** the Knowledge Graph Coordinator's plan harness, run against the tool, gives the true answer for all 32
-question-subject pairs, for a wide and a narrow reader, over REST and MCP, each inside 20 s, with anchored claims in the data
-and the anchored arm on. Ticket 16 had neither. Document mode is added to that run in slice 3.
+**Slice 1 is done when** the Knowledge Graph Coordinator's plan harness, run against the tool, gives the true answer for
+questions 1, 3, 4, 5, 6, 7 and 9, on common and rare subjects, for a wide and a narrow reader, over REST and MCP, each inside
+20 s, with anchored claims in the data and the anchored arm on. Ticket 16 had neither. This table first put 11 questions in
+slice 1. Checking the harness's truth SQL showed that 10, 11, 12 and 15 can't be answered through one hop on that graph, so the
+brain coordinator set the bar at these 7 on 5 Nov. Jordan decides slices 2 and 3 from slice 1's report. Document mode is added
+to that run in slice 3.
+
+**Where that stands (5 Nov).** With 10,038 corrections live, 84 of 84 answers were exact on the 7 questions. One read timed out at
+20 s once, on a first touch of its data, and didn't reproduce in 5 cold attempts, 2 of them replays of the original order. A cold
+cache adds about 6 s to that read. A cold read during a load spike is plausible and not proved. The numbers are in #6662.
+
+Asked "Does the one unexplained miss over 20 s fail the done bar?", Jordan answered "Note it, mark ready" on 5 Nov. So it stands as a
+named limit, not a failed bar and not an explained one: a read can refuse at 20 s with no number, and the cause is unproved.
 
 ### The biggest risk: nothing has timed the full gate
 
@@ -102,7 +122,10 @@ outside anything the limit can cut, and rows come in pages with a stable order.
 
 At 13 to 47 rows per MCP call, 11,982 rows is 255 calls or more. So a complete list of thousands of rows isn't a job for MCP:
 the tool gives the number and the first page, and points to REST or CLI for the rest. Whether a chat agent has a route to those
-is for slice 1 to check.
+was for slice 1 to check. The `docker` provider's sandbox has the `agnes` CLI. The docs describe `kai-agent`, the default engine,
+as reaching Agnes through MCP only, which wasn't tested, so an agent there is probably left with paging. Slice 1 measured that
+through the real tool: 11,982 rows took 137 pages, 204 s and about 565,000 tokens, more than a model's context. So past three pages
+the answer says so on its first page and tells the agent to report the number. A complete long list in default chat stays an open gap.
 
 ## What this should deliver
 
@@ -139,6 +162,18 @@ tool obeys it, so the tool still has to pass all three. Part 3 and small groups 
 The leak matrix has no `edges` probe, so the read needs its own. #6568's check is the model: 1,728 pinned reads through the real
 `edges()`, comparing main's code with the branch field by field.
 
+### Part 3's ruling (5 Nov)
+
+Asked "Accept the hidden-row timing as a known limit and continue?", Jordan answered: "Accept, keep going". He ruled knowing the
+aggregate costs more than `edges()` on the same hidden rows. Whole-type edge reads did 7 to 9% more buffer work with 1M more hidden
+edges, where `edges()` stayed flat. The aggregate reads the whole set and `edges()` stops at 101 rows, and nothing has split out
+how much of the difference that explains.
+
+**So part 3 isn't passed outright.** What held: no answer, flag or cursor depended on hidden rows in 18 comparisons, and a type
+that doesn't exist, one with only hidden edges and an empty visible set gave identical answers. What didn't: a reader who can
+read part of a type can estimate hidden volume from timing, through the aggregate and through `edges()`. A timeout can depend on
+hidden data in principle. When one fires, the caller gets a refusal with the same wording whatever caused it, never a partial total.
+
 ## Budget
 
 - It has to fit the 20 s statement budget (`_STATEMENT_TIMEOUT_MS`) at millions of claims. The tool gets that budget, not the
@@ -146,9 +181,12 @@ The leak matrix has no `edges` probe, so the read needs its own. #6568's check i
   can pass 5 s.
 - **The longer budget makes the pool the main risk.** Scans over all claims once starved the shared Postgres pool. The default
   pool is 5 connections plus 10 overflow per process (`src/db_pg.py`), so the 16 concurrent aggregates ticket 16 ran would take
-  all of it. They ran on a private pool of 20, so ticket 16 doesn't show this is safe. The proposal is a small limit on how many
-  run at once, set in `instance.yaml` (rule 5), and a clear "busy" answer past it instead of a queue. Slice 1 sets the number
-  by timing against the shared pool.
+  all of it. They ran on a private pool of 20, so ticket 16 doesn't show this is safe. So `graph.aggregate_max_concurrent`
+  (rule 5) limits how many run at once per process, with a clear "busy" answer past it instead of a queue.
+- **Slice 1 set that limit to 4, on a 5 + 10 pool with wide readers on the slowest shapes.** At load 5 to 10, 8 at once had a p95 of
+  7.3 s, with no timeouts and no wait for a connection. With 16 CPU burners added, at load 60 to 76, 4 at once peaked at 16.8 s and
+  name lookups stayed near 1 s. 8 at once wasn't run at that load. 4 is the most measured under 20 s there, and it leaves 11 of the
+  15 connections for everything else.
 - **Document mode is unmeasured.** Ticket 12 shows it's where reads break: `edges` on an anchor-only type took about 100 s.
   Ticket 16 ran collection mode only, so it can't say whether this needs ticket 13's fix first. Until slice 3 times it, the
   rollout switch stays off on document-mode instances, as ticket 10 already has them waiting.

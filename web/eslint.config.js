@@ -290,6 +290,29 @@ const noRawNumberFormat = {
   },
 }
 
+const RAW_ERROR_TEXT =
+  "MemberExpression[property.name='message']:matches([object.name=/^(e|err|error|reason|cause)$/], [object.property.name='error'])"
+const noRawErrorText = {
+  meta: {
+    type: 'problem',
+    schema: [],
+    messages: {
+      raw: 'An error shown in a Note, StateView, Alert, FormGroup.Error or an error prop reads humanError(error) from web/src/api/errorMessages, never error.message: an API error message can be raw JSON or "HTTP 500" (docs/ux-principles/errors-are-readable.md).',
+    },
+  },
+  create(context) {
+    return {
+      [`:matches(JSXElement[openingElement.name.name=/^(Note|StateView|Alert)$/], JSXElement[openingElement.name.object.name='FormGroup'][openingElement.name.property.name='Error'], JSXAttribute[name.name=/^(error|errorMessage)$/]) ${RAW_ERROR_TEXT}`]:
+        (node) => {
+          const inDetails = context.sourceCode
+            .getAncestors(node)
+            .some((up) => up.type === 'JSXAttribute' && up.name.name === 'details')
+          if (!inDetails) context.report({ node, messageId: 'raw' })
+        },
+    }
+  },
+}
+
 const agnes = {
   rules: {
     'no-raw-number-format': noRawNumberFormat,
@@ -297,6 +320,7 @@ const agnes = {
     'no-low-contrast-badge': noLowContrastBadge,
     'no-loading-text': noLoadingText,
     'button-variant': buttonVariant,
+    'no-raw-error-text': noRawErrorText,
   },
 }
 
@@ -353,6 +377,9 @@ const rawErrorToast = {
 }
 
 const numberExemptFiles = Object.keys(uxExemptions.numbers ?? {}).map((file) => `src/${file}`)
+const readableErrorExemptFiles = Object.keys(uxExemptions['errors-are-readable'] ?? {}).map(
+  (file) => `src/${file}`,
+)
 
 const MOTION_LIBRARIES = ['thinking-orbs', 'voice-glow'].map((name) => ({
   name,
@@ -541,6 +568,12 @@ export default defineConfig([
     ignores: ['**/*.test.{ts,tsx}', '**/*.stories.tsx', ...pluralExemptFiles],
     plugins: { agnes },
     rules: { 'agnes/no-manual-plural': 'error' },
+  },
+  {
+    files: ['src/{routes,features}/**/*.tsx'],
+    ignores: ['**/*.test.tsx', '**/*.stories.tsx', ...readableErrorExemptFiles],
+    plugins: { agnes },
+    rules: { 'agnes/no-raw-error-text': 'error' },
   },
   {
     files: ['src/{routes,features,chrome,api}/**/*.{ts,tsx}'],

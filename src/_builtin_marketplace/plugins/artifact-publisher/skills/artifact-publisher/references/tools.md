@@ -99,11 +99,21 @@ take `artifact_id`; those targeting a page also require `page_id`.
 | `artifact_page_list(include_trashed=False)` | `page list ID [--include-trashed] [--json]` | `GET /pages?include_trashed=false` |
 | `artifact_page_get(page_id=PAGE)` | `page show ID PAGE [--json]` | `GET /pages/{page_id}` |
 | `artifact_page_read(page_id=PAGE, version=N, offset=0, limit=40000, representation="source_markdown")` | `page read ID PAGE [--version N] [--representation source_html] [--offset N] [--limit N] [--json]` | `GET /pages/{page_id}/content?version=N&representation=source_markdown&offset=0&limit=40000` |
-| `artifact_page_create(title=TITLE, markdown=TEXT)` or `artifact_page_create(title=TITLE, html=HTML, markdown_source=TEXT)` | `page create ID --title TITLE --markdown FILE` or `--html FILE --markdown-source FILE` | `POST /pages`, body `{title, markdown}` or `{title, html, markdown_source}` |
-| `artifact_page_publish(page_id=PAGE, base_version=N, markdown=TEXT, title=TITLE, note=NOTE)` or HTML plus `markdown_source` | `page update ID PAGE --markdown FILE --base-version N` or `--html FILE --markdown-source FILE --base-version N` | `POST /pages/{page_id}/versions`, body `{markdown, base_version, title?, note?}` or `{html, markdown_source, base_version, title?, note?}` |
+| `artifact_page_create(title=TITLE, markdown=TEXT, summary=S?, keywords=K?)` or `artifact_page_create(title=TITLE, html=HTML, markdown_source=TEXT)` | `page create ID --title TITLE --markdown FILE [--summary S] [--keywords a,b]` or `--html FILE --markdown-source FILE` | `POST /pages`, body `{title, markdown}` or `{title, html, markdown_source}` |
+| `artifact_page_publish(page_id=PAGE, base_version=N, markdown=TEXT, title=TITLE, note=NOTE, summary=S?, keywords=K?)` or HTML plus `markdown_source` | `page update ID PAGE --markdown FILE --base-version N [--summary S] [--keywords a,b]` or `--html FILE --markdown-source FILE --base-version N` | `POST /pages/{page_id}/versions`, body `{markdown, base_version, title?, note?}` or `{html, markdown_source, base_version, title?, note?}` |
 | `artifact_page_versions(page_id=PAGE)` | `page versions ID PAGE [--json]` | `GET /pages/{page_id}/versions` |
+| `artifact_page_links(page_id=PAGE)` | `page links ID PAGE [--json]` | `GET /pages/{page_id}/links` |
+| `artifact_asset_list(after=SHA?, limit=100)` | `asset list ID [--after SHA] [--limit N] [--json]` | `GET /assets?after=SHA&limit=100` |
+| `artifact_asset_get(sha256=SHA)` | `asset show ID SHA [--json]` | `GET /assets/{sha256}` |
+| `artifact_asset_delete(sha256=SHA)` | `asset delete ID SHA [--json]` | `DELETE /assets/{sha256}` |
+| (CLI only: the file is streamed, never a tool argument) | `asset upload ID FILE [--json]` | `PUT /assets`, raw body, `X-Filename` label |
+| `artifact_page_outline(page_id=PAGE, version=N?)` | `page outline ID PAGE [--version N] [--json]` | `GET /pages/{page_id}/outline` |
+| `artifact_page_section_read(page_id=PAGE, section_id=SEC, version=N?, offset=0, limit=40000)` | `page section ID PAGE SEC [--version N] [--offset N] [--limit N] [--json]` | `GET /pages/{page_id}/sections/{section_id}` |
+| `artifact_page_convert_media(page_id=PAGE, base_version=N, idempotency_key=KEY, note=NOTE?)` | `page convert-media ID PAGE --base-version N [--idempotency-key KEY]` | `POST /pages/{page_id}/convert-media`, body `{base_version, idempotency_key, note?}` |
+| `artifact_page_section_replace(page_id=PAGE, section_id=SEC, expected_sha256=H, markdown=TEXT, base_version=N, idempotency_key=KEY, note=NOTE?, title=T?, summary=S?, keywords=K?)` | `page section-update ID PAGE SEC --markdown FILE --expected-sha256 H --base-version N [--idempotency-key KEY]` | `PUT /pages/{page_id}/sections/{section_id}`, body `{expected_sha256, markdown, base_version, idempotency_key, note?, title?, summary?, keywords?}` |
 | `artifact_page_trash(page_id=PAGE)` | `page trash ID PAGE` | `DELETE /pages/{page_id}` |
 | `artifact_page_restore(page_id=PAGE)` | `page restore ID PAGE` | `POST /pages/{page_id}/restore` |
+| `artifact_page_move(page_id=PAGE, parent_page_id=PARENT or null, position=N?)` | `page move ID PAGE --parent PARENT\|home [--position N]` | `POST /pages/{page_id}/move`, body `{parent_page_id, position?}` |
 | `artifact_space_set(enabled=True)` | `space enable ID` / `space disable ID` | `PUT /space`, body `{enabled}` |
 | `artifact_space_members()` | `space members ID [--json]` | `GET /space-members` |
 | `artifact_space_member_add(member_id=MEMBER, position=N)` | `space add ID MEMBER [--position N]` | `PUT /space-members/{member_id}`, body `{position}` |
@@ -129,6 +139,25 @@ Space changes require Editor rights on the space; adding requires
 read access to the member too. Listing/granting/revoking content grants
 requires the human Artifact owner: agents and agent PATs are refused.
 No grant or membership bypasses existing MCP write approval policy.
+
+### Whole-artifact ZIP
+
+Both need `artifact_knowledge_spaces`, and neither has an MCP tool: the file
+is streamed.
+
+| CLI | REST | What it does |
+|---|---|---|
+| `agnes artifact export ID [-o FILE] [--force] [--scope history\|current] [--json]` | `GET /api/artifacts/{id}/archive?scope=history` | Editor or admin. One ZIP that also opens as an Obsidian vault: a home file, one file per Page, `Comments.md` and `Decisions.md` when they have content, the uploaded assets the selected revisions use (an upload no revision uses is left out) and the history under `.agnes/`. `history` (default) keeps every retained revision and the trashed Pages; `current` takes only what each Page displays now. |
+| `agnes artifact import FILE [--as-copy] [--no-wait] [--json]` | `POST /api/artifacts/imports`, body is the ZIP | A person's credential only, not an agent's. Creates a new artifact you own, with its history. Importing the same file twice returns the first import unless `--as-copy`. Read the printed report of what was not carried over. |
+| `agnes artifact import-status ID [--json]` | `GET /api/artifacts/imports/{id}` | A person's credential only. State, progress and report of your import. |
+
+Sharing, public and password links, webhooks and live-data settings are not
+exported; related-artifact and Space references are, with their ids, titles
+and source URLs, so check them before passing a ZIP on. People appear by
+display name only, and imported queries stay not runnable
+until set up again. The readable files are copies: editing, deleting, renaming
+or adding a file next to `Home.md` makes the import refuse the ZIP and name
+the files. Never edit an export to change content; publish instead.
 
 ## Access and settings
 
@@ -224,6 +253,10 @@ in the bin. Errors: `409 llm_not_configured`, `409 nothing_to_suggest`,
 
 `artifact_list` with `q` also searches the text of the current version;
 each row may carry `search_snippet` and the default sort is `relevance`.
+Where the `better_search` switch is on, the answer also carries
+`search_mode` (`semantic` or `degraded`), `reranked` and `partial`, and a
+search ranked by meaning gives each row `best_section` (`heading`,
+`snippet`, `page_id`, `page_title`).
 A link to another artifact inside a document is recorded as a reference
 automatically.
 
@@ -248,6 +281,8 @@ How to use them: the `artifact-live-data` skill.
 | MCP tool | CLI | REST |
 |---|---|---|
 | `artifact_reads` | `agnes artifact reads ID` | `GET /api/artifacts/{id}/reads` |
+| `artifact_visits` | `agnes artifact visits ID [--include-uninteracted]` | `GET /api/artifacts/{id}/visits` |
+| `artifact_utm_link` | `agnes artifact utm-link ID [--source] [--medium] [--campaign] [--term] [--content]` | computed, no server state |
 | `artifact_webhook_add` | `agnes artifact webhook add ID --url URL [--events version,comment] [--header "Name: value" \| --header-stdin]` | `POST /api/artifacts/{id}/webhooks` |
 | `artifact_webhook_list` | `agnes artifact webhook list ID` | `GET /api/artifacts/{id}/webhooks` |
 | `artifact_webhook_test` | `agnes artifact webhook test ID WEBHOOK_ID` | `POST /api/artifacts/{id}/webhooks/{wid}/test` |

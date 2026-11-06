@@ -543,7 +543,11 @@ def build_overview_response() -> ServerConfigOverviewResponse:
                 target="auth.allowed_domain",
             )
         )
-    if switch_value("graph_source_anchors") and read_model.current() == "document":
+    if (
+        switch_value("graph_source_anchors")
+        and read_model.current() == "document"
+        and not switch_value("graph_source_anchors_document_mode")
+    ):
         attention.append(
             AttentionItem(
                 id="source_anchors_document_mode",

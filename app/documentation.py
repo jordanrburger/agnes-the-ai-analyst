@@ -215,6 +215,12 @@ def _gate_agent_instruction_history() -> bool:
     return get_agent_profiles_enabled() and bool(switch_value("agent_instruction_history"))
 
 
+def _gate_knowledge() -> bool:
+    from app.instance_config import get_knowledge_enabled
+
+    return bool(get_knowledge_enabled())
+
+
 def _gate_knowledge_repository_sharing() -> bool:
     from src.knowledge_repository.shared import enabled
 
@@ -311,6 +317,12 @@ def _gate_semantic_annotations() -> bool:
     return annotations_enabled()
 
 
+def _gate_artifact_knowledge_spaces() -> bool:
+    from app.artifacts.knowledge import enabled
+
+    return enabled()
+
+
 def _gate_home_dashboard() -> bool:
     from app.instance_config import get_home_dashboard_enabled
 
@@ -354,6 +366,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "graph_source_anchors": _gate_graph_source_anchors,
     "semantic_drafter_access": _gate_semantic_drafter_access,
     "artifacts": _gate_artifacts,
+    "artifact_knowledge_spaces": _gate_artifact_knowledge_spaces,
     "data_apps": _gate_data_apps,
     "agent_profiles": _gate_agent_profiles,
     "issue_reports": _gate_issue_reports,
@@ -390,6 +403,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "company_decisions": _gate_company_decisions,
     "product_events": _gate_product_events,
     "ops_export": _gate_ops_export,
+    "knowledge": _gate_knowledge,
     "knowledge_repository": _gate_knowledge_repository,
     "knowledge_repository_sharing": _gate_knowledge_repository_sharing,
     "scout_runtime": _gate_scout_runtime,
@@ -508,6 +522,7 @@ GATED_PATHS: dict[str, str] = {
     "/certified-queries": "metric_governance",
     "/artifacts": "artifacts",
     "/decisions": "company_decisions",
+    "/knowledge": "knowledge",
     "/me/artifact-watches": "artifacts",
     "/me/issues": "issue_reports",
     "/me/issues?scope=shared": "issue_participants",

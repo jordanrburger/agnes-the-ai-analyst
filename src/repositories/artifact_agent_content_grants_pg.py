@@ -42,7 +42,7 @@ class ArtifactAgentContentGrantsPgRepository:
             row = (
                 conn.execute(
                     sa.text(
-                        "INSERT INTO artifact_agent_content_grants (artifact_id, agent_id, granted_by) SELECT id, CAST(:agent AS varchar), CAST(:by AS varchar) FROM artifacts WHERE id = :id AND owner_user_id = :by AND status <> 'trashed' ON CONFLICT (artifact_id, agent_id) DO UPDATE SET granted_by = EXCLUDED.granted_by, created_at = now() RETURNING *"
+                        "INSERT INTO artifact_agent_content_grants (artifact_id, agent_id, granted_by) SELECT id, CAST(:agent AS varchar), CAST(:by AS varchar) FROM artifacts WHERE id = :id AND owner_user_id = :by AND status <> 'trashed' AND import_state IS NULL ON CONFLICT (artifact_id, agent_id) DO UPDATE SET granted_by = EXCLUDED.granted_by, created_at = now() RETURNING *"
                     ),
                     {"id": artifact_id, "agent": agent_id, "by": granted_by},
                 )

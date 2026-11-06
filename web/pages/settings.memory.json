@@ -7,6 +7,7 @@
     "spa": true,
     "title": "Memory",
     "chrome": "app",
+    "full_width": true,
     "admin": false,
     "guard": "chat_user_memory",
     "access": "user_memory",
