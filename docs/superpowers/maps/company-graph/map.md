@@ -53,8 +53,9 @@ each artifact publishes its entities and connections as part of publishing.
   - Rulings for Jordan go through the Company brain coordinator session, never to
     Jordan directly. `grilling` and `prototype` tickets carry a recommendation and
     stay open until he answers.
-- **Document mode can now carry source anchors (ticket 13).** #6703, #6704 and #6705 ship it behind switches that are off
-  by default. Turning it on for an instance is Jordan's call, and only once #6705 is released there.
+- **Document mode is ready for source anchors once #6704 lands (ticket 13).** #6703 and #6705 have merged. #6704, which adds
+  the switch and lifts the refusal in `src/source_anchors.py`, is still open, so document mode still refuses anchors on main.
+  Once it merges, turning it on for an instance is Jordan's call, and only once #6705 is released there.
 - **Exact answers (ticket 14): slices 0 and 1 are done, and a bounded second hop is being built.** Slice 1 answered all 84 runs
   of its 7 questions exactly and ships off by default. Jordan chose a bounded second hop next, for questions 10, 11, 12 and 15,
   which customers asked for directly. Slice 3 is undecided. The frontier query lists ticket 14, but nobody should pick it up
@@ -105,7 +106,7 @@ each artifact publishes its entities and connections as part of publishing.
 - [10 — What is the rollout order?](issues/10-rollout-order-and-defaults.md) — Ruled by Jordan: internal first, once the next weekly cut carries the record route. Before any customer gets it, the ticket 07 rerun and a source-parity check as a real non-admin must pass. Test B reported "can't tell" and is no longer a condition. "About" links on artifacts come right after organisations.
 - [11 — Does each remaining source kind have a read rule an anchor can use?](issues/11-source-readers-for-remaining-kinds.md) — Tables, metrics, semantic relationships, plugins, plugin skills, agents and memory can; Store items need their rule moved out of a route. People and groups should not be kinds. Artifact-to-table links are clean but reach only 16 of 989 artifacts on internal.
 - [12 — Does the read arm stay within budget at about 3.7M claims?](issues/12-time-the-read-arm-at-scale.md) — On synthetic data: yes in collection mode at 3,000 anchors, array form proven to 10,000, reader sets must resolve before the read. One document-mode failure, now ticket 13.
-- [13 — How do `edges` reads on anchor-only types fit the budget in document mode?](issues/13-anchor-only-edge-types-in-document-mode.md) — On synthetic data: they fit once a read of one type starts from that type's own edges (#6703). Facets and the type map fit after #6705. Anchors in document mode ship behind their own switch (#6704), off by default.
+- [13 — How do `edges` reads on anchor-only types fit the budget in document mode?](issues/13-anchor-only-edge-types-in-document-mode.md) — On synthetic data: they fit once a read of one type starts from that type's own edges (#6703). Facets and the type map fit after #6705. Anchors in document mode come behind their own switch, off by default, in #6704, which is still open.
 - [16 — What does the exact-answers measure show?](issues/16-exact-answers-measure.md) — On synthetic data: 0 of 16 questions came back exact on a common subject, while hand-written SQL matched the truth in all 64 runs. The missing piece is the read tool (ticket 14), using one value per fact per period.
 
 ## Not yet specified

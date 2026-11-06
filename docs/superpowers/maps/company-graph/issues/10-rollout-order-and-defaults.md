@@ -28,9 +28,10 @@ Test B has reported.
 
 ## Update (6 Nov)
 
-Ticket 13 is done, so step 5 of the order below no longer waits on it. Instances in SharePoint document mode can get source
-anchors through `graph_source_anchors_document_mode` (#6704), off by default. Turn it on only once #6705 is released on that
-instance, one instance at a time, by Jordan's choice. The checks before any customer still apply.
+Ticket 13 is done, so step 5 of the order below waits only on #6704, which is still open. Until it merges, document mode
+refuses anchors on main. Once it does, instances in SharePoint document mode can get source anchors through
+`graph_source_anchors_document_mode`, off by default. Turn it on only once #6705 is released on that instance, one instance at a
+time, by Jordan's choice. The checks before any customer still apply.
 
 ## Ruling (Jordan, 4 Nov)
 

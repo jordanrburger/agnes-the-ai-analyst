@@ -148,8 +148,10 @@ shared by the edge count, node evidence and facets, kept facets at no more than 
 than 10.9 s for every reader shape, anchors on or off, at load 9.7 to 15.8 on synthetic data. Edges and nodes admitted matched
 the current gate exactly in 16 of 16 runs.
 
-**What ships:**
-- **#6703** (`graph.type_first_edges`) and **#6704** (`graph_source_anchors_document_mode`), both off by default.
+**What's merged and what isn't:**
+- **#6703** (`graph.type_first_edges`, off by default) has merged.
+- **#6704** (`graph_source_anchors_document_mode`) is still open. Until it merges, `src/source_anchors.py` refuses anchors in
+  document mode.
 - **The order to turn them on:** #6704's switch turns the type-first read on with it, and its text says to leave it off until
   #6705 is released. Turning it on for an instance is Jordan's call.
 
