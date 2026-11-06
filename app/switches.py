@@ -241,6 +241,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="inline_agent_output",
+        purpose="rollout",
+        issue=6766,
+        introduced="2026-11-06",
+        config_keys=("features", "inline_agent_output"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agent chat keeps the work in the main column: while the agent works one progress line names the step "
+            "in use and replaces itself, and finished steps collapse into one summary line with no step list or "
+            "\"Ran a command\". On the Agents page the side panel opens closed, has no Runs tab, and run details "
+            "show in the chat; run history stays on the agent's schedules and in admin. Off: the step group and the "
+            "Runs tab work as before."
+        ),
+    ),
+    Switch(
         name="short_answers",
         purpose="rollout",
         issue=6725,

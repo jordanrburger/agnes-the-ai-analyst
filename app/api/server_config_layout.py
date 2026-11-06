@@ -3885,6 +3885,16 @@ FIELDS: dict[str, _Field] = {
         "unit": "requests",
         "help": "How many decision requests one person, or their agents, may file a minute. Between 1 and 120.",
     },
+    "features.inline_agent_output": {
+        "label": "Agent work in the main chat",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "While an agent works, chat shows one progress line that replaces itself, and finished steps "
+        "collapse into one summary line. The Agents page side panel opens closed and has no Runs tab; run history "
+        "stays on the agent's schedules and in admin. Off by default.",
+        "control": "toggle",
+    },
     "features.short_answers": {
         "label": "Shorter chat answers",
         "area": "chat",
