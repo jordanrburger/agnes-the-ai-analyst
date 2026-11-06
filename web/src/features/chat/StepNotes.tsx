@@ -1,4 +1,4 @@
-import { Link } from '@keboola/design'
+import { AppLink } from '../../patterns/AppLink'
 import type { ToolPart } from './model'
 import { runFooter } from './steps'
 import { notConnectedTarget } from './toolText'
@@ -31,9 +31,9 @@ export const StepNotes = ({
         connects.map((connect) => (
           <p key={connect.href} className="tw:m-0 tw:text-sm tw:text-muted-foreground">
             {`${connect.label} isn't connected for you yet. `}
-            <Link href={connect.href} target="_blank" rel="noopener">
+            <AppLink href={connect.href} external>
               {`Connect ${connect.label}`}
-            </Link>
+            </AppLink>
           </p>
         ))}
       {footer && <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">{footer}</p>}

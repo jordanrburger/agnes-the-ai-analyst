@@ -17,17 +17,16 @@ export const ProgressLine = ({
   const running = live && parts.some((p) => p.state === 'input-available')
   const now = useNow(running)
   const label = progressLine(parts, live, now, recovered)
-  const reasons =
-    live || recovered
-      ? []
-      : [
-          ...new Set(
-            parts
-              .filter((p) => p.state === 'output-error' && notConnectedTarget(p.result) === null)
-              .map((p) => errorLine(p.result))
-              .filter(Boolean),
-          ),
-        ]
+  const reasons = live
+    ? []
+    : [
+        ...new Set(
+          parts
+            .filter((p) => p.state === 'output-error' && notConnectedTarget(p.result) === null)
+            .map((p) => errorLine(p.result))
+            .filter(Boolean),
+        ),
+      ]
   return (
     <div
       className="tailwindcss-preflight tw:flex tw:flex-col tw:gap-1"

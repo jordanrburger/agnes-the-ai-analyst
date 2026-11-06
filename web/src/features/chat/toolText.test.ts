@@ -81,6 +81,9 @@ describe('tool step text', () => {
       step('e', 'WebSearch', { query: 'x' }),
     ]
     const done = progressLine(finished, false, 0, true)
+    const broken: ToolPart = { ...step('x', 'artifact_create', {}), state: 'output-error' }
+    expect(progressLine([broken], false, 0, true)).not.toContain('Created')
+    expect(progressLine([broken], false, 0, true)).toContain('1 failed')
     expect(done).not.toContain('Ran a command')
     expect(done).not.toContain('\n')
     expect(progressLine(finished.slice(2, 3), false, 0, true)).not.toContain('Ran a command')

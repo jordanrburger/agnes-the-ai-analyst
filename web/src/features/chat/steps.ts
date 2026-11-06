@@ -63,6 +63,10 @@ export const runLabel = (
     const past = stepLabels(only.tool, only.args).past
     return only.approval ? `${past} · ${STEP_APPROVAL[only.approval]}` : past
   }
+  return [`${parts.length} steps`, ...runOutcome(parts, live, recovered)].join(' · ')
+}
+
+const runOutcome = (parts: readonly ToolPart[], live: boolean, recovered: boolean): string[] => {
   const failed = failedCount(parts)
   const retried = retriedCount(parts)
   const stopped = parts.filter((p) => stepVariant(p, live) === 'dismissed').length
@@ -73,9 +77,7 @@ export const runLabel = (
           retried > 0 ? `${retried} retried` : '',
           failed - retried > 0 ? `${failed - retried} failed` : '',
         ]
-  return [`${parts.length} steps`, ...outcome, stopped > 0 ? `${stopped} stopped` : '']
-    .filter(Boolean)
-    .join(' · ')
+  return [...outcome, stopped > 0 ? `${stopped} stopped` : ''].filter(Boolean)
 }
 
 export const runVariant = (
@@ -109,7 +111,7 @@ const countedLabel = (label: string, count: number) =>
 const moreSteps = (count: number) => pluralize(count, 'more step', 'more steps')
 
 export const stepsSummary = (parts: readonly ToolPart[], recovered: boolean): string => {
-  const named = parts.filter((part) => !isGenericStep(part))
+  const named = parts.filter((part) => part.state === 'output-available' && !isGenericStep(part))
   const groups = new Map<string, number>()
   for (const part of named) {
     const past = stepLabels(part.tool, part.args).past
@@ -118,7 +120,6 @@ export const stepsSummary = (parts: readonly ToolPart[], recovered: boolean): st
   const shown = [...groups].slice(0, SUMMARY_GROUPS)
   const shownCount = shown.reduce((sum, [, count]) => sum + count, 0)
   const rest = parts.length - shownCount
-  const failed = failedCount(parts)
   const head =
     shown.length === 0
       ? `Worked through ${pluralize(parts.length, 'step')}`
@@ -128,7 +129,7 @@ export const stepsSummary = (parts: readonly ToolPart[], recovered: boolean): st
         ]
           .filter(Boolean)
           .join(' · ')
-  return failed > 0 && !recovered ? `${head} · ${failed} failed` : head
+  return [head, ...runOutcome(parts, false, recovered)].join(' · ')
 }
 
 export const progressLine = (
