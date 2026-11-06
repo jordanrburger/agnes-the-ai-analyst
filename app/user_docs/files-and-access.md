@@ -170,6 +170,19 @@ library, a knowledge base), not a whole site with everyone's working files.
 
 ## Who can read a file
 
+There are three ways to bring files in, and each one decides access in its
+own way:
+
+| Way | Who decides who reads a file | Good for |
+|---|---|---|
+| Upload the files yourself | You, by sharing the collection | A few files, or files from anywhere |
+| Connect a SharePoint folder, read model *Collection* | An admin, by sharing the collection. SharePoint permissions are not used | Folders that every reader may read in full, such as policies or a handbook |
+| Connect a SharePoint folder, read model *Document* | SharePoint: people see the documents they can open there. The collection is shared with *Everyone* | Folders whose documents have different audiences |
+
+The read model is one setting for the whole instance, chosen by an admin. The
+*Document* model needs every reader to sign in with Microsoft. See
+[Which read model to choose](/documentation/admin-sharepoint#which-read-model-to-choose).
+
 **A collection you create is private to you** until you share it (an
 instance can be set to share collections that admins create with *Everyone*
 from the start). You, the
