@@ -240,9 +240,6 @@ DATABASE_URL=... alembic upgrade heads
 # Downgrade to a release's revision set (never `alembic downgrade -1`)
 DATABASE_URL=... python scripts/ops/alembic_downgrade.py --target-ref <tag> --dry-run
 
-# Generate offline SQL (for DBA review)
-DATABASE_URL=... alembic upgrade heads --sql > /tmp/up.sql
-
 # Autogenerate a fresh revision from a model change
 DATABASE_URL=... alembic revision --autogenerate -m "your message"
 # (then hand-review the file in migrations/versions/)
