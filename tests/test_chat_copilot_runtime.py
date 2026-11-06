@@ -1896,9 +1896,12 @@ async def test_copilot_prepares_idle_without_a_question_and_revalidates_dispatch
             queue, tmp_path, diagnostics=diagnostics, fast_conversation=case in {"fast", "fast_resume"}
         )
     )
+    prepared = asyncio.create_task(created.wait())
     try:
-        async with asyncio.timeout(2):
-            await created.wait()
+        completed, _ = await asyncio.wait({task, prepared}, return_when=asyncio.FIRST_COMPLETED)
+        if task in completed:
+            await task
+        assert created.is_set()
         assert sent == []
         assert stopped.is_set() is False
         first = opened[0][1]
@@ -2107,9 +2110,11 @@ async def test_copilot_prepares_idle_without_a_question_and_revalidates_dispatch
     finally:
         release.set()
         metadata_release.set()
+        if not prepared.done():
+            prepared.cancel()
         if not task.done():
             task.cancel()
-        await asyncio.gather(task, return_exceptions=True)
+        await asyncio.gather(task, prepared, return_exceptions=True)
 
 
 @pytest.mark.anyio
