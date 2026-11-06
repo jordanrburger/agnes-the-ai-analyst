@@ -29,6 +29,7 @@ _INDIRECTION = re.compile(
     re.IGNORECASE,
 )
 _SEGMENT_BREAK = re.compile(r"[\n|;&]")
+_AGNES_WORD = re.compile(r"\bagnes\b", re.IGNORECASE)
 _AGENT_WORD = re.compile(r"\bagents?\b", re.IGNORECASE)
 _DELETE_WORD = re.compile(r"\b(delete|rm|remove)\b", re.IGNORECASE)
 _QUOTING = re.compile(r"[\\'\"]")
@@ -120,7 +121,10 @@ def _normalized(text: str) -> str:
 
 
 def _deletes_agent(text: str) -> bool:
-    return any(_AGENT_WORD.search(part) and _DELETE_WORD.search(part) for part in _SEGMENT_BREAK.split(text))
+    return any(
+        _AGNES_WORD.search(part) and _AGENT_WORD.search(part) and _DELETE_WORD.search(part)
+        for part in _SEGMENT_BREAK.split(text)
+    )
 
 
 def _mentions_critical(text: str) -> bool:
@@ -154,8 +158,9 @@ def is_critical(tool: Any, arguments: dict | None, command: Any = None) -> bool:
     if args is None:
         return sharing
     try:
-        first_party = _first_party_name(tool)
-        return _reaches_everyone(name, args, _everyone_names()) or (sharing and first_party not in _NARROW_SHARE_TOOLS)
+        return _reaches_everyone(name, args, _everyone_names()) or (
+            sharing and _first_party_name(tool) not in _NARROW_SHARE_TOOLS
+        )
     except Exception:
         logger.debug("approval level: classification lookup failed; treating the call as critical", exc_info=True)
         return True
