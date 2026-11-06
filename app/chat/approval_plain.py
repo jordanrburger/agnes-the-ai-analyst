@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Callable
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 SWITCH = "plain_approval_cards"
 
@@ -85,7 +88,24 @@ def split_tool(tool: str | None) -> tuple[str, str | None, str]:
     if "." in name:
         source, _, bare = name.partition(".")
         return "connected", source, bare
-    return "agnes", None, name
+    return _resolve_flat_name(name)
+
+
+def _resolve_flat_name(name: str) -> tuple[str, str | None, str]:
+    try:
+        from app.api.mcp.foundation_tools import is_reserved_tool_name
+        from app.chat.tool_approvals import _passthrough_index
+
+        sources = {t["source_name"] for t in _passthrough_index() if t["exposed_name"] == name}
+        reserved = is_reserved_tool_name(name)
+    except Exception:
+        logger.debug("plain approval sentence: passthrough lookup failed for %s", name, exc_info=True)
+        return "connected", None, name
+    if not sources:
+        return "agnes", None, name
+    if len(sources) == 1 and not reserved:
+        return "connected", next(iter(sources)), name
+    return "connected", None, name
 
 
 def _source_label(source: str | None) -> str | None:
@@ -150,15 +170,16 @@ def _bash(args: dict, _source: str | None) -> Described:
 
 
 def _send_message(args: dict, source: str | None) -> Described:
-    service = _source_label(source) or "Slack"
+    service = _source_label(source)
     target = _arg(args, "channel", "channel_id", "channel_name", "to", "recipient", "user", "user_id")
     text = _arg(args, "text", "message", "body", "content", "markdown_text")
-    s = _Sentence().strong(f"Send a {service} message")
+    headline = f"Send a {service} message" if service else "Send a message"
+    s = _Sentence().strong(headline)
     if target:
         s.text(" to ").text(_bounded(target, 60))
     if text:
         s.text(": ").quoted(text)
-    return f"Send a {service} message", s
+    return headline, s
 
 
 def _create_agent(args: dict, _source: str | None) -> Described:

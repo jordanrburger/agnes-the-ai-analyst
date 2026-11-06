@@ -6940,7 +6940,13 @@ class ChatManager:
                         logger.warning("approval preview failed for session %s", live.chat_id, exc_info=True)
                         frame.pop("arguments", None)
                 if approval_plain.enabled():
-                    approval_plain.attach_plain_preview(frame, plain_arguments)
+                    try:
+                        if str(frame.get("tool") or "").startswith("mcp__"):
+                            await asyncio.to_thread(approval_plain.attach_plain_preview, frame, plain_arguments)
+                        else:
+                            approval_plain.attach_plain_preview(frame, plain_arguments)
+                    except Exception:
+                        logger.warning("plain approval sentence failed for session %s", live.chat_id, exc_info=True)
             if frame.get("type") == "confirmation_required":
                 # Same "is a human actually watching" question as the
                 # approval/question gate above: the runner's tool-budget note

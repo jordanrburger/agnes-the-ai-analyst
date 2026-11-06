@@ -18,8 +18,8 @@ Every tool gets a sentence, including tools from services your organization conn
 without its own wording is described by its name and its main details. Long values are cut
 short on the card, and passwords, tokens and other secrets are never quoted.
 
-The exact call the agent wants to make is folded under **Details** on the card. Open it when
-you want to see every value before you allow it.
+The call the agent wants to make is folded under **Details** on the card, with secrets hidden.
+A very long call is shortened there too.
 
 Choose **Allow** to let the agent go ahead, or **Deny** to stop it. Nothing happens until you
 answer.

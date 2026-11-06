@@ -2045,8 +2045,14 @@ def _sentence(card: dict) -> str:
 
 
 def test_every_tool_gets_a_plain_sentence_with_the_raw_call_kept(tmp_path, monkeypatch):
+    from app.chat import tool_approvals
     from app.chat.approval_plain import VALUE_MAX_CHARS
 
+    monkeypatch.setattr(
+        tool_approvals,
+        "_passthrough_index",
+        lambda: [{"source_name": "slack", "exposed_name": "slack_send_message"}],
+    )
     long_text = "Q3 numbers are in.\n" + "x" * 400
     card = _plain_card(
         tmp_path,
@@ -2090,6 +2096,17 @@ def test_a_tool_without_its_own_wording_is_named_with_its_main_arguments():
     assert sentence == "Run job in Keboola: name “Nightly load”, config id “123”, and 2 more details."
     spoofed = build_plain_preview("mcp__other__Bash", {"command": "ls"})
     assert "".join(part["text"] for part in spoofed["sentence"]) == "Bash in Other: command “ls”."
+
+
+def test_a_flat_host_name_is_worded_for_the_connected_source_that_exposes_it(monkeypatch):
+    from app.chat import tool_approvals
+    from app.chat.approval_plain import build_plain_preview
+
+    monkeypatch.setattr(
+        tool_approvals, "_passthrough_index", lambda: [{"source_name": "telegram", "exposed_name": "send_message"}]
+    )
+    preview = build_plain_preview("mcp__agnes-foundation__send_message", {"chat_id": "42", "text": "hi"})
+    assert "".join(part["text"] for part in preview["sentence"]) == "Send a Telegram message: “hi”."
 
 
 def test_plain_sentences_stay_off_while_the_switch_is_off(tmp_path, monkeypatch):
