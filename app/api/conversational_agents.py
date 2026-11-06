@@ -280,7 +280,7 @@ def create_from_conversation(
         if agent is None or agent.get("deleted_at") is not None or agent.get("owner_user_id") != owner_id:
             raise _err("agent_no_longer_available")
         response.status_code = 200
-        return {**result, "created": False}
+        return {**result, "web_url": _web_url(result["url"]), "created": False}
     lease = {"claim": saved["claim"]}
     with _released_on_failure(replay, key, owner_id, witness["agent_id"], lease):
         operation_agent_id = result["agent_id"]
