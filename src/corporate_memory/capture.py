@@ -269,7 +269,7 @@ def _repo(repo_factory: Callable[[], Any] | None) -> Any:
         return None
 
 
-def _analyst_mark_held(record: ConversationRecord) -> AbstractContextManager[bool]:
+def analyst_mark_held(record: ConversationRecord) -> AbstractContextManager[bool]:
     if record.source != ANALYST_SOURCE or not record.user_id:
         return nullcontext(False)
     try:
@@ -374,7 +374,7 @@ def capture_signals(
         )
     row_model = extractor_model(extractor) or model
     try:
-        with _analyst_mark_held(record) as private:
+        with analyst_mark_held(record) as private:
             if private:
                 logger.info("memory-signals: %s/%s is private, storing nothing", record.source, record.thread_id)
                 return CaptureStatus.STALE
@@ -430,16 +430,19 @@ def _store_personal(
 ) -> None:
     try:
         if personal:
-            repo.record_personal_signals(
-                source=record.source,
-                thread_id=record.thread_id,
-                conversation_end=record.conversation_end,
-                prompt_version=prompt_version,
-                rows=[
-                    {**draft.to_row(record, model=model), "content_hash": content_hash(draft.statement)}
-                    for draft in personal
-                ],
-            )
+            with analyst_mark_held(record) as private:
+                if private:
+                    return
+                repo.record_personal_signals(
+                    source=record.source,
+                    thread_id=record.thread_id,
+                    conversation_end=record.conversation_end,
+                    prompt_version=prompt_version,
+                    rows=[
+                        {**draft.to_row(record, model=model), "content_hash": content_hash(draft.statement)}
+                        for draft in personal
+                    ],
+                )
     except Exception:
         logger.exception("personal-capture: storing failed for %s/%s", record.source, record.thread_id)
         return
@@ -459,15 +462,18 @@ def _record_incomplete(
     failed: int,
     transient: bool = False,
 ) -> CaptureStatus:
-    status = repo.record_incomplete(
-        source=record.source,
-        thread_id=record.thread_id,
-        conversation_end=record.conversation_end,
-        prompt_version=prompt_version,
-        knowledge_signals=[ref.to_dict() for ref in refs if ref.kind != PERSONAL_KIND],
-        max_attempts=MAX_CAPTURE_ATTEMPTS,
-        count_attempt=failed > 0 and not transient,
-    )
+    with analyst_mark_held(record) as private:
+        if private:
+            return CaptureStatus.STALE
+        status = repo.record_incomplete(
+            source=record.source,
+            thread_id=record.thread_id,
+            conversation_end=record.conversation_end,
+            prompt_version=prompt_version,
+            knowledge_signals=[ref.to_dict() for ref in refs if ref.kind != PERSONAL_KIND],
+            max_attempts=MAX_CAPTURE_ATTEMPTS,
+            count_attempt=failed > 0 and not transient,
+        )
     logger.warning(
         "memory-signals: degraded run for %s/%s (%d skipped, %d failed%s); keeping the previously stored set, "
         "capture is %s",

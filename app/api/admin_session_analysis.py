@@ -1257,8 +1257,16 @@ def reextract(
     )
     if source == "analyst" and not _feeds_memory(thread_id):
         facets = replace(facets, knowledge_signals=())
+    from src.corporate_memory.capture import analyst_mark_held
+
     repo = _repo()
-    if not repo.upsert(facets.to_row()):
+    with analyst_mark_held(record) as private:
+        stored = not private and repo.upsert(facets.to_row())
+    if private:
+        raise HTTPException(
+            status_code=409, detail="the conversation was marked private during re-extraction; nothing was stored"
+        )
+    if not stored:
         raise HTTPException(
             status_code=409,
             detail=(
