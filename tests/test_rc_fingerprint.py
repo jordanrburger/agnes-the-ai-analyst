@@ -123,16 +123,19 @@ def test_compare_ignores_keys_unknown_on_either_release(tmp_path):
 
 
 def test_compare_sees_a_locked_switch_that_differs_and_skips_one_a_release_lacks(tmp_path, capsys):
-    def write(name: str, locked: dict) -> Path:
+    def write(name: str, switches: dict) -> Path:
         out = tmp_path / f"{name}.json"
         out.write_text(
-            json.dumps({"build_tag": name, "profile": {"in_sync": True}, "leaves": {}, "locked_switches": locked})
+            json.dumps({"build_tag": name, "profile": {"in_sync": True}, "leaves": {}, "switches": switches})
         )
         return out
 
-    baseline = write("baseline", {"data_apps": True})
-    newer = write("newer", {"data_apps": True, "only_on_newer": False})
-    drifted = write("drifted", {"data_apps": False})
+    locked_on = {"effective": True, "locked": True}
+    baseline = write("baseline", {"data_apps": locked_on, "news": {"effective": True, "locked": False}})
+    newer = write(
+        "newer", {"data_apps": locked_on, "news": {"effective": False, "locked": False}, "only_new": locked_on}
+    )
+    unlocked = write("unlocked", {"data_apps": {"effective": False, "locked": False}})
     assert fp.main(["compare", str(baseline), str(newer)]) == fp.EXIT_EQUAL
-    assert fp.main(["compare", str(baseline), str(drifted)]) == fp.EXIT_DIFFERENT
+    assert fp.main(["compare", str(baseline), str(unlocked)]) == fp.EXIT_DIFFERENT
     assert "differs: locked_switch.data_apps" in capsys.readouterr().out
