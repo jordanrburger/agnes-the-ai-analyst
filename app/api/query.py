@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, TypeAdapter, field_validator
 from starlette.concurrency import run_in_threadpool
 
+from app.api import app_query_cache
 from app.api.access_policy_http import assert_no_empty_policy_mapping
 
 # Imported at module level so tests can monkeypatch via
@@ -31,7 +32,6 @@ from app.auth.access import is_unrestricted_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.auth.super_admin import can_read_audit_log, can_read_transcripts, reads_transcript_derived
-from app.api import app_query_cache
 from app.instance_config import get_value
 from app.serialization import AgnesJSONResponse
 from connectors.bigquery.access import (
@@ -44,6 +44,7 @@ from connectors.bigquery.access import (
 )
 from connectors.bigquery.labels import job_labels_for
 from connectors.internal.access import (
+    InternalQueryBusy,
     SHARED_USAGE_TABLE_IDS,
     InternalAccessError,
     execute_internal_query,
@@ -70,10 +71,14 @@ from src.duckdb_sql_lexer import DuckdbLexed, duckdb_lex
 from src.googlesql_lexer import googlesql_hidden_spans
 from src.orchestrator_security import escape_sql_string_literal
 from src.query_deadline import QueryCancellation, arm_query_deadline, cancelled_by, interrupted_reason
-from src.query_error_hints import column_not_found_hint, unregistered_table_hint
+from src.query_error_hints import (
+    column_not_found_hint,
+    missing_table_name,
+    unregistered_table_hint,
+    without_catalog_suggestion,
+)
 from src.rbac import _credential_surface, get_accessible_tables, require_table_access
 from src.registry_view_name import view_name_for_registry_row
-from src.result_rows import arrow_rows, cursor_rows, iter_rows, max_result_bytes
 from src.remote_engines import (
     SQL_RESERVED_NAMES,
     TABLE_REF_PREFIX_RE,
@@ -89,6 +94,8 @@ from src.repositories import (
     audit_repo,
     table_registry_repo,
 )
+from src.request_memo import request_memo
+from src.result_rows import arrow_rows, cursor_rows, iter_rows, max_result_bytes
 from src.semantic.execution_category import CategorizedHTTPException, execution_failure_category
 from src.source_access import bq_references
 from src.source_access.refusals import SHARED_IDENTITY_HINT, SourceAccessRefusal
@@ -948,7 +955,9 @@ def _execute_internal_statement(
     if isinstance(user, PRINCIPAL_TYPES):
         filter_user = {"id": "session.none", "email": "session.none@internal"}
 
-    def _refused(refusal: str, detail: str, *, error: str | None = None) -> HTTPException:
+    def _refused(
+        refusal: str, detail: str, *, error: str | None = None, status_code: int = 400, headers: dict | None = None
+    ) -> HTTPException:
         params: dict[str, object] = {
             "internal_tables": internal_refs,
             "is_admin": is_admin,
@@ -970,10 +979,10 @@ def _execute_internal_statement(
             action=_audit_action(plan_only, "query.internal"),
             resource=resource[:256],
             params=params,
-            result="error.400",
+            result=f"error.{status_code}",
             client_kind=client_kind_from_user(user),
         )
-        return HTTPException(status_code=400, detail=detail)
+        return HTTPException(status_code=status_code, detail=detail, headers=headers)
 
     try:
         columns, rows, truncated = execute_internal_query(
@@ -988,15 +997,23 @@ def _execute_internal_statement(
             shared_tables=frozenset(shared_refs),
             withhold_transcript_derived=internal_transcript_derived_withheld(user, conn),
             withhold_transcript_columns=not reads_transcript_derived(user, conn),
+            reads_transcripts=internal_reads_transcripts(user, conn),
             plan_only=plan_only,
         )
     except InternalAccessError as exc:
         raise _refused("internal_access", f"Internal query rejected: {exc}")
+    except InternalQueryBusy as exc:
+        raise _refused(
+            "internal_busy",
+            f"Internal query rejected: {exc}",
+            status_code=429,
+            headers={"Retry-After": str(exc.retry_after_s)},
+        ) from exc
     except duckdb.InterruptException as exc:
         interrupted = f"Query error: {interrupted_reason()}"
         raise _refused("interrupted", interrupted, error=interrupted) from exc
     except duckdb.Error as exc:
-        raise _refused("duckdb_error", f"DuckDB error: {exc}")
+        raise _refused("duckdb_error", f"DuckDB error: {without_catalog_suggestion(str(exc))}")
     return columns, rows, truncated, is_admin, _internal_row_scope(scoped_refs, shared_refs)
 
 
@@ -1070,6 +1087,10 @@ def internal_rows_shared(user, table_id: str, conn) -> bool:
 
 def internal_transcript_derived_withheld(user, conn) -> bool:
     return is_unrestricted_admin(user, conn) and not can_read_transcripts(user["id"], conn)
+
+
+def internal_reads_transcripts(user, conn) -> bool:
+    return is_unrestricted_admin(user, conn) and can_read_transcripts(user["id"], conn)
 
 
 def _usage_visible_to(user) -> bool:
@@ -3089,7 +3110,8 @@ def run_catalog_query(
         # exist" with no path forward. Surface a materialize-aware hint
         # instead of DuckDB's bare error.
         msg = interrupted_reason() if isinstance(e, duckdb.InterruptException) else str(e)
-        helpful = _materialized_hint_for_query_error(conn, request.sql, msg)
+        helpful = _materialized_hint_for_query_error(analytics, request.sql, msg, allowed)
+        msg = _query_error_for_caller(msg, allowed)
         if helpful is None:
             # Neither shape below hides or replaces DuckDB's own text — an
             # agent debugging its own SQL still needs the raw diagnostic
@@ -3199,7 +3221,8 @@ def _serialized_query_response(
     cancellation: QueryCancellation,
 ) -> AgnesJSONResponse:
     adapter = _query_response_adapter()
-    body = adapter.validate_python(_execute_query(request, http_request, user, conn, cancellation))
+    with request_memo():
+        body = adapter.validate_python(_execute_query(request, http_request, user, conn, cancellation))
     return AgnesJSONResponse(adapter.dump_python(body, mode="json", by_alias=True))
 
 
@@ -3215,6 +3238,8 @@ def _execute_query(
     conn: duckdb.DuckDBPyConnection,
     cancellation: QueryCancellation,
 ) -> QueryResponse | QueryDryRunResponse:
+    _gate_channel_data_use(user, request.sql)
+
     def execute() -> QueryResult:
         return run_catalog_query(
             request.sql,
@@ -3237,6 +3262,7 @@ def _execute_query(
         result = app_query_cache.run_for_app(request.sql, request.limit, app_scope, execute, solo=execute_unshared)
     if result.dry_run_report is not None:
         return result.dry_run_report
+    _record_channel_data_call(user, request.sql, len(result.rows))
     return QueryResponse(
         columns=result.columns,
         rows=result.rows,
@@ -3249,23 +3275,41 @@ def _execute_query(
     )
 
 
+def _gate_channel_data_use(user: object, sql: str) -> None:
+    from src.chat_channels.guard_rail_gate import gate_data_tool
+
+    gate_data_tool(user, "query", {"sql": sql}, description="A SQL query over the tables this member can read.")
+
+
+def _record_channel_data_call(user: object, sql: str, row_count: int) -> None:
+    from app.auth.session_principal import ChannelPrincipal
+
+    if not isinstance(user, ChannelPrincipal):
+        return
+    try:
+        from src.chat_channels.contributions import record_data_call
+        from src.repositories import chat_channel_repo
+
+        channel = chat_channel_repo().get_channel(user.channel_id)
+        if channel is not None:
+            record_data_call(
+                channel,
+                turn_id=user.turn_id,
+                actor_user_id=user.actor_user_id,
+                tool="query",
+                arguments={"sql": sql},
+                result=f"{row_count} rows",
+            )
+    except Exception:
+        logger.warning("channel data use not recorded for turn %s", user.turn_id, exc_info=True)
+
+
 def _materialized_hint_for_query_error(
-    conn: duckdb.DuckDBPyConnection,
+    analytics: duckdb.DuckDBPyConnection,
     sql: str,
     error_msg: str,
+    allowed,
 ) -> str | None:
-    """Return a materialize-aware error message if the failed query
-    references a registry row whose `query_mode='materialized'` and which
-    has no master view in analytics.duckdb yet, OR ``None`` to fall back
-    to DuckDB's raw error.
-
-    The detection scans each materialized row's id/name against the SQL
-    text; a hit means the operator picked a name that exists in the
-    registry but isn't queryable in this instance. The hint is the same
-    in both arms of the OR — it tells them what the table needs and what
-    they can do today (`agnes pull` or query `bq."dataset"."table"`
-    directly using the bucket/source_table from the registry row).
-    """
     # Cheap fast-path — only inspect the registry when DuckDB's error
     # actually mentions a missing table. Avoids registry round-trip on
     # every parse/cast/permission failure.
@@ -3279,7 +3323,15 @@ def _materialized_hint_for_query_error(
         # Registry read failed for whatever reason — don't compound the
         # error response by hiding the original DuckDB message.
         return None
-    sql_l = sql.lower()
+    if allowed is not None:
+        allowed_ids = set(allowed)
+        rows = [r for r in rows if r.get("id") in allowed_ids]
+    try:
+        queryable = _relations_in_query_scope(analytics)
+    except Exception:
+        return None
+    rows = [r for r in rows if view_name_for_registry_row(r).lower() not in queryable]
+    missing = (missing_table_name(error_msg) or "").lower()
     for r in rows:
         if (r.get("query_mode") or "") != "materialized":
             continue
@@ -3288,13 +3340,44 @@ def _materialized_hint_for_query_error(
         for cand in candidates:
             if not cand:
                 continue
-            cand_l = str(cand).lower()
-            # Word-boundary-ish check — `\b` doesn't match `.` so
-            # `bq.dataset.cand` would still hit, which is fine for the
-            # hint path (the operator is referring to the same table).
-            if re.search(r"\b" + re.escape(cand_l) + r"\b", sql_l):
+            if _failed_statement_names(str(cand).lower(), missing, sql):
                 return _build_materialized_hint(r)
+    for r in rows:
+        if missing and missing in _registry_row_names(r):
+            return _table_not_ready_message(r)
     return None
+
+
+def _failed_statement_names(candidate: str, missing: str, sql: str) -> bool:
+    if missing:
+        return candidate in {missing, missing.rsplit(".", 1)[-1]}
+    return re.search(r"\b" + re.escape(candidate) + r"\b", _mask_sql_noise(sql).lower()) is not None
+
+
+def _relations_in_query_scope(analytics: duckdb.DuckDBPyConnection) -> set[str]:
+    listed = analytics.execute(
+        "SELECT table_name FROM information_schema.tables "
+        "WHERE table_catalog = current_database() AND table_schema = current_schema()"
+    ).fetchall()
+    return {name.lower() for (name,) in listed}
+
+
+def _registry_row_names(row: dict) -> set[str]:
+    names = {row.get("id"), row.get("name")}
+    if row.get("name"):
+        names.add(view_name_for_registry_row(row))
+    return {str(name).lower() for name in names if name}
+
+
+def _table_not_ready_message(row: dict) -> str:
+    return (
+        f"Table {row.get('id')!r} is registered but not ready to query yet: its data has not reached the query views. "
+        "Try again shortly; if this persists, an admin can check its sync."
+    )
+
+
+def _query_error_for_caller(error_msg: str, allowed) -> str:
+    return error_msg if allowed is None else without_catalog_suggestion(error_msg)
 
 
 def _build_materialized_hint(row: dict) -> str:
@@ -6821,7 +6904,7 @@ def run_remote_select_to_arrow(
                         status_code=400,
                         detail={
                             "reason": "duckdb_execution_error",
-                            "message": str(exc),
+                            "message": _query_error_for_caller(str(exc), allowed),
                         },
                     ) from exc
 

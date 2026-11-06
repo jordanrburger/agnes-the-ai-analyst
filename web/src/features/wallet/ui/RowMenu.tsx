@@ -5,7 +5,7 @@ export interface RowMenuItem {
   key: string
   label: string
   onSelect: () => void
-  disabled?: boolean
+  pending?: boolean
   danger?: boolean
 }
 
@@ -27,7 +27,7 @@ export function RowMenu({ label, items }: RowMenuProps) {
         {items.map((item) => (
           <DropdownMenu.Item
             key={item.key}
-            disabled={item.disabled}
+            disabled={item.pending}
             style={item.danger ? { color: 'var(--ds-accent-danger-ink)' } : undefined}
             onSelect={item.onSelect}
           >

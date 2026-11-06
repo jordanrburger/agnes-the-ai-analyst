@@ -5,15 +5,11 @@
   },
   "route": {
     "spa": true,
-    "legacy": false,
     "title": "Topic Findings",
     "chrome": "admin",
     "guard": "topic_findings",
     "admin": true,
     "section_tabs": true
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": []
-  }
+  "gate": {}
 }

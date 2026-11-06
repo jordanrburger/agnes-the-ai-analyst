@@ -15,6 +15,10 @@ def _readable(user: Any, artifact: dict | None) -> bool:
     )
 
 
+def readable(user: Any, artifact: dict | None) -> bool:
+    return _readable(user, artifact)
+
+
 def visible_links(repo: Any, user: Any, artifact_id: str) -> dict:
     rows = repo.link_rows(artifact_id)
     out: dict[str, list[dict]] = {"related": [], "references": [], "referenced_by": []}
@@ -108,5 +112,7 @@ def add_related(repo: Any, user: Any, source: dict, ref: str, created_by: str | 
 
 
 def remove_related(repo: Any, source: dict, target_id: str) -> None:
+    if repo.get(target_id) is None:
+        raise ArtifactError("link_not_found", 404, "these artifacts are not linked as related")
     if not repo.remove_related_links(source["id"], target_id):
         raise ArtifactError("link_not_found", 404, "these artifacts are not linked as related")

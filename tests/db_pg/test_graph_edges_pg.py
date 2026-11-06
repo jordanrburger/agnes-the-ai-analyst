@@ -23,6 +23,8 @@ from __future__ import annotations
 
 import datetime as dt
 
+import sqlalchemy as sa
+
 from src.sharepoint_access.scope import read_scope_for_user as _scope
 
 from tests.db_pg.test_graph_read_pg import (  # noqa: F401  (pg_env/repo are fixtures)
@@ -30,6 +32,7 @@ from tests.db_pg.test_graph_read_pg import (  # noqa: F401  (pg_env/repo are fix
     CORPUS_B,
     _agent_principal,
     _dict_user,
+    _make_admin,
     _make_group_with_grant,
     _seed_collection,
     _seed_corpus_file,
@@ -209,6 +212,56 @@ def test_edges_endpoint_type_and_id_filters_narrow_in_sql(pg_env, repo):
 
     by_src_type = repo.edges(_scope(rex), edge_type="in_industry", src_type="client", dst_id=ids["i1"])
     assert [e["id"] for e in by_src_type["edges"]] == [ids["e_c1_i1"]]
+
+
+def test_edges_pinned_read_is_the_unpinned_read_limited_to_the_pin(pg_env, repo):
+    _seed_two_collections()
+    ids = _seed_g1_graph(repo)
+    c1 = ids["c1"]
+
+    def _into_new_industry(corpus, file_id):
+        industry = repo.create_node(type="industry")
+        _claim(repo, fact_id=industry, quote="An industry.")
+        edge = repo.create_edge(src=c1, type="in_industry", dst=industry)
+        _claim(repo, edge_id=edge, corpus=corpus, file_id=file_id, quote="c1 in an industry.")
+        return edge, industry
+
+    hidden, hidden_dst = _into_new_industry(CORPUS_B, "cf_b1")
+    withheld, withheld_dst = _into_new_industry(CORPUS_A, "cf_a1")
+    revealed, revealed_dst = _into_new_industry(CORPUS_B, "cf_b1")
+    for edge, verdict in ((withheld, "wrong"), (revealed, "revealed")):
+        repo.upsert_correction(
+            subject_kind="edge",
+            subject_id=edge,
+            natural_keys={"aliases": []},
+            verdict=verdict,
+            reason="test",
+            decided_by="uploader1",
+        )
+
+    _make_admin("root")
+    callers = (
+        (_reader(pg_env, "alice", CORPUS_A), {ids["e_c1_i1"], revealed}),
+        (_dict_user("root"), {ids["e_c1_i1"], hidden, revealed}),
+    )
+    repo.rebuild_collection_stats([CORPUS_A, CORPUS_B])
+
+    for _ in ("membership path", "fallback path once the stats are empty"):
+        for caller, visible in callers:
+            scope = _scope(caller)
+            whole = repo.edges(scope, edge_type="in_industry")["edges"]
+            pinned = repo.edges(scope, edge_type="in_industry", src_id=c1)["edges"]
+            assert pinned == [e for e in whole if e["src"] == c1]
+            assert {e["id"] for e in pinned} == visible
+            for dst in (hidden_dst, withheld_dst, revealed_dst, ids["i1"]):
+                by_dst = repo.edges(scope, edge_type="in_industry", dst_id=dst)["edges"]
+                assert by_dst == [e for e in whole if e["dst"] == dst]
+            extended = repo.edges(
+                scope, edge_type="owned_by", src_id=c1, extend_edge_type="in_industry", extend_from="src"
+            )
+            assert {e["id"] for e in extended["edges"] if e["type"] == "in_industry"} == visible
+        with pg_env.begin() as conn:
+            conn.execute(sa.text("DELETE FROM graph_collection_stats"))
 
 
 def test_edges_truncation_flag_is_the_callers_own_shortfall_never_a_grant_oracle(pg_env, repo):

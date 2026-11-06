@@ -6,10 +6,11 @@ every pull request) and for humans. The project conventions live in
 [`CONTRIBUTING.md`](CONTRIBUTING.md); this file names the rules a review must
 check on every diff and what counts as a violation.
 
-Report every violation in sections 1-6 and 8 below as a **bug**, with the `file:line`
-of the added line. Each one blocks the merge. Section 7 is advice: post it as a
-suggestion, never as a bug. Judge only lines the pull request adds or
-changes — never flag code the diff does not touch.
+Report every violation in sections 1-6 and 8-9 below as a **bug**, with the `file:line`
+of the added line (for section 9, cite the PR body's `Ticket` section).
+Each one blocks the merge. Section 7 is advice: post it as a
+suggestion, never as a bug. For code findings, judge only lines the pull
+request adds or changes — never flag code the diff does not touch.
 
 ## How to run a review: everything in the first pass
 
@@ -180,7 +181,7 @@ code is not precedent
 | Gating a new feature | a rollout `Switch` (`purpose="rollout"`, `default=False`, `issue`, `introduced`) read with `switch_value` | a feature reachable with no switch, a `get_value` pair, a switch with no `issue` |
 | An MCP tool | `app/api/mcp/foundation_tools.py` + `FOUNDATION_TOOL_NAMES` | a tool added to one transport module |
 | A change to a page still on Jinja | extend `base_page.html` or `base_ds.html`, `--ds-*` tokens | `base.html`, a raw `#hex`, `var(--primary)`, a brand-new Jinja page (a new page is React, decision D1) |
-| A React SPA page (`web/`) | a `web/src/patterns/` archetype with its slots filled from the catalogue (`web/src/patterns/README.md`); a list toolbar of view tabs, search, one Filter menu and one Display menu (D22), on an `IndexPage` that supplies the frame, table, group rows, quiet row actions, details panel and dialogs (D31); header actions as at most one `secondaryAction`, the `primaryAction` (one New menu when several things can be created), then the ⋯ `menu`; a new page `"legacy": false`; a flipped or staged page changes both heads (the `mirror` record in `web/pages/<page>.json`) | a one-off layout component next to the route, a `@keboola/design` import in a route file, a feature-built filter bar, table frame, details drawer, dialog chrome or name cell (D31), an `IndexPage` sections list for kinds that share columns, a `Modal`/`Sheet`/`AlertModal`/`FullScreenModal` import in a feature or route, a new `bespoke.json` route, a `Select` used as a list filter, stat cards or a segmented control that pick records, a sort `Select` or clickable column headers, an action in the toolbar, a row of more than two visible header buttons or the free-form header `actions` slot, a new page stylesheet (decision D17), a new global file under `app/web/static/css\|js/` |
+| A React SPA page (`web/`) | a `web/src/patterns/` archetype with its slots filled from the catalogue (`web/src/patterns/README.md`); a list toolbar of view tabs, search, one Filter menu and one Display menu (D22), on an `IndexPage` that supplies the frame, table, group rows, quiet row actions, details panel and dialogs (D31); header actions as at most one `secondaryAction`, the `primaryAction` (one New menu when several things can be created), then the ⋯ `menu` | a one-off layout component next to the route, a `@keboola/design` import in a route file, a feature-built filter bar, table frame, details drawer, dialog chrome or name cell (D31), an `IndexPage` sections list for kinds that share columns, a `Modal`/`Sheet`/`AlertModal`/`FullScreenModal` import in a feature or route, a new `bespoke.json` route, a `Select` used as a list filter, stat cards or a segmented control that pick records, a sort `Select` or clickable column headers, an action in the toolbar, a row of more than two visible header buttons or the free-form header `actions` slot, a new page stylesheet (decision D17), a new global file under `app/web/static/css\|js/` |
 | A card's corner, or a hover, selected, focus or disabled state (decision D21) | `--ds-radius-card` on every card (`--ds-radius-2xl` on a modal card); `--ds-state-hover` / `--ds-state-pressed`; `--ds-state-selected-*`; `--ds-focus-outline`; `--ds-disabled-opacity` | a literal or other radius step on a card; a hover painted with a fixed grey (`--ds-surface-dim`, `--ds-surface-sunken`, `--border-light`) or a hand-mixed wash; a neutral control that turns blue (`--ds-primary-light`, a `--ds-primary` mix) on hover |
 | A button's style (decision D23) | `primary` for the one main action, `secondary` for every other visible action, `invisible` for quiet controls and for Cancel in a dialog or panel, `danger` for a button that deletes or revokes; on Jinja the same through `ds.button`, with `ghost` for Cancel | `variant="outline"`; a Cancel styled as `secondary` or `primary`; a second `primary` beside the main action; page CSS restyling `.btn-*` or a `Button` |
 | A list, picker or other web UI surface a UX principle covers | the shared pattern, honouring every accepted principle in `.claude/rules/ux-principles.md` (entries in `docs/ux-principles/`) | an added list or picker that violates an accepted principle: a bug when its entry enforces it on that surface, advisory when the entry says `review only`. A diff that fixes a UX problem on one page that would plausibly recur elsewhere gets an advisory suggestion to register a principle, never a requirement |
@@ -214,8 +215,9 @@ this rule. Rules: [`docs/c4/README.md`](docs/c4/README.md).
 
 **Rule.** A new feature (as `CLAUDE.md` defines it: something a user, admin or
 agent can newly see or use, or a changed behaviour of an existing capability;
-not a bug or security fix, copy, refactor, tooling, test or docs change) is
-gated by a `Switch` in `app/switches.py` with `purpose="rollout"`,
+not a bug or security fix, copy, refactor, tooling, test or docs change, nor
+an additive low-risk improvement whose PR description says why it needs no
+switch) is gated by a `Switch` in `app/switches.py` with `purpose="rollout"`,
 `default=False`, an `issue` and an `introduced` date, and its code path is
 unreachable while the switch is off. When in doubt, it is a feature.
 Full text: [`CONTRIBUTING.md` → "New features ship behind a rollout switch"](CONTRIBUTING.md#new-features-ship-behind-a-rollout-switch).
@@ -303,3 +305,27 @@ details: [`docs/container-images.md`](docs/container-images.md).
   overrides at their own registry;
 - a reference listed in `docs/container-images.md` → *References that still
   break the rule* that the diff does not touch.
+
+## 9. An agent-created PR identifies its ticket or explains the exception
+
+**Rule.** Before creating a PR, including a draft, an agent resolves its
+ticket with the user when the task does not establish it. An agent-created
+PR's `## Ticket` section contains the full Linear ticket link or, in place
+of that link, `No ticket — <specific reason for the exception>`.
+Full text: [PR ticket requirement](CONTRIBUTING.md#pr-ticket-requirement).
+
+**Flag:**
+
+- a missing or empty `Ticket` section, or one still containing template
+  instructions;
+- `N/A`, a bare "no ticket" or "hotfix" label, or a reason that only says
+  no ticket exists instead of explaining why the PR must proceed without it;
+- a ticket or exception reason present only elsewhere in the body, a
+  comment, the branch name or the chat;
+- a GitHub issue reference used in place of the required Linear link or
+  exception reason.
+
+Cite the PR body's `Ticket` section for these metadata findings. Judge the
+explanation using the available task and PR context; do not invent urgency
+or claim the agent skipped asking the user without evidence. An agent
+opening a PR through a bot account still follows this rule.

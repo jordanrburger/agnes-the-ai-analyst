@@ -17,6 +17,8 @@ import type {
   Stage,
   UnbackedProposal,
 } from './types'
+import { pluralize } from '../../patterns/pluralize'
+import { formatUsd } from '../../patterns/numberFormat'
 
 export const WINDOWS = [7, 14, 30] as const
 
@@ -44,7 +46,7 @@ export function percent(value: number | null | undefined): string {
 }
 
 export function money(value: number): string {
-  return `$${value.toFixed(2)}`
+  return formatUsd(value)
 }
 
 export function slice<T, R>(query: QueryLike<T>, pick: (data: T) => R[]): QueryLike<R[]> {
@@ -53,6 +55,7 @@ export function slice<T, R>(query: QueryLike<T>, pick: (data: T) => R[]): QueryL
     isPending: query.isPending,
     isError: query.isError,
     error: query.error,
+    refetch: query.refetch,
   }
 }
 
@@ -131,7 +134,7 @@ export function signalCounts(record: Record<string, number>): Count[] {
 }
 
 function conversations(n: number): string {
-  return n === 1 ? '1 conversation' : `${n} conversations`
+  return pluralize(n, 'conversation')
 }
 
 export function captureCounts(captures: CaptureHealth): Count[] {

@@ -24,6 +24,9 @@ REMOTE_TESTS_PREFIX = "tests/remote/"
 OUTSIDE_KNOWN_NOTE = " (fails outside its known issue; the baseline did not pass, it failed only the known way)"
 TRACKED_ENTRY_KEYS = ("issue", "note", "match")
 TRACKER_ID = re.compile(r"^(?:TEAG-[1-9][0-9]*|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*)$")
+UI_PAGES_ID = re.compile(
+    r"^(?P<base>(?:.*/)?ui/test_pages\.py::[^\[]+)\[(?P<browser>[a-z]+)-(?P<width>[0-9]+)-(?P<page>.+)\]$"
+)
 INFO_LINE = "Informational: this regression never blocks the release."
 
 
@@ -112,6 +115,27 @@ def parse_junit(path: Path) -> list[Case]:
         else:
             cases.append(Case(nid, "passed"))
     return cases
+
+
+def parse_junit_files(paths: Sequence[Path]) -> list[Case]:
+    cases: list[Case] = []
+    for path in paths:
+        cases.extend(parse_junit(path))
+    return cases
+
+
+def outcomes_by_node(cases: Sequence[Case]) -> dict[str, list[str]]:
+    grouped: dict[str, list[str]] = {}
+    for case in cases:
+        grouped.setdefault(case.node_id, []).append(case.outcome)
+    return grouped
+
+
+def group_key(nid: str) -> tuple[str, str]:
+    match = UI_PAGES_ID.match(nid)
+    if match is None:
+        return nid, ""
+    return f"{match['base']}[{match['page']}]", f"{match['browser']}-{match['width']}"
 
 
 def load_known(path: Path | None) -> dict[str, KnownIssue]:

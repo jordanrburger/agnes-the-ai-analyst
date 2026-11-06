@@ -28,7 +28,12 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
-from src.observability.llm_context import PERSONAL_MEMORY_PURPOSE, PERSONAL_PURPOSES
+from src.observability.llm_context import (
+    COMPLETION_PURPOSE,
+    OWNER_ONLY_PURPOSES,
+    PERSONAL_MEMORY_PURPOSE,
+    PERSONAL_PURPOSES,
+)
 
 #: Columns :meth:`insert_batch` writes, in statement order — exactly
 #: ``LlmCallRecord.to_row()``'s keys (``src/observability/llm_record.py``),
@@ -67,6 +72,7 @@ _COLUMNS: Sequence[str] = (
     "stream_complete",
     "response_truncated",
     "error_reason",
+    "route_hop",
 )
 
 #: Rows per INSERT statement — see ``usage_turns_pg.py``'s identical comment
@@ -83,13 +89,27 @@ _FORMAT_FAILURE_TYPES = ("LLMFormatError", "LLMTruncatedError", "LLMRefusalError
 #: ``ValueError`` before any query is built.
 _PERSONAL_PURPOSES_SQL = ", ".join(f"'{purpose}'" for purpose in sorted(PERSONAL_PURPOSES))
 
+_OWNER_ONLY_PURPOSES_SQL = ", ".join(f"'{purpose}'" for purpose in sorted(OWNER_ONLY_PURPOSES))
+
+_PURPOSE_LABEL = (
+    f"CASE WHEN purpose IN ({_PERSONAL_PURPOSES_SQL}) THEN '{PERSONAL_MEMORY_PURPOSE}' "
+    f"WHEN purpose IN ({_OWNER_ONLY_PURPOSES_SQL}) THEN '{COMPLETION_PURPOSE}' ELSE purpose END"
+)
+
+_ROUTE_PURPOSE = f"CASE WHEN purpose IN ({_OWNER_ONLY_PURPOSES_SQL}) THEN '{COMPLETION_PURPOSE}' ELSE purpose END"
+
 _GROUP_EXPR: dict[str, str] = {
     "workload": "workload",
     "agent": "agent_id",
     "user": "user_id",
     "model": "COALESCE(model_response, model_requested)",
-    "purpose": f"CASE WHEN purpose IN ({_PERSONAL_PURPOSES_SQL}) THEN '{PERSONAL_MEMORY_PURPOSE}' ELSE purpose END",
+    "purpose": _PURPOSE_LABEL,
 }
+
+_TRANSCRIPT_READABLE = (
+    "EXISTS (SELECT 1 FROM chat_sessions WHERE chat_sessions.id = llm_calls.session_id "
+    "AND chat_sessions.knowledge_repository_touched_at IS NULL)"
+)
 
 
 def _decode_priced_as(value: Any) -> dict[str, Any] | None:
@@ -196,6 +216,7 @@ class LlmCallsPgRepository:
         before: datetime | None = None,
         before_id: str | None = None,
         viewer_user_id: str | None = None,
+        viewer_reads_transcripts: bool = False,
     ) -> list[dict[str, Any]]:
         """Detail rows for one turn/session/job/user, newest first.
 
@@ -213,11 +234,19 @@ class LlmCallsPgRepository:
         under load. ``before`` without ``before_id`` keeps the old,
         single-column clause for backward compatibility.
         """
-        clauses: list[str] = ["(purpose IS NULL OR NOT purpose = ANY(:personal_purposes) OR user_id = :viewer)"]
+        clauses: list[str] = [
+            "(purpose IS NULL OR NOT purpose = ANY(:personal_purposes) OR user_id = :viewer)",
+            (
+                "(purpose IS NULL OR NOT purpose = ANY(:owner_only_purposes) OR user_id = :viewer"
+                f" OR (CAST(:reads_transcripts AS BOOLEAN) AND {_TRANSCRIPT_READABLE}))"
+            ),
+        ]
         params: dict[str, Any] = {
             "limit": limit,
             "personal_purposes": sorted(PERSONAL_PURPOSES),
+            "owner_only_purposes": sorted(OWNER_ONLY_PURPOSES),
             "viewer": viewer_user_id,
+            "reads_transcripts": viewer_reads_transcripts,
         }
         if session_id is not None:
             clauses.append("session_id = :session_id")
@@ -277,7 +306,10 @@ class LlmCallsPgRepository:
 
         sql = (
             f"SELECT {expr} AS key, "
-            "COUNT(*) AS calls, "
+            "COUNT(*) FILTER (WHERE status = 'ok') AS calls, "
+            "COUNT(*) FILTER (WHERE status = 'error') AS failed_calls, "
+            "COUNT(*) FILTER (WHERE status = 'incomplete') AS incomplete_calls, "
+            "array_remove(array_agg(DISTINCT error_type) FILTER (WHERE status = 'error'), NULL) AS error_types, "
             "COALESCE(SUM(input_tokens), 0) AS input_tokens, "
             "COALESCE(SUM(output_tokens), 0) AS output_tokens, "
             "COALESCE(SUM(cache_read_tokens), 0) AS cache_read_tokens, "
@@ -296,6 +328,9 @@ class LlmCallsPgRepository:
             for c in _TOKEN_COLUMNS:
                 row[c] = int(row[c])
             row["calls"] = int(row["calls"])
+            row["failed_calls"] = int(row["failed_calls"])
+            row["incomplete_calls"] = int(row["incomplete_calls"])
+            row["error_types"] = sorted(row.get("error_types") or [])
             row["priced_models"] = sorted(row.get("priced_models") or [])
             out.append(row)
         return out
@@ -308,27 +343,132 @@ class LlmCallsPgRepository:
             params["since"] = since
         where = " AND ".join(clauses)
         sql = (
-            "SELECT workload, purpose, COUNT(*) AS calls, "
+            f"SELECT workload, {_ROUTE_PURPOSE} AS purpose, model_requested AS requested, "
+            "COALESCE(model_response, model_requested) AS model, "
+            "COUNT(*) AS calls, "
+            "COUNT(*) FILTER (WHERE status = 'ok') AS ok_calls, "
+            "COUNT(*) FILTER (WHERE status = 'ok' AND route_hop = 'fallback') AS ok_fallback_calls, "
             "COALESCE(SUM(cost_usd), 0) AS cost_usd, "
+            "COALESCE(SUM(cost_usd) FILTER (WHERE route_hop = 'fallback'), 0) AS fallback_cost_usd, "
+            "COALESCE(SUM(input_tokens), 0) AS input_tokens, "
+            "COALESCE(SUM(output_tokens), 0) AS output_tokens, "
+            "COALESCE(SUM(cache_read_tokens), 0) AS cache_read_tokens, "
+            "COALESCE(SUM(cache_creation_tokens), 0) AS cache_creation_tokens, "
+            "COALESCE(SUM(input_tokens) FILTER (WHERE status = 'ok'), 0) AS ok_input_tokens, "
+            "COALESCE(SUM(output_tokens) FILTER (WHERE status = 'ok'), 0) AS ok_output_tokens, "
+            "COALESCE(SUM(cache_read_tokens) FILTER (WHERE status = 'ok'), 0) AS ok_cache_read_tokens, "
+            "COALESCE(SUM(cache_creation_tokens) FILTER (WHERE status = 'ok'), 0) AS ok_cache_creation_tokens, "
             "COALESCE(MAX(input_tokens + cache_read_tokens + cache_creation_tokens), 0) AS max_input_tokens, "
             "COUNT(*) FILTER (WHERE status = 'error' AND error_type = ANY(:format_failure_types)) "
-            "AS format_failures, "
-            "array_remove(array_agg(DISTINCT COALESCE(model_response, model_requested)), NULL) AS models "
-            f"FROM llm_calls WHERE {where} GROUP BY workload, purpose ORDER BY workload, purpose"
+            "AS format_failures "
+            f"FROM llm_calls WHERE {where} "
+            "GROUP BY 1, 2, 3, 4 "
+            "ORDER BY 1, 2, 4"
+        )
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.text(sql), params).mappings().all()
+        folded: dict[tuple[str, str | None], dict[str, Any]] = {}
+        for r in rows:
+            entry = folded.setdefault(
+                (r["workload"], r["purpose"]),
+                {
+                    "workload": r["workload"],
+                    "purpose": r["purpose"],
+                    "calls": 0,
+                    "ok_calls": 0,
+                    "fallbacks": 0,
+                    "cost_usd": 0.0,
+                    "fallback_cost_usd": 0.0,
+                    "max_input_tokens": 0,
+                    "format_failures": 0,
+                    "models": [],
+                    "_by_model": {},
+                },
+            )
+            entry["calls"] += int(r["calls"])
+            entry["ok_calls"] += int(r["ok_calls"])
+            entry["fallbacks"] += int(r["ok_fallback_calls"])
+            entry["cost_usd"] += float(r["cost_usd"])
+            entry["fallback_cost_usd"] += float(r["fallback_cost_usd"])
+            entry["max_input_tokens"] = max(entry["max_input_tokens"], int(r["max_input_tokens"]))
+            entry["format_failures"] += int(r["format_failures"])
+            if r["model"] is not None and r["model"] not in entry["models"]:
+                entry["models"].append(r["model"])
+            requested = r["requested"]
+            if requested is not None:
+                bucket = entry["_by_model"].setdefault(
+                    requested,
+                    {
+                        "model": requested,
+                        "ok_calls": 0,
+                        "ok_fallback_calls": 0,
+                        "input_tokens": 0,
+                        "output_tokens": 0,
+                        "cache_read_tokens": 0,
+                        "cache_creation_tokens": 0,
+                        "ok_input_tokens": 0,
+                        "ok_output_tokens": 0,
+                        "ok_cache_read_tokens": 0,
+                        "ok_cache_creation_tokens": 0,
+                        "cost_usd": 0.0,
+                        "fallback_cost_usd": 0.0,
+                    },
+                )
+                bucket["ok_calls"] += int(r["ok_calls"])
+                bucket["ok_fallback_calls"] += int(r["ok_fallback_calls"])
+                bucket["input_tokens"] += int(r["input_tokens"])
+                bucket["output_tokens"] += int(r["output_tokens"])
+                bucket["cache_read_tokens"] += int(r["cache_read_tokens"])
+                bucket["cache_creation_tokens"] += int(r["cache_creation_tokens"])
+                for kind in ("input", "output", "cache_read", "cache_creation"):
+                    bucket[f"ok_{kind}_tokens"] += int(r[f"ok_{kind}_tokens"])
+                bucket["cost_usd"] += float(r["cost_usd"])
+                bucket["fallback_cost_usd"] += float(r["fallback_cost_usd"])
+        for entry in folded.values():
+            entry["models"].sort()
+            entry["by_model"] = list(entry.pop("_by_model").values())
+        return list(folded.values())
+
+    def token_mix(
+        self, *, workload: str, since: datetime | None, long_prompt_tokens: int | None
+    ) -> list[dict[str, Any]]:
+        clauses = ["workload = :workload"]
+        params: dict[str, Any] = {"workload": workload}
+        if since is not None:
+            clauses.append("created_at >= :since")
+            params["since"] = since
+        long_prompt = "FALSE"
+        if long_prompt_tokens is not None:
+            long_prompt = "input_tokens + cache_read_tokens + cache_creation_tokens > :long_prompt_tokens"
+            params["long_prompt_tokens"] = long_prompt_tokens
+        batch = (
+            "COALESCE(CASE WHEN jsonb_typeof(priced_as->'batch_multiplier') = 'number' "
+            "THEN (priced_as->>'batch_multiplier')::numeric END, 1) < 1"
+        )
+        filters = {
+            "": "TRUE",
+            "long_prompt_": long_prompt,
+            "batch_": batch,
+            "batch_long_prompt_": f"({batch}) AND ({long_prompt})",
+        }
+        sums = ", ".join(
+            f"COALESCE(SUM({column}) FILTER (WHERE {condition}), 0) AS {prefix}{column}"
+            for prefix, condition in filters.items()
+            for column in _TOKEN_COLUMNS
+        )
+        sql = (
+            f"SELECT {_ROUTE_PURPOSE} AS purpose, COUNT(*) AS calls, COUNT(*) FILTER (WHERE status = 'ok') AS ok_calls, "
+            f"COALESCE(SUM(cost_usd), 0) AS cost_usd, {sums} "
+            f"FROM llm_calls WHERE {' AND '.join(clauses)} GROUP BY 1 ORDER BY 1"
         )
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text(sql), params).mappings().all()
         return [
             {
-                "workload": r["workload"],
-                "purpose": r["purpose"],
-                "calls": int(r["calls"]),
-                "cost_usd": float(r["cost_usd"]),
-                "max_input_tokens": int(r["max_input_tokens"]),
-                "format_failures": int(r["format_failures"]),
-                "models": sorted(r["models"] or []),
+                key: value if key == "purpose" else float(value) if key == "cost_usd" else int(value)
+                for key, value in row.items()
             }
-            for r in rows
+            for row in rows
         ]
 
     def scrub_user_identity(self, user_id: str) -> int:
@@ -411,6 +551,29 @@ class LlmCallsPgRepository:
             value = own.execute(stmt, params).scalar()
         return float(value or 0)
 
+    def run_totals(self, *, workload: str, purpose: str, run_id: str, since: datetime) -> dict[str, Any]:
+        stmt = sa.text(
+            "SELECT COUNT(*) AS calls, COALESCE(SUM(cost_usd), 0) AS cost_usd FROM llm_calls "
+            "WHERE workload = :workload AND created_at >= :since AND purpose = :purpose AND job_id = :run_id"
+        )
+        with self._engine.connect() as conn:
+            row = conn.execute(stmt, {"workload": workload, "purpose": purpose, "run_id": run_id, "since": since}).one()
+        return {"calls": int(row.calls), "cost_usd": float(row.cost_usd)}
+
+    def mean_cost_usd_per_subject_since(
+        self, *, workload: str, purposes: Sequence[str], since: datetime
+    ) -> float | None:
+        stmt = sa.text(
+            "SELECT SUM(cost_usd) / NULLIF(COUNT(DISTINCT subject_id), 0) FROM llm_calls "
+            "WHERE workload = :workload AND purpose = ANY(:purposes) AND created_at >= :since "
+            "AND subject_id IS NOT NULL"
+        )
+        with self._engine.connect() as conn:
+            value = conn.execute(
+                stmt, {"workload": workload, "purposes": list(purposes), "since": since}
+            ).scalar()
+        return float(value) if value is not None else None
+
     def cost_usd_for_memory_checks_since(self, *, purposes: Sequence[str], since: datetime) -> float:
         stmt = sa.text(
             "SELECT COALESCE(SUM(cost_usd), 0) FROM llm_calls "
@@ -435,6 +598,17 @@ class LlmCallsPgRepository:
         with self._engine.connect() as conn:
             row = conn.execute(stmt, {"since": since, "grade": grade_purpose}).one()
         return {"attempt": float(row.attempt or 0), "grade": float(row.grade or 0)}
+
+    def memory_check_attempt_mean_cost(self, *, since: datetime) -> float:
+        stmt = sa.text(
+            "SELECT COALESCE(AVG(per_session.cost), 0) FROM ("
+            "SELECT SUM(cost_usd) AS cost FROM llm_calls WHERE created_at >= :since AND session_id IN "
+            "(SELECT session_id FROM memory_check_attempts WHERE created_at >= :since AND status <> 'running') "
+            "GROUP BY session_id) AS per_session"
+        )
+        with self._engine.connect() as conn:
+            value = conn.execute(stmt, {"since": since}).scalar()
+        return float(value or 0)
 
     def memory_check_costs_finished_since(self, *, since: datetime, skip_reason: str) -> list[float]:
         stmt = sa.text(
@@ -467,7 +641,7 @@ class LlmCallsPgRepository:
         ids = list(session_ids)
         totals_sql = """
             SELECT session_id,
-                   COUNT(*) AS llm_run_count,
+                   COUNT(*) FILTER (WHERE status = 'ok') AS llm_run_count,
                    COALESCE(SUM(input_tokens), 0) AS total_prompt_tokens,
                    COALESCE(SUM(output_tokens), 0) AS total_completion_tokens,
                    COALESCE(SUM(cache_read_tokens), 0) AS llm_cache_read_tokens,
@@ -505,7 +679,7 @@ class LlmCallsPgRepository:
                            PARTITION BY session_id ORDER BY COUNT(*) DESC
                        ) AS rn
                 FROM llm_calls
-                WHERE session_id = ANY(:session_ids)
+                WHERE session_id = ANY(:session_ids) AND status = 'ok'
                 GROUP BY session_id, COALESCE(model_response, model_requested), provider
             ) ranked WHERE rn = 1
         """
@@ -561,7 +735,12 @@ class LlmCallsPgRepository:
         }
 
     def latest_turn_model(self, *, workload: str, without_agent: bool = False) -> dict[str, Any] | None:
-        clauses = ["workload = :workload", "status = 'ok'", "turn_id IS NOT NULL"]
+        clauses = [
+            "workload = :workload",
+            "status = 'ok'",
+            "turn_id IS NOT NULL",
+            f"(purpose IS NULL OR purpose NOT IN ({_OWNER_ONLY_PURPOSES_SQL}))",
+        ]
         if without_agent:
             clauses.append("agent_id IS NULL")
         where = " AND ".join(clauses)

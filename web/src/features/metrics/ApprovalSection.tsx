@@ -8,6 +8,7 @@ import { OwnerAdmin } from './OwnerAdmin'
 import { RefreshPolicy } from './RefreshPolicy'
 import { SavedApproval } from './SavedApproval'
 import type { ApprovalBlock, Capabilities, EditorMetric } from './types'
+import { humanError } from '../../api/errorMessages'
 
 type Client = ReturnType<typeof metricsApi>
 
@@ -90,7 +91,7 @@ export function ApprovalSection({
   let editor
   if (previewQuery.data === undefined) {
     editor = previewQuery.isError ? (
-      <Alert variant="error">{`Failed to load the proposal: ${previewQuery.error.message}`}</Alert>
+      <Alert variant="error">{`Failed to load the proposal: ${humanError(previewQuery.error)}`}</Alert>
     ) : (
       <StateView state="loading" message="Loading the proposal…" />
     )

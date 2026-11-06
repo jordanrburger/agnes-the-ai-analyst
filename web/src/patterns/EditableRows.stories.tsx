@@ -324,3 +324,54 @@ export const LiveWithoutSave: Story = {
     await expect(canvas.getByText(`${RELATIONSHIPS.length - 1} rows, 0 to fix`)).toBeInTheDocument()
   },
 }
+
+function FilteredDraftExample() {
+  const [search, setSearch] = useState('')
+  const [rows] = useState(() =>
+    Array.from({ length: 8 }, (_, index) => ({
+      id: `member-${index}`,
+      title: `Artifact ${index + 1}`,
+    })),
+  )
+  return (
+    <EditableRows
+      label="Collection members"
+      rows={rows}
+      rowKey={(row) => row.id}
+      rowLabel={(row) => row.title}
+      describe={{ header: 'Artifact', cell: (row) => row.title }}
+      columns={[{ id: 'group', header: 'Group', kind: 'text' }]}
+      initial={() => ({ group: '' })}
+      search={{
+        value: search,
+        onChange: setSearch,
+        searchText: (row, values) => [row.title, values.group ?? ''],
+      }}
+      onSubmit={async () => undefined}
+      submitLabel="Save collection"
+    />
+  )
+}
+
+export const FilteredDraft: Story = {
+  render: () => <FilteredDraftExample />,
+}
+
+export const IndependentRowActions: Story = {
+  render: () => (
+    <EditableRows
+      label="Collection documents"
+      rows={SOURCE.proposals}
+      rowKey={(row) => row.name}
+      rowLabel={(row) => row.name}
+      describe={{ header: 'Document', cell: (row) => row.description }}
+      columns={COLUMNS}
+      initial={(row) => ({ mode: row.suggested, exposed: row.name, schedule: '' })}
+      disabled
+      rowActions={{
+        label: (row) => `Actions for ${row.name}`,
+        menu: (row) => [{ label: 'Manage', href: `/sources/${encodeURIComponent(row.name)}` }],
+      }}
+    />
+  ),
+}

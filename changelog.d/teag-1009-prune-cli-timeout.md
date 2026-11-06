@@ -1,0 +1,2 @@
+### Fixed
+- **`agnes admin sharepoint facts-prune-excluded` no longer stops when one request takes longer than 30 seconds.** On a large collection a request at the default `--batch 2000` can run past that, so the command failed with a read timeout while the server kept deleting. It now waits up to 600 seconds for each request. If a request does time out, it may still be running on the server; see `docs/sharepoint-extraction.md` for how to tell before running the command again.

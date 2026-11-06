@@ -37,6 +37,7 @@ from .prompts import (
     GATES_SYSTEM_PROMPT,
     REVIEW_JSON_SCHEMA,
     SYSTEM_PROMPT,
+    _ranked_text_files,
     build_review_payload,
 )
 
@@ -71,6 +72,43 @@ def review_gates_enabled() -> bool:
     return bool(switch_value("store_review_gates"))
 
 
+_PURPOSE_MAX_CHARS = 240
+
+
+def _tool_purpose(description: str) -> str:
+    first = " ".join((description or "").split("\n\n", 1)[0].split())
+    sentence = re.split(r"(?<=[.!?])\s", first, maxsplit=1)[0]
+    return sentence[:_PURPOSE_MAX_CHARS]
+
+
+def _named(tool_name: str, text: str) -> bool:
+    escaped = re.escape(tool_name)
+    if "_" in tool_name:
+        return re.search(rf"(?<![A-Za-z0-9_]){escaped}(?![A-Za-z0-9_])", text) is not None
+    return re.search(rf"`{escaped}`|(?<![A-Za-z0-9_]){escaped}\(", text) is not None
+
+
+def platform_tools_named(plugin_dir: Path) -> list[tuple[str, str]]:
+    try:
+        from app.api import mcp_http
+        from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
+
+        files, _ = _ranked_text_files(plugin_dir)
+        text = "\n".join(body for _, body in files)
+        manager = mcp_http.mcp._tool_manager
+        named: list[tuple[str, str]] = []
+        for tool_name in FOUNDATION_TOOL_NAMES:
+            if not _named(tool_name, text):
+                continue
+            served = manager.get_tool(tool_name)
+            if served is not None:
+                named.append((tool_name, _tool_purpose(served.description or "")))
+        return named
+    except Exception:
+        logger.warning("LLM guardrail review: could not resolve Agnes platform tools", exc_info=True)
+        return []
+
+
 def review_bundle(
     plugin_dir: Path,
     *,
@@ -100,6 +138,7 @@ def review_bundle(
         version=version,
         description=description,
         large=large,
+        platform_tools=platform_tools_named(plugin_dir),
     )
     enabled = routing.routing_enabled()
     ai_config = _load_ai_config_or_none()
@@ -124,6 +163,20 @@ def review_bundle(
     if second.get("error"):
         return {**verdict, "second_opinion": {"model": second_model, "error": second["error"]}}
     return {**second, "review_model": first_model, "first_opinion": first_opinion}
+
+
+def second_opinion_route(ai_config: dict | None, *, enabled: bool) -> routing.RouteDecision:
+    from app.instance_config import get_guardrails_review_model
+
+    legacy_model = get_guardrails_review_model()
+    first = routing.resolve_route(
+        "store_guardrails", "llm_review", ai_config=ai_config, legacy_model=legacy_model, enabled=enabled
+    )
+    return routing.RouteDecision(
+        _second_review_model(first.model, legacy_model, ai_config, enabled=enabled),
+        None,
+        "derived:store_guardrails/llm_review",
+    )
 
 
 def _second_review_model(first_model: str, legacy_model: str, ai_config: dict | None, *, enabled: bool) -> str:

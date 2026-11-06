@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 _MANAGE_LEVELS = ("manage", "owner", "admin")
 # Who may see individual grantees named — the same viewers the page shows its
 # owner-only People list to. Everyone else gets a count (PR #2961 review).
-_NAMES_PEOPLE_LEVELS = ("owner", "admin")
+NAMES_PEOPLE_LEVELS = ("owner", "admin")
 
 
 def _people_count(n: int) -> str:
@@ -89,7 +89,7 @@ def compose_reach_summary(
 
     # -- who can open it ------------------------------------------------------
     groups = [g for g in shared_with if not g.get("is_everyone")]
-    names_people = viewer_level in _NAMES_PEOPLE_LEVELS
+    names_people = viewer_level in NAMES_PEOPLE_LEVELS
     person_names = [str(p["name"]) for p in people]
     people_phrase = _and_join(person_names) if names_people else _people_count(len(people))
     if anonymous_possible:

@@ -20,7 +20,6 @@ import { ConfirmAction } from './ConfirmAction'
 import { StateView } from './StateView'
 import { DialogShell } from './DialogShell'
 import { StatusMark } from './StatusMark'
-import { formatSize } from './fileSize'
 import { QUICK_FILTER_THRESHOLD, matchesAllTerms } from './quickFilter'
 import { SectionCard } from './SectionCard'
 import {
@@ -140,10 +139,6 @@ export const EFFECT_TAG: Record<SettingEffect, string> = {
   live: 'Applies right away',
   restart: 'Applies after a restart',
   deploy: 'Applies after a redeploy',
-}
-
-export function plural(n: number, one: string, many = `${one}s`): string {
-  return `${n} ${n === 1 ? one : many}`
 }
 
 export function slug(text: string): string {
@@ -309,11 +304,11 @@ export function readable(n: number, unit?: string | null): string | null {
     for (const [size, name] of SPANS) {
       if (size <= perUnit || total < size * 2) continue
       const v = Math.round((total / size) * 10) / 10
-      return `${v.toLocaleString('en-US')} ${name}${v === 1 ? '' : 's'}`
+      return pluralize(v, name)
     }
     return null
   }
-  return n >= 10000 ? n.toLocaleString('en-US') : null
+  return n >= 10000 ? formatNumber(n) : null
 }
 
 function TextAreaControl({ item, id, value, disabled, onChange }: ControlProps) {
@@ -480,7 +475,7 @@ async function uploadedValue(file: File, rule: UploadRule): Promise<string> {
   const bytes = new Uint8Array(await file.arrayBuffer())
   if (bytes.length > rule.maxBytes) {
     throw new Error(
-      `This file is ${formatSize(bytes.length)}. Choose one up to ${formatSize(rule.maxBytes)}.`,
+      `This file is ${formatBytes(bytes.length)}. Choose one up to ${formatBytes(rule.maxBytes, { down: true })}.`,
     )
   }
   const type = sniffImage(bytes)
@@ -494,7 +489,7 @@ async function uploadedValue(file: File, rule: UploadRule): Promise<string> {
 function rejectionText(rejection: FileUploadRejection, rule: UploadRule): string {
   if (rejection.errors.some((e) => e.code === 'too-many-files')) return 'Choose one file.'
   if (rejection.errors.some((e) => e.code === 'file-too-large')) {
-    return `This file is ${formatSize(rejection.file.size)}. Choose one up to ${formatSize(rule.maxBytes)}.`
+    return `This file is ${formatBytes(rejection.file.size)}. Choose one up to ${formatBytes(rule.maxBytes, { down: true })}.`
   }
   return `This file isn't a ${rule.types} image. Choose one of those.`
 }
@@ -1007,7 +1002,7 @@ export function Review({
   return (
     <DialogShell
       open={open}
-      title={`Review ${plural(changes.length, 'change')}`}
+      title={`Review ${pluralize(changes.length, 'change')}`}
       onDismiss={onCancel}
       actions={
         <>
@@ -1015,7 +1010,7 @@ export function Review({
             Keep editing
           </Button>
           <Button onClick={onSave} disabled={saving || (risky.length > 0 && !ack)}>
-            {saving ? 'Saving…' : `Save ${plural(changes.length, 'change')}`}
+            {saving ? 'Saving…' : `Save ${pluralize(changes.length, 'change')}`}
           </Button>
         </>
       }
@@ -1047,10 +1042,12 @@ export function Review({
             <p>
               <strong>
                 {restart.length === changes.length
-                  ? changes.length === 1
-                    ? 'This applies after Agnes restarts.'
-                    : 'These apply after Agnes restarts.'
-                  : `${plural(restart.length, 'change')} of these apply after Agnes restarts.`}
+                  ? pluralWord(
+                      changes.length,
+                      'This applies after Agnes restarts.',
+                      'These apply after Agnes restarts.',
+                    )
+                  : `${pluralize(restart.length, 'change')} of these apply after Agnes restarts.`}
               </strong>{' '}
               Until then Agnes keeps using the old values. A restart pauses chat and the API for
               about a minute.
@@ -1103,6 +1100,7 @@ export function RestartBanner({ state }: { state: RestartState }) {
   const [asking, setAsking] = useState(false)
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState<string | null>(null)
+  const [failed, setFailed] = useState<string | null>(null)
   const { pending } = state
   if (done)
     return (
@@ -1117,11 +1115,14 @@ export function RestartBanner({ state }: { state: RestartState }) {
       <div className="settings__banner" data-tone="warn" role="status">
         <span>
           <strong>
-            {pending.length === 1
-              ? "1 saved change isn't live yet."
-              : `${pending.length} saved changes aren't live yet.`}
+            {pluralize(
+              pending.length,
+              "saved change isn't live yet.",
+              "saved changes aren't live yet.",
+            )}
           </strong>{' '}
-          {names} {pending.length === 1 ? 'applies' : 'apply'} after Agnes restarts.
+          {names} {pluralWord(pending.length, 'applies', 'apply')} after Agnes restarts.
+          {failed && <> {failed}</>}
         </span>
         <span className="settings__banner-actions">
           <Button variant="secondary" size="small" onClick={() => setShowList(true)}>
@@ -1177,12 +1178,13 @@ export function RestartBanner({ state }: { state: RestartState }) {
               (message) => {
                 setBusy(false)
                 setAsking(false)
+                setFailed(null)
                 setDone(message)
               },
               (err: unknown) => {
                 setBusy(false)
                 setAsking(false)
-                setDone(err instanceof Error ? err.message : 'The restart could not be started.')
+                setFailed(err instanceof Error ? err.message : 'The restart could not be started.')
               },
             )
           }}
@@ -1214,6 +1216,8 @@ import { AppLink } from './AppLink'
 import { PageSkeleton } from './PageSkeleton'
 import { SideNav, SideNavPage, SideNavSkeleton, type SideNavItem } from './SideNavPage'
 import { Segmented } from './Segmented'
+import { pluralize, pluralWord } from './pluralize'
+import { formatBytes, formatNumber } from './numberFormat'
 
 export interface AreaNavItem {
   id: string
@@ -1238,7 +1242,7 @@ export function AreaNav({
   areas,
   current,
 }: AreaNavProps) {
-  const needs = (n?: number) => (n === 1 ? 'thing needs attention' : 'things need attention')
+  const needs = (n?: number) => pluralWord(n ?? 0, 'thing needs attention', 'things need attention')
   const items: SideNavItem[] = [
     {
       id: 'overview',
@@ -1384,7 +1388,11 @@ export function SearchResults<T>({
   const { answers, strong } = rankSearch(data, query, search)
   const block = (title: string, list: SearchEntry[]) =>
     list.length ? (
-      <SectionCard id={`results-${slug(title)}`} title={title} meta={plural(list.length, 'result')}>
+      <SectionCard
+        id={`results-${slug(title)}`}
+        title={title}
+        meta={pluralize(list.length, 'result')}
+      >
         <ul className="settings__results">
           {list.map((e) => (
             <li key={e.id}>

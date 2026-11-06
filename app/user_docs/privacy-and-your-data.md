@@ -111,6 +111,37 @@ and the agent, nothing the tools were given or returned, and no folder
 fingerprint; which tools it used, and its usage, stay. See
 [Sending your Claude Code and Codex sessions](/documentation/session-telemetry).
 
+#### When your workspace's export policy is off
+
+When your administrator has turned on *Apply the workspace export policy to
+telemetry*, `"session_content_export": false` also reaches live session
+telemetry. A session started in that workspace is marked private as it starts,
+so the server erases its content and keeps what arrives later without it. Your
+usage still counts, which also keeps you within any telemetry requirement your
+group has. The session gets no analysis and no memory signals.
+
+What this does not do:
+
+- **It erases, it does not prevent.** Telemetry can send content in the seconds
+  before the mark reaches the server. The mark erases that content; it does not
+  stop it being sent. To keep a session off the server completely, turn live
+  telemetry off before you start it.
+- **It covers only this workspace.** Sessions in other folders are unaffected
+  and keep sending their content. `agnes telemetry status` tells you what
+  applies in the folder you run it from.
+- **Claude Code applies it only to a session started in the workspace folder
+  itself.** A session started in a subfolder, or in a git worktree that has no
+  copy of the policy file, counts as another folder. Codex also covers subfolders,
+  but only once you have trusted the {{ brand }} hooks; until then nothing is
+  marked.
+- **It starts with the next session.** A session already running stays as it
+  is; use `/agnes-private` for that one. After your administrator turns this on,
+  your workspace picks it up on its next `agnes update`.
+- **If the server can't be reached when the session starts,** the session is
+  still on your private list and `agnes push` and `agnes update` keep telling the
+  server. Until one gets through, any content that reached the server stays there.
+  `agnes telemetry status` counts the sessions still waiting.
+
 ### Going off the record in Claude Code
 
 To keep a Claude Code session from being uploaded, type this in the session.
@@ -121,8 +152,12 @@ administrator has turned that on:
 /agnes-private
 ```
 
-That session is then skipped by every later `agnes push`, and the Claude
-Code status bar shows it is private. Marking a session private also removes
+That session is then skipped by every later `agnes push`, from any of your
+workspaces on this computer and also after you switch your default workspace,
+and the Claude Code status bar shows it is private. Once the server has
+recorded the mark, it also refuses to keep an upload of that session, so a copy
+sent by an older {{ brand }} CLI or from another computer is not stored. This
+needs a server that keeps its app data in PostgreSQL, the usual setup. Marking a session private also removes
 any copy of it that was already uploaded. With live session telemetry on, the
 server also erases the content it already received from that session (your
 messages, the agent's replies, and what each tool was given and returned,
@@ -310,6 +345,25 @@ and exports you made yourself stay until you delete them.
 Your laptop copy is company data. Keep it on a managed device, and delete
 snapshots you no longer need (`agnes snapshot drop <name>`). To see how much
 space the local data uses, run `agnes disk-info`.
+
+## Issue reports
+
+An issue report you file from the web carries the page you were on, the chat
+you were in, your {{ brand }} version, your browser and its language, your
+window size, recent errors from the page, and a screenshot unless you turn it
+off. How to file one is in
+[Reporting a problem](/documentation/reporting-a-problem).
+
+Your admins, the team that answers the report and the people added to it see
+all of it. If it goes to a support team, they get it too, with your email
+address. If your admins post new reports to a chat channel, everyone in it
+sees the title, the start of your text, your email address, the page, your
+version and the chat it came from; on Google Chat they can also open the
+screenshot without signing in for 30 days.
+
+If your instance uses your organization's own reporting form instead, a report
+goes to that form's service, with your name and email address, the same
+details and a screenshot of the page.
 
 ## What the people who run the instance can see
 

@@ -22,6 +22,7 @@ import { AgentsUseIt, agentsState, alwaysUsedText } from './AgentsUseIt'
 import { CatalogAction, Provenance } from './catalog'
 import type { ColumnContext } from './columns'
 import type { ApiClient } from '../../api/client'
+import { unwrap } from '../../api/errors'
 import {
   ConnectionSignInSection,
   needsPersonalSignIn,
@@ -41,6 +42,7 @@ import {
 import { isFolder, isMovable, type Entry } from './types'
 import { UsedBy, usedByText } from './UsedBy'
 import { formatAbsolute } from '../../patterns/timeFormat'
+import { pluralize } from '../../patterns/pluralize'
 
 export interface DrawerHandlers {
   instanceName: string
@@ -52,6 +54,7 @@ export interface DrawerHandlers {
   onMakePrivate: (entry: Entry) => void
   onToggleAgents: (entry: Entry, next: boolean) => void
   catalog?: boolean
+  packageTables?: boolean
 }
 
 export interface LibraryAsideArgs extends DrawerHandlers {
@@ -129,7 +132,7 @@ const madeByYou = (entry: Entry) =>
 
 function teammates(entry: Entry): string {
   const n = (entry.page.usage?.installed ?? 0) - (entry.page.stack_state === 'in_stack' ? 1 : 0)
-  return n > 0 ? `${n} ${n === 1 ? 'teammate' : 'teammates'}` : ''
+  return n > 0 ? pluralize(n, 'teammate') : ''
 }
 
 export function catalogFacts(
@@ -216,8 +219,6 @@ const firstSentence = (text: string | null | undefined) => {
   return first.length > 110 ? `${first.slice(0, 107).trimEnd()}…` : first
 }
 
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
-
 function PluginContents({ entry, client }: { entry: Entry; client: LibraryClient }) {
   const detail = useQuery({
     queryKey: KEYS.plugin(entry.detailPath),
@@ -226,14 +227,14 @@ function PluginContents({ entry, client }: { entry: Entry; client: LibraryClient
   const data = detail.data
   const skills = data?.skills ?? []
   const extras = [
-    data?.agents.length ? plural(data.agents.length, 'agent', 'agents') : '',
-    data?.commands.length ? plural(data.commands.length, 'command', 'commands') : '',
-    data?.mcps.length ? plural(data.mcps.length, 'tool connection', 'tool connections') : '',
+    data?.agents.length ? pluralize(data.agents.length, 'agent', 'agents') : '',
+    data?.commands.length ? pluralize(data.commands.length, 'command', 'commands') : '',
+    data?.mcps.length ? pluralize(data.mcps.length, 'tool connection', 'tool connections') : '',
   ].filter(Boolean)
   if (detail.isSuccess && data === null) return null
   return (
     <SidePanelSection
-      title={data ? `Includes ${plural(skills.length, 'skill', 'skills')}` : 'Includes'}
+      title={data ? `Includes ${pluralize(skills.length, 'skill', 'skills')}` : 'Includes'}
       description={extras.length ? `Also ${extras.join(', ')}.` : undefined}
     >
       {detail.isPending && (
@@ -264,6 +265,59 @@ function PluginContents({ entry, client }: { entry: Entry; client: LibraryClient
             label: humanize(skill.name),
             kind: 'skill' as const,
             meta: firstSentence(skill.description) || undefined,
+          }))}
+        />
+      )}
+    </SidePanelSection>
+  )
+}
+
+const packageSlug = (entry: Entry) => {
+  const found = /^\/catalog\/p\/([^/?#]+)/.exec(entry.detailPath)
+  return found ? decodeURIComponent(found[1]!) : ''
+}
+
+function PackageTables({ entry, api }: { entry: Entry; api: ApiClient }) {
+  const slug = packageSlug(entry)
+  const detail = useQuery({
+    queryKey: ['library', 'package-tables', slug] as const,
+    queryFn: () =>
+      unwrap(api.GET('/api/data-packages/{slug}/detail', { params: { path: { slug } } })),
+    enabled: slug !== '',
+    staleTime: 5 * 60_000,
+  })
+  const tables = detail.data?.tables ?? []
+  return (
+    <SidePanelSection title={detail.isSuccess ? `Tables · ${tables.length}` : 'Tables'}>
+      {detail.isPending && <StateView state="loading" message="Loading tables" />}
+      {detail.isError && (
+        <StateView
+          state="failed"
+          message="The tables could not be loaded."
+          action={
+            <Button
+              type="button"
+              variant="secondary"
+              size="small"
+              onClick={() => void detail.refetch()}
+            >
+              Try again
+            </Button>
+          }
+        />
+      )}
+      {detail.isSuccess && tables.length === 0 && (
+        <StateView state="empty" message="No tables in this package yet." />
+      )}
+      {tables.length > 0 && (
+        <RelatedList
+          label="Tables in this package"
+          limit={8}
+          items={tables.map((t) => ({
+            href: `/catalog/t/${encodeURIComponent(t.id)}`,
+            label: t.display_name || t.name || t.id,
+            kind: 'table' as const,
+            meta: typeof t.rows === 'number' ? pluralize(t.rows, 'row') : undefined,
           }))}
         />
       )}
@@ -452,6 +506,9 @@ export function libraryAside({
           />
         )}
         {isFolder(entry) && <FolderFiles key={entry.key} entry={entry} client={client} />}
+        {handlers.packageTables && entry.section.key === 'data_package' && packageSlug(entry) && (
+          <PackageTables key={entry.key} entry={entry} api={handlers.api} />
+        )}
       </div>
     ),
   }

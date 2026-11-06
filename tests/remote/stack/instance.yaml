@@ -1,0 +1,17 @@
+config_version: 1
+
+instance:
+  name: "Agnes release regression stack"
+  subtitle: "Throwaway stack"
+  copyright: "Agnes"
+  brand: "Agnes"
+
+data_source:
+  type: "csv"
+
+chat:
+  enabled: true
+  provider: docker
+  docker_image: "agnes-chat-sandbox:latest"
+  docker_network: "agnes-rc"
+  on_detach: pause

@@ -70,7 +70,19 @@ export function LimitsForm({ merchant, busy, error, onSubmit }: LimitsFormProps)
           {error}
         </p>
       )}
-      <Button type="button" variant="primary" disabled={!ready || busy} onClick={submit}>
+      <Button
+        type="button"
+        variant="primary"
+        disabled={busy}
+        disabledReason={
+          ready
+            ? undefined
+            : reason.trim().length > REASON_MAX
+              ? `Keep the reason under ${REASON_MAX} characters.`
+              : 'Enter the daily and monthly limits.'
+        }
+        onClick={submit}
+      >
         Save merchant limits
       </Button>
     </div>

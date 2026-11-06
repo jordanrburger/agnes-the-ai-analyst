@@ -240,7 +240,11 @@ def fix_for(row: Mapping[str, Any], agent_id: str | None = None) -> dict[str, An
             return {"kind": "conversation", "label": label, "href": f"/chat?session={quote(str(session), safe='')}"}
         return {"kind": kind, "label": label, "href": href}
     if session:
-        return {"kind": "conversation", "label": "Open the conversation", "href": f"/chat?session={quote(str(session), safe='')}"}
+        return {
+            "kind": "conversation",
+            "label": "Open the conversation",
+            "href": f"/chat?session={quote(str(session), safe='')}",
+        }
     return {"kind": "agent", "label": "Open the agent", "href": builder(None)}
 
 
@@ -282,8 +286,7 @@ FAILURE_ATTENTION_REASONS: dict[str, str] = {
         "- raise its monthly token cap in the agent's boundaries"
     ),
     "run_budget_exhausted": (
-        "this run reached its run budget and was stopped "
-        "- raise the run budget in the agent's execution settings"
+        "this run reached its run budget and was stopped - raise the run budget in the agent's execution settings"
     ),
 }
 
@@ -445,6 +448,7 @@ END_DETAIL_LOCAL_CAUSES = frozenset(
         "run_budget_exhausted",
         "turn_crashed",
         "turn_spend_fuse",
+        "follow_up_merged",
     }
 )
 END_DETAIL_RESULT_SUBTYPES = frozenset(
@@ -502,6 +506,7 @@ _END_DETAIL_PUBLIC_KEYS = (
 )
 
 _REVIEW_STATUSES = frozenset({"reviewed", "failed", "skipped"})
+_ANSWERLESS_STATUSES = frozenset({"failed", "cancelled"})
 _REVIEW_VERDICTS = frozenset({"approve", "revise"})
 
 
@@ -586,6 +591,22 @@ def turn_review(session_id: str, turn_id: str) -> dict[str, Any] | None:
     return (coerce_end_detail(raw) or {}).get("review")
 
 
+def public_review(row: Mapping[str, Any]) -> dict[str, Any] | None:
+    if row.get("status") in _ANSWERLESS_STATUSES:
+        return None
+    review = (coerce_end_detail(row.get("end_detail")) or {}).get("review")
+    if review is None:
+        return None
+    return {
+        "status": review["status"],
+        "verdicts": [item["verdict"] for item in review["verdicts"]],
+        "revised": review["revised"],
+        "reviewer": review["reviewer"],
+        "cost_usd": review["cost_usd"],
+        "duration_ms": review["duration_ms"],
+    }
+
+
 def public_end_detail(raw: Any) -> dict[str, Any] | None:
     detail = coerce_end_detail(raw)
     if detail is None:
@@ -616,7 +637,7 @@ def end_reason(row: Mapping[str, Any]) -> str | None:
         return "not_started"
     if status in ("needs_input", "expired") or error_code == "human_input_timeout" or cause == "human_input_timeout":
         return "waiting_for_input"
-    if status == "cancelled" or cause == "cancel_requested":
+    if status == "cancelled" or cause in ("cancel_requested", "follow_up_merged"):
         return "cancelled"
     if error_code == "wait_exhausted":
         return "timed_out"

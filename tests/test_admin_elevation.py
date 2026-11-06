@@ -329,6 +329,7 @@ class TestRequestIsNoninteractive:
 # instead of going quiet.
 
 
+@pytest.mark.usefixtures("server_rail")
 def test_the_admin_flag_is_effective_authority_not_raw_membership(seeded_app):
     """A paused admin renders as a non-admin, and says so."""
     c = seeded_app["client"]
@@ -423,8 +424,7 @@ DIRECT_ADMIN_CHECK_CALLS: dict[str, int] = {
     "app/api/agent_runtime.py": 4,
     "app/api/agent_templates.py": 2,
     "app/api/agent_voice.py": 1,
-    "app/api/agents_admin.py": 11,
-    "app/api/artifact_watches.py": 1,
+    "app/api/agents_admin.py": 10,
     "app/api/artifacts_admin.py": 1,
     "app/api/collections.py": 1,
     "app/api/data_apps.py": 5,
@@ -439,10 +439,11 @@ DIRECT_ADMIN_CHECK_CALLS: dict[str, int] = {
     "app/api/me.py": 3,
     "app/api/memory_review.py": 2,
     "app/api/recipes.py": 2,
+    "app/api/semantic_model_builder.py": 1,
     "app/api/semantic_models.py": 3,
     "app/api/sharing.py": 5,
     "app/api/stack.py": 1,
-    "app/api/store.py": 15,
+    "app/api/store.py": 14,
     "app/api/users.py": 3,
     "app/api/v2_marketplace.py": 1,
     "app/artifacts/watch_delivery.py": 1,
@@ -460,15 +461,12 @@ DIRECT_ADMIN_CHECK_CALLS: dict[str, int] = {
     "app/services/library_sharing.py": 1,
     "app/services/semantic_layer_list.py": 1,
     "app/web/chrome_state.py": 2,
-    "app/web/library_state.py": 2,
-    "app/web/router.py": 1,
+    "app/web/server_routes.py": 1,
     "src/access_policy.py": 3,
     "src/agent_scope_intersection.py": 1,
     "src/agent_tool_preflight.py": 1,
-    "src/artifacts/access_requests.py": 1,
     "src/artifacts/editor_assistant.py": 1,
     "src/artifacts/mentions.py": 1,
-    "src/artifacts/service.py": 1,
     "src/artifacts/watches.py": 1,
     "src/audience_classes.py": 1,
     "src/content_systems/resolve.py": 1,

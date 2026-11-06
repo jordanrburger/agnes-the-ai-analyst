@@ -1,4 +1,5 @@
-import { Card, CopyField, Markdown, TooltipProvider } from '@keboola/design'
+import { Card, CopyField, TooltipProvider } from '@keboola/design'
+import { Markdown, remarkHeadingImages } from './markdown'
 import { DIAGRAM_LANGUAGES } from './diagramLanguages'
 import {
   Children,
@@ -103,14 +104,21 @@ type HeadingTag = 'h2' | 'h3' | 'h4'
 function heading(Tag: HeadingTag) {
   return function ProseHeadingElement({ id, children }: { id?: string; children?: ReactNode }) {
     return (
-      <Tag id={id} className="prose-view__heading">
+      <Tag
+        id={id}
+        className="prose-view__heading"
+        aria-labelledby={id ? `${id}__title` : undefined}
+      >
+        {id ? <span id={`${id}__title`}>{children}</span> : children}
         {id ? (
-          <a className="prose-view__anchor" href={`#${id}`}>
-            {children}
+          <a
+            className="prose-view__anchor"
+            href={`#${id}`}
+            aria-label={`Link to ${textOf(children)}`}
+          >
+            #
           </a>
-        ) : (
-          children
-        )}
+        ) : null}
       </Tag>
     )
   }
@@ -151,13 +159,16 @@ function Section({ children }: { children?: ReactNode }) {
 
 interface CodeProps {
   className?: string
+  alt?: string
   children?: ReactNode
 }
 
 function textOf(node: ReactNode): string {
   if (typeof node === 'string' || typeof node === 'number') return String(node)
   if (Array.isArray(node)) return node.map(textOf).join('')
-  if (isValidElement<CodeProps>(node)) return textOf(node.props.children)
+  if (isValidElement<CodeProps>(node)) {
+    return node.props.children === undefined ? (node.props.alt ?? '') : textOf(node.props.children)
+  }
   return ''
 }
 
@@ -250,8 +261,13 @@ function ProseMarkdown({ source, outline, layout }: ProseMarkdownProps) {
   const plugins = useMemo(
     () =>
       layout === 'cards'
-        ? [proseRemarkPlugin(outline), focusableTablesRemarkPlugin, sectionsRemarkPlugin()]
-        : [proseRemarkPlugin(outline), focusableTablesRemarkPlugin],
+        ? [
+            proseRemarkPlugin(outline),
+            focusableTablesRemarkPlugin,
+            sectionsRemarkPlugin(),
+            remarkHeadingImages,
+          ]
+        : [proseRemarkPlugin(outline), focusableTablesRemarkPlugin, remarkHeadingImages],
     [outline, layout],
   )
   const body = useRef<HTMLDivElement>(null)

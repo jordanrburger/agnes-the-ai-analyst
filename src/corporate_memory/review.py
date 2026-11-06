@@ -15,11 +15,12 @@ from src.corporate_memory.check_adoption import adopt_checks
 from src.anonymization import redact_contact_details
 from src.corporate_memory.check_actor import CHECK_RUNNER_ACTOR
 from src.corporate_memory.check_budget import CheckBudget, budget_usd
+from src.corporate_memory.check_summary import stopped_early
 from src.corporate_memory.checks import request_item_rechecks, request_memory_checks
 from src.corporate_memory.conflict_owner import decision_owner, is_conflict
 from src.corporate_memory.payload import edited_fields, merged_payload
 from src.corporate_memory.proposal_combine import COMBINABLE_ACTION, kept_reach, same_reach
-from src.corporate_memory.policy import already_known, may_auto_apply, widened_scope
+from src.corporate_memory.policy import SCOPE_HELD_KEY, already_known, may_auto_apply, widened_scope
 from src.corporate_memory.policy import policy_decision as decide_policy
 from src.corporate_memory.scope import KIND_GROUP, Scope
 from src.corporate_memory.proposal_dependencies import manifest_blocks_auto, proposal_files
@@ -42,6 +43,7 @@ from src.repositories.memory_items_pg import (
 )
 from src.semantic import annotation_review
 from src.semantic.metric_owner_routes import owner_may_see
+from src.session_analysis.skill_proposals import TARGET_KIND_SKILL
 from src.sharepoint_access.dependencies import SubjectKind, record
 from src.sharepoint_access.manifest import memory_revision_subject_id
 
@@ -62,6 +64,10 @@ RETIRED_DIRECTLY_NOTE = "Closed when the item was retired directly."
 ALREADY_KNOWN_NOTE = (
     "Closed automatically as already known: the assistant answered every check right without this item, "
     "and no better with it."
+)
+ALREADY_KNOWN_EARLY_NOTE = (
+    "Closed automatically as already known: the assistant answered every check right without this item, "
+    "so the check stopped before the runs with it finished."
 )
 
 
@@ -243,10 +249,12 @@ def decide(
     policy_decision: str = "review",
     curated: set[str] | None = None,
     owned_metric_ids: frozenset[str] = frozenset(),
+    owner_domain_ids: frozenset[str] = frozenset(),
     within: Connection | None = None,
     expected_statement: str | None = None,
     expected_title: str | None = None,
     as_new_item: bool = False,
+    skill_applied: dict[str, Any] | None = None,
 ) -> dict:
     if decision not in ("approve", "reject"):
         raise ReviewError("invalid_decision", 422)
@@ -260,13 +268,14 @@ def decide(
     semantic = None
     recheck: str | None = None
     closed_request: dict[str, Any] | None = None
+    retired: list[str] = []
     with _within(within) as conn:
         _lock_conflict_request(conn, proposal_id)
         proposal = proposals.lock(proposal_id, conn=conn)
         if proposal is None:
             raise ReviewError("proposal_not_found", 404)
         original = proposal["payload"] or {}
-        as_owner = curated is not None and owner_may_see(owned_metric_ids, proposal)
+        as_owner = curated is not None and owner_may_see(owned_metric_ids, proposal, readable_domains=owner_domain_ids)
         if as_owner:
             curated = None
         if curated is not None and original.get("admin_only") is True:
@@ -288,6 +297,16 @@ def decide(
             )
         elif kind == TARGET_KIND_SOURCE_GAP:
             _dismiss_source_gap(conn, proposal, decision=decision, actor_id=actor_id, note=note, curated=curated)
+        elif kind == TARGET_KIND_SKILL:
+            _decide_skill(
+                conn,
+                proposal,
+                decision=decision,
+                actor_id=actor_id,
+                note=note,
+                curated=curated,
+                applied=skill_applied,
+            )
         elif kind != TARGET_KIND_MEMORY:
             raise ReviewError("unsupported_target_kind", 422)
         else:
@@ -319,6 +338,7 @@ def decide(
                 if widened_from is not None and not admin:
                     raise ReviewError("widening_needs_admin", 403)
                 item = _apply(conn, proposal, payload, actor_id, curated, may_add_new=as_new_item, note=note)
+                retired = _retired_by(proposal, payload)
                 if item is not None and proposal["action"] in REVISING_ACTIONS:
                     _record_revision_files(conn, item, rechecked)
                     verification = _verification_after_approval(proposal_id, payload)
@@ -349,6 +369,7 @@ def decide(
         from src.corporate_memory.promotion import settle_promotions_quietly
 
         settle_promotions_quietly()
+        _forget_graph_records(retired)
     return {
         "proposal": proposals.get(proposal_id, reader=MemoryReader.organisation()),
         "item": item,
@@ -356,6 +377,22 @@ def decide(
         "decided_as": "policy" if policy_decision == "auto" else _decided_as(actor_id, as_owner),
         "widened_from": widened_from,
     }
+
+
+def _retired_by(proposal: dict[str, Any], payload: dict[str, Any]) -> list[str]:
+    target = str(proposal.get("target_id") or "")
+    if proposal["action"] == "retire":
+        return [target] if target else []
+    if proposal["action"] == "resolve_conflict":
+        return [str(i) for i in dict.fromkeys(payload.get("conflict_item_ids") or []) if str(i) != target]
+    return []
+
+
+def _forget_graph_records(item_ids: Sequence[str]) -> None:
+    from src.record_route import forget_source_record
+
+    for item_id in item_ids:
+        forget_source_record("memory", item_id)
 
 
 def _same_statement(left: Any, right: Any) -> bool:
@@ -544,6 +581,8 @@ def merge_proposals(
             "reason": " ".join(part for part in (kept.get("reason"), merged.get("reason")) if part),
             **kept_reach(kept, merged),
         }
+        if kept.get(SCOPE_HELD_KEY) or merged.get(SCOPE_HELD_KEY):
+            extra[SCOPE_HELD_KEY] = True
         _rewrite(conn, keep, statement=statement, title=title, extra=extra, keep_original=True)
         moved = proposals.move_evidence(other_id, keep_id, conn=conn)
         checks.move_authored_checks(other_id, keep_id, runner=CHECK_RUNNER_ACTOR, conn=conn)
@@ -649,6 +688,35 @@ def _dismiss_source_gap(
     )
 
 
+def _decide_skill(
+    conn: Connection,
+    proposal: dict[str, Any],
+    *,
+    decision: str,
+    actor_id: str | None,
+    note: str | None,
+    curated: set[str] | None,
+    applied: dict[str, Any] | None,
+) -> None:
+    if curated is not None:
+        raise ReviewError("not_a_curator", 403)
+    if decision == "approve" and applied is None:
+        raise ReviewError("skill_apply_unavailable", 409)
+    payload = dict(proposal.get("payload") or {})
+    if decision == "approve":
+        payload["applied"] = applied
+    improvement_proposals_repo().mark_decided(
+        proposal["id"],
+        status=STATUS_APPLIED if decision == "approve" else STATUS_REJECTED,
+        decided_by=actor_id,
+        note=note,
+        policy_decision="review",
+        payload=payload,
+        directive_findings=list(proposal.get("directive_findings") or []),
+        conn=conn,
+    )
+
+
 def _decide_semantic(
     conn: Connection,
     proposal: dict[str, Any],
@@ -742,18 +810,19 @@ def close_already_known(proposal_id: str) -> dict | None:
     latest = memory_checks_repo().latest_evaluation(proposal_id, reader=MemoryReader.organisation())
     if not already_known(proposal, get_memory_config(), latest):
         return None
+    evaluation = latest or {}
+    note = ALREADY_KNOWN_NOTE if evaluation.get("candidate_rate") is not None else ALREADY_KNOWN_EARLY_NOTE
     try:
-        result = decide(
-            proposal_id, decision="reject", actor_id=None, note=ALREADY_KNOWN_NOTE, policy_decision="auto"
-        )
+        result = decide(proposal_id, decision="reject", actor_id=None, note=note, policy_decision="auto")
     except ReviewError as exc:
         logger.info("memory already-known close declined for %s: %s", proposal_id, exc.code)
         return None
-    _audit_already_known(proposal_id, latest or {})
+    runs = memory_checks_repo().runs_for_evaluation(evaluation["id"], reader=MemoryReader.organisation())
+    _audit_already_known(proposal_id, evaluation, stopped=stopped_early(runs))
     return result
 
 
-def _audit_already_known(proposal_id: str, evaluation: dict) -> None:
+def _audit_already_known(proposal_id: str, evaluation: dict, *, stopped: bool) -> None:
     from src.audit_helpers import log_safe
 
     log_safe(
@@ -768,6 +837,7 @@ def _audit_already_known(proposal_id: str, evaluation: dict) -> None:
             "evaluation_id": evaluation.get("id"),
             "baseline_rate": evaluation.get("baseline_rate"),
             "candidate_rate": evaluation.get("candidate_rate"),
+            "stopped_early": stopped,
         },
         result="success",
         client_kind="system",
@@ -807,7 +877,9 @@ def retire_item(
         _require_curated(curated, items.domain_ids_for([item_id], conn=conn, reader=MemoryReader.organisation()).get(item_id, []))
         if not items.retire(item_id, by=actor_id, note=note, conn=conn):
             raise ReviewError("target_not_active", 409)
-        return items.get(item_id, conn=conn, reader=MemoryReader.organisation())
+        retired = items.get(item_id, conn=conn, reader=MemoryReader.organisation())
+    _forget_graph_records([item_id])
+    return retired
 
 
 def close_retire_proposals(item_id: str, *, actor_id: str | None, curated: set[str] | None = None) -> list[str]:

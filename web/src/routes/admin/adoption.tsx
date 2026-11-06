@@ -16,7 +16,7 @@ export const Route = createFileRoute('/admin/adoption')({
   validateSearch: (raw: Record<string, unknown>): AdoptionSearch =>
     ADOPTION_WINDOWS.includes(raw.window as AdoptionWindow)
       ? { window: raw.window as AdoptionWindow }
-      : {},
+      : { window: undefined },
   component: AdminAdoptionRoute,
 })
 

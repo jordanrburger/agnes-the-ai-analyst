@@ -887,6 +887,94 @@
         "title": "ConfirmationRequiredFrame",
         "type": "object"
       },
+      "ContextClearedFrame": {
+        "additionalProperties": false,
+        "description": "``/clear`` restarted the agent's context; ``message_id`` is the stored divider.",
+        "properties": {
+          "client_msg_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Client Msg Id"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Created At"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
+          },
+          "message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Message Id"
+          },
+          "sender_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sender Email"
+          },
+          "seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Seq"
+          },
+          "type": {
+            "const": "context_cleared",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "ContextClearedFrame",
+        "type": "object"
+      },
       "ConversationArtifact": {
         "additionalProperties": false,
         "properties": {
@@ -1428,9 +1516,45 @@
         "additionalProperties": false,
         "description": "A persisted user message replayed to a sink that attached with history.",
         "properties": {
+          "client_msg_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Client Msg Id"
+          },
           "content": {
             "title": "Content",
             "type": "string"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
+          },
+          "message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Message Id"
           },
           "sender_email": {
             "anyOf": [
@@ -1443,6 +1567,18 @@
             ],
             "default": null,
             "title": "Sender Email"
+          },
+          "seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Seq"
           },
           "type": {
             "const": "user_msg",
@@ -1933,6 +2069,7 @@
             "cancel_result": "#/components/schemas/CancelResultFrame",
             "cancelled": "#/components/schemas/CancelledFrame",
             "confirmation_required": "#/components/schemas/ConfirmationRequiredFrame",
+            "context_cleared": "#/components/schemas/ContextClearedFrame",
             "done": "#/components/schemas/DoneFrame",
             "error": "#/components/schemas/ErrorFrame",
             "full_refresh": "#/components/schemas/FullRefreshFrame",
@@ -1948,6 +2085,7 @@
             "token": "#/components/schemas/TokenFrame",
             "tool_call": "#/components/schemas/ToolCallFrame",
             "tool_result": "#/components/schemas/ToolResultFrame",
+            "turn_merged": "#/components/schemas/TurnMergedFrame",
             "turn_state": "#/components/schemas/TurnStateFrame",
             "user_message_ack": "#/components/schemas/UserMessageAckFrame",
             "user_message_nack": "#/components/schemas/UserMessageNackFrame",
@@ -2011,6 +2149,9 @@
             "$ref": "#/components/schemas/CancelledFrame"
           },
           {
+            "$ref": "#/components/schemas/TurnMergedFrame"
+          },
+          {
             "$ref": "#/components/schemas/CancelResultFrame"
           },
           {
@@ -2036,6 +2177,9 @@
           },
           {
             "$ref": "#/components/schemas/StandingInstructionFrame"
+          },
+          {
+            "$ref": "#/components/schemas/ContextClearedFrame"
           }
         ]
       },
@@ -2933,6 +3077,58 @@
           "type"
         ],
         "title": "ToolResultFrame",
+        "type": "object"
+      },
+      "TurnMergedFrame": {
+        "additionalProperties": false,
+        "description": "The answer in progress was stopped so a message sent meanwhile is answered with it; drop its text.",
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
+          },
+          "seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Seq"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Turn Id"
+          },
+          "type": {
+            "const": "turn_merged",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "TurnMergedFrame",
         "type": "object"
       },
       "TurnStateFrame": {

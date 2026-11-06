@@ -220,7 +220,12 @@ function ProcessList({
               <Button
                 size="small"
                 variant="secondary"
-                disabled={busy || !canRestart}
+                disabled={busy}
+                disabledReason={
+                  canRestart
+                    ? undefined
+                    : 'This server process is not managed by a container; restart it where it runs.'
+                }
                 aria-label={`Restart ${nameOf(target).toLowerCase()}`}
                 onClick={() => {
                   setMessage(null)
@@ -263,7 +268,14 @@ function ProcessesConnection({ api, client }: { api: ApiClient; client: ServerCo
   const overview = useQuery({ queryKey: OVERVIEW_QUERY_KEY, queryFn: client.overview })
   const processes = useQuery({ queryKey: PROCESS_QUERY_KEY, queryFn: () => loadProcesses(api) })
   const data = processes.data
-  if (!data) return <Loading failed={processes.isError} what="the running processes" />
+  if (!data)
+    return (
+      <Loading
+        failed={processes.isError}
+        what="the running processes"
+        onRetry={() => void processes.refetch()}
+      />
+    )
   let status: { tone: ConnectionTone; text: string }
   if (data.unavailable) status = { tone: 'off', text: 'Not available on this server' }
   else if (!data.list.this_process.supervised)
@@ -317,7 +329,14 @@ function SecurityCheckConnection({
   const [saving, setSaving] = useState(false)
   useEffect(() => setDraft(saved), [saved])
   const m = models.data
-  if (!m) return <Loading failed={models.isError} what="the security check" />
+  if (!m)
+    return (
+      <Loading
+        failed={models.isError}
+        what="the security check"
+        onRetry={() => void models.refetch()}
+      />
+    )
 
   const ids = new Set(m.models.map((o) => o.id))
   const known = draft === '' || ids.has(draft)
@@ -403,7 +422,12 @@ function SecurityCheckConnection({
             />
           )}
           <div>
-            <Button size="small" disabled={saving || draft === saved} onClick={() => void save()}>
+            <Button
+              size="small"
+              disabled={saving}
+              disabledReason={draft === saved ? 'Pick a different model first.' : undefined}
+              onClick={() => void save()}
+            >
               {saving ? 'Saving…' : 'Save model'}
             </Button>
           </div>
@@ -451,7 +475,14 @@ function SummariesConnection({ api }: { api: ApiClient }) {
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null)
   const s = summaries.data
-  if (!s) return <Loading failed={summaries.isError} what="artifact summaries" />
+  if (!s)
+    return (
+      <Loading
+        failed={summaries.isError}
+        what="artifact summaries"
+        onRetry={() => void summaries.refetch()}
+      />
+    )
 
   const model = s.model
   const modelText = model.configured

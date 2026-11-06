@@ -64,6 +64,7 @@ from app.chat.artifact_sources import (
     read_uses,
 )
 from app.chat.audit import write_audit
+from app.chat.context_clear import ContextClearRefused, builtin_commands
 from app.chat.conversation_link import conversation_url
 from app.chat.document_links import attach_document_urls
 from app.chat.durable_turns import ChatOwnedElsewhere, ChatTurnQuiescing, TurnSnapshot, turn_snapshot
@@ -129,6 +130,7 @@ from src.chat_cost import build_payload as build_chat_cost_payload
 from src.chat_cost import window_since
 from src.next_actions import TEXT_MAX_CHARS, extract_next_actions, normalize_suggestion
 from src.observability import otel as _otel
+from src.plain_text import is_plain_text
 from src.product_events import emit as product_events
 from src.repositories import (
     RequiresPostgresBackend,
@@ -541,6 +543,7 @@ async def create_session(
     # an agent session naming another of its owner's agents would be picking up
     # a persona built on grants it was not given.
     _reject_restricted_principal(user, "start a conversation")
+    title = _validated_title(body.title) if body.title and body.title.strip() else None
     mgr = _get_manager(request)
     if body.profile is not None and get_profile(body.profile) is None:
         raise HTTPException(
@@ -610,7 +613,7 @@ async def create_session(
         s = await mgr.create_session(
             user_email=user["email"],
             surface=Surface(body.surface),
-            title=body.title,
+            title=title,
             profile=body.profile,
             profile_subject_id=profile_subject_id(body.profile or "", body.profile_context),
             agent_id=agent_id,
@@ -2048,6 +2051,29 @@ async def set_session_pinned(
 _TITLE_MAX = 200
 
 
+def _validated_title(raw: str) -> str:
+    title = raw.strip()
+    if not title:
+        raise HTTPException(
+            status_code=400,
+            detail={"kind": "invalid_title", "hint": "Title cannot be empty."},
+        )
+    if len(title) > _TITLE_MAX:
+        raise HTTPException(
+            status_code=400,
+            detail={"kind": "invalid_title", "hint": f"Title cannot exceed {_TITLE_MAX} characters."},
+        )
+    if not is_plain_text(title):
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "kind": "invalid_title",
+                "hint": "Title must be plain text (no line breaks, control or invisible formatting characters).",
+            },
+        )
+    return title
+
+
 class RenameSessionBody(BaseModel):
     title: str
 
@@ -2078,17 +2104,7 @@ async def rename_session(
     otherwise render as "Untitled chat" with no explanation.
     """
     _reject_restricted_principal(user, "rename a conversation")
-    title = body.title.strip()
-    if not title:
-        raise HTTPException(
-            status_code=400,
-            detail={"kind": "invalid_title", "hint": "Title cannot be empty."},
-        )
-    if len(title) > _TITLE_MAX:
-        raise HTTPException(
-            status_code=400,
-            detail={"kind": "invalid_title", "hint": f"Title cannot exceed {_TITLE_MAX} characters."},
-        )
+    title = _validated_title(body.title)
     repo = _get_repo(request)
     s = repo.get_session(chat_id)
     if s is None or s.user_email != user["email"]:
@@ -2864,7 +2880,7 @@ async def list_skills(
     delivery = marketplace_delivery(_chat_config_for_delivery(request))
     return {
         "skills": merged_skills(BUNDLED_TEMPLATE_DIR, conn, user, delivery=delivery),
-        "commands": merged_commands(conn, user, delivery=delivery),
+        "commands": builtin_commands() + merged_commands(conn, user, delivery=delivery),
     }
 
 
@@ -3535,9 +3551,21 @@ def _agent_question_cards(rows: list[Any], user: dict) -> dict[str, dict]:
             "expires_at": q["expires_at"],
             "answered": q["answered_at"] is not None,
             "answered_late": q["late_answer_at"] is not None,
+            "for_owner": bool(q.get("for_owner")),
+            "exchange": _exchange_card(q["id"], user) if q.get("for_owner") else None,
         }
         for message_id, q in found.items()
     }
+
+
+def _exchange_card(question_id: str, user: dict) -> dict | None:
+    try:
+        from src.agent_exchanges.service import card_view
+
+        return card_view(str(question_id), str(user["id"]))
+    except Exception:
+        logger.warning("agent exchange card for %s could not be read", question_id, exc_info=True)
+        return None
 
 
 def _message_rows(
@@ -4520,6 +4548,24 @@ async def _deliver_user_msg(
                     {"type": "user_message_nack", "client_msg_id": client_msg_id, "reason": "job_session_busy"},
                 )
             return
+        except ContextClearRefused as refused:
+            clear_error: dict[str, Any] = {
+                "type": "error",
+                "kind": "context_clear_refused",
+                "reason": refused.code,
+                "persisted": False,
+                "message": str(refused),
+            }
+            if client_msg_id:
+                clear_error["client_msg_id"] = client_msg_id
+            await _send_answer_frame(ws, chat_id, clear_error)
+            if client_msg_id:
+                await _send_answer_frame(
+                    ws,
+                    chat_id,
+                    {"type": "user_message_nack", "client_msg_id": client_msg_id, "reason": "context_clear_refused"},
+                )
+            return
         except ConcurrencyCapHit:
             # TEAG-214: `send_user_message` refused to resume an idle/
             # awaiting-answer conversation into a running turn because the
@@ -4605,6 +4651,17 @@ async def _deliver_user_msg(
             # after all): acknowledged, but nothing new is on screen for it.
             ack["duplicate"] = True
         await _send_answer_frame(ws, chat_id, ack)
+        if message_id:
+            try:
+                await mgr.announce_user_message(
+                    chat_id,
+                    text=text,
+                    sender_email=sender_email,
+                    message_id=message_id,
+                    client_msg_id=client_msg_id,
+                )
+            except Exception:
+                logger.warning("user message echo failed for %s", chat_id, exc_info=True)
         return
     # Out of budget — while waiting on the runner or on another producer's claim.
     if waiting_on == "claim":
@@ -4668,7 +4725,7 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                     # this, an early ``user_msg`` triggers SessionNotFound,
                     # ws_stream closes the WS with 4404, and the user sees
                     # "Disconnected" before the runner has a chance to boot.
-                    text = frame.get("text", "")
+                    text = frame.get("text") if isinstance(frame.get("text"), str) else ""
                     # #1973: an opaque per-submit id from the client. The
                     # manager records it only once the message is persisted, so
                     # the retry below still covers a booting sandbox while a
@@ -4864,7 +4921,7 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
                 frame = await ws.receive_json()
                 kind = frame.get("type")
                 if kind == "user_msg":
-                    text = frame.get("text", "")
+                    text = frame.get("text") if isinstance(frame.get("text"), str) else ""
                     # Same per-submit idempotency key as ws_stream (#1973) — a
                     # co-driver's client reloads and reconnects exactly like the
                     # owner's does.

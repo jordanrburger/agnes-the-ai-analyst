@@ -738,7 +738,7 @@ def test_delete_older_than_removes_only_events_before_cutoff(usage_repo):
 
 
 def _event_ids(repo) -> set[str]:
-    cols, rows = repo.export_events({})
+    cols, rows = repo.export_events({}, timeout_ms=60_000)
     return {row[cols.index("id")] for row in rows}
 
 
@@ -1457,7 +1457,7 @@ def test_home_stats_identical_across_backends(usage_repo):
 # ---------------------------------------------------------------------------
 
 
-def test_export_events_and_count_identical_across_backends(usage_repo):
+def test_export_events_identical_across_backends(usage_repo):
     repo, _, _ = usage_repo
     base = datetime(2026, 5, 10, 10, 0, tzinfo=UTC)
     for i in range(3):
@@ -1470,24 +1470,24 @@ def test_export_events_and_count_identical_across_backends(usage_repo):
         )
 
     # unfiltered: full width, all rows, ascending occurred_at
-    cols, rows = repo.export_events({})
+    def export(filters):
+        cols, rows = repo.export_events(filters, timeout_ms=60_000)
+        return cols, list(rows)
+
+    cols, rows = export({})
     assert "id" in cols and "occurred_at" in cols and "username" in cols
     assert len(rows) == 3
     ids = [r[cols.index("id")] for r in rows]
     assert ids == ["exp-0", "exp-1", "exp-2"]
-    assert repo.count_events_export({}) == 3
 
     # since / until half-open window
-    assert repo.count_events_export({"since": base + timedelta(days=1)}) == 2
-    window = {"since": base, "until": base + timedelta(days=1)}
-    _, w_rows = repo.export_events(window)
-    assert len(w_rows) == 1
-    assert repo.count_events_export(window) == 1
+    assert len(export({"since": base + timedelta(days=1)})[1]) == 2
+    assert len(export({"since": base, "until": base + timedelta(days=1)})[1]) == 1
 
     # username + source filters
-    assert repo.count_events_export({"username": "bob"}) == 1
-    assert repo.count_events_export({"source": "curated"}) == 3
-    assert repo.count_events_export({"source": "builtin"}) == 0
+    assert len(export({"username": "bob"})[1]) == 1
+    assert len(export({"source": "curated"})[1]) == 3
+    assert export({"source": "builtin"})[1] == []
 
 
 def test_execute_readonly_select_identical_across_backends(usage_repo):

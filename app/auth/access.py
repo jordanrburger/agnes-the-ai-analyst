@@ -41,6 +41,7 @@ from app.auth.dependencies import _get_db, get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES, Principal
 from app.resource_types import ResourceType
 from src.db import SYSTEM_ADMIN_GROUP
+from src.source_anchors import is_anchor_collection
 
 logger = logging.getLogger(__name__)
 
@@ -237,6 +238,12 @@ def is_unrestricted_admin(user, conn: Optional[duckdb.DuckDBPyConnection] = None
     from app.auth.elevation import admin_reach
 
     return isinstance(user, dict) and admin_reach(user, conn, rolling_out=True)
+
+
+def unrestricted_admin_reaches(user, owner_id: Optional[str], conn: Optional[duckdb.DuckDBPyConnection] = None) -> bool:
+    from app.auth.super_admin import admin_reaches_item
+
+    return is_unrestricted_admin(user, conn) and admin_reaches_item(owner_id, user["id"], conn)
 
 
 # ---------------------------------------------------------------------------
@@ -691,6 +698,13 @@ def require_admin(
     return user
 
 
+def require_admin_not_agent_token(request: Request, user=Depends(require_admin)):
+    from app.auth.dependencies import refuse_agent_surface_credential
+
+    refuse_agent_surface_credential(request)
+    return user
+
+
 def require_admin_all_surface(
     user=Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -792,7 +806,10 @@ def require_graph_enabled(user: Any = Depends(get_current_user)) -> None:
     from app.instance_config import feature_enabled_with_legacy
 
     if not feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="facts_disabled")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"error": "graph_disabled", "hint": "Ask an administrator to enable graph.enabled."},
+        )
 
 
 def caller_agent_id(caller: Any, token_payload: dict | None) -> str | None:
@@ -1316,6 +1333,8 @@ def require_collection_access(path_template: str):
                     f"require_collection_access: path_template {path_template!r} references missing path_param {e}"
                 ),
             )
+        if is_anchor_collection(resource_id):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="collection_not_found")
         if isinstance(user, PRINCIPAL_TYPES):
             # Restricted principal (co-session or agent-session): the live
             # intersection is the sole authority — no ownership fallback,

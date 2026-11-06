@@ -80,6 +80,8 @@ import {
   sortSchedules,
 } from './agentParts'
 import acronyms from './acronyms.json'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
+import { humanError } from '../../api/errorMessages'
 
 type ReachArea = AgentReach['areas'][number]
 type ReachItem = NonNullable<ReachArea['items']>[number]
@@ -368,7 +370,7 @@ export function AgentDetail({
       toast(`Started “${s.name}”. It shows up under Runs as it goes.`, 'success')
       onSchedulesChanged()
     },
-    onError: (e: Error) => toast('Could not start the run: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Could not start the run: ' + humanError(e), 'error'),
   })
   const toggle = useMutation({
     mutationFn: (s: ScheduleRow) => scheduleClient.update(slug, s.id, { enabled: !s.enabled }),
@@ -376,7 +378,7 @@ export function AgentDetail({
       toast(s.enabled ? `Paused “${s.name}”.` : `Resumed “${s.name}”.`, 'success')
       onSchedulesChanged()
     },
-    onError: (e: Error) => toast('Could not change the schedule: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Could not change the schedule: ' + humanError(e), 'error'),
   })
   const runStop = useRunStopping(client)
   const stop = useMutation({
@@ -412,7 +414,7 @@ export function AgentDetail({
         next.delete(runId)
         return next
       })
-      toast('Could not dismiss the run: ' + e.message, 'error')
+      toast('Could not dismiss the run: ' + humanError(e), 'error')
     },
   })
   const hideStuck = (runId: string) => {
@@ -835,7 +837,7 @@ export function AgentDetail({
             state="pending"
             stateLabel={
               hiddenActs
-                ? `${actsHidden === 1 ? 'It uses' : 'They use'} ${possessive(actsAs)} account: anything changed through ${actsHidden === 1 ? 'it' : 'them'} happens under ${possessive(actsAs)} account.`
+                ? `${pluralWord(actsHidden, 'It uses', 'They use')} ${possessive(actsAs)} account: anything changed through ${pluralWord(actsHidden, 'it', 'them')} happens under ${possessive(actsAs)} account.`
                 : reachOwner
                   ? `Shared with ${reachOwner}, not with you. Ask ${reachOwner} or an admin for access.`
                   : 'Not shared with you. Ask an admin for access.'
@@ -1031,34 +1033,35 @@ export function AgentDetail({
   } = agentAccess(agent)
   const ownerName = agent.ownership.owner_name
 
-  const shareSummary = agent.is_default
-    ? null
-    : recipient
-      ? accessEveryone
-        ? 'Shared with everyone'
-        : accessGroups.length
-          ? `Shared with you via ${accessGroups.join(', ')}`
-          : 'Shared with you'
-      : draft
-        ? STATUS_WORDS.draft
-        : accessEveryone
+  const shareSummary =
+    agent.is_default || agent.personal_agent
+      ? null
+      : recipient
+        ? accessEveryone
           ? 'Shared with everyone'
           : accessGroups.length
-            ? `Shared with ${accessGroups.join(', ')}`
-            : SHARING_LABEL.private
+            ? `Shared with you via ${accessGroups.join(', ')}`
+            : 'Shared with you'
+        : draft
+          ? STATUS_WORDS.draft
+          : accessEveryone
+            ? 'Shared with everyone'
+            : accessGroups.length
+              ? `Shared with ${accessGroups.join(', ')}`
+              : SHARING_LABEL.private
   const pendingCount =
     !recipient && pendingGroups.length > 0
       ? `${pendingGroups.length} ${SHARING_PENDING.toLowerCase()}`
       : null
   const scheduleCount =
     !recipient && !agent.is_default && agent.counts.schedules > 0
-      ? `${agent.counts.schedules} ${agent.counts.schedules === 1 ? 'schedule' : 'schedules'}`
+      ? pluralize(agent.counts.schedules, 'schedule')
       : null
   const ownerWords = agent.is_default
     ? ['Built in', 'Yours']
     : recipient
       ? [ownerName ? possessive(ownerName) : 'Shared with you', draft ? STATUS_WORDS.draft : null]
-      : ['Yours']
+      : [agent.personal_agent ? 'Your personal agent' : 'Yours']
   const meta = [...ownerWords, shareSummary, pendingCount, scheduleCount].filter(
     (part): part is string => Boolean(part),
   )

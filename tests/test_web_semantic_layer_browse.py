@@ -473,6 +473,8 @@ class TestModelOverviewTabs:
         row = _seed_model(id="manual/_/imp2", slug="imp_retail2", source="keboola_metastore")
         conn = get_system_db()
         monkeypatch.setattr(route_helpers, "readable_model_for_link", lambda slug, model_id, user, conn: row)
+        duckdb_metrics = repos.metric_repo()
+        monkeypatch.setattr(repos, "metric_repo", lambda: duckdb_metrics)
         monkeypatch.setattr(repos, "use_pg", lambda: True)
         try:
             overview = build_semantic_model_overview(
@@ -704,6 +706,28 @@ class TestObjectDetailApi:
         assert r.status_code == 200, r.text
         expressions = r.json()["metric"]["expressions"]
         assert any(e["dialect"].lower() == "duckdb" and "SUM(amount)" in e["expression"] for e in expressions)
+
+    def test_an_unknown_dialect_metric_is_browsable_and_marked_as_warehouse_sql(self, seeded_app):
+        doc = _document_json("unknown_dialect")
+        doc["semantic_model"][0]["custom_extensions"].append(
+            {
+                "vendor_name": "AGNES",
+                "data": json.dumps(
+                    {"unknown_dialect_metrics": [{"name": "arr", "sql": "APPROX_TOP_K(a, 3)", "dataset": "orders"}]}
+                ),
+            }
+        )
+        _seed_document("unknown_dialect", doc)
+        overview = _overview(seeded_app, "unknown_dialect/overview?tab=metrics").json()
+        assert overview["counts"]["metrics"] == 2
+        listed = {m["name"]: m for m in overview["metrics"]}
+        assert listed["arr"]["dialects"] == ["warehouse (unknown dialect)"]
+        assert listed["arr"]["dataset"] == "orders"
+        detail = _object_api(seeded_app, "unknown_dialect/objects/metric:arr")
+        assert detail.status_code == 200, detail.text
+        assert detail.json()["metric"]["expressions"] == [
+            {"dialect": "warehouse (unknown dialect)", "expression": "APPROX_TOP_K(a, 3)"}
+        ]
 
     def test_a_relationship_links_both_declared_sides(self, seeded_app):
         _seed_model()

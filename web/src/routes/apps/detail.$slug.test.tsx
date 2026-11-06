@@ -363,6 +363,8 @@ describe('DataAppDetailPage', () => {
     await screen.findByText('notes.txt')
     await openSection(user, 'Files')
     await user.click(screen.getByRole('button', { name: 'Delete file notes.txt' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Delete notes.txt?' })
+    await user.click(within(dialog).getByRole('button', { name: 'Delete file' }))
     await waitFor(() =>
       expect(shownToasts()).toEqual([
         {

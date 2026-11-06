@@ -604,12 +604,29 @@ class WorkdirManager:
         status = self._get_template_status()
         return bool(status and status.configured and status.synced and self._fetch_template_zip is not None)
 
-    def render_workspace_prompt_without_graph(self, user_email: str) -> str | None:
+    def agent_workspace_prompt_override(self, session, agent_row: dict) -> str | None:
         if self._template_override_active():
             return None
+        from app.chat.agent_profile import graph_enabled_for, with_workspace_rails, workspace_prompt_override
+        from app.chat.session_identity import narrowed_reader
         from app.chat.workspace_prompt import render_sandbox_workspace_prompt
 
-        return render_sandbox_workspace_prompt(user_email, server_url=self._server_url, graph_enabled=False)
+        resolved, reader = narrowed_reader(session)
+        override = None
+        if resolved:
+            override = workspace_prompt_override(
+                agent_row,
+                lambda: render_sandbox_workspace_prompt(
+                    session.user_email,
+                    server_url=self._server_url,
+                    graph_enabled=graph_enabled_for(agent_row),
+                    access_reader=reader,
+                ),
+                narrowed=reader is not None,
+            )
+        if override is None and (not resolved or reader is not None):
+            return with_workspace_rails((self._bundled_template_dir / "CLAUDE.md").read_text(encoding="utf-8"))
+        return override
 
     def needs_reinit(self, user_email: str) -> bool:
         row = self._repo.get_workdir(user_email)
@@ -772,9 +789,9 @@ class WorkdirManager:
                     if rendered and rendered.strip():
                         # An admin's editor-mode prompt replaces the shipped
                         # template, and with it the ```sources section.
-                        from app.chat.agent_profile import ensure_provenance_rails
+                        from app.chat.agent_profile import with_workspace_rails
 
-                        (ws / "CLAUDE.md").write_text(ensure_provenance_rails(rendered), encoding="utf-8")
+                        (ws / "CLAUDE.md").write_text(with_workspace_rails(rendered), encoding="utf-8")
                         logger.info("workdir CLAUDE.md rendered from workspace-prompt: user=%s", user_email)
                 except Exception:
                     logger.exception(
@@ -1039,8 +1056,13 @@ class WorkdirManager:
         claude_md_path.write_text(claude_md, encoding="utf-8")
         marker.write_text("", encoding="utf-8")
 
+    def sync_session_uploads(self, session_dir: Path, user_email: str, chat_id: str) -> None:
+        if session_dir != self.user_sessions_root(user_email) / chat_id:
+            return
+        self._sync_visible_uploads(session_dir, self.user_workspace(user_email), user_email, chat_id, prune=False)
+
     @staticmethod
-    def _sync_visible_uploads(sdir: Path, ws: Path, user_email: str, chat_id: str) -> None:
+    def _sync_visible_uploads(sdir: Path, ws: Path, user_email: str, chat_id: str, *, prune: bool = True) -> None:
         """Docker sessions mount ``uploads/`` as a real directory of per-file
         HARD LINKS, filtered to what ``chat_id`` may see (TEAG-212) — never
         the whole shared pool the old wholesale directory symlink exposed
@@ -1096,7 +1118,7 @@ class WorkdirManager:
             uploads_dir.unlink()
         uploads_dir.mkdir(parents=True, exist_ok=True)
         visible = visible_upload_paths(user_email, chat_id)
-        for existing in uploads_dir.iterdir():
+        for existing in uploads_dir.iterdir() if prune else ():
             if existing.name == UPLOADS_SYNC_MARKER or existing.name in visible:
                 continue
             # Any type, not just a link this method itself planted: this

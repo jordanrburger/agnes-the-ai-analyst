@@ -29,7 +29,7 @@ def _service() -> Any:
 router = APIRouter(
     prefix="/api/admin/content-systems",
     tags=["content-systems"],
-    dependencies=[Depends(require_artifacts_enabled)],
+    dependencies=[Depends(require_admin), Depends(require_artifacts_enabled)],
 )
 
 
@@ -60,7 +60,7 @@ def _keywords(example: ShippedExample) -> list[str]:
 def _actor_for(user: Any) -> dict:
     from app.api.artifacts import _actor
 
-    return _actor(user, level="admin")
+    return {**_actor(user, level="admin"), "credential_surface": "all"}
 
 
 def _html_sha(example: ShippedExample) -> str:

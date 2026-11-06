@@ -3,8 +3,7 @@ import { useState } from 'react'
 import { KpiTiles, StateView, Timestamp } from '../../patterns'
 import type { HomeApi, HomeStats, StatsWindow } from './api'
 import { Segmented } from '../../patterns/Segmented'
-
-const NUMBER = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 })
+import { formatNumber } from '../../patterns/numberFormat'
 
 function projectsFootnote({ sessions, projects_covered }: HomeStats): string {
   if (sessions === 0 || projects_covered >= sessions) return 'distinct folders'
@@ -47,20 +46,24 @@ export function StatusFrame({ client }: { client: HomeApi }) {
               value: <Timestamp value={stats.data.last_pull_at} empty="Never" />,
               footnote: 'your last agnes pull',
             },
-            { label: 'Sessions', value: NUMBER.format(stats.data.sessions), footnote: span },
+            {
+              label: 'Sessions',
+              value: formatNumber(stats.data.sessions, { compact: true, digits: 1 }),
+              footnote: span,
+            },
             {
               label: 'Prompts',
-              value: NUMBER.format(stats.data.prompts),
+              value: formatNumber(stats.data.prompts, { compact: true, digits: 1 }),
               footnote: 'user messages',
             },
             {
               label: 'Tokens',
-              value: NUMBER.format(stats.data.tokens.total),
+              value: formatNumber(stats.data.tokens.total, { compact: true, digits: 1 }),
               footnote: 'in + out + cache',
             },
             {
               label: 'Projects',
-              value: NUMBER.format(stats.data.projects),
+              value: formatNumber(stats.data.projects, { compact: true, digits: 1 }),
               footnote: projectsFootnote(stats.data),
             },
           ]}

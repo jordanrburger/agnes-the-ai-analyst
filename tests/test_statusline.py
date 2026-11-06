@@ -235,19 +235,23 @@ def test_statusline_cli_phrase_deferred_not_active_next_session(tmp_path, monkey
 
 
 @pytest.mark.parametrize(
-    ("outcome", "phrase"),
-    [("failure", "CLI update failed"), ("deferred", "CLI 0.72.9 -> 0.73.0 (deferred, retrying next session)")],
+    ("outcome", "held", "phrase"),
+    [
+        ("failure", None, "CLI update failed"),
+        ("deferred", None, "CLI 0.72.9 -> 0.73.0 (deferred, retrying next session)"),
+        ("deferred", "held by 2 open sessions", "CLI 0.72.9 -> 0.73.0 (deferred: held by 2 open sessions)"),
+    ],
 )
-def test_statusline_cli_phrase_windows_staged_outcome(tmp_path, monkeypatch, outcome, phrase):
+def test_statusline_cli_phrase_windows_staged_outcome(tmp_path, monkeypatch, outcome, held, phrase):
     import cli.commands.statusline as sl
 
     monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
     monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
     monkeypatch.setattr(sl, "_running_version", lambda: "0.72.9")
-    (tmp_path / "upgrade_status.json").write_text(
-        json.dumps({"last_attempt_ts": 9999999999.0, "last_outcome": outcome, "consecutive_failures": 1}),
-        encoding="utf-8",
-    )
+    status = {"last_attempt_ts": 9999999999.0, "last_outcome": outcome, "consecutive_failures": 1}
+    if held:
+        status["deferred_reason"] = held
+    (tmp_path / "upgrade_status.json").write_text(json.dumps(status), encoding="utf-8")
     _write_update_log(
         tmp_path,
         _entry(
@@ -432,7 +436,7 @@ def test_statusline_cli_now_despite_normalised_version_spelling(tmp_path, monkey
 # --------------------------------------------------------------------------- #
 
 
-def _session_start(monkeypatch, *, token=None, written=None):
+def _session_start(monkeypatch, *, token=None, written=None, source="startup"):
     """Run the hook against an isolated config dir. `token` lands in
     `token.json`; `written` ("before"/"after") dates the file relative to the
     report `ts` the `_entry` helper uses (2026-07-07)."""
@@ -451,7 +455,7 @@ def _session_start(monkeypatch, *, token=None, written=None):
     result = runner.invoke(
         statusline_app,
         ["--session-start"],
-        input=json.dumps({"session_id": "abc-123", "hook_event_name": "SessionStart", "source": "startup"}),
+        input=json.dumps({"session_id": "abc-123", "hook_event_name": "SessionStart", "source": source}),
     )
     assert result.exit_code == 0
     return result.output.strip()
@@ -510,6 +514,25 @@ def test_session_start_silent_when_last_run_was_clean(tmp_path, monkeypatch):
 
 def test_session_start_silent_without_update_log(tmp_path, monkeypatch):
     monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    assert _session_start(monkeypatch) == ""
+
+
+def test_session_start_tells_the_user_once_when_telemetry_is_off(tmp_path, monkeypatch):
+    from cli.commands.statusline import TELEMETRY_OFF_NOTICE
+    from cli.config import save_config
+
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    off = {"stage": "telemetry", "status": "skipped", "detail": "telemetry not enabled"}
+    _write_update_log(tmp_path, _entry(steps=[{**off, "off_notice": True}]))
+    assert json.loads(_session_start(monkeypatch)) == {"systemMessage": TELEMETRY_OFF_NOTICE}
+    assert _session_start(monkeypatch, source="resume") == ""
+    assert _session_start(monkeypatch, source="compact") == ""
+
+    save_config({"telemetry_enabled": True})
+    assert _session_start(monkeypatch) == ""
+
+    save_config({"telemetry_enabled": False})
+    _write_update_log(tmp_path, _entry(steps=[off]))
     assert _session_start(monkeypatch) == ""
 
 

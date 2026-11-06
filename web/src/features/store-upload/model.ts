@@ -156,6 +156,7 @@ export function uploadError(error: unknown): string {
         .filter(Boolean)
         .join('\n')
     if (code && MESSAGES[code]) return MESSAGES[code]
+    if (code === 'plugin_name_too_long' && text(detail.message)) return text(detail.message)
     return `Upload failed: ${code || JSON.stringify(detail)}`
   }
   const raw = String(detail)

@@ -18,10 +18,12 @@ export const ThreadHeader = ({
   agent,
   artifactBound,
   shared,
+  unavailableTools,
   memoryOff,
   presence,
   menu,
   secondaryAction,
+  panelToggle,
   onOpenAgent,
   titleOpensAgent = false,
   showChip = true,
@@ -31,10 +33,12 @@ export const ThreadHeader = ({
   agent: ThreadAgent
   artifactBound: boolean
   shared: SharedLine | null
+  unavailableTools?: string | null
   memoryOff: boolean
   presence?: ReactNode
   menu: OverflowMenuItem[]
   secondaryAction?: ReactNode
+  panelToggle?: ReactNode
   onOpenAgent?: (() => void) | null
   titleOpensAgent?: boolean
   showChip?: boolean
@@ -73,6 +77,12 @@ export const ThreadHeader = ({
         <>
           {`${shared.text} · `}
           <AppLink href={shared.href}>About</AppLink>
+          {unavailableTools && (
+            <>
+              {' · '}
+              <AppLink href={shared.href}>{unavailableTools}</AppLink>
+            </>
+          )}
         </>
       ) : (
         (status ?? undefined)
@@ -80,5 +90,6 @@ export const ThreadHeader = ({
     }
     actions={secondaryAction}
     menu={menu}
+    panelToggle={panelToggle}
   />
 )

@@ -1,7 +1,8 @@
 import { Button, FormGroup, Label, Textarea, TextInput } from '@keboola/design'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState, type ReactNode } from 'react'
-import { errorDetail } from '../../api/errors'
+import { humanError, placeErrors } from '../../api/errorMessages'
+import { ApiError, errorDetail } from '../../api/errors'
 import {
   ActivityList,
   AppLink,
@@ -43,10 +44,12 @@ import type {
 } from './api'
 import { EVENTS_LIMIT } from './api'
 import { OutcomeChip } from './conversations'
-import { fmtN, humanize, pct, plural } from './format'
+import { fmtN, humanize, pct } from './format'
 import { SuccessCell } from './overview'
 import { hrefFor, type SaSearch } from './search'
 import { fitModeLabel, runFacts } from './topics'
+import { pluralize } from '../../patterns/pluralize'
+import { formatNumber } from '../../patterns/numberFormat'
 
 const TAXONOMY_KEY = ['admin-session-analysis', 'taxonomy'] as const
 
@@ -149,7 +152,7 @@ function signalsPerConversation(node: TaxonomyNode): string {
   const health = node.health
   if (!health?.conversations) return '—'
   const total = Object.values(health.signals).reduce((sum, count) => sum + count, 0)
-  return (total / health.conversations).toFixed(1)
+  return formatNumber(total / health.conversations, { digits: 1, fixed: true })
 }
 
 export function trendText(node: TaxonomyNode): string {
@@ -196,12 +199,12 @@ function shownTree(index: TaxonomyIndex, term: string, expanded: ReadonlySet<str
       key: theme.id,
       label: nodeName(theme),
       hint: [
-        plural(theme.conversations, 'conversation', 'conversations'),
+        pluralize(theme.conversations, 'conversation', 'conversations'),
         theme.health?.success_rate == null ? null : `${share(theme.health.success_rate)} success`,
       ]
         .filter(Boolean)
         .join(' · '),
-      countLabel: plural(rows.length, 'category', 'categories'),
+      countLabel: pluralize(rows.length, 'category', 'categories'),
       rows,
     })
   }
@@ -210,7 +213,7 @@ function shownTree(index: TaxonomyIndex, term: string, expanded: ReadonlySet<str
     groups.push({
       key: NO_PARENT_GROUP,
       label: 'Not in a Theme yet',
-      countLabel: plural(loose.length, 'category', 'categories'),
+      countLabel: pluralize(loose.length, 'category', 'categories'),
       rows: loose,
     })
   const looseTopics = index.orphanTopics.filter((topic) => !searching || nodeMatches(topic, term))
@@ -218,7 +221,7 @@ function shownTree(index: TaxonomyIndex, term: string, expanded: ReadonlySet<str
     groups.push({
       key: `${NO_PARENT_GROUP}:topics`,
       label: 'Not in a Category yet',
-      countLabel: plural(looseTopics.length, 'topic', 'topics'),
+      countLabel: pluralize(looseTopics.length, 'topic', 'topics'),
       rows: looseTopics,
     })
   return {
@@ -243,7 +246,7 @@ function taxonomyColumns(
       cell: (node) => {
         const topics = node.level === 'category' ? shown.topics(node) : []
         const meta = [
-          node.level === 'category' ? plural(topics.length, 'topic', 'topics') : null,
+          node.level === 'category' ? pluralize(topics.length, 'topic', 'topics') : null,
           node.status === 'dormant' ? 'quiet' : null,
         ]
           .filter(Boolean)
@@ -417,6 +420,9 @@ export function TaxonomyActions({
       label: 'Refit Topics from scratch…',
       onSelect: () => setConfirming('refit'),
       disabled: !topics?.refit_available,
+      disabledReason: !topics
+        ? 'Loading topics…'
+        : (topics.refit_reason ?? 'Refit is not available.'),
     },
   ]
   return (
@@ -648,6 +654,15 @@ function editMessage(edit: Edit, node: TaxonomyNode, index: TaxonomyIndex | null
     : `Merged “${nodeName(node)}” into ${name}.`
 }
 
+function editErrorText(error: unknown): string {
+  const detail = error instanceof ApiError ? error.detail : undefined
+  const message =
+    detail && typeof detail === 'object' ? (detail as { message?: unknown }).message : undefined
+  if (typeof message !== 'string' || message.trim() === '') return humanError(error)
+  const text = message.trim().charAt(0).toUpperCase() + message.trim().slice(1)
+  return /[.!?]$/.test(text) ? text : `${text}.`
+}
+
 function RenameDialog({
   node,
   busy,
@@ -657,10 +672,11 @@ function RenameDialog({
 }: {
   node: TaxonomyNode
   busy: boolean
-  error: string | undefined
+  error: unknown
   onCancel: () => void
   onSave: (name: string, description: string | null) => void
 }) {
+  const server = placeErrors(error, { name: [], description: [] })
   const nameId = useId()
   const descriptionId = useId()
   const [name, setName] = useState(node.name ?? '')
@@ -672,7 +688,7 @@ function RenameDialog({
       title={`Rename this ${LEVEL_WORD[node.level]}`}
       body={`A renamed ${LEVEL_WORD[node.level]} keeps its name through later refits and rebuilds.`}
       initialFocusId={nameId}
-      error={error}
+      error={server.rest && editErrorText(error)}
       onDismiss={onCancel}
       actions={
         <>
@@ -680,7 +696,8 @@ function RenameDialog({
             Cancel
           </Button>
           <Button
-            disabled={busy || !valid}
+            disabled={busy}
+            disabledReason={valid ? undefined : 'Enter a name.'}
             onClick={() => onSave(name.trim(), description.trim() || null)}
           >
             {busy ? 'Saving…' : 'Save'}
@@ -688,11 +705,12 @@ function RenameDialog({
         </>
       }
     >
-      <FormGroup>
+      <FormGroup state={server.at('name') ? 'error' : 'default'}>
         <Label htmlFor={nameId}>Name</Label>
         <TextInput id={nameId} value={name} maxLength={120} onValueChange={setName} />
+        {server.at('name') && <FormGroup.Error role="alert">{server.at('name')}</FormGroup.Error>}
       </FormGroup>
-      <FormGroup>
+      <FormGroup state={server.at('description') ? 'error' : 'default'}>
         <Label htmlFor={descriptionId}>Description</Label>
         <Textarea
           id={descriptionId}
@@ -702,6 +720,9 @@ function RenameDialog({
           value={description}
           onValueChange={setDescription}
         />
+        {server.at('description') && (
+          <FormGroup.Error role="alert">{server.at('description')}</FormGroup.Error>
+        )}
       </FormGroup>
     </DialogShell>
   )
@@ -742,7 +763,11 @@ function PickDialog({
           <Button variant="invisible" onClick={onCancel} disabled={busy}>
             Cancel
           </Button>
-          <Button disabled={busy || !picked} onClick={() => onPick(picked)}>
+          <Button
+            disabled={busy}
+            disabledReason={picked ? undefined : 'Pick one first.'}
+            onClick={() => onPick(picked)}
+          >
             {busy ? 'Saving…' : confirmLabel}
           </Button>
         </>
@@ -759,7 +784,7 @@ function PickDialog({
             value: candidate.id,
             title: nodeName(candidate),
             description: candidate.description ?? undefined,
-            detail: plural(candidate.conversations, 'conversation', 'conversations'),
+            detail: pluralize(candidate.conversations, 'conversation', 'conversations'),
             searchText: [nodeName(candidate), candidate.description ?? ''].join(' '),
           }))}
         />
@@ -781,7 +806,7 @@ function EditDialogs({
   index: TaxonomyIndex | null
   editing: Edit['kind'] | null
   busy: boolean
-  error: string | undefined
+  error: unknown
   onCancel: () => void
   onEdit: (edit: Edit) => void
 }) {
@@ -808,7 +833,7 @@ function EditDialogs({
           (candidate) => candidate.status === 'active' && candidate.id !== node.parent_id,
         )}
         busy={busy}
-        error={error}
+        error={error ? editErrorText(error) : undefined}
         onCancel={onCancel}
         onPick={(parentId) => onEdit({ kind: 'move', parentId })}
       />
@@ -824,7 +849,7 @@ function EditDialogs({
           (candidate) => candidate.id !== node.id,
         )}
         busy={busy}
-        error={error}
+        error={error ? editErrorText(error) : undefined}
         onCancel={onCancel}
         onPick={(intoId) => onEdit({ kind: 'merge', intoId })}
       />
@@ -860,7 +885,7 @@ function healthFacts(node: TaxonomyNode): Fact[] {
     {
       label: 'Behavioral failures',
       value: health?.failures
-        ? `${share(health.behavioral_share)} of ${plural(health.failures, 'failure', 'failures')}`
+        ? `${share(health.behavioral_share)} of ${pluralize(health.failures, 'failure', 'failures')}`
         : '—',
     },
     { label: 'Signals per conversation', value: signalsPerConversation(node) },
@@ -896,12 +921,12 @@ function impactFacts(node: TaxonomyNode): Fact[] {
   return [
     {
       label: 'Impact: success with a memory item',
-      value: `${share(impact.attributed_success_rate)} of ${plural(impact.attributed, 'conversation', 'conversations')}`,
+      value: `${share(impact.attributed_success_rate)} of ${pluralize(impact.attributed, 'conversation', 'conversations')}`,
     },
     {
       label: 'Success without one, same Topics',
       value: impact.unattributed
-        ? `${share(impact.unattributed_success_rate)} of ${plural(impact.unattributed, 'conversation', 'conversations')}`
+        ? `${share(impact.unattributed_success_rate)} of ${pluralize(impact.unattributed, 'conversation', 'conversations')}`
         : '—',
     },
   ]
@@ -1202,7 +1227,7 @@ export function NodePanel({
             index={index}
             editing={editing}
             busy={edit.isPending}
-            error={edit.error ? errorDetail(edit.error) : undefined}
+            error={edit.error}
             onCancel={cancel}
             onEdit={(change) => edit.mutate(change)}
           />

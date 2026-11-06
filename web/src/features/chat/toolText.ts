@@ -1,5 +1,6 @@
 import type { JsonValue } from '../../api/chatFrames'
 import { maskSecrets, maskSecretText } from './secretMask'
+import { formatNumber } from '../../patterns/numberFormat'
 
 export const ARGS_PREVIEW_CHARS = 4000
 export const TEXT_PREVIEW_CHARS = 280
@@ -32,7 +33,6 @@ const STEP_ERROR_PREFIX = /^(error executing tool \S+:|error:|\d{3} [a-z ]+ —|
 const NOT_CONNECTED =
   /You are not connected to '([^']+)'\..*?\/(?:settings|me)\/connections\?source=([A-Za-z0-9_.:-]+)/
 const UNFORMATTED_COLUMN = /(^|_)(id|year|yr|code|zip|postcode|phone)s?($|_)/i
-const NUMBER_FORMAT = new Intl.NumberFormat(undefined, { maximumFractionDigits: 20 })
 
 const isRecord = (value: JsonValue | undefined): value is Record<string, JsonValue> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -119,7 +119,9 @@ export const resultView = (result: JsonValue | undefined, isError = false): Resu
 const cellText = (column: string, value: JsonValue | undefined): string => {
   if (value === null || value === undefined) return ''
   if (typeof value === 'number' && Number.isFinite(value) && !UNFORMATTED_COLUMN.test(column)) {
-    return value !== 0 && Math.abs(value) < 1e-6 ? String(value) : NUMBER_FORMAT.format(value)
+    return value !== 0 && Math.abs(value) < 1e-6
+      ? String(value)
+      : formatNumber(value, { digits: 20 })
   }
   return typeof value === 'string' ? value : JSON.stringify(value)
 }

@@ -13,7 +13,7 @@ export interface ListEditorProps {
   onChange: (rows: DraftRow[]) => void
   dirty: boolean
   onDirtyChange: (dirty: boolean) => void
-  disabled: boolean
+  pending: boolean
 }
 
 export function ListEditor({
@@ -24,7 +24,7 @@ export function ListEditor({
   onChange,
   dirty,
   onDirtyChange,
-  disabled,
+  pending,
 }: ListEditorProps) {
   const apply = async (entries: EditableRowEntry<DraftRow>[]) => {
     onChange(
@@ -66,14 +66,15 @@ export function ListEditor({
         empty={`No ${label.toLowerCase()}.`}
         onSubmit={apply}
         onDirtyChange={onDirtyChange}
-        disabled={disabled}
+        disabled={pending}
       />
       <div>
         <Button
           type="button"
           variant="secondary"
           size="small"
-          disabled={disabled || dirty}
+          disabled={pending}
+          disabledReason={dirty ? 'Apply or discard your edits first.' : undefined}
           onClick={() => onChange([...rows, { key: newRowKey(), text: '' }])}
         >
           {`Add ${noun}`}

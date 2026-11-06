@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { dateTime, StateView } from '../../patterns'
@@ -6,6 +7,10 @@ import { ApiError } from '../../api/errors'
 import { isRecipient, type AgentIndexRow } from '../agents-list/model'
 import { SectionHead } from '../agents-list/agentParts'
 import { conversationApi, type SessionFile } from './api'
+import { ConversationArtifactRow } from '../chat/ConversationArtifactRow'
+import { ConversationFileRow } from '../chat/ConversationFileRow'
+import { saveStamp } from '../chat/sessionFiles'
+import type { PanelConversation, PanelFileAction } from './model'
 import { chipLook, fileKind, momentOf, sourceText, type RunCardItem } from './runCardModel'
 
 const HELPER_SCRIPTS = new Set([
@@ -21,6 +26,8 @@ const HELPER_SCRIPTS = new Set([
   '.bat',
 ])
 const EMPTY = 'No files yet. Files you upload or the agent creates show up here.'
+const EMPTY_WITH_ARTIFACTS =
+  'Nothing here yet. Artifacts the agent opens or changes, and files you upload or it makes, show up here.'
 
 function suffix(name: string): string {
   const dot = name.lastIndexOf('.')
@@ -66,7 +73,51 @@ const retry = (onRetry: () => void) => (
   </Button>
 )
 
-export function FilesTab({ agent, sessionId }: { agent: AgentIndexRow; sessionId: string | null }) {
+export function FilesTab({
+  agent,
+  sessionId,
+  conversation,
+}: {
+  agent: AgentIndexRow
+  sessionId: string | null
+  conversation?: PanelConversation & { act: (request: PanelFileAction) => void }
+}) {
+  const artifacts = conversation?.artifacts ?? []
+  const empty = conversation ? EMPTY_WITH_ARTIFACTS : EMPTY
+  const artifactSection =
+    artifacts.length > 0 ? (
+      <section aria-label="Artifacts">
+        <SectionHead label="Artifacts" />
+        <div>
+          {artifacts.map((item) => (
+            <ConversationArtifactRow
+              key={`${item.artifact_id}-${item.share_id ?? ''}`}
+              item={item}
+              onPick={() => {}}
+              onShowBeside={
+                conversation?.beside
+                  ? () =>
+                      conversation.act({
+                        action: 'beside',
+                        artifactId: item.artifact_id,
+                        shareId: item.share_id ?? null,
+                      })
+                  : null
+              }
+            />
+          ))}
+        </div>
+      </section>
+    ) : null
+  const withArtifacts = (rest: ReactNode) =>
+    artifactSection ? (
+      <div className="agent-panel-files">
+        {artifactSection}
+        {rest}
+      </div>
+    ) : (
+      rest
+    )
   const recipient = isRecipient(agent)
   const live = useQuery({
     queryKey: ['agent-panel-live-session', agent.id],
@@ -95,18 +146,20 @@ export function FilesTab({ agent, sessionId }: { agent: AgentIndexRow; sessionId
     retry: false,
   })
 
-  if (!sessionId && live.isPending) return <StateView state="loading" message="Loading files…" />
+  if (!sessionId && live.isPending)
+    return withArtifacts(<StateView state="loading" message="Loading files…" />)
   if (!sessionId && live.isError)
-    return (
+    return withArtifacts(
       <StateView
         state="failed"
         message="Files could not be loaded."
         action={retry(() => void live.refetch())}
-      />
+      />,
     )
-  if (!session) return <StateView state="empty" message={EMPTY} />
+  if (!session)
+    return artifactSection ? withArtifacts(null) : <StateView state="empty" message={empty} />
   if (files.isPending || (!recipient && runs.isPending))
-    return <StateView state="loading" message="Loading files…" />
+    return withArtifacts(<StateView state="loading" message="Loading files…" />)
 
   const mine = files.data ? conversationFiles(files.data.files) : []
   const fromRuns = runs.data ? runsWithFiles(runs.data) : []
@@ -114,13 +167,15 @@ export function FilesTab({ agent, sessionId }: { agent: AgentIndexRow; sessionId
     files.isSuccess &&
     (recipient || runs.isSuccess) &&
     mine.length === 0 &&
-    fromRuns.length === 0
+    fromRuns.length === 0 &&
+    artifacts.length === 0
   )
-    return <StateView state="empty" message={EMPTY} />
+    return <StateView state="empty" message={empty} />
 
   const now = Date.now()
   return (
     <div className="agent-panel-files">
+      {artifactSection}
       {files.isError && files.error instanceof ApiError && files.error.status === 503 ? (
         <StateView state="empty" message={UNAVAILABLE} />
       ) : files.isError ? (
@@ -132,20 +187,40 @@ export function FilesTab({ agent, sessionId }: { agent: AgentIndexRow; sessionId
       ) : mine.length > 0 ? (
         <section aria-label="This conversation">
           <SectionHead label="This conversation" />
-          <ul className="run-card__files">
-            {mine.map((f) => (
-              <li key={f.path}>
-                <ResourceChip
-                  {...chipLook(fileKind(f.name))}
-                  name={f.name}
-                  title={fileTitle(f)}
-                  href={downloadUrl(session, f.path)}
-                  size="md"
-                  download
+          {conversation ? (
+            <div>
+              {mine.map((f) => (
+                <ConversationFileRow
+                  key={f.path}
+                  chatId={session}
+                  file={f}
+                  saved={
+                    conversation.saves.find(
+                      (entry) => entry.path === f.path && entry.stamp === saveStamp(f),
+                    )?.state
+                  }
+                  onPreview={() => conversation.act({ action: 'preview', file: f })}
+                  onSave={() => conversation.act({ action: 'save', file: f })}
+                  onPublish={() => conversation.act({ action: 'publish', file: f })}
                 />
-              </li>
-            ))}
-          </ul>
+              ))}
+            </div>
+          ) : (
+            <ul className="run-card__files">
+              {mine.map((f) => (
+                <li key={f.path}>
+                  <ResourceChip
+                    {...chipLook(fileKind(f.name))}
+                    name={f.name}
+                    title={fileTitle(f)}
+                    href={downloadUrl(session, f.path)}
+                    size="md"
+                    download
+                  />
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
       ) : null}
       {runs.isError ? (

@@ -30,7 +30,7 @@ way, so existence never leaks. Handle both codes.
 | `retention_full` | 409 | Version cap reached | Delete an old version (ask first), then publish. |
 | `quota_exceeded` | 429 | A per-day or per-hour counter is spent | Retry after the UTC day/hour rolls over. |
 | `too_large` | 413 | Built HTML over the size cap, or a diff side over its cap | Reference `/_static/` libraries instead of inlining; shrink images. |
-| `invalid_content` | 400 | Neither or both of `html`/`markdown`, empty content, or a summary or keyword over its limit | Fix the payload. |
+| `invalid_content` | 400 | Neither or both of `html`/`markdown`, empty content, a summary or keyword over its limit, or a password under 8 characters | Fix the payload; ask the user for a longer password. |
 | `build_failed` | 422 | The document could not be built | Check the HTML/Markdown is well-formed. |
 | `design_system_invalid` | 422 | `design_system` is not `<ref>@<n>`, or names a missing system/version | Resolve it with `design_system_get`. |
 | `anchor_not_found` | 422 | A passage comment's quote is not in that version's rendered text | Copy the quote from the rendered page, and pass the right `version`. |
@@ -67,3 +67,52 @@ way, so existence never leaks. Handle both codes.
 
 Live-data limits are in the `artifact-live-data` skill; design-system
 limits in `design-systems.md`.
+
+## Knowledge spaces
+
+- `404 artifact_knowledge_spaces_disabled`: Pages, Spaces,
+  knowledge bundles and agent content editing grants are unavailable. Respect
+  the existing rollout gate; do not retry or enable it yourself.
+- `409 base_not_head` on a Page publish refers to that Page's version, not
+  the Home Page's history. Re-read the Page and reapply against its current
+  base. There is no page override; content-grant agents also cannot use
+  `require_head=False` on Home Page updates.
+- A content editing grant alone supplies neither read access nor Editor
+  authority for settings, sharing, space management or moderation. Do
+  not retry a denied operation through another surface or self-grant access.
+  Only the human Artifact owner manages agent content grants.
+
+- `409 upload_in_progress` or `409 asset_deleting` on an upload: wait a moment and
+  send the same file again.
+- `409 asset_not_ready` on a delete: the file is still being uploaded; delete
+  it once `artifact_asset_get` shows it ready. `409 asset_in_use`: a revision
+  still references the file, older retained revisions included. Removing it
+  from the current Page alone does not free it, so tell the user.
+- `asset_quota_exceeded` or `asset_count_exceeded`: the artifact is at its
+  file caps. Check `artifact_asset_list` and tell the user; an admin changes
+  the caps. A conversion that would pass them leaves the Page as it was.
+- A publish refused because the content references an asset that is not
+  stored or not ready: upload the file first, then publish again.
+- `409 section_conflict` on a section edit: read the section again and
+  reapply; do not resend the old text.
+- `422 edited_projection` on import: a readable file in the ZIP was changed;
+  the error names them. Export again or put the files back.
+- `422 archive_invalid` on import: the ZIP is damaged or passes a limit of this
+  instance; a new export does not fix a limit, so report the message.
+- `export_too_large`: the artifact passes the size cap; try `--scope current`.
+- `403 principal_not_supported` on an import: imports need a person's
+  credential, so ask the user to run it.
+
+## Published space reader and curation
+
+- `404 artifact_space_reader_disabled`: the nested default-off reader
+  rollout is unavailable. Respect it; do not enable switches for authoring.
+- `409 space_curation_conflict`: either token is stale or current access
+  cannot curate the complete membership. Re-read curation, reconcile, and
+  reapply both tokens. Never remove unavailable members to force a save.
+- `409 space_index_too_large`: the effective index supports at most 1000
+  memberships. No partial index was silently published. Individual index
+  reads expose at most 100 visible items (default 50), with `next_offset`.
+- An explicit reader `?representation=markdown` on an authored space
+  returns 404: use its ordinary authored read/export, or the main-origin
+  effective-index operation under that caller's independent access.

@@ -4,7 +4,14 @@ import { useMemo, useRef, useState } from 'react'
 import { Note, Segmented, StateView } from '../../patterns'
 import { ConfirmAction } from '../../patterns/ConfirmAction'
 import { DialogShell } from '../../patterns/DialogShell'
-import { errorBody, errorCode, readableError, type EditorApi, type WorkingCopySaved } from './api'
+import {
+  errorBody,
+  errorCode,
+  KEYS,
+  readableError,
+  type EditorApi,
+  type WorkingCopySaved,
+} from './api'
 import {
   blockRows,
   changesOf,
@@ -18,6 +25,7 @@ import {
 import { CodeDiff, PartsPicker, VisualDiff } from './ComparePanes'
 import { prepare } from './document'
 import { downloadMarkdown } from './download'
+import { newestOf, targetReader } from './target'
 
 export type RebaseReason = 'publish' | 'open'
 
@@ -40,6 +48,7 @@ export function RebaseDialog({
   api,
   copyId,
   artifactId,
+  pageId,
   reason,
   baseDeleted,
   mine: mineDraft,
@@ -51,6 +60,7 @@ export function RebaseDialog({
   api: EditorApi
   copyId: string
   artifactId: string
+  pageId: string | null
   reason: RebaseReason
   baseDeleted: boolean
   mine: { markdown: string; title: string }
@@ -66,17 +76,13 @@ export function RebaseDialog({
   const [confirmSwitch, setConfirmSwitch] = useState(false)
 
   const newest = useQuery({
-    queryKey: ['artifact-editor', 'newest', artifactId, round],
+    queryKey: KEYS.newest(artifactId, pageId, round),
     queryFn: async (): Promise<Newest> => {
-      const list = await api.versions(artifactId)
-      const live = list.data.filter((row) => row.state === 'live')
-      const top = live.reduce<(typeof live)[number] | null>(
-        (best, row) => (best === null || row.number > best.number ? row : best),
-        null,
-      )
+      const reader = targetReader(api, { artifactId, pageId })
+      const top = newestOf(await reader.liveVersions())
       if (!top) throw new Error('This artifact has no published version.')
-      if (top.source_type !== 'markdown') return { version: top.number, text: null, title: null }
-      const fetched = await api.versionText(artifactId, top.number)
+      if (top.sourceType !== 'markdown') return { version: top.number, text: null, title: null }
+      const fetched = await reader.text(top.number)
       if (fetched.representation !== 'source_markdown') {
         return { version: top.number, text: null, title: null }
       }
@@ -183,7 +189,8 @@ export function RebaseDialog({
             <Button
               type="button"
               variant="primary"
-              disabled={rebase.isPending || !!compiledRefusal}
+              disabled={rebase.isPending}
+              disabledReason={compiledRefusal ?? undefined}
               onClick={() => compiled !== null && finish({ markdown: compiled }, false)}
             >
               {rebase.isPending ? 'Applying…' : 'Use this text'}
@@ -254,7 +261,10 @@ export function RebaseDialog({
             <Button
               type="button"
               variant="secondary"
-              disabled={rebase.isPending || !canTake}
+              disabled={rebase.isPending}
+              disabledReason={
+                canTake ? undefined : 'The new version cannot be compared with yours.'
+              }
               onClick={() => setConfirmSwitch(true)}
             >
               Switch to the new version
@@ -262,7 +272,14 @@ export function RebaseDialog({
             <Button
               type="button"
               variant="secondary"
-              disabled={rebase.isPending || !canTake || analysis.changes.length === 0}
+              disabled={rebase.isPending}
+              disabledReason={
+                !canTake
+                  ? 'The new version cannot be compared with yours.'
+                  : analysis.changes.length === 0
+                    ? 'The new version changes nothing you could take.'
+                    : undefined
+              }
               onClick={() => setView('parts')}
             >
               Take parts of it
@@ -270,7 +287,8 @@ export function RebaseDialog({
             <Button
               type="button"
               variant="primary"
-              disabled={rebase.isPending || !newest.data}
+              disabled={rebase.isPending}
+              disabledReason={newest.data ? undefined : 'Waiting for the newest version to load.'}
               onClick={() => finish({}, true)}
             >
               {rebase.isPending ? 'Applying…' : 'Publish mine on top'}

@@ -1,4 +1,5 @@
 import type { PickerAgent, SessionRow } from './api'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 export const ARTIFACT_BOUND_LABEL = 'About this artifact'
 export const ARTIFACT_BOUND_HINT = "This conversation answers from the artifact's own instructions"
@@ -7,6 +8,11 @@ export interface SharedLine {
   text: string
   href: string
 }
+
+export const unavailableToolsText = (count: number): string | null =>
+  count <= 0
+    ? null
+    : `${pluralize(count, 'tool')} ${pluralWord(count, "isn't", "aren't")} available to you`
 
 const groupName = (group: string | { name: string }) =>
   typeof group === 'string' ? group : group.name

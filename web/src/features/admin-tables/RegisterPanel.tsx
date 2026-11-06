@@ -28,7 +28,9 @@ import {
   type RegisterSource,
   type SyncStrategy,
 } from './register'
+import { WhereFiltersEditor } from './WhereFiltersEditor'
 import type { RegisterClient } from './registerApi'
+import { formatNumber } from '../../patterns/numberFormat'
 
 export { registryName } from './register'
 export type { PickedTable, RegisterForm, RegisterSource } from './register'
@@ -63,7 +65,7 @@ const REFRESH = [
 ]
 
 function rowsText(rows: number | null | undefined): string | undefined {
-  return typeof rows === 'number' ? `${rows.toLocaleString('en-US')} rows` : undefined
+  return typeof rows === 'number' ? `${formatNumber(rows)} rows` : undefined
 }
 
 function branch(id: string, name: string, count: number): TreeNode {
@@ -242,12 +244,11 @@ function ConfigureStep({ form, patch, inheritLabel }: ConfigureProps) {
         </>
       ) : null}
       {shape.filter ? (
-        <AreaField
-          id="register-filters"
-          label="Row filter (optional, JSON)"
+        <WhereFiltersEditor
+          label="Row filter (optional)"
           value={form.whereFilters}
           placeholder='[{"column": "date", "operator": "ge", "values": ["{{last_3_months}}"]}]'
-          help="A JSON array of Storage API filters run by the export. Leave empty for a full-table export. Operators: eq, ne, gt, ge, lt, le. Date placeholders: {{today}}, {{last_week}}, {{last_month}}, {{last_2_months}}, {{last_3_months}}, {{last_6_months}}, {{last_year}}, {{last_2_years}}, {{start_of_3_months_ago}}."
+          help="Filters the Storage API export applies; the rows are saved as JSON. Leave empty for a full-table export. Operators: eq, ne, gt, ge, lt, le. Date placeholders: {{today}}, {{last_week}}, {{last_month}}, {{last_2_months}}, {{last_3_months}}, {{last_6_months}}, {{last_year}}, {{last_2_years}}, {{start_of_3_months_ago}}."
           onChange={(whereFilters) => patch({ whereFilters })}
         />
       ) : null}
@@ -535,7 +536,12 @@ export function RegisterPanel({
           onValueChange={setManual}
         />
         {manualError ? <FormGroup.Error role="alert">{manualError}</FormGroup.Error> : null}
-        <Button type="button" variant="secondary" onClick={addManual} disabled={!manual.trim()}>
+        <Button
+          type="button"
+          variant="secondary"
+          onClick={addManual}
+          disabledReason={manual.trim() ? undefined : 'Enter a table name.'}
+        >
           Add table
         </Button>
       </FormGroup>

@@ -115,7 +115,7 @@ def test_a_service_account_pat_cannot_mint(seeded_app):
     from src.repositories import users_repo
 
     users_repo().create_service_account("svc1", "svc@test.com", "Svc")
-    minted = mint_pat("svc1", "svc@test.com", CreateTokenRequest(name="svc", scope="cli-login"))
+    minted = mint_pat("svc1", "svc@test.com", CreateTokenRequest(name="svc", scope="general"))
     r = seeded_app["client"].post("/auth/tokens/telemetry", json={"device": "x"}, headers=_bearer(minted.token))
     assert r.status_code == 403
     assert [t for t in access_token_repo().list_for_user("svc1") if t["name"].startswith("telemetry")] == []
@@ -295,3 +295,135 @@ def test_a_telemetry_token_minted_by_a_successor_ends_with_the_first_pat(seeded_
         headers={**_bearer(r.json()["token"]), "Content-Type": "application/x-protobuf"},
     )
     assert otlp.status_code == 401
+
+
+def _resolve_everywhere(token):
+    from starlette.requests import Request
+
+    from app.auth.pat_resolver import resolve_token_to_user
+
+    request = Request(
+        {"type": "http", "method": "GET", "path": "/api/catalog/tables", "headers": [], "query_string": b""}
+    )
+    return resolve_token_to_user(
+        None,
+        token,
+        request,
+        allow_data_app_git_scope=True,
+        allow_data_app_preview_scope=True,
+        allow_telemetry_scope=True,
+    )
+
+
+@pytest.mark.parametrize(
+    "scope",
+    ["data-app-preview:demo", "data-app-git:demo", "data-app:demo", "chat", "mcp-oauth", "cli-login", "loadtest"],
+)
+def test_a_pat_stored_with_a_scope_no_route_issues_is_refused(seeded_app, scope):
+    minted = mint_pat("analyst1", "analyst@test.com", CreateTokenRequest(name="legacy", scope=scope))
+    assert _resolve_everywhere(minted.token) == (None, "pat_scope_forbidden")
+    assert seeded_app["client"].get("/api/catalog/tables", headers=_bearer(minted.token)).status_code == 401
+    assert access_token_repo().get_by_id(minted.id)["revoked_at"] is None
+
+
+def test_an_expiring_telemetry_pat_resolves_only_for_a_service_account(seeded_app):
+    from src.repositories import users_repo
+
+    users_repo().create_service_account("svc1", "svc@test.com", "Svc")
+    person = mint_pat("analyst1", "analyst@test.com", CreateTokenRequest(name="t", scope="telemetry"))
+    service = mint_pat("svc1", "svc@test.com", CreateTokenRequest(name="t", scope="telemetry"))
+    device = mint_pat(
+        "analyst1",
+        "analyst@test.com",
+        CreateTokenRequest(name="telemetry · old", scope="telemetry", expires_in_days=None),
+    )
+    assert _resolve_everywhere(person.token) == (None, "pat_scope_forbidden")
+    assert _resolve_everywhere(service.token)[0]["id"] == "svc1"
+    assert _resolve_everywhere(device.token)[0]["id"] == "analyst1"
+    for scope in ("general", "bootstrap-analyst"):
+        minted = mint_pat("analyst1", "analyst@test.com", CreateTokenRequest(name="g", scope=scope))
+        assert _resolve_everywhere(minted.token)[0]["id"] == "analyst1"
+
+
+def test_expired_legacy_telemetry_pats_leave_the_cap(seeded_app):
+    from datetime import UTC, datetime, timedelta
+
+    for n in range(20):
+        access_token_repo().create(
+            id=f"legacy-{n}",
+            user_id="analyst1",
+            name=f"telemetry · legacy-{n}",
+            token_hash=f"h{n}",
+            prefix=f"legacy{n:02d}",
+            expires_at=datetime.now(UTC) - timedelta(minutes=1),
+            scopes="telemetry",
+        )
+    r = seeded_app["client"].post(
+        "/auth/tokens/telemetry", json={"device": "new-laptop"}, headers=_bearer(seeded_app["analyst_token"])
+    )
+    assert r.status_code == 201, r.text
+
+
+def _unscoped_row_pat(user_id, email, scope, expires_delta, **claims):
+    import hashlib
+    import uuid
+    from datetime import UTC, datetime
+
+    from app.auth.jwt import create_access_token
+
+    token_id = str(uuid.uuid4())
+    jwt_token = create_access_token(
+        user_id=user_id,
+        email=email,
+        token_id=token_id,
+        typ="pat",
+        expires_delta=expires_delta,
+        omit_exp=expires_delta is None,
+        extra_claims={"scope": scope, **claims},
+    )
+    access_token_repo().create(
+        id=token_id,
+        user_id=user_id,
+        name="legacy",
+        token_hash=hashlib.sha256(jwt_token.encode()).hexdigest(),
+        prefix=token_id.replace("-", "")[:8],
+        expires_at=None if expires_delta is None else datetime.now(UTC) + expires_delta,
+    )
+    return jwt_token
+
+
+def test_a_pat_with_no_stored_scope_is_judged_by_its_claim(seeded_app):
+    from datetime import timedelta
+
+    from src.repositories import data_apps_repo, users_repo
+
+    users_repo().create_service_account("svc1", "svc@test.com", "Svc")
+    data_apps_repo().create(slug="owned", name="Owned", owner_user_id="analyst1")
+    data_apps_repo().create(slug="foreign", name="Foreign", owner_user_id="admin1")
+    year, grant = timedelta(days=365), timedelta(seconds=1800)
+    refused = [
+        _unscoped_row_pat("analyst1", "analyst@test.com", "data-app-preview:demo", year),
+        _unscoped_row_pat("analyst1", "analyst@test.com", "data-app-preview:demo", None),
+        _unscoped_row_pat("analyst1", "analyst@test.com", "telemetry", timedelta(days=90)),
+        _unscoped_row_pat("analyst1", "analyst@test.com", "data-app:foreign", year),
+        _unscoped_row_pat("analyst1", "analyst@test.com", "data-app:missing", year),
+    ]
+    resolved = [
+        _unscoped_row_pat("analyst1", "analyst@test.com", "data-app-preview:demo", grant),
+        _unscoped_row_pat("analyst1", "analyst@test.com", "telemetry", None),
+        _unscoped_row_pat("analyst1", "analyst@test.com", "data-app-git:demo", year),
+        _unscoped_row_pat("svc1", "svc@test.com", "telemetry", timedelta(days=90)),
+        _unscoped_row_pat("analyst1", "analyst@test.com", "data-app:owned", year),
+    ]
+    assert [_resolve_everywhere(t) for t in refused] == [(None, "pat_scope_forbidden")] * 5
+    assert [_resolve_everywhere(t)[1] for t in resolved] == [None] * 5
+
+
+def test_a_successor_of_a_pat_stored_with_a_scope_no_route_issues_is_refused(seeded_app):
+    from app.auth.pat_resolver import PARENT_TOKEN_ID_CLAIM
+
+    parent = mint_pat("analyst1", "analyst@test.com", CreateTokenRequest(name="legacy", scope="cli-login"))
+    successor = _unscoped_row_pat(
+        "analyst1", "analyst@test.com", "telemetry", None, **{PARENT_TOKEN_ID_CLAIM: parent.id}
+    )
+    assert _resolve_everywhere(successor) == (None, "pat_scope_forbidden")

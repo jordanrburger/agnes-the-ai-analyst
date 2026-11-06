@@ -57,3 +57,21 @@ def test_removing_the_key_clears_it_and_is_audited(seeded_app, vault):
 
 def test_an_empty_key_is_refused(seeded_app, vault):
     assert seeded_app["client"].put(URL, json={"value": "  "}, headers=_auth(seeded_app)).status_code == 422
+
+
+def test_a_provider_key_is_its_own_vault_row(seeded_app, vault):
+    from connectors.llm.factory import page_ai_key, provider_key
+    from src.repositories import system_secrets_repo
+
+    client = seeded_app["client"]
+    url = "/api/admin/ai/providers/gw/key"
+    assert client.put(url, json={"value": "sk-gw"}, headers=_auth(seeded_app)).status_code == 404
+    routing_on = {"sections": {"features": {"llm_model_routing_enabled": True}}}
+    assert client.post("/api/admin/server-config", json=routing_on, headers=_auth(seeded_app)).status_code == 200
+    analyst = {"Authorization": f"Bearer {seeded_app['analyst_token']}"}
+    assert client.put(url, json={"value": "sk-gw"}, headers=analyst).status_code == 403
+    assert client.put(url, json={"value": "sk-gw"}, headers=_auth(seeded_app)).status_code == 204
+    assert system_secrets_repo().get("ai/providers/gw/api_key") == "sk-gw"
+    assert (provider_key("gw"), page_ai_key()) == ("sk-gw", "")
+    bad_name = client.put("/api/admin/ai/providers/GW!/key", json={"value": "x"}, headers=_auth(seeded_app))
+    assert bad_name.status_code == 422

@@ -1,6 +1,16 @@
 import type { ApiClient } from '../../api/client'
-import { unwrap } from '../../api/errors'
+import { irreversible, unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
+import { z } from 'zod'
+
+const reminderAgentList = z.union([
+  z.object({
+    data: z.array(
+      z.object({ id: z.string(), name: z.string().nullish(), slug: z.string().nullish() }),
+    ),
+  }),
+  z.array(z.object({ id: z.string(), name: z.string().nullish(), slug: z.string().nullish() })),
+])
 
 export type ArtifactDetail = components['schemas']['ArtifactDetail']
 export type PageContext = components['schemas']['ArtifactPageContext']
@@ -21,11 +31,14 @@ export type Outcome = DecisionCreate['outcome']
 export type SettingsUpdate = components['schemas']['SettingsUpdate']
 export type ReaderMenuItem = components['schemas']['ArtifactReaderMenuItem']
 export type SharedGroup = components['schemas']['ArtifactSharedGroup']
+export type SharedPerson = components['schemas']['ArtifactSharedPerson']
 export type ContextGraph = components['schemas']['ArtifactContextResponse']
 export type LinksResponse = components['schemas']['ArtifactLinksResponse']
 export type LinkItem = components['schemas']['ArtifactLinkItem']
 export type AccessRequestItem = components['schemas']['AccessRequestItem']
 export type ReadsResponse = components['schemas']['ArtifactReadsResponse']
+export type VisitsResponse = components['schemas']['ArtifactVisitsResponse']
+export type Visit = components['schemas']['ArtifactVisit']
 export type Webhook = components['schemas']['ArtifactWebhook']
 export type WebhookCreate = components['schemas']['WebhookCreate']
 export type ArtifactWatch = components['schemas']['ArtifactWatch']
@@ -40,10 +53,18 @@ export type CodeReview = components['schemas']['ArtifactCodeReview']
 export type CodeReviewDecision = components['schemas']['CodeReviewDecisionBody']
 export type ShareState = components['schemas']['ShareStateResponse']
 export type ShareTarget = components['schemas']['ShareTargetResponse']
-export type ShareUser = components['schemas']['ShareUser']
 export type PersonMatch = components['schemas']['ArtifactPersonMatch']
 
+export type PageSource = { title: string } & (
+  | { markdown: string; html?: never; markdown_source?: never }
+  | { html: string; markdown_source: string; markdown?: never }
+)
+
+export type SpacePage = components['schemas']['PageItem']
+export type SpacePageContent = components['schemas']['PageContent']
+
 const ACCESS_REQUEST_PAGE = 100
+export const VISITS_PAGE = 50
 
 const path = (id: string) => ({ params: { path: { artifact_id: id } } })
 const versionPath = (id: string, number: number) => ({
@@ -62,6 +83,7 @@ export const KEYS = {
   links: (id: string) => ['artifact-detail', id, 'links'] as const,
   accessRequests: (id: string) => ['artifact-detail', id, 'access-requests'] as const,
   reads: (id: string) => ['artifact-detail', id, 'reads'] as const,
+  visits: (id: string) => ['artifact-detail', id, 'visits'] as const,
   webhooks: (id: string) => ['artifact-detail', id, 'webhooks'] as const,
   data: (id: string) => ['artifact-detail', id, 'data'] as const,
   share: (id: string) => ['artifact-detail', id, 'share'] as const,
@@ -71,10 +93,98 @@ export const KEYS = {
 }
 
 export const artifactDetailApi = (api: ApiClient) => ({
+  reminderAgents: async () => {
+    const result = reminderAgentList.parse(
+      await unwrap(
+        api.GET('/api/v1/agents', {
+          params: { query: { runnable: true, view: 'picker' } },
+        }),
+      ),
+    )
+    return Array.isArray(result) ? result : result.data
+  },
+  pages: async (id: string, includeTrashed = false) =>
+    (
+      await unwrap(
+        api.GET('/api/artifacts/{artifact_id}/pages', {
+          params: { path: { artifact_id: id }, query: { include_trashed: includeTrashed } },
+        }),
+      )
+    ).data,
+  createPage: (id: string, body: PageSource) =>
+    unwrap(api.POST('/api/artifacts/{artifact_id}/pages', { ...path(id), body })),
+  readPage: (
+    id: string,
+    pageId: string,
+    version?: number,
+    offset = 0,
+    representation: 'source_markdown' | 'source_html' = 'source_markdown',
+  ) =>
+    unwrap(
+      api.GET('/api/artifacts/{artifact_id}/pages/{page_id}/content', {
+        params: {
+          path: { artifact_id: id, page_id: pageId },
+          query: { version, offset, limit: 200000, representation },
+        },
+      }),
+    ),
+  pageVersions: async (id: string, pageId: string) =>
+    (
+      await unwrap(
+        api.GET('/api/artifacts/{artifact_id}/pages/{page_id}/versions', {
+          params: { path: { artifact_id: id, page_id: pageId } },
+        }),
+      )
+    ).data,
+  publishPage: (id: string, pageId: string, body: PageSource & { base_version: number }) =>
+    unwrap(
+      api.POST('/api/artifacts/{artifact_id}/pages/{page_id}/versions', {
+        params: { path: { artifact_id: id, page_id: pageId } },
+        body,
+      }),
+    ),
+  trashPage: (id: string, pageId: string) =>
+    unwrap(
+      api.DELETE('/api/artifacts/{artifact_id}/pages/{page_id}', {
+        params: { path: { artifact_id: id, page_id: pageId } },
+      }),
+    ),
+  restorePage: (id: string, pageId: string) =>
+    unwrap(
+      api.POST('/api/artifacts/{artifact_id}/pages/{page_id}/restore', {
+        params: { path: { artifact_id: id, page_id: pageId } },
+      }),
+    ),
+  spaceMembers: (id: string) =>
+    unwrap(api.GET('/api/artifacts/{artifact_id}/space-members', path(id))),
+  spaceCuration: (id: string) =>
+    unwrap(api.GET('/api/artifacts/{artifact_id}/space-curation', path(id))),
+  saveSpaceCuration: (id: string, body: components['schemas']['SpaceCurationInput']) =>
+    unwrap(api.PUT('/api/artifacts/{artifact_id}/space-curation', { ...path(id), body })),
+  spaces: (id: string) => unwrap(api.GET('/api/artifacts/{artifact_id}/spaces', path(id))),
+  setSpace: (id: string, enabled: boolean) =>
+    unwrap(api.PUT('/api/artifacts/{artifact_id}/space', { ...path(id), body: { enabled } })),
+  addSpaceMember: (id: string, memberId: string) =>
+    unwrap(
+      api.PUT('/api/artifacts/{artifact_id}/space-members/{member_id}', {
+        params: { path: { artifact_id: id, member_id: memberId } },
+        body: {},
+      }),
+    ),
+  removeSpaceMember: (id: string, memberId: string) =>
+    unwrap(
+      api.DELETE('/api/artifacts/{artifact_id}/space-members/{member_id}', {
+        params: { path: { artifact_id: id, member_id: memberId } },
+      }),
+    ),
   detail: (id: string): Promise<ArtifactDetail> =>
     unwrap(api.GET('/api/artifacts/{artifact_id}', path(id))),
-  context: (id: string): Promise<PageContext> =>
-    unwrap(api.GET('/api/artifacts/{artifact_id}/page-context', path(id))),
+  context: (id: string, page?: string): Promise<PageContext> =>
+    unwrap(
+      api.GET('/api/artifacts/{artifact_id}/page-context', {
+        params: { path: { artifact_id: id }, ...(page ? { query: { page_id: page } } : {}) },
+      }),
+    ),
   versions: (id: string): Promise<VersionsResponse> =>
     unwrap(api.GET('/api/artifacts/{artifact_id}/versions', path(id))),
   tagCounts: async (): Promise<TagCount[]> => (await unwrap(api.GET('/api/artifacts/tags'))).data,
@@ -92,6 +202,25 @@ export const artifactDetailApi = (api: ApiClient) => ({
         params: { path: { artifact_id: id, target_id: target } },
       }),
     )
+  },
+  searchSpaceCandidates: async (q: string, offset = 0) => {
+    const result = await unwrap(
+      api.GET('/api/artifacts', {
+        params: { query: { q, offset, limit: 25, include_trashed: false } },
+      }),
+    )
+    return {
+      items: result.data.map((item) => ({
+        id: item.id,
+        kind: 'artifact',
+        name: item.title ?? 'Untitled',
+      })),
+      total: result.total,
+      nextOffset:
+        result.offset + result.data.length < result.total
+          ? result.offset + result.data.length
+          : null,
+    }
   },
   searchArtifacts: async (q: string) =>
     (
@@ -122,6 +251,12 @@ export const artifactDetailApi = (api: ApiClient) => ({
     ),
   reads: (id: string): Promise<ReadsResponse> =>
     unwrap(api.GET('/api/artifacts/{artifact_id}/reads', path(id))),
+  visits: (id: string): Promise<VisitsResponse> =>
+    unwrap(
+      api.GET('/api/artifacts/{artifact_id}/visits', {
+        params: { path: { artifact_id: id }, query: { limit: VISITS_PAGE, offset: 0 } },
+      }),
+    ),
   transferOwnership: (id: string, newOwner: string) =>
     unwrap(
       api.POST('/api/admin/artifacts/{artifact_id}/transfer-ownership', {
@@ -185,11 +320,11 @@ export const artifactDetailApi = (api: ApiClient) => ({
       }),
     ),
   shareGroups: (): Promise<ShareTarget[]> => unwrap(api.GET('/api/sharing/groups')),
-  setPeople: (id: string, users: ShareUser[]) =>
+  setSharing: (id: string, body: components['schemas']['SetSharesRequest']) =>
     unwrap(
       api.PUT('/api/sharing/{resource_type}/{resource_id}', {
         params: { path: { resource_type: 'artifact', resource_id: id } },
-        body: { users, confirm_broad_share: false },
+        body,
       }),
     ),
   removeGroup: (id: string, groupId: string) =>
@@ -220,7 +355,7 @@ export const artifactDetailApi = (api: ApiClient) => ({
     await unwrap(api.DELETE('/api/artifacts/{artifact_id}/purge', path(id)))
   },
   rotateLink: (id: string) =>
-    unwrap(api.POST('/api/artifacts/{artifact_id}/rotate-link', path(id))),
+    irreversible(api.POST('/api/artifacts/{artifact_id}/rotate-link', path(id))),
   setPassword: (id: string, password: string) =>
     unwrap(api.PUT('/api/artifacts/{artifact_id}/password', { ...path(id), body: { password } })),
   clearPassword: async (id: string) => {
@@ -322,8 +457,12 @@ export const artifactDetailApi = (api: ApiClient) => ({
         versionPath(id, number),
       ),
     ),
-  openEditor: (id: string) =>
-    unwrap(api.POST('/api/artifacts/working-copies', { body: { artifact_id: id } })),
+  openEditor: (id: string, pageId?: string) =>
+    unwrap(
+      api.POST('/api/artifacts/working-copies', {
+        body: { artifact_id: id, ...(pageId ? { page_id: pageId } : {}) },
+      }),
+    ),
 })
 
 export type ArtifactDetailApi = ReturnType<typeof artifactDetailApi>

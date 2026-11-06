@@ -1000,6 +1000,28 @@ recreate_role_split() {
 # container. Fails OPEN on an unreachable app or a missing token, exactly
 # like the original probe: being stuck on a wedged previous version is
 # worse than interrupting a hypothetical sync.
+premigrate_new_image() {
+    [ -n "$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} ps -q 2>/dev/null | head -1)" ] || return 0
+    local services
+    services=$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} config --services 2>/dev/null || true)
+    grep -qx migrate <<<"$services" || return 0
+    if [ "$(cat "$PREMIGRATE_FAILED_MARKER" 2>/dev/null || true)" = "$TAG_ID" ]; then
+        echo "$(date): pre-migration of $IMAGE ($TAG_ID) failed on an earlier tick - holding the running stack until a new image arrives"
+        return 1
+    fi
+    if grep -qx postgres <<<"$services"; then
+        docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d --no-recreate --wait postgres >/dev/null 2>&1 || true
+    fi
+    if (umask 077 && docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} run --rm --no-deps -T migrate >"$PREMIGRATE_LOG" 2>&1); then
+        rm -f "$PREMIGRATE_FAILED_MARKER" "$PREMIGRATE_LOG"
+        return 0
+    fi
+    printf '%s\n' "$TAG_ID" > "$PREMIGRATE_FAILED_MARKER"
+    echo "$(date): pre-migration of $IMAGE ($TAG_ID) failed - containers not recreated; output in $PREMIGRATE_LOG"
+    send_rollout_alert "agnes-auto-upgrade: pre-migration of $IMAGE failed - containers NOT recreated, the stack keeps serving the previous image. Migration output: $PREMIGRATE_LOG on the VM."
+    return 1
+}
+
 sync_or_refresh_busy() {
     DEFER_REASON=()
     local lock_json jobs_json
@@ -1078,6 +1100,8 @@ CONFIG_MARKER=/opt/agnes/.agnes-config-applied
 # First-deferred-tick timestamp for the drift now pending (see the defer
 # guard below). Absent = nothing has been deferred since the last recreate.
 DEFER_MARKER=/opt/agnes/.agnes-upgrade-deferred-since
+PREMIGRATE_FAILED_MARKER=/opt/agnes/.agnes-premigrate-failed
+PREMIGRATE_LOG=/opt/agnes/.agnes-premigrate-failed.log
 if [ ! -f "$CONFIG_MARKER" ]; then
     printf '%s\n' "$CONFIG_AFTER" > "$CONFIG_MARKER"
 fi
@@ -1131,6 +1155,10 @@ if [ "$IMAGE_DRIFT" = "1" ] || [ "$CONFIG_DRIFT" = "1" ]; then
                 exit 0
             fi
         fi
+    fi
+
+    if [ "$IMAGE_DRIFT" = "1" ] && ! premigrate_new_image; then
+        exit 1
     fi
 
     echo "$(date): change detected (${REASON[*]}) — recreating containers"

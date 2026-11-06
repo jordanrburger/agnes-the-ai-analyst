@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { Segmented } from '../../patterns'
 import type { BlockRow, ChangeSegment, CodeHunk } from './compare'
 import { editorExtensions } from './extensions'
+import { pluralWord } from '../../patterns/pluralize'
 
 const COLLAPSE_AFTER = 5
 const KEEP_AT_EDGES = 2
@@ -79,7 +80,7 @@ function Unchanged({ blocks }: { blocks: string[] }) {
       <Blocks blocks={blocks.slice(0, KEEP_AT_EDGES)} />
       <div style={{ margin: '0 0 12px' }}>
         <ButtonInline color="muted" onClick={() => setOpen(true)}>
-          Show {hidden} unchanged {hidden === 1 ? 'block' : 'blocks'}
+          Show {hidden} unchanged {pluralWord(hidden, 'block')}
         </ButtonInline>
       </div>
       <Blocks blocks={blocks.slice(-KEEP_AT_EDGES)} />

@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
@@ -17,6 +18,11 @@ function ApiReferenceRoute() {
     queryKey: ['documentation-api-reference'],
     queryFn: () => client.apiReference(),
   })
+  const version = useQuery({
+    queryKey: ['api', 'version', 'running'],
+    queryFn: () => client.runningVersion(),
+    staleTime: Infinity,
+  })
 
   return (
     <ProseView<DocumentationPage>
@@ -26,8 +32,14 @@ function ApiReferenceRoute() {
         title: doc.title,
         subtitle: (
           <>
-            {doc.summary} Interactive reference: <a href="/docs">Swagger UI</a> ·{' '}
-            <a href="/redoc">ReDoc</a>
+            {doc.summary}{' '}
+            {version.data && (
+              <>
+                <strong>Running version:</strong> {version.data} ·{' '}
+              </>
+            )}
+            Interactive reference: <AppLink href="/docs">Swagger UI</AppLink> ·{' '}
+            <AppLink href="/redoc">ReDoc</AppLink>
           </>
         ),
         back: { href: '/documentation', label: 'All documentation' },
@@ -39,7 +51,7 @@ function ApiReferenceRoute() {
         <StateView
           state="not_found"
           message="The API reference is missing from this deployment."
-          action={<a href="/documentation">Browse documentation</a>}
+          action={<AppLink href="/documentation">Browse documentation</AppLink>}
         />
       }
     />

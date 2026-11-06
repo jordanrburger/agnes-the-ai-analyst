@@ -376,6 +376,7 @@ def render_workspace_prompt(*, has_models: bool) -> str:
         "graph": {"enabled": False},
         "company_decisions": {"enabled": False},
         "cant_answer_reports": {"enabled": False},
+        "chief_of_staff": {"enabled": False},
         # Referenced unconditionally by the "Documents" section (TEAG-21). The
         # eval has no document corpus, so the inventory is empty — the rule
         # that connected file sources are collections still renders.
@@ -391,6 +392,7 @@ def render_workspace_prompt(*, has_models: bool) -> str:
         "now": "2026-01-01T00:00:00+00:00",
         "today": "2026-01-01",
         "is_sandbox": True,
+        "tool_search": {"enabled": False},
         # Referenced unconditionally (config/claude_md_template.txt:216, the
         # icon-syntax rule), not gated on has_models — both arms need it.
         "chat_icons": list(CHAT_INLINE_ICON_NAMES),

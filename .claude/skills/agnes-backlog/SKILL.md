@@ -198,7 +198,11 @@ effect, a changed behaviour of an existing feature.
 **Not a feature** (no switch): a bug fix that restores intended behaviour, a
 security fix, a copy or text change, a refactor, internal tooling, CI, tests,
 dev skills and agents, documentation, a performance change without a behaviour
-change. When in doubt, it is a feature.
+change, and an additive low-risk improvement to an existing capability (it adds
+a field, a link or a clearer message and removes or changes nothing a user,
+caller or test relies on). Such an improvement is filed as a Task, not a
+Feature, with `## Feature switch` set to `Not needed: additive, <reason>`.
+Otherwise, when in doubt, it is a feature.
 
 For a feature, pick the switch:
 
@@ -286,9 +290,8 @@ Agnes has two UI stacks and they matter for every UI request:
 | CLI | `cli/` | Typer commands (`cli/commands/`) |
 
 Route a page URL to code through its record in `web/pages/<path>.json` (for
-example `/admin/users` -> `web/pages/admin.users.json`): `route.spa` says which
-head serves it, and a `staged` or `mirror` record lists the files of **both**
-heads. A page with two heads gets both checked; the defect may live in only one.
+example `/admin/users` -> `web/pages/admin.users.json`): the `route` record
+names its chrome, guard and access check.
 (`web/src/routeTree.gen.ts` is generated and not committed, so do not look for
 it on `main`.)
 
@@ -569,7 +572,8 @@ needed, what happens if it is not done, and where it belongs>
 
 ## Feature switch
 <only when this task adds or changes user-visible behaviour, i.e. is a
-feature in disguise; otherwise leave the section out>
+feature in disguise, or is an additive improvement (`Not needed: additive,
+<reason>`); otherwise leave the section out>
 Existing switch: <name>
 
 ## Code pointers
@@ -644,7 +648,9 @@ an admin can turn it on per instance and off again. The `## Feature switch`
 section is required on a Feature (lint rule F5) and holds exactly one line:
 `New rollout switch: <name>`, `Existing switch: <name>` or `Not needed:
 <reason from the not-a-feature list>`, decided in Step 1a. A Bug or Task
-that is in fact a feature gets the section too; one that is not leaves it out.
+that is in fact a feature gets the section too, and so does a Task that is an
+additive improvement (`Not needed: additive, <reason>`), so the exemption's
+reason is on record; any other leaves it out.
 A sub-issue of a feature names the parent feature's switch. The switch moves
 from New through Done to Removed as described in `docs/feature-flags.md` ->
 "Lifecycle of a feature switch".

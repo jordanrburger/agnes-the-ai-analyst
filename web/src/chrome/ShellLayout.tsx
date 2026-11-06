@@ -1,6 +1,7 @@
 import { useLayoutEffect, type ReactNode } from 'react'
 import type { Bootstrap } from '../bootstrap'
 import { serverRouteFor } from '../routePattern'
+import { AdminTopbarSplit } from './AdminTopbarSplit'
 
 export function ShellLayout({
   bootstrap,
@@ -15,10 +16,19 @@ export function ShellLayout({
   const admin = entry?.chrome === 'admin'
   useLayoutEffect(() => {
     if (!entry) return
-    document.title = `${entry.title || entry.path} — ${bootstrap.instance.name}`
+    const title =
+      bootstrap.switches?.knowledge === true && entry.path === '/library'
+        ? 'Brain'
+        : entry.title || entry.path
+    document.title = `${title} — ${bootstrap.instance.name}`
     document.body.classList.toggle('page-sheet', entry.sheet === true)
     const container = document.getElementById('agnes-spa')?.closest('.container')
-    container?.classList.toggle('container--full', admin || entry.full_width === true)
+    container?.classList.toggle(
+      'container--full',
+      admin ||
+        entry.full_width === true ||
+        (bootstrap.switches?.knowledge === true && entry.path.startsWith('/semantic-layer/{slug}')),
+    )
     container?.classList.toggle('container--app-screen', entry.app_screen === true)
     for (const href of entry.stylesheets ?? []) {
       if (document.querySelector(`link[rel="stylesheet"][href="${CSS.escape(href)}"]`)) continue
@@ -27,8 +37,15 @@ export function ShellLayout({
       link.href = href
       document.head.appendChild(link)
     }
-  }, [entry, admin, bootstrap.instance.name])
+  }, [entry, admin, bootstrap.instance.name, bootstrap.switches?.knowledge])
   if (!admin) return children
+  const nav = bootstrap.nav
+  if (nav?.style === 'topbar' && nav.admin)
+    return (
+      <AdminTopbarSplit admin={nav.admin} instance={nav.brand.instance} pathname={pathname}>
+        {children}
+      </AdminTopbarSplit>
+    )
   return (
     <div className="admin-split admin-split--single">
       <div className="admin-main">{children}</div>

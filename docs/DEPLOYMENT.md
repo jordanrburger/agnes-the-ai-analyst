@@ -198,7 +198,7 @@ What runs on the host:
 | `http_check` | `/readyz` (status code), `/api/health` (body — that endpoint is always 200), and the port-80 ACME redirect |
 | `tls` | certificate expiry for the domain and any alias |
 | `postgres` | both side-cars, via Autodiscovery on the `postgres` image: liveness, connection headroom, database size, XID wraparound |
-| `openmetrics` | the app's chat start latency (`agnes.chat.first_token_seconds`, `agnes.chat.model_start_seconds`) and per-endpoint HTTP latency and status counts (`agnes.http.request.duration.sum` / `.count`, `agnes.http.requests.count`) from its `/metrics`, configured by the `com.datadoghq.ad.checks` label on the `app` service in `docker-compose.yml`, so it changes with the app image (the upgrader refreshes `docker-compose.yml` from it), not with the module |
+| `openmetrics` | the app's chat start latency (`agnes.chat.first_token_seconds`, `agnes.chat.model_start_seconds`) and per-endpoint HTTP latency and request counts (`agnes.http.request.duration.sum` / `.count`) and 5xx counts (`agnes.http.requests.count`) from its `/metrics`, configured by the `com.datadoghq.ad.checks` label on the `app` service in `docker-compose.yml`, so it changes with the app image (the upgrader refreshes `docker-compose.yml` from it), not with the module |
 
 Three things to know:
 
@@ -244,10 +244,12 @@ The Postgres side-car check needs a monitoring role inside each container. A
 root-owned timer (`agnes-datadog-pg-role.timer`, every 15 min) creates a
 `datadog` role with `pg_monitor`, renders the check config with its password,
 and re-converges after a side-car volume is recreated. Verify a VM with
-`sudo datadog-agent status`. The check attributes its series to the side-car's
-container IP rather than the VM host, so the module renders `env:` and the
-VM's tag list into the check's instance tags — scope Postgres monitors by
-`env` and `compose_service`, never by `host`.
+`sudo datadog-agent status`. The check reports under the VM's own hostname
+(`exclude_hostname: true`), not under the side-car's container IP: that IP
+(`172.18.0.3`) is the same on every VM of the fleet, so series attributed to
+it mixed several instances' databases. The module also renders `env:` and the
+VM's tag list into the check's instance tags. Scope Postgres monitors by `env`
+and tell the side-cars apart by `compose_service`.
 
 ### VM capacity during a replacement
 
@@ -1752,10 +1754,44 @@ The `customer-instance` Terraform module's host-side scripts (deployed to
 - **`agnes-db-backup.sh` covers the on-VM Postgres side-car.** When
   `instance.yaml::database.backend == side_car` and the container is
   actually running, the daily backup also `pg_dump`s the control-plane DB
-  into the same dated backup directory and restore-canaries it (restore
-  into a throwaway database, run a sanity query, drop) before declaring
-  success — same retention and webhook alerting as the existing
+  into the same dated backup directory and runs a quick restore check before
+  declaring success — same retention and webhook alerting as the existing
   `system.duckdb` path. DuckDB-only deployments are unaffected.
+- **The Postgres dump is checked at two depths.**
+  - **Daily quick check.** `pg_restore -f /dev/null` reads and decompresses the
+    whole dump. A scratch database then receives the schema, indexes and every
+    table's rows except those named in
+    `backup.quick_check_skip_table_data` (default `corpus_chunks`). A table that
+    references a skipped table through a foreign key must be listed too, or
+    restoring the constraint fails on a healthy dump. The outcome is
+    `PG_STATUS` in the dated directory.
+  - **Full restore test.** `agnes-db-restore-full.service` restores the newest
+    dump with `PG_STATUS=OK` completely into `agnes_backup_canary`, runs the
+    sanity query and drops the database. Its schedule is
+    `backup.full_restore_schedule` (default `Sun 19:00:00`, weekly). It needs
+    free disk about the size of the database while it runs. The outcome and the
+    last run's log are `PG_FULL_RESTORE_STATUS` and `pg-full-restore.log` in
+    `/var/lib/agnes-db-backup`, which the containers cannot write to. Stopping
+    the unit, as maintenance does, ends the restore inside Postgres by dropping
+    its scratch database.
+  - **A failed or interrupted full restore** fails
+    `agnes-db-backup.service` every night until a later restore passes, and a
+    retry in progress does not clear it, so the
+    release checks and the existing monitor both see it. The final retention
+    sweep still runs. Run another restore with
+    `sudo systemctl start --no-block agnes-db-restore-full.service`. A scratch
+    database left by an interrupted run is dropped by the next daily run.
+    If the job cannot even write its state, for example on a full boot disk, only
+    the failed unit records it, and starting a retry clears that.
+  - **Schedules are systemd calendar expressions** in the VM's time zone (UTC
+    unless the expression names one). `agnes-db-backup-schedule.timer` re-reads
+    `backup.daily_schedule` and `backup.full_restore_schedule` every 5 minutes.
+    A monitor on the backup heartbeat has to allow for a daily schedule that
+    runs less often than once a day, or it reports the job as stopped.
+    A value the host's systemd rejects logs a warning, the default applies and
+    `agnes-db-backup-schedule.service` fails, which Datadog reports. Moving a schedule
+    to a time before the next run can start a missed run straight away, because
+    both timers are persistent.
 - **Daily-backup retention is `retention.daily_backups_days`** (default 8,
   the number the earlier fixed `-mtime +7` sweep kept; at least 1), editable in `/admin/server-config`. It counts dated backup
   directories, the one being taken included: `1` keeps only the newest, `3`
@@ -1769,16 +1805,16 @@ The `customer-instance` Terraform module's host-side scripts (deployed to
     A save applies at the next run with no restart.
   - **Order.** The sweep runs in two passes, and today's directory is never
     removed:
-    1. Before the new dump and restore canary, it keeps the newest `N`
+    1. Before the new dump and quick check, it keeps the newest `N`
        earlier backups and removes the rest. At least one earlier backup
        therefore always survives this pass, and lowering the limit on a
        nearly full disk frees space for that same night's dump.
-    2. Only once the dump and every canary pass, it applies the limit with
-       today's backup counted, keeping `N` in total. If the dump or a canary
+    2. Only once the dump and the daily checks pass, it applies the limit with
+       today's backup counted, keeping `N` in total. If the dump or a check
        fails, this pass is skipped, so a failed night never removes the last
        verified backup.
 
-    Lower the limit when the dumps grow: the canary restores into scratch
+    Lower the limit when the dumps grow: the full restore test uses scratch
     space on the same disk and is the first thing to fail when the dumps no
     longer fit beside the database.
   - **Failure.** A sweep that cannot list the backup directory or remove a

@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Avatar, Badge, Switch } from '@keboola/design'
 import {
   StatusMark,
@@ -7,8 +8,9 @@ import {
   type RowAction,
 } from '../../patterns'
 import { useMotionEnv } from '../../patterns/motion/motionEnv'
-import { ageInDays, plural } from './format'
+import { ageInDays } from './format'
 import type { AdminUser, GroupBrief, ServiceAccount } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 const STALE_PULL_DAYS = 7
 
@@ -24,7 +26,7 @@ function chipColor(group: GroupBrief, nextLook: boolean): BadgeColor {
 function Person({ user }: { user: AdminUser }) {
   const named = user.name && user.name !== user.email
   return (
-    <a className="tw:flex tw:items-center tw:gap-2" href={`/admin/users/${user.id}`}>
+    <AppLink className="tw:flex tw:items-center tw:gap-2" href={`/admin/users/${user.id}`}>
       <span aria-hidden="true">
         <Avatar user={{ name: user.name ?? undefined, email: user.email }} size={32} />
       </span>
@@ -33,7 +35,7 @@ function Person({ user }: { user: AdminUser }) {
         {named && ' '}
         {named && <small className="tw:text-muted-foreground">{user.email}</small>}
       </span>
-    </a>
+    </AppLink>
   )
 }
 
@@ -57,7 +59,7 @@ function Groups({ user }: { user: AdminUser }) {
 
 function DataAccess({ user }: { user: AdminUser }) {
   const count = user.data_package_count ?? 0
-  if (count > 0) return <>{plural(count, 'package', 'packages')}</>
+  if (count > 0) return <>{pluralize(count, 'package', 'packages')}</>
   if (user.is_admin) {
     return (
       <span className="tw:text-muted-foreground" title="Admins reach everything without a grant">
@@ -67,9 +69,9 @@ function DataAccess({ user }: { user: AdminUser }) {
   }
   if (user.active === false) return <span className="tw:text-muted-foreground">—</span>
   return (
-    <a href="/admin/access">
+    <AppLink href="/admin/access">
       <StatusMark tone="needs-you" label="No data access" />
-    </a>
+    </AppLink>
   )
 }
 

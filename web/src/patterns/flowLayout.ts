@@ -18,6 +18,10 @@ export type FlowGlyph =
   | 'workflow'
   | 'check'
   | 'end'
+  | 'space'
+  | 'artifact'
+  | 'page'
+  | 'locked'
 
 export interface FlowNodeSpec {
   id: string
@@ -29,6 +33,7 @@ export interface FlowNodeSpec {
   detail?: string
   logo?: string
   parent?: string
+  href?: string
   openable?: boolean
   branches?: boolean
   lane?: string
@@ -40,6 +45,7 @@ export interface FlowLane {
 }
 
 export interface FlowEdgeSpec {
+  reference?: boolean
   from: string
   to: string
   label?: string

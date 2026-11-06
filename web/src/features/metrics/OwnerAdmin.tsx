@@ -5,6 +5,7 @@ import { Note } from '../../patterns'
 import { OwnerPicker, type OwnerChoice } from '../owner-picker/OwnerPicker'
 import type { metricsApi } from './api'
 import type { ApprovalBlock } from './types'
+import { humanError } from '../../api/errorMessages'
 
 type Client = ReturnType<typeof metricsApi>
 
@@ -30,7 +31,7 @@ export function OwnerAdmin({ api, client, metricId, approval, onChanged, toast }
       toast(done, 'success')
       await onChanged()
     } catch (error) {
-      toast(error instanceof Error ? error.message : 'Saving failed.', 'error')
+      toast(error instanceof Error ? humanError(error) : 'Saving failed.', 'error')
     } finally {
       setBusy(false)
     }
@@ -49,7 +50,8 @@ export function OwnerAdmin({ api, client, metricId, approval, onChanged, toast }
         <Button
           type="button"
           size="small"
-          disabled={busy || owner === null}
+          disabled={busy}
+          disabledReason={owner === null ? 'Pick an owner.' : undefined}
           onClick={() =>
             owner && void run(() => client.assignOwner(metricId, owner.id), 'Owner assigned.')
           }

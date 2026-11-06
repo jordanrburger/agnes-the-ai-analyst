@@ -291,9 +291,17 @@ SCENARIOS: dict[str, list[dict]] = {
     # never-a-link rule still has a subject to be tested against.
     "wall": [
         _tool_call("call_w1", "graph_search", {"q": "AI roadmap building products", "limit": 20}),
-        _tool_error("call_w1", "Error executing tool graph_search: 404: facts_disabled"),
+        _tool_error(
+            "call_w1",
+            "Error executing tool graph_search: 404: {'error': 'graph_disabled', "
+            "'hint': 'Ask an administrator to enable graph.enabled.'}",
+        ),
         _tool_call("call_w2", "graph_search", {"q": "rapid AI roadmap private equity", "limit": 20}),
-        _tool_error("call_w2", "Error executing tool graph_search: 404: facts_disabled"),
+        _tool_error(
+            "call_w2",
+            "Error executing tool graph_search: 404: {'error': 'graph_disabled', "
+            "'hint': 'Ask an administrator to enable graph.enabled.'}",
+        ),
         _tool_call("call_w3", "knowledge_search", {"query": "AI roadmap building products", "k": 10}),
         _tool_output("call_w3", _mcp_envelope({"hits": 3})),
         _tool_call("call_w4", "knowledge_search", {"query": "Ops Value Review manufacturing", "k": 10}),
@@ -514,7 +522,11 @@ SCENARIOS: dict[str, list[dict]] = {
         # A RUN of four: consecutive, so they collapse behind one header, with
         # a failure so the header reports it.
         _tool_call("call_e2", "graph_search", {"query": "infra cost owners", "k": 10}),
-        _tool_error("call_e2", "Error executing tool graph_search: 404: facts_disabled"),
+        _tool_error(
+            "call_e2",
+            "Error executing tool graph_search: 404: {'error': 'graph_disabled', "
+            "'hint': 'Ask an administrator to enable graph.enabled.'}",
+        ),
         _tool_call("call_e3", "Read", {"file_path": "/workspace/notes/cost-review.md"}),
         _tool_output("call_e3", "Reviewed 2026-08-30. Owner: platform team. No open actions."),
         # A JSON *string* in a tabular shape — what `agnes query --json` over
@@ -721,6 +733,24 @@ SCENARIOS: dict[str, list[dict]] = {
         _text("## Conclusion\n\nAugust was the weakest month; September is recovering.\n"),
         {"type": "finish"},
     ],
+    "inlinesvg": [
+        _text("Revenue per open day held up until August:\n\n"),
+        _text('<?xml version="1.0" encoding="utf-8" standalone="no"?>\n'),
+        _text('<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">\n'),
+        _text("<!-- Created with matplotlib (https://matplotlib.org/) -->\n"),
+        _text('<svg viewBox="0 0 960 300" width="960" height="300" xmlns="http://www.w3.org/2000/svg" version="1.1">\n'),
+        _text('<text x="20" y="24" font-family="sans-serif" font-size="17" font-weight="bold">'),
+        _text("Revenue per open day (thousand CZK)</text>\n"),
+        _text('<line x1="60" y1="240" x2="920" y2="240" stroke="#999"/>\n'),
+        _text('<polyline points="70,179 172,106 275,104 377,113 480,120 582,166 685,72 787,200 890,150" '),
+        _text('fill="none" stroke="#8a5a2b" stroke-width="3"/>\n'),
+        _text('<g font-family="sans-serif" font-size="12" fill="#555" text-anchor="middle">'),
+        _text('<text x="70" y="260">Jan</text><text x="685" y="260">Jul</text>'),
+        _text('<text x="787" y="260">Aug</text><text x="890" y="260">Sep*</text></g>\n'),
+        _text("</svg>\n\n"),
+        _text("## Conclusion\n\nAugust was the weakest month; September is recovering.\n"),
+        {"type": "finish"},
+    ],
     "flintchart": [
         _text("Revenue per month held up until August:\n\n```flint\n"),
         _text('{"data": {"values": [{"month": "Jul", "revenue": 120}, {"month": "Aug", "revenue": 90}, '),
@@ -836,6 +866,11 @@ SCENARIOS: dict[str, list[dict]] = {
         _text("\n\nPublished."),
         {"type": "finish"},
     ],
+    "pong": [
+        _text("PONG\n\n```run_report\n"),
+        _text('{"kind": "none", "headline": "Replied PONG as requested."}\n```'),
+        {"type": "finish"},
+    ],
     "default": [
         _text("You said something I have no script for, so here is the default turn. "),
         _tool_call("call_d", "server_info", {}),
@@ -843,7 +878,7 @@ SCENARIOS: dict[str, list[dict]] = {
         _text(
             "\n\nTry `interleaved`, `wall`, `table`, `fail`, `approval`, `askuser`, `error`, `markdown`, "
             "`tabular`, `onenumber`, `nextactions`, `builder`, `propose`, `preview`, `deliverable`, `longanswer`, `manysteps`, "
-            "`remember`, `remember-replace` or `remember-observed`."
+            "`remember`, `remember-replace`, `remember-observed` or `pong`."
         ),
         {"type": "finish"},
     ],

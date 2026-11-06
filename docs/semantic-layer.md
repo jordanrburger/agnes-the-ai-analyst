@@ -356,6 +356,23 @@ bound to. Either failing records the error on the source row and imports
 nothing, rather than filing another project's semantic layer under this
 connection's provenance.
 
+Every expression of a model is tagged with the model's `sql_dialect`
+(`Snowflake` → `SNOWFLAKE`, `BigQuery` → `BIGQUERY`). A model without one
+takes the dialect of its project's backend, `owner.defaultBackend` in the
+`tokens/verify` response the sync's master-token preflight already fetches.
+Metrics then go through the same DuckDB translation as `snowflake_semantic`
+below: a metric that translates, passes the SQL gate and binds to a
+registered table runs locally as DuckDB SQL, and any other metric is listed
+with a "not locally runnable" note.
+
+When neither the model nor the backend names a Snowflake or BigQuery dialect
+(a missing backend, or Redshift, Synapse and other backends the pinned schema
+has no value for), no metric is guessed into a warehouse dialect. A metric
+whose SQL passes the SQL gate as DuckDB as-is is tagged `ANSI_SQL` and treated
+like any portable metric. Every other metric stays out of the model's
+`metrics`, is kept verbatim under the model's `unknown_dialect_metrics`
+extension, and projects into the catalog with a "not locally runnable" note.
+
 ### `snowflake_semantic`
 
 Register it as a `connection`-kind source; the config carries only scope, never
@@ -388,16 +405,20 @@ time dimensions and every relationship's `join_type` appear at all, so it is
 parsed for those two and carried whole in the model's `custom_extensions`. A
 malformed payload costs its annotations and nothing else.
 
-**Every expression is tagged `SNOWFLAKE`, which makes it readable but not
-runnable here.** `src/semantic/dialect.py` resolves `ANSI_SQL` as the local
-dialect — the only one the pinned schema's `Dialect` enum accepts today that
-is also locally runnable (a dormant `DUCKDB` preference sits ahead of it in
-code for when the vendored schema grows that value, but no document can
-declare it yet) — and reports anything else as unusable *with its reason* —
-so an imported Snowflake metric will not be spliced into a local DuckDB
-query. That is the intended
-outcome: importing gives you the catalog, the metric SQL, the lineage and
-Snowflake's own AI instructions; it does not give you local execution. Facts and
+**Every expression is tagged `SNOWFLAKE`.** `src/semantic/dialect.py` resolves
+`ANSI_SQL` as the local dialect — the only one the pinned schema's `Dialect`
+enum accepts today that is also locally runnable (a dormant `DUCKDB`
+preference sits ahead of it in code for when the vendored schema grows that
+value, but no document can declare it yet). A `SNOWFLAKE` or `BIGQUERY`
+expression is translated to DuckDB with sqlglot; when the translation parses,
+passes the SQL gate's function rules and binds to a registered table, the
+projected metric's `sql` is the DuckDB version and its `notes` carry the
+warehouse original. Anything else projects with a "not locally runnable" note
+and is never spliced into a local DuckDB query. `get_semantic_context` adds a
+`local_expression` (the DuckDB translation, or the reason there is none) to
+every full metric whose expression is only in a warehouse dialect. Importing
+gives you the catalog, the metric SQL, the lineage and Snowflake's own AI
+instructions. Facts and
 metrics marked `PRIVATE` upstream carry that label in `custom_extensions` rather
 than being presented as ordinary public surface.
 
@@ -447,12 +468,41 @@ for local DuckDB execution, runnable through `agnes query --remote`. The
 model name is the fully qualified `catalog.schema.view`, for the same
 name-collision reason as Snowflake's `DB.SCHEMA.VIEW`.
 
+## Reserved model names
+
+A model's slug is its name, and the model's page is `/semantic-layer/<slug>`.
+A name equal to a fixed page under `/semantic-layer/` (today `new`, the page
+for building a model) would make that page unreachable, so the set is derived
+from the mounted page routes (`reserved_model_slugs` in
+`src/semantic/importer.py`) and a new fixed page reserves its segment on its own.
+`POST /api/semantic-models/apply` (and `agnes semantic-model apply`, the MCP
+`apply_semantic_model` tool) and `POST /api/admin/semantic-models`
+(`agnes admin semantic import`) refuse such a name with
+`422 {"code": "slug_reserved"}`. A source sync stores it as `<name>-<stable id>`,
+the same suffix it uses for two models sharing a name; a model the source
+already stores under a reserved slug, or under the `<name>-<stable id>` it was
+given, keeps that slug across syncs (an edited document keeps it when it is the
+source's only model of that name), so its grants and Data Package links survive.
+
 ## Ownership: imported models are read-only
 
 A model that came from a registered source cannot be edited through the API —
 `PUT` returns `409 source_owned` and names where to change it instead. Edit it
 at the source: a commit in the git repo, or upstream for a connection-backed
 source. A model created directly through the admin API stays editable.
+
+Removing a source keeps the models it imported. Nothing syncs them any more,
+so the `409 source_owned` for such a model says its source no longer exists
+and names detaching instead (`POST /api/admin/semantic-models/{model_id}/detach`
+with `confirm_detach=true`, `agnes admin semantic detach`); once detached, it
+can be edited or deleted like a manual model. The `409` detail carries
+`source_removed: true` in that case. `POST /api/semantic-models/apply` (also
+used by the web model builder and by non-admins) says an admin has to detach it
+instead of naming the admin route. Detaching needs the Postgres app-state
+backend; on a DuckDB-backed instance the message says so. The Databricks
+source (`databricks_default`) is the exception while a workspace is configured:
+the next scheduled sweep registers it again and re-syncs its models, so the
+`409` keeps the usual "edit it there, then re-sync" message.
 
 This is not bureaucracy. A scheduled sync prunes what upstream no longer has, so
 an edit made downstream would be reverted on the next run — silently, and at an
@@ -811,6 +861,9 @@ Three things about it are deliberate:
 - **Skills, agents and knowledge domains have to be told.** They live in their
   own registries with no notion of a data source, so the link is an explicit
   admin act — `resource_source_tags`, maintained via `… coverage tag/untag`.
+  A tag must name a skill, agent or knowledge domain that exists
+  (`404 unknown_resource` otherwise), and the report skips a tag whose resource
+  was deleted after it was tagged.
   That table is **Postgres-only** (see `docs/migrations.md` → "Adding a PG-only
   feature"), so on the frozen DuckDB app-state backend these routes answer
   `501 requires_postgres_backend`.
@@ -948,8 +1001,9 @@ A mute names a scope, in one of three widths:
 `__local__` is a valid source id — it is the report's synthetic bucket for
 registered tables with no connection. A scope that parses to neither form is
 refused (`400 invalid_scope`) rather than stored: a row that looks like a mute
-but matches nothing is worse than either outcome. So is a scope naming a source
-that does not exist (`404`), and re-muting something already muted (`409`, with
+but matches nothing is worse than either outcome. So is a scope naming a domain
+other than the six coverage domains (`400 unknown_domain`, listing them), a
+scope naming a source that does not exist (`404`), and re-muting something already muted (`409`, with
 the existing mute's id — read the reason somebody already gave before adding a
 second one).
 

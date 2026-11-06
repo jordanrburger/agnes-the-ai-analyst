@@ -101,6 +101,25 @@ class DesignSystemsPgRepository:
             )
         return [_row(r) for r in rows]  # type: ignore[misc]
 
+    def list_by_id(
+        self, *, owner_user_id: str | None = None, after: str | None = None, limit: int = 200
+    ) -> builtins.list[dict[str, Any]]:
+        where = ["id > :after"]
+        params: dict[str, Any] = {"after": after or "", "limit": max(1, min(int(limit), 1000))}
+        if owner_user_id:
+            where.append("owner_user_id = :owner")
+            params["owner"] = owner_user_id
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(f"SELECT * FROM design_systems WHERE {' AND '.join(where)} ORDER BY id LIMIT :limit"),
+                    params,
+                )
+                .mappings()
+                .all()
+            )
+        return [_row(r) for r in rows]  # type: ignore[misc]
+
     def list_all(self, *, owner_user_id: str | None = None) -> builtins.list[dict[str, Any]]:
         where = "TRUE"
         params: dict[str, Any] = {}
@@ -159,6 +178,17 @@ class DesignSystemsPgRepository:
             )
             conn.execute(sa.text("DELETE FROM design_systems WHERE id = :id"), {"id": ds_id})
         return [k for k in keys if k]
+
+    def delete_if_unversioned(self, ds_id: str) -> bool:
+        with self._engine.begin() as conn:
+            deleted = conn.execute(
+                sa.text(
+                    "DELETE FROM design_systems WHERE id = :id AND head_version IS NULL "
+                    "AND NOT EXISTS (SELECT 1 FROM design_system_versions WHERE design_system_id = :id)"
+                ),
+                {"id": ds_id},
+            )
+        return deleted.rowcount > 0
 
     # -- versions ---------------------------------------------------------
     def allocate_version_number(self, conn: Connection, ds_id: str) -> int:

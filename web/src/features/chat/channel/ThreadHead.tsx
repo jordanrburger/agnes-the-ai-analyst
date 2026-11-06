@@ -7,6 +7,7 @@ export const ThreadHead = ({
   closed,
   archived,
   busy,
+  fixed = false,
   onRename,
   onSetClosed,
 }: {
@@ -14,6 +15,7 @@ export const ThreadHead = ({
   closed: boolean
   archived: boolean
   busy: boolean
+  fixed?: boolean
   onRename: (title: string) => Promise<boolean>
   onSetClosed: (closed: boolean) => Promise<boolean>
 }) => {
@@ -27,7 +29,9 @@ export const ThreadHead = ({
   }
   return (
     <div className="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2">
-      <h3 className="tw:m-0 tw:min-w-0 tw:truncate tw:text-base tw:font-semibold">{title}</h3>
+      <h3 className="tw:m-0 tw:min-w-0 tw:truncate tw:text-base tw:font-semibold" title={title}>
+        {title}
+      </h3>
       {renaming && (
         <form
           className="tw:flex tw:items-center tw:gap-2"
@@ -44,7 +48,13 @@ export const ThreadHead = ({
             value={draft}
             onValueChange={setDraft}
           />
-          <Button type="submit" variant="primary" size="small" disabled={busy || !draft.trim()}>
+          <Button
+            type="submit"
+            variant="primary"
+            size="small"
+            disabled={busy}
+            disabledReason={draft.trim() ? undefined : 'Enter a title.'}
+          >
             Save
           </Button>
           <Button type="button" variant="invisible" size="small" onClick={() => setRenaming(false)}>
@@ -52,29 +62,32 @@ export const ThreadHead = ({
           </Button>
         </form>
       )}
-      <div className="tw:flex tw:items-center tw:gap-2">
-        {!renaming && (
+      {!fixed && (
+        <div className="tw:flex tw:items-center tw:gap-2">
+          {!renaming && (
+            <Button
+              variant="invisible"
+              size="small"
+              disabledReason={archived ? 'This topic is archived.' : undefined}
+              onClick={() => {
+                setDraft(title)
+                setRenaming(true)
+              }}
+            >
+              Rename
+            </Button>
+          )}
           <Button
-            variant="invisible"
+            variant="secondary"
             size="small"
-            disabled={archived}
-            onClick={() => {
-              setDraft(title)
-              setRenaming(true)
-            }}
+            disabled={busy}
+            disabledReason={archived ? 'This topic is archived.' : undefined}
+            onClick={() => (closed ? void onSetClosed(false) : setConfirming(true))}
           >
-            Rename
+            {closed ? 'Reopen' : 'Mark done'}
           </Button>
-        )}
-        <Button
-          variant="secondary"
-          size="small"
-          disabled={archived || busy}
-          onClick={() => (closed ? void onSetClosed(false) : setConfirming(true))}
-        >
-          {closed ? 'Reopen' : 'Mark done'}
-        </Button>
-      </div>
+        </div>
+      )}
       <ConfirmAction
         open={confirming}
         title="Mark this team topic done?"

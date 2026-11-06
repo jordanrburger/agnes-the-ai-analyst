@@ -12,6 +12,7 @@ import {
 } from '../../../../features/improvement/item-sections'
 import { NoteField } from '../../../../features/improvement/NoteField'
 import { RetireOpenProposals } from '../../../../features/improvement/RetireOpenProposals'
+import { humanError } from '../../../../api/errorMessages'
 
 export const Route = createFileRoute('/admin/improvement/items/$item_id')({
   component: ItemRoute,
@@ -43,7 +44,7 @@ function ItemRoute() {
       toast('Retired. It is no longer delivered.', 'success')
       return queryClient.invalidateQueries({ queryKey: ['improvement'] })
     },
-    onError: (e: Error) => toast('Could not retire it: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Could not retire it: ' + humanError(e), 'error'),
   })
 
   return (

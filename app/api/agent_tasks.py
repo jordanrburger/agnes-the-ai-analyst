@@ -21,7 +21,9 @@ from src.agent_tasks.commands import (
     continue_task,
     retry_task,
     task_view,
+    wait_task,
 )
+from src.chief_of_staff.provisioning import require_enabled as chief_of_staff_require_enabled
 from src.repositories import agent_runs_repo, agent_tasks_repo, agents_repo, chat_session_repo
 
 logger = logging.getLogger(__name__)
@@ -50,6 +52,7 @@ class TaskOut(BaseModel):
     failures: int
     attempt: int
     next_attempt_at: datetime
+    note: str | None = None
     end_code: str | None = None
     result_message_id: str | None = None
     created_at: datetime
@@ -91,6 +94,22 @@ class TaskQuestion(BaseModel):
     note: str | None = None
 
 
+class WaitTaskBody(BaseModel):
+    until: str = Field(min_length=1, max_length=120)
+    note: str = Field(default="", max_length=4000)
+
+
+class WaitTaskOut(BaseModel):
+    task_id: str
+    state: str
+    until: str
+    until_local: str
+    timezone: str
+    note: str
+    replayed: bool
+    message: str
+
+
 class ContinueTaskOut(BaseModel):
     task_id: str
     state: str
@@ -105,6 +124,7 @@ class ContinueTaskOut(BaseModel):
     contacts: list[TaskContact] = Field(default_factory=list)
     question: TaskQuestion | None = None
     earlier_questions: list[TaskQuestion] = Field(default_factory=list)
+    note: str | None = None
     message: str
 
 
@@ -190,6 +210,22 @@ def continue_agent_task(
     run_id = _session_run(session_id)
     try:
         return continue_task(run_id=run_id, caller_user_id=caller_user_id, subject_id=body.subject_id, label=body.label)
+    except TaskRefusal as exc:
+        raise _refuse(exc) from exc
+
+
+@router.post(
+    "/agent-tasks/wait", response_model=WaitTaskOut, dependencies=[Depends(chief_of_staff_require_enabled)]
+)
+def wait_agent_task(
+    body: WaitTaskBody,
+    principal: tuple[str, str, str] = Depends(require_posting_session),
+) -> dict:
+    """Pause the task this run holds until a later time, from inside a running unattended agent session. `until` is an ISO time (a naive one is read in the owner's time zone), a relative value (`2h`, `30m`, `3d`, `in 2 hours`), a clock time (`16:00`, `today 16:00`, `tomorrow 09:00`) or a weekday (`monday 09:00`); it must lie in the future and within `autonomous_agent.task_wait_max_days` (default 30). `note` is kept for the run that continues the task and shown to it as data. The task goes back to `queued` with `next_attempt_at = until`, the owner's topic gets a short line saying when the agent continues, and this run yields: every further tool and model call of the run is refused. `409 wait_requires_task` without a held task, `409 task_already_delivered` after a delivery or a question, `409 task_not_running`, `403 agent_paused`, `422 until_required|until_invalid|until_in_past|until_too_far`. A repeat from the same run returns the same receipt with `replayed: true`."""
+    session_id, caller_user_id, _email = principal
+    run_id = _session_run(session_id)
+    try:
+        return wait_task(run_id=run_id, caller_user_id=caller_user_id, until=body.until, note=body.note)
     except TaskRefusal as exc:
         raise _refuse(exc) from exc
 

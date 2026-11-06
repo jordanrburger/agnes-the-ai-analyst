@@ -5,16 +5,15 @@
   },
   "route": {
     "spa": true,
-    "legacy": false,
     "title": "Memory conflicts",
     "chrome": "admin",
     "guard": "corporate_memory_v2",
     "admin": false,
     "access": "memory_reviewer",
-    "section_tabs": true
+    "section_tabs": true,
+    "redirect": "improvement_into_knowledge"
   },
   "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": []
+    "skip": "Conflicts is a view of Review since improvement_five_tabs went on by default; this path redirects to /admin/improvement."
   }
 }

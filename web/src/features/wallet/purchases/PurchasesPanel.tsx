@@ -1,3 +1,4 @@
+import { AppLink } from '../../../patterns/AppLink'
 import { Button } from '@keboola/design'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
@@ -17,6 +18,7 @@ import { AsOf, agentLabel, personLabel } from '../ui'
 import { nextOrder, purchaseColumns, purchaseHref, type SortState } from './columns'
 import { PurchaseFilters, type FilterNames } from './PurchaseFilters'
 import { DEFAULT_ORDER, DEFAULT_SORT, type PurchaseIdKey, type PurchaseSearch } from './search'
+import { pluralWord } from '../../../patterns/pluralize'
 
 export interface PurchasesPanelProps {
   client: PurchasesApi
@@ -39,7 +41,7 @@ function namesFromRows(rows: FinancePurchase[]): FilterNames {
 }
 
 function totalText(total: number): string {
-  return `${total} matching ${total === 1 ? 'purchase' : 'purchases'}`
+  return `${total} matching ${pluralWord(total, 'purchase')}`
 }
 
 export function PurchasesPanel({
@@ -114,9 +116,9 @@ export function PurchasesPanel({
           <div className="tw:flex tw:items-center tw:gap-2">
             {assist}
             <Button asChild variant="secondary" size="small">
-              <a href={purchasesCsvUrl(search)} download>
+              <AppLink href={purchasesCsvUrl(search)} download>
                 Download CSV
-              </a>
+              </AppLink>
             </Button>
           </div>
         }

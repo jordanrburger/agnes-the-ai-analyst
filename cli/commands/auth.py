@@ -57,14 +57,18 @@ def _warn_verify_unavailable(server_url: str, reason: str) -> None:
     )
 
 
-def _manual_token_hint() -> None:
+def _manual_token_hint(server_url: str) -> None:
     """Print the fallback path when the browser flow can't be used."""
-    server = get_server_url().rstrip("/")
+    from cli.profile import resolve
+
+    server = server_url.rstrip("/")
+    resolution = resolve()
+    profile = f"--profile {resolution.name} " if resolution.reason == "flag" else ""
     typer.echo(
         "\nManual fallback — create a token in your browser, then import it:\n"
         f"  1. Open {server}/settings/api\n"
         "  2. Click 'Create token', name it (e.g. 'cli'), copy it\n"
-        "  3. agnes auth import-token  (paste the token when asked)",
+        f"  3. agnes {profile}auth import-token --server {server}  (paste the token when asked)",
         err=True,
     )
 
@@ -108,6 +112,24 @@ def _persist_server(explicit: str | None, resolved: str) -> None:
         save_config({"server": resolved})
 
 
+_PASSWORD_LOGIN_TOKEN_DAYS = 30
+
+
+def _store_personal_token(session_token: str, email: str) -> None:
+    resp = api_post(
+        "/auth/tokens",
+        json={
+            "name": f"Agnes CLI ({socket.gethostname()})"[:80],
+            "expires_in_days": _PASSWORD_LOGIN_TOKEN_DAYS,
+        },
+        headers={"Authorization": f"Bearer {session_token}"},
+    )
+    if resp.status_code != 201:
+        typer.echo(f"Login failed: could not create a personal access token: {error_detail(resp)}", err=True)
+        raise typer.Exit(1)
+    save_token(resp.json()["token"], email)
+
+
 def _login_with_password() -> None:
     """Terminal-only email+password login (no browser).
 
@@ -119,7 +141,7 @@ def _login_with_password() -> None:
     resp = api_post("/auth/token", json=body)
     if resp.status_code == 200:
         data = resp.json()
-        save_token(data["access_token"], data["email"])
+        _store_personal_token(data["access_token"], data["email"])
         typer.echo(f"Logged in as {data['email']}")
         return
     try:
@@ -235,11 +257,11 @@ def browser_login(
         captured = capture_code_via_browser(server_url, open_browser=not no_browser, timeout=login_timeout)
     except TimeoutError as e:
         typer.echo(f"Login timed out: {e}", err=True)
-        _manual_token_hint()
+        _manual_token_hint(server_url)
         raise typer.Exit(1)
     except Exception as e:
         typer.echo(f"Browser login failed: {e}", err=True)
-        _manual_token_hint()
+        _manual_token_hint(server_url)
         raise typer.Exit(1)
 
     try:
@@ -255,7 +277,7 @@ def browser_login(
                 "This server doesn't support browser login yet (needs a newer Agnes server).",
                 err=True,
             )
-            _manual_token_hint()
+            _manual_token_hint(server_url)
         elif e.status_code is None:
             typer.echo(f"Connection error: {e}", err=True)
         else:
@@ -947,6 +969,14 @@ def import_token(
         typer.echo("No token given.", err=True)
         raise typer.Exit(1)
 
+    resolved_email = email
+    try:
+        payload = pyjwt.decode(token, options={"verify_signature": False})
+        resolved_email = resolved_email or payload.get("email")
+    except Exception as e:
+        typer.echo(f"Could not decode token as JWT: {e}", err=True)
+        raise typer.Exit(1)
+
     # 1) Seed server URL so the verify call below uses the right base URL.
     if server:
         save_config({"server": server})
@@ -960,15 +990,6 @@ def import_token(
                 err=True,
             )
             raise typer.Exit(1)
-
-    # 2) Decode JWT without signature verification — we only need the claims.
-    resolved_email = email
-    try:
-        payload = pyjwt.decode(token, options={"verify_signature": False})
-        resolved_email = resolved_email or payload.get("email")
-    except Exception as e:
-        typer.echo(f"Could not decode token as JWT: {e}", err=True)
-        raise typer.Exit(1)
 
     # 3) Server-side verification. The server has no dedicated /auth/me — we
     #    use /api/catalog/tables which is the lightest endpoint that every

@@ -1,0 +1,326 @@
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Callable, Collection, Iterator, Sequence
+from dataclasses import dataclass
+
+import sqlalchemy as sa
+from sqlalchemy.engine import Engine
+
+
+@dataclass(frozen=True)
+class SectionRow:
+    page_id: str
+    ordinal: int
+    heading_path: str
+    text: str
+    embedding: Sequence[float] | None
+    page_version: int = 0
+
+
+INDEX_FORMAT = 2
+
+_PAGE_STAMP = (
+    "CAST(:format AS text) || ':' || md5(coalesce((SELECT string_agg(ap.id || chr(9) || ap.head_version::text "
+    "|| chr(9) || coalesce(ap.title, ''), chr(10) ORDER BY ap.id COLLATE \"C\") FROM artifact_pages ap "
+    "WHERE ap.artifact_id = p.id AND ap.kind = 'page' AND ap.head_version IS NOT NULL AND ap.trashed_at IS NULL AND :pages), ''))"
+)
+
+
+def index_stamp(pages: Sequence[tuple[str, int, str]]) -> str:
+    ordered = sorted(pages, key=lambda page: page[0].encode("utf-8"))
+    body = "\n".join(f"{page_id}\t{int(version)}\t{title}" for page_id, version, title in ordered)
+    return f"{INDEX_FORMAT}:{hashlib.md5(body.encode('utf-8'), usedforsecurity=False).hexdigest()}"
+
+
+def vector_literal(values: Sequence[float]) -> str:
+    return "[" + ",".join(repr(float(v)) for v in values) + "]"
+
+
+def _bound(conn: sa.Connection, timeout_ms: int) -> None:
+    if timeout_ms > 0:
+        for name in ("statement_timeout", "lock_timeout"):
+            conn.execute(sa.text("SELECT set_config(:name, :ms, true)"), {"name": name, "ms": str(int(timeout_ms))})
+
+
+def array_literal(values: Sequence[float]) -> str:
+    return "{" + ",".join(repr(float(v)) for v in values) + "}"
+
+
+_ARTIFACT_LOCK = "SELECT pg_advisory_xact_lock(hashtext('artifact_search_sections:' || :id))"
+_PARENT_LOCK = "SELECT 1 FROM artifacts WHERE id = :id FOR KEY SHARE"
+_SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(hashtext('artifact_search_sections:schema'))"
+_EMBEDDING_TYPE = (
+    "SELECT format_type(a.atttypid, a.atttypmod) FROM pg_attribute a "
+    "WHERE a.attrelid = to_regclass('artifact_search_sections') AND a.attname = 'embedding' "
+    "AND NOT a.attisdropped"
+)
+
+
+HNSW_MAX_DIMENSIONS = 2000
+_INDEX_BUILD_LOCK = "hashtext('artifact_search_sections:hnsw')"
+
+
+def _is_vector(kind: object) -> bool:
+    return bool(kind) and str(kind).startswith("vector")
+
+
+def hnsw_index_name(dimensions: int) -> str:
+    return f"ix_artifact_search_sections_hnsw_{int(dimensions)}"
+
+
+def _home_only_index_name(dimensions: int) -> str:
+    return f"ix_artifact_search_sections_embedding_hnsw_{int(dimensions)}"
+
+
+def hnsw_index_state(conn: sa.Connection, dimensions: int) -> bool | None:
+    return conn.execute(
+        sa.text("SELECT i.indisvalid FROM pg_index i WHERE i.indexrelid = to_regclass(:name)"),
+        {"name": hnsw_index_name(dimensions)},
+    ).scalar()
+
+
+class ArtifactSearchSectionsPgRepository:
+    def __init__(self, engine: Engine):
+        self._engine = engine
+
+    def vector_enabled(self, timeout_ms: int = 0) -> bool:
+        with self._engine.connect() as conn:
+            _bound(conn, timeout_ms)
+            return _is_vector(conn.execute(sa.text(_EMBEDDING_TYPE)).scalar())
+
+    def cache_key(self) -> str:
+        return str(self._engine.url)
+
+    def generations(self, timeout_ms: int = 0) -> dict[str, int]:
+        with self._engine.connect() as conn:
+            _bound(conn, timeout_ms)
+            rows = conn.execute(
+                sa.text("SELECT artifact_id, max(generation) FROM artifact_search_sections GROUP BY artifact_id")
+            ).all()
+        return {r[0]: int(r[1]) for r in rows}
+
+    def count(
+        self, fingerprint: str, dimensions: int, artifact_ids: Sequence[str] | None = None, timeout_ms: int = 0
+    ) -> int:
+        with self._engine.connect() as conn:
+            _bound(conn, timeout_ms)
+            return int(
+                conn.execute(
+                    sa.text(
+                        "SELECT count(*) FROM artifact_search_sections WHERE model_fingerprint = :fp "
+                        "AND embedding IS NOT NULL AND cardinality(embedding::real[]) = :dims "
+                        "AND (CAST(:ids AS varchar[]) IS NULL OR artifact_id = ANY(CAST(:ids AS varchar[])))"
+                    ),
+                    {
+                        "fp": fingerprint,
+                        "dims": int(dimensions),
+                        "ids": None if artifact_ids is None else list(artifact_ids),
+                    },
+                ).scalar_one()
+            )
+
+    def vectors(
+        self, artifact_ids: Sequence[str], fingerprint: str, dimensions: int, batch: int = 2000, timeout_ms: int = 0
+    ) -> Iterator[list[tuple]]:
+        if not artifact_ids:
+            return
+        with self._engine.connect() as conn:
+            _bound(conn, timeout_ms)
+            result = conn.execution_options(stream_results=True).execute(
+                sa.text(
+                    "SELECT artifact_id, page_id, ordinal, version_number, generation, embedding "
+                    "FROM artifact_search_sections "
+                    "WHERE artifact_id = ANY(:ids) AND model_fingerprint = :fp AND embedding IS NOT NULL "
+                    "AND cardinality(embedding::real[]) = :dims"
+                ),
+                {"ids": list(artifact_ids), "fp": fingerprint, "dims": int(dimensions)},
+            )
+            for rows in result.partitions(batch):
+                yield [tuple(r) for r in rows]
+
+    def enable_vector(self) -> bool:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text(_SCHEMA_LOCK))
+            kind = conn.execute(sa.text(_EMBEDDING_TYPE)).scalar()
+            if kind is None:
+                return False
+            if _is_vector(kind):
+                return True
+            if not conn.execute(sa.text("SELECT 1 FROM pg_extension WHERE extname = 'vector'")).first():
+                try:
+                    with conn.begin_nested():
+                        conn.execute(sa.text("CREATE EXTENSION IF NOT EXISTS vector"))
+                except sa.exc.DBAPIError:
+                    return False
+            conn.execute(sa.text("DELETE FROM artifact_search_sections"))
+            conn.execute(
+                sa.text("ALTER TABLE artifact_search_sections ALTER COLUMN embedding TYPE vector USING NULL::vector")
+            )
+        return True
+
+    def ensure_vector_index(self, dimensions: int) -> bool:
+        dims = int(dimensions)
+        if not 0 < dims <= HNSW_MAX_DIMENSIONS or not self.vector_enabled():
+            return False
+        with self._engine.connect() as conn:
+            built = hnsw_index_state(conn, dims) is True
+        name = hnsw_index_name(dims)
+        if built:
+            self._drop_home_only_index(dims)
+            return True
+        with self._engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+            if not conn.execute(sa.text(f"SELECT pg_try_advisory_lock({_INDEX_BUILD_LOCK})")).scalar():
+                return False
+            try:
+                state = hnsw_index_state(conn, dims)
+                if state is True:
+                    return True
+                if state is False:
+                    conn.execute(sa.text(f"DROP INDEX CONCURRENTLY IF EXISTS {name}"))
+                conn.execute(
+                    sa.text(
+                        f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {name} ON artifact_search_sections "
+                        f"USING hnsw ((embedding::vector({dims})) vector_cosine_ops) "
+                        f"WHERE vector_dims(embedding) = {dims}"
+                    )
+                )
+                if hnsw_index_state(conn, dims) is not True:
+                    return False
+                conn.execute(sa.text(f"DROP INDEX CONCURRENTLY IF EXISTS {_home_only_index_name(dims)}"))
+                return True
+            finally:
+                conn.execute(sa.text(f"SELECT pg_advisory_unlock({_INDEX_BUILD_LOCK})"))
+
+    def _drop_home_only_index(self, dims: int) -> None:
+        with self._engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+            if (
+                conn.execute(sa.text("SELECT to_regclass(:name)"), {"name": _home_only_index_name(dims)}).scalar()
+                is not None
+            ):
+                conn.execute(sa.text(f"DROP INDEX CONCURRENTLY IF EXISTS {_home_only_index_name(dims)}"))
+
+    @staticmethod
+    def _lock(conn: sa.Connection, artifact_id: str) -> bool:
+        if conn.execute(sa.text(_PARENT_LOCK), {"id": artifact_id}).first() is None:
+            return False
+        conn.execute(sa.text(_ARTIFACT_LOCK), {"id": artifact_id})
+        return True
+
+    def next_generation(self) -> int:
+        with self._engine.connect() as conn:
+            return int(
+                conn.execute(sa.text("SELECT (extract(epoch FROM clock_timestamp()) * 1000000)::bigint")).scalar_one()
+            )
+
+    @staticmethod
+    def _newer_than(conn: sa.Connection, artifact_id: str, generation: int) -> bool:
+        stored = conn.execute(
+            sa.text("SELECT max(generation) FROM artifact_search_sections WHERE artifact_id = :id"),
+            {"id": artifact_id},
+        ).scalar()
+        return stored is not None and int(stored) > generation
+
+    def replace(
+        self,
+        artifact_id: str,
+        *,
+        version_number: int,
+        fingerprint: str,
+        generation: int,
+        sections: Sequence[SectionRow],
+        stamp: str,
+        current_fingerprint: Callable[[], str | None],
+    ) -> bool:
+        with self._engine.begin() as conn:
+            if not self._lock(conn, artifact_id):
+                return False
+            if self._newer_than(conn, artifact_id, generation - 1):
+                return False
+            head = conn.execute(
+                sa.text(
+                    "SELECT p.head_version, hv.state, p.status FROM artifacts p "
+                    "LEFT JOIN artifact_versions hv ON hv.artifact_id = p.id AND hv.number = p.head_version "
+                    "WHERE p.id = :id FOR KEY SHARE OF p"
+                ),
+                {"id": artifact_id},
+            ).first()
+            if head is None or head[0] != version_number or head[1] != "live" or head[2] == "trashed":
+                return False
+            if current_fingerprint() != fingerprint:
+                return False
+            conn.execute(sa.text("DELETE FROM artifact_search_sections WHERE artifact_id = :id"), {"id": artifact_id})
+            as_vector = _is_vector(conn.execute(sa.text(_EMBEDDING_TYPE)).scalar())
+            render = vector_literal if as_vector else array_literal
+            rows = [
+                {
+                    "id": artifact_id,
+                    "page": s.page_id,
+                    "page_version": int(s.page_version),
+                    "ordinal": s.ordinal,
+                    "version": version_number,
+                    "heading": s.heading_path,
+                    "text": s.text,
+                    "embedding": render(s.embedding) if s.embedding is not None else None,
+                    "fp": fingerprint,
+                    "stamp": stamp,
+                    "gen": generation,
+                }
+                for s in sections
+            ]
+            if rows:
+                cast = "vector" if as_vector else "real[]"
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO artifact_search_sections (artifact_id, page_id, page_version, ordinal, "
+                        "version_number, heading_path, text, embedding, model_fingerprint, index_stamp, generation, "
+                        "indexed_at) VALUES (:id, :page, :page_version, :ordinal, :version, :heading, :text, "
+                        f"CAST(:embedding AS {cast}), :fp, :stamp, :gen, now())"
+                    ),
+                    rows,
+                )
+        return True
+
+    def delete(self, artifact_id: str, *, generation: int) -> bool:
+        with self._engine.begin() as conn:
+            if not self._lock(conn, artifact_id):
+                return True
+            if self._newer_than(conn, artifact_id, generation):
+                return False
+            conn.execute(sa.text("DELETE FROM artifact_search_sections WHERE artifact_id = :id"), {"id": artifact_id})
+            conn.execute(
+                sa.text(
+                    "INSERT INTO artifact_search_sections (artifact_id, page_id, ordinal, version_number, "
+                    "heading_path, text, embedding, model_fingerprint, generation, indexed_at) "
+                    "VALUES (:id, '', 0, 0, '', '', NULL, '', :gen, now())"
+                ),
+                {"id": artifact_id, "gen": generation},
+            )
+        return True
+
+    def stale_ids(
+        self, fingerprint: str, limit: int, exclude: Collection[str] = (), *, pages: bool = False
+    ) -> list[str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT p.id FROM artifacts p "
+                    "JOIN artifact_versions hv ON hv.artifact_id = p.id AND hv.number = p.head_version "
+                    "WHERE hv.state = 'live' AND p.import_state IS NULL AND p.id <> ALL(:exclude) "
+                    "AND ((p.status <> 'trashed' AND NOT EXISTS (SELECT 1 FROM artifact_search_sections s "
+                    "WHERE s.artifact_id = p.id AND s.page_id = '' AND s.ordinal = 0 "
+                    "AND s.version_number = p.head_version AND s.model_fingerprint = :fp "
+                    f"AND s.index_stamp = {_PAGE_STAMP})) "
+                    "OR (p.status = 'trashed' AND EXISTS (SELECT 1 FROM artifact_search_sections s "
+                    "WHERE s.artifact_id = p.id AND s.version_number <> 0))) "
+                    "ORDER BY p.updated_at DESC, p.id LIMIT :limit"
+                ),
+                {
+                    "fp": fingerprint,
+                    "limit": int(limit),
+                    "exclude": list(exclude),
+                    "format": str(INDEX_FORMAT),
+                    "pages": bool(pages),
+                },
+            ).all()
+        return [r[0] for r in rows]

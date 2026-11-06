@@ -4,7 +4,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { formatTimestamp } from '../../../patterns'
 import { MentionPanel } from './MentionPanel'
 import { UNAVAILABLE_MESSAGE } from './Unavailable'
-import { NOW, Providers, currentApi, json, notification, stubApi } from './testSupport'
+import {
+  NOW,
+  RoutedProviders as Providers,
+  currentApi,
+  json,
+  notification,
+  stubApi,
+} from './testSupport'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -45,7 +52,6 @@ describe('MentionPanel', () => {
   it('shows the artifact title, the thread and its replies with author and time', async () => {
     stubApi({ [`GET ${THREAD_PATH}`]: () => json(THREAD) })
     renderPanel()
-    expect(screen.getByRole('status', { name: 'Loading' })).toBeInTheDocument()
     expect(await screen.findByRole('heading', { name: 'Q3 revenue plan' })).toBeInTheDocument()
     expect(screen.getByText('Marek Svoboda mentioned you in a comment')).toBeInTheDocument()
     expect(screen.getByText('Q3 forecast').tagName).toBe('STRONG')
@@ -68,7 +74,9 @@ describe('MentionPanel', () => {
   it('opens the document in a new tab and marks the item read', async () => {
     stubApi({ [`GET ${THREAD_PATH}`]: () => json(THREAD) })
     const onMarkRead = renderPanel()
-    const link = await screen.findByRole('link', { name: 'Open in document' })
+    const link = await screen.findByRole('link', {
+      name: /^Open in document\s?\(opens in a new tab\)$/,
+    })
     expect(link).toHaveAttribute(
       'href',
       'https://reader.example.com/p/sh_9f2/review#rv-thread-th_41',
@@ -83,7 +91,9 @@ describe('MentionPanel', () => {
     stubApi({ [`GET ${THREAD_PATH}`]: () => json(THREAD) })
     renderPanel(vi.fn(), null)
     await screen.findByRole('heading', { name: 'Q3 revenue plan' })
-    expect(screen.queryByRole('link', { name: 'Open in document' })).toBeNull()
+    expect(
+      screen.queryByRole('link', { name: /^Open in document\s?\(opens in a new tab\)$/ }),
+    ).toBeNull()
   })
 
   it.each([403, 404])('falls back to the lost-access message on %i', async (status) => {
@@ -126,9 +136,9 @@ describe('MentionPanel', () => {
     renderPanel()
     const box = await screen.findByRole('textbox', { name: 'Reply' })
     const send = screen.getByRole('button', { name: 'Reply' })
-    expect(send).toBeDisabled()
+    expect(send).toHaveAttribute('aria-disabled', 'true')
     await userEvent.type(box, 'Friday works for me')
-    await userEvent.click(send)
+    await userEvent.click(screen.getByRole('button', { name: 'Reply' }))
     expect(await screen.findByText('Friday works for me', { selector: 'p' })).toBeInTheDocument()
     expect(box).toHaveValue('')
     expect(calls.find((call) => call.method === 'POST')?.body).toEqual({

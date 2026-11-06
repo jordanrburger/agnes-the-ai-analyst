@@ -90,4 +90,4 @@ class TestOwnerFindings:
         resp = web_client.get(f"/api/marketplace/flea/{entity_id}/edit", cookies=cookies)
         assert resp.status_code == 200, resp.text
         findings = {f["message"]: f["doc_url"] for f in resp.json()["lint_findings"]}
-        assert findings["Owner-visible advisory message."].endswith("/docs/skill-guidelines#sl010")
+        assert findings["Owner-visible advisory message."] == "/documentation/skill-guidelines#sl010-craft-review"

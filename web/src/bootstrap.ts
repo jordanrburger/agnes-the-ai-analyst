@@ -101,7 +101,7 @@ const FeatureOffSchema = z.object({
   setting_href: z.string().nullable(),
 })
 
-const PageErrorSchema = z.object({
+export const PageErrorSchema = z.object({
   code: z.number(),
   title: z.string(),
   explain: z.string(),
@@ -125,6 +125,7 @@ export const FlagsSchema = z.object({
   guards: z.record(z.string(), z.boolean()),
   not_found: z.array(z.string()),
   access: z.record(z.string(), z.boolean()),
+  requires: z.record(z.string(), z.boolean()).optional(),
   off: z.record(z.string(), FeatureOffSchema).optional(),
   off_paths: z.record(z.string(), z.object({ name: z.string(), what: z.string() })).optional(),
 })
@@ -171,6 +172,7 @@ export const BootstrapSchema = z.object({
       access: z.string().optional(),
       entity: z.string().optional(),
       redirect: z.string().optional(),
+      requires: z.string().optional(),
     }),
   ),
   flags: FlagsSchema.optional(),
@@ -178,6 +180,8 @@ export const BootstrapSchema = z.object({
   artifacts: z
     .object({
       web_editor: z.boolean().optional(),
+      space_reader_enabled: z.boolean().optional(),
+      confluence_import_enabled: z.boolean().optional(),
       editor_assistant: z
         .object({
           enabled: z.boolean(),
@@ -196,7 +200,9 @@ export const BootstrapSchema = z.object({
     })
     .optional(),
   password: z.object({ has_password: z.boolean() }).optional(),
-  home: z.object({ artifacts: z.boolean(), agents: z.boolean() }).optional(),
+  home: z
+    .object({ artifacts: z.boolean(), agents: z.boolean(), guided_add: z.boolean().optional() })
+    .optional(),
   settings: z
     .object({
       memory: z.boolean(),
@@ -215,6 +221,9 @@ export const BootstrapSchema = z.object({
       curated_domain_ids: z.array(z.string()).optional(),
       five_tabs: z.boolean().optional(),
       review_status: z.boolean().optional(),
+      data_requests: z.boolean().optional(),
+      skill_proposals: z.boolean().optional(),
+      skill_apply: z.boolean().optional(),
       questions: z.boolean().optional(),
     })
     .optional(),
@@ -226,19 +235,29 @@ export const BootstrapSchema = z.object({
   quiet_telemetry: z.boolean().optional(),
   review_counts: z.boolean().optional(),
   telemetry_health: z.boolean().optional(),
+  issue_triage: z.boolean().optional(),
   feature_off: FeatureOffSchema.optional(),
   error: PageErrorSchema.optional(),
   web_journey_metrics: z.boolean().optional(),
   switches: z
     .object({
       plugins_destination: z.boolean(),
+      knowledge: z.boolean().optional(),
+      company_decisions: z.boolean().optional(),
+      metric_governance: z.boolean().optional(),
       agents_inbox_next: z.boolean(),
       data_app_discuss_chat: z.boolean().optional(),
       named_browse_destinations: z.boolean().optional(),
+      unsaved_changes_guard: z.boolean().optional(),
+      mutation_success_toast: z.boolean().optional(),
+      admin_apps_status_marks: z.boolean().optional(),
+      watch_channel_edit: z.boolean().optional(),
     })
     .optional(),
   chat_pin_to_home: z.boolean().optional(),
   chat_media_upload: z.object({ accept: z.string(), hint: z.string() }).optional(),
+  chat_stream_block_sealing: z.boolean().optional(),
+  chat_merge_follow_ups: z.boolean().optional(),
   voice: z.object({ available: z.boolean(), ready: z.boolean() }).optional(),
   user_memory: z
     .object({

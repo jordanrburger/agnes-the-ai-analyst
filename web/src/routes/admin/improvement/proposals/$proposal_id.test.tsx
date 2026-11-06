@@ -81,7 +81,10 @@ describe('/admin/improvement/proposals/$proposal_id', () => {
       expected_statement: proposal().statement,
     })
     await dialog.findByText('This statement was changed while you had it open')
-    expect(dialog.getByRole('button', { name: 'Approve and apply' })).toBeDisabled()
+    expect(dialog.getByRole('button', { name: 'Approve and apply' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
     expect(dialog.getByLabelText('Note (optional)')).toHaveValue('checked')
     await user.click(dialog.getByRole('button', { name: 'Use the latest' }))
     expect(dialog.getByLabelText('Statement')).toHaveValue(saved)
@@ -211,11 +214,11 @@ describe('/admin/improvement/proposals/$proposal_id', () => {
     )
     const { user, dialog } = await openEditDialog()
     const save = dialog.getByRole('button', { name: 'Save and re-check' })
-    expect(save).toBeDisabled()
+    expect(save).toHaveAttribute('aria-disabled', 'true')
     const statement = dialog.getByLabelText('Statement')
     await user.clear(statement)
     await user.type(statement, 'Bench means a start date in the past')
-    await user.click(save)
+    await user.click(dialog.getByRole('button', { name: 'Save and re-check' }))
     await waitFor(async () =>
       expect(await bodyOf('PUT', `${PATH}/statement`)).toMatchObject({
         statement: 'Bench means a start date in the past',
@@ -230,7 +233,10 @@ describe('/admin/improvement/proposals/$proposal_id', () => {
     const { user, dialog } = await openEditDialog()
     await user.clear(dialog.getByLabelText('Statement'))
     await user.type(dialog.getByLabelText('Statement'), '   ')
-    expect(dialog.getByRole('button', { name: 'Save and re-check' })).toBeDisabled()
+    expect(dialog.getByRole('button', { name: 'Save and re-check' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
   })
 
   it('says the checks wait when the budget is spent', async () => {

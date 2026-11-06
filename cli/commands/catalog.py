@@ -5,6 +5,7 @@ from typing import Optional
 
 import typer
 
+from cli.api_paths import encode_segment
 from cli.client import api_get, error_detail
 from cli.v2_client import api_get_json, V2ClientError
 
@@ -195,7 +196,7 @@ def _fetch_metric(metric_id: str) -> tuple[bool, dict]:
     """``(ok, payload)`` for one metric id — the metric dict on success, an
     ``{"error", "hints"}`` dict on failure. No process exit: a multi-id
     lookup must not lose the ids that did resolve."""
-    resp = api_get(f"/api/metrics/{metric_id}")
+    resp = api_get(f"/api/metrics/{encode_segment(metric_id)}")
     if resp.status_code == 404:
         hints = []
         # The semantic-layer cutover changed Keboola metric ids from

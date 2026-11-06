@@ -7,8 +7,10 @@ from typing import Any
 TURN_FAILED = "turn_failed"
 SCHEMA_VALIDATION_FAILED = "schema_validation_failed"
 EVALUATOR_UNAVAILABLE = "evaluator_unavailable"
+BUDGET_EXHAUSTED = "budget_exhausted"
 
 _HTTP_STATUS = {TURN_FAILED: 502, EVALUATOR_UNAVAILABLE: 503, SCHEMA_VALIDATION_FAILED: 422}
+_HTTP_STATUS_BY_TURN_FAILED_CODE = {BUDGET_EXHAUSTED: 429}
 
 
 @dataclass(frozen=True)
@@ -94,7 +96,13 @@ def failure_body(outcome: AgentOutcome) -> dict:
     return body
 
 
+def turn_failed_status(code: str | None) -> int:
+    return _HTTP_STATUS_BY_TURN_FAILED_CODE.get(code or "", _HTTP_STATUS[TURN_FAILED])
+
+
 def http_status(outcome: AgentOutcome) -> int:
+    if outcome.failure == TURN_FAILED:
+        return turn_failed_status(outcome.code)
     return _HTTP_STATUS.get(outcome.failure or "", 200)
 
 

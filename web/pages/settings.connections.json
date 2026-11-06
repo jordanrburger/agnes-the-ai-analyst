@@ -5,13 +5,10 @@
   },
   "route": {
     "spa": true,
-    "legacy": false,
     "title": "Connections",
     "chrome": "app",
+    "full_width": true,
     "admin": false
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": []
-  }
+  "gate": {}
 }

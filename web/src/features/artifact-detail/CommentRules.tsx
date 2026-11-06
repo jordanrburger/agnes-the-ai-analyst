@@ -5,14 +5,21 @@ import { Note } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { KEYS, type ArtifactDetail, type ArtifactDetailApi } from './api'
 import { RULES, rulesOf, type RuleState } from './access'
+import { humanError } from '../../api/errorMessages'
 
 export interface CommentRulesProps {
   client: ArtifactDetailApi
   artifact: ArtifactDetail
   onDirtyChange?: (dirty: boolean) => void
+  showCancel?: boolean
 }
 
-export function CommentRules({ client, artifact, onDirtyChange }: CommentRulesProps) {
+export function CommentRules({
+  client,
+  artifact,
+  onDirtyChange,
+  showCancel = false,
+}: CommentRulesProps) {
   const queryClient = useQueryClient()
   const [rules, setRules] = useState<RuleState>(() => rulesOf(artifact))
   const saved = rulesOf(artifact)
@@ -21,7 +28,7 @@ export function CommentRules({ client, artifact, onDirtyChange }: CommentRulesPr
   const save = useMutation({
     mutationFn: () => client.updateSettings(artifact.id, rules),
     onSuccess: () => {
-      toast.success('Access saved')
+      toast.success('Comment rules saved')
       void queryClient.invalidateQueries({ queryKey: KEYS.detail(artifact.id), exact: true })
     },
   })
@@ -48,7 +55,7 @@ export function CommentRules({ client, artifact, onDirtyChange }: CommentRulesPr
       ))}
       {save.error && (
         <Note tone="danger" role="alert">
-          Could not save the comment settings: {save.error.message}
+          Could not save the comment settings: {humanError(save.error)}
         </Note>
       )}
       {dirty && (
@@ -56,6 +63,16 @@ export function CommentRules({ client, artifact, onDirtyChange }: CommentRulesPr
           <Button size="small" disabled={save.isPending} onClick={() => save.mutate()}>
             {save.isPending ? 'Saving…' : 'Save comment rules'}
           </Button>
+          {showCancel && (
+            <Button
+              size="small"
+              variant="invisible"
+              disabled={save.isPending}
+              onClick={() => setRules(saved)}
+            >
+              Cancel
+            </Button>
+          )}
         </div>
       )}
     </div>

@@ -52,6 +52,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import sys
 import time
@@ -155,6 +156,10 @@ from cli.commands.agent_contact import contact_app, question_app  # noqa: E402
 agent_app.add_typer(contact_app, name="contact", rich_help_panel=_SECTION_ACCESS)
 agent_app.add_typer(question_app, name="question", rich_help_panel=_SECTION_RUNS)
 
+from cli.commands.agent_exchange import exchange_app
+
+agent_app.add_typer(exchange_app, name="exchange", rich_help_panel=_SECTION_RUNS)
+
 credential_app = typer.Typer(help="Manage the credentials an agent holds in its own right.")
 agent_app.add_typer(credential_app, name="credential", rich_help_panel=_SECTION_ACCESS)
 
@@ -211,13 +216,10 @@ def _fail(resp, *, agent_not_found_hint: bool = False) -> None:
 
 
 def _resolve_agent(slug: str) -> dict:
-    """Find an agent by slug via the list endpoint.
-
-    The management API has no get-by-slug route (only get-by-id), so every
-    slug-addressed subcommand pays one list round trip. Exits with a
-    next-step hint on a miss, matching the command-UX standard's "not
-    found must point forward" rule.
-    """
+    if _is_uuid(slug):
+        direct = api_get(f"/api/v1/agents/{slug}")
+        if direct.status_code == 200:
+            return direct.json()
     resp = api_get("/api/v1/agents")
     if resp.status_code != 200:
         _fail(resp)
@@ -408,6 +410,7 @@ def list_agents(as_json: bool = typer.Option(False, "--json")):
         typer.echo(
             f"{r.get('id', ''):<36}  {r.get('slug', ''):<{slug_w}}  {r.get('name', ''):<{name_w}}  "
             f"{r.get('model') or 'server default (no model policy)'}"
+            + ("  [personal agent]" if r.get("personal_agent") else "")
         )
 
 
@@ -1273,6 +1276,26 @@ def _fmt_compactions(body: dict) -> str:
     return str(count)
 
 
+def _review_tag(review: dict) -> str:
+    status = str(review.get("status"))
+    verdicts = review.get("verdicts") or []
+    if review.get("revised"):
+        if status != "reviewed":
+            return f"revised, review {status}"
+        return "revised, flagged again" if verdicts[1:2] == ["revise"] else "revised"
+    if verdicts[:1] == ["revise"]:
+        return "sent back"
+    return "approved" if status == "reviewed" else status
+
+
+def _fmt_review(review: dict) -> str:
+    verdicts = " then ".join(review.get("verdicts") or []) or "no verdict"
+    return (
+        f"{_review_tag(review)} ({verdicts}) by {review.get('reviewer') or 'an unknown model'}, "
+        f"{_fmt_cost(review.get('cost_usd'))}, {_fmt_duration(review.get('duration_ms'))}"
+    )
+
+
 def _print_run_row(row: dict) -> None:
     """One run as a single scannable line, attention first.
 
@@ -1306,9 +1329,10 @@ def _run_row_text(row: dict) -> str:
         return "(started by someone else — content withheld)"
     summary = row.get("summary") or ""
     reason = row.get("attention_reason") or ""
+    review = f"[review: {_review_tag(row['review'])}] " if row.get("review") else ""
     if row.get("status") == "needs_attention" and reason:
-        return f"{reason} — {summary}" if summary else reason
-    return summary or reason
+        return review + (f"{reason} — {summary}" if summary else reason)
+    return review + (summary or reason)
 
 
 @agent_app.command("runs", rich_help_panel=_SECTION_RUNS)
@@ -1452,6 +1476,8 @@ def agent_run_show(
             f"{usage.get('input') or 0}, out {usage.get('output') or 0}, "
             f"cache read {usage.get('cache_read') or 0}, cache write {usage.get('cache_creation') or 0}"
         )
+    if body.get("review"):
+        typer.echo(f"review:      {_fmt_review(body['review'])}")
     if body.get("session_id"):
         typer.echo(f"session:     {body.get('session_id')}")
     if body.get("attention_reason"):
@@ -1800,10 +1826,18 @@ def _poll_job(job_id: str, timeout_s: float, *, budget_s: int | None = None) -> 
     raise typer.Exit(1)
 
 
+_LONE_SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+
+
 @agent_app.command("ask", rich_help_panel=_SECTION_RUNS)
 def ask(
-    slug: str = typer.Argument(..., help="Agent slug, or the id of an agent shared with you"),
-    prompt: str = typer.Argument(..., help="Prompt to send"),
+    ctx: typer.Context,
+    slug: str = typer.Argument(
+        ...,
+        help="Agent slug, or the id of an agent shared with you; give only the prompt to ask your Chief of Staff",
+        metavar="[SLUG]",
+    ),
+    prompt: str | None = typer.Argument(None, help="Prompt to send", show_default=False, metavar="PROMPT"),
     background: bool = typer.Option(
         False, "--background", help="Start the run, print its job and run ids and exit without waiting"
     ),
@@ -1826,7 +1860,10 @@ def ask(
 ):
     """Ask an agent one question and print its answer.
 
-    One-shot request/response over an agent (`POST /responses`).
+    One-shot request/response over an agent (`POST /responses`). With only
+    a prompt (`agnes ask "<question>"`) it asks your Chief of Staff, the
+    personal agent bound to you, which answers with your own context,
+    connections and memory.
 
     A `200` is the answer, ready now. A `202` means the sync wait outran
     the timeout (or the server degraded immediately) — this command polls
@@ -1840,12 +1877,25 @@ def ask(
     start = time.monotonic()
     total_timeout = _DEFAULT_ASK_TIMEOUT_S if timeout is None else max(1, timeout)
     server_timeout = min(total_timeout, _MAX_ASK_TIMEOUT_S)
+    if prompt is None and ctx.parent is not None and ctx.parent.info_name == "agent" and _LONE_SLUG.fullmatch(slug):
+        typer.echo(
+            f'Error: give a prompt: agnes agent ask {shlex.quote(slug)} "<prompt>". '
+            'To ask your Chief of Staff, use agnes ask "<question>".',
+            err=True,
+        )
+        raise typer.Exit(2)
+    if prompt is None:
+        from cli.lib.chief_of_staff import chief_of_staff_slug
+
+        prompt, slug, retry_cmd = slug, chief_of_staff_slug(), "agnes ask"
+    else:
+        retry_cmd = f"agnes agent ask {shlex.quote(slug)}"
     target = _resolve_runtime_ref(slug)
     key = idempotency_key or str(uuid.uuid4())
     payload: dict = {"input": prompt, "timeout_s": server_timeout}
     if background:
         payload["background"] = True
-    retry = f"agnes agent ask {shlex.quote(slug)} <the same message> --idempotency-key {key}"
+    retry = f"{retry_cmd} <the same message> --idempotency-key {key}"
     if timeout is not None:
         retry += f" --timeout {timeout}"
     if background:

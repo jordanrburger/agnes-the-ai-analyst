@@ -17,3 +17,11 @@ export const SplitPaneContext = createContext(false)
 export function usePaneTitleTag(): 'h1' | 'h2' {
   return useContext(SplitPaneContext) ? 'h2' : 'h1'
 }
+
+export function useSectionSubheadingLevel(): 3 | 4 {
+  return useContext(SplitPaneContext) ? 4 : 3
+}
+
+export function useSectionSubheadingTag(): 'h3' | 'h4' {
+  return useSectionSubheadingLevel() === 4 ? 'h4' : 'h3'
+}

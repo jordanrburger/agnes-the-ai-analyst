@@ -31,7 +31,7 @@ class TestCheckTreeShape:
         assert finding["file"] == "server/index.ts"
         assert finding["line"] == 1
         assert "express.static" in finding["snippet"]
-        assert finding["doc_url"].startswith("/docs/")
+        assert finding["doc_url"] == "/documentation/data-apps#the-deploy-check"
 
     def test_never_raises_on_bad_input(self):
         # `files` isn't even a mapping — `check_tree` degrades to a skipped

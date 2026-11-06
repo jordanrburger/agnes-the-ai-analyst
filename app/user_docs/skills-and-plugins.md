@@ -28,8 +28,9 @@ of skills) and **Connections** to your other tools. Each row says what it
 does and has one button: **Add** puts a skill or plugin in your stack, and
 **Added** takes it out again; the row stays where it is either way. Items your
 admin requires say **Always on**. A mark after the name says where it comes
-from: **Verified** (published or checked by your organization), **You**, or
-the person who shared it. Verified ones are listed first. Data,
+from: **Organization** (published by your organization), **Verified** (checked by
+your organization), **You**, or the person who shared it. Organization and Verified
+ones are listed first. An item's page shows the same mark beside its name. Data,
 files and memory stay in the [Library](/library). (Some instances call this page
 Marketplace in the navigation; it is the same page, at [/marketplace](/marketplace).)
 Agent templates now live on the [Agents](/agents?from_template=1) page, in the New agent window.
@@ -37,6 +38,9 @@ Agent templates now live on the [Agents](/agents?from_template=1) page, in the N
 - Search by name or topic, or filter by kind.
 - Open **Filter** and choose **Agents use it**: **Not added** shows what you
   could add, **Added** and **Always on** what you already use.
+- Open **Filter** and choose **Trust**: **Verified** shows what your organization
+  published or checked, **Community** what colleagues shared. **Marketplace**
+  filters by where an item comes from; colleagues' items are under **Flea Market**.
 - Open a row to read what it does, its use cases and what it contains. A
   plugin's panel lists the skills it includes, each with what it does.
 - Use the row's **Add** button to put it in your stack. Removing
@@ -115,7 +119,9 @@ plugin instead, switch the type from the menu next to the Builder's title.
    should do ("how to pull last quarter's revenue by region") or attach a
    file, and it drafts the content, a description and a name. Everything it
    drafts stays editable.
-2. **Check it.** The builder runs an advisory check on the draft. A skill's
+2. **Check it.** The builder runs an advisory check on the draft; what each
+   finding means and how to fix it is in
+   [Skill review findings](/documentation/skill-guidelines). A skill's
    body has a minimum length; shorter drafts are refused when you save.
    For a skill or an agent template, **Preview** runs a real conversation
    with the draft loaded. When it asks you a question or needs your
@@ -131,6 +137,13 @@ plugin instead, switch the type from the menu next to the Builder's title.
 4. **Save.** Drafts are kept in your browser while you work. The name
    your item gets in the store has your username appended, and the builder
    shows it before you save.
+
+For a plugin, the full name, including `-by-` and your username, must fit
+within 64 characters. Uploads, previews and renames explain how many
+characters are available for the name you choose. A plugin whose name is
+already too long must be renamed before you upload a new version or set its
+access to everyone with `agnes store update --access everyone`. If your username alone leaves no room for a plugin name, you
+need an account with a shorter username.
 
 Publishing widely goes through review: usually an automated check that takes
 under a minute, and on some instances an admin's approval. Your skill is added

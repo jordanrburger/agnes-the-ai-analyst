@@ -123,6 +123,7 @@ class Item:
     current: str = ""
     reason: str = ""
     effect: str = ""
+    unknown: bool = False
 
 
 def dotted(path: ConfigPath) -> str:
@@ -343,7 +344,7 @@ def plan_switch(entry: SwitchEntry, snapshot: Snapshot) -> Item:
     }
     row = snapshot.flags.get(entry.name)
     if row is None:
-        return Item(action=SKIP, reason="this instance has no such switch (older release?)", **base)
+        return Item(action=SKIP, reason="this instance has no such switch (older release?)", unknown=True, **base)
     base["effect"] = str(row.get("effect"))
     is_select = row.get("value_label") is not None
     if is_select is isinstance(entry.value, bool):
@@ -384,7 +385,10 @@ def plan_switch(entry: SwitchEntry, snapshot: Snapshot) -> Item:
 def plan_setting(entry: SettingEntry, snapshot: Snapshot) -> Item:
     base = {"kind": "setting", "label": dotted(entry.path), "path": entry.path, "desired": entry.value}
     if entry.path[0] not in snapshot.editable_sections:
-        return Item(action=SKIP, reason=f"section {entry.path[0]!r} is not editable on this instance", **base)
+        unknown = entry.path[0] not in snapshot.merged
+        return Item(
+            action=SKIP, reason=f"section {entry.path[0]!r} is not editable on this instance", unknown=unknown, **base
+        )
     present, overlay_value = _leaf(snapshot.overlay, entry.path)
     merged_present, merged_value = _leaf(snapshot.merged, entry.path)
     current = f"effective {_show(merged_value) if merged_present else 'unset'}, {_overlay_state(snapshot, entry.path)}"
@@ -512,6 +516,29 @@ def restart_pending(result: Mapping[str, Any], written: Sequence[Item]) -> bool:
     return any(item.kind == "switch" and item.effect != "live" for item in written)
 
 
+def plan_document(items: Sequence[Item]) -> dict[str, list[dict[str, Any]]]:
+    def entry(item: Item) -> dict[str, Any]:
+        return {
+            "kind": item.kind,
+            "label": item.label,
+            "path": dotted(item.path) if item.path else None,
+            "desired": scanner.redact(item.desired) if isinstance(item.desired, str) else item.desired,
+            "current": scanner.redact(item.current),
+            "reason": scanner.redact(item.reason),
+        }
+
+    def pick(*actions: str, unknown: bool | None = None) -> list[dict[str, Any]]:
+        return [entry(i) for i in items if i.action in actions and (unknown is None or i.unknown is unknown)]
+
+    return {
+        "changes": pick(CHANGE),
+        "in_sync": pick(IN_SYNC),
+        "skipped": pick(SKIP, unknown=False),
+        "blocked": pick(BLOCKED),
+        "unknown_on_release": pick(SKIP, unknown=True),
+    }
+
+
 def _exit_code(items: Sequence[Item], *, restart: bool) -> int:
     actions = {item.action for item in items}
     if BLOCKED in actions or CHANGE in actions:
@@ -521,33 +548,54 @@ def _exit_code(items: Sequence[Item], *, restart: bool) -> int:
     return EXIT_OK
 
 
-def run(profile: Profile, client: httpx.Client, *, apply: bool, verbose: bool, out: TextIO) -> int:
+def run(
+    profile: Profile,
+    client: httpx.Client,
+    *,
+    apply: bool,
+    verbose: bool,
+    out: TextIO,
+    as_json: bool = False,
+    check: bool = False,
+) -> int:
     snapshot = fetch_snapshot(client)
     refused = refusals(profile, snapshot)
     if refused:
         raise ProfileError("; ".join(refused))
     items = build_plan(profile, snapshot)
-    render_plan(items, out, verbose=verbose)
+    if not as_json:
+        render_plan(items, out, verbose=verbose)
     if not apply:
-        changes = sum(1 for item in items if item.action == CHANGE)
-        _say(out, f"Plan only: {changes} change(s) would be written. Re-run with --apply to write them.")
+        if as_json:
+            out.write(json.dumps(plan_document(items), sort_keys=True) + "\n")
+        else:
+            changes = sum(1 for item in items if item.action == CHANGE)
+            _say(out, f"Plan only: {changes} change(s) would be written. Re-run with --apply to write them.")
+        if check and any(item.action == CHANGE for item in items):
+            return EXIT_DRIFT
         return EXIT_DRIFT if BLOCKED in {item.action for item in items} else EXIT_OK
     payload = write_payload(items)
     restart = False
     if payload["sections"]:
         result = post_changes(client, payload)
         targets = result.get("restart_targets") or []
-        _say(out, f"Applied: restart_required={result.get('restart_required')} restart_targets={targets}")
+        if not as_json:
+            _say(out, f"Applied: restart_required={result.get('restart_required')} restart_targets={targets}")
         restart = restart_pending(result, [item for item in items if item.action == CHANGE])
-    else:
+    elif not as_json:
         _say(out, "Nothing to write.")
     after = build_plan(profile, fetch_snapshot(client))
     pending = [item for item in after if item.action not in (IN_SYNC, SKIP)]
-    if pending:
-        _say(out, "After apply:")
-        render_plan(after, out, verbose=False)
-    if restart:
-        _say(out, "Restart pending: the written values apply after the named processes restart.")
+    if as_json:
+        out.write(json.dumps(plan_document(after), sort_keys=True) + "\n")
+    else:
+        if pending:
+            _say(out, "After apply:")
+            render_plan(after, out, verbose=False)
+        if restart:
+            _say(out, "Restart pending: the written values apply after the named processes restart.")
+    if check and any(item.action == CHANGE for item in after):
+        return EXIT_DRIFT
     return _exit_code(after, restart=restart)
 
 
@@ -570,6 +618,10 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         "--profile", type=Path, default=DEFAULT_PROFILE, help="profile YAML (default: the regression profile)"
     )
     parser.add_argument("--apply", action="store_true", help="write the differences; without it, print the plan only")
+    parser.add_argument("--json", action="store_true", help="print the plan as one JSON document instead of text")
+    parser.add_argument(
+        "--check", action="store_true", help="exit 1 when changes remain after the (optional) apply and re-read"
+    )
     parser.add_argument("--verbose", action="store_true", help="also list the entries already in sync")
     return parser.parse_args(argv)
 
@@ -589,15 +641,25 @@ def main(
         _say(sys.stderr if out is None else stream, f"error: {exc}")
         return EXIT_USAGE
     mode = "apply" if args.apply else "plan"
-    _say(stream, f"Profile {profile.name} ({args.profile.name}) against {target.base_url}, mode {mode}")
+    diagnostics = (sys.stderr if out is None else stream) if args.json else stream
+    if not args.json:
+        _say(stream, f"Profile {profile.name} ({args.profile.name}) against {target.base_url}, mode {mode}")
     try:
         with build_client(target, transport) as client:
-            return run(profile, client, apply=args.apply, verbose=args.verbose, out=stream)
+            return run(
+                profile,
+                client,
+                apply=args.apply,
+                verbose=args.verbose,
+                out=stream,
+                as_json=args.json,
+                check=args.check,
+            )
     except ProfileError as exc:
-        _say(stream, f"error: profile refused, nothing written: {exc}")
+        _say(diagnostics, f"error: profile refused, nothing written: {exc}")
         return EXIT_USAGE
     except InstanceError as exc:
-        _say(stream, f"error: {exc}")
+        _say(diagnostics, f"error: {exc}")
         return EXIT_DRIFT
 
 

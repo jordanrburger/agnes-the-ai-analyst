@@ -35,7 +35,7 @@
    the JS on load too — it must never end up hidden just because a stale
    stored value says so. #}
 {% if session.user.is_admin %}
-{% set _admin_path = chrome_path(request.url.path) %}
+{% set _admin_path = request.url.path %}
 {% set _active_href = admin_nav_active_href(_admin_path) %}
 {% set _active_section_key = admin_nav_active_section_key(_admin_path) %}
 {% import "macros/_icon.html" as ico %}
@@ -89,26 +89,6 @@
         </div>
         {% endif %}
         {% endfor %}
-    </div>
-    <div class="rail-admin-docs" id="railDocsMenu">
-        <button type="button" class="rail-i" id="railDocsTrigger"
-                aria-haspopup="menu" aria-expanded="false" aria-controls="railDocsPanel">
-            {{ ico.icon('doc', 16) }}
-            <span class="rail-i-label">API docs</span>
-            <svg class="rail-help-chev" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <path d="M9.5 5.5 16 12l-6.5 6.5" stroke="currentColor" stroke-width="1.8"
-                      stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
-        </button>
-        <div class="rail-help-panel" id="railDocsPanel" role="menu" aria-label="API docs" hidden>
-            {% for item in admin_nav_docs %}
-            <a class="rail-help-item" role="menuitem" href="{{ item['href'] }}" target="_blank" rel="noopener">
-                <span>{{ item['label'] }}</span>
-                <span class="rail-admin-docs__out" aria-hidden="true">↗</span>
-                <span class="rail-admin-docs__sr">(opens in a new tab)</span>
-            </a>
-            {% endfor %}
-        </div>
     </div>
 </div>
 {% else %}

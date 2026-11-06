@@ -8,6 +8,7 @@ import {
   ReactFlow,
   ReactFlowProvider,
   getSmoothStepPath,
+  getViewportForBounds,
   useReactFlow,
   type Edge,
   type EdgeProps,
@@ -28,6 +29,10 @@ import {
   WorkflowIcon,
   ZapIcon,
   FlagIcon,
+  Folder,
+  FileText,
+  File,
+  Lock,
 } from '@keboola/design/icons'
 import {
   useEffect,
@@ -84,6 +89,10 @@ const GLYPHS: Record<FlowGlyph, ComponentType<{ size?: number; 'aria-hidden'?: b
   workflow: WorkflowIcon,
   check: CheckIcon,
   end: FlagIcon,
+  space: Folder,
+  artifact: FileText,
+  page: File,
+  locked: Lock,
 }
 
 interface CardData extends Record<string, unknown> {
@@ -195,7 +204,16 @@ function CardNode({ data }: NodeProps<FlowCard>) {
   return (
     <>
       <Handles vertical={vertical} />
-      {spec.openable && onOpen ? (
+      {spec.href ? (
+        <a
+          {...common}
+          href={spec.href}
+          aria-label={describe(spec, status, inLane)}
+          aria-current={selected ? 'page' : undefined}
+        >
+          <CardBody spec={spec} laneLabel={laneLabel} />
+        </a>
+      ) : spec.openable && onOpen ? (
         <button
           type="button"
           {...common}
@@ -309,6 +327,7 @@ interface LinkData extends Record<string, unknown> {
   points: PlacedEdge['points']
   labelAt: PlacedEdge['labelAt']
   title: string | undefined
+  reference?: boolean
 }
 
 function LinkEdge(props: EdgeProps<Edge<LinkData, 'link'>>) {
@@ -328,7 +347,12 @@ function LinkEdge(props: EdgeProps<Edge<LinkData, 'link'>>) {
   const at = routed && data.labelAt ? data.labelAt : { x: fx, y: fy }
   return (
     <>
-      <BaseEdge id={id} path={path} markerEnd={markerEnd} />
+      <BaseEdge
+        id={id}
+        path={path}
+        markerEnd={markerEnd}
+        style={data?.reference ? { strokeDasharray: '5 4' } : undefined}
+      />
       {label ? (
         <EdgeLabelRenderer>
           <div
@@ -346,6 +370,7 @@ function LinkEdge(props: EdgeProps<Edge<LinkData, 'link'>>) {
 
 const NODE_TYPES = { card: CardNode, group: GroupNode, lanes: LanesNode, anchor: AnchorNode }
 const EDGE_TYPES = { link: LinkEdge }
+const MIN_ZOOM = 0.3
 
 export interface FlowDiagramProps {
   label: string
@@ -354,6 +379,8 @@ export interface FlowDiagramProps {
   lanes?: readonly FlowLane[]
   statuses?: Readonly<Record<string, FlowStatus>>
   selectedId?: string | null
+  focusSelected?: boolean | 'auto'
+  panOnDrag?: boolean
   onOpen?: (id: string) => void
 }
 
@@ -363,6 +390,7 @@ interface Overlay {
   onOpen: FlowDiagramProps['onOpen']
   lanes: FlowDiagramProps['lanes']
   titles: ReadonlyMap<string, string | undefined>
+  references?: ReadonlySet<string>
 }
 
 function toFlow(
@@ -456,6 +484,7 @@ function toFlow(
     selectable: false,
     deletable: false,
     data: {
+      reference: props.references?.has(edge.id),
       points: edge.points,
       labelAt: edge.labelAt,
       title: props.titles.has(edge.id) ? props.titles.get(edge.id) : edge.title,
@@ -485,6 +514,8 @@ function Canvas({
   lanes,
   statuses,
   selectedId,
+  focusSelected,
+  panOnDrag,
   onOpen,
   narrow,
   layout,
@@ -492,7 +523,15 @@ function Canvas({
   width,
 }: Pick<
   FlowDiagramProps,
-  'label' | 'nodes' | 'edges' | 'lanes' | 'statuses' | 'selectedId' | 'onOpen'
+  | 'label'
+  | 'nodes'
+  | 'edges'
+  | 'lanes'
+  | 'statuses'
+  | 'selectedId'
+  | 'focusSelected'
+  | 'panOnDrag'
+  | 'onOpen'
 > & {
   height: number
   width: number
@@ -501,15 +540,42 @@ function Canvas({
 }) {
   const specs = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes])
   const titles = useMemo(() => edgeTitles(edges), [edges])
+  const references = useMemo(
+    () => new Set(edges.flatMap((edge, index) => (edge.reference ? [`e${index}`] : []))),
+    [edges],
+  )
   const flow = useMemo(
-    () => toFlow(layout, specs, { statuses, selectedId, onOpen, lanes, titles }),
-    [layout, specs, statuses, selectedId, onOpen, lanes, titles],
+    () => toFlow(layout, specs, { statuses, selectedId, onOpen, lanes, titles, references }),
+    [layout, specs, statuses, selectedId, onOpen, lanes, titles, references],
   )
   const { fitView, setViewport } = useReactFlow()
   const overflowing = narrow && overflowsNarrow(width, layout.width)
-  const focusId = nodes[0]?.id
+  const focusCurrent =
+    focusSelected === true ||
+    (focusSelected === 'auto' &&
+      (narrow ||
+        getViewportForBounds(
+          { x: 0, y: 0, width: layout.width, height: layout.height },
+          width,
+          height,
+          0,
+          1,
+          0.1,
+        ).zoom < (layout.lanes ? 0.6 : MIN_ZOOM)))
+  const focusId = focusCurrent ? (selectedId ?? nodes[0]?.id) : nodes[0]?.id
   useEffect(() => {
-    if (narrow) void setViewport(narrowViewport(layout, width, focusId), { duration: 0 })
+    const focus = focusCurrent ? layout.nodes.find((node) => node.id === focusId) : undefined
+    if (focus) {
+      const zoom = Math.min(1, Math.max(0.65, (width - 32) / Math.max(1, focus.width + 32)))
+      void setViewport(
+        {
+          x: width / 2 - (focus.x + focus.width / 2) * zoom,
+          y: Math.min(80, height / 4) - focus.y * zoom,
+          zoom,
+        },
+        { duration: 0 },
+      )
+    } else if (narrow) void setViewport(narrowViewport(layout, width, focusId), { duration: 0 })
     else
       void fitView({
         padding: 0.1,
@@ -517,16 +583,16 @@ function Canvas({
         minZoom: layout.lanes ? 0.6 : undefined,
         duration: 0,
       })
-  }, [fitView, setViewport, layout, height, narrow, width, focusId])
+  }, [fitView, setViewport, layout, height, narrow, width, focusId, focusCurrent])
   return (
     <ReactFlow
       nodes={flow.nodes}
       edges={flow.edges}
       nodeTypes={NODE_TYPES}
       edgeTypes={EDGE_TYPES}
-      fitView={!narrow}
+      fitView={!narrow && !focusCurrent}
       fitViewOptions={{ padding: 0.1, maxZoom: 1 }}
-      minZoom={0.3}
+      minZoom={MIN_ZOOM}
       maxZoom={1.6}
       nodesDraggable={false}
       nodesConnectable={false}
@@ -536,7 +602,7 @@ function Canvas({
       deleteKeyCode={null}
       selectionKeyCode={null}
       multiSelectionKeyCode={null}
-      panOnDrag={!narrow || overflowing}
+      panOnDrag={panOnDrag ?? (focusCurrent || !narrow || overflowing)}
       panOnScroll={false}
       zoomOnScroll={false}
       zoomOnDoubleClick={false}
@@ -595,7 +661,17 @@ function wantsBands(
   return occupiedLanes(nodes, lanes).size >= 2
 }
 
-function Diagram({ label, nodes, edges, lanes, statuses, selectedId, onOpen }: FlowDiagramProps) {
+function Diagram({
+  label,
+  nodes,
+  edges,
+  lanes,
+  statuses,
+  selectedId,
+  focusSelected,
+  panOnDrag,
+  onOpen,
+}: FlowDiagramProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const width = useWidth(hostRef)
   const widthRef = useRef(width)
@@ -680,6 +756,8 @@ function Diagram({ label, nodes, edges, lanes, statuses, selectedId, onOpen }: F
           lanes={current.lanes}
           statuses={statuses}
           selectedId={selectedId}
+          focusSelected={focusSelected}
+          panOnDrag={panOnDrag}
           onOpen={onOpen}
           layout={layout}
           height={height}

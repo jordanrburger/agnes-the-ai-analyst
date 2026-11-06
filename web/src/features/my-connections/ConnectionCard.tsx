@@ -1,4 +1,6 @@
-import { Button, Markdown, PasswordInput } from '@keboola/design'
+import { AppLink } from '../../patterns/AppLink'
+import { Button, PasswordInput } from '@keboola/design'
+import { Markdown } from '../../patterns/markdown'
 import { useState } from 'react'
 import { ConfirmAction } from '../../patterns'
 import type { ConnectionSource, MyConnectionsApi } from './api'
@@ -51,9 +53,9 @@ export function ConnectLink({
 }) {
   return (
     <Button asChild variant={variant} size={size}>
-      <a href={href} aria-label={name ? `${label} ${name}` : undefined}>
+      <AppLink href={href} aria-label={name ? `${label} ${name}` : undefined}>
         {label}
-      </a>
+      </AppLink>
     </Button>
   )
 }
@@ -75,9 +77,9 @@ function ToolsHint({ source, isAdmin }: { source: ConnectionSource; isAdmin: boo
         {isAdmin && (
           <>
             {' '}
-            <a href={`/admin/mcp-sources/${encodeURIComponent(source.id)}`}>
+            <AppLink href={`/admin/mcp-sources/${encodeURIComponent(source.id)}`}>
               Open the admin page
-            </a>{' '}
+            </AppLink>{' '}
             to enable them.
           </>
         )}

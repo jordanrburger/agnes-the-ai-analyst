@@ -221,7 +221,7 @@ def test_passthrough_login_asks_for_the_data_scope_offline_without_forcing_conse
     params = _login_params(real_oauth)
     assert set(params["scope"].split()) == {"openid", "email", "profile", DATA_SCOPE}
     assert params["access_type"] == "offline"
-    assert params["include_granted_scopes"] == "true"
+    assert "include_granted_scopes" not in params
     assert "prompt" not in params
     assert params["code_challenge_method"] == "S256"
     assert params["code_challenge"]

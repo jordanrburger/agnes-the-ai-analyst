@@ -31,8 +31,12 @@ import {
 } from './decisions'
 import { DecisionFormDialog } from './DecisionFormDialog'
 import { DecisionRow, decisionAnchor } from './DecisionRow'
+import { pluralize } from '../../patterns/pluralize'
+import { humanError } from '../../api/errorMessages'
 
 const DECISIONS_SHOWN = 25
+
+export const FLASH_MS = 2000
 
 const AI_ON = 'Draft decisions from what changed in a version — you review before saving'
 const AI_OFF = 'No server-side model is configured — an admin sets one in the AI config'
@@ -69,6 +73,7 @@ export function DecisionsSection({
   const [open, setOpen] = useState<Set<string>>(new Set())
   const [term, setTerm] = useState('')
   const [showAll, setShowAll] = useState(false)
+  const [flash, setFlash] = useState<string | null>(null)
   const [reviewing, setReviewing] = useState<number | null>(null)
   const byId = new Map(data.data.map((d) => [d.id, d]))
   const threads = useQuery({
@@ -118,8 +123,15 @@ export function DecisionsSection({
     onError: (error) => setProblem(`Could not get suggestions: ${error.message}`),
   })
 
+  useEffect(() => {
+    if (!flash) return
+    const timer = window.setTimeout(() => setFlash(null), FLASH_MS)
+    return () => window.clearTimeout(timer)
+  }, [flash])
+
   const jump = (id: string) => {
     setOpen((current) => new Set(current).add(id))
+    setFlash(id)
     setTerm('')
     if (data.data.findIndex((d) => d.id === id) >= DECISIONS_SHOWN) setShowAll(true)
     requestAnimationFrame(() =>
@@ -174,6 +186,7 @@ export function DecisionsSection({
                     decision={d}
                     byId={byId}
                     open={open.has(d.id)}
+                    flash={flash === d.id}
                     canWrite={canWrite}
                     loading={load.isPending}
                     onOpenChange={(next) =>
@@ -209,12 +222,15 @@ export function DecisionsSection({
                 disabled={!aiAvailable}
                 onValueChange={(value) => value && setFrom(value)}
               />
-              <Tooltip tooltip={aiAvailable ? AI_ON : AI_OFF}>
+              <Tooltip tooltip={aiAvailable && from ? AI_ON : undefined}>
                 <span>
                   <Button
                     variant="secondary"
                     size="small"
-                    disabled={!aiAvailable || suggest.isPending || !from}
+                    disabled={suggest.isPending}
+                    disabledReason={
+                      !aiAvailable ? AI_OFF : !from ? 'Pick a version first.' : undefined
+                    }
                     onClick={() => {
                       setProblem(null)
                       suggest.mutate(Number(from))
@@ -255,7 +271,7 @@ export function DecisionsSection({
                   items={[
                     {
                       id: `sources-${index}`,
-                      summary: `Based on ${draft.source_thread_ids.length} comment${draft.source_thread_ids.length === 1 ? '' : 's'}`,
+                      summary: `Based on ${pluralize(draft.source_thread_ids.length, 'comment')}`,
                       detail: (
                         <ul className="tw:m-0 tw:pl-4">
                           {draft.source_thread_ids.map((id) => (
@@ -298,7 +314,7 @@ export function DecisionsSection({
           decisions={data.data}
           liveVersions={liveVersions}
           busy={save.isPending}
-          error={save.error ? `Could not save the decision: ${save.error.message}` : undefined}
+          error={save.error ? `Could not save the decision: ${humanError(save.error)}` : undefined}
           onCancel={() => {
             save.reset()
             setReviewing(null)
@@ -316,7 +332,7 @@ export function DecisionsSection({
           tone="danger"
           busy={remove.isPending}
           error={
-            remove.error ? `Could not delete the decision: ${remove.error.message}` : undefined
+            remove.error ? `Could not delete the decision: ${humanError(remove.error)}` : undefined
           }
           onCancel={() => setDeleting(null)}
           onConfirm={() => remove.mutate(deleting)}

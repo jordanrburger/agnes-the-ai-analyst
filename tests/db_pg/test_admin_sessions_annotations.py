@@ -311,6 +311,7 @@ class TestAnEmailReachesTheSameSessionAsItsDirectory:
         a retention prune would be worse than an orphan."""
         monkeypatch.setenv("SESSION_DATA_DIR", str(tmp_path / "empty"))
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("vanished/gone.jsonl", "pruned-file")
         r = _put(c, token, "vanished", "gone.jsonl", note="kept anyway")
         assert r.status_code == 200
         assert r.json()["session_file"] == "vanished/gone.jsonl"

@@ -1,4 +1,5 @@
-import { Badge, Button, Markdown, Modal } from '@keboola/design'
+import { Badge, Button, Modal } from '@keboola/design'
+import { Markdown } from './markdown'
 import { DIAGRAM_LANGUAGES } from './diagramLanguages'
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { ExpandableImage } from './ExpandableImage'

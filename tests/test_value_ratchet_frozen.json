@@ -188,7 +188,6 @@
     "tests/test_conversation_export.py": 1,
     "tests/test_copresence_api.py": 1,
     "tests/test_corpus_allowlist.py": 12,
-    "tests/test_cover_image_perf_contract.py": 1,
     "tests/test_cowork_bundle.py": 1,
     "tests/test_cowork_packager.py": 7,
     "tests/test_credential_endpoint_egress.py": 1,
@@ -384,7 +383,6 @@
     "tests/test_artifacts_live_data_helper_js.py": 11,
     "tests/test_artifacts_reader_pages.py": 5,
     "tests/test_artifacts_reader_user_test_fixes.py": 1,
-    "tests/test_artifacts_review_mobile.py": 15,
     "tests/test_artifacts_review_restart_retry.py": 8,
     "tests/test_artifacts_ut_round2_fixes.py": 1,
     "tests/test_artifacts_vendor_libraries.py": 1,
@@ -480,7 +478,6 @@
     "tests/test_view_as_readonly.py": 2,
     "tests/test_web_admin_group_drawer.py": 2,
     "tests/test_web_admin_nav.py": 9,
-    "tests/test_web_catalog_nav_and_wording.py": 1,
     "tests/test_web_library.py": 1,
     "tests/test_web_library_toolbar.py": 1,
     "tests/test_web_nav_user_parity.py": 2,
@@ -538,6 +535,7 @@
     "tests/test_markdown_safe_shared.py": 1,
     "tests/test_marketplace.py": 2,
     "tests/test_marketplace_server_git.py": 3,
+    "tests/test_mcp_parent_watchdog.py": 1,
     "tests/test_mcp_server.py": 2,
     "tests/test_mcp_stdio_startup.py": 2,
     "tests/test_min_python_syntax.py": 1,
@@ -571,6 +569,6 @@
     "tests/test_uv_lock_authoritative.py": 1,
     "tests/test_watchdog_module_files.py": 2,
     "tests/test_watchdog_role_containers.py": 1,
-    "tests/test_win_deferred_update_windows.py": 1
+    "tests/test_win_deferred_update_windows.py": 2
   }
 }

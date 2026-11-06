@@ -43,6 +43,7 @@ import {
 } from '../../patterns'
 import { chatHref } from '../../patterns/PromptList'
 import { toast } from '../../patterns/toast'
+import { LeaveGuard } from '../../patterns/leaveGuard'
 import type { FormSections, SelectOption } from '../../patterns/FormPage'
 import { humanError } from '../../api/errorMessages'
 import { asBroadShareConfirmation, dataAppDetailApi } from './api'
@@ -58,11 +59,11 @@ import {
   filesCacheSecondsToSave,
 } from './cacheTtl'
 import { FilesUnavailableNotice } from './FilesUnavailableNotice'
+import { LabelsSection } from './LabelsSection'
 import { useFilesQuery } from './useFilesQuery'
 import { QueryCostSection } from './queryCost'
 import { UsageSection } from './usage'
 import { IDENTITY_COPY, OWNER_SHARED_WARNING } from './identityCopy'
-import { ownerOf } from '../data-apps-index/types'
 import { collaboratorLabel, useCollaborators } from './collaborators'
 import {
   DETAIL_QUERY_KEY,
@@ -78,6 +79,8 @@ import {
   type DataAppPatchResult,
   type DataAppTable,
 } from './types'
+import { pluralize } from '../../patterns/pluralize'
+import { formatBytes } from '../../patterns/numberFormat'
 
 const IDENTITY_OPTIONS: SelectOption[] = [
   {
@@ -115,10 +118,10 @@ const IDLE_TIMEOUT_CUSTOM = 'custom'
 function formatIdleTimeout(seconds: number): string {
   if (seconds % 3600 === 0) {
     const hours = seconds / 3600
-    return hours === 1 ? '1 hour' : `${hours} hours`
+    return pluralize(hours, 'hour')
   }
   const minutes = seconds / 60
-  return minutes === 1 ? '1 minute' : `${minutes} minutes`
+  return pluralize(minutes, 'minute')
 }
 
 const IDLE_TIMEOUT_OPTIONS: SelectOption[] = [
@@ -762,6 +765,7 @@ function EnvironmentSection({ api, app }: { api: ApiClient; app: DataAppDetail }
           save.mutate()
         }}
       >
+        <LeaveGuard dirty={name.trim() !== '' || value !== ''} />
         <div className="tw:flex tw:min-w-48 tw:flex-1 tw:flex-col tw:gap-1">
           <Label htmlFor="dda-env-name">Name</Label>
           <TextInput id="dda-env-name" value={name} onValueChange={setName} placeholder="API_KEY" />
@@ -786,7 +790,8 @@ function EnvironmentSection({ api, app }: { api: ApiClient; app: DataAppDetail }
         <Button
           type="submit"
           variant={save.isPending || !name || !value ? 'secondary' : 'primary'}
-          disabled={save.isPending || !name || !value}
+          disabled={save.isPending}
+          disabledReason={!name ? 'Enter a name.' : !value ? 'Enter a value.' : undefined}
         >
           {secret ? 'Save secret' : 'Save variable'}
         </Button>
@@ -855,12 +860,6 @@ function FileThumbnail({ file }: { file: DataAppFile }) {
   )
 }
 
-function bytesLabel(n: number): string {
-  if (n < 1024) return `${n} B`
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`
-}
-
 export function FilesSection({
   api,
   app,
@@ -874,6 +873,7 @@ export function FilesSection({
   const queryClient = useQueryClient()
   const [picked, setPicked] = useState<File | null>(null)
   const [destPath, setDestPath] = useState('')
+  const [deleting, setDeleting] = useState<string | null>(null)
 
   const { query: list, unavailableReason } = useFilesQuery(api, app.slug)
   const unavailable = unavailableReason !== null
@@ -895,6 +895,7 @@ export function FilesSection({
   const remove = useMutation({
     mutationFn: (path: string) => client.deleteFile(app.slug, path),
     onSuccess: () => {
+      setDeleting(null)
       toast('File deleted', 'success')
       return invalidate()
     },
@@ -903,7 +904,7 @@ export function FilesSection({
 
   const columns: Column<DataAppFile>[] = [
     { id: 'path', header: 'File', cell: (f) => <FileThumbnail file={f} /> },
-    { id: 'size', header: 'Size', cell: (f) => bytesLabel(f.size_bytes) },
+    { id: 'size', header: 'Size', cell: (f) => formatBytes(f.size_bytes) },
     { id: 'uploader', header: 'Uploaded by', cell: (f) => f.uploaded_by ?? '—' },
     { id: 'updated', header: 'Updated', cell: (f) => <Timestamp value={f.updated_at} /> },
     {
@@ -915,7 +916,7 @@ export function FilesSection({
           size="small"
           disabled={remove.isPending}
           label={`Delete file ${f.path}`}
-          onClick={() => remove.mutate(f.path)}
+          onClick={() => setDeleting(f.path)}
         >
           <Trash2 aria-hidden size={14} />
         </IconButton>
@@ -1002,6 +1003,7 @@ export function FilesSection({
             if (picked && path) upload.mutate({ path, file: picked })
           }}
         >
+          <LeaveGuard dirty={picked !== null} />
           <div className="tw:flex tw:min-w-64 tw:flex-col tw:gap-1">
             <Label htmlFor="dda-file-picker">Upload a file</Label>
             <FileUpload
@@ -1039,12 +1041,31 @@ export function FilesSection({
           <Button
             type="submit"
             variant="primary"
-            disabled={upload.isPending || !picked || !destPath.trim()}
+            disabled={upload.isPending}
+            disabledReason={
+              !picked
+                ? 'Choose a file first.'
+                : !destPath.trim()
+                  ? 'Enter where to put it.'
+                  : undefined
+            }
           >
             {upload.isPending ? 'Uploading…' : 'Upload'}
           </Button>
         </form>
       )}
+      <ConfirmAction
+        open={deleting !== null}
+        title={`Delete ${deleting ?? ''}?`}
+        body="The app can no longer read it, and its link stops working. This cannot be undone."
+        confirmLabel="Delete file"
+        busyLabel="Deleting…"
+        busy={remove.isPending}
+        onCancel={() => setDeleting(null)}
+        onConfirm={() => {
+          if (deleting) remove.mutate(deleting)
+        }}
+      />
     </div>
   )
 }
@@ -1121,7 +1142,6 @@ function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
       value: <code>{(app.deployed_sha || '—').slice(0, 7)}</code>,
     })
   }
-  const owner = ownerOf(app)
   facts.push(
     { label: 'Your role', value: role },
     { label: 'Updated', value: <Timestamp value={app.updated_at} /> },
@@ -1130,7 +1150,6 @@ function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <Block title="Who can open it" icon={<Users aria-hidden size={14} />}>
         <strong style={{ fontSize: 14 }}>{reachText(app, ctx.instanceName)}</strong>
-        {owner && <span style={{ fontSize: 14 }}>{owner} owns it.</span>}
         {ctx.canManage && ctx.openShare && (
           <span>
             <ButtonInline type="button" onClick={ctx.openShare}>
@@ -1219,6 +1238,15 @@ export function asideSections(app: DataAppDetail, ctx: AsideContext): DetailSect
 
 export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSection[] {
   const sections: DetailSection[] = []
+  if (app.my_labels != null) {
+    sections.push({
+      id: 'labels',
+      title: 'My labels',
+      meta: pluralize(app.my_labels.length, 'label'),
+      collapsible: 'open',
+      body: <LabelsSection api={ctx.api} app={app} />,
+    })
+  }
   if (app.kind === 'hosted' && ctx.canManage) {
     sections.push({
       id: 'access',

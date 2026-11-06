@@ -52,6 +52,7 @@ export interface ComposerProps {
   call?: ReactNode
   dialog: UploadAction | null
   onDialogChange: (action: UploadAction | null) => void
+  sendWhileAnswering?: boolean
 }
 
 const placeholderFor = (
@@ -98,6 +99,7 @@ export const Composer = ({
   call,
   dialog,
   onDialogChange,
+  sendWhileAnswering = false,
 }: ComposerProps) => {
   const next = useLookNext()
   const [focused, setFocused] = useState(false)
@@ -109,7 +111,7 @@ export const Composer = ({
   return (
     <div
       style={chatColumn}
-      className={`tw:mx-auto tw:w-full tw:px-4 tw:pb-4${dragActive ? ' tw:rounded-xl tw:ring-2 tw:ring-primary' : ''}`}
+      className={`chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-4${dragActive ? ' tw:rounded-xl tw:ring-2 tw:ring-primary' : ''}`}
       onFocus={() => {
         slash.want()
         mentions.want()
@@ -136,6 +138,7 @@ export const Composer = ({
           textareaRef={textareaRef}
           status={streaming ? 'streaming' : 'ready'}
           busy={busy}
+          allowSendWhileBusy={sendWhileAnswering}
           disabled={readOnly || paused}
           blurOnEscape
           canSubmitEmpty={attachments.count > 0}

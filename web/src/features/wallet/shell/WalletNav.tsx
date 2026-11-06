@@ -1,3 +1,4 @@
+import { AppLink } from '../../../patterns/AppLink'
 import { WALLET_SECTIONS, type WalletSection } from './nav'
 
 const LINK = 'tw:rounded-md tw:px-3 tw:py-1.5 tw:no-underline'
@@ -14,7 +15,7 @@ export function WalletNav({ current }: { current: WalletSection }) {
       {WALLET_SECTIONS.map((s) => {
         const active = s.id === current
         return (
-          <a
+          <AppLink
             key={s.id}
             href={s.path}
             className={LINK}
@@ -22,7 +23,7 @@ export function WalletNav({ current }: { current: WalletSection }) {
             aria-current={active ? 'page' : undefined}
           >
             {s.label}
-          </a>
+          </AppLink>
         )
       })}
     </nav>

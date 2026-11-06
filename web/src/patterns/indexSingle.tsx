@@ -328,7 +328,11 @@ export function SingleList<T>({
   const hideToolbar =
     bare ||
     (Boolean(viewsModel) &&
-      (editing || (single.chrome === undefined && state === 'empty' && !model.narrowed)))
+      (editing ||
+        (single.chrome === undefined &&
+          state === 'empty' &&
+          !model.narrowed &&
+          !viewsModel?.tabs.some((tab) => (tab.count ?? 0) > 0))))
   const displayNode = (compact: boolean): ReactNode =>
     display ? (
       <DisplayMenu {...displayMenuProps(display)} compact={compact} />
@@ -598,6 +602,7 @@ export function SingleList<T>({
       ) : body.results ? (
         <IndexResults
           results={body.results}
+          onRetry={query.refetch ? () => void query.refetch?.() : undefined}
           messages={loadMessages}
           footer={
             footer ? (
@@ -620,6 +625,7 @@ export function SingleList<T>({
           rows={drawn}
           groups={groups ?? narrowGroups(body.groups, drawn)}
           state={state}
+          onRetry={query.refetch ? () => void query.refetch?.() : undefined}
           view={shownView}
           card={cards?.card}
           cardsClassName={cards?.className}

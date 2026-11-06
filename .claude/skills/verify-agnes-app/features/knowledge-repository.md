@@ -16,11 +16,14 @@ sizes and can erase one, never read it.
 - `kr-search` searches, reads and follows backlinks in the owner's index (CLI, REST, MCP).
 - `kr-session` claims the owner's own conversation private on the first read and refuses any other.
 - `kr-withheld` withholds a repository-marked conversation from admin transcript routes.
+- `kr-shared` lets a named non-admin reader list, search and read a colleague's shared notes (switch `knowledge_repository_sharing`, with `federation.enabled` and `federation_defaults` in a pushed `.scout-state/privacy-policy.json`); links to unshared notes read as their text; an admin who is not named, a paused admin and view-as get nothing.
+- `kr-capture` reads changed pages into the owner's personal notes after a push (at most `capture_max_per_run`), retires notes whose page is deleted or no longer says them, and runs the owner's backfill; repository notes reach only the owner's Private Sessions.
 
 ## How to get to it (user POV)
 
 - `agnes knowledge-repo create|status|delete`, `agnes knowledge-repo local-only list|add|remove`.
 - `agnes knowledge-repo search|read|links`; MCP `knowledge_repository_search|read|links`.
+- `agnes knowledge-repo capture status|backfill` (switch `knowledge_repository_capture`). Model-free: point `ai` at an OpenAI-compatible stub answering by `response_format.json_schema.name` (`repository_capture_extract`, `repository_capture_gate`, `memory_check_grade`) and set `AGNES_LLM_BASE_URL_HOST_ALLOWLIST` before launch. The first capture run after the switch goes on only sets the baseline when the repository was never indexed before; pages from before it are read by the backfill.
 - `git clone <server>/knowledge-repository.git` with the personal access token as the password.
 - `agnes admin knowledge-repo list`, `agnes admin user knowledge-repo erase <user id> --yes`.
 - No web page.

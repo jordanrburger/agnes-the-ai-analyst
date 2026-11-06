@@ -1,11 +1,12 @@
 import { Badge, Button } from '@keboola/design'
 import { Plus } from '@keboola/design/icons'
-import type { MouseEvent } from 'react'
+import type { MouseEvent, ReactNode } from 'react'
 import { ListRow, StateView, matchesAllTerms } from '../../patterns'
 import { ListPaneHeader } from '../../patterns/ListPaneHeader'
 import type { OverviewGroup } from './api'
 import { membersText, orderedGroups, originLabel } from './groups'
 import { groupHref, groupName } from './model'
+import { pluralize } from '../../patterns/pluralize'
 
 export interface GroupListProps {
   groups: OverviewGroup[] | undefined
@@ -21,6 +22,7 @@ export interface GroupListProps {
   phone: boolean
   pending: boolean
   failed: string | undefined
+  notice?: ReactNode
 }
 
 export function GroupList({
@@ -37,6 +39,7 @@ export function GroupList({
   phone,
   pending,
   failed,
+  notice,
 }: GroupListProps) {
   const ordered = orderedGroups(groups ?? [])
   const shown = term.trim()
@@ -49,7 +52,7 @@ export function GroupList({
   return (
     <div className="split-view__list">
       <ListPaneHeader
-        title="Access"
+        title="Groups"
         phone={phone}
         actions={
           <Button variant="invisible" aria-label="New group" onClick={onNew}>
@@ -67,6 +70,7 @@ export function GroupList({
             : undefined
         }
       />
+      {notice}
       <div className="split-view__rows">
         {pending ? (
           <StateView state="loading" message="Loading groups" />
@@ -89,7 +93,7 @@ export function GroupList({
                 }}
                 selected={group.id === openId}
                 title={groupName(group)}
-                sub={`${membersText(group, accountTotal)} · ${grants(group)} ${grants(group) === 1 ? 'grant' : 'grants'}`}
+                sub={`${membersText(group, accountTotal)} · ${pluralize(grants(group), 'grant')}`}
                 note={n > 0 ? `${n} waiting for approval` : undefined}
                 trailing={origin ? <Badge color="gray-inverse">{origin}</Badge> : undefined}
               />

@@ -62,14 +62,15 @@ class TestResourceView:
                 "/admin/access/resources?q=sales&reach=Nobody%2CGroups&tier=Automatic",
             ),
             ("/admin/access?resource=table:orders", "/admin/access/resources?resource=table%3Aorders"),
-            ("/admin/access?lens=simulate&user=u1", "/admin/users/u1"),
+            ("/admin/access?lens=simulate&user=u1", "/admin/access/people?person=u1"),
+            ("/admin/access?by=person", "/admin/access/people"),
             ("/admin/access?group=g1&q=fin", "/admin/access?open=g1&q=fin"),
         ],
     )
     def test_the_resource_lens_moves_to_its_own_page(self, seeded_app, legacy, target):
         c = seeded_app["client"]
         resp = c.get(legacy, headers=_auth(seeded_app["admin_token"]), follow_redirects=False)
-        assert resp.status_code in (302, 308)
+        assert resp.status_code == 308
         assert resp.headers["location"] == target
 
     def test_the_resource_page_is_admin_only(self, seeded_app):
@@ -77,6 +78,11 @@ class TestResourceView:
         assert c.get("/admin/access/resources", headers=_auth(seeded_app["analyst_token"])).status_code in (401, 403)
         assert 'id="agnes-spa"' in c.get("/admin/access/resources", headers=_auth(seeded_app["admin_token"])).text
         assert 'id="agnes-spa"' in c.get("/admin/access", headers=_auth(seeded_app["admin_token"])).text
+
+    def test_the_person_page_is_admin_only(self, seeded_app):
+        c = seeded_app["client"]
+        assert c.get("/admin/access/people", headers=_auth(seeded_app["analyst_token"])).status_code in (401, 403)
+        assert c.get("/admin/access/people", headers=_auth(seeded_app["admin_token"])).status_code == 200
 
 
 class TestLegacyGrantsUrl:

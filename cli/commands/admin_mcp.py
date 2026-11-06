@@ -28,6 +28,7 @@ from rich.console import Console
 from rich.table import Table
 
 from cli.client import api_delete, api_get, api_post, api_put
+from cli.lib.terminal_text import terminal_row
 from cli.lib.user_input import decode_user_text
 from cli.toolset_render import render_toolset
 from src.identifier_validation import is_safe_identifier
@@ -214,15 +215,17 @@ def _print_source_table(rows: list[dict]) -> None:
         verdict = row.get("url_policy_verdict") or {}
         url_policy = str(verdict.get("verdict") or "")
         table.add_row(
-            str(row.get("id") or ""),
-            str(row.get("name") or ""),
-            str(row.get("transport") or ""),
-            str(endpoint),
-            str(auth),
-            url_policy,
-            "yes" if row.get("enabled", True) else "no",
-            _last_check_cell(row),
-            _creator_cell(row),
+            *terminal_row(
+                row.get("id"),
+                row.get("name"),
+                row.get("transport"),
+                endpoint,
+                auth,
+                url_policy,
+                "yes" if row.get("enabled", True) else "no",
+                _last_check_cell(row),
+                _creator_cell(row),
+            )
         )
     _console.print(table)
 
@@ -238,13 +241,15 @@ def _print_tool_table(rows: list[dict], *, title: str = "MCP tools") -> None:
     table.add_column("ENABLED")
     for row in rows:
         table.add_row(
-            str(row.get("tool_id") or row.get("id") or ""),
-            str(row.get("source_id") or row.get("source_name") or ""),
-            str(row.get("original_name") or ""),
-            str(row.get("exposed_name") or ""),
-            str(row.get("mode") or ""),
-            str(row.get("schedule") or ""),
-            "yes" if row.get("enabled", True) else "no",
+            *terminal_row(
+                row.get("tool_id") or row.get("id"),
+                row.get("source_id") or row.get("source_name"),
+                row.get("original_name"),
+                row.get("exposed_name"),
+                row.get("mode"),
+                row.get("schedule"),
+                "yes" if row.get("enabled", True) else "no",
+            )
         )
     _console.print(table)
 
@@ -284,10 +289,12 @@ def _print_discovered_tools(rows: list[dict]) -> None:
         if len(schema_summary) > 40:
             schema_summary = schema_summary[:37] + "..."
         table.add_row(
-            str(row.get("original_name") or row.get("name") or ""),
-            desc,
-            _mutating_label(row),
-            schema_summary,
+            *terminal_row(
+                row.get("original_name") or row.get("name"),
+                desc,
+                _mutating_label(row),
+                schema_summary,
+            )
         )
     _console.print(table)
 
@@ -304,11 +311,13 @@ def _print_proposals(rows: list[dict]) -> None:
         if len(rationale) > 50:
             rationale = rationale[:47] + "..."
         table.add_row(
-            str(row.get("original_name") or row.get("name") or ""),
-            str(row.get("suggested_mode") or row.get("mode") or ""),
-            str(row.get("suggested_exposed_name") or row.get("exposed_name") or ""),
-            str(row.get("schedule") or ""),
-            rationale,
+            *terminal_row(
+                row.get("original_name") or row.get("name"),
+                row.get("suggested_mode") or row.get("mode"),
+                row.get("suggested_exposed_name") or row.get("exposed_name"),
+                row.get("schedule"),
+                rationale,
+            )
         )
     _console.print(table)
 
@@ -1124,6 +1133,14 @@ def source_register_suggested(
     typer.echo(f"Registered {registered} tool(s) on source {name_or_id}.")
 
 
+def _materialize_problems(body: dict) -> list[str]:
+    problems = [body["note"]] if body.get("note") else []
+    for entry in body.get("errors") or []:
+        if isinstance(entry, dict) and entry.get("code") != "empty_upstream":
+            problems.append(f"{entry.get('tool', '?')}: {entry.get('error') or entry.get('code')}")
+    return problems
+
+
 @source_app.command("materialize", rich_help_panel=_SECTION_TOOLS)
 def source_materialize(
     name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
@@ -1149,8 +1166,16 @@ def source_materialize(
     if resp.status_code not in (200, 202):
         _fail(resp)
     body = resp.json() or {}
+    problems = _materialize_problems(body)
     if as_json:
         typer.echo(json.dumps(body, indent=2))
+    elif problems:
+        typer.echo(f"Materialize did not complete for {name_or_id}:", err=True)
+        for problem in problems:
+            typer.echo(f"  {problem}", err=True)
+    if problems:
+        raise typer.Exit(1)
+    if as_json:
         return
     typer.echo(f"Materialize triggered for {name_or_id}{f' (tool {tool_id})' if tool_id else ''}.")
     for key, val in body.items():

@@ -291,6 +291,14 @@
     --ds-focus-halo: 0 0 0 3px color-mix(in srgb, var(--ds-primary) 25%, transparent);
     --ds-disabled-opacity: 0.5;
     --ds-provisional-opacity: 0.72;
+
+    --hover: var(--ds-state-hover);
+    --hover-foreground: currentColor;
+    --pressed: var(--ds-state-pressed);
+    --selected: var(--ds-state-selected-bg);
+    --selected-foreground: var(--ds-state-selected-ink);
+    --scrim: var(--ds-scrim);
+    --disabled-opacity: var(--ds-disabled-opacity);
 }
 
 :root[data-theme="dark"] {

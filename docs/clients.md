@@ -103,6 +103,13 @@ hooks. Until then `agnes global status` and `agnes doctor` show
 `awaiting_review`. Agnes never writes the trust state itself. Fleet operators
 can pre-trust through Codex's managed configuration (`requirements.toml`).
 
+While the server advertises `telemetry-honours-content-export`, the session-start
+hook also marks the session private when its workspace's export policy is off
+(see [the export policy and live telemetry](session-analysis.md#workspace-export-policy-and-live-telemetry)).
+It reads the session id from the hook payload; Codex does not set `CODEX_THREAD_ID`
+in a hook. Until the person trusts the hook, nothing is marked. The hook definition
+is unchanged, so an earlier review still holds.
+
 The session-end hook is best effort (a 1–3 second budget, not fired when Codex
 is killed); the next session-end push uploads whatever was missed. Claude
 Code does not receive this plugin, so no hook runs twice.
@@ -254,7 +261,16 @@ and `$CODEX_HOME/archived_sessions/*.jsonl`. The rules:
   file is skipped and logged like a private session, never partially uploaded,
   because a partial upload would leak another project's conversation.
 - **Private list.** A session id on the private list is never uploaded, for
-  either client; the skip is audit-logged locally. `agnes mark-private` takes
+  either client; the skip is audit-logged locally. The list is the workspace's
+  `.claude/agnes-sessions-private.txt` plus the user-wide
+  `~/.config/agnes/agnes-sessions-private.txt` (`$AGNES_CONFIG_DIR` when set),
+  which `agnes mark-private` also writes and `agnes push` folds the pushed
+  workspace's list into, so a mark holds whichever workspace the push scans.
+  Push and its dry run also honour the default workspace's list. The
+  server refuses an upload of a session its uploader marked private and answers
+  `"skipped": "private"`; push then records the id on the list. Every push
+  also tells the server of each mark on either list it has not told it of from
+  that workspace yet. `agnes mark-private` takes
   the id from `CLAUDE_CODE_SESSION_ID` (the `/agnes-private` command in Claude
   Code), from `CODEX_THREAD_ID` (run by Codex in the session), or from
   `--session <id>`.

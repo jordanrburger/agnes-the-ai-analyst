@@ -45,7 +45,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import exc as sa_exc
 
-from app.auth.access import require_admin
+from app.auth.access import require_admin, require_admin_not_agent_token
 from app.auth.dependencies import _get_db
 from app.auth.super_admin import require_super_admin
 from app.cursor import MAX_INT4, MIN_INT4
@@ -439,6 +439,13 @@ class UpdateToolRequest(BaseModel):
             raise ValueError("source_id must be a non-empty string when provided")
         return v
 
+    @field_validator("original_name", "exposed_name", "mutating", "enabled")
+    @classmethod
+    def _check_not_null(cls, v: Any) -> Any:
+        if v is None:
+            raise ValueError("must not be null when provided")
+        return v
+
     @field_validator("input_schema")
     @classmethod
     def _check_input_schema(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -448,7 +455,7 @@ class UpdateToolRequest(BaseModel):
     @classmethod
     def _check_mode(cls, v: str | None) -> str | None:
         if v is None:
-            return None
+            raise ValueError("must not be null when provided")
         return _validate_mode(v)
 
 
@@ -2875,8 +2882,9 @@ async def create_mcp_tool(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    except duckdb.ConstraintException as exc:
-        raise HTTPException(status_code=409, detail=str(exc))
+    except (duckdb.ConstraintException, sa_exc.IntegrityError) as exc:
+        logger.warning("mcp tool create rejected by a database constraint: %s", exc)
+        raise HTTPException(status_code=409, detail="mcp_tool_conflict") from exc
     from app.services.mcp_member_access import grant_new_tool
 
     grant_new_tool(payload.source_id, tool_id)
@@ -2962,8 +2970,9 @@ async def update_mcp_tool(
         repo.upsert(**merged)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    except duckdb.ConstraintException as exc:
-        raise HTTPException(status_code=409, detail=str(exc))
+    except (duckdb.ConstraintException, sa_exc.IntegrityError) as exc:
+        logger.warning("mcp tool update rejected by a database constraint: %s", exc)
+        raise HTTPException(status_code=409, detail="mcp_tool_conflict") from exc
     fresh = repo.get(tool_id)
     newly_live = (
         fresh is not None
@@ -3081,7 +3090,7 @@ async def delete_mcp_tool(
 async def add_mcp_source_grant(
     source_id: str,
     payload: AddGrantRequest,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_admin_not_agent_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Grant a user group every tool registered under one source.
@@ -3199,7 +3208,7 @@ async def add_mcp_source_grant(
 async def remove_mcp_source_grant(
     source_id: str,
     group_id: str,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_admin_not_agent_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Revoke a group's access to every tool of one source (idempotent).
@@ -3252,7 +3261,7 @@ class MCPToolGrantResult(BaseModel):
 async def add_mcp_tool_grant(
     tool_id: str,
     payload: AddGrantRequest,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_admin_not_agent_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Grant a user group access to the tool. Idempotent; re-POSTing an
@@ -3273,8 +3282,9 @@ async def add_mcp_tool_grant(
         raise HTTPException(status_code=404, detail="user_group_not_found")
     try:
         repo.add_grant(tool_id, group_id, allow_mutating=payload.allow_mutating)
-    except duckdb.ConstraintException as exc:
-        raise HTTPException(status_code=409, detail=str(exc))
+    except (duckdb.ConstraintException, sa_exc.IntegrityError) as exc:
+        logger.warning("mcp tool grant rejected by a database constraint: %s", exc)
+        raise HTTPException(status_code=409, detail="mcp_tool_grant_conflict") from exc
     # Report the STORED flag, not the request's: with allow_mutating omitted
     # (None) an existing grant keeps whatever it had.
     stored = next(
@@ -3300,7 +3310,7 @@ async def add_mcp_tool_grant(
 async def remove_mcp_tool_grant(
     tool_id: str,
     group_id: str,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_admin_not_agent_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Revoke a group grant. Idempotent (DELETE missing row is a no-op)."""

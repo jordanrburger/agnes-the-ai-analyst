@@ -1,5 +1,6 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Badge, Button, FormGroup, Label, Tooltip } from '@keboola/design'
-import { ExternalLink, X } from '@keboola/design/icons'
+import { X } from '@keboola/design/icons'
 import { useEffect, useState, type MouseEvent } from 'react'
 import { IndexBody, matchesAllTerms, SidePanel, StateView, StatusMark } from '../../patterns'
 import { AgentPrompt } from './AgentPrompt'
@@ -99,6 +100,7 @@ function Specimen({ swatches, large = false }: { swatches: Swatches; large?: boo
         {large && (
           <span
             className="tw:truncate"
+            title="The quick brown fox jumps over the lazy dog"
             style={{
               fontFamily: swatch(swatches, 'font_body'),
               fontSize: 14,
@@ -161,17 +163,15 @@ function VersionCell({ row }: { row: DesignSystemRow }) {
 function GuideLink({ row }: { row: DesignSystemRow }) {
   if (!row.guide_url || !row.head_version) return null
   return (
-    <a
+    <AppLink
       href={row.guide_url}
-      target="_blank"
-      rel="noopener noreferrer"
+      external
       className="tw:inline-flex tw:items-center tw:gap-1 tw:whitespace-nowrap tw:text-sm"
       style={{ color: T.link }}
       data-row-activate-ignore
     >
       Open style guide
-      <ExternalLink aria-hidden size={14} />
-    </a>
+    </AppLink>
   )
 }
 
@@ -229,7 +229,7 @@ export function DesignSystemCard({
       )}
       <div className="tw:flex tw:items-start tw:justify-between tw:gap-3">
         <h3 className="tw:min-w-0 tw:text-base tw:font-semibold" style={{ margin: 0 }}>
-          <a
+          <AppLink
             href={designSystemHref(row)}
             aria-current={selected ? 'true' : undefined}
             data-row-title={designSystemSel(row)}
@@ -243,12 +243,16 @@ export function DesignSystemCard({
             style={{ textDecoration: 'none' }}
           >
             {row.name || row.slug}
-          </a>
+          </AppLink>
         </h3>
         <VersionCell row={row} />
       </div>
       {row.description && (
-        <p className="tw:line-clamp-2 tw:text-sm" style={{ color: T.textSecondary, margin: 0 }}>
+        <p
+          className="tw:line-clamp-2 tw:text-sm"
+          title={row.description}
+          style={{ color: T.textSecondary, margin: 0 }}
+        >
           {row.description}
         </p>
       )}
@@ -356,14 +360,7 @@ export function DesignSystemDetails({
             {published && row.guide_url && (
               <Tooltip tooltip="Open style guide" triggerAsChild>
                 <Button asChild variant="invisible" size="small">
-                  <a
-                    href={row.guide_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    aria-label="Open style guide"
-                  >
-                    <ExternalLink aria-hidden size={16} />
-                  </a>
+                  <AppLink href={row.guide_url} external aria-label="Open style guide"></AppLink>
                 </Button>
               </Tooltip>
             )}
@@ -493,7 +490,6 @@ export function NewDesignSystemPanel({
   const [description, setDescription] = useState('')
   const effectiveSlug = slugEdited ? slug : slugFrom(name)
   const slugValid = SLUG_PATTERN.test(effectiveSlug)
-  const canCreate = name.trim() !== '' && slugValid && !submitting
   return (
     <SidePanel
       open={open}
@@ -508,7 +504,14 @@ export function NewDesignSystemPanel({
           <Button
             type="button"
             variant="primary"
-            disabled={!canCreate}
+            disabled={submitting}
+            disabledReason={
+              name.trim() === ''
+                ? 'Enter a name.'
+                : slugValid
+                  ? undefined
+                  : 'Enter a valid slug: lowercase letters, digits and hyphens.'
+            }
             onClick={() =>
               onCreate({
                 slug: effectiveSlug,

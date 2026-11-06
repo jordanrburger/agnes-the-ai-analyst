@@ -79,6 +79,10 @@ TABLES = {
         ],
         "primaryKey": ["instance", "as_of", "window_days"],
     },
+    "export_status": {
+        "columns": ["instance", "captured_at", "table_name", "status", "rows", "last_success_at"],
+        "primaryKey": ["instance", "table_name"],
+    },
     "change_events_daily": {
         "columns": ["instance", "captured_at", "day", "change_kind", "actor_class", "n", "distinct_actors"],
         "primaryKey": ["instance", "day", "change_kind", "actor_class"],
@@ -119,8 +123,10 @@ class FakeStorage:
         self.calls: list[tuple[str, str, dict]] = []
         self.import_status: dict[str, int] = {}
         self.after_import = None
+        self.headers: list[httpx.Headers] = []
 
     def handler(self, request: httpx.Request) -> httpx.Response:
+        self.headers.append(request.headers)
         path = request.url.path
         table = path.split("/")[4].rsplit(".", 1)[-1] if path.startswith("/v2/storage/tables/") else None
         if request.method == "GET" and table is not None and "/rows" not in path:
@@ -217,8 +223,12 @@ def test_provision_then_run_replaces_daily_window_and_upserts_snapshot(env):
 
     assert env.storage.order("users_summary") == ["describe", "import"]
     summary_header, summary = env.storage.of("import", "users_summary")[0]["csv"]
-    assert dict(zip(summary_header, summary, strict=True))["as_of"] in {today_before.isoformat(), today_after.isoformat()}
+    assert dict(zip(summary_header, summary, strict=True))["as_of"] in {
+        today_before.isoformat(),
+        today_after.isoformat(),
+    }
     assert env.storage.of("import", "users_summary")[0]["host"] == "import.stack.keboola.com"
+    assert all(h["x-storageapi-token"] == "tok-secret" and "authorization" not in h for h in env.storage.headers)
 
     assert env.storage.order("memory_impact") == ["describe", "import"]
     impact_header, impact = env.storage.of("import", "memory_impact")[0]["csv"]
@@ -316,6 +326,8 @@ def test_recent_rows_follow_the_export_window_and_widen_with_days(env, monkeypat
         ),
         ({"endpoint": f"http://{STACK_HOST}"}, {"X-Bootstrap-Token": BOOTSTRAP}, (422, "endpoint_refused")),
         ({}, {"X-Bootstrap-Token": "wrong"}, (403, "forbidden")),
+        ({"project_id": "12a"}, {"X-Bootstrap-Token": BOOTSTRAP}, (422, "invalid_project_id")),
+        ({"token": "kbc_pat_secret"}, {"X-Bootstrap-Token": BOOTSTRAP}, (422, "project_id_required")),
     ],
 )
 def test_provision_refuses_foreign_hosts_and_bad_bootstrap_tokens(env, overrides, headers, expected):
@@ -323,6 +335,16 @@ def test_provision_refuses_foreign_hosts_and_bad_bootstrap_tokens(env, overrides
     assert (response.status_code, response.json()["detail"]["error"]) == expected
     assert env.storage.calls == []
     assert env.c.get(f"{ADMIN}/token", headers=env.admin).json() == {"has_value": False}
+
+
+def test_a_personal_access_token_is_sent_as_bearer_with_the_project_id(env):
+    assert _provision(env, token="kbc_pat_secret", project_id="1234").status_code == 200
+    assert runner.tick(force=True)["status"] == "ok"
+    assert env.storage.headers
+    for headers in env.storage.headers:
+        assert headers["authorization"] == "Bearer kbc_pat_secret"
+        assert headers["x-kbc-projectid"] == "1234"
+        assert "x-storageapi-token" not in headers
 
 
 def test_clearing_the_token_is_an_opt_out_provisioning_never_overwrites(env):
@@ -353,6 +375,53 @@ def test_a_failing_table_does_not_stop_the_others_and_keeps_its_watermark(env):
     assert failed["last_success_at"] == first
     assert status["tables"]["users_summary"]["status"] == "ok"
     assert status["tables"]["users_summary"]["last_success_at"] != first
+
+    from src.ops_export.instance_tables import read_instance_table
+
+    _, exported = read_instance_table("export_status", frozenset({"actions_daily", "users_summary", "export_status"}))
+    by_table = {row["table_name"]: row for row in exported}
+    assert by_table["actions_daily"]["status"] == "failed"
+    assert by_table["users_summary"]["status"] == "ok" and by_table["users_summary"]["rows"] >= 0
+    assert "export_status" not in by_table
+
+
+def test_llm_routes_is_exported_only_with_routing_on_and_lists_tiers_and_ledger_routes(env, monkeypatch):
+    from app import switches
+    from src.observability.llm_context import LlmCallContext
+    from src.observability.llm_record import build_record
+    from src.ops_export import runner
+    from src.ops_export.instance_tables import read_instance_table
+    from src.repositories import llm_calls_repo
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "llm_model_routing" else real(name))
+    assert "llm_routes" not in runner._tables({}, {"include_recent": True})[0]
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "llm_model_routing" else real(name))
+    assert "llm_routes" in runner._tables({}, {"include_recent": True})[0]
+
+    usage = {"input_tokens": 1000, "output_tokens": 100, "cache_read_tokens": 0, "cache_creation_tokens": 0}
+    llm_calls_repo().insert_batch(
+        [
+            build_record(
+                kind="completion",
+                context=LlmCallContext(workload="session_analysis", purpose="facets"),
+                provider="anthropic",
+                upstream="anthropic",
+                model_requested="claude-haiku-5-5",
+                model_response="claude-haiku-5-5",
+                usage=usage,
+                latency_ms=10,
+                status="ok",
+                created_at=datetime.now(UTC) - timedelta(days=1),
+            ).to_row()
+        ]
+    )
+    columns, exported = read_instance_table("llm_routes")
+    assert {c["name"] for c in columns} >= {"route_kind", "workload", "purpose", "model", "source", "enabled"}
+    tiers = {r["workload"]: r for r in exported if r["route_kind"] == "tier"}
+    assert set(tiers) == {"light", "standard", "heavy"} and all(t["model"] for t in tiers.values())
+    route = next(r for r in exported if r["route_kind"] == "route" and r["workload"] == "session_analysis")
+    assert route["purpose"] == "facets" and route["enabled"] is True and route["model"] and route["source"]
 
 
 def test_every_change_event_action_is_a_cataloged_audit_action():

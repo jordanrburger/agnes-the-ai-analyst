@@ -700,7 +700,13 @@ def _store_ossie_documents(
 
     from src.repositories import semantic_model_repo
     from src.semantic.document_validation import validate_document
-    from src.semantic.importer import allocate_model_slugs, prune_orphan_model_grants, release_repurposed_access
+    from src.semantic.importer import (
+        allocate_model_slugs,
+        prune_orphan_model_grants,
+        release_repurposed_access,
+        stored_upstream_ids,
+        upstream_ids,
+    )
     from src.semantic.prune_notice import notify_prune_skipped
 
     repo = semantic_model_repo()
@@ -738,6 +744,9 @@ def _store_ossie_documents(
         existing_rows,
     )
 
+    stored_upstreams = stored_upstream_ids(existing_rows)
+    incoming_upstreams = upstream_ids(result.parsed for _text, result, _name, _hash in valid)
+
     for (text, result, _name, content_hash), slug in zip(valid, slugs):
         keep_slugs.append(slug)
         model_id = "/".join([source, source_ref or "_", slug])
@@ -748,7 +757,7 @@ def _store_ossie_documents(
         if existing is not None and existing.get("content_hash") == content_hash:
             continue
 
-        release_repurposed_access(existing, result.parsed, model_id)
+        release_repurposed_access(existing, result.parsed, model_id, stored_upstreams, incoming_upstreams)
         repo.upsert(
             id=model_id,
             slug=slug,
@@ -949,9 +958,11 @@ def _sync_one_source(
     # connection config, get documents back" contract every semantic-source
     # adapter uses.
     try:
-        from connectors.keboola.semantic_ossie import KeboolaMetastoreAdapter
+        from connectors.keboola.semantic_ossie import KeboolaMetastoreAdapter, backend_dialect
 
-        ossie_documents = KeboolaMetastoreAdapter().extract({"url": url, "token": token})
+        ossie_documents = KeboolaMetastoreAdapter().extract(
+            {"url": url, "token": token, "fallback_dialect": backend_dialect(token_info)}
+        )
     except Exception as e:
         # Composition IS the write now — there is no separate flat sync to fall
         # back to — so a failure here is a hard, structured error, never
@@ -1026,7 +1037,7 @@ def _sync_one_source(
     if unresolved_tables:
         logger.warning(
             "Keboola semantic layer: %d dataset table(s) referenced by metrics are not registered "
-            "in Agnes; those metrics are skipped. Register them to pick the metrics up: %s",
+            "in Agnes; those metrics cannot run locally. Register them to run the metrics here: %s",
             len(unresolved_tables),
             ", ".join(unresolved_tables[:_MAX_REPORTED_UNRESOLVED_TABLES]),
         )
@@ -1344,7 +1355,7 @@ def _connection_master_credentials(connection_id: str) -> tuple[str, str, tuple[
     return stack_url, token, expected
 
 
-def _semantic_preflight(url: str, token: str, expected_project: tuple[Any, str] | None) -> None:
+def _semantic_preflight(url: str, token: str, expected_project: tuple[Any, str] | None) -> dict:
     """The two checks the legacy sync ran before touching a row, preserved
     verbatim in meaning: the token must be a MASTER token (the Metastore
     rejects anything else with an opaque error), and it must open the project
@@ -1358,14 +1369,14 @@ def _semantic_preflight(url: str, token: str, expected_project: tuple[Any, str] 
     """
     from connectors.keboola.storage_api import KeboolaStorageClient
 
-    info = KeboolaStorageClient(url=url, token=token).verify_token()
+    info = KeboolaStorageClient(url=url, token=token).verify_token() or {}
     check_master_token(info)
     if expected_project is None:
-        return
+        return info
     expected_id, expected_name = expected_project
     actual_id = (info.get("owner") or {}).get("id")
     if expected_id is None or actual_id is None or str(actual_id) == str(expected_id):
-        return
+        return info
     actual_name = (info.get("owner") or {}).get("name") or "unnamed"
     raise RuntimeError(
         f"Master token belongs to Keboola project {actual_id} ({actual_name}), but this connection is "
@@ -1409,9 +1420,13 @@ def semantic_source_credentials(config: dict) -> tuple[str, str]:
 def resolve_semantic_source_credentials(config: dict) -> tuple[str, str]:
     """``(stack_url, token)`` for a ``connection``-kind Keboola semantic
     source, preflighted (master token + project binding)."""
-    url, token, expected = _semantic_source_credentials(config)
-    _semantic_preflight(url, token, expected)
+    url, token, _token_info = resolve_semantic_source_scope(config)
     return url, token
+
+
+def resolve_semantic_source_scope(config: dict) -> tuple[str, str, dict]:
+    url, token, expected = _semantic_source_credentials(config)
+    return url, token, _semantic_preflight(url, token, expected)
 
 
 def sweep_project_identity(config: dict) -> tuple[str, Any] | None:

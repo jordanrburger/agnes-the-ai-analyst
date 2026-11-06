@@ -19,6 +19,17 @@ const item = (key: string, checked = true): ReaderMenuItem => ({
 })
 
 describe('artifact settings', () => {
+  it('preserves a whole-day validity boundary when reminder settings change', () => {
+    const initial = lifecycleValues(
+      artifact({ status: 'final', expires_at: '2026-10-26T00:00:00+00:00' }),
+      '',
+      true,
+    )
+    expect(initial.expires_at).toBe('2026-10-25')
+    expect(
+      lifecycleBody({ ...initial, expiry_reminder_days: 7 }, initial, false, true, true).expires_at,
+    ).toBeUndefined()
+  })
   it('sends the expiry only for a final artifact whose date changed', () => {
     const initial = lifecycleValues(artifact({ status: 'final' }), '')
     expect(
@@ -43,6 +54,28 @@ describe('artifact settings', () => {
     expect(
       lifecycleBody({ ...initial, expiry_reminder_days: 400 }, initial, true, true),
     ).not.toHaveProperty('expiry_reminder_days')
+  })
+
+  it('changes status only when explicitly edited in the settings panel', () => {
+    const initial = lifecycleValues(artifact({ status: 'draft' }), '')
+    const reminderEdit = { ...initial, expiry_remind_editors: true }
+    expect(lifecycleBody(reminderEdit, initial, false, true, true)).not.toHaveProperty('status')
+    expect(lifecycleBody({ ...initial, status: 'final' }, initial, false, true, true).status).toBe(
+      'final',
+    )
+    expect(lifecycleBody(reminderEdit, initial, false, true).status).toBe('draft')
+    const final = lifecycleValues(artifact({ status: 'final' }), '')
+    const readonlyStatus = { ...final }
+    delete readonlyStatus.status
+    const updated = lifecycleBody(
+      { ...readonlyStatus, expires_at: '2026-12-31' },
+      final,
+      false,
+      true,
+      true,
+    )
+    expect(updated).not.toHaveProperty('status')
+    expect(updated.expires_at).toBe('2026-12-31')
   })
 
   it('hides the shortcuts that are unticked', () => {

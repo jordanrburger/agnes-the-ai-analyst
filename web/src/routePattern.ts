@@ -57,13 +57,8 @@ export type ServerRoute = {
   chrome?: 'admin' | 'app' | 'bare'
 }
 
-export type ClientNavigation = { topbar: boolean } | null
-
-export function clientNavigation(bootstrap: {
-  client_navigation?: boolean
-  nav?: { style: string }
-}): ClientNavigation {
-  return bootstrap.client_navigation ? { topbar: bootstrap.nav?.style === 'topbar' } : null
+export function clientNavigation(bootstrap: { client_navigation?: boolean }): boolean {
+  return bootstrap.client_navigation === true
 }
 
 // Whether the server answers `pathname` with the SPA shell, with the server's own precedence: a
@@ -89,15 +84,10 @@ export function serverRouteFor<R extends ServerRoute>(routes: R[], path: string)
   )
 }
 
-export function shellKey(
-  routes: ServerRoute[],
-  path: string,
-  navigation: ClientNavigation,
-): string {
+export function shellKey(routes: ServerRoute[], path: string, navigation: boolean): string {
   if (!navigation) return shellSection(path)
   const chrome = serverRouteFor(routes, path.split('?')[0] ?? path)?.chrome ?? 'app'
-  if (chrome !== 'admin') return chrome
-  return navigation.topbar ? `admin:${shellSection(path)}` : 'app'
+  return chrome === 'admin' ? 'app' : chrome
 }
 
 export function shellSection(path: string): string {
@@ -110,7 +100,7 @@ export function leavesShell(
   currentRoute: string,
   href: string,
   embedded: boolean,
-  navigation: ClientNavigation = null,
+  navigation = false,
 ): boolean {
   if (!href.startsWith('/') || href.startsWith('//')) return true
   const pathname = href.split(/[?#]/)[0] ?? href

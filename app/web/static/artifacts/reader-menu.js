@@ -308,6 +308,54 @@ html.agnes-presenting .pubmenu { display: none; }
   .pubmenu-foot { border-top-color: #141e2b; background: #0b1119; color: #8e9cae; }
   .pubmenu-foot a { color: #8e9cae; }
 }
+
+.pubspace-return .pubmenu-btn {
+  position: static;
+  width: 44px;
+  height: 44px;
+  box-shadow: none;
+}
+@media (min-width: 601px) {
+  .pubmenu.pubmenu-in-header {
+    top: 3rem;
+    bottom: auto;
+  }
+}
+html.agnes-presenting .pubspace-return { display: none; }
+
+.pubchip {
+  position: fixed;
+  z-index: 2147483101;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: .35rem .85rem;
+  border-radius: 999px;
+  border: 1px solid var(--pubmenu-accent, #1442e0);
+  background: var(--pubmenu-accent, #1442e0);
+  color: var(--pubmenu-on-accent, #ffffff);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-size: .82rem;
+  font-weight: 600;
+  line-height: 1.2;
+  text-decoration: none;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  box-shadow: 0 6px 22px rgba(13, 22, 34, .22);
+}
+.pubchip[hidden] { display: none; }
+.pubchip:hover { opacity: .9; }
+.pubchip:focus-visible { outline: 2px solid var(--pubmenu-ink, #0d1622); outline-offset: 2px; }
+html.agnes-presenting .pubchip { display: none; }
+@media (max-width: 600px) {
+  .pubchip { min-height: 44px; padding: .5rem 1rem; }
+}
+@media (prefers-color-scheme: dark) {
+  .pubchip { border-color: #7aa2ff; background: #7aa2ff; color: #0b1119; }
+  .pubchip:focus-visible { outline-color: #e7edf5; }
+}
 `;
   /* --- end menu.css --- */
 
@@ -322,8 +370,11 @@ html.agnes-presenting .pubmenu { display: none; }
      inside a document a reader might not trust), and the chat/manage rows
      are already gated server side by whether `data-ask`/`data-discuss`/
      `data-manage` carry a URL at all. */
+  var named = script.getAttribute("data-named") === "1";
   var viewAs = script.getAttribute("data-view-as") === "1";
   var mayComment = script.getAttribute("data-may-comment") === "1";
+  var openCommentsRaw = script.getAttribute("data-open-comments") || "";
+  var openComments = /^[1-9][0-9]{0,8}$/.test(openCommentsRaw) ? parseInt(openCommentsRaw, 10) : 0;
   /* Fix round 2 (spec §3 Entry): 'off' drops the "Present as slides" row --
      the `#present` URL fragment still works, this is only the menu offer. */
   var presentationOff = script.getAttribute("data-presentation") === "off";
@@ -379,6 +430,14 @@ html.agnes-presenting .pubmenu { display: none; }
     editUrl = "";
   }
   if (!share) { return; }
+  var spaceTitle = script.getAttribute("data-space-title") || "";
+  var spaceReturn = script.getAttribute("data-space-return") || "";
+  if (!/^\/p\/[A-Za-z0-9_-]{1,128}(?:\?|$)/.test(spaceReturn)) {
+    spaceReturn = "";
+    spaceTitle = "";
+  }
+  var spaceHome = script.getAttribute("data-space-home") === "1";
+  var menuLabel = spaceHome ? "Space menu" : "Document menu";
 
   /* "Available until {date}" (status bars design 2026-09-25 §2): the ONE
      place an artifact's expiry date is always shown, regardless of the
@@ -413,7 +472,22 @@ html.agnes-presenting .pubmenu { display: none; }
   }
 
   var base = "/p/" + encodeURIComponent(share);
+  var pageId = script.getAttribute("data-page") || "";
+  if (pageId && /^[A-Za-z0-9_-]{1,128}$/.test(pageId)) base += "/pages/" + encodeURIComponent(pageId);
   var origin = window.location.origin;
+  var copyUrl = origin + base;
+  var suppliedCopyPath = script.getAttribute("data-copy-path");
+  if (suppliedCopyPath) {
+    try {
+      var parsedCopyUrl = new URL(suppliedCopyPath, origin);
+      var suffix = parsedCopyUrl.pathname.slice(base.length);
+      if (parsedCopyUrl.origin === origin && parsedCopyUrl.pathname.indexOf(base) === 0 &&
+          (suffix === "" || /^\/v\/[1-9][0-9]{0,8}$/.test(suffix))) {
+        parsedCopyUrl.hash = "";
+        copyUrl = parsedCopyUrl.href;
+      }
+    } catch (_) {}
+  }
 
   var style = document.createElement("style");
   style.textContent = CSS;
@@ -426,8 +500,8 @@ html.agnes-presenting .pubmenu { display: none; }
   btn.setAttribute("aria-haspopup", "dialog");
   btn.setAttribute("aria-expanded", "false");
   btn.setAttribute("aria-controls", "pubmenu-panel");
-  btn.setAttribute("aria-label", "Open document menu");
-  btn.title = "Document menu";
+  btn.setAttribute("aria-label", "Open " + menuLabel.toLowerCase());
+  btn.title = menuLabel;
   /* Agnes-injected chrome, not the author's document — the presenter
      (present.js) excludes any node carrying this attribute when it builds
      its slide model, so the menu button/panel never become slide content. */
@@ -435,19 +509,28 @@ html.agnes-presenting .pubmenu { display: none; }
   btn.appendChild(el("span", "pubmenu-bar", null));
   btn.appendChild(el("span", "pubmenu-bar", null));
   btn.appendChild(el("span", "pubmenu-bar", null));
+  if (openComments > 0 && !isHidden("comment")) {
+    var countBadge = el("span", "pubmenu-count", openComments > 99 ? "99+" : String(openComments));
+    countBadge.style.cssText = "position:absolute;top:-6px;right:-6px;min-width:20px;height:20px;" +
+      "box-sizing:border-box;padding:0 5px;border-radius:10px;background:var(--pubmenu-danger,#c62828);color:var(--pubmenu-on-accent,#fff);" +
+      "font:700 11px/20px system-ui,sans-serif;text-align:center;pointer-events:none";
+    btn.appendChild(countBadge);
+    btn.setAttribute("aria-label", btn.getAttribute("aria-label") + ", " + openComments +
+      (openComments === 1 ? " open comment" : " open comments"));
+  }
 
   var panel = el("div", "pubmenu");
   panel.id = "pubmenu-panel";
   panel.setAttribute("role", "dialog");
-  panel.setAttribute("aria-label", "Document menu");
+  panel.setAttribute("aria-label", menuLabel);
   panel.setAttribute("data-agnes-chrome", "");
   panel.hidden = true;
 
   var head = el("div", "pubmenu-head");
-  head.appendChild(el("h2", null, "Document menu"));
+  head.appendChild(el("h2", null, menuLabel));
   var closeBtn = el("button", "pubmenu-close", "×");
   closeBtn.type = "button";
-  closeBtn.setAttribute("aria-label", "Close document menu");
+  closeBtn.setAttribute("aria-label", "Close " + menuLabel.toLowerCase());
   head.appendChild(closeBtn);
   panel.appendChild(head);
 
@@ -460,7 +543,12 @@ html.agnes-presenting .pubmenu { display: none; }
   }
 
   var statusWord = pubStatus === "final" ? "Final" : "Draft";
-  statusLine(version ? "Version " + version + " · " + statusWord : statusWord);
+  if (pageId) {
+    statusLine(version ? "Page version " + version : "Page");
+    statusLine(statusWord ? "Artifact · " + statusWord : "");
+  } else {
+    statusLine(version ? "Version " + version + " · " + statusWord : statusWord);
+  }
 
   if (pubStatus === "final" && expiresAt) {
     var expiryDate = formatExpiryDate(expiresAt);
@@ -470,13 +558,31 @@ html.agnes-presenting .pubmenu { display: none; }
   }
 
   if (readershipOn) {
-    statusLine("Reads are recorded");
+    statusLine(
+      named
+        ? "Reads, time and scroll depth are recorded under your name"
+        : "Reads, time and scroll depth are recorded"
+    );
   }
 
   /* Never a name or email -- the document around this tag is the author's,
      and a view-as session is not the viewed-as person's own read. */
   if (viewAs) {
     statusLine("Viewing as another person · read-only");
+  }
+  if (spaceReturn || spaceHome) {
+    var spaceNav = group("Space");
+    spaceNav.setAttribute("role", "navigation");
+    spaceNav.setAttribute("aria-label", "Space navigation");
+    if (spaceHome) {
+      groupRow(spaceNav, el("span", "pubmenu-row-title", "Space homepage"));
+    }
+    if (spaceReturn) {
+      var spaceLink = el("a", "pubmenu-row-title", "Back to " + spaceTitle);
+      spaceLink.href = spaceReturn;
+      groupRow(spaceNav, spaceLink);
+    }
+    panel.appendChild(spaceNav);
   }
 
   /* --- live data: freshness in the TRUSTED chrome (wave 2 §2.4, §2.5) ---
@@ -631,11 +737,12 @@ html.agnes-presenting .pubmenu { display: none; }
     field.readOnly = true;
     field.hidden = true;
     field.setAttribute("aria-label", "Link to this document");
-    field.value = window.location.origin + base;
+    field.value = copyUrl;
   }
-  if (mayComment && !isHidden("comment")) {
-    var commentLink = el("a", "pubmenu-action", "Comment");
-    commentLink.href = base + "/review";
+  var showCommentCount = openComments > 0 && !isHidden("comment");
+  if ((mayComment || showCommentCount) && !isHidden("comment")) {
+    var commentLink = el("a", "pubmenu-action", showCommentCount ? "Open comments (" + openComments + ")" : "Comment");
+    commentLink.href = base + (pageId && /^[1-9][0-9]{0,8}$/.test(version) ? "/v/" + version : "") + "/review";
     actions.appendChild(commentLink);
   }
   if (actions.childNodes.length) {
@@ -699,12 +806,13 @@ html.agnes-presenting .pubmenu { display: none; }
   if (!isHidden("versions")) {
     var versionsLink = el("a", "pubmenu-row-title", "Version history");
     versionsLink.href = base + "/versions?format=html";
+    if (suppliedCopyPath) versionsLink.href += new URL(suppliedCopyPath, origin).search.replace("?", "&");
     groupRow(readGroup, versionsLink);
     readRows += 1;
   }
   if (!isHidden("markdown")) {
     var markdownLink = el("a", "pubmenu-row-title", "Download Markdown");
-    markdownLink.href = base + "/export/markdown";
+    markdownLink.href = base + "/export/markdown" + (version ? (pageId ? "?version=" : "?v=") + encodeURIComponent(version) : "");
     groupRow(readGroup, markdownLink);
     readRows += 1;
   }
@@ -712,6 +820,13 @@ html.agnes-presenting .pubmenu { display: none; }
     var numbersLink = el("a", "pubmenu-row-title", "Check numbers");
     numbersLink.href = base + "/numbers";
     groupRow(readGroup, numbersLink);
+    readRows += 1;
+  }
+  var pagesUrl = script.getAttribute("data-pages-url") || "";
+  if (!isHidden("versions") && /^\/p\/[A-Za-z0-9_-]{1,128}\/pages(?:\?|$)/.test(pagesUrl)) {
+    var pagesLink = el("a", "pubmenu-row-title", "Pages in this artifact");
+    pagesLink.href = pagesUrl;
+    groupRow(readGroup, pagesLink);
     readRows += 1;
   }
   if (readRows) { panel.appendChild(readGroup); }
@@ -756,10 +871,14 @@ html.agnes-presenting .pubmenu { display: none; }
     aiRows += 1;
     copyAiBtn.addEventListener("click", function () {
       var docTitle = document.title || "";
-      var url = window.location.origin + base;
+      var url = copyUrl;
       var text = (docTitle ? docTitle + "\n" : "") + url + "\n\n" +
         "This is " + (/^[aeiou]/i.test(brand) ? "an " : "a ") + brand + " artifact. Read " + origin + "/context first to learn how to read it and " +
         "leave comments; " + origin + "/llms.txt is a plain-language orientation.";
+      if (pageId) {
+        text = (docTitle ? docTitle + "\n" : "") + url + "\n\nRead the Markdown companion at " +
+          origin + base + "/export/markdown" + (version ? "?version=" + encodeURIComponent(version) : "") + ".";
+      }
       function fallback() {
         /* Clipboard denied (or absent): reveal the text to copy by hand. */
         aiField.value = text;
@@ -809,7 +928,12 @@ html.agnes-presenting .pubmenu { display: none; }
 
   var root = document.body || document.documentElement;
   root.appendChild(panel);
-  root.appendChild(btn);
+  var menuSlot = document.querySelector("[data-reader-menu-slot]");
+  (menuSlot || root).appendChild(btn);
+  if (menuSlot) {
+    panel.classList.add("pubmenu-in-header");
+    btn.style.position = "relative";
+  }
 
   function focusable() {
     var nodes = panel.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled])');
@@ -858,4 +982,150 @@ html.agnes-presenting .pubmenu { display: none; }
       first.focus();
     }
   });
+
+  if (script.getAttribute("data-selection-comment") === "1" && mayComment && !isHidden("comment") &&
+      !spaceHome && !viewAs && /^[1-9][0-9]{0,8}$/.test(version)) {
+    (function () {
+      var CTX = 32;
+      var MAX_EXACT = 2000;
+      var DELAY_MS = 200;
+      var BLOCKED = "[data-agnes-chrome], input, textarea, select, [contenteditable]:not([contenteditable=false])";
+      var chip = el("a", "pubchip", "Comment");
+      chip.setAttribute("data-agnes-chrome", "");
+      chip.hidden = true;
+      (document.body || document.documentElement).appendChild(chip);
+      var timer = null;
+
+      function blocked(node) {
+        var holder = node && node.nodeType === 1 ? node : node && node.parentNode;
+        return !holder || !holder.closest || !!holder.closest(BLOCKED);
+      }
+
+      function flatten() {
+        var parts = [];
+        var text = "";
+        var walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT, null);
+        var node;
+        while ((node = walker.nextNode())) {
+          var tag = node.parentNode ? node.parentNode.nodeName : "";
+          if (tag === "SCRIPT" || tag === "STYLE" || tag === "NOSCRIPT") { continue; }
+          if (node.parentNode && node.parentNode.closest && node.parentNode.closest("[data-agnes-chrome]")) { continue; }
+          var value = node.nodeValue || "";
+          if (!value) { continue; }
+          parts.push({ node: node, start: text.length, end: text.length + value.length });
+          text += value;
+        }
+        return { text: text, parts: parts };
+      }
+
+      function offsetOf(flat, container, offset) {
+        for (var i = 0; i < flat.parts.length; i++) {
+          if (flat.parts[i].node === container) { return flat.parts[i].start + offset; }
+        }
+        if (!container || container.nodeType === 3) { return -1; }
+        try {
+          var boundary = document.createRange();
+          boundary.setStart(container, offset);
+          boundary.collapse(true);
+          for (var j = 0; j < flat.parts.length; j++) {
+            if (boundary.comparePoint(flat.parts[j].node, 0) > 0) { return flat.parts[j].start; }
+          }
+          return flat.text.length;
+        } catch (err) {
+          return -1;
+        }
+      }
+
+      function read() {
+        var selection = window.getSelection();
+        if (!selection || selection.isCollapsed || selection.rangeCount === 0) { return null; }
+        if (blocked(selection.anchorNode) || blocked(selection.focusNode)) { return null; }
+        var range = selection.getRangeAt(0);
+        var flat = flatten();
+        var start = offsetOf(flat, range.startContainer, range.startOffset);
+        var end = offsetOf(flat, range.endContainer, range.endOffset);
+        if (start < 0 || end <= start) { return null; }
+        var exact = flat.text.slice(start, end);
+        var lead = exact.length - exact.replace(/^\s+/, "").length;
+        var trail = exact.length - exact.replace(/\s+$/, "").length;
+        if (lead + trail >= exact.length) { return null; }
+        start += lead;
+        end -= trail;
+        exact = exact.slice(lead, exact.length - trail);
+        if (exact.length > MAX_EXACT) {
+          exact = exact.slice(0, MAX_EXACT);
+          end = start + exact.length;
+        }
+        var rects = range.getClientRects();
+        var rect = rects.length ? rects[rects.length - 1] : range.getBoundingClientRect();
+        return {
+          rect: rect,
+          spec: {
+            exact: exact,
+            prefix: flat.text.slice(Math.max(0, start - CTX), start),
+            suffix: flat.text.slice(end, end + CTX)
+          }
+        };
+      }
+
+      function reviewUrl(spec) {
+        var path = pageId ? base + "/v/" + version + "/review" : base + "/review?v=" + version;
+        return path + "#rv-select=" + encodeURIComponent(JSON.stringify(spec));
+      }
+
+      function place(rect) {
+        var vv = window.visualViewport;
+        var width = vv ? vv.width : window.innerWidth;
+        var height = vv ? vv.height : window.innerHeight;
+        var offsetX = vv ? vv.offsetLeft : 0;
+        var offsetY = vv ? vv.offsetTop : 0;
+        chip.hidden = false;
+        var chipWidth = chip.offsetWidth || 80;
+        var chipHeight = chip.offsetHeight || 36;
+        var left = Math.min(Math.max(rect.left, offsetX + 8), offsetX + width - chipWidth - 8);
+        var top = rect.bottom + 8;
+        if (top + chipHeight > offsetY + height - 8) { top = Math.max(offsetY + 8, rect.top - chipHeight - 8); }
+        chip.style.left = Math.max(0, left) + "px";
+        chip.style.top = Math.max(0, top) + "px";
+      }
+
+      function hide() {
+        chip.hidden = true;
+        chip.removeAttribute("href");
+      }
+
+      function update() {
+        timer = null;
+        if (document.activeElement === chip) { return; }
+        if (document.documentElement.classList.contains("agnes-presenting")) { hide(); return; }
+        var picked = read();
+        if (!picked) { hide(); return; }
+        chip.href = reviewUrl(picked.spec);
+        place(picked.rect);
+      }
+
+      function schedule() {
+        if (timer !== null) { window.clearTimeout(timer); }
+        timer = window.setTimeout(update, DELAY_MS);
+      }
+
+      chip.addEventListener("mousedown", function (ev) { ev.preventDefault(); });
+      chip.addEventListener("blur", schedule);
+      document.addEventListener("selectionchange", schedule);
+      window.addEventListener("scroll", function () { if (!chip.hidden) { schedule(); } }, { passive: true });
+      window.addEventListener("resize", function () { if (!chip.hidden) { schedule(); } });
+      if (window.visualViewport) {
+        window.visualViewport.addEventListener("resize", function () { if (!chip.hidden) { schedule(); } });
+        window.visualViewport.addEventListener("scroll", function () { if (!chip.hidden) { schedule(); } });
+      }
+      document.addEventListener("keydown", function (ev) {
+        if (chip.hidden) { return; }
+        if (ev.key === "Escape") { hide(); return; }
+        if (ev.key === "Tab" && !ev.shiftKey && (!document.activeElement || document.activeElement === document.body)) {
+          ev.preventDefault();
+          chip.focus();
+        }
+      });
+    })();
+  }
 })();

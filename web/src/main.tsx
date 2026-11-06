@@ -1,3 +1,4 @@
+import './randomUuidPolyfill'
 import { TooltipProvider } from '@keboola/design'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { createQueryClient } from './api/queryClient'
@@ -5,7 +6,10 @@ import { RouterProvider } from '@tanstack/react-router'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createApiClient } from './api/client'
+import { watchIdentity } from './api/identityChange'
+import { watchSessionExpiry } from './api/sessionExpiry'
 import { readBootstrap } from './bootstrap'
+import { routeLinkClick } from './clientLinks'
 import { ToastHost } from './patterns/toast'
 import { createAppRouter } from './router'
 import './styles.css'
@@ -26,8 +30,13 @@ window.addEventListener('vite:preloadError', (event) => {
 
 const bootstrap = readBootstrap()
 const api = createApiClient(bootstrap.csrf_token)
+if (bootstrap.client_navigation && bootstrap.user.id)
+  watchSessionExpiry((href) => window.location.assign(href))
 const queryClient = createQueryClient()
+watchIdentity(queryClient)
 const router = createAppRouter(bootstrap, api)
+if (bootstrap.client_navigation)
+  window.addEventListener('click', (event) => routeLinkClick(event, bootstrap, router.history))
 
 const mount = document.getElementById('agnes-spa')
 if (!mount) throw new Error('#agnes-spa mount point missing')

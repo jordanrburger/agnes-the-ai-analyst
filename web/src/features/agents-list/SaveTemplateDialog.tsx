@@ -143,7 +143,8 @@ export function SaveTemplateDialog({
           </Button>
           <Button
             onClick={() => onSave({ name: name.trim(), description: description.trim() })}
-            disabled={busy || !valid}
+            disabled={busy}
+            disabledReason={valid ? undefined : 'Enter a name and a description.'}
           >
             {busy ? 'Saving…' : 'Save template'}
           </Button>

@@ -1,29 +1,60 @@
-import { Button, Checkbox, FormGroup, Label, Select } from '@keboola/design'
+import { Button, Checkbox, FormGroup, Label, RadioGroup, Select } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
+import { Database, Lock, Users } from '@keboola/design/icons'
+import { useChoiceOrientation } from './useChoiceOrientation'
 import { ChoiceList, Note, StateView } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { AccountPicker } from './AccountPicker'
 import { KEYS, type ArtifactDetailApi, type DataPanel, type DataSettingsUpdate } from './api'
 import { CodeReviewPanel } from './CodeReviewPanel'
-import { DATA_MODES, cadenceItems, dataBody, dataForm, dataStatus, type DataForm } from './data'
+import {
+  DATA_MODES,
+  cadenceItems,
+  dataBody,
+  dataForm,
+  dataStatus,
+  isDataMode,
+  type DataForm,
+} from './data'
 import { DataQueries } from './DataQueries'
 import { ViewerAuthorsNote } from './ViewerAuthorsNote'
+import { humanError } from '../../api/errorMessages'
 
 export interface DataSectionProps {
   client: ArtifactDetailApi
   artifactId: string
   panel: DataPanel
   pageAdmin: boolean
+  redesigned?: boolean
+  onDirtyChange?: (dirty: boolean) => void
 }
 
 const POLL_MS = 2000
 const POLL_TRIES = 15
 
-export function DataSection({ client, artifactId, panel, pageAdmin }: DataSectionProps) {
+export function DataSection({
+  client,
+  artifactId,
+  panel,
+  pageAdmin,
+  redesigned = false,
+  onDirtyChange,
+}: DataSectionProps) {
   const queryClient = useQueryClient()
+  const orientation = useChoiceOrientation()
+  const [baseline, setBaseline] = useState(() => dataForm(panel))
   const cadenceId = useId()
   const [form, setForm] = useState<DataForm>(() => dataForm(panel))
+  const dirty = JSON.stringify(form) !== JSON.stringify(baseline)
+  const latest = dataForm(panel)
+  const [sourceRevision, setSourceRevision] = useState(() => JSON.stringify(latest))
+  const revision = JSON.stringify(latest)
+  if (redesigned && !dirty && revision !== sourceRevision) {
+    setSourceRevision(revision)
+    setBaseline(latest)
+    setForm(latest)
+  }
   const [problem, setProblem] = useState<string | null>(null)
   const [waiting, setWaiting] = useState<{ generation: number; tries: number } | null>(null)
   const manifest = useQuery({
@@ -52,8 +83,10 @@ export function DataSection({ client, artifactId, panel, pageAdmin }: DataSectio
     void queryClient.invalidateQueries({ queryKey: KEYS.codeReview(artifactId) })
   }
   const save = useMutation({
-    mutationFn: (body: DataSettingsUpdate) => client.saveDataSettings(artifactId, body),
-    onSuccess: () => {
+    mutationFn: (request: { body: DataSettingsUpdate; submitted: DataForm }) =>
+      client.saveDataSettings(artifactId, request.body),
+    onSuccess: (_, request) => {
+      setBaseline(request.submitted)
       toast.success('Data settings saved')
       reload()
     },
@@ -67,6 +100,10 @@ export function DataSection({ client, artifactId, panel, pageAdmin }: DataSectio
     },
     onError: (error) => setProblem(`Could not start the refresh: ${error.message}`),
   })
+  useEffect(
+    () => onDirtyChange?.(redesigned && (dirty || save.isPending)),
+    [onDirtyChange, redesigned, dirty, save.isPending],
+  )
   const locked = !panel.viewer_authors.approved && !pageAdmin && saved !== 'viewer'
   const status = manifest.data ? dataStatus(manifest.data) : null
 
@@ -76,52 +113,106 @@ export function DataSection({ client, artifactId, panel, pageAdmin }: DataSectio
         An artifact can show live numbers from the catalog. Choose whose access the numbers are
         fetched with.
       </p>
-      <ChoiceList
-        label="Live data"
-        describe="always"
-        value={form.mode}
-        onChange={(mode) => set({ mode })}
-        items={DATA_MODES.map((mode) => ({
-          ...mode,
-          detail:
-            mode.value === 'shared' ? (
-              <AccountPicker
-                panel={panel}
-                value={form.account}
-                pageAdmin={pageAdmin}
-                onChange={(account) => set({ account })}
-              />
-            ) : mode.value === 'viewer' ? (
-              <ViewerAuthorsNote authors={panel.viewer_authors} pageAdmin={pageAdmin} />
-            ) : undefined,
-        }))}
-      />
-      <FormGroup>
-        <Label htmlFor={cadenceId}>Refresh at most</Label>
-        <Select
-          id={cadenceId}
-          items={cadenceItems(panel, form.cadence)}
-          value={String(form.cadence)}
-          onValueChange={(value) => value && set({ cadence: Number(value) })}
+      {redesigned ? (
+        <>
+          <RadioGroup
+            aria-label="Live data mode"
+            variant="radio-block"
+            orientation={orientation}
+            value={form.mode}
+            disabled={save.isPending}
+            onValueChange={(mode) => {
+              if (isDataMode(mode)) set({ mode })
+            }}
+          >
+            {DATA_MODES.map((mode) => (
+              <RadioGroup.Item key={mode.value} value={mode.value} description={mode.description}>
+                {mode.value === 'none' ? (
+                  <Lock size={18} />
+                ) : mode.value === 'shared' ? (
+                  <Database size={18} />
+                ) : (
+                  <Users size={18} />
+                )}{' '}
+                {mode.title}
+              </RadioGroup.Item>
+            ))}
+          </RadioGroup>
+          {form.mode === 'shared' && (
+            <AccountPicker
+              panel={panel}
+              value={form.account}
+              pageAdmin={pageAdmin}
+              onChange={(account) => set({ account })}
+            />
+          )}
+          {form.mode === 'viewer' && (
+            <ViewerAuthorsNote authors={panel.viewer_authors} pageAdmin={pageAdmin} />
+          )}
+        </>
+      ) : (
+        <ChoiceList
+          label="Live data"
+          describe="always"
+          value={form.mode}
+          onChange={(mode) => set({ mode })}
+          items={DATA_MODES.map((mode) => ({
+            ...mode,
+            detail:
+              mode.value === 'shared' ? (
+                <AccountPicker
+                  panel={panel}
+                  value={form.account}
+                  pageAdmin={pageAdmin}
+                  onChange={(account) => set({ account })}
+                />
+              ) : mode.value === 'viewer' ? (
+                <ViewerAuthorsNote authors={panel.viewer_authors} pageAdmin={pageAdmin} />
+              ) : undefined,
+          }))}
         />
-        <span className="tw:text-muted-foreground">
-          The shortest gap between two data refreshes: readers opening the artifact more often reuse
-          the last result, so a busy artifact never hammers the warehouse.
-        </span>
-      </FormGroup>
-      {panel.remote_tables_available && (
-        <Checkbox checked={form.remote} onCheckedChange={(remote: boolean) => set({ remote })}>
-          Allow queries on warehouse tables that are queried live (slower, may incur warehouse cost)
-        </Checkbox>
+      )}
+      {(!redesigned || form.mode !== 'none') && (
+        <>
+          <FormGroup>
+            <Label htmlFor={cadenceId}>Refresh at most</Label>
+            <Select
+              id={cadenceId}
+              items={cadenceItems(panel, form.cadence)}
+              value={String(form.cadence)}
+              onValueChange={(value) => value && set({ cadence: Number(value) })}
+            />
+            <span className="tw:text-muted-foreground">
+              The shortest gap between two data refreshes: readers opening the artifact more often
+              reuse the last result, so a busy artifact never hammers the warehouse.
+            </span>
+          </FormGroup>
+          {panel.remote_tables_available && (
+            <Checkbox checked={form.remote} onCheckedChange={(remote: boolean) => set({ remote })}>
+              Allow queries on warehouse tables that are queried live (slower, may incur warehouse
+              cost)
+            </Checkbox>
+          )}
+        </>
+      )}
+      {redesigned && dirty && (
+        <p role="status">Unsaved data settings. Published queries still use the saved settings.</p>
       )}
       <div className="tw:flex tw:flex-wrap tw:gap-2">
         <Button
           size="small"
-          disabled={save.isPending || (form.mode === 'viewer' && locked)}
+          disabled={save.isPending}
+          disabledReason={
+            form.mode === 'viewer' && locked
+              ? 'Only an approved author or an admin can let viewers query live data.'
+              : redesigned && !dirty
+                ? 'Nothing to save yet.'
+                : undefined
+          }
           onClick={() => {
             setProblem(null)
             try {
-              save.mutate(dataBody(form, panel))
+              save.mutate({ body: dataBody(form, panel), submitted: { ...form } })
             } catch (failure) {
               setProblem(failure instanceof Error ? failure.message : String(failure))
             }
@@ -129,11 +220,28 @@ export function DataSection({ client, artifactId, panel, pageAdmin }: DataSectio
         >
           {save.isPending ? 'Saving…' : 'Save data settings'}
         </Button>
+        {redesigned && (
+          <Button
+            variant="invisible"
+            size="small"
+            disabled={save.isPending}
+            disabledReason={dirty ? undefined : 'Nothing to reset.'}
+            onClick={() => {
+              setForm(dataForm(panel))
+              setBaseline(dataForm(panel))
+              setSourceRevision(JSON.stringify(dataForm(panel)))
+              setProblem(null)
+            }}
+          >
+            Cancel
+          </Button>
+        )}
         {saved === 'shared' && (
           <Button
             variant="secondary"
             size="small"
-            disabled={refresh.isPending || waiting !== null}
+            disabled={refresh.isPending}
+            disabledReason={waiting !== null ? 'A refresh is already on its way.' : undefined}
             onClick={() => {
               setProblem(null)
               refresh.mutate()
@@ -151,7 +259,7 @@ export function DataSection({ client, artifactId, panel, pageAdmin }: DataSectio
       {manifest.isPending ? (
         <StateView state="loading" message="Loading the data status…" />
       ) : manifest.error ? (
-        <Note tone="danger">{manifest.error.message}</Note>
+        <Note tone="danger">{humanError(manifest.error)}</Note>
       ) : (
         manifest.data && (
           <>

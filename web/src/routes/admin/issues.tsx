@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -18,12 +19,15 @@ import {
 } from '../../features/issues/api'
 import { issueColumns } from '../../features/issues/columns'
 import { IssueAdminPanel } from '../../features/issues/IssueAdminPanel'
+import { ResponderHistory } from '../../features/issues/IssueResponderPanel'
 import {
   IssueDetailSheetBody,
   issueDetailSubtitle,
   issueDetailTitle,
 } from '../../features/issues/IssueDetailSheet'
 import type { IssueQueueRow, IssueQueueStatus } from '../../features/issues/types'
+import { useIssueParticipantsPanel } from '../../features/issues/IssueParticipantsPanel'
+import { humanError } from '../../api/errorMessages'
 
 const SUBJECT = 'Everything reported from inside the product, across every reporter.'
 
@@ -73,7 +77,7 @@ function MirrorGapNote({ gap }: { gap: MirrorGap[] }) {
         Each is read from this server&rsquo;s environment first.{' '}
         <code>AGNES_SUPPORT_INTAKE_URL</code> and <code>AGNES_SUPPORT_CUTOVER_AT</code> can instead
         be set in the <em>Support mirror</em> section of{' '}
-        <a href="/admin/server-config">Instance settings</a>, and the secret in its{' '}
+        <AppLink href="/admin/server-config">Instance settings</AppLink>, and the secret in its{' '}
         <em>Support mirror secrets</em> card (stored in the vault, never shown again). A save there
         takes effect without a restart.
       </p>
@@ -111,13 +115,34 @@ function AdminIssuesRoute() {
     [queryClient],
   )
 
+  const participantsPanel = useIssueParticipantsPanel(client, detail.data, refresh, () =>
+    openReport(null),
+  )
+
   const resolve = useMutation({
     mutationFn: (note: string) => client.resolve(openId!, note),
     onSuccess: (done) => {
       toast('Resolved #' + (done.number ?? '') + '.', 'success')
       return refresh()
     },
-    onError: (e: Error) => toast(e.message, 'error'),
+    onError: (e: Error) => toast(humanError(e), 'error'),
+  })
+
+  const awaiting = useMutation({
+    mutationFn: (waiting: boolean) => client.awaitingReporter(openId!, waiting),
+    onSuccess: (done, waiting) => {
+      toast(
+        waiting
+          ? 'Marked #' + (done.number ?? '') + ' waiting on its reporter.'
+          : '#' + (done.number ?? '') + ' is back to open.',
+        'success',
+      )
+      return refresh()
+    },
+    onError: (e: Error) => {
+      toast(humanError(e), 'error')
+      return refresh()
+    },
   })
 
   const unlink = useMutation({
@@ -131,7 +156,7 @@ function AdminIssuesRoute() {
       )
       return refresh()
     },
-    onError: (e: Error) => toast(e.message, 'error'),
+    onError: (e: Error) => toast(humanError(e), 'error'),
   })
 
   const composer = useCommentComposer({
@@ -144,7 +169,7 @@ function AdminIssuesRoute() {
   })
 
   useEffect(() => {
-    if (issues.error) toast('Failed to load: ' + issues.error.message, 'error')
+    if (issues.error) toast('Failed to load: ' + humanError(issues.error), 'error')
   }, [issues.error])
 
   const rows = issues.data?.rows
@@ -157,6 +182,10 @@ function AdminIssuesRoute() {
         eyebrow: `${bootstrap.instance.brand || 'Agnes'} Content`,
         title: 'Issue reports',
         subtitle: SUBJECT,
+        menu:
+          bootstrap.issue_triage === true
+            ? [{ label: 'Issue triage', href: '/admin/issues/triage' }]
+            : undefined,
       }}
       notice={<MirrorGapNote gap={issues.data?.mirrorGap ?? []} />}
       filter={
@@ -196,18 +225,25 @@ function AdminIssuesRoute() {
         <IssueDetailSheetBody
           detail={detail.data}
           loading={detail.isPending}
-          error={detail.isError ? detail.error.message : null}
+          error={detail.isError ? humanError(detail.error) : null}
           composer={composer}
           viewer="admin"
+          participantsPanel={participantsPanel}
+          onOpenReport={openReport}
           adminPanel={
             detail.data ? (
-              <IssueAdminPanel
-                detail={detail.data}
-                onResolve={(note) => resolve.mutate(note)}
-                resolving={resolve.isPending}
-                onUnlink={(reason) => unlink.mutate(reason)}
-                unlinking={unlink.isPending}
-              />
+              <>
+                {detail.data.triage ? <ResponderHistory triage={detail.data.triage} /> : null}
+                <IssueAdminPanel
+                  detail={detail.data}
+                  onResolve={(note) => resolve.mutate(note)}
+                  resolving={resolve.isPending}
+                  onUnlink={(reason) => unlink.mutate(reason)}
+                  unlinking={unlink.isPending}
+                  onAwaitingReporter={(waiting) => awaiting.mutate(waiting)}
+                  awaitingReporterPending={awaiting.isPending}
+                />
+              </>
             ) : null
           }
         />

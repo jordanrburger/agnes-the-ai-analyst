@@ -15,8 +15,12 @@ import io
 import json
 import logging
 import os
+import tempfile
 import time
+from collections import Counter
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Any, Literal
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
@@ -24,7 +28,9 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
-from app.auth.super_admin import reads_transcript_derived
+from app.auth.super_admin import audit_viewer_id, can_read_transcripts, reads_transcript_derived
+from app.instance_config import get_usage_export_statement_timeout_ms
+from connectors.keboola.storage_api import get_temp_root
 from connectors.llm.anthropic_provider import AnthropicExtractor
 from connectors.llm.exceptions import (
     LLMAuthError,
@@ -40,20 +46,32 @@ from connectors.llm.factory import (
     vertex_config_or_none,
 )
 from connectors.llm.routing import (
+    CALL_SITE_DEFAULTS,
     CLAUDE_ONLY_WORKLOADS,
+    DERIVED_CALL_SITES,
+    MODEL_ONLY_WORKLOADS,
+    RESOLVER_PURPOSES,
     TIERS,
+    call_site_defaults,
     context_window,
+    derived_route,
+    fallback_targets,
+    followed_route_key,
+    follows_routes,
     resolve_route,
     resolve_target,
     resolve_tier,
+    resolver_purpose,
+    route_followed,
+    route_key,
+    route_model,
     routing_enabled,
     tier_of,
 )
 from src.audit_helpers import log_safe
 from src.chat_cost import CHAT_COST_WINDOWS, build_payload, window_since
-from src.llm_pricing import known_model
+from src.llm_pricing import aggregate_cost_usd, known_model, resolve_price, resolve_price_key
 from src.next_actions import extract_next_actions, normalize_suggestion
-from src.usage_events import collect_server_events
 from src.repositories import (
     RequiresPostgresBackend,
     audit_repo,
@@ -68,12 +86,14 @@ from src.usage_ask import (
     transcript_column_refusal,
     validate_select_only,
 )
+from src.usage_events import collect_server_events
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/admin/telemetry", tags=["admin-telemetry"])
 
 _FORMATS = ("csv", "json", "parquet")
+_EXPORT_CHUNK_BYTES = 64 * 1024
 
 
 @router.get("/export")
@@ -92,53 +112,52 @@ def export_usage(
     always-DuckDB request connection (#513/#518 bug class).
 
     CSV: standard library `csv.writer`, one row per event with all columns.
-    JSON: streaming NDJSON (one JSON object per line) — easier to pipe + tail.
+    JSON: NDJSON (one JSON object per line) — easier to pipe + tail.
+    Both are written to an anonymous temporary file before the response starts,
+    so a failed read answers an error and never a short body. The Postgres
+    backend feeds that file from a server-side cursor.
     Parquet: pyarrow table written to an in-memory buffer (engine-agnostic).
     """
-    filters: dict = {"username": user_id, "source": source}
-    if since:
-        try:
-            filters["since"] = datetime.fromisoformat(since.replace("Z", "+00:00"))
-        except ValueError:
-            raise HTTPException(status_code=400, detail=f"invalid since: {since}")
-    if until:
-        try:
-            filters["until"] = datetime.fromisoformat(until.replace("Z", "+00:00"))
-        except ValueError:
-            raise HTTPException(status_code=400, detail=f"invalid until: {until}")
-
-    repo = usage_repo()
-    # Row count for audit (one extra query — acceptable for audit fidelity)
-    row_count = repo.count_events_export(filters)
-
     audit_params = {
         "format": format,
         "since": since,
         "until": until,
         "user_id": user_id,
         "source": source,
-        "row_count": row_count,
     }
-    try:
-        audit_repo().log(
-            user_id=user.get("id"),
-            action="usage.export",
-            params=audit_params,
-            result="success",
-            client_kind="web",
-        )
-    except Exception:
-        logger.exception("audit_log write failed for usage.export; continuing")
+    log_export = partial(log_safe, user_id=user.get("id"), action="usage.export", client_kind="web")
+    filters: dict = {"username": user_id, "source": source}
+    for name, value in (("since", since), ("until", until)):
+        if value:
+            try:
+                filters[name] = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            except ValueError:
+                log_export(params={**audit_params, "row_count": 0}, result="error")
+                raise HTTPException(status_code=400, detail=f"invalid {name}: {value}") from None
 
-    cols, rows = repo.export_events(filters)
-    if not reads_transcript_derived(user):
-        rows = list(_without_transcript_columns(cols, rows, user.get("id")))
-    if format == "csv":
-        return _stream_csv(cols, rows)
-    elif format == "json":
-        return _stream_ndjson(cols, rows)
-    else:
-        return _stream_parquet(cols, rows)
+    try:
+        response, row_count = _export_response(format, filters, user)
+    except TimeoutError:
+        log_export(params={**audit_params, "row_count": 0}, result="error.timeout")
+        raise HTTPException(status_code=504, detail="export timed out; narrow the since/until window") from None
+    except Exception:
+        log_export(params={**audit_params, "row_count": 0}, result="error")
+        raise
+    log_export(params={**audit_params, "row_count": row_count}, result="success")
+    return response
+
+
+def _export_response(format, filters, user) -> tuple[StreamingResponse, int]:
+    masked = not reads_transcript_derived(user)
+    cols, source_rows = usage_repo().export_events(filters, timeout_ms=get_usage_export_statement_timeout_ms())
+    try:
+        rows = _without_transcript_columns(cols, source_rows, user.get("id")) if masked else source_rows
+        if format == "parquet":
+            materialized = list(rows)
+            return _stream_parquet(cols, materialized), len(materialized)
+        return _spooled_response(format, cols, rows)
+    finally:
+        source_rows.close()
 
 
 def _without_transcript_columns(cols, rows, own_id):
@@ -151,43 +170,73 @@ def _without_transcript_columns(cols, rows, own_id):
             yield tuple(None if index in masked else value for index, value in enumerate(row))
 
 
-def _stream_csv(cols, rows):
-    def gen():
-        buf = io.StringIO()
-        w = csv.writer(buf)
-        w.writerow(cols)
-        yield buf.getvalue()
-        buf.seek(0)
-        buf.truncate(0)
-        for row in rows:
-            w.writerow(row)
-            yield buf.getvalue()
-            buf.seek(0)
-            buf.truncate(0)
+def _spool_csv(cols, rows, sink) -> int:
+    writer = csv.writer(sink)
+    writer.writerow(cols)
+    row_count = 0
+    for row in rows:
+        writer.writerow(row)
+        row_count += 1
+    return row_count
 
-    return StreamingResponse(
-        gen(),
-        media_type="text/csv",
-        headers={"Content-Disposition": "attachment; filename=usage_events.csv"},
+
+def _spool_ndjson(cols, rows, sink) -> int:
+    row_count = 0
+    for row in rows:
+        d = {}
+        for k, v in zip(cols, row):
+            if isinstance(v, datetime):
+                d[k] = v.isoformat()
+            else:
+                d[k] = v
+        sink.write(json.dumps(d) + "\n")
+        row_count += 1
+    return row_count
+
+
+_SPOOLED_FORMATS = {
+    "csv": (_spool_csv, "text/csv", "usage_events.csv"),
+    "json": (_spool_ndjson, "application/x-ndjson", "usage_events.ndjson"),
+}
+
+
+class _SpooledResponse(StreamingResponse):
+    def __init__(self, spool, **kwargs) -> None:
+        self._spool = spool
+
+        def chunks():
+            while chunk := spool.read(_EXPORT_CHUNK_BYTES):
+                yield chunk
+
+        super().__init__(chunks(), **kwargs)
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self._spool.close()
+
+
+def _spooled_response(format, cols, rows) -> tuple[StreamingResponse, int]:
+    spool_rows, media_type, filename = _SPOOLED_FORMATS[format]
+    spool = tempfile.TemporaryFile(dir=get_temp_root(strict=True))
+    try:
+        sink = io.TextIOWrapper(spool, encoding="utf-8", newline="")
+        row_count = spool_rows(cols, rows, sink)
+        sink.flush()
+        sink.detach()
+        size = spool.tell()
+        spool.seek(0)
+    except BaseException:
+        spool.close()
+        raise
+
+    response = _SpooledResponse(
+        spool,
+        media_type=media_type,
+        headers={"Content-Disposition": f"attachment; filename={filename}", "Content-Length": str(size)},
     )
-
-
-def _stream_ndjson(cols, rows):
-    def gen():
-        for row in rows:
-            d = {}
-            for k, v in zip(cols, row):
-                if isinstance(v, datetime):
-                    d[k] = v.isoformat()
-                else:
-                    d[k] = v
-            yield json.dumps(d) + "\n"
-
-    return StreamingResponse(
-        gen(),
-        media_type="application/x-ndjson",
-        headers={"Content-Disposition": "attachment; filename=usage_events.ndjson"},
-    )
+    return response, row_count
 
 
 def _stream_parquet(cols, rows):
@@ -226,6 +275,12 @@ def _stream_parquet(cols, rows):
 # ---------------------------------------------------------------------------
 
 _ASK_MODEL = os.environ.get("USAGE_ASK_MODEL", "claude-haiku-5-5")
+
+
+def ask_legacy_model() -> str:
+    return _ASK_MODEL
+
+
 _ASK_ROW_CAP = 1000
 _ASK_TIMEOUT_MS = 30_000
 
@@ -274,11 +329,12 @@ def ask_usage(
         # escaped exception here would surface as an unhandled 500 instead
         # of this endpoint's documented LLM-failure response. t0 is taken
         # after construction so the reported llm_ms stays the API call.
+        model = route_model("admin_ask", "telemetry_ask", legacy_model=ask_legacy_model())
         extractor: AnthropicExtractor
         if vertex:
-            extractor = create_vertex_extractor(_ASK_MODEL)
+            extractor = create_vertex_extractor(model)
         else:
-            extractor = AnthropicExtractor(api_key=api_key, model=_ASK_MODEL)
+            extractor = AnthropicExtractor(api_key=api_key, model=model)
         t0 = time.monotonic()
         with llm_context(workload="admin_ask", purpose="telemetry_ask", user_id=user.get("id")):
             llm_out = extractor.extract_json(
@@ -622,7 +678,8 @@ def chat_cost(
 _LLM_COST_GROUPS = ("workload", "agent", "user", "model", "purpose")
 
 PERSONAL_CALLS_NOTE = (
-    "Calls made for a person's own memory are listed only to that person; llm-cost totals include them."
+    "Calls made for a person's own memory are listed only to that person, and a standing instruction's capture "
+    "call only to that person and to whoever may read that conversation; llm-cost totals include them."
 )
 
 
@@ -805,7 +862,16 @@ def llm_cost(
 
     groups: list[dict[str, Any]] = []
     totals: dict[str, Any] = {
-        k: 0 for k in ("calls", "input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")
+        k: 0
+        for k in (
+            "calls",
+            "failed_calls",
+            "incomplete_calls",
+            "input_tokens",
+            "output_tokens",
+            "cache_read_tokens",
+            "cache_creation_tokens",
+        )
     }
     totals["cost_usd"] = 0.0
     for g in repo.cost_summary(since=since, by=by):
@@ -825,7 +891,9 @@ def llm_cost(
 
     notes = [
         "cost_usd is priced at write time with the rates stored on each row (priced_as); a group whose "
-        "priced_models include an unknown model was priced at the default tier."
+        "priced_models include an unknown model was priced at the default tier.",
+        "calls counts only calls that completed; failed_calls and incomplete_calls count the rest, "
+        "while tokens and cost_usd cover every call.",
     ]
     if not groups:
         notes.append("No LLM calls recorded in this window.")
@@ -846,13 +914,31 @@ class LlmRouteRow(BaseModel):
     purpose: str | None
     model: str
     cascade_model: str | None
+    fallback_models: list[str]
     source: str
     observed_models: list[str]
     calls: int
+    ok_calls: int
     cost_usd: float
     format_failures: int
+    escalations: int
+    escalation_rate: float | None
+    fallbacks: int
+    fallback_rate: float | None
+    cost_per_call_usd: float | None
+    cascade_only_cost_per_call_usd: float | None
     max_input_tokens: int
     warnings: list[str]
+    provider: str | None = None
+    cascade_provider: str | None = None
+
+
+class LlmProviderStatus(BaseModel):
+    provider: str
+    models: list[str]
+    subprocessor: str
+    key_set: bool | None
+    host_allowed: bool | None
 
 
 class LlmRoutesResponse(BaseModel):
@@ -860,6 +946,43 @@ class LlmRoutesResponse(BaseModel):
     window: str
     tiers: dict[str, str]
     routes: list[LlmRouteRow]
+    providers: dict[str, LlmProviderStatus] = {}
+
+
+def provider_statuses(ai: dict) -> dict[str, dict[str, Any]]:
+    from connectors.llm.providers import named_providers, provider_status
+
+    return {name: provider_status(provider) for name, provider in sorted(named_providers(ai).items())}
+
+
+def _provider_warnings(
+    workload: str, decision: Any, ai: dict, statuses: dict[str, dict[str, Any]], *, enabled: bool
+) -> list[str]:
+    from connectors.llm.providers import providers_listing
+    from connectors.llm.runtime import RUNTIME_ONLY_PROVIDERS, runtime_enabled
+
+    if not enabled or not statuses:
+        return []
+    models = (decision.model, decision.cascade_model, *decision.fallback_models)
+    listings = [providers_listing(model, ai) for model in models if model]
+    if workload in MODEL_ONLY_WORKLOADS:
+        return ["provider_not_followed"] if any(listings) else []
+    codes = ["provider_ambiguous"] if any(len(listing) > 1 for listing in listings) else []
+    fallback_names = [
+        listing[0].name
+        for listing in (providers_listing(model, ai) for model in decision.fallback_models)
+        if len(listing) == 1
+    ]
+    names = (decision.provider, decision.cascade_provider, *fallback_names)
+    for name in dict.fromkeys(n for n in names if n):
+        status = statuses.get(name) or {}
+        if status.get("key_set") is False:
+            codes.append("provider_key_missing")
+        if status.get("host_allowed") is False:
+            codes.append("provider_host_not_allowed")
+        if status.get("provider") in RUNTIME_ONLY_PROVIDERS and not runtime_enabled():
+            codes.append("provider_runtime_off")
+    return list(dict.fromkeys(codes))
 
 
 def _string_map(ai: dict, name: str) -> dict[str, str]:
@@ -877,29 +1000,41 @@ def _split_route_key(key: str) -> tuple[str, str | None]:
 def _config_warnings(ai: dict) -> dict[str, list[str]]:
     routes = _string_map(ai, "routes")
     cascades = _string_map(ai, "cascades")
+    fallbacks = _string_map(ai, "fallbacks")
     tiers = _string_map(ai, "tiers")
     gateway = ai.get("provider") == "openai_compat"
     found: dict[str, list[str]] = {}
-    for key in sorted(set(routes) | set(cascades)):
+    for key in sorted(set(routes) | set(cascades) | set(fallbacks)):
         codes: list[str] = []
+        workload = _split_route_key(key)[0]
+        targets = [t for t in (routes.get(key), cascades.get(key)) if t] + fallback_targets(fallbacks.get(key))
         if key in cascades and key not in routes:
             codes.append("cascade_without_route")
-        if gateway:
-            for target in (routes.get(key), cascades.get(key)):
-                tier = tier_of(target) if target else None
-                if tier and tier not in tiers:
-                    codes.append("tier_unset_on_gateway")
-                    break
-        if _split_route_key(key)[0] in CLAUDE_ONLY_WORKLOADS and any(
-            target and not resolve_target(target, ai).startswith("claude-")
-            for target in (routes.get(key), cascades.get(key))
-        ):
+        if key in fallbacks and key not in routes:
+            codes.append("fallback_without_route")
+        if gateway and any(tier_of(t) is not None and tier_of(t) not in tiers for t in targets):
+            codes.append("tier_unset_on_gateway")
+        if workload in CLAUDE_ONLY_WORKLOADS and any(not resolve_target(t, ai).startswith("claude-") for t in targets):
             codes.append("claude_only_non_claude")
+        if not route_followed(key):
+            codes.append("route_not_followed")
+        elif workload in MODEL_ONLY_WORKLOADS:
+            if key in cascades:
+                codes.append("cascade_not_followed")
+            if key in fallbacks:
+                codes.append("fallback_not_followed")
         found[key] = codes
     return found
 
 
-def build_llm_routes(stats: list[dict[str, Any]], ai: dict, *, enabled: bool) -> list[dict[str, Any]]:
+def build_llm_routes(
+    stats: list[dict[str, Any]],
+    ai: dict,
+    *,
+    enabled: bool,
+    statuses: dict[str, dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    statuses = provider_statuses(ai) if statuses is None else statuses
     by_target: dict[tuple[str, str | None], dict[str, Any]] = {
         (s["workload"], s["purpose"]): {**s, "warnings": []} for s in stats
     }
@@ -913,10 +1048,14 @@ def build_llm_routes(stats: list[dict[str, Any]], ai: dict, *, enabled: bool) ->
                 "workload": workload,
                 "purpose": purpose,
                 "calls": 0,
+                "ok_calls": 0,
+                "fallbacks": 0,
                 "cost_usd": 0.0,
+                "fallback_cost_usd": 0.0,
                 "max_input_tokens": 0,
                 "format_failures": 0,
                 "models": [],
+                "by_model": [],
                 "warnings": [],
             }
         if not seen:
@@ -926,28 +1065,83 @@ def build_llm_routes(stats: list[dict[str, Any]], ai: dict, *, enabled: bool) ->
 
     rows: list[dict[str, Any]] = []
     for (workload, purpose), row in sorted(by_target.items(), key=lambda item: (item[0][0], item[0][1] or "")):
-        decision = resolve_route(workload, purpose, ai_config=ai, enabled=enabled)
+        resolved_purpose = resolver_purpose(workload, purpose)
+        legacy_model, default_tier = call_site_defaults(workload, resolved_purpose)
+        decision = derived_route(workload, purpose, ai_config=ai, enabled=enabled) or resolve_route(
+            workload,
+            resolved_purpose,
+            ai_config=ai,
+            enabled=enabled and follows_routes(workload, purpose),
+            legacy_model=legacy_model,
+            default_tier=default_tier,
+        )
+        if workload in MODEL_ONLY_WORKLOADS:
+            decision = replace(decision, cascade_model=None, fallback_models=())
         warnings = list(row["warnings"])
         observed = list(row["models"])
         checked = list(dict.fromkeys([decision.model, *observed]))
-        unpriced = [m for m in [*checked, decision.cascade_model] if m]
+        unpriced = [m for m in [*checked, decision.cascade_model, *decision.fallback_models] if m]
         if any(not known_model(m) and m not in CURRENT_CLAUDE_MODELS for m in unpriced):
             warnings.append("unknown_model")
         if any((w := context_window(m)) is not None and row["max_input_tokens"] > w for m in checked):
             warnings.append("context_window")
+        ok_calls = row["ok_calls"]
+        by_model = {m["model"]: m for m in row["by_model"]}
+        cascade = decision.cascade_model if decision.cascade_model not in (None, decision.model) else None
+        cascade_row = by_model.get(cascade) if cascade is not None else None
+        escalations = cascade_row["ok_calls"] - cascade_row["ok_fallback_calls"] if cascade_row else 0
+        cost_per_call = round(row["cost_usd"] / ok_calls, 6) if ok_calls else None
+        cascade_only = None
+        primary = by_model.get(decision.model)
+        if (
+            cascade is not None
+            and ok_calls
+            and primary is not None
+            and resolve_price_key(cascade, external_rates=True) is not None
+        ):
+            cascade_spend = cascade_row["cost_usd"] - cascade_row["fallback_cost_usd"] if cascade_row else 0.0
+            cascade_only = round(
+                (
+                    aggregate_cost_usd(
+                        model=cascade,
+                        input_tokens=primary["ok_input_tokens"],
+                        output_tokens=primary["ok_output_tokens"],
+                        cache_read_tokens=primary["ok_cache_read_tokens"],
+                        cache_creation_tokens=primary["ok_cache_creation_tokens"],
+                        external_rates=True,
+                    )
+                    + cascade_spend
+                    + row["fallback_cost_usd"]
+                )
+                / ok_calls,
+                6,
+            )
+        if cost_per_call is not None and cascade_only is not None and cost_per_call > cascade_only:
+            warnings.append("cascade_costs_more")
+        warnings.extend(_provider_warnings(workload, decision, ai, statuses, enabled=enabled))
         rows.append(
             {
                 "workload": workload,
                 "purpose": purpose,
                 "model": decision.model,
                 "cascade_model": decision.cascade_model,
+                "fallback_models": list(decision.fallback_models),
                 "source": decision.source,
                 "observed_models": observed,
                 "calls": row["calls"],
+                "ok_calls": ok_calls,
                 "cost_usd": round(row["cost_usd"], 6),
                 "format_failures": row["format_failures"],
+                "escalations": escalations,
+                "escalation_rate": round(escalations / ok_calls, 6) if ok_calls else None,
+                "fallbacks": row["fallbacks"],
+                "fallback_rate": round(row["fallbacks"] / ok_calls, 6) if ok_calls else None,
+                "cost_per_call_usd": cost_per_call,
+                "cascade_only_cost_per_call_usd": cascade_only,
                 "max_input_tokens": row["max_input_tokens"],
                 "warnings": warnings,
+                "provider": decision.provider,
+                "cascade_provider": decision.cascade_provider,
             }
         )
     return rows
@@ -973,7 +1167,8 @@ def llm_routes(
 
     ai = _load_ai_config_or_none() or {}
     enabled = routing_enabled()
-    rows = build_llm_routes(repo.route_stats(since=since), ai, enabled=enabled)
+    statuses = provider_statuses(ai)
+    rows = build_llm_routes(repo.route_stats(since=since), ai, enabled=enabled, statuses=statuses)
 
     log_safe(
         user_id=admin.get("id"),
@@ -988,6 +1183,7 @@ def llm_routes(
         "window": window,
         "tiers": {tier: resolve_tier(tier, ai) for tier in TIERS},
         "routes": rows,
+        "providers": statuses,
     }
 
 
@@ -1006,6 +1202,167 @@ _SHADOW_COUNTS = (
 def _require_model_routing() -> None:
     if not routing_enabled():
         raise HTTPException(status_code=404, detail={"code": "llm_model_routing_disabled", "message": "Not found"})
+
+
+_PREVIEW_WINDOWS = ("7d", "30d")
+
+
+class LlmRoutePreviewResponse(BaseModel):
+    key: str
+    window: str
+    target: str
+    target_model: str
+    calls: int
+    ok_calls: int
+    recorded_cost_usd: float
+    recorded_cost_per_call_usd: float | None
+    estimated_cost_usd: float
+    estimated_cost_per_call_usd: float | None
+    tokens: dict[str, int]
+    cached_input_share: float | None
+    no_prompt_cache: bool
+    unpriced: bool
+    notes: list[str]
+
+
+def _preview_refusal(code: str, message: str) -> HTTPException:
+    return HTTPException(status_code=422, detail={"code": code, "message": message})
+
+
+def _estimated_cost_usd(model: str, mix: dict[str, Any]) -> float:
+    from src.observability.llm_record import TOKEN_KINDS
+
+    columns = [*TOKEN_KINDS, *(f"long_prompt_{kind}" for kind in TOKEN_KINDS)]
+    synchronous: dict[str, Any] = {column: mix[column] - mix[f"batch_{column}"] for column in columns}
+    batched: dict[str, Any] = {column: mix[f"batch_{column}"] for column in columns}
+    return aggregate_cost_usd(model=model, **synchronous, external_rates=True) + aggregate_cost_usd(
+        model=model, **batched, batch=True, external_rates=True
+    )
+
+
+@router.get("/llm-routes/preview", response_model=LlmRoutePreviewResponse)
+def llm_route_preview(
+    key: str = Query(..., max_length=200, description="workload or workload/purpose"),
+    target: str = Query(..., max_length=200, description="a tier (light, standard, heavy) or a model id"),
+    window: str = Query("30d", description="7d|30d"),
+    admin: dict = Depends(require_admin),
+    _switch: None = Depends(_require_model_routing),
+    repo: Any = Depends(_llm_calls_repo),
+):
+    """What one kind of LLM work would have cost on another model: the last ``window`` of its recorded
+    tokens, with their real mix of uncached input, cache writes, cache reads and output, priced at the
+    target model's rates. An estimate, never a measurement. Postgres-backed instances only (typed 501
+    otherwise), and only while the ``llm_model_routing`` switch is on (404 otherwise).
+    """
+    from src.observability.llm_context import COMPLETION_PURPOSE, OWNER_ONLY_PURPOSES, WORKLOADS
+    from src.observability.llm_record import TOKEN_KINDS
+
+    if window not in _PREVIEW_WINDOWS:
+        raise HTTPException(status_code=400, detail=f"window must be one of {list(_PREVIEW_WINDOWS)}")
+    parts = key.split("/")
+    if len(parts) > 2 or any(not part.strip() for part in parts):
+        raise _preview_refusal("bad_key", "a key is a workload or workload/purpose with non-blank parts")
+    workload = parts[0].strip()
+    purpose = parts[1].strip() if len(parts) == 2 else None
+    if workload not in WORKLOADS:
+        raise _preview_refusal("unknown_workload", f"{workload!r} is not a workload an LLM call can be labelled with")
+    if not target.strip():
+        raise _preview_refusal("empty_target", "a target is a tier or a model id")
+    key = route_key(workload, purpose)
+    folded_key = route_key(workload, COMPLETION_PURPOSE)
+    if purpose in OWNER_ONLY_PURPOSES:
+        raise _preview_refusal(
+            "owner_only_purpose",
+            f"{key} is counted under {folded_key} in every aggregate, so it is not previewed on its own",
+        )
+    if not route_followed(key):
+        if key in RESOLVER_PURPOSES:
+            followed = route_key(workload, resolver_purpose(workload, purpose))
+            message = f"{key} takes its model from the route for {followed}; preview {followed} instead"
+        elif key in DERIVED_CALL_SITES:
+            message = f"{key} derives its model from the route of another call and cannot be routed itself"
+        else:
+            message = f"{key} keeps its own model and ignores routes, so a route change cannot change what it costs"
+        raise _preview_refusal("route_not_followed", message)
+
+    ai = _load_ai_config_or_none() or {}
+    target_model = resolve_target(target, ai)
+    price = resolve_price(target_model, external_rates=True)
+    since = datetime.now(UTC) - timedelta(days=_CHAT_COST_WINDOWS[window])
+    routed = {**ai, "routes": {**_string_map(ai, "routes"), key: target}}
+    moved: list[dict[str, Any]] = []
+    left_out: list[dict[str, Any]] = []
+    for row in repo.token_mix(workload=workload, since=since, long_prompt_tokens=price.long_prompt_tokens):
+        (moved if followed_route_key(workload, row["purpose"], routed) == key else left_out).append(row)
+    mix: Counter[str] = Counter()
+    for row in moved:
+        mix.update({column: value for column, value in row.items() if column != "purpose"})
+    tokens = {kind: mix[kind] for kind in TOKEN_KINDS}
+    estimated = _estimated_cost_usd(target_model, mix)
+    ok_calls = mix["ok_calls"]
+    read_input = tokens["input_tokens"] + tokens["cache_read_tokens"] + tokens["cache_creation_tokens"]
+    no_prompt_cache = not price.prompt_cache
+    unpriced = resolve_price_key(target_model, external_rates=True) is None
+
+    notes = [
+        (
+            f"An estimate: the last {window} of this work's tokens priced at {target_model}'s rates; "
+            "it assumes the same tokens on the new model."
+        )
+    ]
+    if no_prompt_cache:
+        notes.append(
+            f"{target_model} does not cache prompts, so the cache reads and cache writes are priced as "
+            "uncached input; a cheaper list price can still cost more."
+        )
+    if unpriced:
+        notes.append(
+            f"{target_model} has no price, so the estimate uses the default price of the most expensive "
+            "general model; add it to ai.prices."
+        )
+    if workload in CLAUDE_ONLY_WORKLOADS and not target_model.startswith("claude-"):
+        notes.append(f"{workload} accepts only Claude models, so a route to {target_model} would be refused.")
+    if purpose is None and left_out:
+        keys = ", ".join(route_key(workload, row["purpose"]) for row in left_out)
+        notes.append(f"Leaves out the calls of {keys}, which take their model from elsewhere.")
+    folded = [
+        route_key(workload, p) for p in sorted(OWNER_ONLY_PURPOSES) if route_key(workload, p) in CALL_SITE_DEFAULTS
+    ]
+    if purpose is None and folded and not route_followed(folded_key):
+        notes.append(
+            f"Also leaves out {', '.join(folded)}, because every aggregate counts its calls under {folded_key}."
+        )
+    borrowed = [row for row in moved if row["purpose"] != purpose]
+    if purpose is not None and borrowed:
+        keys = ", ".join(route_key(workload, row["purpose"]) for row in borrowed)
+        notes.append(f"Also prices the calls of {keys}, which take their model from {key}.")
+    if not mix["calls"]:
+        notes.append("No LLM calls recorded for this work in the window, so there is nothing to price.")
+
+    log_safe(
+        user_id=admin.get("id"),
+        action="usage.llm_routes",
+        params={"window": window, "workload": workload, "calls": mix["calls"]},
+        result="success",
+    )
+
+    return {
+        "key": key,
+        "window": window,
+        "target": target,
+        "target_model": target_model,
+        "calls": mix["calls"],
+        "ok_calls": ok_calls,
+        "recorded_cost_usd": round(mix["cost_usd"], 6),
+        "recorded_cost_per_call_usd": round(mix["cost_usd"] / ok_calls, 6) if ok_calls else None,
+        "estimated_cost_usd": round(estimated, 6),
+        "estimated_cost_per_call_usd": round(estimated / ok_calls, 6) if ok_calls else None,
+        "tokens": tokens,
+        "cached_input_share": round(tokens["cache_read_tokens"] / read_input, 4) if read_input else None,
+        "no_prompt_cache": no_prompt_cache,
+        "unpriced": unpriced,
+        "notes": notes,
+    }
 
 
 def _agent_run_shadows_repo() -> Any:
@@ -1109,8 +1466,10 @@ def llm_calls(
     exact boundary timestamp are never skipped between pages. ``before``
     alone still works (single-column cursor, kept for compatibility).
 
-    Calls made for a person's own memory are listed only to that person;
-    ``llm-cost`` totals include them.
+    Calls made for a person's own memory are listed only to that person, a
+    standing instruction's capture call only to that person and to a viewer
+    who may read that conversation's transcript; ``llm-cost`` totals include
+    them.
     """
     if not any([session_id, turn_id, job_id, user_id]):
         raise HTTPException(status_code=400, detail="one of session_id, turn_id, job_id, user_id is required")
@@ -1121,6 +1480,7 @@ def llm_calls(
         except ValueError:
             raise HTTPException(status_code=400, detail=f"invalid before: {before}")
 
+    viewer = audit_viewer_id(admin)
     rows = repo.list_calls(
         session_id=session_id,
         turn_id=turn_id,
@@ -1129,7 +1489,8 @@ def llm_calls(
         limit=limit,
         before=before_dt,
         before_id=before_id,
-        viewer_user_id=admin.get("id"),
+        viewer_user_id=viewer or None,
+        viewer_reads_transcripts=bool(viewer) and can_read_transcripts(viewer),
     )
     next_before = rows[-1]["created_at"] if rows else None
     next_before_id = rows[-1]["id"] if rows else None

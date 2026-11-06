@@ -1945,6 +1945,7 @@ class TestForcedResync:
                 },
             },
         )
+        FakeIngestor._collection_of["graph:item1"] = "col1"
 
         def handler(request: httpx.Request) -> httpx.Response:
             url = str(request.url)
@@ -11038,12 +11039,12 @@ class TestCancelShardChildrenIsPerJob:
 class TestIngestorDatabaseBound:
     class _RecordingSources:
         def __init__(self) -> None:
-            self.seen: list[int] = []
+            self.seen: list[int | None] = []
 
         def resolve(self, collection_id, stable_id):
             from src import db_pg
 
-            self.seen.append(db_pg._statement_bound_ms.get())
+            self.seen.append(db_pg.statement_budget_ms())
             return None
 
     def _ingestor(self) -> tuple[Any, "TestIngestorDatabaseBound._RecordingSources"]:
@@ -11059,15 +11060,16 @@ class TestIngestorDatabaseBound:
         assert ingestor.rename(collection_id="c", stable_id="graph:1", path="p", filename="f.md") is False
         assert ingestor.delete("c", "graph:1") is False
 
-        assert sources.seen == [7000, 7000]
+        assert len(sources.seen) == 2
+        assert all(v is not None and 6000 < v <= 7000 for v in sources.seen)
 
     def test_ingest_runs_under_the_item_bound(self, monkeypatch):
         from src import db_pg, file_storage
 
-        seen: list[int] = []
+        seen: list[int | None] = []
 
         def _store(*args, **kwargs):
-            seen.append(db_pg._statement_bound_ms.get())
+            seen.append(db_pg.statement_budget_ms())
             raise RuntimeError("stop")
 
         monkeypatch.setattr(crawler, "_item_timeout_seconds", lambda: 9)
@@ -11079,7 +11081,7 @@ class TestIngestorDatabaseBound:
                 collection_id="c", stable_id="graph:1", path="p", filename="f.md", markdown="x", source_sha256="0" * 64
             )
 
-        assert seen == [9000]
+        assert len(seen) == 1 and seen[0] is not None and 8000 < seen[0] <= 9000
 
     def test_a_database_wait_past_the_bound_is_retried_every_run_and_never_doomed(self, crawl_env, monkeypatch):
         import sqlalchemy as sa
@@ -11129,8 +11131,8 @@ class TestIngestorDatabaseBound:
 
         ingestor.delete("c", "graph:1")
 
-        assert sources.seen == [0]
-        assert db_pg._statement_bound_ms.get() == 0
+        assert sources.seen == [None]
+        assert db_pg.statement_budget_ms() is None
 
 
 def _seed_documents(collection_id: str, documents: Dict[str, str]) -> None:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 from pathlib import Path
 from types import ModuleType
 
@@ -143,3 +144,29 @@ def test_leakcheck_counts_a_token_split_across_scan_chunks_once(tmp_path, monkey
     blob.write_bytes(b"x" * 13 + token.encode() + b"y" * 40 + token.encode())
 
     assert guard.leak_counts([blob], [token]) == {str(blob): 2}
+
+
+class _Collector:
+    def __init__(self) -> None:
+        self.rows: list[dict] = []
+
+    def pytest_collection_modifyitems(self, session, config, items) -> None:
+        self.rows = [
+            {"id": item.nodeid, "markers": sorted({mark.name for mark in item.iter_markers()})} for item in items
+        ]
+
+
+def test_remote_fast_is_not_empty_and_spends_no_tokens_browsers_or_volume(monkeypatch):
+    for name in [k for k in os.environ if k.startswith("AGNES_RC_")]:
+        monkeypatch.delenv(name)
+    root = Path(__file__).resolve().parents[1]
+    collector = _Collector()
+    pytest.main(
+        [str(root / "tests" / "remote"), "--collect-only", "-q", "-p", "no:cacheprovider", "-p", "no:xdist"],
+        plugins=[collector],
+    )
+    fast = [row for row in collector.rows if "remote_fast" in row["markers"]]
+
+    assert fast
+    for forbidden in ("llm", "heavy", "ui", "codex", "sadpath", "disposable"):
+        assert [row["id"] for row in fast if forbidden in row["markers"]] == []

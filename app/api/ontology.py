@@ -50,7 +50,7 @@ from src.sharepoint_access.scope import ReadScope
 router = APIRouter(
     prefix="/api/admin/ontology",
     tags=["ontology"],
-    dependencies=[Depends(require_graph_enabled)],
+    dependencies=[Depends(require_admin), Depends(require_graph_enabled)],
 )
 
 # Document text is capped before it reaches the dry-run prompt, same
@@ -110,6 +110,7 @@ class OntologyImportOut(BaseModel):
 class OntologySaveOut(BaseModel):
     model: Dict[str, Any]
     report: str
+    reread_notice: Optional[Dict[str, Any]] = None
 
 
 class OntologyDryRunFact(BaseModel):
@@ -289,7 +290,7 @@ async def save_draft(draft_id: str, user: dict = Depends(require_admin)):
         user,
     )
     await run_in_threadpool(_mark_saved, draft_id, model["slug"])
-    return {"model": model, "report": report.render()}
+    return {"model": model, "report": report.render(), "reread_notice": model.get("reread_notice")}
 
 
 # ---------------------------------------------------------------------------

@@ -1,0 +1,260 @@
+---
+title: "Making files available: what to index and who can read it"
+summary: Best practices for bringing files and SharePoint documents into collections, what indexing does with them, what to leave out, and how to decide who can read them.
+section: Working with data
+order: 12
+---
+
+This page helps you decide how a set of files gets into {{ brand }}: where
+the files belong, what {{ brand }} does with them, which files are worth
+indexing and how to set up who can read them. It applies to files you upload
+and to documents from SharePoint. To connect SharePoint itself, an admin
+follows [Admin guide: connecting SharePoint](/documentation/admin-sharepoint).
+
+## Best practices in short
+
+- **Decide who reads what before you upload.** The collection is the unit of
+  access. Everyone who can read a collection can read every document in it.
+  If two groups must not see the same files, put the files in two
+  collections.
+- **Grants only add up.** There is no "everyone except" rule. To keep a
+  file from one group, put it in a collection that group does not get.
+- **Index what people ask about.** Good candidates are policies, handbooks,
+  contracts, specifications, project documents, meeting notes and decks.
+  Leave out drafts, old versions, duplicates and exports of reports that a
+  system already keeps.
+- **Start small.** Begin with one folder or a few files, ask {{ brand }} the
+  questions people will ask, check the answers and the cited documents, and
+  only then add more.
+- **Prefer a connected source to uploads for documents that change.** An
+  uploaded file stays as it was on the day of the upload. A connected
+  SharePoint folder is read again on the crawl schedule the admin sets.
+- **Do not treat masking as access control.** Anonymizing a SharePoint folder
+  hides e-mail addresses, links and names for everyone equally. It does not
+  decide who can read the folder. Uploaded files are never anonymized; only a SharePoint
+  scope can be.
+
+## Where a file belongs
+
+| You have | Put it in | Why |
+|---|---|---|
+| Documents people will ask questions about (PDF, Word, PowerPoint, text, web pages, e-mails) | A **collection** in the [Library](/library): upload it, or ask an admin to connect the SharePoint folder | {{ brand }} indexes the text, searches it when someone asks and cites the document |
+| A spreadsheet, CSV or JSON file with data | Upload it to a collection too; it becomes a **table** | You get answers by querying it, not by text search. See [Spreadsheets and CSV files as tables](/documentation/finding-data#spreadsheets-and-csv-files-as-tables) |
+| Data that a system already keeps (a CRM, a data warehouse, Keboola) | A **data package**: an admin registers the tables | An exported file is right on the day you export it and wrong a month later, and {{ brand }} cites it with the same confidence either way |
+| A file for one question in one chat | **Attach it to the chat** | It is for that conversation; see [Files in a chat](#files-in-a-chat) |
+| A rule, a definition or a fact the whole organization should know | **Corporate memory** | See [Corporate memory](/documentation/corporate-memory) |
+
+To decide between a collection and a data package, ask: *when this changes,
+who updates it in {{ brand }}?* If a person does, use a collection. If a
+system already knows the new value, register the system as a source. Often
+both are right: the table holds the numbers, and a document in a collection
+says what they mean.
+
+## What indexing does
+
+When a document arrives in a collection, {{ brand }} processes it in the
+background:
+
+1. **Reads the text.** It converts the file to text: PDF, Word, PowerPoint,
+   HTML, e-mail and the other supported types. Images are read by the AI
+   model (**Transcribe images with AI** in Instance settings, on by default;
+   when an admin turns it off, images wait unread).
+2. **Splits the text into chunks** and makes them searchable, both by words
+   and by meaning. The search by meaning runs on the {{ brand }} server and
+   sends no text to an AI provider.
+3. **Answers from it at question time.** When someone asks, the agent
+   searches the collections that person can read and cites the documents it
+   used. Indexing does not train or change the AI model. A document that
+   leaves the collection is no longer found.
+
+Two more things can happen on top of this:
+
+- **Facts for the knowledge graph** (an admin turns it on). {{ brand }} can
+  read SharePoint documents with an AI model and record the people, companies, projects and
+  other entities they mention, with links between them. This is off by
+  default because it costs AI tokens for every document.
+- **Copies on laptops** (automatic). People who use {{ brand }} from Claude
+  Code or Codex get a search copy of the collections they can read when they
+  run `agnes pull`; very large collections are left out. When their access
+  ends, their next `agnes pull` removes the copy.
+
+A document's status in its collection tells you where it is: **Pending**,
+**Processing**, **Indexed**, **Needs review** (no usable text came out of
+the file) or **Rejected** (for example, the file type is not supported, or a
+PDF has no text). See
+[Files and the knowledge graph](/documentation/finding-data#files-and-the-knowledge-graph)
+for what you see on a file's page.
+
+### Which files work
+
+These are the rules for files you upload. SharePoint documents follow the
+crawl's own rules; see
+[Choose what to connect](/documentation/admin-sharepoint#choose-what-to-connect).
+
+- **Documents:** PDF, Word (`.docx`), PowerPoint (`.pptx`), Visio (`.vsdx`),
+  EPUB, HTML, RTF, Markdown, plain text and e-mail (`.eml`; attachments
+  inside an e-mail are skipped).
+- **Data:** CSV, TSV, Excel (`.xlsx`, `.xlsm`), JSON, JSONL and Parquet
+  become tables.
+- **Images:** PNG, JPEG, GIF and WebP.
+- **Archives:** a ZIP file is unpacked, and each supported file inside it
+  becomes its own document (up to 1,000 files and 1 GB unpacked).
+- **Not accepted:** old Office formats (`.doc`, `.xls`) and Outlook `.msg`.
+  Save them as `.docx`, `.xlsx` or `.eml` first.
+- **Size:** up to 100 MB per uploaded file, 20 MB for a file attached in a
+  chat.
+- **Scanned PDFs:** an uploaded PDF that contains only page images has no
+  text to search. When an admin has turned on scan OCR for uploads, an AI
+  model reads the pages and the file is indexed; if reading fails, the file
+  shows **Needs review** with the reason. Otherwise the file is rejected: run
+  it through OCR first (most scanners and PDF tools can add a text layer).
+
+## What to index and what to leave out
+
+Index a document when people will ask questions it answers and when it is
+the version they should rely on. Leave it out when:
+
+- **It is a draft, an old version or a copy.** The agent cannot tell which
+  of two similar documents is the valid one, and it cites both with the same
+  confidence. Keep one current version.
+- **It is an export of data a system keeps.** Register the source instead
+  (see [Where a file belongs](#where-a-file-belongs)).
+- **Some of the people who can read the collection must not see it.** Put
+  it in another collection, or keep it out of {{ brand }}.
+- **It has no readable text,** such as scans without OCR, videos, audio,
+  program files or fonts. The SharePoint crawl skips media and program files
+  on its own.
+- **Nobody will ask about it.** Large dumps of logs or raw records make
+  search slower and answers noisier.
+
+For SharePoint, the same rules decide which folders an admin connects. Pick
+the folders that hold finished, shared documents (policies, a project
+library, a knowledge base), not a whole site with everyone's working files.
+
+## Who can read a file
+
+**A collection you create is private to you** until you share it (an
+instance can be set to share collections that admins create with *Everyone*
+from the start). You, the
+admins and anyone you share it with can read it.
+
+**Share a collection** with its **Share** dialog in the [Library](/library).
+You can share with groups you are a member of and with *Everyone* (every
+account, including people who join later). To share with another team, ask
+an admin. Each group gets one of two levels:
+
+- **Reader** can find, open, search and download the documents.
+- **Editor** can also upload, replace, move and delete them. *Everyone* can
+  only be a Reader.
+
+See [Who can change a shared collection](/documentation/finding-data#who-can-change-a-shared-collection)
+for the details.
+
+A spreadsheet or CSV that becomes a SQL table keeps its table name when you
+move the file to another collection, and the table follows it: people who can
+open the collection the file left lose the table, and people who can open the
+collection it joined get it.
+
+**Share one file** from the file's own page when one more group needs one
+document. Like a collection, a file is shared with groups or *Everyone*, by
+its owner or an admin. This lets them open and download that file. It does not show the
+file in their search results and does not share the rest of the collection.
+Use it for exceptions. If you share many single files, split the collection
+instead.
+
+**Agents** read at most what their owner can read, and an admin's agent does
+not get the admin's access to everything. When someone else uses a shared
+agent, it is also limited to what that person can read. See
+[Agents](/documentation/agents) for how an agent's access is set.
+
+**Admins** can read every collection when they work in the browser. On an
+instance with super admin mode on, only super admins read other people's
+private collections.
+
+**Documents from SharePoint** follow the rule the admin chose for the whole
+instance, called the *read model*:
+
+- **Collection** (the default): everyone who can read the collection can
+  read every document in it, as with uploads. The admin decides by sharing
+  the collection.
+- **Document**: each document is shown only to people who can open it in
+  SharePoint, and who can also read its collection. SharePoint decides.
+
+See [Which read model to choose](/documentation/admin-sharepoint#which-read-model-to-choose).
+
+### Files in a chat
+
+A document or image you attach to a chat is used in that chat. {{ brand }}
+also keeps it in your Library as a private one-file item, so you can search
+it later; nobody else sees it until you share it. A spreadsheet or other data
+file you attach stays in the chat only.
+
+A file the agent saves to the Library, and a document published as an
+artifact, are new copies with their own access. Whoever saves or publishes
+the copy decides who can read it, even when the original came from a
+collection with fewer readers.
+
+## Recipes
+
+**Two teams, separate documents.** Make two collections (or ask the admin to
+connect two SharePoint folders) and share each with its own team's group.
+
+**Everyone can read it.** One collection, shared with *Everyone*.
+
+**One extra group needs one document.** Share that file from its page.
+
+**Let SharePoint decide.** The admin connects the SharePoint folders and
+switches the read model to *Document*. Each collection is shared with
+*Everyone*: people then see exactly the documents SharePoint lets them open.
+Sharing a collection with a narrower group limits it further.
+
+**Names must not be visible to anyone.** The admin turns on **Anonymize** for
+that SharePoint folder. E-mail addresses, links and recognized names are
+replaced before {{ brand }} stores anything. By default names are found by
+patterns, which misses some; an operator can switch to detection by an AI
+model, which finds more and costs AI tokens for every document. Use it
+together with sharing, not instead of it.
+
+**It must never be in {{ brand }}.** Do not upload it, and do not connect its
+SharePoint folder. Content that was never indexed cannot be found.
+
+## Limits to know before you promise anything
+
+- **No exceptions inside a collection.** Access is per collection. A file
+  shared on its own can be opened by more people, never by fewer.
+- **Uploaded files do not follow their original.** A file uploaded from
+  SharePoint by hand keeps the access of the collection you put it in, not
+  its SharePoint permissions, and it does not update.
+- **Laptop copies.** Anyone who can read a collection can have its search
+  copy on their laptop through `agnes pull`. Under the *Document* read model,
+  SharePoint documents are not copied to laptops.
+- **Names are visible.** A person who can read one document of a collection
+  sees the collection's name and description. Do not put confidential
+  information in them.
+- **Two levels of detail in one SharePoint folder** (a full version for one
+  group, a reduced one for others) exist, but an admin can set them up only
+  through the API; there is no screen for it. Prefer two folders.
+- **Documents can contain instructions.** {{ brand }} marks document text as
+  data, not as a request from you, but a language model can still be swayed
+  by what it reads. Read an approval card before you allow it. See
+  [Documents are read as data, not instructions](/documentation/finding-data#documents-are-read-as-data-not-instructions).
+
+## When you cannot see a file
+
+If a collection or a document is missing for you, you most likely have not
+been given access. There is no request button: ask the collection's owner or
+an admin to share it with a group you belong to. Under the *Document* read
+model, a SharePoint document is also hidden when you cannot open it in
+SharePoint, or when you have not signed in to {{ brand }} with your
+Microsoft account yet.
+
+### From the command line (technical)
+
+```bash
+agnes collections create --name "Sales playbooks"    # a new collection, private to you
+agnes collections upload <collection id> playbook.pdf
+agnes collections list                               # the collections you can read
+agnes collections search "<words>"                   # search their text
+agnes admin grant create <group> collection <collection id>               # admin: share as Reader
+agnes admin grant create <group> collection <collection id> --level edit  # admin: share as Editor
+```

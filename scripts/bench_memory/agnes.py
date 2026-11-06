@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import secrets
+import sys
 import threading
 import time
 import uuid
@@ -19,6 +20,8 @@ from scripts.eval.arms import ChatSurface
 
 SIDE_WORKLOADS = frozenset({"auto_title"})
 LEDGER_FLUSH_S = 35.0
+READ_ATTEMPTS = 3
+READ_RETRY_WAIT_S = 10.0
 TOKEN_KINDS = ("calls", "input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens", "cost_usd")
 JOB_TERMINAL = ("done", "failed", "dead", "cancelled")
 CAPTURE_SECTIONS: dict[str, dict[str, Any]] = {
@@ -52,6 +55,12 @@ class Notebook:
     delivered_chars: int
 
 
+def _worth_reading_again(exc: httpx.HTTPError) -> bool:
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code >= 500
+    return isinstance(exc, httpx.TransportError)
+
+
 class Admin:
     def __init__(self, base_url: str, token: str) -> None:
         self.base_url = base_url.rstrip("/")
@@ -61,9 +70,18 @@ class Admin:
         self, method: str, path: str, *, token: str | None = None, timeout: float = 60.0, **kwargs: Any
     ) -> httpx.Response:
         headers = {"Authorization": f"Bearer {token or self.token}"}
-        response = httpx.request(method, f"{self.base_url}{path}", headers=headers, timeout=timeout, **kwargs)
-        response.raise_for_status()
-        return response
+        attempts = READ_ATTEMPTS if method == "GET" else 1
+        for attempt in range(1, attempts + 1):
+            try:
+                response = httpx.request(method, f"{self.base_url}{path}", headers=headers, timeout=timeout, **kwargs)
+                response.raise_for_status()
+                return response
+            except httpx.HTTPError as exc:
+                if attempt == attempts or not _worth_reading_again(exc):
+                    raise
+                print(f"read {path} failed ({exc!r}), attempt {attempt} of {attempts}", file=sys.stderr, flush=True)
+                time.sleep(READ_RETRY_WAIT_S)
+        raise AssertionError("unreachable")
 
     def session_rows(self, session_id: str) -> list[dict]:
         params = {"session_id": session_id, "limit": 1000}
@@ -97,7 +115,14 @@ class Admin:
         reset_url = self.request("POST", f"/api/users/{user_id}/reset-password").json()["reset_url"]
         token = parse_qs(urlparse(reset_url).query)["token"][0]
         form = {"email": email, "token": token, "password": password, "confirm_password": password}
-        httpx.post(f"{self.base_url}/auth/password/reset/confirm", data=form, timeout=60.0, follow_redirects=False)
+        csrf = secrets.token_urlsafe(32)
+        httpx.post(
+            f"{self.base_url}/auth/password/reset/confirm",
+            data=form,
+            headers={"Cookie": f"web_csrf={csrf}", "X-CSRF-Token": csrf},
+            timeout=60.0,
+            follow_redirects=False,
+        )
         login = self.request("POST", "/auth/password/login", json={"email": email, "password": password}).json()
         return str(login["access_token"])
 

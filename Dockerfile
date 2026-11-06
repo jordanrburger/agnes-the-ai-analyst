@@ -179,6 +179,7 @@ ENV RELEASE_CHANNEL=${RELEASE_CHANNEL}
 ENV AGNES_COMMIT_SHA=${AGNES_COMMIT_SHA}
 ENV AGNES_TAG=${AGNES_TAG}
 ENV AGNES_BUILD_TAG=${AGNES_BUILD_TAG}
+LABEL org.opencontainers.image.version=${AGNES_VERSION}
 
 EXPOSE 8000
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]
@@ -221,6 +222,9 @@ COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
 COPY web/patches/ ./patches/
 RUN pnpm install --frozen-lockfile
 COPY web/ ./
+COPY app/web/static/style-custom.css /src/app/web/static/style-custom.css
+COPY app/web/static/css/ /src/app/web/static/css/
+COPY app/web/static/artifacts/fonts/inter/ /src/app/web/static/artifacts/fonts/inter/
 RUN pnpm build
 
 FROM base AS worker

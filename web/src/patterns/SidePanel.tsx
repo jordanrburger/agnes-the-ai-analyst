@@ -2,7 +2,8 @@ import { Button, Sheet, Tooltip, TooltipProvider } from '@keboola/design'
 import { Maximize2, X } from '@keboola/design/icons'
 import { useContext, useEffect, useId, useRef, type ReactNode, type Ref, type UIEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { dialogOpener } from './DialogShell'
+import { AppLink } from './AppLink'
+import { dialogOpener, useDiscardGuard } from './DialogShell'
 import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
 import { InlineSidePanelContext, usePaneHost } from './PaneHost'
 import { spaPortalContainer } from './spaPortalContainer'
@@ -133,9 +134,9 @@ function PanelBar({ bar, close }: { bar?: SidePanelBar; close: ReactNode }) {
             <span aria-hidden className="side-panel__bar-divider" />
             <Tooltip tooltip={bar.fullPage.label} triggerAsChild>
               <Button asChild variant="invisible" size="small">
-                <a href={bar.fullPage.href} aria-label={bar.fullPage.label}>
+                <AppLink href={bar.fullPage.href} aria-label={bar.fullPage.label}>
                   <Maximize2 aria-hidden size={16} />
-                </a>
+                </AppLink>
               </Button>
             </Tooltip>
           </>
@@ -163,6 +164,7 @@ export interface SidePanelProps {
   size?: 'default' | 'wide'
   /** A dialog stacked on the panel is open: Escape belongs to it, so the panel stays. */
   lockEscape?: boolean
+  dirty?: boolean
   docked?: boolean
   tabs?: SidePanelTabs
   bar?: SidePanelBar
@@ -209,7 +211,7 @@ const SCRIM_STYLE = {
 
 function SheetPanel({
   open,
-  onOpenChange,
+  onOpenChange: requestOpenChange,
   title,
   subtitle,
   children,
@@ -225,9 +227,14 @@ function SheetPanel({
   fill = false,
   bodyRef,
   onBodyScroll,
+  dirty,
 }: SidePanelProps) {
   const host = usePaneHost()
   const inline = useContext(InlineSidePanelContext)
+  const guard = useDiscardGuard({ open: open && !inline, dirty })
+  const onOpenChange = (next: boolean) =>
+    next ? requestOpenChange(true) : guard.dismiss(() => requestOpenChange(false))
+  const escapeHeld = lockEscape || guard.asking
   const contained = host !== null
   const paneWidth = useElementWidth(host?.element ?? null)
   const narrowPane = contained && paneWidth > 0 && paneWidth < PANE_NARROW
@@ -239,8 +246,8 @@ function SheetPanel({
   wasOpenRef.current = open
   const contentRef = useRef<HTMLDivElement | null>(null)
   const tooltipEscapeRef = useRef<KeyboardEvent | null>(null)
-  const latestRef = useRef({ onOpenChange, lockEscape })
-  latestRef.current = { onOpenChange, lockEscape }
+  const latestRef = useRef({ onOpenChange, lockEscape: escapeHeld })
+  latestRef.current = { onOpenChange, lockEscape: escapeHeld }
   useEffect(() => {
     if (!open || inline) return
     const onCapture = (event: KeyboardEvent) => {
@@ -295,107 +302,78 @@ function SheetPanel({
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} modal={!contained}>
-      {contained && open && host.element && !narrowPane
-        ? createPortal(
-            <div
-              data-pane-scrim
-              aria-hidden
-              style={SCRIM_STYLE}
-              onClick={() => onOpenChange(false)}
-            />,
-            host.element,
-          )
-        : null}
-      <Sheet.Content
-        ref={contentRef}
-        data-side-panel
-        side="right"
-        container={contained ? (host.element ?? undefined) : spaPortalContainer()}
-        hideOverlay={contained}
-        style={
-          contained
-            ? {
-                position: 'absolute',
-                top: 0,
-                right: 0,
-                bottom: 0,
-                left: 'auto',
-                zIndex: 1,
-                width: narrowPane ? '100%' : CONTAINED_WIDTH[size],
-                maxWidth: 'none',
-                height: '100%',
-                pointerEvents: 'auto',
-              }
-            : PANEL_STYLE[size]
-        }
-        onInteractOutside={(event) => {
-          if (contained) event.preventDefault()
-        }}
-        onEscapeKeyDown={(event) => {
-          if (lockEscape) event.preventDefault()
-          else if (event === tooltipEscapeRef.current) tooltipEscapeRef.current = null
-        }}
-        onOpenAutoFocus={(event) => {
-          if (!tabs && !bar) return
-          event.preventDefault()
-          ;(event.currentTarget as HTMLElement | null)?.focus()
-        }}
-        onCloseAutoFocus={(event) => {
-          event.preventDefault()
-          openerRef.current?.focus()
-        }}
-      >
-        {tabs ? (
-          <>
-            <Sheet.Title visuallyHidden>{title}</Sheet.Title>
-            <TabbedBody
-              tabs={tabs}
-              bar={bar}
-              header={
-                lead ? (
-                  <TabbedLead
-                    lead={lead}
-                    leadEnd={leadEnd}
-                    title={title}
-                    subtitle={subtitle}
-                    flush={flush}
-                    heading={false}
-                  />
-                ) : undefined
-              }
-              close={
-                <Sheet.Close asChild>
-                  <Button variant="invisible" size="small">
-                    <X aria-hidden size={16} />
-                    <span className="tw:sr-only">{closeLabel}</span>
-                  </Button>
-                </Sheet.Close>
-              }
-              body={(content) => (
-                <Sheet.Body
-                  ref={bodyRef}
-                  onScroll={onBodyScroll}
-                  className={[
-                    'side-panel__tabbed-body',
-                    footer ? '' : 'side-panel__body--end',
-                    fill ? 'side-panel__body--fill' : '',
-                  ]
-                    .filter(Boolean)
-                    .join(' ')}
-                >
-                  {content}
-                </Sheet.Body>
-              )}
-            >
-              {children}
-            </TabbedBody>
-          </>
-        ) : (
-          <>
-            {bar && (
-              <PanelBar
+    <>
+      <Sheet open={open} onOpenChange={onOpenChange} modal={!contained}>
+        {contained && open && host.element && !narrowPane
+          ? createPortal(
+              <div
+                data-pane-scrim
+                aria-hidden
+                style={SCRIM_STYLE}
+                onClick={() => onOpenChange(false)}
+              />,
+              host.element,
+            )
+          : null}
+        <Sheet.Content
+          ref={contentRef}
+          data-side-panel
+          side="right"
+          onInputCapture={guard.touch}
+          onSubmitCapture={guard.settle}
+          container={contained ? (host.element ?? undefined) : spaPortalContainer()}
+          hideOverlay={contained}
+          style={
+            contained
+              ? {
+                  position: 'absolute',
+                  top: 0,
+                  right: 0,
+                  bottom: 0,
+                  left: 'auto',
+                  zIndex: 1,
+                  width: narrowPane ? '100%' : CONTAINED_WIDTH[size],
+                  maxWidth: 'none',
+                  height: '100%',
+                  pointerEvents: 'auto',
+                }
+              : PANEL_STYLE[size]
+          }
+          onInteractOutside={(event) => {
+            if (contained) event.preventDefault()
+          }}
+          onEscapeKeyDown={(event) => {
+            if (escapeHeld) event.preventDefault()
+            else if (event === tooltipEscapeRef.current) tooltipEscapeRef.current = null
+          }}
+          onOpenAutoFocus={(event) => {
+            if (!tabs && !bar) return
+            event.preventDefault()
+            ;(event.currentTarget as HTMLElement | null)?.focus()
+          }}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault()
+            openerRef.current?.focus()
+          }}
+        >
+          {tabs ? (
+            <>
+              <Sheet.Title visuallyHidden>{title}</Sheet.Title>
+              <TabbedBody
+                tabs={tabs}
                 bar={bar}
+                header={
+                  lead ? (
+                    <TabbedLead
+                      lead={lead}
+                      leadEnd={leadEnd}
+                      title={title}
+                      subtitle={subtitle}
+                      flush={flush}
+                      heading={false}
+                    />
+                  ) : undefined
+                }
                 close={
                   <Sheet.Close asChild>
                     <Button variant="invisible" size="small">
@@ -404,46 +382,80 @@ function SheetPanel({
                     </Button>
                   </Sheet.Close>
                 }
-              />
-            )}
-            {lead || bar ? (
-              <div className="side-panel__lead" data-flush={flush ? '' : undefined}>
-                {lead}
-                <div className="side-panel__lead-text">
-                  <Sheet.Title className="side-panel__lead-title" title={title}>
-                    {title}
-                  </Sheet.Title>
-                  {subtitle && <div className="side-panel__lead-sub">{subtitle}</div>}
-                </div>
-                {leadEnd && <div className="side-panel__lead-end">{leadEnd}</div>}
-                {!bar && (
-                  <Sheet.Close asChild>
-                    <Button variant="invisible" size="icon-sm">
-                      <X />
-                      <span className="tw:sr-only">{closeLabel}</span>
-                    </Button>
-                  </Sheet.Close>
+                body={(content) => (
+                  <Sheet.Body
+                    ref={bodyRef}
+                    onScroll={onBodyScroll}
+                    className={[
+                      'side-panel__tabbed-body',
+                      footer ? '' : 'side-panel__body--end',
+                      fill ? 'side-panel__body--fill' : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}
+                  >
+                    {content}
+                  </Sheet.Body>
                 )}
-              </div>
-            ) : (
-              <Sheet.Header title={title} description={subtitle} />
-            )}
-            <Sheet.Body
-              ref={bodyRef}
-              onScroll={onBodyScroll}
-              className={
-                [footer ? '' : 'side-panel__body--end', fill ? 'side-panel__body--fill' : '']
-                  .filter(Boolean)
-                  .join(' ') || undefined
-              }
-            >
-              {children}
-            </Sheet.Body>
-          </>
-        )}
-        {footer && <Sheet.Footer>{footer}</Sheet.Footer>}
-      </Sheet.Content>
-    </Sheet>
+              >
+                {children}
+              </TabbedBody>
+            </>
+          ) : (
+            <>
+              {bar && (
+                <PanelBar
+                  bar={bar}
+                  close={
+                    <Sheet.Close asChild>
+                      <Button variant="invisible" size="small">
+                        <X aria-hidden size={16} />
+                        <span className="tw:sr-only">{closeLabel}</span>
+                      </Button>
+                    </Sheet.Close>
+                  }
+                />
+              )}
+              {lead || bar ? (
+                <div className="side-panel__lead" data-flush={flush ? '' : undefined}>
+                  {lead}
+                  <div className="side-panel__lead-text">
+                    <Sheet.Title className="side-panel__lead-title" title={title}>
+                      {title}
+                    </Sheet.Title>
+                    {subtitle && <div className="side-panel__lead-sub">{subtitle}</div>}
+                  </div>
+                  {leadEnd && <div className="side-panel__lead-end">{leadEnd}</div>}
+                  {!bar && (
+                    <Sheet.Close asChild>
+                      <Button variant="invisible" size="icon-sm">
+                        <X />
+                        <span className="tw:sr-only">{closeLabel}</span>
+                      </Button>
+                    </Sheet.Close>
+                  )}
+                </div>
+              ) : (
+                <Sheet.Header title={title} description={subtitle} />
+              )}
+              <Sheet.Body
+                ref={bodyRef}
+                onScroll={onBodyScroll}
+                className={
+                  [footer ? '' : 'side-panel__body--end', fill ? 'side-panel__body--fill' : '']
+                    .filter(Boolean)
+                    .join(' ') || undefined
+                }
+              >
+                {children}
+              </Sheet.Body>
+            </>
+          )}
+          {footer && <Sheet.Footer onClickCapture={guard.settle}>{footer}</Sheet.Footer>}
+        </Sheet.Content>
+      </Sheet>
+      {guard.prompt}
+    </>
   )
 }
 

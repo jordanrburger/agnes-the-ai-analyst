@@ -101,11 +101,12 @@
     var panel = opts.panel;
     if (!root || !trigger || !panel) return null;
 
+    var openedByPointer = false;
     var surface = {
       isOpen: function () {
         return trigger.getAttribute("aria-expanded") === "true";
       },
-      open: function () { setOpen(true, true); },
+      open: function () { openedByPointer = false; setOpen(true, true); },
       close: function (restoreFocus) { setOpen(false, restoreFocus !== false); },
     };
 
@@ -142,7 +143,15 @@
         // put focus where the user aimed it, and a route change is leaving the
         // page — stealing focus in either case is the bug app.js's own Escape
         // handler was narrowed to avoid.
-        if (restoreFocus && trigger.isConnected) trigger.focus();
+        if (restoreFocus && trigger.isConnected && !openedByPointer) {
+          trigger.focus();
+        } else if (restoreFocus && trigger.isConnected) {
+          trigger.setAttribute("data-quiet-focus", "");
+          trigger.addEventListener("blur", function () {
+            trigger.removeAttribute("data-quiet-focus");
+          }, { once: true });
+          trigger.focus({ focusVisible: false });
+        }
         if (typeof surface.onClosed === "function") surface.onClosed();
       }
     }
@@ -162,6 +171,7 @@
       // the rail is collapsed the click opens the flyout instead of navigating.
       e.preventDefault();
       e.stopPropagation();
+      if (!surface.isOpen()) openedByPointer = e.detail > 0;
       setOpen(!surface.isOpen(), true);
     });
 
@@ -533,13 +543,6 @@
       roving: true,
     });
 
-    wire({
-      root: document.getElementById("railDocsMenu"),
-      trigger: document.getElementById("railDocsTrigger"),
-      panel: document.getElementById("railDocsPanel"),
-      roving: true,
-    });
-
     /* ── The account menu ──
      * `data-rail-menu-wired` is on the wrapper in _app_rail.html; see the
      * header for why it is authored there rather than set from here. */
@@ -705,11 +708,17 @@
     }
   }
 
+  var unreadHeld = false;
+
+  function holdUnreadRefresh(held) {
+    unreadHeld = !!held;
+  }
+
   function wireUnreadRefresh(win, doc) {
     if (!doc.getElementById("nav-notifications")) return;
     var inFlight = false;
     function refresh() {
-      if (inFlight || doc.visibilityState === "hidden") return;
+      if (unreadHeld || inFlight || doc.visibilityState === "hidden") return;
       inFlight = true;
       win.fetch("/api/notifications/unread-count", { credentials: "same-origin", headers: { Accept: "application/json" } })
         .then(function (r) { return r.ok ? r.json() : null; })
@@ -725,7 +734,7 @@
     win.setInterval(refresh, UNREAD_REFRESH_MS);
   }
 
-  window.AgnesRailUnread = { sync: syncUnreadBadge, wire: wireUnreadRefresh, label: bellLabel };
+  window.AgnesRailUnread = { sync: syncUnreadBadge, wire: wireUnreadRefresh, label: bellLabel, hold: holdUnreadRefresh };
 
   function wireAgentUnreadDot() {
     var toggle = document.getElementById("rail-collapse-toggle");
