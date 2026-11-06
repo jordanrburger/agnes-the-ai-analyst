@@ -9327,6 +9327,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "answers op rebind. Takes effect on the next reply."
             ),
         },
+        "memory_defined_term_guard": {
+            "kind": "bool",
+            "default": _flag_default("features", "memory_defined_term_guard", False),
+            "hint": (
+                "Knowledge naming an agreed metric or glossary term waits for a person, is not proposed to everyone, "
+                "and is offered to the metric's owner as a suggested change. OFF by default. Takes effect on the "
+                "next run of the improvement agent."
+            ),
+        },
         "memory_group_scoped_knowledge": {
             "kind": "bool",
             "default": _flag_default("features", "memory_group_scoped_knowledge", False),

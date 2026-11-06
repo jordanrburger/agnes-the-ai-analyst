@@ -3681,6 +3681,15 @@ FIELDS: dict[str, _Field] = {
         "such as data rooms, and an admin can remove the facts those folders already produced. Off by default.",
         "control": "toggle",
     },
+    "features.memory_defined_term_guard": {
+        "label": "Keep changes to agreed definitions out of automatic approval",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Knowledge naming an agreed metric or glossary term waits for a person, is not proposed to everyone, "
+        "and is offered to the metric's owner as a suggested change. Off by default.",
+        "control": "toggle",
+    },
     "features.memory_group_scoped_knowledge": {
         "label": "Let groups keep their own knowledge",
         "area": "knowledge",
