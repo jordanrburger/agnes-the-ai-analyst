@@ -112,6 +112,7 @@ if [ "${1:-}" = "compose" ]; then
             exit 0
             ;;
         run)
+            echo "migration-output-marker"
             exit "${FAKE_MIGRATE_RC:-0}"
             ;;
         ps)
@@ -1059,7 +1060,7 @@ marker="$tmp/opt/agnes/.agnes-premigrate-failed"
 
 run_premigrate_tick env FAKE_MIGRATE_RC=1
 [ "$rc" -ne 0 ] || fail "P1: a failed pre-migration must end the tick non-zero"
-grep -qF "docker compose run --rm --no-deps -T migrate" "$transcript" \
+grep -qF "docker compose run --rm -T migrate" "$transcript" \
     || fail "P1: the new image must be pre-migrated in a one-off migrate container"
 grep -qF "docker compose up -d" "$transcript" \
     && fail "P1: a failed pre-migration must not recreate any container"
@@ -1067,6 +1068,10 @@ grep -q "curl-called" "$curl_called_file" \
     || fail "P1: a failed pre-migration must alert"
 [ "$(cat "$marker" 2>/dev/null)" = "sha256:newimage000" ] \
     || fail "P1: the failed image id must be recorded"
+grep -q "migration-output-marker" "$transcript" \
+    && fail "P1: the migration output must stay out of the tick log and the alert"
+[ -f "$tmp/opt/agnes/.agnes-premigrate-failed.log" ] \
+    || fail "P1: the migration output must be kept on the VM"
 
 run_premigrate_tick env FAKE_MIGRATE_RC=0
 grep -qF "docker compose run" "$transcript" \
@@ -1077,7 +1082,7 @@ grep -q "curl-called" "$curl_called_file" \
     && fail "P2: a held image must not alert again"
 
 run_premigrate_tick env FAKE_MIGRATE_RC=0 FAKE_TAG_ID=sha256:fixedimage000
-grep -qF "docker compose run --rm --no-deps -T migrate" "$transcript" \
+grep -qF "docker compose run --rm -T migrate" "$transcript" \
     || fail "P3: a new image must be pre-migrated again"
 grep -qF "docker compose up -d" "$transcript" \
     || fail "P3: a successful pre-migration must go on to the recreate"
