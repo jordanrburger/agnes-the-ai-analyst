@@ -685,11 +685,12 @@ def identity_problems(build: SavedBuild, fixture: Fixture, driver: Any) -> list[
     wanted_edges = expected_edge_counts(build.extracted)
     if seen_edges != wanted_edges:
         problems.append(f"the stack's edge types are {seen_edges}, the saved build says {wanted_edges}")
-    named = expected_ids(build.extracted, audience_of, None, endpoints_need_a_claim=False)
-    for name, wanted in sorted(expected_ids(build.extracted, audience_of, None).items()):
+    claimed = expected_ids(build.extracted, audience_of, None)
+    for name, named in sorted(expected_ids(build.extracted, audience_of, None, endpoints_need_a_claim=False).items()):
+        wanted = claimed.get(name, set())
         body = driver.call("POST", "/api/graph/search", json={"type": name, "limit": IDENTITY_SEARCH_LIMIT})
         rows = [set(map(str, subject.get("aliases") or [])) for subject in body.get("subjects") or []]
-        foreign = sorted(str(sorted(aliases)) for aliases in rows if not aliases & named.get(name, set()))
+        foreign = sorted(str(sorted(aliases)) for aliases in rows if not aliases & named)
         if foreign:
             problems.append(f"the stack holds {name} facts not in the saved build: {', '.join(foreign[:5])}")
         absent = sorted(wanted - set().union(*rows)) if not body.get("limit_applied") else []
