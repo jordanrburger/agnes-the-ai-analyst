@@ -108,7 +108,7 @@ if [ "${1:-}" = "compose" ]; then
             else
                 printf 'app\nscheduler\n'
             fi
-            [ "${FAKE_HAS_MIGRATE:-0}" = "1" ] && printf 'migrate\n'
+            [ "${FAKE_HAS_MIGRATE:-0}" = "1" ] && printf 'migrate\npostgres\n'
             exit 0
             ;;
         run)
@@ -1060,9 +1060,11 @@ marker="$tmp/opt/agnes/.agnes-premigrate-failed"
 
 run_premigrate_tick env FAKE_MIGRATE_RC=1
 [ "$rc" -ne 0 ] || fail "P1: a failed pre-migration must end the tick non-zero"
-grep -qF "docker compose run --rm -T migrate" "$transcript" \
+grep -qF "docker compose run --rm --no-deps -T migrate" "$transcript" \
     || fail "P1: the new image must be pre-migrated in a one-off migrate container"
-grep -qF "docker compose up -d" "$transcript" \
+grep -qF "docker compose up -d --no-recreate --wait postgres" "$transcript" \
+    || fail "P1: Postgres must be brought up without recreating it before the pre-migration"
+grep -E "^docker compose up -d( |$)" "$transcript" | grep -vF -- "--no-recreate --wait postgres" | grep -q . \
     && fail "P1: a failed pre-migration must not recreate any container"
 grep -q "curl-called" "$curl_called_file" \
     || fail "P1: a failed pre-migration must alert"
@@ -1082,7 +1084,7 @@ grep -q "curl-called" "$curl_called_file" \
     && fail "P2: a held image must not alert again"
 
 run_premigrate_tick env FAKE_MIGRATE_RC=0 FAKE_TAG_ID=sha256:fixedimage000
-grep -qF "docker compose run --rm -T migrate" "$transcript" \
+grep -qF "docker compose run --rm --no-deps -T migrate" "$transcript" \
     || fail "P3: a new image must be pre-migrated again"
 grep -qF "docker compose up -d" "$transcript" \
     || fail "P3: a successful pre-migration must go on to the recreate"

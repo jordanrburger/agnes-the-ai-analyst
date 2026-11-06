@@ -1001,13 +1001,18 @@ recreate_role_split() {
 # like the original probe: being stuck on a wedged previous version is
 # worse than interrupting a hypothetical sync.
 premigrate_new_image() {
-    [ -n "$RUNNING_CID" ] || return 0
-    docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} config --services 2>/dev/null | grep -qx migrate || return 0
+    [ -n "$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} ps -q 2>/dev/null | head -1)" ] || return 0
+    local services
+    services=$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} config --services 2>/dev/null || true)
+    grep -qx migrate <<<"$services" || return 0
     if [ "$(cat "$PREMIGRATE_FAILED_MARKER" 2>/dev/null || true)" = "$TAG_ID" ]; then
         echo "$(date): pre-migration of $IMAGE ($TAG_ID) failed on an earlier tick - holding the running stack until a new image arrives"
         return 1
     fi
-    if (umask 077 && docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} run --rm -T migrate >"$PREMIGRATE_LOG" 2>&1); then
+    if grep -qx postgres <<<"$services"; then
+        docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d --no-recreate --wait postgres >/dev/null 2>&1 || true
+    fi
+    if (umask 077 && docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} run --rm --no-deps -T migrate >"$PREMIGRATE_LOG" 2>&1); then
         rm -f "$PREMIGRATE_FAILED_MARKER" "$PREMIGRATE_LOG"
         return 0
     fi
