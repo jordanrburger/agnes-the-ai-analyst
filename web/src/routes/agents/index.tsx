@@ -709,7 +709,15 @@ function AgentsRoute() {
   }
   const openRunDetails = (runId: string, inChat = false) => {
     if (!openAgent) return
-    if (inlineOutput || (inChat && runReadingOn() && !isRecipient(openAgent))) {
+    const panelRuns = !inlineOutput || isRecipient(openAgent)
+    if (!inChat && !panelRuns) {
+      toast(
+        "This run isn't in the chat. Its report is under History on the agent's schedules.",
+        'info',
+      )
+      return
+    }
+    if (inChat && (!panelRuns || (runReadingOn() && !isRecipient(openAgent)))) {
       setDetail(null)
       setShownRun((current) => ({ id: runId, n: current?.n ?? 0 }))
       setSearch({ run: runId })
@@ -717,7 +725,7 @@ function AgentsRoute() {
       if (search.run === runId) setSearch({ run: undefined })
       setDetail({ agentId: openAgent.id, runId })
     }
-    if (!inlineOutput) agentPanel.set(true)
+    if (panelRuns) agentPanel.set(true)
   }
   useRailHold(openAgent !== null && !nextLook)
   useRailAgentCount(agents ? agents.length : null)
@@ -1306,7 +1314,7 @@ function AgentsRoute() {
         onClearRun={() => setSearch({ run: undefined })}
         onDuplicate={() => duplicate.mutate(openAgent)}
         duplicating={duplicate.isPending}
-        runsTab={!inlineOutput}
+        runsTab={!inlineOutput || isRecipient(openAgent)}
         onManageSchedules={() =>
           void navigate({
             to: '/agents/build',

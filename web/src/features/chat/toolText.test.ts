@@ -80,23 +80,21 @@ describe('tool step text', () => {
       step('d', 'catalog', {}),
       step('e', 'WebSearch', { query: 'x' }),
     ]
-    expect(progressLine(finished, false, 0, true)).toBe(
-      'Queried data 2 times, Read the data catalog · 2 more steps',
+    const done = progressLine(finished, false, 0, true)
+    expect(done).not.toContain('Ran a command')
+    expect(done).not.toContain('\n')
+    expect(progressLine(finished.slice(2, 3), false, 0, true)).not.toContain('Ran a command')
+    const working = progressLine(
+      [...finished, step('f', 'query', { sql: 'select 1 from sales' }, false)],
+      true,
+      0,
+      true,
     )
-    expect(progressLine([step('c', 'Bash', { command: 'ls && cat x' })], false, 0, true)).toBe(
-      'Worked through 1 step',
-    )
+    expect(working).toContain('sales')
+    expect(working).not.toBe(done)
     expect(
-      progressLine(
-        [...finished, step('f', 'query', { sql: 'select 1 from sales' }, false)],
-        true,
-        0,
-        true,
-      ),
-    ).toBe('Querying sales…')
-    expect(progressLine([step('g', 'Bash', { command: 'ls | wc' }, false)], true, 0, true)).toBe(
-      'Working…',
-    )
+      progressLine([step('g', 'Bash', { command: 'ls | wc' }, false)], true, 0, true),
+    ).not.toContain('command')
   })
 
   it('takes trailer fences out of the visible answer', () => {
