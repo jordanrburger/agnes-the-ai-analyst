@@ -75,7 +75,7 @@ def _rows():
 
 
 def test_edge_listing_holds_only_read_only_allowlisted_tools(seeded_app, edge_config):
-    mcp, listing = _build()
+    _mcp, listing = _build()
     reset = _as_client(edge.EDGE_CLIENT_ID)
     try:
         assert [t.name for t in asyncio.run(listing())] == ["read_thing"]

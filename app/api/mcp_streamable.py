@@ -57,7 +57,6 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.api.mcp.client_name_capture import McpClientNameCapture
 from app.api.mcp.foundation_tools import MCP_MAX_REQUEST_BODY_SIZE, SERVER_INSTRUCTIONS, register_foundation_tools
-from app.auth.mcp_edge_identity import STATE_KEY as EDGE_STATE_KEY
 from app.auth.mcp_edge_identity import (
     MAX_ASSERTION_BYTES,
     EdgeAssertionError,
@@ -67,6 +66,7 @@ from app.auth.mcp_edge_identity import (
     user_for_claims,
     verify_assertion,
 )
+from app.auth.mcp_edge_identity import STATE_KEY as EDGE_STATE_KEY
 from app.auth.mcp_edge_identity import active_config as edge_active_config
 from app.auth.mcp_oauth import MCP_OAUTH_DEFAULT_SCOPES, AgnesMCPOAuthProvider
 from app.auth.public_url import (
