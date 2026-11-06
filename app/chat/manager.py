@@ -2021,20 +2021,26 @@ class ChatManager:
 
         frame.pop("cost_usd", None)
         frame.pop("cost_complete", None)
+        current_turn_id = _executing_turn_id(live)
+        is_routed_turn = current_turn_id in live.copilot_routed_turns
         routed = None
         try:
-            if _executing_turn_id(live) in live.copilot_routed_turns:
-                routed = routed_turn_usage(live.chat_id, _executing_turn_id(live) or "")
+            if is_routed_turn:
+                routed = routed_turn_usage(live.chat_id, current_turn_id or "")
         except Exception:
             logger.warning("Routed usage unavailable for %s", live.chat_id, exc_info=True)
-            if _executing_turn_id(live) in live.copilot_routed_turns:
+            if is_routed_turn:
                 frame.update(model="routed", cost_usd=None, cost_complete=False)
-        timing = drain_turn_timing(live.chat_id)
+        timing = drain_turn_timing(live.chat_id, turn_id=current_turn_id)
+        if timing is None and current_turn_id is not None and not is_routed_turn:
+            timing = drain_turn_timing(live.chat_id)
         if timing is not None and frame.get("llm_calls") is None:
             frame["llm_calls"] = timing["llm_calls"]
             frame["llm_duration_ms"] = timing["llm_duration_ms"]
             frame["llm_ttfb_ms"] = timing["llm_ttfb_ms"]
-        drained = drain_turn_usage(live.chat_id)
+        drained = drain_turn_usage(live.chat_id, turn_id=current_turn_id)
+        if drained is None and current_turn_id is not None and not is_routed_turn:
+            drained = drain_turn_usage(live.chat_id)
         if routed is not None:
             usage = routed["usage"]
             for frame_key, usage_key in (

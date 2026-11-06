@@ -2780,6 +2780,7 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
         clear_token_cache()
 
     ctype = resp.headers.get("content-type", "")
+    usage_turn_id = completion_context.turn_id if completion_context is not None else None
     if 200 <= resp.status_code < 300 and ctype.startswith("text/event-stream"):
         # A 2xx forward clears any stale credential diagnostic — the health
         # recorder only reads the status on the success path, so it is safe
@@ -2894,7 +2895,7 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
                                 }
                             )
                         if usage and turn_session_id:
-                            add_turn_usage(turn_session_id, usage)
+                            add_turn_usage(turn_session_id, usage, turn_id=usage_turn_id)
                     except Exception:
                         logger.exception(
                             "llm usage recording failed for agent %s (stream already forwarded)",
@@ -2946,7 +2947,10 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
                     # The partial usage above is still recorded: tokens
                     # were spent either way, time was not fully measured.
                     _record_completion_timing(
-                        turn_session_id, forward_started, state["first_byte_at"] or upstream_head_at
+                        turn_session_id,
+                        forward_started,
+                        state["first_byte_at"] or upstream_head_at,
+                        turn_id=usage_turn_id,
                     )
                 if otel_span is not None:
                     _otel.end_completion_span(
@@ -3022,11 +3026,11 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
     # span) — the same figures, by construction.
     usage = parse_usage(resp.content, ctype) if resp.status_code == 200 else None
     if turn_session_id and resp.status_code == 200:
-        _record_completion_timing(turn_session_id, forward_started, upstream_head_at)
+        _record_completion_timing(turn_session_id, forward_started, upstream_head_at, turn_id=usage_turn_id)
     if (agent_row is not None or turn_session_id is not None) and resp.status_code == 200:
         try:
             if usage and turn_session_id:
-                add_turn_usage(turn_session_id, usage)
+                add_turn_usage(turn_session_id, usage, turn_id=usage_turn_id)
             if usage and agent_row is not None:
                 usage_accumulator.add(
                     {
@@ -3158,7 +3162,9 @@ def _log_upstream_client_error(resp: httpx.Response, *, upstream: str, path: str
         logger.debug("broker: could not log the upstream error body", exc_info=True)
 
 
-def _record_completion_timing(session_id: str, started: float, first_byte_at: float) -> None:
+def _record_completion_timing(
+    session_id: str, started: float, first_byte_at: float, *, turn_id: str | None = None
+) -> None:
     """Hand one 2xx completion's wall time and first-byte latency to the
     session's turn counters (``app/chat/turn_usage.py``), where ChatManager
     sums them per turn onto the assistant message. ``started`` /
@@ -3169,6 +3175,7 @@ def _record_completion_timing(session_id: str, started: float, first_byte_at: fl
         session_id,
         duration_ms=int((now - started) * 1000),
         ttfb_ms=int((first_byte_at - started) * 1000),
+        turn_id=turn_id,
     )
 
 
