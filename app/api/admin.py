@@ -9130,9 +9130,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "grok_bot_skills", False),
             "hint": (
-                "On a Grok Bot computer, agnes update copies the skills of the person's "
-                "marketplace plugins into the Bot's own skill folder and keeps them current. "
-                "OFF by default: nothing is written there. The CLI learns the value from the "
+                "Rollout gate for Grok Bot: shows its tile and setup prompt on Home. A Bot copies "
+                "skills only when set up with the Copy my skills into the Bot option. "
+                "OFF by default: no tile and nothing is written. The CLI learns the value from the "
                 "X-Agnes-Accepts header on its next agnes update."
             ),
         },

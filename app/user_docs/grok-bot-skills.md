@@ -49,8 +49,11 @@ Ask your Bot to run these in its shell, with the one-time code from the Home pro
 ```bash
 curl -fsSL {{ server_url }}/cli/install.sh | bash
 mkdir -p ~/agnes && cd ~/agnes && agnes init --server-url {{ server_url }} --setup-code <CODE>
+mkdir -p ~/.agnes && touch ~/.agnes/grok-bot-skills
 agnes update
 ```
+
+The `touch` line opts the Bot in to skills; leave it out for a Bot that should only get your data.
 
 `agnes init` creates the workspace folder once; afterwards `agnes update` works from any folder.
 

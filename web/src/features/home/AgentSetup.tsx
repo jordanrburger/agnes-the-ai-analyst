@@ -278,7 +278,7 @@ export function AgentSetup({
             />
             <div className="tw:flex tw:flex-wrap tw:items-start tw:gap-2">
               <CopyValue
-                key={`${generation}-${agentId}-${chosenFolder}`}
+                key={`${generation}-${agentId}-${chosenFolder}-${skills}`}
                 label="Copy"
                 pendingLabel="Getting a setup code…"
                 obtain={async () => promptText(await ensureCode())}
