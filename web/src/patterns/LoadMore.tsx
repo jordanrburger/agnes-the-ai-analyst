@@ -1,6 +1,5 @@
 import { Button } from '@keboola/design'
-
-const count = new Intl.NumberFormat()
+import { formatNumber } from './numberFormat'
 
 export interface LoadMoreProps {
   hasMore: boolean
@@ -24,7 +23,7 @@ export function LoadMore({
     <div className="load-more">
       {shown ? (
         <span className="load-more__shown" role="status">
-          {`${count.format(shown.count)}${shown.noun ? ` ${shown.noun}` : ''} shown`}
+          {`${formatNumber(shown.count)}${shown.noun ? ` ${shown.noun}` : ''} shown`}
         </span>
       ) : null}
       {hasMore ? (

@@ -7,6 +7,7 @@ import { authorizeHref, ConnectLink } from './ConnectionCard'
 import { accessText, connectedMembers, type ToolItem } from './model'
 import { Popularity } from './Popularity'
 import { sourceConnectHref } from './SourceCredentialCard'
+import { pluralize } from '../../patterns/pluralize'
 
 export const toolHref = (key: string) => `/settings/connections?tool=${encodeURIComponent(key)}`
 
@@ -66,11 +67,7 @@ function CardStatus({ item }: { item: ToolItem }) {
     <span className="tw:flex tw:min-w-0 tw:flex-wrap tw:items-center tw:gap-1.5">
       {item.anyExpired && <SignInStatus state="expired" />}
       {item.reason && <span>{item.reason}</span>}
-      {projects > 0 && (
-        <span>
-          {projects} {projects === 1 ? 'project' : 'projects'} connected
-        </span>
-      )}
+      {projects > 0 && <span>{pluralize(projects, 'project')} connected</span>}
       {item.popular && (
         <Badge variant="pill" color="blue-inverse">
           Popular

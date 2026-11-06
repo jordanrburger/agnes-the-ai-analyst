@@ -1794,6 +1794,15 @@ class AgentRunsPgRepository:
             )
         return [d for d in (_decode(r) for r in rows) if d is not None]
 
+    def count_succeeded_since(self, since: datetime, owner_user_id: str | None = None) -> int:
+        where = "status = 'succeeded' AND report_kind IS DISTINCT FROM 'question' AND finished_at >= :since"
+        params: dict[str, Any] = {"since": since}
+        if owner_user_id is not None:
+            where += " AND owner_user_id = :o"
+            params["o"] = owner_user_id
+        with self._engine.connect() as conn:
+            return int(conn.execute(sa.text(f"SELECT COUNT(*) FROM agent_runs WHERE {where}"), params).scalar() or 0)
+
     def count_runs_by_schedule(self, owner_user_id: str) -> dict[str, int]:
         """``{schedule_id: runs recorded}`` for this owner, one query.
 

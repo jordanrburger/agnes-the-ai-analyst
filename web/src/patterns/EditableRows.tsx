@@ -5,6 +5,7 @@ import './patterns.css'
 import { Segmented } from './Segmented'
 import { QuietActions, type RowActionsProp } from './IndexBody'
 import { StateView } from './StateView'
+import { pluralize } from './pluralize'
 
 export type RowValues = Readonly<Record<string, string>>
 
@@ -480,9 +481,7 @@ export function EditableRows<R>({
       )}
       {addButton}
       {onSubmit && invalid > 0 && (
-        <Alert variant="error">
-          {invalid === 1 ? 'Fix 1 field before saving.' : `Fix ${invalid} fields before saving.`}
-        </Alert>
+        <Alert variant="error">{`Fix ${pluralize(invalid, 'field')} before saving.`}</Alert>
       )}
       {submitError && <Alert variant="error">{submitError}</Alert>}
       {onSubmit && (

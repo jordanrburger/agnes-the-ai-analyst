@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Alert, AuthLayout, Button, Link } from '@keboola/design'
 import { useState } from 'react'
 import { UrlTabs } from '../../patterns'
@@ -25,7 +26,7 @@ export function PasswordLoginPage({
   const [email, setEmail] = useState('')
   return (
     <AuthLayout>
-      <AuthLayout.Content>
+      <div className="tw:flex tw:min-h-0 tw:w-full tw:flex-1 tw:flex-col tw:gap-6">
         <LoginCard>
           {googleUrl ? (
             <LoginHeading
@@ -72,15 +73,15 @@ export function PasswordLoginPage({
             <>
               <Divider />
               <Button asChild block variant="secondary">
-                <a href={googleUrl}>
+                <AppLink href={googleUrl}>
                   <GoogleIcon />
                   Internal user? Sign in with Google
-                </a>
+                </AppLink>
               </Button>
             </>
           ) : null}
         </LoginCard>
-      </AuthLayout.Content>
+      </div>
     </AuthLayout>
   )
 }

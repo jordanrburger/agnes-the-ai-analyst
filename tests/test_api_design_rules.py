@@ -172,6 +172,8 @@ _VERB_PATH_ALLOWLIST = frozenset(
         # a single addressable resource.
         "/api/admin/graph/stats/rebuild",
         "/api/admin/graph/alias-provenance/rebuild",
+        "/api/admin/graph/records/reconcile",
+        "/api/admin/graph/records/remove",
         # Store submission rescan — re-runs guardrail scan on an existing submission
         "/api/admin/store/submissions/{submission_id}/rescan",
         # Telemetry export — GET because it streams a report, not a resource collection
@@ -191,6 +193,8 @@ _VERB_PATH_ALLOWLIST = frozenset(
         # on a sub-resource (mirrors the allowlisted marketplace /sync action).
         "/api/marketplaces/{marketplace_id}/plugins/{plugin_name}/disable",
         "/api/marketplaces/{marketplace_id}/plugins/{plugin_name}/enable",
+        "/api/v1/chat-channels/{channel_id}/contributions/{contribution_id}/approve",
+        "/api/v1/chat-channels/{channel_id}/contributions/{contribution_id}/reject",
     }
 )
 
@@ -302,6 +306,7 @@ _CREATOR_POST_ALLOWLIST = frozenset(
         # resource id a client would GET back) since before this rule
         # existed. GET on the same path lists the caller's own uploads.
         "/api/chat/uploads",
+        "/api/admin/semantic-coverage/drafter-access",
         # Config upserts — update existing config, not create a new resource
         "/api/admin/server-config",
         "/api/sync/settings",
@@ -322,6 +327,7 @@ _CREATOR_POST_ALLOWLIST = frozenset(
         "/api/admin/sessions/views",
         # Auth flows — 200 is conventional for token/session responses
         "/auth/email/verify",
+        "/auth/email/verify/confirm",
         "/auth/password/reset",
         "/auth/password/setup",
         # Self-serve password change (B6) — mutates the caller's own

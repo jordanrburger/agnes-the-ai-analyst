@@ -35,10 +35,17 @@ _PUBLISH_SUFFIX = "/publish"
 _PUBLISH_OVERHEAD = 256 * 1024
 
 
+def _is_asset_upload(path: str) -> bool:
+    parts = path.split("/")
+    return len(parts) == 5 and parts[:3] == ["", "api", "artifacts"] and parts[4] == "assets"
+
+
 def _body_cap(path: str = "") -> int:
     from app.instance_config import artifacts_limits
 
     limits = artifacts_limits()
+    if _is_asset_upload(path):
+        return int(limits["max_asset_bytes"])
     if path.startswith(_WORKING_COPY_PREFIX + "/") and path.endswith(_PUBLISH_SUFFIX):
         return MAX_BASE64_CHARS + _PUBLISH_OVERHEAD
     if path == _WORKING_COPY_PREFIX or path.startswith(_WORKING_COPY_PREFIX + "/"):
@@ -69,7 +76,7 @@ class ArtifactsBodyLimitMiddleware:
                 except ValueError:
                     declared = 0
                 if declared > cap:
-                    await self._refuse(send, cap)
+                    await self._refuse(send, cap, path)
                     return
                 break
 
@@ -89,7 +96,7 @@ class ArtifactsBodyLimitMiddleware:
                 # app with a disconnect; whatever it sends afterwards is
                 # dropped by `guarded_send`.
                 refused = True
-                await self._refuse(send, cap)
+                await self._refuse(send, cap, path)
                 return {"type": "http.disconnect"}
             return message
 
@@ -100,13 +107,18 @@ class ArtifactsBodyLimitMiddleware:
         await self.app(scope, counting_receive, guarded_send)
 
     @staticmethod
-    async def _refuse(send: Send, cap: int) -> None:
+    async def _refuse(send: Send, cap: int, path: str = "") -> None:
+        hint = (
+            "raise artifacts.limits.max_asset_bytes in /admin/server-config"
+            if _is_asset_upload(path)
+            else "split the document, or raise artifacts.limits.max_html_bytes in /admin/server-config"
+        )
         body = json.dumps(
             {
                 "detail": {
                     "error": "too_large",
                     "message": f"request body is over the {cap} byte limit",
-                    "hint": "split the document, or raise artifacts.limits.max_html_bytes in /admin/server-config",
+                    "hint": hint,
                 }
             }
         ).encode()

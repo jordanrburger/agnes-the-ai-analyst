@@ -3864,6 +3864,10 @@ def test_spawn_env_vertex_carries_routing_hints_but_no_credentials(tmp_path: Pat
 
     monkeypatch.setattr(manager_mod, "ticket_repo", lambda: _FakeTicketRepo())
 
+    import app.instance_config as ic
+
+    monkeypatch.setattr(ic, "_instance_config", {"chat": {"vertex_background_model": "claude-haiku-4-5@20251001"}})
+
     conn = migrated_system_db()
     repo = ChatRepository(conn)
     mgr = ChatManager(
@@ -3897,6 +3901,7 @@ def test_spawn_env_vertex_carries_routing_hints_but_no_credentials(tmp_path: Pat
     assert env["AGNES_LLM_PROVIDER"] == "vertex"
     assert env["AGNES_VERTEX_PROJECT_ID"] == "proj-1"
     assert env["AGNES_VERTEX_REGION"] == "europe-west1"
+    assert env["ANTHROPIC_DEFAULT_HAIKU_MODEL"] == "claude-haiku-4-5@20251001"
     # Credentials still never enter the sandbox env — in either mode.
     assert env.get("ANTHROPIC_API_KEY") in (None, "", "sk-dummy-broker")
     assert "GOOGLE_APPLICATION_CREDENTIALS" not in env
@@ -8340,15 +8345,17 @@ def test_resume_from_row_hands_an_engine_conversation_over_to_the_native_runtime
 
 def test_engine_handoff_requires_verified_local_files_and_preserves_original_ref(tmp_path, monkeypatch):
     async def run():
-        from app.chat.manager import SessionRuntimeUnavailable
+        from app.chat.manager import SessionAwaitingImport
 
         monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
         mgr = _make_pause_manager(tmp_path)
         session = await mgr.create_session(user_email="handoff@example.test", surface=Surface.WEB)
         ref = f"kai-engine:{session.id}"
         mgr._repo.set_sandbox_ref(session.id, sandbox_id=ref, runner_pid=0)
-        with pytest.raises(SessionRuntimeUnavailable, match="verified workspace export"):
+        with pytest.raises(SessionAwaitingImport) as caught:
             await mgr._resume_from_row(mgr._repo.get_session(session.id))
+        assert caught.value.code == "session_awaiting_import"
+        assert "verified workspace export" in str(caught.value.__cause__)
         assert mgr._repo.get_session(session.id).sandbox_id == ref
         assert not mgr._provider.spawned
 

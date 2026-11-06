@@ -21,13 +21,14 @@ from scripts.bench_memory.budget import Budget, BudgetExceeded
 from scripts.bench_memory.cbb_agnes import Driver
 from scripts.bench_memory.cost import GenerationLedger
 from scripts.eval.a3r import evidence_block
-from scripts.eval.arms import AnthropicArm, ArmExecutionError, ChatSurface
+from scripts.eval.arms import AnthropicArm, ArmExecutionError, AskTimeLimit, ChatSurface
 from scripts.eval.company_build import BuildRefused, load_fixture, require_built_graph, require_graph_on
 from scripts.eval.extraction_score import score_extraction, score_markdown
-from scripts.eval.lock import Lock, LockMismatch, load_lock, verify_lock
+from scripts.eval.lock import Lock, LockMismatch, load_lock, tree_digest, verify_lock
 from scripts.eval.prompts import Prompt
 from scripts.eval.records import RunRecord, TokenCounts, Turn
-from scripts.eval.spend import AgnesLedger, anthropic_cost_usd
+from scripts.eval.spend import AgnesLedger, StackMeter, anthropic_cost_usd, round_lock, stack_spend
+from scripts.eval.tool_chain import bare_name
 from scripts.eval.verdict import decide as decide_test
 from scripts.eval.verdict import paired_interval
 from src.corporate_memory.check_expect import CheckExpect, expect_to_json, normalise_text, parse_expect
@@ -43,7 +44,7 @@ from src.corporate_memory.check_scoring import (
     score_evaluation,
 )
 from src.llm_pricing import aggregate_cost_usd, call_cost_usd
-from src.tool_call_capture import ToolCall, bare_tool_name
+from src.tool_call_capture import ToolCall
 
 TIER_PROPOSAL = "proposal"
 TIER_COMPARISON = "comparison"
@@ -67,6 +68,14 @@ DEFAULT_BASE_URL = "http://127.0.0.1:8765"
 DEFAULT_INSTANCE_DIR = Path(".bench-runs/instance")
 DEFAULT_CACHE_DIR = Path(".eval-cache")
 ASK_TIMEOUT_S = 300.0
+ERROR_TIME_LIMIT = "time_limit"
+ERROR_ASK_FAILED = "ask_failed"
+ERROR_CAPTURE_FAILED = "capture_failed"
+CHECKPOINT_FILE = "checkpoint.jsonl"
+ON_STACK_KINDS = frozenset({"relay", "improve"})
+LEARNED_KINDS = frozenset({"relay", "answer"})
+UPDATED_FIELDS = ("model", "cost_usd", "error", "error_kind", "graded")
+CHARGED_WITH_A_ROW = frozenset({"relay", "answer", "judge", "judge2"})
 ITEMS_PAGE = 200
 UNVERIFIED_MODEL = "no llm_calls rows"
 DEFAULT_ESTIMATE = {
@@ -139,12 +148,50 @@ class CheckRefused(RuntimeError):
     pass
 
 
+@dataclass
 class FixedBudget(Budget):
+    on_stack_usd: float = 0.0
+    stack_usd: float = 0.0
+    journal: Callable[[str, float], None] | None = None
+    _real: dict[str, list[float]] = field(default_factory=dict)
+
+    def _unattributed(self) -> float:
+        return max(0.0, self.stack_usd - self.on_stack_usd)
+
+    def spent(self) -> float:
+        return super().spent() + self._unattributed()
+
+    def observe_stack(self, usd: float) -> None:
+        with self._lock:
+            self.stack_usd = max(self.stack_usd, usd)
+
+    def reserve(self, kind: str) -> float:
+        with self._lock:
+            estimate = self.estimates[kind]
+            settled = super().spent()
+            in_flight = max(self.reserved_usd, self._unattributed())
+            if settled + in_flight + estimate > self.max_usd:
+                raise BudgetExceeded(
+                    f"stopping before a {kind} call: ${settled:.2f} settled, ${in_flight:.2f} more on the stack or in "
+                    f"flight, next about ${estimate:.2f} would pass the ${self.max_usd:.2f} cap (--max-usd)"
+                )
+            self.reserved_usd += estimate
+            return estimate
+
     def settle(self, kind: str, estimate: float, instance_cost_usd: float | None = None) -> None:
         with self._lock:
             self.reserved_usd = max(0.0, self.reserved_usd - estimate)
-            if instance_cost_usd is not None:
-                self.instance_spent_usd += instance_cost_usd
+            if instance_cost_usd is None:
+                return
+            self.instance_spent_usd += instance_cost_usd
+            if kind in ON_STACK_KINDS:
+                self.on_stack_usd += instance_cost_usd
+            if kind in LEARNED_KINDS:
+                real = self._real.setdefault(kind, [self.estimates[kind]])
+                real.append(instance_cost_usd)
+                self.estimates[kind] = max(real[0], mean(real[1:]))
+        if self.journal is not None:
+            self.journal(kind, instance_cost_usd)
 
 
 @dataclass(frozen=True)
@@ -230,6 +277,8 @@ class Answer:
     error: str | None = None
     graded: Graded | None = None
     cached: bool = False
+    error_kind: str | None = None
+    elapsed_s: float | None = None
 
 
 @dataclass(frozen=True)
@@ -247,6 +296,7 @@ class Settings:
     estimate: dict[str, int]
     test_bars: dict[str, float] = field(default_factory=lambda: dict(TEST_BARS))
     graph_min_candidate_share: float | None = None
+    answer_time_limit_s: float = ASK_TIMEOUT_S
 
 
 BASELINE_STACK = "stack"
@@ -499,6 +549,7 @@ class BaselineCache:
                 model=row.get("model"),
                 cost_usd=float(row.get("cost_usd") or 0.0),
                 created_at=str(row.get("created_at") or ""),
+                elapsed_s=row.get("elapsed_s"),
                 graded=Graded(**graded) if isinstance(graded, dict) else None,
                 cached=True,
             )
@@ -522,6 +573,7 @@ class BaselineCache:
             "model": answer.model,
             "cost_usd": answer.cost_usd,
             "created_at": answer.created_at,
+            "elapsed_s": answer.elapsed_s,
             "grades": grades,
         }
         tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
@@ -604,12 +656,21 @@ def access_state(driver: Driver) -> dict[str, Any]:
     return {"groups": groups, "members": members, "grants": grants, "tables": tables}
 
 
+def _active_memory_items(driver: Driver) -> list[dict[str, Any]]:
+    try:
+        return driver.call("GET", "/api/memory/items", params={"status": "active", "limit": ITEMS_PAGE})["items"]
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == httpx.codes.CONFLICT:
+            return []
+        raise
+
+
 def stack_state(driver: Driver, slug: str, answer_model: str) -> dict[str, Any] | None:
     try:
         agent = agent_by_slug(driver, slug)
         if agent is None:
             return None
-        items = driver.call("GET", "/api/memory/items", params={"status": "active", "limit": ITEMS_PAGE})["items"]
+        items = _active_memory_items(driver)
         if len(items) >= ITEMS_PAGE:
             return None
         stack = {
@@ -661,6 +722,7 @@ def settings_from(lock: Lock) -> Settings:
         graph_min_candidate_share=(
             float(thresholds["graph_tool_use"]["min_candidate_share"]) if thresholds.get("graph_tool_use") else None
         ),
+        answer_time_limit_s=float(raw.get("answer_time_limit_s") or ASK_TIMEOUT_S),
     )
 
 
@@ -841,15 +903,45 @@ def ask(
     timeout_s: float = ASK_TIMEOUT_S,
 ) -> Answer:
     started = _now()
+    began = time.monotonic()
+
+    def elapsed() -> float:
+        return round(time.monotonic() - began, 3)
+
     surface = ChatSurface(driver.admin.base_url, agent_id, transport=transport)
     token = tokens[case.asker]
+    empty = Answer(case.id, arm, run_index, "", created_at=started)
     try:
         result = surface.ask(case.question, token=token, timeout_s=timeout_s)
-        session_id = surface.session_id(result)
+    except AskTimeLimit as exc:
+        late = exc.result or {}
+        return replace(
+            empty,
+            answer=str(late.get("answer") or ""),
+            session_id=surface.session_id(late) if late else None,
+            error=f"stopped at the {timeout_s:.0f}s answer limit: {exc}",
+            error_kind=ERROR_TIME_LIMIT,
+            elapsed_s=elapsed(),
+        )
+    except httpx.TimeoutException as exc:
+        stopped = f"stopped at the {timeout_s:.0f}s answer limit: {exc}"
+        return replace(empty, error=stopped, error_kind=ERROR_TIME_LIMIT, elapsed_s=elapsed())
+    except (ArmExecutionError, httpx.HTTPError) as exc:
+        return replace(empty, error=str(exc), error_kind=ERROR_ASK_FAILED, elapsed_s=elapsed())
+    answered_in = elapsed()
+    session_id = surface.session_id(result)
+    try:
         results = surface.fetch_tool_results(result, token=token, timeout_s=timeout_s)
         calls = surface.fetch_tool_calls(result, token=token, timeout_s=timeout_s)
     except (ArmExecutionError, httpx.HTTPError) as exc:
-        return Answer(case.id, arm, run_index, "", created_at=started, error=str(exc))
+        return replace(
+            empty,
+            answer=str(result.get("answer") or ""),
+            session_id=session_id,
+            error=f"the answer came back but its transcript could not be read: {exc}",
+            error_kind=ERROR_CAPTURE_FAILED,
+            elapsed_s=answered_in,
+        )
     error = None if results is not None else "tool results unobservable: the response carried no session_id"
     return Answer(
         case_id=case.id,
@@ -861,7 +953,140 @@ def ask(
         session_id=session_id,
         created_at=started,
         error=error,
+        elapsed_s=answered_in,
     )
+
+
+def _answer_key(answer: Answer) -> tuple[str, str, int]:
+    return answer.arm, answer.case_id, answer.run_index
+
+
+def _graded_from(value: Mapping[str, Any] | None) -> Graded | None:
+    return Graded(**value) if value else None
+
+
+def _answer_from(row: Mapping[str, Any]) -> Answer:
+    fields = dict(row)
+    fields["tool_results"] = tuple(fields.get("tool_results") or ())
+    fields["tool_calls"] = tuple(ToolCall(**c) for c in fields.get("tool_calls") or ())
+    fields["graded"] = _graded_from(fields.get("graded"))
+    return Answer(**fields)
+
+
+@dataclass
+class Checkpoint:
+    path: Path
+    answers: dict[tuple[str, str, int], Answer] = field(default_factory=dict)
+    unsettled: set[tuple[str, str, int]] = field(default_factory=set)
+    second: dict[tuple[str, str, int], Graded] = field(default_factory=dict)
+    spend: list[tuple[str, float]] = field(default_factory=list)
+    stack_start: tuple[float, int] = (0.0, 0)
+    stack_fingerprint: str | None = None
+    charges: list[tuple[str, float]] = field(default_factory=list)
+
+    @classmethod
+    def open(
+        cls, path: Path, identity: Mapping[str, Any], stack_start: tuple[float, int], stack_fingerprint: str | None
+    ) -> Checkpoint:
+        checkpoint = cls(path)
+        rows = checkpoint._read()
+        if not rows:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            checkpoint.stack_start, checkpoint.stack_fingerprint = stack_start, stack_fingerprint
+            checkpoint._append(
+                {
+                    "type": "header",
+                    "identity": dict(identity),
+                    "stack_start": list(stack_start),
+                    "stack": stack_fingerprint,
+                }
+            )
+            return checkpoint
+        header = rows[0]
+        differs = sorted(k for k in identity if (header.get("identity") or {}).get(k) != identity[k])
+        if differs:
+            raise CheckRefused(
+                f"{path} belongs to another run (different {', '.join(differs)}); "
+                "use a new --out, or restore what changed to resume"
+            )
+        checkpoint.stack_start = (float(header["stack_start"][0]), int(header["stack_start"][1]))
+        checkpoint.stack_fingerprint = header.get("stack")
+        for row in rows[1:]:
+            checkpoint._load(row)
+        for key, answer in list(checkpoint.answers.items()):
+            if answer.error_kind == ERROR_ASK_FAILED:
+                del checkpoint.answers[key]
+                checkpoint.unsettled.discard(key)
+        return checkpoint
+
+    def _read(self) -> list[dict[str, Any]]:
+        if not self.path.exists():
+            return []
+        text = self.path.read_text(encoding="utf-8")
+        complete = text[: text.rfind("\n") + 1]
+        if complete != text:
+            self.path.write_text(complete, encoding="utf-8")
+        return [json.loads(line) for line in complete.splitlines() if line.strip()]
+
+    def _load(self, row: Mapping[str, Any]) -> None:
+        if row["type"] == "spend":
+            self.spend.append((str(row["kind"]), float(row["usd"])))
+            return
+        self.spend += [(str(kind), float(usd)) for kind, usd in row.get("charges") or ()]
+        if row["type"] == "charges":
+            return
+        key = (str(row["key"][0]), str(row["key"][1]), int(row["key"][2]))
+        if row["type"] == "second":
+            self.second[key] = Graded(**row["graded"])
+            return
+        if row["type"] == "answer":
+            self.answers[key] = _answer_from(row["fields"])
+        else:
+            fields = dict(row["fields"]) | {"graded": _graded_from(row["fields"].get("graded"))}
+            self.answers[key] = replace(self.answers[key], **fields)
+        if row["settled"]:
+            self.unsettled.discard(key)
+        else:
+            self.unsettled.add(key)
+
+    def _take_charges(self) -> list[tuple[str, float]]:
+        charges, self.charges = self.charges, []
+        return charges
+
+    def _append(self, row: Mapping[str, Any]) -> None:
+        with self.path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row, sort_keys=True, default=str) + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+
+    def record(self, answer: Answer, *, settled: bool = True) -> None:
+        key = _answer_key(answer)
+        if key in self.answers:
+            whole = asdict(answer)
+            row = {"type": "update", "fields": {name: whole[name] for name in UPDATED_FIELDS}}
+        else:
+            row = {"type": "answer", "fields": asdict(answer)}
+        self._append({**row, "key": list(key), "settled": settled, "charges": self._take_charges()})
+        self.answers[key] = answer
+        if settled:
+            self.unsettled.discard(key)
+        else:
+            self.unsettled.add(key)
+
+    def record_second(self, answer: Answer, graded: Graded) -> None:
+        key = _answer_key(answer)
+        self._append({"type": "second", "key": list(key), "graded": asdict(graded), "charges": self._take_charges()})
+        self.second[key] = graded
+
+    def charge(self, kind: str, usd: float) -> None:
+        if kind in CHARGED_WITH_A_ROW:
+            self.charges.append((kind, usd))
+        else:
+            self._append({"type": "spend", "kind": kind, "usd": usd})
+
+    def flush_charges(self) -> None:
+        if self.charges:
+            self._append({"type": "charges", "charges": self._take_charges()})
 
 
 @dataclass
@@ -874,6 +1099,10 @@ class ArmRun:
     transport: httpx.BaseTransport | None = None
     sleep: Callable[[float], None] = time.sleep
     log: Callable[[str], None] = print
+    clock: Callable[[], float] = time.monotonic
+    checkpoint: Checkpoint | None = None
+    meter: StackMeter | None = None
+    grade: Callable[[Answer], Answer] | None = None
 
     def run(self, slots: Sequence[tuple[Case, int]], *, arm: str, slug: str) -> list[Answer]:
         ledger = AgnesLedger(
@@ -881,15 +1110,47 @@ class ArmRun:
             answer_model=self.settings.answer_model,
             budget=self.budget,
             sleep=self.sleep,
+            clock=self.clock,
         )
         agent = agent_by_slug(self.driver, slug)
         if agent is None:
             raise CheckRefused(f"agent {slug!r} is not on the stack")
-        asked: list[tuple[Answer, Case]] = []
+        by_id = {case.id: case for case, _ in slots}
+        held: dict[tuple[str, int], Answer] = {}
+        done: dict[tuple[str, int], Answer] = {}
+
+        def hold(answer: Answer, estimate: float) -> None:
+            case = by_id[answer.case_id]
+            ledger.hold(_record(answer, case.question, case.asker), estimate)
+            held[(answer.case_id, answer.run_index)] = answer
+
+        def keep(record: RunRecord) -> None:
+            key = (record.prompt_id, record.run_index)
+            answer = self._settled(held.pop(key), record)
+            if self.checkpoint is not None:
+                self.checkpoint.record(answer)
+            done[key] = answer
+
         try:
             for case, run_index in slots:
-                self.log(f"[check] {arm} {case.id} run#{run_index} as {case.asker} via {slug}")
+                key = (arm, case.id, run_index)
+                prior = self.checkpoint.answers.get(key) if self.checkpoint is not None else None
+                if prior is not None and self.checkpoint is not None and key in self.checkpoint.unsettled:
+                    hold(prior, 0.0)
+                elif prior is not None:
+                    done[(case.id, run_index)] = prior
+            ledger.settle(keep)
+            for case, run_index in slots:
+                if (case.id, run_index) in done:
+                    continue
+                for record in ledger.settle_ready(keep):
+                    slot = (record.prompt_id, record.run_index)
+                    if self.grade is not None:
+                        done[slot] = self.grade(done[slot])
+                if self.meter is not None:
+                    self.meter.read()
                 estimate = self.budget.reserve("relay")
+                self.log(f"[check] {arm} {case.id} run#{run_index} as {case.asker} via {slug}")
                 answer = ask(
                     self.driver,
                     self.tokens,
@@ -898,12 +1159,19 @@ class ArmRun:
                     agent_id=str(agent["id"]),
                     run_index=run_index,
                     transport=self.transport,
+                    timeout_s=self.settings.answer_time_limit_s,
                 )
-                ledger.hold(_record(answer, case.question, case.asker), estimate)
-                asked.append((answer, case))
+                if self.checkpoint is not None:
+                    self.checkpoint.record(answer, settled=False)
+                hold(answer, estimate)
+        except (KeyboardInterrupt, SystemExit):
+            ledger.pending.clear()
+            raise
         finally:
-            settled = ledger.settle()
-        return [self._settled(answer, record) for (answer, _), record in zip(asked, settled, strict=True)]
+            ledger.settle(keep)
+        if self.meter is not None:
+            self.meter.read()
+        return [done[(case.id, run_index)] for case, run_index in slots]
 
     def _settled(self, answer: Answer, record: RunRecord) -> Answer:
         raw = record.raw or {}
@@ -961,10 +1229,16 @@ def replay_baseline(
     system_prompt: str,
     replayer: Replayer,
     budget: Budget,
+    checkpoint: Checkpoint | None = None,
 ) -> list[Answer]:
     out: list[Answer] = []
     for source in candidate:
+        prior = checkpoint.answers.get((ARM_BASELINE, source.case_id, source.run_index)) if checkpoint else None
+        if prior is not None:
+            out.append(prior)
+            continue
         started = _now()
+        began = time.monotonic()
         if source.error:
             out.append(
                 Answer(
@@ -981,18 +1255,20 @@ def replay_baseline(
         system = replay_context(system_prompt, source.tool_results)
         text, cost, error = replayer(case=cases[source.case_id], system=system, run_index=source.run_index)
         budget.settle("answer", estimate, cost)
-        out.append(
-            Answer(
-                case_id=source.case_id,
-                arm=ARM_BASELINE,
-                run_index=source.run_index,
-                answer=text,
-                model=None,
-                cost_usd=cost,
-                created_at=started,
-                error=error,
-            )
+        replayed = Answer(
+            case_id=source.case_id,
+            arm=ARM_BASELINE,
+            run_index=source.run_index,
+            answer=text,
+            model=None,
+            cost_usd=cost,
+            created_at=started,
+            error=error,
+            elapsed_s=round(time.monotonic() - began, 3),
         )
+        if checkpoint is not None:
+            checkpoint.record(replayed)
+        out.append(replayed)
     return out
 
 
@@ -1074,7 +1350,7 @@ def _by_case(answers: Iterable[Answer]) -> dict[tuple[str, str], list[Answer]]:
 
 
 def _is_graph_call(name: str, arguments: Mapping[str, Any] | None = None) -> bool:
-    if bare_tool_name(name) in GRAPH_TOOLS:
+    if bare_name(name) in GRAPH_TOOLS:
         return True
     return bool(_GRAPH_COMMAND.search(str((arguments or {}).get("command") or "")))
 
@@ -1196,6 +1472,7 @@ class _Grader:
     budget: Budget
     settings: Settings
     cases: Mapping[str, Case]
+    checkpoint: Checkpoint | None = None
 
     def grade(self, answer: Answer) -> Answer:
         if answer.error or answer.graded is not None:
@@ -1211,7 +1488,12 @@ class _Grader:
             session_id=answer.session_id,
         )
         self.budget.settle("judge", estimate, estimate)
-        return replace(answer, graded=graded)
+        result = replace(answer, graded=graded)
+        if self.checkpoint is not None and graded is not None:
+            self.checkpoint.record(result)
+        elif self.checkpoint is not None:
+            self.checkpoint.flush_charges()
+        return result
 
 
 def _status_line(request: CheckRequest, settings: Settings, plan: Plan, new: int, cached: int, est: float) -> str:
@@ -1223,6 +1505,28 @@ def _status_line(request: CheckRequest, settings: Settings, plan: Plan, new: int
     )
 
 
+def _read_stack_start(driver: Driver) -> tuple[float, int]:
+    try:
+        return stack_spend(driver.admin)
+    except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
+        raise CheckRefused(f"cannot read the stack's spend from /api/admin/telemetry/llm-cost: {exc!r}") from exc
+
+
+def _checkpoint_identity(
+    request: CheckRequest, lock: Lock, kind: ChangeKind, settings: Settings, slots: Sequence[tuple[Case, int]]
+) -> dict[str, Any]:
+    planned = [[case_sha256(case), run_index] for case, run_index in slots]
+    return {
+        "base_url": request.base_url,
+        "candidate": tree_digest(request.candidate) if request.candidate else None,
+        "judge": f"{request.provider}:{settings.judge_model}:{judge_prompt_sha256()}",
+        "kind": kind.name,
+        "lock": lock.sha256,
+        "slots": hashlib.sha256(_canonical(planned).encode()).hexdigest(),
+        "tier": request.tier,
+    }
+
+
 def run_check(
     request: CheckRequest,
     *,
@@ -1231,6 +1535,28 @@ def run_check(
     second_judge: Judge | None = None,
     sleep: Callable[[float], None] = time.sleep,
     log: Callable[[str], None] = print,
+    clock: Callable[[], float] = time.monotonic,
+) -> CheckResult:
+    def run() -> CheckResult:
+        return _run_check(
+            request, transport=transport, judge=judge, second_judge=second_judge, sleep=sleep, log=log, clock=clock
+        )
+
+    if request.out is None:
+        return run()
+    with round_lock(request.out.parent, request.out.name):
+        return run()
+
+
+def _run_check(
+    request: CheckRequest,
+    *,
+    transport: httpx.BaseTransport | None,
+    judge: Judge | None,
+    second_judge: Judge | None,
+    sleep: Callable[[float], None],
+    log: Callable[[str], None],
+    clock: Callable[[], float],
 ) -> CheckResult:
     from scripts.eval.kinds import KINDS
 
@@ -1255,6 +1581,8 @@ def run_check(
     cases = {c.id: c for c in (*plan.targets, *plan.regression)}
     comparison = request.tier == TIER_COMPARISON
     scripted = request.provider == PROVIDER_SCRIPTED
+    if request.out is None and not scripted:
+        raise CheckRefused("a paid check needs --out, where each answer is kept as it finishes")
     judge = judge or judge_for(
         request.provider,
         settings.judge_model,
@@ -1316,26 +1644,51 @@ def run_check(
         request.cache_dir, judge_key=f"{request.provider}:{settings.judge_model}:{judge_prompt_sha256()}"
     )
     slots = plan.slots()
+    stack_start = _read_stack_start(driver)
+    checkpoint: Checkpoint | None = None
+    if request.out is not None:
+        now_fingerprint = fingerprint or baseline_fingerprint(stack_state(driver, baseline_slug, settings.answer_model))
+        checkpoint = Checkpoint.open(
+            request.out / CHECKPOINT_FILE,
+            _checkpoint_identity(request, lock, kind, settings, slots),
+            stack_start,
+            now_fingerprint,
+        )
+        stack_start = checkpoint.stack_start
+        if checkpoint.answers:
+            log(f"check: resuming from {checkpoint.path} with {len(checkpoint.answers)} answers kept")
+            if checkpoint.stack_fingerprint != now_fingerprint:
+                notes.append("the stack's agents, memory or access changed between the stop and this resume")
+    prior = checkpoint.answers if checkpoint is not None else {}
     cached: list[Answer] = []
     to_ask: list[tuple[Case, int]] = []
     for case, run_index in slots:
-        hit = cache.get(lock.sha256, fingerprint, case, run_index) if fingerprint else None
+        known = (ARM_BASELINE, case.id, run_index) in prior
+        hit = cache.get(lock.sha256, fingerprint, case, run_index) if fingerprint and not known else None
         if hit is not None:
             cached.append(hit)
         else:
             to_ask.append((case, run_index))
-    judge_calls = len(to_ask) + len(slots) + sum(1 for a in cached if a.graded is None)
-    second_calls = round(2 * len(slots) * settings.judge_sample) if comparison else 0
+    new_baseline = sum(1 for c, i in to_ask if (ARM_BASELINE, c.id, i) not in prior)
+    new_candidate = [(c, i) for c, i in slots if (ARM_CANDIDATE, c.id, i) not in prior]
+    ungraded_prior = sum(1 for a in prior.values() if a.graded is None and not a.error)
+    judge_calls = new_baseline + len(new_candidate) + ungraded_prior + sum(1 for a in cached if a.graded is None)
+    second_done = len(checkpoint.second) if checkpoint is not None else 0
+    second_calls = max(0, round(2 * len(slots) * settings.judge_sample) - second_done) if comparison else 0
     estimate = estimate_cost(
         settings,
-        new_answers=len(to_ask) + len(slots),
+        new_answers=new_baseline + len(new_candidate),
         judge_calls=judge_calls,
         second_judge_calls=second_calls,
-        setup_jobs=kind.setup_jobs,
+        setup_jobs=kind.setup_jobs if new_candidate else 0,
     )
-    log(_status_line(request, settings, plan, len(to_ask) + len(slots), len(cached), estimate))
-    if estimate > request.max_usd and not scripted:
-        raise CheckRefused(f"the estimate ${estimate:.2f} is over the cap ${request.max_usd:.2f}; raise --max-usd")
+    log(_status_line(request, settings, plan, new_baseline + len(new_candidate), len(cached), estimate))
+    already_spent = sum(usd for _, usd in checkpoint.spend) if checkpoint is not None else 0.0
+    if already_spent + estimate > request.max_usd and not scripted:
+        raise CheckRefused(
+            f"${already_spent:.2f} spent plus the ${estimate:.2f} estimate for the rest is over the cap "
+            f"${request.max_usd:.2f}; raise --max-usd"
+        )
     estimates: dict[str, float] = dict.fromkeys(("relay", "answer", "judge", "judge2", "improve"), 0.0)
     if not scripted:
         estimates |= {
@@ -1346,8 +1699,27 @@ def run_check(
             "improve": improve_estimate(settings),
         }
     budget = FixedBudget(max_usd=request.max_usd, ledger=GenerationLedger(), estimates=estimates)
-    arm_run = ArmRun(driver, tokens, budget, settings, scripted, transport=transport, sleep=sleep, log=log)
-    grader = _Grader(judge, budget, settings, cases)
+    if checkpoint is not None:
+        for spent_kind, usd in checkpoint.spend:
+            budget.settle(spent_kind, 0.0, usd)
+        budget.journal = checkpoint.charge
+    meter = StackMeter(driver.admin, budget.observe_stack, *stack_start, trust_zero=scripted)
+    meter.read()
+    grader = _Grader(judge, budget, settings, cases, checkpoint)
+    arm_run = ArmRun(
+        driver,
+        tokens,
+        budget,
+        settings,
+        scripted,
+        transport=transport,
+        sleep=sleep,
+        log=log,
+        clock=clock,
+        checkpoint=checkpoint,
+        meter=meter,
+        grade=grader.grade,
+    )
     baseline: list[Answer] = list(cached)
     if kind.baseline_mode == BASELINE_STACK and to_ask:
         fresh = [grader.grade(a) for a in arm_run.run(to_ask, arm=ARM_BASELINE, slug=baseline_slug)]
@@ -1362,16 +1734,19 @@ def run_check(
         for a in baseline:
             if (a.case_id, a.run_index) in ungraded_hits and a.graded is not None:
                 cache.put(lock.sha256, fingerprint, cases[a.case_id], a)
-    candidate_arm = run_candidate_arm(
-        driver,
-        kind,
-        request.candidate,
-        slots=slots,
-        arm_run=arm_run,
-        eval_agent=settings.eval_agent,
-        answer_model=settings.answer_model,
-        budget=budget,
-    )
+    if new_candidate or checkpoint is None:
+        candidate_arm = run_candidate_arm(
+            driver,
+            kind,
+            request.candidate,
+            slots=slots,
+            arm_run=arm_run,
+            eval_agent=settings.eval_agent,
+            answer_model=settings.answer_model,
+            budget=budget,
+        )
+    else:
+        candidate_arm = CandidateArm(tuple(prior[(ARM_CANDIDATE, c.id, i)] for c, i in slots), None)
     if kind.baseline_mode == BASELINE_REPLAY:
         replayer = (
             scripted_replayer if scripted else anthropic_replayer(settings.answer_model, str(request.api_key_env))
@@ -1382,6 +1757,7 @@ def run_check(
             system_prompt=str(agent.get("system_prompt") or ""),
             replayer=replayer,
             budget=budget,
+            checkpoint=checkpoint,
         )
         skipped = sum(1 for a in baseline if a.error and a.error.startswith(REPLAY_SKIPPED))
         if skipped:
@@ -1414,11 +1790,17 @@ def run_check(
         for a in sample:
             if second_judge is None:
                 break
-            estimate_2 = budget.reserve("judge2")
-            second = grade_answer(
-                cases[a.case_id], a.answer, list(a.tool_results), second_judge, tool_calls=list(a.tool_calls)
-            )
-            budget.settle("judge2", estimate_2, estimate_2)
+            second = checkpoint.second.get(_answer_key(a)) if checkpoint is not None else None
+            if second is None:
+                estimate_2 = budget.reserve("judge2")
+                second = grade_answer(
+                    cases[a.case_id], a.answer, list(a.tool_results), second_judge, tool_calls=list(a.tool_calls)
+                )
+                budget.settle("judge2", estimate_2, estimate_2)
+                if checkpoint is not None and second is not None:
+                    checkpoint.record_second(a, second)
+                elif checkpoint is not None:
+                    checkpoint.flush_charges()
             if second is not None and a.graded is not None:
                 pairs.append(second.passed == a.graded.passed)
         agreement = round(sum(pairs) / len(pairs), 4) if pairs else None

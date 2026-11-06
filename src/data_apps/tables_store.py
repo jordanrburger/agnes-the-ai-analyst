@@ -62,6 +62,7 @@ import duckdb
 
 from src.data_apps.tables import SYSTEM_COLUMNS
 from src.duckdb_conn import _open_duckdb
+from src.extract_edit import edit_extract
 from src.parquet_publish import atomic_publish
 from src.sql_ident import quote_ident
 
@@ -253,23 +254,8 @@ def _write_schema_parquet(dest: Path, columns: list[dict]) -> int:
 
 @contextmanager
 def _extract_writer(source_dir: Path) -> Iterator[duckdb.DuckDBPyConnection]:
-    ext_db = source_dir / _EXTRACT_DB_NAME
-    wal = ext_db.with_name(f"{ext_db.name}.wal")
-    with table_lock(source_dir, _EXTRACT_DB_NAME), atomic_publish(ext_db) as staged:
-        staged_wal = staged.with_name(f"{staged.name}.wal")
-        staged.unlink(missing_ok=True)
-        staged_wal.unlink(missing_ok=True)
-        if ext_db.exists():
-            shutil.copyfile(ext_db, staged)
-            if wal.exists():
-                shutil.copyfile(wal, staged_wal)
-        conn = _open_duckdb(str(staged))
-        try:
-            yield conn
-            conn.execute("CHECKPOINT")
-        finally:
-            conn.close()
-        wal.unlink(missing_ok=True)
+    with table_lock(source_dir, _EXTRACT_DB_NAME), edit_extract(source_dir / _EXTRACT_DB_NAME) as conn:
+        yield conn
 
 
 def _create_inner_view(conn: duckdb.DuckDBPyConnection, source_dir: Path, view: str) -> None:

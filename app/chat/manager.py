@@ -111,8 +111,8 @@ from app.chat.turn_usage import drain_turn_timing, drain_turn_usage
 from app.chat.types import RELAY_PROTOCOL_VERSION, ChatSession, DuplicateClientMessage, SessionState, Surface
 from app.chat.workdir import WorkdirManager
 from app.chat.workflow_designer import check_session as check_designer_session
-from app.chat.workflow_designer import resolve_session as resolve_designer_session
 from app.chat.workflow_designer import is_designer_session
+from app.chat.workflow_designer import resolve_session as resolve_designer_session
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 from app.coordination.leases import default_holder_id
@@ -271,6 +271,7 @@ _UNPERSISTED_TURN_ERRORS = frozenset(
         "companion_access",
         "job_session_busy",
         "session_plugins_changed",
+        "session_awaiting_import",
     }
 )
 
@@ -674,6 +675,14 @@ def runner_model(agent_id: str | None) -> str:
     return model.strip() if isinstance(model, str) else ""
 
 
+def vertex_background_env(llm_provider: str) -> dict[str, str]:
+    from app.instance_config import get_value
+
+    value = get_value("chat", "vertex_background_model", default="") if llm_provider == "vertex" else ""
+    model = value.strip() if isinstance(value, str) else ""
+    return {"ANTHROPIC_DEFAULT_HAIKU_MODEL": model} if model else {}
+
+
 def agnes_server_url(provider: str = "") -> str:
     """Server URL the chat sandbox and the seeded workspace use to reach Agnes.
 
@@ -782,6 +791,30 @@ class SessionPluginsChanged(SessionRuntimeUnavailable):
             "Plugin access for this conversation has changed or its runtime snapshot cannot be verified. "
             "Its history and saved files remain readable; start a new conversation to continue with current plugin access."
         )
+
+
+class SessionAwaitingImport(SessionRuntimeUnavailable):
+    code = "session_awaiting_import"
+
+    def __init__(self, chat_id: str) -> None:
+        self.chat_id = chat_id
+        super().__init__(
+            "This conversation was started before chat on this instance was upgraded, and its files have not been "
+            "moved over yet. Its history stays readable; start a new conversation to keep working."
+        )
+
+
+def _workspace_transfer_refusal(chat_id: str, exc: Exception) -> SessionRuntimeUnavailable:
+    from app.chat.runtime_workspace import WorkspaceTransferError, prepared
+
+    try:
+        imported = prepared(chat_id)
+    except (WorkspaceTransferError, OSError):
+        imported = True
+    if imported:
+        return SessionRuntimeUnavailable(str(exc))
+    logger.warning("runtime handoff: %s is not imported yet: %s", chat_id, exc)
+    return SessionAwaitingImport(chat_id)
 
 
 class AgentRunCancelled(SessionNotFound):
@@ -4348,7 +4381,6 @@ class ChatManager:
 
     def _action_claude_md(self, session: ChatSession) -> str:
         from src.voice.instructions import resolve_agent_instructions
-
         from src.workflows.agent_claims import claim_from_session
 
         step_claim = claim_from_session(session)
@@ -4380,9 +4412,7 @@ class ChatManager:
             except CompanionRefused as refused:
                 self._audit_companion_denied(session, refused.reason, stage=stage)
                 raise
-            session_dir = self._workdir_mgr.prepare_session_dir(
-                session.user_email, live.chat_id, profile=designer_prof
-            )
+            session_dir = self._workdir_mgr.prepare_session_dir(session.user_email, live.chat_id, profile=designer_prof)
             live.session_dir = session_dir
             return session_dir
         if not is_artifact_bound(session):
@@ -4596,10 +4626,7 @@ class ChatManager:
                 prof = self._resolve_native_persona(session, agent_row)
             claude_md_override = None
             if agent_row and prof is None:
-                claude_md_override = agent_profile.workspace_prompt_without_graph(
-                    agent_row,
-                    lambda: self._workdir_mgr.render_workspace_prompt_without_graph(session.user_email),
-                )
+                claude_md_override = self._workdir_mgr.agent_workspace_prompt_override(session, agent_row)
             # The row still names a profile but resolution just returned
             # None (access revoked mid-conversation): the session dir may
             # predate the ownership marker and hold a stale real CLAUDE.md
@@ -5480,7 +5507,7 @@ class ChatManager:
         try:
             files = await asyncio.to_thread(load_workspace, session.id, revision=prepared_revision(self._repo, session))
         except WorkspaceTransferError as exc:
-            raise SessionRuntimeUnavailable(str(exc)) from exc
+            raise _workspace_transfer_refusal(session.id, exc) from exc
         return len(files)
 
     def engine_history_seed(self, chat_id: str) -> str | None:
@@ -5535,7 +5562,7 @@ class ChatManager:
         try:
             restore_workspace(session.id, session_dir, revision=prepared_revision(self._repo, session))
         except WorkspaceTransferError as exc:
-            raise SessionRuntimeUnavailable(str(exc)) from exc
+            raise _workspace_transfer_refusal(session.id, exc) from exc
         return True
 
     async def _resume_from_row(self, session: ChatSession) -> LiveSession | None:
@@ -5655,10 +5682,7 @@ class ChatManager:
             self._workdir_mgr.ensure_user_workdir(session.user_email)
             claude_md_override = None
             if agent_row and companion_prof is None:
-                claude_md_override = agent_profile.workspace_prompt_without_graph(
-                    agent_row,
-                    lambda: self._workdir_mgr.render_workspace_prompt_without_graph(session.user_email),
-                )
+                claude_md_override = self._workdir_mgr.agent_workspace_prompt_override(session, agent_row)
             session_dir = self._workdir_mgr.prepare_session_dir(
                 session.user_email,
                 session.id,
@@ -6378,6 +6402,7 @@ class ChatManager:
             "AGNES_LLM_PROVIDER": getattr(self._config, "llm_provider", "anthropic"),
             "AGNES_VERTEX_PROJECT_ID": getattr(self._config, "vertex_project_id", ""),
             "AGNES_VERTEX_REGION": getattr(self._config, "vertex_region", ""),
+            **vertex_background_env(getattr(self._config, "llm_provider", "anthropic")),
             # Docker-provider egress policy (chat.docker_egress_mode), forwarded
             # so the runner's boot-time skill-dependency warm-up (#1977) can
             # tell there is no route to PyPI under `none` without importing
@@ -6430,7 +6455,6 @@ class ChatManager:
         agent_id = getattr(session, "agent_id", None)
         if agent_id:
             from app import agent_execution_policy as _exec_policy
-
             from src.workflows.agent_claims import claim_from_session
 
             step_claim = claim_from_session(session)
@@ -7852,6 +7876,27 @@ class ChatManager:
             # covers, arriving through the other door.
             await self._renotify_unattended_approvals(live)
 
+    async def announce_user_message(
+        self,
+        chat_id: str,
+        *,
+        text: str,
+        sender_email: str | None,
+        message_id: str,
+        client_msg_id: str | None,
+    ) -> None:
+        """Show a persisted user message to every socket attached to the session,
+        so a second tab sees the question beside the answer it is about to get.
+        The tab that sent it already echoes it and matches this frame by
+        ``client_msg_id`` / ``message_id``."""
+        live = self._live.get(chat_id)
+        if live is None or getattr(live, "channel_seat", False):
+            return
+        frame: dict = {"type": "user_msg", "content": text, "sender_email": sender_email, "message_id": message_id}
+        if client_msg_id:
+            frame["client_msg_id"] = client_msg_id
+        await self._broadcast(live, frame)
+
     @staticmethod
     async def _safe_close(sink) -> None:
         try:
@@ -8139,6 +8184,18 @@ class ChatManager:
             await self._respawn_native_runner_for_profile_change(live)
             live.native_exec_fingerprint = current
 
+    async def _sync_native_uploads(self, live: LiveSession) -> None:
+        if getattr(self._provider, "provides_own_credentials", False) is True or live.session_dir is None:
+            return
+        try:
+            await asyncio.to_thread(
+                self._workdir_mgr.sync_session_uploads, live.session_dir, live.user_email, live.chat_id
+            )
+        except OSError:
+            logger.warning(
+                "chat uploads: could not refresh uploads for %s before the turn", live.chat_id, exc_info=True
+            )
+
     async def _respawn_native_runner_for_profile_change(self, live: LiveSession) -> None:
         """Kill and replace this session's native sandbox because its
         agent's execution profile changed since it was spawned, so the turn
@@ -8402,6 +8459,7 @@ class ChatManager:
         await self._require_current_session_plugins(live)
         await self._enforce_companion_turn(live, sender_email)
         await self._refresh_native_exec_profile(live)
+        await self._sync_native_uploads(live)
         await self._refuse_cancelled_delivery(live, turn_id)
         artifact_states = await self._artifact_states(live)
         original_text = text
@@ -9590,6 +9648,14 @@ class ChatManager:
                 "agent_slug": target_slug,
                 "answer": None,
                 "message": "Only one delegation is allowed per turn.",
+            }
+        if is_blank_message(message):
+            return {
+                "status": "denied",
+                "reason": "message_empty",
+                "agent_slug": target_slug,
+                "answer": None,
+                "message": "Type a message to send.",
             }
         # Marked BEFORE the RBAC/budget checks below: a structurally valid
         # request consumes the turn's one delegation regardless of whether
@@ -12164,6 +12230,7 @@ SENDER_LIMIT_REASONS = frozenset(
         "rate_limit_exceeded",
         "companion_access_revoked",
         "message_too_long",
+        "message_empty",
         "agent_access_revoked",
         "topic_closed",
     }
@@ -12173,8 +12240,12 @@ SENDER_LIMIT_REASONS = frozenset(
 #: channel with a handler that already explains the refusal (the Slack
 #: slash command's ``EphemeralCommandSink``) uses this to post it once.
 SENDER_LIMIT_FRAME_KINDS = frozenset(
-    {"daily_budget", "max_session_tokens", "rate_limit", "companion_access", "message_too_long"}
+    {"daily_budget", "max_session_tokens", "rate_limit", "companion_access", "message_too_long", "message_empty"}
 )
+
+
+def is_blank_message(text: str) -> bool:
+    return not text.replace("\ufeff", "").strip()
 
 
 class CompanionTurnRefused(RuntimeError):
@@ -12367,6 +12438,10 @@ async def enforce_sender_limits(
     """
     from app.instance_config import chat_message_max_chars
 
+    if text is not None and is_blank_message(text):
+        if on_limit is not None:
+            await on_limit({"type": "error", "kind": "message_empty", "message": "Type a message to send."})
+        raise RuntimeError("message_empty")
     max_chars = chat_message_max_chars()
     if text is not None and len(text) > max_chars:
         if on_limit is not None:

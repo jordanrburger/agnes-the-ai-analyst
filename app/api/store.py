@@ -54,7 +54,6 @@ from pydantic import BaseModel
 from sqlalchemy import exc as sa_exc
 
 from app.auth.access import (
-    granted_store_entity_ids,
     is_user_admin,
     require_admin,
     required_store_entity_ids,
@@ -75,6 +74,7 @@ from app.instance_config import (
 )
 from app.services.admin_queue_notify import refreshes_admin_queue
 from app.services.journey import mark_journey
+from app.store_audience import admin_listing_scope, store_audience
 from app.utils import get_store_dir
 from connectors.llm.routing import route_model
 from src import skill_pitch
@@ -172,16 +172,21 @@ def _plugin_name_length_message(username: str) -> str:
     return message + f"Use a name of at most {max_name_length} characters for this owner."
 
 
+def _published_name(name: str | None, meta: dict) -> str:
+    published = str(name or meta.get("name") or "").strip()
+    if published and not _NAME_RE.match(published):
+        raise HTTPException(status_code=400, detail="invalid_name_format")
+    return published
+
+
 def _require_stored_plugin_name_fits(entity: dict) -> None:
     if entity["type"] != "plugin" or len(entity["synthetic_name"]) <= 64:
         return
-    raise HTTPException(
-        status_code=400,
-        detail={
-            "code": "plugin_name_too_long",
-            "message": _plugin_name_length_message(entity["owner_username"]) + " Rename this plugin first.",
-        },
-    )
+    owner_username = entity["owner_username"]
+    message = _plugin_name_length_message(owner_username)
+    if len(suffixed_name("", owner_username)) < 64:
+        message += " Rename this plugin first."
+    raise HTTPException(status_code=400, detail={"code": "plugin_name_too_long", "message": message})
 
 
 def _owner_name_conflict(existing: dict) -> HTTPException:
@@ -1854,7 +1859,9 @@ async def list_owners(
     # JOIN (which was empty on a Postgres instance).
     from src.repositories import store_entities_repo, users_repo
 
-    visibility, own = admin_listing_scope(user) if is_user_admin(user["id"]) else (["approved"], None)
+    from app.auth.elevation import admin_reach
+
+    visibility, own = admin_listing_scope(user) if admin_reach(user) else (["approved"], None)
     items, _ = store_entities_repo().list(visibility_status=visibility, include_owner_id=own, limit=100_000)
 
     counts: dict[str, int] = {}
@@ -1916,34 +1923,8 @@ async def list_entities(
     if verification and verification not in _VERIFICATION_FACETS:
         raise HTTPException(status_code=400, detail="invalid_verification")
     repo = store_entities_repo()
-    # Visibility filter: hide pending/blocked from the public flea browse.
-    # An owner viewing their own uploads (`owner=<self_id>`) sees their
-    # whole catalogue regardless of guardrail status — same goes for
-    # admins via the existing /admin path. Anyone else only sees approved.
-    visibility_filter: list[str] | None
-    include_owner_id: str | None = None
-    include_granted: list[str] = []
     is_admin = is_user_admin(user["id"], conn)
-    is_self_owner = bool(owner and owner == user["id"])
-    if is_self_owner:
-        visibility_filter = None
-    elif is_admin:
-        visibility_filter, include_owner_id = admin_listing_scope(user, conn)
-    else:
-        visibility_filter = ["approved"]
-        # ...and so does a group the entity was granted to: an admin who
-        # shares a private skill with Finance expects Finance to find it.
-        include_granted = sorted(
-            eid
-            for eid in granted_store_entity_ids(user["id"], conn)
-            if granted_entity_readable(store_entities_repo().get(eid))
-        )
-        # Owner sees their own non-approved entries in the listing too
-        # so they spot what they uploaded that's still under review or
-        # quarantined. The card template renders a status badge for
-        # those rows; without this an upload silently disappears from
-        # the grid the moment it's quarantined.
-        include_owner_id = user["id"]
+    audience = store_audience(user, conn, owner=owner)
     # Publisher facet → repo filters. 'me' narrows to the caller's own
     # user-published rows; 'other_users' excludes them. Both keep
     # publisher_kind='user' so an organization-published item never lands in
@@ -1971,9 +1952,9 @@ async def list_entities(
         category=category,
         search=search,
         owner_user_id=facet_owner,
-        visibility_status=visibility_filter,
-        include_owner_id=include_owner_id,
-        include_ids=include_granted,
+        visibility_status=audience.statuses,
+        include_owner_id=audience.owner_id,
+        include_ids=list(audience.granted_ids),
         publisher_kind=publisher_kind,
         exclude_owner_user_id=exclude_owner_user_id,
         verification_state=verification_states,
@@ -2035,17 +2016,6 @@ def _enforce_visibility(entity: dict, user: dict, conn) -> None:
     if _is_granted(str(entity.get("id") or ""), user, conn) and granted_entity_readable(entity):
         return
     raise HTTPException(status_code=404, detail="entity_not_found")
-
-
-NOT_PRIVATE_STATUSES = ["approved"]
-
-
-def admin_listing_scope(user: dict, conn: Any = None) -> tuple[list[str] | None, str | None]:
-    from app.auth.super_admin import user_reaches_private_content
-
-    if user_reaches_private_content(user["id"], conn):
-        return None, None
-    return NOT_PRIVATE_STATUSES, user["id"]
 
 
 def admin_reads_entity(entity: dict, user: dict, conn: Any = None) -> bool:
@@ -2681,6 +2651,7 @@ def _run_publish_lint(entity_id: str) -> None:
 async def dryrun_entity(
     file: UploadFile = File(...),
     type: str = Form(...),
+    name: str | None = Form(None),
     description: str | None = Form(None),
     lint_only: bool = Form(False),
     user: dict = Depends(get_current_user),
@@ -2718,18 +2689,24 @@ async def dryrun_entity(
         await _intake_bundle_to_scratch(file, type, scratch)
 
         meta = _validate_and_extract_metadata(type, scratch)
-        meta_name = meta.get("name") or ""
+        published_name = _published_name(name, meta)
+        try:
+            username = sanitize_username(user["email"])
+        except (KeyError, ValueError):
+            username = ""
+        length_error = _plugin_name_length_error(type, published_name, username) if username else None
+        if length_error:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "plugin_name_too_long", "message": length_error},
+            )
 
-        # Bake into a throwaway tree so the checks see the same canonical
-        # layout the real create path would persist. final_name == the
-        # raw bundle name (no -by-<user> suffix needed for a dry-run; the
-        # checks don't care about the namespaced name).
         _bake_plugin_tree(
             type_=type,
             extracted_root=scratch,
             plugin_dir=plugin_dir,
-            final_name=meta_name,
-            suffixed=meta_name or "dryrun",
+            final_name=published_name,
+            suffixed=published_name or "dryrun",
             description=description,
         )
 
@@ -2759,7 +2736,7 @@ async def dryrun_entity(
                 llm_review.review_bundle,
                 plugin_dir,
                 type_=type,
-                name=meta_name,
+                name=published_name,
                 version="",
                 description=description,
                 api_key=default_api_key_loader(),
@@ -2793,7 +2770,7 @@ async def dryrun_entity(
             skill_md_path = _find_skill_md(plugin_dir)
             if skill_md_path is not None:
                 skill_text = skill_md_path.read_text(encoding="utf-8", errors="replace")
-                lint_entity = {"name": meta_name, "description": description, "type": type}
+                lint_entity = {"name": published_name, "description": description, "type": type}
                 lint_report = await run_in_threadpool(
                     _lint_skill_standalone,
                     lint_entity,
@@ -3735,11 +3712,9 @@ async def create_entity(
         meta = _validate_and_extract_metadata(type, scratch)
         _refuse_content_system_from_agent(user, request, uploaded=scratch)
         _require_valid_content_system_upload(scratch)
-        final_name = (name or meta.get("name") or "").strip()
+        final_name = _published_name(name, meta)
         if not final_name:
             raise HTTPException(status_code=400, detail="missing_name")
-        if not _NAME_RE.match(final_name):
-            raise HTTPException(status_code=400, detail="invalid_name_format")
         length_error = _plugin_name_length_error(type, final_name, username)
         if length_error:
             raise HTTPException(

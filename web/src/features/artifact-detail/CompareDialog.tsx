@@ -7,6 +7,7 @@ import type { ArtifactDetailApi, ArtifactVersion } from './api'
 import { DiffLines } from './DiffLines'
 import { comparePair, gateText, parseUnified, sortedVersions } from './model'
 import { useEmbedFrames } from './useEmbedFrames'
+import { humanError } from '../../api/errorMessages'
 
 type Tab = 'changes' | 'side'
 
@@ -122,7 +123,7 @@ export function CompareDialog({
           diff.isPending ? (
             <StateView state="loading" message="Comparing versions" />
           ) : diff.isError ? (
-            <Note tone="danger">Could not compare these versions: {diff.error.message}</Note>
+            <Note tone="danger">Could not compare these versions: {humanError(diff.error)}</Note>
           ) : (
             <>
               <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">

@@ -6,6 +6,7 @@ import type {
   SharePreviewItem,
 } from '../admin-agents/types'
 import { audienceName, type ShareRequest } from './requests'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 export type Severity = NonNullable<AdminAgentPendingShare['severity']>
 export const SEVERITIES: readonly Severity[] = ['high', 'review', 'low', 'blocked']
@@ -43,10 +44,7 @@ export function possessive(owner: string): string {
   return owner === 'the owner' ? 'the owner’s' : `${owner}’s`
 }
 
-export const plural = (n: number, one: string, many: string): string =>
-  `${n} ${n === 1 ? one : many}`
-
-export const memoryAreas = (n: number): string => plural(n, 'memory area', 'memory areas')
+export const memoryAreas = (n: number): string => pluralize(n, 'memory area', 'memory areas')
 
 // ---------------------------------------------------------------------------
 // The “If you approve” lines: one source for the panel and the confirm dialog.
@@ -89,14 +87,14 @@ function whoLine(item: ShareRequest, summary: Summary | undefined, reasons: stri
   let segs: Seg[]
   if (request.is_everyone) {
     segs = [
-      bold(n === null ? 'Everyone' : `Everyone: ${plural(n, 'person', 'people')}`),
+      bold(n === null ? 'Everyone' : `Everyone: ${pluralize(n, 'person', 'people')}`),
       plain(', and every person who joins later'),
     ]
   } else if (n === 0) {
     segs = [bold('No one'), plain(` besides ${owner} in ${group} yet, and anyone added later`)]
   } else {
     segs = [
-      bold(n === null ? 'People' : plural(n, 'person', 'people')),
+      bold(n === null ? 'People' : pluralize(n, 'person', 'people')),
       plain(` besides ${owner} in ${group}, and anyone added later`),
     ]
   }
@@ -145,7 +143,7 @@ function loginLine(item: ShareRequest, summary: Summary, reasons: string[]): Sum
           ? 'warn'
           : null,
       segs: [
-        bold(`${someNames(names)} ${names.length === 1 ? 'runs' : 'run'} as ${name}.`),
+        bold(`${someNames(names)} ${pluralWord(names.length, 'runs', 'run')} as ${name}.`),
         plain(` ${group} can do there what ${name} can.`),
       ],
     }
@@ -156,7 +154,7 @@ function loginLine(item: ShareRequest, summary: Summary, reasons: string[]): Sum
     if (login.each_person) parts.push('Each person’s own login.')
     if (login.shared_connections.length > 0)
       parts.push(
-        `${someNames(login.shared_connections)} ${login.shared_connections.length === 1 ? 'uses a shared service login' : 'use shared service logins'}.`,
+        `${someNames(login.shared_connections)} ${pluralWord(login.shared_connections.length, 'uses a shared service login', 'use shared service logins')}.`,
       )
     if (parts.length === 0) parts.push('No connections.')
   }
@@ -213,7 +211,7 @@ function newLine(item: ShareRequest, summary: Summary): SummaryLine {
       segs:
         na.total_count === 0
           ? [plain(`Nothing attached yet${memory}`)]
-          : [bold(plural(na.total_count, 'thing', 'things')), plain(` it uses today${memory}`)],
+          : [bold(pluralize(na.total_count, 'thing', 'things')), plain(` it uses today${memory}`)],
     }
   if (na.new_count === null || na.new_count === undefined)
     return {
@@ -241,7 +239,7 @@ function newLine(item: ShareRequest, summary: Summary): SummaryLine {
     key: 'new',
     label: 'New access',
     segs: [
-      bold(plural(na.new_count, 'thing', 'things')),
+      bold(pluralize(na.new_count, 'thing', 'things')),
       plain(` they can’t reach today${memory}`),
     ],
   }
@@ -288,7 +286,7 @@ export function lowSentence(summary: Summary, owner?: string): string {
   const people = summary.who.people
   const out: string[] = []
   if (typeof people === 'number') {
-    const count = plural(people, 'person', 'people')
+    const count = pluralize(people, 'person', 'people')
     if (people === 0 && owner && !summary.who.is_everyone) out.push(`No one besides ${owner}.`)
     else out.push(owner && !summary.who.is_everyone ? `${count} besides ${owner}.` : `${count}.`)
   }
@@ -296,7 +294,7 @@ export function lowSentence(summary: Summary, owner?: string): string {
     const own =
       summary.whose_login.each_person && summary.whose_login.shared_connections.length === 0
     out.push(
-      `They already have all ${plural(na.total_count, 'thing', 'things')} it uses${own ? ', under their own logins' : ''}.`,
+      `They already have all ${pluralize(na.total_count, 'thing', 'things')} it uses${own ? ', under their own logins' : ''}.`,
     )
   }
   if (summary.can_change && summary.can_change.length === 0) out.push('Read-only.')
@@ -402,7 +400,7 @@ export function groupItems(rows: readonly SharePreviewItem[]): ItemGroup[] {
 /** “3 connections · 9 data · 4 collections”; only when the list holds two types or more. */
 export function composition(groups: readonly ItemGroup[]): string | null {
   if (groups.length < 2) return null
-  return groups.map((g) => `${g.items.length} ${g.items.length === 1 ? g.one : g.many}`).join(' · ')
+  return groups.map((g) => pluralize(g.items.length, g.one, g.many)).join(' · ')
 }
 
 /** Already held by the group (never for Everyone). */
@@ -457,7 +455,7 @@ export function itemMeta(item: SharePreviewItem, owner: string): ItemMeta {
     const names = naturalSort(item.tables)
     const n = Math.max(item.table_count ?? 0, names.length)
     tables = {
-      label: plural(n, 'table', 'tables'),
+      label: pluralize(n, 'table', 'tables'),
       names,
       expandable: n > 0,
     }

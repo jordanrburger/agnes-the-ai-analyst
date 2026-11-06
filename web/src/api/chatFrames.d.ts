@@ -621,13 +621,33 @@ export interface components {
          * @description A persisted user message replayed to a sink that attached with history.
          */
         HistoryMessageFrame: {
+            /**
+             * Client Msg Id
+             * @default null
+             */
+            client_msg_id?: string | null;
             /** Content */
             content: string;
+            /**
+             * Id
+             * @default null
+             */
+            id?: string | null;
+            /**
+             * Message Id
+             * @default null
+             */
+            message_id?: string | null;
             /**
              * Sender Email
              * @default null
              */
             sender_email?: string | null;
+            /**
+             * Seq
+             * @default null
+             */
+            seq?: number | null;
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}

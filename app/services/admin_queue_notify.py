@@ -93,9 +93,9 @@ def _unrouted_source_gaps() -> int | None:
     if total is None:
         return None
     from src.repositories import admin_queue_items_repo
-    from src.semantic.metric_owner_routes import live_owners
+    from src.semantic.metric_owner_routes import owner_readable_domains
 
-    return max(0, total - admin_queue_items_repo().routed_fix_gap_count(list(live_owners())))
+    return max(0, total - admin_queue_items_repo().routed_fix_gap_count(owner_readable_domains()))
 
 
 def _open_questions() -> int | None:

@@ -40,6 +40,7 @@ from app.instance_config import (
     get_look_next_accent,
     get_mcp_connector_ui_enabled,
     get_metric_governance_enabled,
+    get_knowledge_enabled,
     get_named_browse_destinations_enabled,
     get_nav_style,
     get_news_enabled,
@@ -216,6 +217,12 @@ def _notifications_bell(user: dict | None, agents: int | None = None) -> dict:
     return {**counts, "label": bell_label(counts)}
 
 
+def _app_usage_nav_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("open_counts")) and _data_apps_nav_enabled()
+
+
 def _cant_answer_reports_available() -> bool:
     from app.web.spa import _cant_answer_reports_available as available
 
@@ -294,9 +301,18 @@ def _view_as_state(ctx) -> dict | None:
     csrf_token = ""
     if isinstance(request, Request):
         csrf_token = request.cookies.get(WEB_CSRF_COOKIE, "")
+    target_name = ""
+    try:
+        from src.repositories import users_repo
+
+        target = users_repo().get_by_id(ticket.target_user_id) or {}
+        target_name = str(target.get("name") or "")
+    except Exception:
+        logger.debug("view-as banner: target name unresolved", exc_info=True)
     return {
         "viewer_email": ticket.viewer_email,
         "target_email": ticket.target_email,
+        "target_name": target_name if target_name and target_name != ticket.target_email else "",
         "target_user_id": ticket.target_user_id,
         "csrf_token": csrf_token,
     }
@@ -720,6 +736,13 @@ def _chat_return(request: Request) -> dict[str, str] | None:
     return {"href": f"/chat?session={quote(raw)}", "label": "Conversation"}
 
 
+def _curator_work_in_knowledge(user: dict) -> bool:
+    from app.instance_config import get_knowledge_enabled
+    from src.corporate_memory.curation import metric_owner_scope
+
+    return get_knowledge_enabled() and not metric_owner_scope(user)
+
+
 def _memory_review_main_nav(user: dict | None) -> dict[str, int] | None:
     if not user:
         return None
@@ -737,6 +760,8 @@ def _memory_review_main_nav(user: dict | None) -> dict[str, int] | None:
         if not curator_tools_on() or is_admin_session(user):
             return None
         if memory_review_reachable(user):
+            if _curator_work_in_knowledge(user):
+                return None
             curated = frozenset(explicit_curated_domain_ids(user))
             count = cached_count(f"curator_ready:{user['id']}", lambda: ready_count(open_memory_proposals(), curated))
             return {"ready": count or 0}
@@ -838,6 +863,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # Publishing external apps — off by default, and its page 404s when it
         # is off, so the row goes with it.
         "can_data_apps": _data_apps_nav_enabled(),
+        "can_app_usage": _app_usage_nav_enabled(),
         **rail_capabilities(user),
         "memory_review_nav": _memory_review_main_nav(user),
         "personal_agent_conversation_agent_id": personal_agent_conversation_agent_id(user),
@@ -881,6 +907,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # duplicate these. Set here (not only in _build_context), same
         # reasoning as `rail_library_bands` above.
         "named_browse_destinations": get_named_browse_destinations_enabled(),
+        "knowledge_enabled": get_knowledge_enabled(),
         # Same `config` object as _build_context — templates read
         # config.INSTANCE_NAME in <title> blocks and the header logo, which
         # rendered empty on _chrome_ctx pages ("Studio — " title).

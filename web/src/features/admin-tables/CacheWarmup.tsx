@@ -14,7 +14,8 @@ import { StatusMark } from '../../patterns/StatusMark'
 import type { StatusTone } from '../../patterns/statusWords'
 import { toast } from '../../patterns/toast'
 import { cacheApi, warmupInProgress, type WarmupRow, type WarmupState } from './cacheApi'
-import { plural } from './model'
+import { pluralize } from '../../patterns/pluralize'
+import { formatNumber } from '../../patterns/numberFormat'
 
 const KEY = ['admin-tables', 'cache-warmup']
 
@@ -29,7 +30,7 @@ export function warmupSummary(state: WarmupState | undefined): string {
   if (!state || state.state === 'never_run')
     return 'No cache warmup yet — click Re-warm all to start.'
   if (warmupInProgress(state)) return `${state.completed} / ${state.total} fresh — running…`
-  return `Last run: ${state.completed} ok, ${plural(state.failed, 'error', 'errors')}`
+  return `Last run: ${state.completed} ok, ${pluralize(state.failed, 'error', 'errors')}`
 }
 
 function LogRows({ rows }: { rows: WarmupRow[] }) {
@@ -60,7 +61,11 @@ function LogRows({ rows }: { rows: WarmupRow[] }) {
             mark={<StatusMark tone={mark.tone} label={mark.label} compact quiet />}
             note={row.error || undefined}
             noteTone="danger"
-            meta={row.duration_ms ? `${(row.duration_ms / 1000).toFixed(1)} s` : undefined}
+            meta={
+              row.duration_ms
+                ? `${formatNumber(row.duration_ms / 1000, { digits: 1, fixed: true })} s`
+                : undefined
+            }
           />
         )
       })}
@@ -83,6 +88,12 @@ export function useCacheWarmup(api: ApiClient): {
   })
   const run = useMutation({
     mutationFn: client.run,
+    meta: {
+      success: (result) =>
+        (result as { status?: string } | undefined)?.status === 'already_running'
+          ? 'A cache warmup is already running.'
+          : 'Cache warmup started.',
+    },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: KEY }),
     onError: () => toast.error('Could not start the cache warmup. Try Re-warm all again.'),
   })
@@ -103,7 +114,7 @@ export function useCacheWarmup(api: ApiClient): {
     item = {
       id: 'cache-failed',
       tone: 'warn',
-      title: `The cache warmup failed for ${plural(status.data.failed, 'table', 'tables')}.`,
+      title: `The cache warmup failed for ${pluralize(status.data.failed, 'table', 'tables')}.`,
       detail: 'Queries on those tables read straight from the source until the next warmup.',
       action: { label: 'Show log', onClick: () => setLogOpen(true) },
     }

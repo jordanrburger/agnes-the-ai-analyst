@@ -19,6 +19,18 @@ manual/emergency release-cut. When the rules below conflict with
   release by hand
 - Post-merge tagging + GitHub Release
 
+## Ticket before PR creation
+
+Before creating any PR, including a draft or a manual release-cut, follow
+`CONTRIBUTING.md` → [PR ticket requirement](../../../CONTRIBUTING.md#pr-ticket-requirement).
+Use the ticket already established in the task. If it is missing or ambiguous,
+explicitly ask the user which ticket the PR belongs to and wait for the answer.
+If no ticket exists, require ticket creation unless a concrete exception
+justifies proceeding without one. Every PR body includes `## Ticket` with
+the full Linear ticket link or `No ticket — <specific reason for the
+exception>` in place of the link, in that same section. Use
+`.github/pull_request_template.md` even when passing a custom PR body.
+
 ## CHANGELOG discipline
 
 Every PR that changes **user-visible behavior** MUST add a CHANGELOG

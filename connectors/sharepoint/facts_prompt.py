@@ -45,12 +45,6 @@ logger = logging.getLogger(__name__)
 PROMPT_KEY = "facts_extraction"
 PROMPT_KIND = "facts-extraction"
 
-#: Bumped when the default text below changes in a way that should force
-#: re-extraction of documents already processed. The per-document state file
-#: keys on a fingerprint of the FULL effective system prompt (this text plus
-#: the rendered ontology), so an admin override or an ontology edit
-#: invalidates it automatically — this constant exists so a default-prompt
-#: edit is legible in the state file rather than only as a hash change.
 PROMPT_VERSION = "3"
 
 #: Generation-side ceiling on ONE ``evidence.quote``, in characters, stated
@@ -217,11 +211,4 @@ def resolve_extraction_prompt() -> tuple[str, str]:
 
 
 def prompt_fingerprint(system_text: str) -> str:
-    """Short, stable fingerprint of an EFFECTIVE system prompt.
-
-    Covers the prompt AND the ontology rendered under it, because the state
-    file's whole job is to answer "would this document extract differently
-    now?" — and it would, if either half changed. Not a security control;
-    a plain content hash.
-    """
     return hashlib.sha256(system_text.encode("utf-8")).hexdigest()[:16]

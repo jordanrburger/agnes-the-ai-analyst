@@ -534,10 +534,71 @@ def _seed_facet_graph(pg_engine) -> None:
             ),
             {"rows": json.dumps(claims)},
         )
+        conn.execute(
+            sa.text(
+                "INSERT INTO node_alias_sources (type, natural_key, corpus_id) "
+                "SELECT a.type, a.natural_key, c.corpus_id "
+                "FROM node_aliases a JOIN claims c ON c.fact_id = a.fact_id"
+            )
+        )
 
 
 def _facet_option_counts(rows: list[dict]) -> dict:
     return {key: len({v for row in rows for v in row["page"][f"entity_{key}"]}) for key in FACET_KEYS.values()}
+
+
+_GRAPH_DETAIL_READS = (
+    "count_visible_nodes_for_collections",
+    "approximate_counts_for_collections",
+    "facet_top_values_for_collections",
+    "facet_membership_for_collections",
+)
+
+
+def _analyst_facet_client(tmp_path, monkeypatch, pg_engine):
+    from app.auth.jwt import create_access_token
+
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "true")
+    client, _admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+    _seed_facet_graph(pg_engine)
+    return client, {"Authorization": f"Bearer {create_access_token('analyst1', 'analyst@test.com')}"}
+
+
+def _analyst_card_meta(client, headers) -> list[str]:
+    resp = client.get(LIBRARY_PAGE_API, headers=headers)
+    assert resp.status_code == 200, resp.text
+    return [row["page"]["meta_text"] for row in _page_rows(resp) if row["id"].startswith("col_facet_")]
+
+
+def test_library_api_reads_no_fact_counts_or_facets(tmp_path, monkeypatch, pg_engine):
+    from src.repositories.graph_pg import GraphPgRepository
+
+    client, headers = _analyst_facet_client(tmp_path, monkeypatch, pg_engine)
+    calls: list[str] = []
+    for name in _GRAPH_DETAIL_READS:
+        original = getattr(GraphPgRepository, name)
+        monkeypatch.setattr(
+            GraphPgRepository,
+            name,
+            lambda self, *a, _name=name, _original=original, **k: calls.append(_name) or _original(self, *a, **k),
+        )
+
+    for path in ("/api/library?limit=1", "/api/library?query=facet&limit=30"):
+        resp = client.get(path, headers=headers)
+        assert resp.status_code == 200, resp.text
+    assert calls == []
+
+    assert any("fact" in meta for meta in _analyst_card_meta(client, headers))
+    assert "count_visible_nodes_for_collections" in calls
+
+
+def test_a_fact_count_past_the_page_budget_is_left_out_not_zero(tmp_path, monkeypatch, pg_engine):
+    client, headers = _analyst_facet_client(tmp_path, monkeypatch, pg_engine)
+    monkeypatch.setattr("src.repositories.graph_pg._AGGREGATE_STATEMENT_TIMEOUT_MS", 0)
+
+    metas = _analyst_card_meta(client, headers)
+    assert len(metas) == N_ANALYST_COLLECTIONS
+    assert all("file" in meta and "fact" not in meta for meta in metas)
 
 
 def test_library_index_facet_menu_is_bounded_and_html_stays_small(tmp_path, monkeypatch, pg_engine):

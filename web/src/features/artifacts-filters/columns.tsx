@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Avatar, Badge, Button, Checkbox, DropdownMenu, Toggle, Tooltip } from '@keboola/design'
 import {
   Activity,
@@ -33,10 +34,11 @@ import {
   visibleAsAdmin,
 } from './appRows'
 import { Snippet } from './Snippet'
-import { plural } from './format'
+
 import { T } from './styles'
 import type { ArtifactRowData } from './types'
 import type { Property } from './Display'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 const EXPIRY_WARNING_DAYS = 14
 const DAY_MS = 86_400_000
@@ -64,10 +66,17 @@ export interface RowContext {
   look?: boolean
   kinds?: boolean
   unpublished?: ReadonlySet<string>
+  searchMode?: boolean
+  pageLinks?: boolean
 }
 
-export function readerUrl(row: ArtifactRowData): string | null {
-  return row.status === 'trashed' ? null : row.url || null
+const PAGE_ID = /^[A-Za-z0-9_-]{1,128}$/
+
+export function readerUrl(row: ArtifactRowData, pageLinks = false): string | null {
+  if (row.status === 'trashed' || !row.url) return null
+  const pageId = pageLinks ? row.best_section?.page_id : null
+  if (pageId && PAGE_ID.test(pageId)) return `${row.url.replace(/\/+$/, '')}/pages/${pageId}`
+  return row.url
 }
 
 function isPlainClick(event: MouseEvent<HTMLElement>): boolean {
@@ -165,7 +174,7 @@ export function rowFlags(
   if (verifiable > 0)
     flags.push(
       <Badge key="report" color="gray-inverse">
-        {`Report · ${verifiable} verifiable ${verifiable === 1 ? 'number' : 'numbers'}`}
+        {`Report · ${verifiable} verifiable ${pluralWord(verifiable, 'number')}`}
       </Badge>,
     )
   if (row.data_mode && row.data_mode !== 'none')
@@ -177,7 +186,7 @@ export function rowFlags(
   const comments = row.open_comments ?? 0
   if (comments > 0)
     flags.push(
-      <IconFlag key="comments" tooltip={`${comments} open comment${comments === 1 ? '' : 's'}`}>
+      <IconFlag key="comments" tooltip={`${comments} open ${pluralWord(comments, 'comment')}`}>
         <MessageSquare aria-hidden size={ICON} />
         {comments}
       </IconFlag>,
@@ -311,7 +320,7 @@ function TitleLine({
   showFlags?: boolean
 }) {
   const flags = showFlags ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
-  const opens = readerUrl(row)
+  const opens = readerUrl(row, ctx.pageLinks)
   const link = opens
     ? {
         href: opens,
@@ -359,17 +368,50 @@ function TitleLine({
   )
 }
 
-function SummaryLine({ row }: { row: ArtifactRowData }) {
-  if (row.search_snippet)
-    return (
-      <span className="tw:line-clamp-1 tw:text-sm" style={{ color: T.textSecondary }}>
-        <Snippet html={row.search_snippet} />
-      </span>
-    )
-  if (!row.head_summary) return null
-  return (
-    <span className="tw:line-clamp-1 tw:text-sm" style={{ color: T.textSecondary }}>
+function withoutParent(heading: string, parent: string): string {
+  if (!parent) return heading
+  if (heading === parent) return ''
+  return heading.startsWith(`${parent} > `) ? heading.slice(parent.length + 3) : heading
+}
+
+function sectionLine(row: ArtifactRowData): string | null {
+  const section = row.best_section
+  if (!section) return null
+  const page = section.page_id ? (section.page_title?.trim() ?? '') : ''
+  const title = row.title?.trim() ?? ''
+  const heading = withoutParent(withoutParent(section.heading.trim(), title), page)
+  const line = [page, heading].filter(Boolean).join(' · ')
+  return line || null
+}
+
+function SummaryLine({ row, search = false }: { row: ArtifactRowData; search?: boolean }) {
+  const clamp = search ? 'tw:line-clamp-2' : 'tw:line-clamp-1'
+  const matched = search ? sectionLine(row) : null
+  const text = row.search_snippet ? (
+    <span className={`${clamp} tw:text-sm`} style={{ color: T.textSecondary }}>
+      <Snippet html={row.search_snippet} />
+    </span>
+  ) : row.head_summary && !matched ? (
+    <span
+      className={`${clamp} tw:text-sm`}
+      title={row.head_summary}
+      style={{ color: T.textSecondary }}
+    >
       {row.head_summary}
+    </span>
+  ) : null
+  if (!matched) return text
+  return (
+    <span className="tw:flex tw:min-w-0 tw:flex-col">
+      <span
+        className="tw:line-clamp-1 tw:text-xs"
+        title={matched}
+        style={{ color: T.textMuted }}
+        data-matched-section=""
+      >
+        {matched}
+      </span>
+      {text}
     </span>
   )
 }
@@ -383,10 +425,12 @@ function ChipLine({
   row,
   groups,
   summary,
+  search = false,
 }: {
   row: ArtifactRowData
   groups: ChipGroup[]
   summary: boolean
+  search?: boolean
 }) {
   if (groups.length === 0 && !summary) return null
   return (
@@ -402,7 +446,7 @@ function ChipLine({
       )}
       {summary && (
         <span className="tw:min-w-0 tw:flex-1">
-          <SummaryLine row={row} />
+          <SummaryLine row={row} search={search} />
         </span>
       )}
     </div>
@@ -421,11 +465,13 @@ function chipGroups(row: ArtifactRowData, ctx: RowContext): ChipGroup[] {
 
 function NameCell({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
   const groups = chipGroups(row, ctx)
-  const summary = seen(ctx, 'summary') && Boolean(row.search_snippet || row.head_summary)
+  const summary =
+    seen(ctx, 'summary') &&
+    Boolean(row.search_snippet || row.head_summary || (ctx.searchMode && row.best_section))
   const text = (
     <>
       <TitleLine row={row} ctx={ctx} showFlags={seen(ctx, 'marks')} />
-      <ChipLine row={row} groups={groups} summary={summary} />
+      <ChipLine row={row} groups={groups} summary={summary} search={ctx.searchMode === true} />
     </>
   )
   if (!ctx.kinds)
@@ -456,7 +502,11 @@ function MadeByCell({ row, me }: { row: ArtifactRowData; me: string | null }) {
   const lookNext = useLookNext()
   const owner = ownerName(row, me, lookNext)
   if (!row.created_by_agent_name && !lookNext)
-    return <span className="tw:truncate tw:text-sm">{owner}</span>
+    return (
+      <span className="tw:truncate tw:text-sm" title={owner}>
+        {owner}
+      </span>
+    )
   if (!row.created_by_agent_name)
     return (
       <span className="tw:block tw:truncate tw:text-sm" title={owner}>
@@ -467,7 +517,9 @@ function MadeByCell({ row, me }: { row: ArtifactRowData; me: string | null }) {
     <div className="tw:flex tw:min-w-0 tw:flex-col">
       <span className="tw:flex tw:min-w-0 tw:items-center tw:gap-1.5 tw:text-sm">
         <Bot aria-hidden size={ICON} style={{ color: T.agentInk, flexShrink: 0 }} />
-        <span className="tw:truncate">{row.created_by_agent_name}</span>
+        <span className="tw:truncate" title={row.created_by_agent_name}>
+          {row.created_by_agent_name}
+        </span>
       </span>
       <span className="tw:truncate tw:text-xs" style={{ color: T.textMuted }}>
         {owner === 'You' ? 'Your agent' : `${owner}’s agent`}
@@ -547,11 +599,11 @@ export function opensText(row: Pick<ArtifactRowData, 'opens_total' | 'opens_uniq
     }
   const n = row.opens_total
   const u = row.opens_unique ?? 0
-  const people = `${u} ${u === 1 ? 'person' : 'people'}`
+  const people = pluralize(u, 'person', 'people')
   return {
-    label: plural(n, 'open'),
+    label: pluralize(n, 'open'),
     people: u > 0 ? people : n > 0 ? 'anonymous only' : undefined,
-    title: `${plural(n, 'open')} in total, anonymous readers of a public link included; ${u} distinct signed-in ${u === 1 ? 'person' : 'people'}`,
+    title: `${pluralize(n, 'open')} in total, anonymous readers of a public link included; ${u} distinct signed-in ${pluralWord(u, 'person', 'people')}`,
   }
 }
 
@@ -578,7 +630,13 @@ function seen(ctx: RowContext, property: Property): boolean {
   return ctx.show ? ctx.show(property) : true
 }
 
-function EditedCell({ row, at = row.updated_at }: { row: ArtifactRowData; at?: string | null }) {
+function EditedCell({
+  row,
+  at = row.effective_updated_at ?? row.updated_at,
+}: {
+  row: ArtifactRowData
+  at?: string | null
+}) {
   const lookNext = useLookNext()
   const { label, title } = dateText(at, undefined, lookNext)
   return (
@@ -627,9 +685,9 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
       <DropdownMenu.Content align="end" data-row-activate-ignore>
         {row.url && !trashed && (
           <DropdownMenu.Item asChild>
-            <a href={row.url} target="_blank" rel="noopener noreferrer">
+            <AppLink href={row.url} external>
               {app ? 'Open app' : 'Open in new tab'}
-            </a>
+            </AppLink>
           </DropdownMenu.Item>
         )}
         {ctx.canWebEdit?.(row) === true && (
@@ -641,21 +699,23 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
           </DropdownMenu.Item>
         )}
         <DropdownMenu.Item asChild>
-          <a
+          <AppLink
             href={ctx.detailsHref(row)}
             title={ctx.modifierOpen ? 'Alt+click on the artifact opens this' : undefined}
           >
             {(app ? app.can_edit : canEdit) ? 'Open settings' : 'Open details'}
-          </a>
+          </AppLink>
         </DropdownMenu.Item>
         {(app || row.url) && !trashed && (
           <DropdownMenu.Item onSelect={() => ctx.onCopyLink(app ? { ...row, url: app.url } : row)}>
             Copy link
           </DropdownMenu.Item>
         )}
-        {!trashed && !app && (
+        {!trashed && (!app || row.my_tags != null) && (
           <DropdownMenu.Item asChild>
-            <a href={ctx.detailsHref(row, 'pd-tags')}>Edit my labels…</a>
+            <AppLink href={ctx.detailsHref(row, app ? 'labels' : 'pd-tags')}>
+              Edit my labels…
+            </AppLink>
           </DropdownMenu.Item>
         )}
         {row.capabilities?.share === true &&
@@ -664,7 +724,7 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
             <DropdownMenu.Item onSelect={() => ctx.onShareApp?.(row)}>Share…</DropdownMenu.Item>
           ) : (
             <DropdownMenu.Item asChild>
-              <a href={ctx.detailsHref(row, 'pd-access')}>Share…</a>
+              <AppLink href={ctx.detailsHref(row, 'pd-access')}>Share…</AppLink>
             </DropdownMenu.Item>
           ))}
         {canEdit && !trashed && (
@@ -711,13 +771,12 @@ function PreviewLink({
   preview: ReactNode
   className?: string
 }) {
-  const opens = readerUrl(row)
+  const opens = readerUrl(row, ctx.pageLinks)
   if (!opens) return <>{preview}</>
   return (
-    <a
+    <AppLink
       href={opens}
-      target="_blank"
-      rel="noopener noreferrer"
+      external
       tabIndex={-1}
       aria-hidden
       data-row-actions
@@ -725,7 +784,7 @@ function PreviewLink({
       className={className}
     >
       {preview}
-    </a>
+    </AppLink>
   )
 }
 
@@ -844,7 +903,7 @@ export function columns(
     {
       id: 'created',
       header: 'Created',
-      cell: (row) => <EditedCell row={row} at={row.created_at} />,
+      cell: (row) => <EditedCell row={row} at={row.effective_created_at ?? row.created_at} />,
       col: { width: ctx.look ? '144px' : '96px' },
     },
     {
@@ -896,7 +955,7 @@ function CoverCard({
   ctx: RowContext
   preview: ReactNode
 }) {
-  const edited = dateText(row.updated_at, undefined, true)
+  const edited = dateText(row.effective_updated_at ?? row.updated_at, undefined, true)
   const owner = ownerName(row, ctx.me, true)
   const status = seen(ctx, 'status') ? cardStatus(row) : null
   const parts: { key: string; node: ReactNode }[] = [
@@ -925,7 +984,7 @@ function CoverCard({
           {
             key: 'created',
             node: (
-              <span>{`Created ${dateText(row.created_at, undefined, true).label.toLowerCase()}`}</span>
+              <span>{`Created ${dateText(row.effective_created_at ?? row.created_at, undefined, true).label.toLowerCase()}`}</span>
             ),
           },
         ]
@@ -955,7 +1014,7 @@ function CoverCard({
             ))}
           </span>
         )}
-        {seen(ctx, 'summary') && <SummaryLine row={row} />}
+        {seen(ctx, 'summary') && <SummaryLine row={row} search={ctx.searchMode === true} />}
         {flags.length + tags.length > 0 && (
           <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
             {flags}
@@ -977,8 +1036,8 @@ export function ArtifactCard({
   preview?: ReactNode
 }) {
   if (preview && ctx.look) return <CoverCard row={row} ctx={ctx} preview={preview} />
-  const { label } = dateText(row.updated_at, undefined, ctx.look)
-  const created = dateText(row.created_at, undefined, ctx.look).label
+  const { label } = dateText(row.effective_updated_at ?? row.updated_at, undefined, ctx.look)
+  const created = dateText(row.effective_created_at ?? row.created_at, undefined, ctx.look).label
   const agent = row.created_by_agent_name
   const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
   const tags = chipGroups(row, ctx).flatMap((group) => group.chips)
@@ -1012,7 +1071,7 @@ export function ArtifactCard({
         wrap
         showFlags={false}
       />
-      {seen(ctx, 'summary') && <SummaryLine row={row} />}
+      {seen(ctx, 'summary') && <SummaryLine row={row} search={ctx.searchMode === true} />}
       {flags.length + tags.length > 0 && (
         <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
           {flags}

@@ -138,6 +138,18 @@
   border-radius: 0;
 }
 
+.knowledge-map__canvas[data-variant='full'][data-notice] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  padding-right: calc(16px + var(--knowledge-explorer-inset, 0px));
+}
+
+.knowledge-map__canvas[data-variant='full'][data-notice] > * {
+  max-width: 480px;
+}
+
 .knowledge-map--bare .knowledge-map__canvas {
   background: var(--ds-surface-sunken);
 }
@@ -596,14 +608,6 @@
 .knowledge-map__legend li {
   display: inline-flex;
   align-items: center;
-}
-
-.knowledge-map__only {
-  display: none;
-}
-
-.knowledge-map__legend li:is(:hover, :focus-within) .knowledge-map__only {
-  display: inline-flex;
 }
 
 .knowledge-map__hidden {

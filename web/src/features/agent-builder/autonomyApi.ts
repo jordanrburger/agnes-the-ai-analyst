@@ -1,5 +1,5 @@
 import type { ApiClient } from '../../api/client'
-import { unwrap } from '../../api/errors'
+import { irreversible, unwrap } from '../../api/errors'
 import {
   parseAgentFacts,
   type AgentFacts,
@@ -47,7 +47,7 @@ export function autonomyApi(api: ApiClient) {
         }),
       ),
     rotateTrigger: (slug: string, id: string): Promise<TriggerWithSecret> =>
-      unwrap(
+      irreversible(
         api.POST('/api/v1/agents/{slug}/triggers/{trigger_id}/rotate-secret', {
           params: { path: { slug, trigger_id: id } },
         }),

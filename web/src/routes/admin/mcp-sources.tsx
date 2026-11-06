@@ -13,6 +13,8 @@ import {
   mcpSourceRowActions,
 } from '../../features/mcp-sources/columns'
 import type { MCPSource } from '../../features/mcp-sources/types'
+import { humanError } from '../../api/errorMessages'
+import { listSearch, useUrlSearchTerm } from '../../patterns/listState'
 
 const SUBTITLE_PREFIX = 'Inbound Model Context Protocol servers '
 const SUBTITLE_SUFFIX =
@@ -29,10 +31,14 @@ const without = (targets: readonly string[], one: string) => {
 
 interface McpSourcesSearch {
   add?: 1
+  q?: string
 }
 
 function validateSearch(raw: Record<string, unknown>): McpSourcesSearch {
-  return raw.add === 1 || raw.add === '1' || raw.add === true ? { add: 1 } : {}
+  return {
+    ...listSearch(raw),
+    ...(raw.add === 1 || raw.add === '1' || raw.add === true ? { add: 1 } : {}),
+  }
 }
 
 export const Route = createFileRoute('/admin/mcp-sources')({
@@ -48,7 +54,7 @@ function MCPSourcesRoute() {
   const router = useRouter()
   const openedInApp = useRef(false)
   const connecting = validateSearch(Route.useSearch()).add === 1
-  const [filter, setFilter] = useState('')
+  const { term: filter, setTerm: setFilter } = useUrlSearchTerm()
   const [deleting, setDeleting] = useState<MCPSource | null>(null)
   // One entry per write in flight, so a second row's toggle or delete is not
   // guarded by the first's — React Query's own `isPending` reports only the
@@ -64,7 +70,7 @@ function MCPSourcesRoute() {
   const sources = useQuery({ queryKey: QUERY_KEY, queryFn: client.list })
 
   useEffect(() => {
-    if (sources.error) toast('Failed to load sources: ' + sources.error.message, 'error')
+    if (sources.error) toast('Failed to load sources: ' + humanError(sources.error), 'error')
   }, [sources.error])
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY })
@@ -72,7 +78,7 @@ function MCPSourcesRoute() {
     Promise.all([invalidate(), queryClient.invalidateQueries({ queryKey: CATALOG_QUERY_KEY })])
   const openCatalog = useCallback(() => {
     openedInApp.current = true
-    void navigate({ resetScroll: false, search: { add: 1 } })
+    void navigate({ resetScroll: false, search: (prev) => ({ q: prev.q, add: 1 }) })
   }, [navigate])
   const closeCatalog = useCallback(() => {
     if (openedInApp.current) {
@@ -80,7 +86,7 @@ function MCPSourcesRoute() {
       router.history.back()
       return
     }
-    void navigate({ resetScroll: false, search: {}, replace: true })
+    void navigate({ resetScroll: false, search: (prev) => ({ q: prev.q }), replace: true })
   }, [navigate, router])
   const duplicates = duplicateNames(sources.data)
   const brand = bootstrap.instance.brand || 'Agnes'
@@ -95,7 +101,7 @@ function MCPSourcesRoute() {
       toast(s.enabled ? 'Source disabled' : 'Source enabled', 'success')
       return invalidate()
     },
-    onError: (e: Error) => toast('Update failed: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Update failed: ' + humanError(e), 'error'),
   })
 
   const remove = useMutation({
@@ -107,7 +113,7 @@ function MCPSourcesRoute() {
       setDeleting((current) => (current?.id === id ? null : current))
       return invalidate()
     },
-    onError: (e: Error) => toast('Delete failed: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Delete failed: ' + humanError(e), 'error'),
   })
 
   const closeConfirm = useCallback(() => setDeleting(null), [])

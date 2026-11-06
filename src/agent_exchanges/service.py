@@ -1440,6 +1440,8 @@ def thread_wait(
     member = channels.get_member(thread["channel_id"], owner_id) or {}
     if member.get("left_at") is not None:
         raise TaskRefusal(404, "thread_not_found")
+    if _private_to_another(thread, owner_id):
+        raise TaskRefusal(404, "thread_not_found")
     refusal = _channel_read_refusal(thread["channel_id"], owner_id)
     if refusal is not None:
         raise TaskRefusal(409, refusal)
@@ -1594,7 +1596,13 @@ def fire_watches(
     return fired
 
 
+def _private_to_another(thread: dict[str, Any], user_id: str) -> bool:
+    return str(thread.get("member_session_user_id") or user_id) != str(user_id)
+
+
 def _watch_refused(thread: dict[str, Any], watch: dict[str, Any]) -> bool:
+    if _private_to_another(thread, str(watch["owner_user_id"])):
+        return True
     try:
         return _channel_read_refusal(thread["channel_id"], str(watch["owner_user_id"])) is not None
     except Exception:

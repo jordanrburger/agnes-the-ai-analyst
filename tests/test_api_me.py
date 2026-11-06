@@ -80,7 +80,7 @@ def test_body_is_the_spec_shape(client):
         "conversations",
         "telemetry",
     }
-    assert set(body["telemetry"]) == {"required"}
+    assert set(body["telemetry"]) == {"required", "off_notice"}
     assert set(body["features"]) == {
         "can_chat",
         "can_agent_profiles",
@@ -320,12 +320,12 @@ def test_telemetry_required_follows_the_group_policy(client):
     r = c.post("/api/admin/server-config", headers=admin, json=policy)
     assert r.status_code == 200, r.text
     try:
-        assert _get(client, client["analyst_token"]).json()["telemetry"] == {"required": True}
-        assert _get(client, client["viewer_token"]).json()["telemetry"] == {"required": False}
+        assert _get(client, client["analyst_token"]).json()["telemetry"]["required"] is True
+        assert _get(client, client["viewer_token"]).json()["telemetry"]["required"] is False
     finally:
         c.post(
             "/api/admin/server-config",
             headers=admin,
             json={"sections": {"session_telemetry": {"required_for_groups": []}}},
         )
-    assert _get(client, client["analyst_token"]).json()["telemetry"] == {"required": False}
+    assert _get(client, client["analyst_token"]).json()["telemetry"]["required"] is False

@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import type { ReactNode } from 'react'
 import { Button } from '@keboola/design'
 import {
@@ -50,6 +51,7 @@ import type {
   MySecretStatus,
   PerUserSecretCoverage,
 } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 function Muted({ children }: { children: ReactNode }) {
   return <p className="tw:text-sm tw:text-muted-foreground">{children}</p>
@@ -85,7 +87,9 @@ export function TestConnectionButton({
 export function EditInBuilderButton({ sourceId }: { sourceId: string }) {
   return (
     <Button asChild variant="secondary">
-      <a href={`/admin/mcp-sources/${encodeURIComponent(sourceId)}/edit`}>Edit in builder</a>
+      <AppLink href={`/admin/mcp-sources/${encodeURIComponent(sourceId)}/edit`}>
+        Edit in builder
+      </AppLink>
     </Button>
   )
 }
@@ -220,7 +224,7 @@ function coverageSection(source: MCPSourceDetail): DetailSection {
   return {
     id: 'per-user-coverage',
     title: 'Per-user secret coverage',
-    meta: `${count} user${count === 1 ? '' : 's'}`,
+    meta: pluralize(count, 'user'),
     body: (
       <IndexBody
         columns={COVERAGE_COLUMNS}
@@ -548,6 +552,7 @@ function toolActions(tool: MCPToolSummary, ctx: SourceSectionsContext): RowActio
     actions.push({
       label: ctx.tools.busyToolId === tool.tool_id ? 'Materializing…' : 'Materialize now',
       disabled: !tool.enabled || ctx.tools.busyToolId === tool.tool_id,
+      disabledReason: tool.enabled ? undefined : 'Enable the tool first.',
       onClick: () => ctx.tools.onMaterialize(tool),
     })
   }

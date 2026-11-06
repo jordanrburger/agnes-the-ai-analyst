@@ -59,6 +59,7 @@ from app.auth.super_admin import require_audit_log_access, require_super_admin, 
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
 from app.instance_config import (
     feature_enabled_with_legacy,
+    get_admin_apps_status_marks_enabled,
     get_agent_profiles_enabled,
     get_agents_inbox_next_enabled,
     get_agnes_features_enabled,
@@ -74,16 +75,21 @@ from app.instance_config import (
     get_knowledge_digests_ui_enabled,
     get_mcp_connector_ui_enabled,
     get_metric_governance_enabled,
+    get_mutation_success_toast_enabled,
     get_named_browse_destinations_enabled,
     get_news_enabled,
+    get_knowledge_enabled,
     get_plugins_destination_enabled,
     get_privacy_policy_url,
     get_store_moderation_enabled,
     get_studio_enabled,
+    get_unsaved_changes_guard_enabled,
+    get_watch_channel_edit_enabled,
 )
 from app.library_page import data_apps_nav_enabled
 from app.observability.metrics import PAGE_TEMPLATE_SCOPE_KEY
 from app.web.admin_nav import resolve_section_tabs
+from app.web.chrome_state import agent_panel_nav_enabled
 from app.web.csrf import get_or_mint_web_csrf, set_web_csrf_cookie
 from app.web.feature_off import FEATURES, PATH_NAMES, feature_off, off_payload
 from app.web.look import look_next
@@ -254,6 +260,12 @@ def _debug_enabled() -> bool:
     return _is_debug()
 
 
+def _open_counts_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("open_counts")) and data_apps_nav_enabled()
+
+
 def _telemetry_health_enabled() -> bool:
     from src.session_telemetry.health import enabled
 
@@ -267,10 +279,13 @@ def _issue_triage_enabled() -> bool:
 
 
 GUARDS: dict[str, Callable[[], bool]] = {
+    "knowledge": lambda: get_knowledge_enabled(),
+    "knowledge_decisions": lambda: get_knowledge_enabled() and company_decisions_available(),
     "knowledge_digests": get_knowledge_digests_ui_enabled,
     "studio": get_studio_enabled,
     "issue_reports": issue_reporting_available,
     "agent_profiles": get_agent_profiles_enabled,
+    "agent_panel": agent_panel_nav_enabled,
     "artifacts": _artifacts_available,
     "artifact_web_editor": _artifact_web_editor_available,
     "store_moderation": get_store_moderation_enabled,
@@ -293,6 +308,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "chat_channels": _chat_channels_available,
     "agent_workflows": workflows_available,
     "telemetry_health": _telemetry_health_enabled,
+    "open_counts": _open_counts_enabled,
     "issue_triage": _issue_triage_enabled,
     "debug": _debug_enabled,
 }
@@ -302,6 +318,8 @@ REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
 }
 NOT_FOUND_GUARDS: Final = frozenset(
     {
+        "knowledge",
+        "knowledge_decisions",
         "agnes_features",
         "artifact_web_editor",
         "metric_governance",
@@ -311,6 +329,7 @@ NOT_FOUND_GUARDS: Final = frozenset(
         "data_apps",
         "agent_workflows",
         "telemetry_health",
+        "open_counts",
         "debug",
         "password_provider",
         "password_change",
@@ -424,6 +443,8 @@ def _library_named_redirect(request: Request, _user: dict[str, Any] | None) -> s
     template = agent_template_redirect(request)
     if template is not None:
         return template.headers["location"]
+    if get_knowledge_enabled() and request.query_params.get("section") == "memory_domain":
+        return knowledge_tab_target("memory", request.query_params)
     if not get_named_browse_destinations_enabled():
         return _moved_out_of_library(request) if get_plugins_destination_enabled() else None
     connections = _connections_when_named(request)
@@ -498,6 +519,51 @@ def _semantic_layer_redirect(request: Request, _user: dict[str, Any] | None) -> 
     return "/metric-catalog" + (f"?{urlencode(carried)}" if carried else "")
 
 
+_KNOWLEDGE_CARRIED: Final = ("q", "sel", "entity", "from_chat")
+
+
+KNOWLEDGE_SIDEBAR_PATHS = ("/semantic-layer/{slug}",)
+
+
+def full_width_under_knowledge(path: str) -> bool:
+    return get_knowledge_enabled() and path.startswith(KNOWLEDGE_SIDEBAR_PATHS)
+
+
+def knowledge_tab_target(tab: str, query_params: Mapping[str, str]) -> str:
+    params = {key: query_params[key] for key in _KNOWLEDGE_CARRIED if query_params.get(key)}
+    return f"/knowledge/{tab}" + (f"?{urlencode(params)}" if params else "")
+
+
+def _decisions_into_knowledge_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    if not get_knowledge_enabled() or not company_decisions_available():
+        return None
+    return knowledge_tab_target("decisions", request.query_params)
+
+
+def _memory_into_knowledge_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    if get_knowledge_enabled():
+        return knowledge_tab_target("memory", request.query_params)
+    return _named_destination_redirect("/library?section=memory_domain")(request, _user)
+
+
+def _improvement_into_knowledge_redirect(request: Request, user: dict[str, Any] | None) -> str | None:
+    from app.auth.access import is_admin_session
+    from app.web.router import _curator_work_in_knowledge
+
+    if not user or is_admin_session(user) or not _curator_work_in_knowledge(user):
+        return None
+    return knowledge_tab_target("memory", {})
+
+
+def _definitions_into_knowledge_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    if not get_knowledge_enabled():
+        return _semantic_layer_redirect(request, _user)
+    query = request.query_params
+    if query.get("tab") or query.get("legacy"):
+        return _semantic_layer_redirect(request, _user)
+    return knowledge_tab_target("definitions", request.query_params)
+
+
 def _local_dev_login_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
     if not is_local_dev_mode():
         return None
@@ -519,6 +585,21 @@ def _email_login_redirect(request: Request, _user: dict[str, Any] | None) -> str
         next_path = safe_next_path(request.query_params.get("next", ""), default="")
         next_suffix = f"&next={quote(next_path, safe='')}" if next_path else ""
         return f"/login?error=email_not_configured{next_suffix}"
+    return None
+
+
+def _email_verify_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    from app.auth._common import safe_next_path
+
+    if not provider_allowed("email"):
+        return None
+    email = request.query_params.get("email", "").strip()
+    next_path = safe_next_path(request.query_params.get("next", ""), default="")
+    next_suffix = f"?next={quote(next_path, safe='')}" if next_path else ""
+    if not email or not request.query_params.get("token", ""):
+        return f"/login/email{next_suffix}"
+    if _sso_forced(email):
+        return f"/auth/sso/login{next_suffix}"
     return None
 
 
@@ -630,6 +711,7 @@ REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
     "access_view": access_view_target,
     "login_page": _local_dev_login_redirect,
     "email_login": _email_login_redirect,
+    "email_verify": _email_verify_redirect,
     "signed_out_login": lambda _request, user: "/login" if user is None else None,
     "password_reset": _password_reset_redirect,
     "password_setup": _password_setup_redirect,
@@ -638,13 +720,15 @@ REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
     "skill_builder": _skill_builder_redirect,
     "agent_builder": _agent_builder_redirect,
     "chat_conversation": _chat_conversation_redirect,
+    "decisions_into_knowledge": _decisions_into_knowledge_redirect,
+    "memory_named": _memory_into_knowledge_redirect,
+    "improvement_into_knowledge": _improvement_into_knowledge_redirect,
+    "semantic_layer_tabs": _definitions_into_knowledge_redirect,
     "library_named": _library_named_redirect,
     "plugins_named": _plugins_named_redirect,
     "marketplace_named": _marketplace_named_redirect,
     "home_dashboard": _home_dashboard_redirect,
     "data_packages_named": _named_destination_redirect("/library?section=data_package"),
-    "memory_named": _named_destination_redirect("/library?section=memory_domain"),
-    "semantic_layer_tabs": _semantic_layer_redirect,
     "artifact_ask": _artifact_ask_redirect,
 }
 PERMANENT_REDIRECTS: Final = frozenset({"access_view"})
@@ -746,6 +830,9 @@ def is_splat(path: str) -> bool:
 
 def server_path(path: str) -> str:
     return f"{path[: -len(_SPLAT)]}/{{{_SPLAT_PARAM}:path}}" if is_splat(path) else path
+
+
+_TOPIC_SLUG = re.compile(r"[\w]+(?:-[\w]+)*")
 
 
 @dataclass(frozen=True)
@@ -1212,6 +1299,26 @@ def _certified_query_exists(ref: str, user: dict[str, Any]) -> bool:
     return False
 
 
+def _definition_readable(path: str, ref: str, user: dict[str, Any], query: Mapping[str, str]) -> bool:
+    kind, _, def_id = ref.partition("/")
+    if not def_id:
+        return False
+    if kind == "metric":
+        return _metric_readable(path, def_id, user, query)
+    if kind == "query":
+        return _certified_query_readable(path, def_id, user, query)
+    if kind == "term":
+        from app.api.glossary import glossary_term_filter
+        from src.repositories import glossary_repo
+
+        term = glossary_repo().get(def_id)
+        if term is None:
+            return False
+        visible = glossary_term_filter(user)
+        return visible is None or visible(term)
+    return False
+
+
 def _company_decision_readable(_: str, decision_id: str, user: dict[str, Any], query: Mapping[str, str]) -> bool:
     from src.company_decisions import service
     from src.company_decisions.errors import DecisionError
@@ -1267,14 +1374,22 @@ def _memory_proposal_exists(proposal_id: str, user: dict[str, Any]) -> bool:
 
 
 def _memory_proposal_denied(proposal_id: str, user: dict[str, Any]) -> str | None:
-    from src.corporate_memory.curation import curated_domain_ids, metric_owner_scope, sees_proposal
+    from src.corporate_memory.curation import (
+        curated_domain_ids,
+        metric_owner_domains,
+        metric_owner_scope,
+        sees_proposal,
+    )
     from src.repositories import improvement_proposals_repo
     from src.semantic.metric_owner_routes import owner_may_see
 
     row = improvement_proposals_repo().get(proposal_id, reader=MemoryReader.organisation())
     if row is None:
         return "not_a_curator"
-    if sees_proposal(curated_domain_ids(user), row) or owner_may_see(metric_owner_scope(user), row):
+    if sees_proposal(curated_domain_ids(user), row):
+        return None
+    owned = metric_owner_scope(user)
+    if owner_may_see(owned, row, readable_domains=metric_owner_domains(user, owned)):
         return None
     return "not_a_curator"
 
@@ -1337,6 +1452,19 @@ ENTITIES: dict[str, EntityLookup] = {
         exists=_certified_query_exists,
         not_found="certified_query_not_found",
         splat_exists=_certified_query_readable,
+    ),
+    "definition": EntityLookup(
+        exists=lambda value, user: False,
+        not_found="definition_not_found",
+        splat_exists=_definition_readable,
+    ),
+    "topic": EntityLookup(
+        exists=lambda value, user: _TOPIC_SLUG.fullmatch(value) is not None,
+        not_found="topic_not_found",
+    ),
+    "subject": EntityLookup(
+        exists=lambda value, user: _TOPIC_SLUG.fullmatch(value) is not None,
+        not_found="subject_not_found",
     ),
     "company_decision": EntityLookup(
         exists=lambda value, user: False,
@@ -1963,9 +2091,16 @@ def build_bootstrap(
     }
     switches = {
         "plugins_destination": get_plugins_destination_enabled(),
+        "knowledge": get_knowledge_enabled(),
+        "metric_governance": get_metric_governance_enabled(),
+        "company_decisions": company_decisions_available(),
         "agents_inbox_next": get_agents_inbox_next_enabled(),
         "data_app_discuss_chat": get_data_app_discuss_chat_enabled(),
         "named_browse_destinations": get_named_browse_destinations_enabled(),
+        "unsaved_changes_guard": get_unsaved_changes_guard_enabled(),
+        "mutation_success_toast": get_mutation_success_toast_enabled(),
+        "admin_apps_status_marks": get_admin_apps_status_marks_enabled(),
+        "watch_channel_edit": get_watch_channel_edit_enabled(),
     }
     if any(switches.values()):
         bootstrap["switches"] = switches
@@ -2008,7 +2143,17 @@ def _home_features() -> dict[str, bool]:
         except Exception:
             return False
 
-    return {"artifacts": safe(_artifacts_available), "agents": safe(get_agent_profiles_enabled)}
+    return {
+        "artifacts": safe(_artifacts_available),
+        "agents": safe(get_agent_profiles_enabled),
+        "guided_add": safe(_home_guided_add_enabled),
+    }
+
+
+def _home_guided_add_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("home_numbers_guided_add"))
 
 
 def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
@@ -2029,6 +2174,8 @@ def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
         roles["five_tabs"] = True
     if switch_value("review_status_column"):
         roles["review_status"] = True
+    if _cant_answer_reports_available():
+        roles["data_requests"] = True
     if curator_tools_on():
         curated = curated_domain_ids(user)
         roles = {**roles, "curator_tools": True, "curated_domain_ids": sorted(curated or [])}
@@ -2120,6 +2267,7 @@ def _artifact_settings() -> dict[str, Any]:
     cfg = artifacts_config() or {}
     return {
         "space_reader_enabled": reader_enabled(),
+        "confluence_import_enabled": bool(switch_value("confluence_import")),
         "web_editor": bool(switch_value("artifact_web_editor")),
         "editor_assistant": _editor_assistant_settings(),
         "edit_prompt": EDIT_PROMPT_TEMPLATE,
@@ -2128,7 +2276,7 @@ def _artifact_settings() -> dict[str, Any]:
         "default_visibility": "public" if cfg.get("default_visibility") == "public" else "instance",
         "host": cfg.get("host") or None,
         "origin": artifacts_origin(str(cfg.get("host") or "")) or None,
-        "apps": get_artifacts_apps_merged_enabled(),
+        "apps": get_artifacts_apps_merged_enabled() and data_apps_nav_enabled(),
         "metric_governance": get_metric_governance_enabled(),
     }
 
@@ -2169,6 +2317,10 @@ def brand_tokens_css() -> str:
     return spa_theme_tokens_css(bundled_spa_theme(get_instance_theme()))
 
 
+def _url_carries_link_token(request: Request, route: SpaRoute) -> bool:
+    return route.private and bool(request.query_params.get("token"))
+
+
 def render_shell(
     request: Request,
     user: dict | None,
@@ -2194,7 +2346,7 @@ def render_shell(
             spa_title=route.title or route.path,
             spa_stylesheets=list(route.stylesheets),
             spa_sheet=route.sheet,
-            spa_full_width=route.full_width or chrome != route.chrome,
+            spa_full_width=route.full_width or chrome != route.chrome or full_width_under_knowledge(route.path),
             spa_app_screen=route.app_screen,
             spa_bootstrap_json=bootstrap_json(
                 build_bootstrap(
@@ -2218,6 +2370,8 @@ def render_shell(
             spa_tokens_css=Markup(brand_tokens_css()),
             spa_page_error=error_page["code"] if error_page else None,
         )
+        if _url_carries_link_token(request, route):
+            ctx["custom_scripts"] = []
         status_code = error_page["code"] if error_page else 404 if off_page or not_found else 200
         response = templates.TemplateResponse(
             request,

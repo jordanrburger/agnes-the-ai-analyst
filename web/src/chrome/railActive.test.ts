@@ -76,6 +76,46 @@ describe('rail active state', () => {
     expect(named.has('library')).toBe(false)
   })
 
+  it.each([
+    ['/knowledge', ''],
+    ['/knowledge/memory', ''],
+    ['/decisions', ''],
+    ['/memory', ''],
+    ['/semantic-layer/x', ''],
+    ['/metric-catalog', ''],
+    ['/certified-queries/q', ''],
+  ])('lights only Knowledge on %s when the knowledge switch is on', (path, search) => {
+    const variants: Array<Record<string, boolean>> = [
+      {},
+      { named_browse_destinations: true },
+      { rail_library_bands: true },
+    ]
+    for (const extra of variants) {
+      const rows = activeRows(nav({ knowledge_enabled: true, ...extra }), railPlace(path, search))
+      expect([...rows]).toEqual(['knowledge'])
+    }
+  })
+
+  it('lights Data packages for the data view and not Library when knowledge is on', () => {
+    const rows = activeRows(
+      nav({ knowledge_enabled: true, rail_library_bands: true }),
+      railPlace('/library', '?view=data'),
+    )
+    expect(rows.has('data-packages')).toBe(true)
+    expect(rows.has('library')).toBe(false)
+    const off = activeRows(nav({ rail_library_bands: true }), railPlace('/library', '?view=data'))
+    expect(off.has('data-packages')).toBe(false)
+    expect(off.has('library')).toBe(true)
+  })
+
+  it('keeps Decisions, Memory and definitions on their own rows when knowledge is off', () => {
+    expect(activeRows(nav(), railPlace('/decisions', '')).has('decisions')).toBe(true)
+    expect(activeRows(nav(), railPlace('/knowledge', '')).has('knowledge')).toBe(false)
+    expect(
+      activeRows(nav({ named_browse_destinations: true }), railPlace('/memory', '')).has('memory'),
+    ).toBe(true)
+  })
+
   it('enters admin mode on admin pages but not on a builder opened from the app', () => {
     expect(isAdminMode(nav(), railPlace('/admin/users', ''))).toBe(true)
     expect(isAdminMode(nav(), railPlace('/admin/mcp-sources/new', ''))).toBe(false)

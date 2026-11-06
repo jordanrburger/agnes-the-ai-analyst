@@ -1,17 +1,23 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
-import { dirname, join, relative, resolve } from 'node:path'
-import ts from 'typescript'
+import { join, relative } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import {
+  SCANNED,
+  PRINCIPLE,
+  SENDS_DELETE,
+  destructiveNames,
+  importsOf,
+  triggers,
+  resolveImport,
+} from './ux-detectors/destructive-confirms'
 
 const SRC = join(__dirname, '..')
+
 const EXEMPTIONS = join(SRC, '..', 'ux-exemptions.json')
-const SCANNED = ['routes', 'features']
-const PRINCIPLE = 'destructive-confirms'
+
 const KINDS = ['undo', 'reversible', 'internal', 'delegated', 'debt']
+
 const DEBT_CEILING = 0
-const SENDS_DELETE = /\.DELETE\(|['"`]DELETE['"`]/
-const WRAPPERS = new Set(['mutationFn', 'method'])
-const CONFIRMS = /\b(ConfirmAction|ConnectionCard|confirmTitle|submitConfirm)\b/
 
 interface Exemption {
   kind: string
@@ -27,94 +33,6 @@ function sourceFiles(dir: string): string[] {
   })
 }
 
-function parse(source: string, jsx = true): ts.SourceFile {
-  return ts.createSourceFile(
-    jsx ? 'file.tsx' : 'file.ts',
-    source,
-    ts.ScriptTarget.Latest,
-    true,
-    jsx ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
-  )
-}
-
-function isDeleteCall(node: ts.Node): boolean {
-  if (ts.isCallExpression(node)) {
-    const callee = node.expression
-    if (ts.isPropertyAccessExpression(callee) && callee.name.text === 'DELETE') return true
-  }
-  return (
-    ts.isPropertyAssignment(node) &&
-    node.name.getText() === 'method' &&
-    ts.isStringLiteralLike(node.initializer) &&
-    node.initializer.text === 'DELETE'
-  )
-}
-
-function nameOf(node: ts.Node): string | undefined {
-  if (
-    (ts.isPropertyAssignment(node) ||
-      ts.isMethodDeclaration(node) ||
-      ts.isFunctionDeclaration(node) ||
-      ts.isVariableDeclaration(node)) &&
-    node.name &&
-    ts.isIdentifier(node.name)
-  )
-    return node.name.text
-  return undefined
-}
-
-export function destructiveNames(source: string, jsx = true): Set<string> {
-  const sf = parse(source, jsx)
-  const names = new Set<string>()
-  const visit = (node: ts.Node): void => {
-    if (isDeleteCall(node))
-      for (let up: ts.Node | undefined = node.parent; up; up = up.parent) {
-        const name = nameOf(up)
-        if (name && !WRAPPERS.has(name)) {
-          names.add(name)
-          break
-        }
-      }
-    ts.forEachChild(node, visit)
-  }
-  visit(sf)
-  return names
-}
-
-export function importsOf(source: string): { specifier: string; names: string[] }[] {
-  return parse(source).statements.flatMap((statement) => {
-    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier))
-      return []
-    const bindings = statement.importClause?.namedBindings
-    const names =
-      bindings && ts.isNamedImports(bindings)
-        ? bindings.elements.map((el) => (el.propertyName ?? el.name).text)
-        : []
-    return [{ specifier: statement.moduleSpecifier.text, names }]
-  })
-}
-
-export function triggers(
-  source: string,
-  imported: { names: string[]; destructive: Set<string> }[],
-): string[] {
-  if (destructiveNames(source).size > 0 && SENDS_DELETE.test(source)) return ['DELETE']
-  const found = new Set<string>()
-  for (const { names, destructive } of imported)
-    for (const name of destructive) {
-      if (names.includes(name) || new RegExp(`\\.${name}\\b`).test(source)) found.add(name)
-    }
-  return [...found].sort()
-}
-
-function resolveImport(from: string, specifier: string): string | undefined {
-  if (!specifier.startsWith('.')) return undefined
-  const base = resolve(dirname(from), specifier)
-  return [`${base}.ts`, `${base}.tsx`, join(base, 'index.ts'), join(base, 'index.tsx')].find(
-    existsSync,
-  )
-}
-
 let scanned: Map<string, string[]> | undefined
 
 function unconfirmedFiles(): Map<string, string[]> {
@@ -127,7 +45,7 @@ function unconfirmedFiles(): Map<string, string[]> {
       destructive.set(file, destructiveNames(source, file.endsWith('.tsx')))
   const found = new Map<string, string[]>()
   for (const [file, source] of text) {
-    if (!file.endsWith('.tsx') || CONFIRMS.test(source)) continue
+    if (!file.endsWith('.tsx')) continue
     const imported = importsOf(source).flatMap(({ specifier, names }) => {
       const target = resolveImport(file, specifier)
       const set = target && destructive.get(target)
@@ -185,7 +103,65 @@ export const make = (api: A) => ({ drop: (id: string) => wrap(api.DELETE('/api/x
   })
 
   it('flags a component that sends the DELETE itself', () => {
-    expect(triggers("const go = () => api.DELETE('/api/x')", [])).toEqual(['DELETE'])
+    expect(triggers("const go = () => api.DELETE('/api/x')", [])).toEqual(['go'])
+  })
+
+  it('counts a POST marked irreversible at its definition', () => {
+    const source = `export const make = (api: A) => ({
+  purge: (id: string) => irreversible(api.POST('/api/x/{id}/purge')),
+  rename: (id: string) => unwrap(api.POST('/api/x/{id}/rename')),
+})`
+    expect(SENDS_DELETE.test(source)).toBe(true)
+    const names = destructiveNames(source, false)
+    expect(names.has('purge')).toBe(true)
+    expect(names.has('rename')).toBe(false)
+    const imported = [{ names: ['make'], destructive: names }]
+    expect(triggers('const go = () => client.purge(id)', imported)).toEqual(['purge'])
+  })
+
+  it('flags a second destructive action that a ConfirmAction in the same file does not reach', () => {
+    const imported = [{ names: [], destructive: new Set(['remove', 'revoke']) }]
+    const source = `const A = () => <>
+  <ConfirmAction onConfirm={() => client.remove(id)} />
+  <Button onClick={() => client.revoke(id)}>Revoke</Button>
+</>`
+    expect(triggers(source, imported)).toEqual(['revoke'])
+  })
+
+  it('follows onConfirm into an action object whose method the mutation calls', () => {
+    const imported = [{ names: [], destructive: new Set(['discard']) }]
+    const source = `function useActs() {
+  const acts = [{ label: 'Discard', submit: () => client.discard(id) }]
+  const run = useMutation({ mutationFn: (act) => act.submit() })
+  return <ConfirmAction onConfirm={() => run.mutate(asking)} />
+}`
+    expect(triggers(source, imported)).toEqual([])
+  })
+
+  it('does not trust a method name that is also called outside a confirm', () => {
+    const imported = [{ names: [], destructive: new Set(['discard']) }]
+    const source = `function useActs() {
+  const acts = [{ label: 'Discard', submit: () => client.discard(id) }]
+  const run = useMutation({ mutationFn: (act) => act.submit() })
+  return <>
+    <ConfirmAction onConfirm={() => run.mutate(asking)} />
+    <Button onClick={() => acts[0].submit()}>Discard now</Button>
+  </>
+}`
+    expect(triggers(source, imported)).toEqual(['discard'])
+  })
+
+  it('follows onConfirm through the handler and mutation it calls', () => {
+    const imported = [{ names: [], destructive: new Set(['removeSecret', 'disconnect']) }]
+    const source = `function Card() {
+  const confirm = (kind) => (kind === 'remove' ? client.removeSecret(id) : client.disconnect(id))
+  const drop = useMutation({ mutationFn: () => client.removeSecret(other) })
+  return <>
+    <ConfirmAction onConfirm={() => void confirm(pending)} />
+    <ConfirmAction onConfirm={() => drop.mutate()} />
+  </>
+}`
+    expect(triggers(source, imported)).toEqual([])
   })
 })
 
@@ -196,7 +172,7 @@ describe('destructive-confirms: web/src routes and features', () => {
       file in listed
         ? []
         : [
-            `${file}: triggers ${names.join(', ')} without a ConfirmAction. Ask first with ConfirmAction, naming the object and what is lost — see docs/ux-principles/${PRINCIPLE}.md. Only an action with an Undo toast, one the person reverses in place, or a cleanup the person did not start may be added to web/ux-exemptions.json.`,
+            `${file}: triggers ${names.join(', ')} without a ConfirmAction that reaches it. Ask first with ConfirmAction, naming the object and what is lost — see docs/ux-principles/${PRINCIPLE}.md. Only an action with an Undo toast, one the person reverses in place, or a cleanup the person did not start may be added to web/ux-exemptions.json.`,
           ],
     )
     expect(missing).toEqual([])

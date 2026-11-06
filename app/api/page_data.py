@@ -28,6 +28,7 @@ class MemoryReviewPageData(BaseModel):
     curated_domain_ids: list[str] | None = None
     five_tabs: bool | None = None
     review_status: bool | None = None
+    data_requests: bool | None = None
     questions: bool | None = None
 
 
@@ -39,6 +40,7 @@ class EditorAssistant(BaseModel):
 
 class ArtifactsPageData(BaseModel):
     space_reader_enabled: bool = False
+    confluence_import_enabled: bool = False
     web_editor: bool
     editor_assistant: EditorAssistant
     edit_prompt: str
@@ -92,6 +94,7 @@ class PersonalAgentPageData(BaseModel):
 class HomePageData(BaseModel):
     artifacts: bool
     agents: bool
+    guided_add: bool
 
 
 class NotSharedReason(BaseModel):

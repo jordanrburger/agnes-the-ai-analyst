@@ -54,7 +54,7 @@ import {
   type ReviewSearch,
   viewSearch,
 } from '../../../../features/improvement/reviewQueue'
-import { listSearch } from '../../../../features/improvement/listState'
+import { listSearch } from '../../../../patterns/listState'
 import type {
   Decision,
   DecisionBody,

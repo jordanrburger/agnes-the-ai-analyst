@@ -36,7 +36,7 @@ import {
   type ConversationFilters,
   type useConversations,
 } from './conversations'
-import { fmtN, plural } from './format'
+import { fmtN } from './format'
 import {
   CategoriesTable,
   CategoriesUnavailable,
@@ -64,6 +64,7 @@ import {
   type useTaxonomyEvents,
 } from './taxonomy'
 import { RefitButton, TopicsBody, type useTopics } from './topics'
+import { pluralize } from '../../patterns/pluralize'
 
 const SUBTITLE =
   'What conversations are about, whether they succeeded, and why they didn’t — aggregated across chat and analyst sessions. The tiles reflect the selected window; trends cover the same window, per day.'
@@ -151,6 +152,9 @@ export function sessionAnalysisHeader(ctx: PageContext): DetailHeader {
               (status.interval_minutes ? `${status.interval_minutes} min` : '—'),
           },
           { label: 'Corpora', value: status.corpora.join(' + ') || '—' },
+          ...(status.telemetry_sessions
+            ? []
+            : [{ label: 'Telemetry sessions', value: 'Not analysed' }]),
           { label: 'Model', value: status.model || '—' },
           {
             label: 'Per run',
@@ -524,7 +528,7 @@ function auditSections(ctx: PageContext): DetailSection[] {
       title: 'Extraction quality',
       frame: false,
       meta: audit.data
-        ? `${plural(audit.data.total, 'conversation', 'conversations')} in the last ${audit.data.days} days — can these numbers be trusted?`
+        ? `${pluralize(audit.data.total, 'conversation', 'conversations')} in the last ${audit.data.days} days — can these numbers be trusted?`
         : undefined,
       body: audit.isPending ? (
         <StateView state="loading" message="Loading the audit…" />

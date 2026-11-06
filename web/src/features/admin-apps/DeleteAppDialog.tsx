@@ -2,6 +2,7 @@ import { Checkbox } from '@keboola/design'
 import { useState } from 'react'
 import { ConfirmAction } from '../../patterns'
 import type { AdminAppRow } from './api'
+import { pluralize } from '../../patterns/pluralize'
 
 export function DeleteAppDialog({
   app,
@@ -19,7 +20,11 @@ export function DeleteAppDialog({
     <ConfirmAction
       open
       title={`Delete ${app.name}?`}
-      body={`${app.name} (${app.slug}) owned by ${app.owner_email} is stopped, its service token revoked, and the code and git history Agnes hosts for it and its registry entry deleted. This cannot be undone.`}
+      body={
+        app.kind === 'linked'
+          ? `${app.name} (${app.slug}) runs elsewhere, so only its registry entry and its collaborators are deleted. The groups that can open it are kept and get it back only if an MCP server lists it again as ${app.slug}; an app linked again by hand starts shared with nobody. This cannot be undone.`
+          : `${app.name} (${app.slug}) owned by ${app.owner_email} is stopped, its service token revoked, and its drafts, files, secrets, sharing, registry entry and the code and git history Agnes hosts for it deleted. This cannot be undone.`
+      }
       confirmLabel="Delete app"
       busyLabel="Deleting…"
       busy={busy}
@@ -28,8 +33,8 @@ export function DeleteAppDialog({
     >
       {app.tables > 0 && (
         <Checkbox checked={deleteTables} onCheckedChange={(on) => setDeleteTables(on === true)}>
-          Also delete the {app.tables} {app.tables === 1 ? 'table' : 'tables'} this app collected.
-          Left unchecked, they stay in the catalog.
+          Also delete the {pluralize(app.tables, 'table')} this app collected. Left unchecked, they
+          stay in the catalog.
         </Checkbox>
       )}
     </ConfirmAction>

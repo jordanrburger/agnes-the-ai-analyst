@@ -105,7 +105,8 @@ def build_semantic_layer_context(
 ) -> dict[str, Any]:
     from app.api.metrics import _first_inaccessible_table, stores_html
     from app.api.semantic_models import readable_semantic_model_rows
-    from app.markdown_render import render_plain, render_safe
+    from app.documentation import render_curated
+    from app.markdown_render import render_plain
     from src.rbac import get_accessible_tables
 
     active_tab = tab if tab in SEMANTIC_LAYER_LIST_TABS else "models"
@@ -178,7 +179,7 @@ def build_semantic_layer_context(
         term = str(t.get("term") or "")
         slugs = declaring.slugs_for_term(term)
         slug = slugs[0] if slugs else None
-        definition_html = render_safe(t.get("definition"))
+        definition_html = render_curated(t.get("definition"))
         glossary_terms.append(
             {
                 **t,
@@ -216,7 +217,7 @@ def build_semantic_layer_context(
     document_hrefs = document_metric_hrefs(readable_rows)
     rendered = []
     for m in visible_metrics:
-        description_html = render_safe(m.get("description"), html_source=stores_html(m))
+        description_html = render_curated(m.get("description"), html_source=stores_html(m))
         rendered.append(
             {
                 **m,

@@ -10,6 +10,7 @@ import {
   valueOf,
   type ConnectionModule,
 } from './shared'
+import { NamedProviderConnections } from './namedProviders'
 
 function AiKeyConnection({ data, client }: { data: SettingsResponse; client: ServerConfigApi }) {
   const queryClient = useQueryClient()
@@ -17,7 +18,8 @@ function AiKeyConnection({ data, client }: { data: SettingsResponse; client: Ser
   const setting = data.settings.find((s) => s.key === 'ai.api_key')
   const provider = text(valueOf(data, 'ai.provider')) || 'anthropic'
   if (!setting) return null
-  if (saved.data === undefined) return <Loading failed={saved.isError} what="the AI key" />
+  if (saved.data === undefined)
+    return <Loading failed={saved.isError} what="the AI key" onRetry={() => void saved.refetch()} />
   const usesGoogle = provider === 'vertex'
   const onPage = saved.data
   const fromServer = !!setting.secret_set
@@ -86,6 +88,11 @@ export const aiModules: ConnectionModule[] = [
   {
     area: 'ai',
     replaces: [],
-    render: ({ data, client }) => <AiKeyConnection data={data} client={client} />,
+    render: ({ data, client }) => (
+      <>
+        <AiKeyConnection data={data} client={client} />
+        <NamedProviderConnections data={data} client={client} />
+      </>
+    ),
   },
 ]

@@ -57,12 +57,19 @@ from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Set, 
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
-from src import url_safety
+from src import source_anchors as source_records, url_safety
 from src.db_pg import exceeded_statement_bound
 from src.graph_read_bounds import library_read_bound, read_timeout_hint
 from src.ingest.member_identity import is_reserved_member_stable_id
-from src.sharepoint_access import acl_facets
-from src.sharepoint_access.scope import ReadScope, Sql, merge_params
+from src.sharepoint_access import acl_facets, fact_counts, graph_aggregate
+from src.sharepoint_access.scope import (
+    ReadScope,
+    Sql,
+    edge_page,
+    edges_at_nodes,
+    merge_params,
+    prepares_source_anchors,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -793,6 +800,7 @@ def _duplicate_candidate_reason(slug_a: str, slug_b: str) -> Optional[str]:
     return None
 
 
+@prepares_source_anchors
 class GraphPgRepository:
     #: Cap on how many existing aliases may match ONE newly created fact
     #: via `_duplicate_candidate_reason` before `_propose_duplicate_
@@ -1036,15 +1044,12 @@ class GraphPgRepository:
             placeholders += ", :audience"
             params["audience"] = audience
         with self._write_conn(conn) as c:
+            source_records.refuse_row_text(c, corpus_id, corpus_file_id, edge_id, quote, attrs)
             result = c.execute(
                 sa.text(f"INSERT INTO claims ({columns}) VALUES ({placeholders}) ON CONFLICT DO NOTHING"),
                 params,
             )
             if result.rowcount:
-                # TCRD-296 E.21: maintain the collection-stats summary
-                # incrementally on this hot path — see "Collection stats
-                # summary" below. A replayed claim (ON CONFLICT DO NOTHING,
-                # rowcount 0) changes nothing, so nothing to bump either.
                 self._bump_collection_stats_on_new_claim(
                     c,
                     fact_id=fact_id,
@@ -1705,6 +1710,10 @@ class GraphPgRepository:
             sa.text("DELETE FROM node_alias_file_sources WHERE corpus_file_id = ANY(:ids)"),
             {"ids": file_ids},
         )
+        conn.execute(
+            sa.text("DELETE FROM graph_merge_retained_claims WHERE corpus_file_id = ANY(:ids)"),
+            {"ids": file_ids},
+        )
         return deleted_rows
 
     def reassign_file_corpus(
@@ -1732,6 +1741,7 @@ class GraphPgRepository:
         uses it so that undoing a failed move cannot drag back claims a
         concurrent, successful move of the same file has since claimed.
         """
+        source_records.refuse_anchor_target(target_corpus_id)
         with self._engine.begin() as conn:
             source_ids = (
                 conn.execute(
@@ -1920,32 +1930,7 @@ class GraphPgRepository:
         caller may not see). ``expr`` is always a column reference we control
         (``e.src`` / ``e.dst``), never caller input. The returned ``Sql``
         carries the scope's bind parameters."""
-        vis = scope.claim_visible("rc")
-        relevant = (
-            "(SELECT rc0.corpus_id, rc0.audience, rc0.corpus_file_id FROM claims rc0 WHERE rc0.fact_id = {expr} "
-            "UNION ALL "
-            "SELECT rc1.corpus_id, rc1.audience, rc1.corpus_file_id FROM claims rc1 JOIN edges e1 ON e1.id = rc1.edge_id "
-            "WHERE (e1.src = {expr} OR e1.dst = {expr}) AND NOT EXISTS ("
-            "SELECT 1 FROM corrections co1 WHERE co1.subject_kind = 'edge' AND co1.subject_id = e1.id "
-            "AND co1.verdict IN ('wrong', 'restricted')))"
-        ).format(expr=expr)
-        if scope.all_evidence:
-            has_vis = (
-                f"(EXISTS (SELECT 1 FROM {relevant} rc) AND NOT EXISTS (SELECT 1 FROM {relevant} rc WHERE NOT ({vis})))"
-            )
-        else:
-            has_vis = f"EXISTS (SELECT 1 FROM {relevant} rc WHERE {vis})"
-        revealed = scope.revealed_with_evidence(
-            "EXISTS (SELECT 1 FROM corrections cr WHERE cr.subject_kind = 'fact' "
-            f"AND cr.subject_id = {expr} AND cr.verdict = 'revealed')",
-            f"rv.fact_id = {expr}",
-        )
-        return Sql(
-            "(NOT EXISTS (SELECT 1 FROM corrections cw WHERE cw.subject_kind = 'fact' "
-            f"AND cw.subject_id = {expr} AND cw.verdict IN ('wrong', 'restricted')) "
-            f"AND ({revealed} OR {has_vis}))",
-            dict(vis.params),
-        )
+        return scope.node_visible(expr)
 
     def _subject_statuses(
         self,
@@ -2170,7 +2155,7 @@ class GraphPgRepository:
         out: Dict[str, Dict[str, Any]] = {}
         for r in rows:
             out[r["subject_id"]] = {
-                "aliases": (_decode_jsonb(r["aliases"]) or []) if with_aliases else [],
+                "aliases": source_records.without_source_node_keys(_decode_jsonb(r["aliases"]) or []) if with_aliases else [],
                 "attrs": _decode_jsonb(r["attrs"]) or {},
                 "claim_count": int(r["claim_count"]),
             }
@@ -2283,6 +2268,7 @@ class GraphPgRepository:
         vis = scope.claim_visible("c")
         best_variant = scope.best_variant("c")
         vis_ec = scope.claim_visible("ec")
+        any_evidence = scope.any_evidence_sql(vis_ec)
         vis_c3 = scope.claim_visible("c3")
         is_revealed_sql = "cand.subject_id IN (SELECT subject_id FROM revealed_ids)"
         revealed_or = scope.revealed_or(is_revealed_sql, "c")
@@ -2409,16 +2395,15 @@ class GraphPgRepository:
                       AND co.verdict IN ('wrong', 'restricted')
                 )
             ),
-            visible AS (
+            {any_evidence.cte}visible AS (
                 SELECT cand.subject_id, cand.subject_type, cand.match_tier, cand.alias_len,
                        (cand.subject_id IN (SELECT subject_id FROM revealed_ids)) AS is_revealed
-                FROM candidates cand
+                FROM candidates cand{any_evidence.join}
                 WHERE {revealed_visible}
                    OR (
                         NOT {str(all_evidence).upper()}
                         AND (
-                            EXISTS (SELECT 1 FROM counted_claims cc WHERE cc.subject_id = cand.subject_id)
-                            OR EXISTS (SELECT 1 FROM endpoint_claims ec WHERE ec.subject_id = cand.subject_id AND {vis_ec})
+                            {any_evidence.test}
                         )
                    )
                    OR (
@@ -2501,7 +2486,7 @@ class GraphPgRepository:
             subject: Dict[str, Any] = {
                 "id": r["subject_id"],
                 "type": r["subject_type"],
-                "aliases": _decode_jsonb(r["aliases"]) or [],
+                "aliases": source_records.without_source_node_keys(_decode_jsonb(r["aliases"]) or []),
                 "attrs": _decode_jsonb(r["attrs"]) or {},
                 "claim_count": claim_count,
                 "quote_count": 0 if is_revealed else claim_count,
@@ -2873,7 +2858,7 @@ class GraphPgRepository:
         # and a `revealed` correction both outrank the audience selector by
         # design (spec §4.3's conflict table — "sees everything, both
         # layers") and must keep every variant, never collapse them.
-        if not scope.unrestricted and not is_revealed:
+        if not scope.reads_all_collections and not is_revealed:
             rows = _pick_most_privileged(rows, _class_rank_map())
 
         limit_applied = fetch_capped or len(rows) > limit
@@ -2893,18 +2878,17 @@ class GraphPgRepository:
         inline path (:meth:`_inline_claims`) so the two can never drift. A
         `revealed` correction reveals the FACT, not the geography of its
         evidence (spec §4, review tightening 2026-08-28): for a claim whose
-        collection the caller cannot read, the document's human identity
-        (name/path/URL) is withheld — opaque ids only — and every quote is
-        suppressed. ``quote_max`` (inline path only) caps the quote's length
-        and marks the cut with ``quote_truncated``."""
-        claim_readable = scope.can_read_corpus(r["corpus_id"]) and (
-            not scope.sp_active or r["sp_origin"] == "non_sharepoint"
+        collection the caller cannot read, the name/path/URL is withheld and
+        every quote suppressed. ``quote_max`` (inline path only) caps the
+        quote's length and marks the cut with ``quote_truncated``."""
+        claim_readable = scope.anchor_evidence_readable(r["corpus_id"], r["corpus_file_id"]) or (
+            scope.can_read_corpus(r["corpus_id"]) and (not scope.sp_active or r["sp_origin"] == "non_sharepoint")
         )
         document: Optional[Dict[str, Any]]
         if claim_readable or not is_revealed:
             document = {"name": r["filename"], "path": r["path"]}
             if r.get("source_url"):
-                document["source_url"] = r["source_url"]
+                document["source_url"] = source_records.openable_url(r["corpus_id"], r["source_url"])
         else:
             document = None
         quote = "" if is_revealed else (r["quote"] or "")
@@ -2916,6 +2900,7 @@ class GraphPgRepository:
             "quote": quote,
             "attrs": _decode_jsonb(r["attrs"]) or {},
             "document_date": r["document_date"].isoformat() if r["document_date"] else None,
+            **source_records.citation_field(r["corpus_id"], r.get("source_url"), readable=document is not None),
         }
         if quote_max is not None and len(quote) > quote_max:
             out["quote"] = quote[:quote_max]
@@ -2991,14 +2976,14 @@ class GraphPgRepository:
         by_subject: Dict[str, List[Any]] = {}
         for r in rows:
             by_subject.setdefault(r["subject_id"], []).append(r)
-        class_rank = _class_rank_map() if not scope.unrestricted else {}
+        class_rank = _class_rank_map() if not scope.reads_all_collections else {}
 
         out: Dict[str, List[Dict[str, Any]]] = {}
         total = 0
         truncated = False
         for subject_id, revealed in ids_with_revealed:
             subject_rows = by_subject.get(subject_id, [])
-            if subject_rows and not scope.unrestricted and not revealed:
+            if subject_rows and not scope.reads_all_collections and not revealed:
                 subject_rows = _pick_most_privileged(subject_rows, class_rank)
             subject_rows = subject_rows[:k]
             if not subject_rows:
@@ -3183,48 +3168,21 @@ class GraphPgRepository:
         hop follows a relationship in whichever direction it is stored.
         Returns ``(rows, truncated)`` with ``limit + 1`` fetched so the
         truncation flag is the caller's own shortfall (S6)."""
-        cte = self._visible_edges_for_corpus_cte(scope, all_collections=True)
-        src_ok = self._node_visible_sql("e.src", scope=scope)
-        dst_ok = self._node_visible_sql("e.dst", scope=scope)
-        clauses = ["e.type = :edge_type"]
-        params: Dict[str, Any] = {
-            "edge_type": edge_type,
-            "limit_plus_one": limit + 1,
-            **merge_params(cte, src_ok, dst_ok),
-        }
-        if src_type:
-            clauses.append("fs.type = :src_type")
-            params["src_type"] = src_type
-        if dst_type:
-            clauses.append("fd.type = :dst_type")
-            params["dst_type"] = dst_type
-        if src_ids:
-            clauses.append("e.src = ANY(:src_ids)")
-            params["src_ids"] = list(src_ids)
-        if dst_ids:
-            clauses.append("e.dst = ANY(:dst_ids)")
-            params["dst_ids"] = list(dst_ids)
-        if anchor_ids:
-            clauses.append("(e.src = ANY(:anchor_ids) OR e.dst = ANY(:anchor_ids))")
-            params["anchor_ids"] = list(anchor_ids)
-        sql = sa.text(
-            f"""
-            WITH {cte}
-            SELECT e.id, e.src, e.dst, e.type, fs.type AS src_type, fd.type AS dst_type,
-                   (e.id IN (SELECT subject_id FROM edge_revealed_ids)) AS revealed
-            FROM edge_visible v
-            JOIN edges e ON e.id = v.subject_id
-            JOIN nodes fs ON fs.id = e.src
-            JOIN nodes fd ON fd.id = e.dst
-            WHERE {" AND ".join(clauses)}
-              AND {src_ok}
-              AND {dst_ok}
-            ORDER BY e.id
-            LIMIT :limit_plus_one
-            """
+        page = edge_page(
+            scope,
+            edge_type,
+            edges_at_nodes(edge_type, src_ids, dst_ids, anchor_ids),
+            lambda pin: self._visible_edges_for_corpus_cte(scope, all_collections=True, pin=pin),
+            lambda column: self._node_visible_sql(column, scope=scope),
+            src_type,
+            dst_type,
         )
-        rows = conn.execute(sql, params).mappings().all()
+        params = {**page.params, "edge_type": edge_type, "limit_plus_one": limit + 1}
+        rows = conn.execute(sa.text(page.text), params).mappings().all()
         return rows[:limit], len(rows) > limit
+
+    def aggregate(self, scope: ReadScope, spec: graph_aggregate.AggregateSpec) -> Dict[str, Any]:
+        return graph_aggregate.read(self._engine, scope, spec, edge_gate=self._visible_edges_for_corpus_cte)
 
     def _subject_kind(self, conn, subject_id: str) -> Optional[str]:
         row = conn.execute(sa.text("SELECT 1 FROM nodes WHERE id = :id"), {"id": subject_id}).first()
@@ -3324,11 +3282,6 @@ class GraphPgRepository:
         all_evidence = scope.all_evidence
         own_vis = scope.fact_claim_visible("c2", "cand.subject_id")
         vis3 = scope.claim_visible("c3")
-        endpoints = scope.edge_endpoint_evidence(
-            "endpoint_claims",
-            all_evidence=all_evidence,
-            candidates=None if all_collections and not file_scoped else "candidates",
-        )
         revealed_visible = scope.revealed_with_evidence(
             "cand.subject_id IN (SELECT subject_id FROM revealed_ids)", "rv.fact_id = cand.subject_id"
         )
@@ -3337,6 +3290,12 @@ class GraphPgRepository:
             "c.fact_id IS NOT NULL" if all_collections else "c.corpus_id = :corpus_id AND c.fact_id IS NOT NULL"
         )
         membership_where = "TRUE" if all_collections else "corpus_id = :corpus_id"
+        split = scope.node_evidence_split(membership_where, candidate_where, file_scoped, not all_collections)
+        endpoints = scope.edge_endpoint_evidence(
+            "endpoint_claims",
+            all_evidence=all_evidence,
+            candidates=split.checked if split.cte or file_scoped or not all_collections else None,
+        )
         if file_scoped:
             candidate_ids_sql = """
             candidate_ids AS (
@@ -3391,11 +3350,13 @@ class GraphPgRepository:
             )
         return Sql(
             candidates_sql
+            + split.cte
             + f""",
             visible AS {"MATERIALIZED " if materialized else ""}(
+                {split.open_arm}
                 SELECT cand.subject_id,
                        (cand.subject_id IN (SELECT subject_id FROM revealed_ids)) AS is_revealed
-                FROM candidates cand
+                FROM {split.checked} cand
                 LEFT JOIN {endpoints} ON endpoint_claims.subject_id = cand.subject_id
                 WHERE {revealed_visible}
                    OR (NOT {all_ev_sql} AND (endpoint_claims.any_readable OR {own_vis}))
@@ -3413,7 +3374,7 @@ class GraphPgRepository:
                    )
             )
             """,
-            merge_params(own_vis, vis3, endpoints),
+            {**merge_params(own_vis, vis3, endpoints), **split.params},
         )
 
     def count_visible_nodes_by_type(self, scope: ReadScope) -> Dict[str, int]:
@@ -3433,7 +3394,11 @@ class GraphPgRepository:
         "none you can see", which is the same non-disclosure
         ``search()`` makes.
         """
-        cte = self._visible_nodes_for_corpus_cte(scope, all_collections=True, materialized=True)
+        cte = (
+            scope.visible_nodes_cte()
+            if scope.counts_set_based
+            else self._visible_nodes_for_corpus_cte(scope, all_collections=True, materialized=True)
+        )
         sql = sa.text(
             f"WITH {cte} "
             "SELECT f.type, COUNT(*) AS n FROM visible v JOIN nodes f ON f.id = v.subject_id "
@@ -3459,35 +3424,15 @@ class GraphPgRepository:
         ``all_collections=True`` — never a naive
         ``SELECT type, COUNT(*) FROM edges GROUP BY type``, which would be
         the S2 existence oracle for edges."""
-        cte = self._visible_edges_for_corpus_cte(scope, all_collections=True, materialized=True)
-        # An edge's own evidence is not the whole of what makes it reachable:
-        # `neighbors` resolves the OTHER endpoint per hop and skips the edge
-        # when that fact is withheld, so an edge into a `wrong`/`restricted`
-        # fact was counted here while no traversal could ever produce it — and
-        # for a type that is empty once those are removed, a nonzero count is
-        # exactly the existence oracle the docstring above says this must not
-        # be (Devin Review on #2079).
-        #
-        # Deliberately narrowed to the endpoint CORRECTIONS rather than
-        # composed with `_visible_nodes_for_corpus_cte`: that CTE requires a
-        # fact to carry evidence in its own right, which is STRICTER than the
-        # endpoint test `neighbors` applies — a fact evidenced only through
-        # the incident edge passes there and would vanish here, making the map
-        # under-count edges the caller really can traverse. Matching the
-        # over-count with an under-count is not a fix.
-        endpoint_gate = (
-            " WHERE NOT EXISTS ("
-            "SELECT 1 FROM corrections co WHERE co.subject_kind = 'fact' "
-            "AND co.subject_id IN (e.src, e.dst) "
-            "AND co.verdict IN ('wrong', 'restricted') "
-            "AND NOT EXISTS ("
-            "SELECT 1 FROM corrections cr WHERE cr.subject_kind = 'fact' "
-            "AND cr.subject_id = co.subject_id AND cr.verdict = 'revealed'))"
+        cte = (
+            scope.visible_edges_cte()
+            if scope.counts_set_based
+            else self._visible_edges_for_corpus_cte(scope, all_collections=True, materialized=True)
         )
         sql = sa.text(
             f"WITH {cte} "
             "SELECT e.type, COUNT(*) AS n FROM edge_visible v JOIN edges e ON e.id = v.subject_id"
-            f"{endpoint_gate} "
+            f" WHERE {scope.edge_endpoints_kept} "
             "GROUP BY e.type ORDER BY e.type"
         )
         with library_read_bound("type map"), self._engine.connect() as conn:
@@ -3527,45 +3472,18 @@ class GraphPgRepository:
         """
         if not types:
             return {}
-        cte = self._visible_nodes_for_corpus_cte(scope, all_collections=True)
-        vis_claims = scope.claim_visible("c")
-        alias_readable = scope.alias_visible("fa", "fa.fact_id IN (SELECT subject_id FROM revealed_ids)")
-        params: Dict[str, Any] = {"types": list(types), **merge_params(cte, vis_claims, alias_readable)}
-        sql = sa.text(
-            f"""
-            WITH {cte},
-            readable_claims AS (
-                SELECT c.fact_id, c.corpus_file_id
-                FROM claims c
-                JOIN visible v ON v.subject_id = c.fact_id
-                WHERE {vis_claims}
-            ),
-            labels AS (
-                SELECT fa.fact_id, MIN(fa.natural_key) AS label
-                FROM node_aliases fa
-                WHERE fa.fact_id IN (SELECT subject_id FROM visible)
-                  AND {alias_readable}
-                GROUP BY fa.fact_id
-            )
-            SELECT f.type AS type, v.subject_id AS subject_id,
-                   l.label AS label,
-                   COUNT(DISTINCT rc.corpus_file_id) AS n
-            FROM visible v
-            JOIN nodes f ON f.id = v.subject_id
-            LEFT JOIN readable_claims rc ON rc.fact_id = v.subject_id
-            LEFT JOIN labels l ON l.fact_id = v.subject_id
-            WHERE f.type = ANY(:types)
-            GROUP BY f.type, v.subject_id, l.label
-            ORDER BY f.type, COUNT(DISTINCT rc.corpus_file_id) DESC, v.subject_id
-            """
+        cte = (
+            scope.visible_nodes_cte(":types")
+            if scope.counts_set_based
+            else self._visible_nodes_for_corpus_cte(scope, all_collections=True)
         )
+        ranked = scope.ranked_facets(cte)
+        sql = sa.text(ranked.text)
+        params: Dict[str, Any] = {"types": list(types), "limit_per_type": limit_per_type, **ranked.params}
         out: Dict[str, List[Dict[str, Any]]] = {t: [] for t in types}
         with library_read_bound("facets"), self._engine.connect() as conn:
             for r in conn.execute(sql, params).mappings():
-                bucket = out.setdefault(r["type"], [])
-                if len(bucket) >= limit_per_type:
-                    continue
-                bucket.append(
+                out.setdefault(r["type"], []).append(
                     {
                         "subject_id": r["subject_id"],
                         "label": r["label"] or r["subject_id"],
@@ -3667,24 +3585,6 @@ class GraphPgRepository:
         response even for a caller whose OWN visible set was small: the
         candidate scan itself, not the output size, was the expensive part.
 
-        Two deliberate departures from the exact per-caller CTE, both
-        already precedented by :meth:`approximate_counts_for_collections`
-        (same incident, admin fact-count half):
-
-        * Scoped by ``corpus_ids`` alone (``None`` = no filter, the
-          admin/"see everything" case) — an indexed ``claims.corpus_id``
-          scan, never the ``NOT EXISTS`` correction check or the
-          audience-tiering join `_visible_nodes_for_corpus_cte` pays for
-          every candidate row regardless of which ones survive. The RBAC
-          boundary is `corpus_ids` itself: every caller of this method
-          passes a set already vetted by ownership/grant checks (or `None`
-          only when the caller IS unrestricted), so narrowing further here
-          would be redundant, not safer.
-        * A `wrong`/`restricted` correction is not excluded (the "approximate"
-          trade the sibling method already makes) — a small, typically-empty
-          set relative to a facet menu, and this is a MENU of filter
-          OPTIONS, not a disclosure of specific evidence.
-
         ``q`` (used by the typeahead route, `GET /library/facets/{facet}`)
         narrows to labels matching it, ranked the same way (by document
         count) rather than alphabetically — the most useful few matches
@@ -3714,21 +3614,25 @@ class GraphPgRepository:
             return {}
         if not scope.membership_shortcuts_valid:
             return acl_facets.top_values(self._engine, scope, corpus_ids, types, limit_per_type, q)
+        membership_vis = scope.collection_membership_visible("ncm")
+        claim_vis = scope.claim_visible("c")
+        tiered_claims = scope.tiered_collection_claims("c")
         withheld = scope.facet_withheld("f.id")
-        counted_labels = scope.facet_labels("fact_id IN (SELECT fact_id FROM counted)")
+        q_norm = (q or "").strip()
+        label_candidates = acl_facets.LABEL_CANDIDATES if q_norm else ""
+        counted_labels = scope.facet_labels(f"fact_id IN (SELECT fact_id FROM counted){label_candidates}")
         top_labels = scope.facet_labels("fact_id IN (SELECT fact_id FROM top)")
         params: Dict[str, Any] = {
             "types": list(types),
             "limit_per_type": limit_per_type,
-            **merge_params(withheld, counted_labels, top_labels),
+            **merge_params(membership_vis, claim_vis, tiered_claims, withheld, counted_labels, top_labels),
         }
         corpus_filter = ""
         membership_filter = ""
         if corpus_ids is not None:
             corpus_filter = "c.corpus_id = ANY(:corpus_ids) AND "
-            membership_filter = "corpus_id = ANY(:corpus_ids) AND "
+            membership_filter = "ncm.corpus_id = ANY(:corpus_ids) AND "
             params["corpus_ids"] = list(corpus_ids)
-        q_norm = (q or "").strip()
         label_where = ""
         if q_norm:
             label_where = "WHERE label ILIKE :q"
@@ -3736,15 +3640,16 @@ class GraphPgRepository:
         sql = sa.text(
             f"""
             WITH counted_from_membership AS (
-                SELECT fact_id, SUM(documents_count) AS n
-                FROM node_collection_membership
-                WHERE {membership_filter}EXISTS (SELECT 1 FROM graph_collection_stats)
-                GROUP BY fact_id
+                SELECT ncm.fact_id, SUM(ncm.documents_count) AS n
+                FROM node_collection_membership ncm
+                WHERE {membership_filter}{membership_vis} AND EXISTS (SELECT 1 FROM graph_collection_stats)
+                GROUP BY ncm.fact_id
             ),
             scoped_claims AS (
                 SELECT DISTINCT c.fact_id, c.corpus_file_id
                 FROM claims c
-                WHERE {corpus_filter}c.fact_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM graph_collection_stats)
+                WHERE {corpus_filter}c.fact_id IS NOT NULL AND {claim_vis}
+                  AND ({tiered_claims} OR NOT EXISTS (SELECT 1 FROM graph_collection_stats))
             ),
             counted_from_claims AS (
                 SELECT fact_id, COUNT(DISTINCT corpus_file_id) AS n
@@ -3752,7 +3657,7 @@ class GraphPgRepository:
                 GROUP BY fact_id
             ),
             counted AS (
-                SELECT f.type AS type, m.fact_id AS fact_id, m.n AS n
+                SELECT f.type AS type, m.fact_id AS fact_id, SUM(m.n) AS n
                 FROM (
                     SELECT fact_id, n FROM counted_from_membership
                     UNION ALL
@@ -3760,6 +3665,7 @@ class GraphPgRepository:
                 ) m
                 JOIN nodes f ON f.id = m.fact_id
                 WHERE f.type = ANY(:types) AND {withheld}
+                GROUP BY f.type, m.fact_id
             ),
             {self._facet_top_values_sql(
                 q_present=bool(q_norm),
@@ -3797,6 +3703,7 @@ class GraphPgRepository:
             return acl_facets.membership(self._engine, scope, corpus_ids, fact_ids)
         labels = scope.facet_labels("fact_id = ANY(:fact_ids)")
         withheld = scope.facet_withheld("f.id")
+        claim_vis = scope.claim_visible("c")
         sql = sa.text(
             f"""
             SELECT DISTINCT c.corpus_id AS corpus_id, f.type AS type,
@@ -3804,17 +3711,21 @@ class GraphPgRepository:
             FROM claims c
             JOIN nodes f ON f.id = c.fact_id
             LEFT JOIN ({labels}) a ON a.fact_id = f.id
-            WHERE c.corpus_id = ANY(:corpus_ids) AND c.fact_id = ANY(:fact_ids) AND TRUE AND {withheld}
+            WHERE c.corpus_id = ANY(:corpus_ids) AND c.fact_id = ANY(:fact_ids) AND {claim_vis} AND {withheld}
             """
         )
-        params = {"corpus_ids": list(corpus_ids), "fact_ids": list(fact_ids), **merge_params(labels, withheld)}
+        params = {
+            "corpus_ids": list(corpus_ids),
+            "fact_ids": list(fact_ids),
+            **merge_params(labels, withheld, claim_vis),
+        }
         out: Dict[str, Dict[str, List[str]]] = {}
         with self._engine.connect() as conn:
             for r in conn.execute(sql, params).mappings():
                 out.setdefault(r["corpus_id"], {}).setdefault(r["type"], []).append(r["label"])
         return out
 
-    def count_visible_nodes_for_collection(self, scope: ReadScope, corpus_id: str) -> int:
+    def count_visible_nodes_for_collection(self, scope: ReadScope, corpus_id: str) -> Optional[int]:
         """Caller-scoped count of facts evidenced by ``corpus_id`` — the
         Library collection card's "M facts" number (spec §13.2 "Library").
         Cheap: one indexed-`corpus_id` query, no traversal. Two callers with
@@ -3825,7 +3736,7 @@ class GraphPgRepository:
         access to `corpus_id` at all (not gated here — the caller of this
         method is expected to have already confirmed collection access)
         would still see only `revealed` subjects, if any."""
-        return self.count_visible_nodes_for_collections(scope, [corpus_id]).get(corpus_id, 0)
+        return self.count_visible_nodes_for_collections(scope, [corpus_id]).get(corpus_id)
 
     def count_visible_nodes_for_collections(self, scope: ReadScope, corpus_ids: List[str]) -> Dict[str, int]:
         """Batch form of :meth:`count_visible_nodes_for_collection` — same
@@ -3845,21 +3756,16 @@ class GraphPgRepository:
         a precomputed readable set, so no route can widen what it sees
         (spec §5).
         """
-        cte = self._visible_nodes_for_corpus_cte(scope)
-        base = cte.params
-        sql = sa.text(f"WITH {cte} SELECT COUNT(*) FROM visible")
-
-        out: Dict[str, int] = {}
         if not corpus_ids:
-            return out
-        with self._engine.connect() as conn:
-            for corpus_id in corpus_ids:
-                row = conn.execute(sql, {**base, "corpus_id": corpus_id}).first()
-                out[corpus_id] = int(row[0]) if row else 0
-        return out
+            return {}
+        cte = self._visible_nodes_for_corpus_cte(scope)
+        sql = sa.text(f"WITH {cte} SELECT COUNT(*) FROM visible")
+        return fact_counts.counts_within_budget(
+            self._engine, sql, cte.params, corpus_ids, budget_ms=_AGGREGATE_STATEMENT_TIMEOUT_MS
+        )
 
     def _visible_edges_for_corpus_cte(
-        self, scope: ReadScope, *, all_collections: bool = False, materialized: bool = False
+        self, scope: ReadScope, *, all_collections: bool = False, materialized: bool = False, pin: Optional[Sql] = None
     ) -> Sql:
         """SQL for an ``edge_visible(subject_id)`` CTE over EDGES evidenced
         by ``:corpus_id`` — the edge analogue of
@@ -3890,23 +3796,7 @@ class GraphPgRepository:
         `edge_collection_membership` instead of scanning `claims`, falling
         back unconditionally when `graph_collection_stats` is still empty.
         The visibility gate (`vis`, via ``scope.claim_visible``) is
-        unchanged.
-
-        **Admin fast path (TCRD-296 gap #70).** When `scope.unrestricted` is True,
-        `edge_visible` collapses to `edge_candidates` verbatim instead of
-        re-verifying every candidate against `vis` via `EXISTS` — the same
-        specialisation :meth:`_visible_nodes_for_corpus_cte` documents in
-        full, applied here without an `all_evidence` fork because edges have
-        only the one (any-evidence) rule: `_visibility_predicate` is
-        unconditional `TRUE` for an admin, so `EXISTS (SELECT 1 FROM claims
-        c2 WHERE c2.edge_id = cand.subject_id AND TRUE)` is trivially true
-        for every `edge_candidates` row by the SAME construction argument
-        (an `edge_collection_membership` row, or a fallback row read
-        straight off `claims`, is itself proof a matching claim exists) —
-        see that method's docstring for the full proof. `wrong`/`restricted`
-        edges are already excluded upstream in `edge_candidates`, and ORing
-        `edge_revealed_ids` back in adds nothing an admin could not already
-        see. The non-admin SQL text below is unchanged."""
+        unchanged."""
         vis = scope.claim_visible("c2")
         revealed_visible = scope.revealed_with_evidence(
             "cand.subject_id IN (SELECT subject_id FROM edge_revealed_ids)", "rv.edge_id = cand.subject_id"
@@ -3915,6 +3805,12 @@ class GraphPgRepository:
             "c.edge_id IS NOT NULL" if all_collections else "c.corpus_id = :corpus_id AND c.edge_id IS NOT NULL"
         )
         membership_where = "TRUE" if all_collections else "corpus_id = :corpus_id"
+        if pin is not None:
+            candidate_where += f" AND c.edge_id IN ({pin})"
+            membership_where += f" AND edge_id IN ({pin})"
+        pin_params = pin.params if pin is not None else {}
+        paged = all_collections and not materialized
+        split = scope.edge_evidence_split(membership_where, candidate_where, paged=paged, one_collection=not all_collections)
         candidates_sql = f"""
             edge_candidate_ids AS (
                 SELECT edge_id AS subject_id FROM edge_collection_membership
@@ -3949,19 +3845,22 @@ class GraphPgRepository:
                 SELECT cand.subject_id
                 FROM edge_candidates cand
             )
-            """
+            """,
+                dict(pin_params),
             )
         return Sql(
             candidates_sql
+            + split.cte
             + f""",
             edge_visible AS {"MATERIALIZED " if materialized else ""}(
+                {split.open_arm}
                 SELECT cand.subject_id
-                FROM edge_candidates cand
+                FROM {split.checked} cand
                 WHERE {revealed_visible}
                    OR EXISTS (SELECT 1 FROM claims c2 WHERE c2.edge_id = cand.subject_id AND {vis})
             )
             """,
-            dict(vis.params),
+            {**vis.params, **pin_params, **split.params},
         )
 
     def count_visible_edges_for_collections(self, scope: ReadScope, corpus_ids: List[str]) -> Dict[str, int]:
@@ -4206,7 +4105,7 @@ class GraphPgRepository:
             # Audience variants: keep only the best-privileged variant of
             # each claim, never for an admin or a revealed subject — the same
             # split `claims()` makes.
-            if not wide.unrestricted:
+            if not wide.reads_all_collections:
                 plain = [r for r in rows if not r["is_revealed"]]
                 kept = {id(r) for r in _pick_most_privileged(plain, _class_rank_map())}
                 rows = [r for r in rows if r["is_revealed"] or id(r) in kept]
@@ -4336,18 +4235,18 @@ class GraphPgRepository:
                     ),
                     alias_params,
                 ).mappings():
-                    display_name.setdefault(a["fact_id"], a["natural_key"])
+                    source_records.note_display_name(display_name, a["fact_id"], a["natural_key"])
                 unnamed = [i for i in named_ids if i not in display_name]
                 if unnamed:
                     budget.arm(conn)
                     for a in conn.execute(
                         sa.text(
-                            """
+                            f"""
                             SELECT fact_id, MIN(natural_key) AS natural_key
                             FROM node_aliases
                             WHERE fact_id = ANY(:ids)
                             GROUP BY fact_id
-                            HAVING COUNT(*) = 1
+                            HAVING COUNT(*) = 1{scope.single_alias_fallback_filter("node_aliases")}
                             """
                         ),
                         {"ids": unnamed},
@@ -4388,14 +4287,15 @@ class GraphPgRepository:
                         {**other_params, "fetch_cap": _CLAIMS_FETCH_CAP},
                     ).mappings()
                 ]
-                if not scope.unrestricted:
+                if not scope.reads_all_collections:
                     other_rows = _pick_most_privileged(other_rows, _class_rank_map())
+                record_urls = scope.source_record_urls(conn, other_rows)
                 for o in other_rows:
                     document = {
                         "name": o["filename"],
                         "date": o["document_date"].isoformat() if o["document_date"] else None,
                         "file_id": o["corpus_file_id"],
-                        "collection_slug": o["collection_slug"],
+                        **source_records.document_link_fields(o, record_urls),
                     }
                     for key, value in (_decode_jsonb(o["attrs"]) or {}).items():
                         bucket = other_values.setdefault(o["fact_id"], {}).setdefault(key, {})
@@ -4602,7 +4502,9 @@ class GraphPgRepository:
             # table's own bootstrap-populated check and the combined query
             # below see a consistent snapshot.
             maintained_type_counts = (
-                self._maintained_type_counts_for_collection(conn, corpus_id) if scope.unrestricted else None
+                self._maintained_type_counts_for_collection(conn, corpus_id)
+                if scope.rollups_answer_for(corpus_id)
+                else None
             )
             if maintained_type_counts is not None:
                 # The facts JOIN is skipped entirely — `type_counts` is
@@ -4735,19 +4637,15 @@ class GraphPgRepository:
                 alias_rows = conn.execute(alias_sql, alias_params).mappings().all()
                 display_name: Dict[str, str] = {}
                 for r in alias_rows:
-                    display_name.setdefault(r["fact_id"], r["natural_key"])
+                    source_records.note_display_name(display_name, r["fact_id"], r["natural_key"])
 
-                # GLOBAL readable claims for the page's subjects — same rule
-                # search()'s counted_claims applies: a revealed subject counts
-                # every claim regardless of grants (quotes suppressed instead,
-                # not the count), everyone else counts only grant-visible ones.
                 claim_vis = scope.claim_visible("c")
                 claim_best_variant = scope.best_variant("c")
                 claim_revealed = scope.revealed_or("c.fact_id = ANY(:revealed_ids)", "c")
                 revealed_ids = [fid for fid, rev in revealed_by_id.items() if rev]
                 claims_sql = sa.text(
                     f"""
-                    SELECT c.fact_id, c.attrs, c.document_date, cf.filename
+                    SELECT c.fact_id, c.attrs, c.document_date, cf.filename{", c.corpus_file_id" if revealed_ids else ""}
                     FROM claims c
                     JOIN corpus_files cf ON cf.id = c.corpus_file_id
                     WHERE c.fact_id = ANY(:ids) AND ({claim_revealed} OR (({claim_vis}) AND {claim_best_variant}))
@@ -4760,6 +4658,7 @@ class GraphPgRepository:
                 }
                 budget.arm(conn)
                 claim_rows = conn.execute(claims_sql, claims_params).mappings().all()
+                readable_files = scope.readable_evidence_files(conn, revealed_ids)
 
                 claim_count: Dict[str, int] = {}
                 # subject_id -> attr key -> value's json key -> {"value", "docs": {(name, date), ...}}
@@ -4773,7 +4672,8 @@ class GraphPgRepository:
                         value_key = json.dumps(value, sort_keys=True)
                         bucket = attr_values.setdefault(fid, {}).setdefault(key, {})
                         entry = bucket.setdefault(value_key, {"value": value, "docs": set()})
-                        entry["docs"].add((r["filename"], doc_date))
+                        named = fid not in revealed_ids or (fid, r["corpus_file_id"]) in readable_files
+                        entry["docs"].add((r["filename"] if named else "", doc_date))
 
                 for fid in page_ids:
                     is_revealed = revealed_by_id.get(fid, False)
@@ -4815,7 +4715,7 @@ class GraphPgRepository:
                 )
 
         total = sum(type_counts.values())
-        if scope.unrestricted and maintained_type_counts is None:
+        if scope.rollups_answer_for(corpus_id) and maintained_type_counts is None:
             # Gap #78's other half: on a corpus large enough for the exact
             # breakdown above to matter, the O(1) `graph_collection_stats`
             # lookup the Library index already trusts for "how big is this"
@@ -4988,22 +4888,22 @@ class GraphPgRepository:
         row = conn.execute(sa.text("SELECT id, type FROM nodes WHERE id = :id"), {"id": fact_id}).mappings().first()
         alias_readable = scope.alias_visible("fa", ":revealed")
         alias_params: Dict[str, Any] = {"id": fact_id, "revealed": revealed, **alias_readable.params}
-        alias_row = (
+        names = (
             conn.execute(
                 sa.text(
                     "SELECT fa.natural_key FROM node_aliases fa WHERE fa.fact_id = :id "
                     f"AND ({alias_readable}) "
-                    "ORDER BY fa.natural_key LIMIT 1"
+                    f"ORDER BY fa.natural_key {source_records.name_limit_sql(row['type'] if row else None)}"
                 ),
                 alias_params,
             )
-            .mappings()
-            .first()
+            .scalars()
+            .all()
         )
         return {
             "id": fact_id,
             "type": row["type"] if row else None,
-            "display_name": (alias_row["natural_key"] if alias_row else fact_id),
+            "display_name": (source_records.without_source_node_keys(names) or [fact_id])[0],
         }
 
     # ------------------------------------------------------------------
@@ -6349,206 +6249,18 @@ class GraphPgRepository:
     # ------------------------------------------------------------------
 
     def merge_nodes(self, *, canonical_id: str, merged_id: str, merged_by: str) -> Dict[str, Any]:
-        """Merge ``merged_id`` INTO ``canonical_id``: repoint every alias
-        and claim, delete the now-empty ``merged_id`` row, audit-log the
-        action. Both facts must share a ``type`` (entity-resolution repair,
-        not a type change). Returns a snapshot — ``{canonical_id,
-        merged_id, aliases, claim_ids, duplicate_claims}`` — sufficient for
-        :meth:`split_node` to reverse it (union of claims, both aliases, per
-        spec EQ7)."""
-        with self._engine.begin() as conn:
-            canonical = (
-                conn.execute(sa.text("SELECT type FROM nodes WHERE id = :id"), {"id": canonical_id}).mappings().first()
-            )
-            merged = (
-                conn.execute(sa.text("SELECT type FROM nodes WHERE id = :id"), {"id": merged_id}).mappings().first()
-            )
-            if canonical is None:
-                raise SubjectNotFound(canonical_id)
-            if merged is None:
-                raise SubjectNotFound(merged_id)
-            if canonical["type"] != merged["type"]:
-                raise ValueError(
-                    f"merge_nodes requires matching types, got {canonical['type']!r} vs {merged['type']!r}"
-                )
-            aliases = (
-                conn.execute(sa.text("SELECT natural_key FROM node_aliases WHERE fact_id = :id"), {"id": merged_id})
-                .scalars()
-                .all()
-            )
-            # Merged-side claims the canonical already holds for the SAME
-            # (document, quote): repointing them would violate
-            # uq_claims_subject_file_quote. Capture their content so the
-            # split can re-create them, then drop them — the canonical's
-            # identical claim carries the evidence forward.
-            dup_rows = (
-                conn.execute(
-                    sa.text(
-                        "SELECT id, corpus_file_id, corpus_id, file_sha256, attrs, quote, quote_hash, document_date, audience "
-                        "FROM claims m WHERE m.fact_id = :merged AND EXISTS ("
-                        "  SELECT 1 FROM claims c WHERE c.fact_id = :canonical "
-                        "    AND c.corpus_file_id = m.corpus_file_id AND c.quote_hash = m.quote_hash "
-                        "    AND c.audience IS NOT DISTINCT FROM m.audience)"
-                    ),
-                    {"merged": merged_id, "canonical": canonical_id},
-                )
-                .mappings()
-                .all()
-            )
-            duplicate_claims = [
-                {
-                    "corpus_file_id": r["corpus_file_id"],
-                    "corpus_id": r["corpus_id"],
-                    "file_sha256": r["file_sha256"],
-                    "attrs": _decode_jsonb(r["attrs"]) or {},
-                    "quote": r["quote"],
-                    "quote_hash": r["quote_hash"],
-                    "document_date": r["document_date"].isoformat() if r["document_date"] else None,
-                    "audience": r["audience"],
-                }
-                for r in dup_rows
-            ]
-            dup_ids = [r["id"] for r in dup_rows]
-            if dup_ids:
-                conn.execute(sa.text("DELETE FROM claims WHERE id = ANY(:ids)"), {"ids": dup_ids})
+        from src.repositories import graph_merge_repo
 
-            claim_ids = (
-                conn.execute(sa.text("SELECT id FROM claims WHERE fact_id = :id"), {"id": merged_id}).scalars().all()
-            )
-            # TCRD-296 E.21: every corpus a moved-or-dropped claim touches —
-            # captured BEFORE the repoint/delete below — needs a stats
-            # recompute (both `merged_id`'s membership rows, cascade-deleted
-            # with the fact itself, and `canonical_id`'s, which just gained
-            # these claims).
-            affected_corpus_ids = set(
-                conn.execute(sa.text("SELECT DISTINCT corpus_id FROM claims WHERE fact_id = :id"), {"id": merged_id})
-                .scalars()
-                .all()
-            ) | {r["corpus_id"] for r in dup_rows}
-            conn.execute(
-                sa.text("UPDATE node_aliases SET fact_id = :canonical WHERE fact_id = :merged"),
-                {"canonical": canonical_id, "merged": merged_id},
-            )
-            conn.execute(
-                sa.text("UPDATE claims SET fact_id = :canonical WHERE fact_id = :merged"),
-                {"canonical": canonical_id, "merged": merged_id},
-            )
-            conn.execute(sa.text("DELETE FROM nodes WHERE id = :id"), {"id": merged_id})
-
-        if affected_corpus_ids:
-            self.rebuild_collection_stats(corpus_ids=list(affected_corpus_ids))
-
-        from src.repositories import audit_repo
-
-        snapshot = {
-            "canonical_id": canonical_id,
-            "merged_id": merged_id,
-            "aliases": list(aliases),
-            "claim_ids": list(claim_ids),
-            "duplicate_claims": duplicate_claims,
-        }
-        audit_repo().log(
-            user_id=merged_by,
-            action="graph.merge",
-            resource=f"fact/{canonical_id}",
-            params={
-                "merged_id": merged_id,
-                "aliases": snapshot["aliases"],
-                "claim_ids": snapshot["claim_ids"],
-                "duplicate_claims_dropped": len(duplicate_claims),
-            },
+        return graph_merge_repo().merge_nodes(
+            canonical_id=canonical_id, merged_id=merged_id, merged_by=merged_by
         )
-        return snapshot
 
     def split_node(self, *, canonical_id: str, snapshot: Dict[str, Any], split_by: str) -> str:
-        """Reverse a prior :meth:`merge_nodes` using its returned
-        ``snapshot``: mint a NEW fact of the canonical's type, repoint the
-        snapshotted aliases + claims back onto it, and RE-CREATE any claims
-        the merge had to drop as duplicates of the canonical's own evidence
-        (``duplicate_claims`` — see :meth:`merge_nodes`). Returns the new
-        fact id — deliberately NOT the original ``merged_id``, since ids are
-        opaque and never reused (spec §3); the re-created claims get fresh
-        ids for the same reason."""
-        aliases = snapshot.get("aliases") or []
-        claim_ids = snapshot.get("claim_ids") or []
-        duplicate_claims = snapshot.get("duplicate_claims") or []
-        with self._engine.begin() as conn:
-            row = (
-                conn.execute(sa.text("SELECT type FROM nodes WHERE id = :id"), {"id": canonical_id}).mappings().first()
-            )
-            if row is None:
-                raise SubjectNotFound(canonical_id)
-            new_id = "f_" + secrets.token_hex(8)
-            conn.execute(
-                sa.text("INSERT INTO nodes (id, type) VALUES (:id, :type)"), {"id": new_id, "type": row["type"]}
-            )
-            if aliases:
-                conn.execute(
-                    sa.text(
-                        "UPDATE node_aliases SET fact_id = :new "
-                        "WHERE natural_key = ANY(:aliases) AND fact_id = :canonical"
-                    ),
-                    {"new": new_id, "aliases": list(aliases), "canonical": canonical_id},
-                )
-            # TCRD-296 E.21: same reasoning as `merge_nodes`'s hook — every
-            # corpus a moved-back or re-created claim touches needs a stats
-            # recompute (`canonical_id` loses these claims, `new_id` gains
-            # them).
-            affected_corpus_ids: Set[str] = {dup["corpus_id"] for dup in duplicate_claims}
-            if claim_ids:
-                moved_corpus_ids = (
-                    conn.execute(
-                        sa.text("SELECT DISTINCT corpus_id FROM claims WHERE id = ANY(:ids)"), {"ids": list(claim_ids)}
-                    )
-                    .scalars()
-                    .all()
-                )
-                affected_corpus_ids.update(moved_corpus_ids)
-                conn.execute(
-                    sa.text("UPDATE claims SET fact_id = :new WHERE id = ANY(:ids)"),
-                    {"new": new_id, "ids": list(claim_ids)},
-                )
-            for dup in duplicate_claims:
-                conn.execute(
-                    sa.text(
-                        "INSERT INTO claims "
-                        "(id, fact_id, edge_id, corpus_file_id, corpus_id, file_sha256, attrs, quote, "
-                        " quote_hash, document_date, audience) "
-                        "VALUES (:id, :fact_id, NULL, :corpus_file_id, :corpus_id, :file_sha256, "
-                        "        CAST(:attrs AS JSONB), :quote, :quote_hash, :document_date, :audience) "
-                        "ON CONFLICT DO NOTHING"
-                    ),
-                    {
-                        "id": "c_" + secrets.token_hex(8),
-                        "fact_id": new_id,
-                        "corpus_file_id": dup["corpus_file_id"],
-                        "corpus_id": dup["corpus_id"],
-                        "file_sha256": dup.get("file_sha256") or "",
-                        "attrs": json.dumps(dup.get("attrs") or {}),
-                        "quote": dup["quote"],
-                        "quote_hash": dup["quote_hash"],
-                        "document_date": _parse_document_date(dup.get("document_date")),
-                        "audience": dup.get("audience"),
-                    },
-                )
+        from src.repositories import graph_merge_repo
 
-        if affected_corpus_ids:
-            self.rebuild_collection_stats(corpus_ids=list(affected_corpus_ids))
-
-        from src.repositories import audit_repo
-
-        audit_repo().log(
-            user_id=split_by,
-            action="graph.split",
-            resource=f"fact/{canonical_id}",
-            params={
-                "new_id": new_id,
-                "aliases": aliases,
-                "claim_ids": claim_ids,
-                "duplicate_claims_recreated": len(duplicate_claims),
-            },
+        return graph_merge_repo().split_node(
+            canonical_id=canonical_id, snapshot=snapshot, split_by=split_by
         )
-        return new_id
 
 
 # O7 (spec §8/§8.1): a citation deep link the caller renders as a clickable

@@ -4632,6 +4632,17 @@ async def _deliver_user_msg(
             # after all): acknowledged, but nothing new is on screen for it.
             ack["duplicate"] = True
         await _send_answer_frame(ws, chat_id, ack)
+        if message_id:
+            try:
+                await mgr.announce_user_message(
+                    chat_id,
+                    text=text,
+                    sender_email=sender_email,
+                    message_id=message_id,
+                    client_msg_id=client_msg_id,
+                )
+            except Exception:
+                logger.warning("user message echo failed for %s", chat_id, exc_info=True)
         return
     # Out of budget — while waiting on the runner or on another producer's claim.
     if waiting_on == "claim":
@@ -4695,7 +4706,7 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                     # this, an early ``user_msg`` triggers SessionNotFound,
                     # ws_stream closes the WS with 4404, and the user sees
                     # "Disconnected" before the runner has a chance to boot.
-                    text = frame.get("text", "")
+                    text = frame.get("text") if isinstance(frame.get("text"), str) else ""
                     # #1973: an opaque per-submit id from the client. The
                     # manager records it only once the message is persisted, so
                     # the retry below still covers a booting sandbox while a
@@ -4891,7 +4902,7 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
                 frame = await ws.receive_json()
                 kind = frame.get("type")
                 if kind == "user_msg":
-                    text = frame.get("text", "")
+                    text = frame.get("text") if isinstance(frame.get("text"), str) else ""
                     # Same per-submit idempotency key as ws_stream (#1973) — a
                     # co-driver's client reloads and reconnects exactly like the
                     # owner's does.

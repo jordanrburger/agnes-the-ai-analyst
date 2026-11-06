@@ -9,7 +9,12 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from 'react'
-import { GroupHeadRow, GroupToggle, type GroupHeadProps } from './groupToggle'
+import {
+  GroupHeadRow,
+  GroupToggle,
+  type GroupHeadingLevel,
+  type GroupHeadProps,
+} from './groupToggle'
 import { IndexLayoutContext } from './indexLayout'
 import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
 import { SkeletonCards, SkeletonRows } from './PageSkeleton'
@@ -34,7 +39,7 @@ declare global {
 export interface Column<T> {
   id: string
   header: ReactNode
-  cell: (row: T) => ReactNode
+  cell: (row: T, shown: ReadonlySet<string>) => ReactNode
   className?: string
   /** Class on the `<th>` — a responsive rule that hides a column by class
       has to reach its header as well as its cells. */
@@ -45,6 +50,26 @@ export interface Column<T> {
   col?: { className?: string; width?: string }
   compact?: 'hide'
   hideBelow?: number
+}
+
+const FLEXIBLE_COLUMN_MIN = 240
+const SELECT_COLUMN_WIDTH = 40
+
+const pixels = (width: string | undefined): number =>
+  width?.endsWith('px') ? Number.parseFloat(width) : 0
+
+function fitToWidth<T>(columns: Column<T>[], width: number, reserved: number): Column<T>[] {
+  if (width <= 0) return columns
+  let fixed = columns.reduce((sum, col) => sum + pixels(col.col?.width), reserved)
+  const dropped = new Set<string>()
+  for (const col of [...columns].reverse()) {
+    if (fixed + FLEXIBLE_COLUMN_MIN <= width) break
+    const own = pixels(col.col?.width)
+    if (col.compact !== 'hide' || own === 0) continue
+    fixed -= own
+    dropped.add(col.id)
+  }
+  return columns.filter((col) => !dropped.has(col.id))
 }
 
 export interface QuietRowActions<T> {
@@ -114,6 +139,7 @@ export interface IndexBodyProps<T> {
   }
   emptyAction?: ReactNode
   onClear?: () => void
+  onRetry?: () => void
   rowActions?: RowActionsProp<T>
   /** Classes for one record's `<tr>` or card `<article>`, e.g. a revoked
       token's tint. Added to the pattern's own class, never replacing it. */
@@ -142,6 +168,7 @@ export interface IndexBodyProps<T> {
   onRowActivate?: (row: T) => void
   onRowModifiedActivate?: (row: T, event: ReactMouseEvent<HTMLElement>) => void
   groups?: IndexGroup<T>[]
+  groupHeadingLevel?: GroupHeadingLevel
   selection?: RowSelection<T>
   groupHead?: GroupHeadProps
   nested?: (row: T) => NestedRows<T> | undefined
@@ -266,13 +293,23 @@ function ClearSearchButton({ onClear }: { onClear: () => void }) {
   )
 }
 
+function RetryButton({ onRetry }: { onRetry: () => void }) {
+  return (
+    <Button type="button" variant="secondary" size="small" onClick={onRetry}>
+      Try again
+    </Button>
+  )
+}
+
 export function stateAction(
   state: ViewState | 'ready',
   emptyAction: ReactNode,
   onClear: (() => void) | undefined,
+  onRetry?: () => void,
 ): ReactNode {
   if (state === 'empty') return emptyAction
   if (state === 'nothing_found' && onClear) return <ClearSearchButton onClear={onClear} />
+  if (state === 'failed' && onRetry) return <RetryButton onRetry={onRetry} />
   return undefined
 }
 
@@ -293,6 +330,7 @@ export function IndexBody<T>({
   messages,
   emptyAction,
   onClear,
+  onRetry,
   rowActions,
   rowClassName,
   selectedKey,
@@ -308,6 +346,7 @@ export function IndexBody<T>({
   onRowActivate,
   onRowModifiedActivate,
   groups,
+  groupHeadingLevel,
   selection,
   groupHead,
   nested,
@@ -319,11 +358,16 @@ export function IndexBody<T>({
 }: IndexBodyProps<T>) {
   const layout = useContext(IndexLayoutContext)
   const compact = compactProp ?? layout.compact
-  const columns = allColumns.filter(
-    (col) =>
-      !(compact && col.compact === 'hide') &&
-      !(col.hideBelow !== undefined && layout.width > 0 && layout.width < col.hideBelow),
+  const columns = fitToWidth(
+    allColumns.filter(
+      (col) =>
+        !(compact && col.compact === 'hide') &&
+        !(col.hideBelow !== undefined && layout.width > 0 && layout.width < col.hideBelow),
+    ),
+    layout.width,
+    (selection ? SELECT_COLUMN_WIDTH : 0) + (rowActions ? pixels(actionsColumn?.col?.width) : 0),
   )
+  const shown = new Set(columns.map((col) => col.id))
   const quietActions = rowActions && typeof rowActions !== 'function' ? rowActions : undefined
   const renderActions = (row: T): ReactNode =>
     typeof rowActions === 'function' ? (
@@ -389,7 +433,7 @@ export function IndexBody<T>({
   const message = messageKey
     ? (messages[messageKey] ?? (messageKey === 'nothingFound' ? NOTHING_FOUND : undefined))
     : undefined
-  const action = stateAction(state, emptyAction, onClear)
+  const action = stateAction(state, emptyAction, onClear, onRetry)
   const cardOwnsActions = quietActions !== undefined && card !== undefined && card.length > 1
   const cardBox = (row: T) =>
     selection && (selection.selectable?.(row) ?? true) ? (
@@ -478,7 +522,7 @@ export function IndexBody<T>({
       )}
       {columns.map((col) => (
         <Table.Cell key={col.id} className={col.className}>
-          {col.cell(row)}
+          {col.cell(row, shown)}
         </Table.Cell>
       ))}
       {rowActions && (
@@ -530,6 +574,7 @@ export function IndexBody<T>({
                     onToggle={() => toggleGroup(group.key)}
                     hint={group.hint}
                     end={group.end}
+                    level={groupHeadingLevel}
                   />
                 </div>
                 {open && (
@@ -636,6 +681,7 @@ export function IndexBody<T>({
                       onToggle={() => toggleGroup(group.key)}
                       hint={group.hint}
                       end={group.end}
+                      level={groupHeadingLevel}
                     />
                   </td>
                 </tr>
@@ -651,7 +697,7 @@ export function IndexBody<T>({
 
 export type IndexResultsProps<T> = Pick<
   IndexBodyProps<T>,
-  'messages' | 'emptyAction' | 'onClear' | 'footer'
+  'messages' | 'emptyAction' | 'onClear' | 'onRetry' | 'footer'
 > & {
   results: (rows: T[]) => ReactNode
 }

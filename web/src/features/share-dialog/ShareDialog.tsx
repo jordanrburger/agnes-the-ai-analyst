@@ -16,7 +16,6 @@ import {
   changeSummary,
   clearedDeclines,
   desiredGroupIds,
-  friendlySaveError,
   groupName,
   groupsDirty,
   needsMarkReady,
@@ -25,10 +24,10 @@ import {
   noteLines,
   notReadyToPublish,
   peopleBody,
-  peopleSaveError,
   removePerson,
   savedToast,
   setPersonLevel,
+  sharingSaveError,
   type Act,
   type Model,
   type OpenRequest,
@@ -42,6 +41,7 @@ import { StateView } from '../../patterns/StateView'
 import { StatusMark } from '../../patterns/StatusMark'
 import type { StatusTone } from '../../patterns/statusWords'
 import { formatTimestamp } from '../../patterns/timeFormat'
+import { pluralWord } from '../../patterns/pluralize'
 
 const C = {
   text: 'var(--ds-text-primary)',
@@ -150,9 +150,15 @@ export function ShareDialog({
     if (pickerKey > 0) document.getElementById('share-dialog-search')?.focus()
   }, [pickerKey])
 
+  const hasExtra = Boolean(extra)
   const rows = useMemo(
-    () => (model ? buildRows(model, (iso) => formatTimestamp(iso)) : []),
-    [model],
+    () =>
+      model
+        ? buildRows(hasExtra ? { ...model, people: [], audience: null } : model, (iso) =>
+            formatTimestamp(iso),
+          )
+        : [],
+    [model, hasExtra],
   )
   const summary = model ? changeSummary(model) : null
   const options = model ? availableGroups(model, query) : []
@@ -220,8 +226,8 @@ export function ShareDialog({
       const ok = await clearDeclines(model)
       setBusy(false)
       if (!ok) return
-      toast(cleared === 1 ? 'Decline cleared.' : 'Declines cleared.', 'success')
-      onClose()
+      toast(pluralWord(cleared, 'Decline cleared.', 'Declines cleared.'), 'success')
+      if (!extra) onClose()
       return
     }
     const ids = desiredGroupIds(model)
@@ -291,11 +297,7 @@ export function ShareDialog({
       }
       if (!res.ok) {
         await undoReady()
-        setError(
-          model.agent
-            ? friendlySaveError(res.status, data.detail)
-            : (peopleSaveError(data.detail) ?? "Sharing couldn't be saved. Try again."),
-        )
+        setError(sharingSaveError(res.status, data.detail, model.agent))
         return
       }
       const added = model.added
@@ -303,12 +305,23 @@ export function ShareDialog({
       const withdrawn = model.pending.filter((g) => model.removed[g])
       const nameOf = (g: string) => groupName(model, g) || 'this group'
       toast(
-        savedToast(request, res.status === 202, data, added, removed, withdrawn, nameOf),
+        extra
+          ? res.status === 202
+            ? 'Group share requested.'
+            : model.editPeople
+              ? 'People and groups saved.'
+              : 'Group access saved.'
+          : savedToast(request, res.status === 202, data, added, removed, withdrawn, nameOf),
         'success',
       )
       if (!(await clearDeclines(model))) {
         toast("Shared, but the decline wasn't cleared. Open Share to clear it.", 'error')
       }
+      setModel((current) => {
+        if (!current) return current
+        const saved = newModel(request, current.groups, data)
+        return { ...saved, declined: current.declined, cleared: current.cleared }
+      })
       onSaved({ state: data, queued: res.status === 202 })
     } catch {
       await undoReady()
@@ -368,7 +381,7 @@ export function ShareDialog({
             {loadFailed ? (
               <div className="tw:flex tw:items-center tw:gap-3 tw:py-2">
                 <span className="tw:text-sm" style={{ color: C.textSecondary }}>
-                  Sharing couldn't be loaded.
+                  Groups couldn't be loaded.
                 </span>
                 <Button
                   type="button"
@@ -382,11 +395,6 @@ export function ShareDialog({
                   Try again
                 </Button>
               </div>
-            ) : noGroups ? (
-              <p className="tw:m-0 tw:text-sm" style={{ color: C.textSecondary }}>
-                You're not in any groups yet, so there's nobody to share with. Ask an admin to add
-                you to a group.
-              </p>
             ) : !model ? (
               <StateView state="loading" message="Loading groups…" />
             ) : (
@@ -400,54 +408,65 @@ export function ShareDialog({
                     ))}
                   </div>
                 )}
-                <label
-                  htmlFor="share-dialog-search"
-                  className="tw:mb-1.5 tw:block tw:text-xs tw:font-semibold"
-                  style={{ color: C.textSecondary }}
-                >
-                  Add a group
-                </label>
-                <Combobox<ShareGroup>
-                  key={pickerKey}
-                  id="share-dialog-search"
-                  prefix={<Search aria-hidden size={16} />}
-                  placeholder="Search groups, or Everyone"
-                  items={options}
-                  value={null}
-                  allowClear={false}
-                  filter={null}
-                  itemToStringLabel={(g) => (g.is_everyone ? 'Everyone' : g.name)}
-                  isItemEqualToValue={(a, b) => a.id === b.id}
-                  itemToIcon={() => <Users aria-hidden size={14} />}
-                  itemToLabel={(g) =>
-                    g.is_everyone ? (
-                      <span className="tw:flex tw:flex-col">
-                        <span>Everyone</span>
-                        <span className="tw:text-xs" style={{ color: C.textMuted }}>
-                          Every account, including people who join later
-                        </span>
-                      </span>
-                    ) : (
-                      g.name
-                    )
-                  }
-                  empty={
-                    query.trim()
-                      ? `No group matches “${query.trim()}”.`
-                      : 'Every group you can share with is already listed.'
-                  }
-                  onQueryChange={setQuery}
-                  onValueChange={(g) => {
-                    if (!g) return
-                    setModel((m) => (m ? addGroup(m, g.id) : m))
-                    setQuery('')
-                    setPickerKey((k) => k + 1)
-                  }}
-                />
-                {!request.isAdmin && (
-                  <p className="tw:mb-0 tw:text-xs" style={{ color: C.textMuted, marginTop: 6 }}>
-                    You can share with groups you're in. Need another team? Ask an admin.
+                {noGroups ? (
+                  <p className="tw:m-0 tw:text-sm" style={{ color: C.textSecondary }}>
+                    No groups are available to add. Ask an admin to add you to a group.
                   </p>
+                ) : (
+                  <>
+                    <label
+                      htmlFor="share-dialog-search"
+                      className="tw:mb-1.5 tw:block tw:text-xs tw:font-semibold"
+                      style={{ color: C.textSecondary }}
+                    >
+                      Add a group
+                    </label>
+                    <Combobox<ShareGroup>
+                      key={pickerKey}
+                      id="share-dialog-search"
+                      prefix={<Search aria-hidden size={16} />}
+                      placeholder="Search groups, or Everyone"
+                      items={options}
+                      value={null}
+                      allowClear={false}
+                      filter={null}
+                      itemToStringLabel={(g) => (g.is_everyone ? 'Everyone' : g.name)}
+                      isItemEqualToValue={(a, b) => a.id === b.id}
+                      itemToIcon={() => <Users aria-hidden size={14} />}
+                      itemToLabel={(g) =>
+                        g.is_everyone ? (
+                          <span className="tw:flex tw:flex-col">
+                            <span>Everyone</span>
+                            <span className="tw:text-xs" style={{ color: C.textMuted }}>
+                              Every account, including people who join later
+                            </span>
+                          </span>
+                        ) : (
+                          g.name
+                        )
+                      }
+                      empty={
+                        query.trim()
+                          ? `No group matches “${query.trim()}”.`
+                          : 'Every group you can share with is already listed.'
+                      }
+                      onQueryChange={setQuery}
+                      onValueChange={(g) => {
+                        if (!g) return
+                        setModel((m) => (m ? addGroup(m, g.id) : m))
+                        setQuery('')
+                        setPickerKey((k) => k + 1)
+                      }}
+                    />
+                    {!request.isAdmin && (
+                      <p
+                        className="tw:mb-0 tw:text-xs"
+                        style={{ color: C.textMuted, marginTop: 6 }}
+                      >
+                        You can share with groups you're in. Need another team? Ask an admin.
+                      </p>
+                    )}
+                  </>
                 )}
 
                 <div className="tw:mt-5 tw:mb-1 tw:flex tw:items-baseline tw:justify-between tw:gap-3">
@@ -455,7 +474,7 @@ export function ShareDialog({
                     className="tw:m-0 tw:text-xs tw:font-semibold"
                     style={{ color: C.textSecondary }}
                   >
-                    Who can {verb} it
+                    {extra ? 'Groups with access' : `Who can ${verb} it`}
                   </h3>
                   {count && (
                     <span className="tw:text-xs" style={{ color: C.textMuted }}>
@@ -468,21 +487,28 @@ export function ShareDialog({
                   ref={listRef}
                   className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-1 tw:p-0"
                 >
-                  {rows.length === 0 && !(model.editPeople && model.people.length > 0) && (
-                    <li
-                      className="tw:flex tw:flex-col tw:items-center tw:gap-1 tw:rounded-lg tw:px-4 tw:py-5 tw:text-center"
-                      style={{ background: C.sunken }}
-                    >
-                      <strong className="tw:text-sm" style={{ color: C.text }}>
-                        {model.agent ? 'Only you can use it' : 'Only you can see this'}
-                      </strong>
-                      <span className="tw:text-sm" style={{ color: C.textSecondary }}>
-                        {model.approval
-                          ? 'Add a group above. An admin reviews each new group before its members can use it.'
-                          : 'Add a group above to share it.'}
-                      </span>
-                    </li>
-                  )}
+                  {rows.length === 0 &&
+                    (hasExtra || !(model.editPeople && model.people.length > 0)) && (
+                      <li
+                        className="tw:flex tw:flex-col tw:items-center tw:gap-1 tw:rounded-lg tw:px-4 tw:py-5 tw:text-center"
+                        style={{ background: C.sunken }}
+                      >
+                        <strong className="tw:text-sm" style={{ color: C.text }}>
+                          {extra
+                            ? 'Not shared with any group yet'
+                            : model.agent
+                              ? 'Only you can use it'
+                              : 'Only you can see this'}
+                        </strong>
+                        {!noGroups && (
+                          <span className="tw:text-sm" style={{ color: C.textSecondary }}>
+                            {model.approval
+                              ? 'Add a group above. An admin reviews each new group before its members can use it.'
+                              : 'Add a group above to share it.'}
+                          </span>
+                        )}
+                      </li>
+                    )}
                   {rows.map((r) => (
                     <ShareRow
                       key={`${r.kind}:${r.id}`}
@@ -543,7 +569,7 @@ export function ShareDialog({
               {summary?.text ?? ''}
             </span>
             <Button type="button" variant="invisible" onClick={requestClose} disabled={busy}>
-              Cancel
+              {extra ? 'Done' : 'Cancel'}
             </Button>
             <Button
               type="button"
@@ -572,7 +598,7 @@ export function ShareDialog({
           confirmLabel="Discard"
           cancelLabel="Keep editing"
         >
-          Nothing is saved yet. If you close now, the changes you made here are lost.
+          Unsaved changes will be lost. Changes already saved will be kept.
         </AlertModal.Content>
       </AlertModal>
 

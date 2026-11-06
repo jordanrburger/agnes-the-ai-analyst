@@ -712,26 +712,6 @@ def probe_policy(sql: str, table_id: str, conn) -> list[dict]:
 
 
 def _reject_duplicate_output_columns(column_names: list[str]) -> None:
-    """The confirmed leak this guards against: ``SELECT * EXCLUDE (x), md5(y)
-    AS y FROM t`` -- the design doc's own canonical example (§1) before it was
-    corrected -- re-derives a column under a name the star is STILL emitting,
-    and DuckDB happily returns two columns both named ``y``: the star's own
-    plaintext copy first, the masked one second. Every serializer downstream
-    (``/api/query``'s positional row lists, pandas' ``fetchdf()`` behind
-    ``/api/v2/sample`` and ``/api/mcp/query-table``) either keeps the first
-    occurrence under the plain name or renames the second to ``y_1``, so
-    ``row["y"]`` silently resolves to the UNMASKED value -- the exact one the
-    policy exists to hide, with no visible sign anything is wrong.
-
-    This can only run here, against ``DESCRIBE``'s resolved, post-``*``-
-    expansion output column list -- ``validate_policy_sql`` is pure static
-    analysis over the parsed SQL text and has no way to know what ``*``
-    expands to (that requires knowing the underlying table's actual
-    columns), so it cannot catch this shape on its own.
-
-    Case-insensitive: DuckDB folds unquoted identifiers, so ``Email`` and
-    ``email`` collide exactly the same way two lowercase ``email``s do.
-    """
     seen: dict[str, str] = {}
     for name in column_names:
         key = name.lower()

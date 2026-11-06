@@ -11,10 +11,7 @@ import {
   type SettingsResponse,
 } from './api'
 import { locator, pendingChanges, toItems } from './model'
-
-function plural(n: number, word: string) {
-  return `${n} ${word}${n === 1 ? '' : 's'}`
-}
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 export function useServerConfig(api: ApiClient) {
   const client = useMemo(() => serverConfigApi(api), [api])
@@ -32,10 +29,8 @@ export function useServerConfig(api: ApiClient) {
     await refresh()
     const restart = Object.values(result.sections_effect ?? {}).some((e) => e !== 'live')
     const saved = !restart
-      ? `Saved ${plural(changes.length, 'change')}.`
-      : changes.length === 1
-        ? 'Saved 1 change. It applies after Agnes restarts.'
-        : `Saved ${plural(changes.length, 'change')}. Some apply after Agnes restarts.`
+      ? `Saved ${pluralize(changes.length, 'change')}.`
+      : `Saved ${pluralize(changes.length, 'change')}. ${pluralWord(changes.length, 'It applies', 'Some apply')} after Agnes restarts.`
     return [saved, ...(result.warnings ?? [])].join(' ')
   }
 

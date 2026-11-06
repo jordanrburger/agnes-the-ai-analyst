@@ -102,7 +102,7 @@ def test_find_list_update_delete_are_scoped_to_the_user(repos):
     updated = repo.update_channel(mine["id"], "u2", digest_minutes=0, name="renamed")
     assert updated["digest_minutes"] == 0 and updated["name"] == "renamed"
     with pytest.raises(ValueError):
-        repo.update_channel(mine["id"], "u2", url="https://evil.example.com")
+        repo.update_channel(mine["id"], "u2", signing_key="whsec_replaced")
 
     assert repo.delete_channel(mine["id"], "u3") is False
     assert repo.delete_channel(mine["id"], "u2") is True

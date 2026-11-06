@@ -27,6 +27,9 @@ def _register_keboola_table(bucket: str, source_table: str, name: str):
         conn.close()
 
 
+_SNOWFLAKE_PROJECT = {"isMasterToken": True, "owner": {"id": 1, "defaultBackend": "snowflake"}}
+
+
 def _model_item(uuid="model-1", name="core"):
     return {"type": "semantic-model", "id": uuid, "attributes": {"name": name}}
 
@@ -82,6 +85,75 @@ class TestSyncSemanticLayer:
         assert row is not None
         assert row["sql"] == 'SELECT SUM("amount") FROM "crm_orders" AS t'
         assert row["source"] == "keboola_metastore"
+
+    @pytest.mark.parametrize(
+        ("wire_dialect", "backend", "warehouse_sql", "duckdb_sql", "runnable"),
+        [
+            (
+                "Snowflake",
+                None,
+                'SUM(IFF("status" = \'won\', "amount", 0))',
+                'SELECT SUM(CASE WHEN "status" = \'won\' THEN "amount" ELSE 0 END) FROM "crm_orders" AS t',
+                True,
+            ),
+            (
+                "Snowflake",
+                "bigquery",
+                'DIV0(SUM("amount"), COUNT(*))',
+                (
+                    'SELECT CASE WHEN COUNT(*) = 0 AND NOT SUM("amount") IS NULL THEN 0 ELSE SUM("amount") / COUNT(*) END '
+                    'FROM "crm_orders" AS t'
+                ),
+                True,
+            ),
+            (
+                None,
+                "bigquery",
+                "SAFE_DIVIDE(SUM(`amount`), COUNT(*))",
+                'SELECT CASE WHEN COUNT(*) <> 0 THEN SUM("amount") / COUNT(*) ELSE NULL END FROM "crm_orders" AS t',
+                True,
+            ),
+            ("Snowflake", None, 'APPROX_TOP_K("amount", 3)', 'APPROX_TOP_K("amount", 3)', False),
+            (None, None, 'SUM("amount")', 'SELECT SUM("amount") FROM "crm_orders" AS t', True),
+            (None, "redshift", 'SUM(IFF("won", "amount", 0))', 'SUM(IFF("won", "amount", 0))', False),
+        ],
+    )
+    def test_warehouse_dialect_metric_projects_as_duckdb_or_server_side(
+        self, e2e_env, wire_dialect, backend, warehouse_sql, duckdb_sql, runnable
+    ):
+        from connectors.keboola.semantic_layer import sync_semantic_layer
+        from src.repositories import metric_repo
+
+        _register_keboola_table("in.c-example_source", "orders", "crm_orders")
+        attributes = {"name": "core", **({"sql_dialect": wire_dialect} if wire_dialect else {})}
+        model = {**_model_item(), "attributes": attributes}
+        fake_storage = MagicMock()
+        fake_storage.verify_token.return_value = {"isMasterToken": True, "owner": {"id": 1, "defaultBackend": backend}}
+        fake_metastore = MagicMock()
+        fake_metastore.list_items.side_effect = lambda item_type, model_uuid=None: {
+            "semantic-model": [model],
+            "semantic-dataset": [_dataset_item()],
+            "semantic-metric": [_metric_item("won", warehouse_sql, "in.c-example_source.orders")],
+            "semantic-constraint": [],
+            "semantic-relationship": [],
+            "semantic-glossary": [],
+        }[item_type]
+
+        with (
+            patch("connectors.keboola.storage_api.KeboolaStorageClient", return_value=fake_storage),
+            patch("connectors.keboola.metastore_client.MetastoreClient", return_value=fake_metastore),
+        ):
+            sync_semantic_layer(keboola_url="https://connection.keboola.com", keboola_token="master-tok")
+
+        row = metric_repo().get("keboola_metastore/_/model-1/won")
+        assert row["sql"] == duckdb_sql
+        notes = " ".join(row["notes"] or [])
+        if runnable:
+            assert row["table_name"] == "crm_orders"
+            assert wire_dialect is None or warehouse_sql in notes
+        else:
+            assert row["table_name"] is None
+            assert "not locally runnable" in notes
 
     def test_prunes_metrics_removed_upstream(self, e2e_env):
         from connectors.keboola.semantic_layer import sync_semantic_layer
@@ -234,12 +306,12 @@ class TestSyncSemanticLayer:
         assert result["pruned"] == 0
         assert metric_repo().get("keboola_metastore/_/model-1/a") is not None
 
-    def test_skips_metric_with_unresolved_table(self, e2e_env):
+    def test_metric_with_unresolved_table_is_listed_as_server_side(self, e2e_env):
         from connectors.keboola.semantic_layer import sync_semantic_layer
         from src.repositories import metric_repo
 
         fake_storage = MagicMock()
-        fake_storage.verify_token.return_value = {"isMasterToken": True}
+        fake_storage.verify_token.return_value = _SNOWFLAKE_PROJECT
         fake_metastore = MagicMock()
         fake_metastore.list_items.side_effect = lambda item_type, model_uuid=None: {
             "semantic-model": [_model_item()],
@@ -257,9 +329,11 @@ class TestSyncSemanticLayer:
             result = sync_semantic_layer(keboola_url="https://connection.keboola.com", keboola_token="master-tok")
 
         assert result["skipped_unresolved_table"] == 1
-        assert metric_repo().get("keboola_metastore/_/model-1/orphan") is None
+        row = metric_repo().get("keboola_metastore/_/model-1/orphan")
+        assert row["sql"] == 'SUM("x")'
+        assert any("not locally runnable" in n for n in row["notes"])
 
-    def test_skips_metric_with_embedded_sql_comment(self, e2e_env):
+    def test_embedded_sql_comment_never_swallows_the_from_clause(self, e2e_env):
         # Regression test for a bug found via live E2E verification
         # (2026-07-15): a real Keboola metric expression carried a trailing
         # `--` comment; naively composing `SELECT {expr} FROM ... AS t`
@@ -270,7 +344,7 @@ class TestSyncSemanticLayer:
         _register_keboola_table("in.c-example_source", "orders", "crm_orders")
 
         fake_storage = MagicMock()
-        fake_storage.verify_token.return_value = {"isMasterToken": True}
+        fake_storage.verify_token.return_value = _SNOWFLAKE_PROJECT
         fake_metastore = MagicMock()
         fake_metastore.list_items.side_effect = lambda item_type, model_uuid=None: {
             "semantic-model": [_model_item()],
@@ -296,8 +370,8 @@ class TestSyncSemanticLayer:
         # The fine-grained skip counters are retired by the flat-table cutover
         # (always 0); the skip is now visible only as the row's absence.
         assert result["skipped_embedded_comment"] == 0
-        assert result["created_or_updated"] == 0
-        assert metric_repo().get("keboola_metastore/_/model-1/commented") is None
+        row = metric_repo().get("keboola_metastore/_/model-1/commented")
+        assert row["sql"] == 'SELECT ROUND("value" * 100, 2) FROM "crm_orders" AS t'
 
     def test_raises_master_token_required(self, e2e_env):
         from connectors.keboola.semantic_layer import MasterTokenRequiredError, sync_semantic_layer
@@ -394,17 +468,13 @@ class TestSyncSemanticLayerRelationships:
         assert row["tables"] == ["crm_activities", "crm_opportunities"]
         assert 'LEFT JOIN "crm_opportunities" AS j' in row["sql"]
 
-    def test_ambiguous_relationship_is_skipped(self, e2e_env):
-        """Since the flat-table cutover the fine-grained skip counters
-        (skipped_ambiguous_relationship etc.) are no longer computed — always
-        0 — so an ambiguously-related metric's skip is visible only as the
-        row's absence and a flat created_or_updated count."""
+    def test_ambiguous_relationship_metric_is_listed_as_server_side(self, e2e_env):
         from connectors.keboola.semantic_layer import sync_semantic_layer
 
         _register_keboola_table("in.c-a", "activities", "crm_activities")
 
         fake_storage = MagicMock()
-        fake_storage.verify_token.return_value = {"isMasterToken": True}
+        fake_storage.verify_token.return_value = _SNOWFLAKE_PROJECT
         fake_metastore = MagicMock()
         fake_metastore.list_items.side_effect = lambda item_type, model_uuid=None: {
             "semantic-model": [_model_item()],
@@ -423,20 +493,20 @@ class TestSyncSemanticLayerRelationships:
 
         assert result["skipped_ambiguous_relationship"] == 0
         assert result["skipped_foreign_alias"] == 0
-        assert result["created_or_updated"] == 0
         from src.repositories import metric_repo
 
-        assert metric_repo().get("keboola_metastore/_/model-1/linked_amount") is None
+        row = metric_repo().get("keboola_metastore/_/model-1/linked_amount")
+        assert row["table_name"] is None
+        assert any("not locally runnable" in n for n in row["notes"])
 
-    def test_unverified_direction_is_skipped(self, e2e_env):
-        """Same retirement as the ambiguous-relationship case above."""
+    def test_unverified_direction_metric_is_listed_as_server_side(self, e2e_env):
         from connectors.keboola.semantic_layer import sync_semantic_layer
 
         _register_keboola_table("in.c-a", "activities", "crm_activities")
         _register_keboola_table("in.c-a", "opportunities", "crm_opportunities")
 
         fake_storage = MagicMock()
-        fake_storage.verify_token.return_value = {"isMasterToken": True}
+        fake_storage.verify_token.return_value = _SNOWFLAKE_PROJECT
         fake_metastore = MagicMock()
         fake_metastore.list_items.side_effect = lambda item_type, model_uuid=None: {
             "semantic-model": [_model_item()],
@@ -458,10 +528,11 @@ class TestSyncSemanticLayerRelationships:
             result = sync_semantic_layer(keboola_url="https://connection.keboola.com", keboola_token="master-tok")
 
         assert result["skipped_unverified_relationship_direction"] == 0
-        assert result["created_or_updated"] == 0
         from src.repositories import metric_repo
 
-        assert metric_repo().get("keboola_metastore/_/model-1/linked_amount") is None
+        row = metric_repo().get("keboola_metastore/_/model-1/linked_amount")
+        assert row["table_name"] is None
+        assert any("not locally runnable" in n for n in row["notes"])
 
     def test_single_table_metrics_unaffected_by_relationship_step(self, e2e_env):
         """Regression: adding the relationship step must not change a
@@ -1488,7 +1559,7 @@ class TestMultiModelSync:
         broken_model_2 = {
             "type": "semantic-model",
             "id": "model-2",
-            "attributes": {"name": "shared", "sqlDialect": "REDSHIFT"},
+            "attributes": {"name": "shared", "sql_dialect": "Redshift"},
         }
         shrunk = {
             **healthy,

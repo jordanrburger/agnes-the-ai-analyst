@@ -26,6 +26,7 @@ from src.marketplace import (
     MANIFEST_DIR_SWITCH,
     MarketplaceNotFound,
     MarketplaceNotSyncable,
+    _strip_userinfo,
     delete_marketplace_dir,
     is_valid_ref,
     is_valid_slug,
@@ -737,7 +738,9 @@ def trigger_sync(
         raise HTTPException(status_code=400, detail=str(e))
     except RuntimeError as e:
         _audit(conn, user["id"], "marketplace.sync_failed", marketplace_id, {"error": str(e)})
-        raise HTTPException(status_code=500, detail=str(e))
+        row = marketplace_registry_repo().get(marketplace_id)
+        repo_url = _strip_userinfo(row["url"]) if row else marketplace_id
+        raise HTTPException(status_code=502, detail=f"marketplace repository {repo_url} could not be synced")
     _audit(
         conn,
         user["id"],

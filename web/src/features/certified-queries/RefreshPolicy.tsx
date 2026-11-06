@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { Note } from '../../patterns'
 import type { CertifiedQueriesClient } from './api'
 import type { CertifiedQueryDetail } from './types'
+import { humanError } from '../../api/errorMessages'
 
 export interface RefreshPolicyProps {
   client: CertifiedQueriesClient
@@ -32,7 +33,7 @@ export function RefreshPolicy({ client, row, onChanged, toast }: RefreshPolicyPr
       toast(next ? 'Refresh on open is on.' : 'Refresh on open is off.', 'success')
       await onChanged()
     } catch (error) {
-      toast(error instanceof Error ? error.message : 'Saving failed.', 'error')
+      toast(error instanceof Error ? humanError(error) : 'Saving failed.', 'error')
     } finally {
       setBusy(false)
     }

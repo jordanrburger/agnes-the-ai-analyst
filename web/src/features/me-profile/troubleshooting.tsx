@@ -23,7 +23,7 @@ function refetchError(error: unknown): string {
 function Refetch({ api }: { api: MeProfileApi }) {
   const refetch = useMutation({
     mutationFn: () => api.refetchGroups(),
-    meta: { errorShownInline: true },
+    meta: { errorShownInline: true, success: { inPlace: true } },
   })
   const result = refetch.data
   const status = refetch.isPending

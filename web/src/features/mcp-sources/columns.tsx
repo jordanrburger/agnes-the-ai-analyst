@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Badge } from '@keboola/design'
 import { StatusMark, type Column, type StatusTone } from '../../patterns'
 import { McpIcon } from './McpIcon'
@@ -53,9 +54,9 @@ export const MCP_SOURCE_COLUMNS: Column<MCPSource>[] = [
     cell: (s) => (
       <span className="mcp-name-cell">
         <McpIcon slug={s.catalog_slug} name={s.catalog_icon_name || s.name || s.id} />
-        <a className="mcp-name" href={`/admin/mcp-sources/${encodeURIComponent(s.id)}`}>
+        <AppLink className="mcp-name" href={`/admin/mcp-sources/${encodeURIComponent(s.id)}`}>
           {s.name || s.id}
-        </a>
+        </AppLink>
         {s.possible_duplicate ? (
           <span title="Another source points at the same endpoint">
             <StatusMark tone="needs-you" label="Possible duplicate" />
@@ -152,9 +153,9 @@ export function mcpSourceRowActions(
       >
         {s.enabled ? 'Disable' : 'Enable'}
       </button>
-      <a className="icon-btn primary" href={`/admin/mcp-sources/${encodeURIComponent(s.id)}`}>
+      <AppLink className="icon-btn primary" href={`/admin/mcp-sources/${encodeURIComponent(s.id)}`}>
         Detail
-      </a>
+      </AppLink>
       <button
         className="icon-btn danger"
         data-act="delete"

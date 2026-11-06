@@ -1,5 +1,5 @@
 import type { ApiClient } from '../../api/client'
-import { unwrap } from '../../api/errors'
+import { irreversible, unwrap } from '../../api/errors'
 import { APPROVALS_CAP, RUNS_PAGE, TASKS_CAP } from './keys'
 import type { RunQuery } from './runsFilter'
 import type {
@@ -195,7 +195,7 @@ export function workflowsApi(api: ApiClient) {
         }),
       ),
     rotateEventWebhookSecret: (id: string): Promise<EventWebhookSecret> =>
-      unwrap(
+      irreversible(
         api.POST('/api/workflows/{artifact_id}/event-webhook/rotate-secret', {
           params: { path: { artifact_id: id } },
         }),
@@ -223,7 +223,7 @@ export function workflowsApi(api: ApiClient) {
       id: string,
       secret: string | null,
     ): Promise<WebhookTriggerSecret> =>
-      unwrap(
+      irreversible(
         api.POST('/api/workflows/{artifact_id}/webhook-trigger/rotate-secret', {
           params: { path: { artifact_id: id } },
           body: { secret },

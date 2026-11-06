@@ -28,6 +28,9 @@ import type {
   UpdateMarketplaceRequest,
 } from '../../features/marketplaces/types'
 import { ApiError } from '../../api/errors'
+import { pluralize } from '../../patterns/pluralize'
+import { humanError } from '../../api/errorMessages'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 const QUERY_KEY = ['marketplaces'] as const
 const pluginsQueryKey = (id: string) => ['marketplaces', id, 'plugins'] as const
@@ -58,7 +61,7 @@ function MarketplacesRoute() {
   const client = useMemo(() => marketplacesApi(api), [api])
   const queryClient = useQueryClient()
 
-  const [filter, setFilter] = useState('')
+  const { term: filter, setTerm: setFilter } = useUrlSearchTerm()
   const [creating, setCreating] = useState(false)
   const [editing, setEditing] = useState<Marketplace | null>(null)
   const [detailsFor, setDetailsFor] = useState<Marketplace | null>(null)
@@ -77,7 +80,7 @@ function MarketplacesRoute() {
 
   useEffect(() => {
     if (marketplaces.error)
-      toast('Failed to load marketplaces: ' + marketplaces.error.message, 'error')
+      toast('Failed to load marketplaces: ' + humanError(marketplaces.error), 'error')
   }, [marketplaces.error])
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY })
@@ -115,7 +118,7 @@ function MarketplacesRoute() {
       setDeleting(null)
       return invalidate()
     },
-    onError: (e: ApiError) => toast('Delete failed: ' + e.message, 'error'),
+    onError: (e: ApiError) => toast('Delete failed: ' + humanError(e), 'error'),
   })
 
   const sync = useMutation({
@@ -163,7 +166,7 @@ function MarketplacesRoute() {
       const message = p.admin_disabled
         ? `Enabled ${p.name}`
         : revoked
-          ? `Disabled ${p.name} — revoked ${revoked} grant${revoked === 1 ? '' : 's'}`
+          ? `Disabled ${p.name} — revoked ${pluralize(revoked, 'grant')}`
           : `Disabled ${p.name}`
       toast(message, 'success')
       setPluginToggle(null)
@@ -171,7 +174,7 @@ function MarketplacesRoute() {
       queryClient.invalidateQueries({ queryKey: pluginsQueryKey(marketplaceId) })
       return invalidate()
     },
-    onError: (e: ApiError) => toast('Update failed: ' + e.message, 'error'),
+    onError: (e: ApiError) => toast('Update failed: ' + humanError(e), 'error'),
   })
 
   const marketplaceIds = (marketplaces.data ?? []).map((m) => m.id)

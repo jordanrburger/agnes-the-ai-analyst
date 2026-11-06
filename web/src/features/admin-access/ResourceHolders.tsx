@@ -9,6 +9,7 @@ import {
   SHARING_LABEL,
   matchesAllTerms,
   ResourceName,
+  TIER_HELP,
   TIER_LABEL,
   selectColumn,
   type Column,
@@ -28,6 +29,7 @@ import {
   type Holder,
   type ResourceRow,
 } from './model'
+import { pluralize } from '../../patterns/pluralize'
 
 const TIERS: { value: GrantTier; label: string }[] = [
   { value: 'available', label: TIER_LABEL.available },
@@ -53,7 +55,7 @@ export function ShareButton({ onClick }: { onClick: () => void }) {
 }
 
 function count(n: number, one: string, other: string) {
-  return `${n} ${n === 1 ? one : other}`
+  return pluralize(n, one, other)
 }
 
 function errorText(error: unknown) {
@@ -106,7 +108,7 @@ export function ResourceHolders({
     columns.push(
       selectColumn<Holder, GrantTier>({
         id: 'tier',
-        header: 'Tier',
+        header: <abbr title={TIER_HELP}>How they get it</abbr>,
         options: TIERS,
         value: (holder) => holder.tier,
         label: (holder) => `Tier for ${holder.name}`,

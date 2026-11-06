@@ -79,6 +79,7 @@ Retention, per trail:
 | `sync_history` | `retention.sync_history_days` | 0 = forever | daily `retention-prune` |
 | `llm_usage` | `retention.llm_usage_days` | 0 = forever | daily `retention-prune` |
 | `llm_calls` | `retention.llm_calls_days` | 0 = forever | daily `retention-prune` |
+| `artifact_visits` (by `closed_at`, or `last_report_at` when stranded open) | `retention.artifact_visits_days` | 365 days | daily `retention-prune`, batched |
 | `agent_scope_snapshots` | `retention.agent_scope_snapshots_days` | 0 = forever | daily `retention-prune` |
 | `usage_events` | `retention.usage_events_days` (or `USAGE_EVENTS_RETENTION_DAYS` env, which wins when set) | 0 = forever | own job, `POST /api/admin/telemetry/prune` (`agnes admin telemetry prune`); on the DuckDB app-state backend at most 50,000 rows per run |
 | `chat_messages` | — | no policy | — (privacy decision, deliberately out of scope) |
@@ -763,7 +764,14 @@ builder, a document id for extraction, a session id for auto-title) — plus
 the four token kinds, `cost_usd`, and `priced_as`: the rates the row was priced at
 (`src/llm_pricing.py`), stored beside the figure so any row can be
 re-derived rather than taken on trust. An unknown model prices at the same
-`DEFAULT_PRICE` every other surface uses, and `priced_as` says so.
+`DEFAULT_PRICE` every other surface uses, and `priced_as` says so
+(`price_key: default`). With the `llm_model_routing` switch on, an admin can
+give such a model its own price in `ai.prices`; a row priced from it says
+`price_key: admin:<model id>` (see [Admin-set prices](llm-routing.md#admin-set-prices)).
+A call a model route sent to its cascade or to a fallback model carries
+`route_hop` (`cascade` or `fallback`, null otherwise; span attribute
+`agnes.route_hop`). A fallback is its own row beside the call that failed,
+which keeps its `status` and `error_type` (see [Fallback](llm-routing.md#fallback)).
 
 ### Reading it
 
@@ -797,6 +805,16 @@ agnes admin telemetry feedback --verdict down            # the thumbs-down queue
   telemetry shadow-runs`) — how shadow runs on other models compared with
   the real agent runs, per setup and run length; see
   [Run review and shadow runs](agents.md#run-review-and-shadow-runs).
+- `GET /api/admin/telemetry/llm-routes` and `.../llm-routes/preview`
+  (`agnes admin telemetry llm-routes`, `llm-route-preview`) — which model each
+  workload and purpose routes to, and an estimate of what one would cost on
+  another model from its recorded token mix; see
+  [Cost preview](llm-routing.md#cost-preview).
+- `POST /api/admin/telemetry/route-compare` and `.../route-compare/{job_id}`
+  (`agnes admin telemetry route-compare`) — replays a purpose's stored answers
+  on another model and reports agreement and cost; its calls are in the ledger
+  as purpose `shadow_compare`, see
+  [Comparing before routing](llm-routing.md#comparing-before-routing).
 - `/admin/telemetry` has an "LLM cost" section reading `llm-cost` by
   workload with a window selector, and the `agnes_llm_calls` table in the
   `agnes-usage` data package (own rows for a non-admin grantee, everything
@@ -842,8 +860,9 @@ they may read (one no knowledge repository was opened in; while super-admin
 mode is off every admin holds that right): `llm-calls` and `agnes_llm_calls`
 leave it out for anyone else, and for an admin viewing as the person. The
 `agnes_ops_*` recent-call and recent-error lists leave it out. Every aggregate
-that splits by purpose (`llm-cost by=purpose`, the LLM routes page and
-`agnes_ops_llm_daily`) counts it under chat's ordinary `completion` label, so a
+that splits by purpose (`llm-cost by=purpose`, the LLM routes page, the route
+cost preview and `agnes_ops_llm_daily`) counts it under chat's ordinary
+`completion` label, and the cost preview refuses to price it on its own, so a
 rolling window shows chat spend moving, not an instruction being captured; the
 totals are unchanged. The latest-chat-turn model on the server overview and a
 turn's failure in product events leave the call out. The tool call that
@@ -1847,7 +1866,7 @@ catalog`, `agnes schema <table>`) and in `connectors/internal/access.py`.
 
 | Family | Tables | What they hold |
 |---|---|---|
-| Daily totals | `llm_daily`, `sessions_daily`, `actions_daily`, `active_users_daily`, `mcp_errors_daily`, `extraction_runs_daily`, `issues_daily` | one row per UTC day (last 90 days) and a few labelled dimensions: LLM calls, the four token kinds (input, output, cache read, cache write), USD cost with its estimated cache share, provider, batch-priced calls and latency percentiles; session, tool and MCP counts; audited-action counts with distinct people; extraction and issue counts |
+| Daily totals | `llm_daily`, `sessions_daily`, `actions_daily`, `active_users_daily`, `mcp_errors_daily`, `extraction_runs_daily`, `issues_daily`, `turn_outcomes_daily` | one row per UTC day (last 90 days) and a few labelled dimensions: LLM calls, the four token kinds (input, output, cache read, cache write), USD cost with its estimated cache share, provider, batch-priced calls and latency percentiles; session, tool and MCP counts; audited-action counts with distinct people; extraction and issue counts; `turn_outcomes_daily` counts chat turns per day by how they ended, with the turns that had a failed call and their cost, so totals do not depend on the window of `turn_outcomes_recent` |
 | People | `users_summary` | one row: counts of people (human accounts: active, admins, new, pulled recently) and one total of all accounts |
 | Recent lists | `llm_errors_recent`, `llm_error_links_recent`, `llm_calls_recent`, `turn_outcomes_recent`, `audit_errors_recent`, `sessions_recent` | the most recent calls, failures, chat turns and sessions, one row each, with opaque trace, span, turn, session, correlation and job ids; `llm_error_links_recent` joins a failed call to its turn and counts the calls of the same purpose around it, `turn_outcomes_recent` gives each turn's outcome and total call cost (private conversations left out); no account, prompt or response |
 | Analysed conversations | `facets_daily`, `facets_by_category`, `facets_by_failure_type`, `facets_by_sentiment`, `facets_by_source` | counts of conversations session analysis has analysed over the last 30 days, by task category, failure type, sentiment and source; no conversation text |
@@ -1904,7 +1923,7 @@ stale row, and the snapshot and list tables are upserted (the `_active` list is 
 watermark, so one failing table neither stops the others nor widens their
 windows. Settings (`ops_export.endpoint`, `bucket`, `instance_slug`, `project_id`,
 `interval_hours`, `window_days`, `include_recent`) are read on every run and the
-token is the vault row `ops_export/token`. A token starting with `kbc_pat_` (a Keboola personal access token) is sent as `Authorization: Bearer <token>` with `X-KBC-ProjectId: <ops_export.project_id>` to both Storage hosts, so `project_id` is then required (`422 project_id_required` on provisioning and on `PUT .../token`; the run refuses with `reason=project_id_required`); any other token is sent as `X-StorageApi-Token`. Two tables are computed by the application rather than read from a view: `memory_impact` (one row a day: the 30-day success rate of conversations that were delivered a memory item against the comparison group, with its `basis`, plus the proposal counts) and `memory_impact_nodes` (the same counts per topic, category and theme, by opaque node id and never by name). A `basis` of `all_conversations` means no topic run was active and the comparison is not matched by topic. `llm_routes` is computed from the model-routing settings and the last 30 days of the `llm_calls` ledger and written as a snapshot on every run: one row per tier (`route_kind` `tier`, the tier name in `workload`, the `model` it resolves to) and one row per workload and purpose (`route_kind` `route`, with the `model` it routes to, its `cascade_model`, the `source` that chose it, and its `format_failures` and `escalations`); the table is sent only while `llm_model_routing` is on, so its absence means routing is off, and each run appends one snapshot per UTC day (`as_of` is part of the key), the latest `as_of` being the current routing. Two more are computed from the audit log: `change_events_daily` (per UTC day, change kind and actor class: how many significant changes were made and by how many different people) and `change_events_recent` (the newest 500 such events, one row each, with a proposal id for a memory decision so it joins `proposals_recent`). The change kinds are configuration, agent, prompt, documents, data sources, semantic and memory review; the actor class is `own` (the person's e-mail domain is one of the instance's allowed domains), `outside` (any other domain), `service` (an automated or system identity, or an event with no actor), `unknown` (the person's account no longer exists) or `human_unclassified` (no allowed domain is configured); `distinct_actors` counts people only. Only counts, class names and the proposal id leave the instance: no e-mail address, user id, resource name, setting or prompt text. The last table of each run is `export_status`: one row per exported table with its `status` (`ok`, `failed` or `missing`), the `rows` it sent in its last run and its `last_success_at`, so a table with no rows in the window reads as `ok` with 0 rows and is told apart from one that failed. Status: `agnes admin ops-export
+token is the vault row `ops_export/token`. A token starting with `kbc_pat_` (a Keboola personal access token) is sent as `Authorization: Bearer <token>` with `X-KBC-ProjectId: <ops_export.project_id>` to both Storage hosts, so `project_id` is then required (`422 project_id_required` on provisioning and on `PUT .../token`; the run refuses with `reason=project_id_required`); any other token is sent as `X-StorageApi-Token`. Two tables are computed by the application rather than read from a view: `memory_impact` (one row a day: the 30-day success rate of conversations that were delivered a memory item against the comparison group, with its `basis`, plus the proposal counts) and `memory_impact_nodes` (the same counts per topic, category and theme, by opaque node id and never by name). A `basis` of `all_conversations` means no topic run was active and the comparison is not matched by topic. `llm_routes` is computed from the model-routing settings and the last 30 days of the `llm_calls` ledger and written as a snapshot on every run: one row per tier (`route_kind` `tier`, the tier name in `workload`, the `model` it resolves to) and one row per workload and purpose (`route_kind` `route`, with the `model` it routes to, its `cascade_model`, the `source` that chose it, and its `format_failures` and `escalations`); the table is sent only while `llm_model_routing` is on, and each run upserts one snapshot per UTC day (`as_of` is part of the key): a repeated run overwrites matching keys, and a route that disappeared stays in that day's stored rows; rows of earlier days are not removed. A row shows the routing when it was captured, not why past calls in `llm_daily` went to their model. A route appears only for a workload and purpose seen in those 30 days or configured explicitly. Turning the switch off stops new snapshots and keeps the old ones, and a missing snapshot can also mean a missing destination table or a failed export, so read `export_status` before concluding anything from its absence. Two more are computed from the audit log: `change_events_daily` (per UTC day, change kind and actor class: how many significant changes were made and by how many different people) and `change_events_recent` (the newest 500 such events, one row each, with a proposal id for a memory decision so it joins `proposals_recent`). The change kinds are configuration, agent, prompt, documents, data sources, semantic and memory review; the actor class is `own` (the person's e-mail domain is one of the instance's allowed domains), `outside` (any other domain), `service` (an automated or system identity, or an event with no actor), `unknown` (the person's account no longer exists) or `human_unclassified` (no allowed domain is configured); `distinct_actors` counts people only. Only counts, class names and the proposal id leave the instance: no e-mail address, user id, resource name, setting or prompt text. The last table of each run is `export_status`: one row per exported table with its `status` (`ok`, `failed` or `missing`), the `rows` it sent in its last run and its `last_success_at`, so a table with no rows in the window reads as `ok` with 0 rows and is told apart from one that failed. Status: `agnes admin ops-export
 status`. It needs the Postgres app-state backend.
 
 Every event is one JSON log line with a stable `message`, `logger=src.ops_export`

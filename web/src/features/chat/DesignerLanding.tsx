@@ -10,7 +10,7 @@ export const DesignerLanding = ({
 }) => (
   <section
     aria-label={DESIGNER_LABEL}
-    className="tw:mx-auto tw:flex tw:w-full tw:flex-col tw:items-center tw:gap-3 tw:px-4 tw:py-8 tw:text-center"
+    className="chat-gutter tw:mx-auto tw:flex tw:w-full tw:flex-col tw:items-center tw:gap-3 tw:px-4 tw:py-8 tw:text-center"
     style={{ maxWidth: 784, marginBlock: 'auto' }}
   >
     <p className="tw:m-0 tw:max-w-prose tw:text-sm tw:text-muted-foreground">

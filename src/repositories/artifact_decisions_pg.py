@@ -26,6 +26,7 @@ _UPDATABLE = frozenset(
         "decided_by_user_id",
         "decided_by_name",
         "decided_at",
+        "page_id",
         "version_number",
         "source_thread_ids",
         "supersedes_id",
@@ -70,6 +71,7 @@ class ArtifactDecisionsPgRepository:
         source_thread_ids: list[str],
         supersedes_id: str | None,
         recorded_by: str | None,
+        page_id: str | None = None,
         before_write: Callable[[Connection], None] | None = None,
     ) -> dict[str, Any]:
         decision_id = prefixed("adc")
@@ -83,6 +85,7 @@ class ArtifactDecisionsPgRepository:
             "decided_by_user_id": decided_by_user_id,
             "decided_by_name": decided_by_name,
             "decided_at": decided_at,
+            "page_id": page_id,
             "version_number": version_number,
             "source_thread_ids": json.dumps(source_thread_ids),
             "supersedes_id": supersedes_id,
@@ -95,9 +98,9 @@ class ArtifactDecisionsPgRepository:
                 conn.execute(
                     sa.text(
                         "INSERT INTO artifact_decisions (id, artifact_id, title, statement, rationale, outcome, "
-                        "decided_by_user_id, decided_by_name, decided_at, version_number, source_thread_ids, "
+                        "decided_by_user_id, decided_by_name, decided_at, page_id, version_number, source_thread_ids, "
                         "supersedes_id, recorded_by) VALUES (:id, :artifact_id, :title, :statement, :rationale, "
-                        ":outcome, :decided_by_user_id, :decided_by_name, :decided_at, :version_number, "
+                        ":outcome, :decided_by_user_id, :decided_by_name, :decided_at, :page_id, :version_number, "
                         "CAST(:source_thread_ids AS jsonb), :supersedes_id, :recorded_by)"
                     ),
                     params,
@@ -107,6 +110,61 @@ class ArtifactDecisionsPgRepository:
         created = self.get(artifact_id, decision_id)
         assert created is not None
         return created
+
+    def import_decision(
+        self,
+        conn: Connection,
+        ctx: Any,
+        artifact_id: str,
+        *,
+        title: str,
+        statement: str,
+        rationale: str,
+        outcome: str,
+        decided_by_name: str | None,
+        decided_at: datetime,
+        version_number: int | None,
+        source_thread_ids: list[str],
+        supersedes_id: str | None,
+        imported_created_at: datetime | None,
+        imported_original_id: str,
+        imported_recorder_name: str | None,
+        page_id: str | None = None,
+    ) -> str:
+        if ctx.artifact_id != artifact_id:
+            raise ValueError("the import context belongs to another artifact")
+        ctx.fence(conn)
+        decision_id = prefixed("adc")
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifact_decisions (id, artifact_id, title, statement, rationale, outcome, "
+                "decided_by_user_id, decided_by_name, decided_at, page_id, version_number, source_thread_ids, "
+                "supersedes_id, recorded_by, imported_author_name, imported_created_at, imported_original_id, "
+                "imported_recorder_name) VALUES (:id, :artifact_id, :title, :statement, :rationale, :outcome, "
+                "NULL, :decided_by_name, :decided_at, :page_id, :version_number, CAST(:source_thread_ids AS jsonb), "
+                ":supersedes_id, :recorded_by, :iauthor, :icreated, :ioriginal, :irecorder)"
+            ),
+            {
+                "id": decision_id,
+                "artifact_id": artifact_id,
+                "title": title,
+                "statement": statement,
+                "rationale": rationale,
+                "outcome": outcome,
+                "decided_by_name": decided_by_name,
+                "decided_at": decided_at,
+                "page_id": page_id,
+                "version_number": version_number,
+                "source_thread_ids": json.dumps(source_thread_ids),
+                "supersedes_id": supersedes_id,
+                "recorded_by": ctx.owner_user_id,
+                "iauthor": decided_by_name,
+                "icreated": imported_created_at,
+                "ioriginal": imported_original_id,
+                "irecorder": imported_recorder_name,
+            },
+        )
+        return decision_id
 
     @staticmethod
     def _conflict(exc: IntegrityError) -> Exception:

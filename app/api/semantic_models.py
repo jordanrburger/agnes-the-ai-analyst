@@ -33,6 +33,7 @@ from typing import Any, Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, field_serializer
 
 from app.auth.access import is_user_admin, require_admin
@@ -66,7 +67,7 @@ from src.semantic.cache_render import DEFAULT_TTL_SECONDS
 from src.semantic.document_validation import validate_document
 from src.semantic.effective import effective_row, effective_rows
 from src.semantic.importer import MODEL_PAGE_PREFIX, reserved_model_slugs
-from src.semantic.ownership import is_source_owned, with_owned_model_count
+from src.semantic.ownership import is_owning_source_removed, is_source_owned, with_owned_model_count
 from src.semantic.projection import project_document, prune_model
 from src.semantic.scan_scope import with_scan_scope
 from src.semantic_context import get_semantic_context as _get_semantic_context
@@ -449,18 +450,30 @@ def _is_source_owned(row: dict) -> bool:
     return is_source_owned(row)
 
 
-def _source_owned_message(row: dict) -> str:
+def _source_owned_reason(row: dict, source_removed: bool, *, admin_caller: bool = True) -> str:
+    owner = f"source '{row['source']}'" + (f" (source_ref={row['source_ref']!r})" if row.get("source_ref") else "")
+    if not source_removed:
+        return f"{owner} — edit it there, then re-sync, rather than here"
+    gone = f"{owner}, which no longer exists, so no re-sync will change it"
+    if not use_pg():
+        return f"{gone}, and detaching it, the only way to change it here, needs the Postgres app-state backend"
+    if not admin_caller:
+        return f"{gone} — an admin has to detach it first, then it can be changed here"
     return (
-        f"this model is owned by source '{row['source']}'"
-        + (f" (source_ref={row['source_ref']!r})" if row.get("source_ref") else "")
-        + " — edit it there, then re-sync, rather than here"
+        f"{gone} — detach it first "
+        f"(POST /api/admin/semantic-models/{row['id']}/detach with confirm_detach=true), then change it here"
     )
 
 
 def _raise_source_owned(row: dict) -> None:
+    source_removed = is_owning_source_removed(row)
     raise HTTPException(
         status_code=409,
-        detail={"code": "source_owned", "message": _source_owned_message(row)},
+        detail={
+            "code": "source_owned",
+            "message": f"this model is owned by {_source_owned_reason(row, source_removed)}",
+            "source_removed": source_removed,
+        },
     )
 
 
@@ -534,9 +547,8 @@ def _check_write_guards(slug: str, expected_content_hash: str | None) -> None:
     if existing is not None and _is_source_owned(existing):
         raise SemanticApplyError(
             "source_owned",
-            f"slug '{slug}' is owned by source '{existing['source']}'"
-            + (f" (source_ref={existing['source_ref']!r})" if existing.get("source_ref") else "")
-            + " — edit it there, then re-sync, rather than here",
+            f"slug '{slug}' is owned by "
+            + _source_owned_reason(existing, is_owning_source_removed(existing), admin_caller=False),
         )
     if expected_content_hash is not None:
         current = existing.get("content_hash") if existing is not None else None
@@ -657,11 +669,105 @@ def get_semantic_coverage(user: dict = Depends(require_admin)):
     datasets at all. See ``src.semantic_coverage.tables_without_semantic_
     coverage`` for the resolution rules.
 
-    Returns ``{"tables": [...]}`` — full ``table_registry`` rows.
+    Returns ``{"tables": [...]}`` — full ``table_registry`` rows. With the
+    ``semantic_drafter_access`` switch on, each row also carries
+    ``drafter_access``: ``null`` when the semantic-drafter identity can read
+    the table, else its ``reason`` and the ``package`` a grant would add.
     """
+    from app.switches import switch_value
     from src.semantic_coverage import tables_without_semantic_coverage
 
-    return {"tables": tables_without_semantic_coverage()}
+    tables = tables_without_semantic_coverage()
+    if not switch_value("semantic_drafter_access"):
+        return {"tables": tables}
+
+    from src.semantic_drafter_access import drafter_access
+
+    access = drafter_access(table["id"] for table in tables)
+    return {"tables": [{**table, "drafter_access": access.get(table["id"])} for table in tables]}
+
+
+class DrafterAccessRequest(BaseModel):
+    table_ids: list[str]
+
+
+class DrafterPackageGrant(BaseModel):
+    package_id: str
+    package_name: str
+    table_ids: list[str]
+
+
+class DrafterAccessResponse(BaseModel):
+    granted: list[DrafterPackageGrant]
+    not_in_a_data_package: list[str]
+
+
+class DrafterAccessPackage(BaseModel):
+    id: str
+    name: str
+    table_count: int
+
+
+class UnreadableTable(BaseModel):
+    table_id: str
+    name: str
+    reason: Literal["package_not_granted", "not_in_a_data_package"]
+    package: DrafterAccessPackage | None
+
+
+class UnreadableTablesResponse(BaseModel):
+    tables: list[UnreadableTable]
+
+
+@router.get("/api/admin/semantic-coverage/drafter-access", response_model=UnreadableTablesResponse)
+def list_semantic_drafter_unreadable_tables(user: dict = Depends(require_admin)):
+    """Uncovered tables the semantic-drafter identity cannot read, with why.
+
+    The auto-draft sweep skips these. ``package`` is the smallest Data
+    Package holding the table, which ``POST`` on this path would grant.
+    """
+    from app.switches import switch_value
+    from src.semantic_drafter_access import unreadable_uncovered_tables
+
+    if not switch_value("semantic_drafter_access"):
+        raise HTTPException(status_code=404, detail="Not Found")
+    return {"tables": unreadable_uncovered_tables()}
+
+
+@router.post("/api/admin/semantic-coverage/drafter-access", response_model=DrafterAccessResponse)
+def grant_semantic_drafter_access(body: DrafterAccessRequest, user: dict = Depends(require_admin)):
+    """Let the semantic-drafter identity read the given uncovered tables.
+
+    Grants the ``Semantic drafter`` system group, whose only member is that
+    identity, the smallest Data Package holding each table. A table in no
+    Data Package cannot be fixed here and is returned under
+    ``not_in_a_data_package``.
+    """
+    from app.switches import switch_value
+    from src.audit_helpers import log_safe
+    from src.semantic_drafter_access import DrafterGroupNotExclusive, grant_drafter_access
+
+    if not switch_value("semantic_drafter_access"):
+        raise HTTPException(status_code=404, detail="Not Found")
+    table_ids = sorted({table_id for table_id in body.table_ids if table_id})
+    if not table_ids:
+        raise HTTPException(status_code=422, detail="table_ids is empty")
+    try:
+        result = grant_drafter_access(table_ids, assigned_by=user.get("email"))
+    except DrafterGroupNotExclusive as exc:
+        raise HTTPException(status_code=409, detail={"code": "drafter_group_not_exclusive", "message": str(exc)})
+    log_safe(
+        user_id=user.get("id"),
+        action="semantic_drafter.access_grant",
+        resource="semantic_drafter",
+        params={
+            "table_ids": table_ids,
+            "package_ids": [entry["package_id"] for entry in result["granted"]],
+            "not_in_a_data_package": result["not_in_a_data_package"],
+        },
+        client_kind=client_kind_from_user(user),
+    )
+    return result
 
 
 @router.post("/api/admin/semantic-auto-draft-sweep")
@@ -713,7 +819,8 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
     is the right trade.
 
     Returns ``{"triggered": N, "applied": A, "no_apply_call": X,
-    "timed_out": T, "skipped_cap": M, "errored": E, "remaining": R}``.
+    "timed_out": T, "skipped_cap": M, "errored": E, "remaining": R,
+    "unreadable": U}``.
     ``applied`` counts a table whose session produced a NEW
     ``authoring_suggestions`` row before this call's wait ended, detected
     by diffing the semantic-drafter's pending suggestion count immediately
@@ -726,7 +833,9 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
     a suggestion may still arrive. ``no_apply_call`` is a session that
     genuinely finished and chose to file nothing; it keeps its stamp too
     and comes back via the TTL. ``remaining`` is how many eligible tables
-    were left over after this tick's batch.
+    were left over after this tick's batch. ``unreadable`` counts uncovered
+    tables the semantic-drafter identity cannot read: they are never drafted,
+    since every ``schema``/``query`` call of such a session is refused.
 
     A3 PG-first ratchet: the dedup flag this sweep relies on
     (``table_registry.mark_semantic_draft_pending`` /
@@ -743,11 +852,16 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
     from app.auth.system_users import SEMANTIC_DRAFTER_USER_EMAIL, ensure_semantic_drafter_user
     from app.chat.headless import run_one_shot
     from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
+    from src.rbac import can_access_table
     from src.repositories import authoring_suggestions_repo, table_registry_repo
     from src.semantic_autodraft import build_trigger_prompt
     from src.semantic_coverage import tables_without_semantic_coverage
 
-    candidates = _sweep_candidates(tables_without_semantic_coverage())
+    drafter = ensure_semantic_drafter_user()
+    uncovered = tables_without_semantic_coverage()
+    readable = [table for table in uncovered if can_access_table(drafter, table["id"])]
+    unreadable = len(uncovered) - len(readable)
+    candidates = _sweep_candidates(readable)
 
     manager = get_current_chat_manager()
     if manager is None:
@@ -761,6 +875,7 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
             "skipped_cap": 0,
             "errored": 0,
             "remaining": len(candidates),
+            "unreadable": unreadable,
         }
         audit_repo().log(
             user_id=user.get("id"),
@@ -770,8 +885,6 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
             params=result,
         )
         return result
-
-    ensure_semantic_drafter_user()
 
     batch = candidates[:_SWEEP_BATCH_SIZE]
     remaining = len(candidates) - len(batch)
@@ -884,6 +997,7 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
         "skipped_cap": skipped_cap,
         "errored": errored,
         "remaining": remaining,
+        "unreadable": unreadable,
     }
     audit_repo().log(
         user_id=user.get("id"),
@@ -934,6 +1048,8 @@ async def create_semantic_model(
         _raise_source_owned(existing)
 
     content_hash = hashlib.sha256(body.document.encode()).hexdigest()
+    is_ontology = "ontology_node_type:" in body.document
+    types_before = await run_in_threadpool(_ontology_types_or_none) if is_ontology else None
     if existing is not None and existing.get("sync_mode") == "detached":
         row = semantic_model_repo().update_document(
             existing["id"],
@@ -948,7 +1064,7 @@ async def create_semantic_model(
             validated_at=datetime.now(UTC),
         )
         _project(result.parsed, source=existing["source"], source_ref=existing.get("source_ref"))
-        return row
+        return await _with_reread_notice(row, is_ontology=is_ontology, types_before=types_before)
 
     row = semantic_model_repo().upsert(
         id=f"manual/_/{slug}",
@@ -966,7 +1082,26 @@ async def create_semantic_model(
         validated_at=datetime.now(UTC),
     )
     _project(result.parsed, source="manual", source_ref=None)
-    return row
+    return await _with_reread_notice(row, is_ontology=is_ontology, types_before=types_before)
+
+
+def _ontology_types_or_none() -> set | None:
+    from connectors.sharepoint.facts_counts import ontology_type_names
+
+    try:
+        return ontology_type_names()
+    except Exception:
+        logger.warning("semantic models: could not read the ontology before saving", exc_info=True)
+        return None
+
+
+async def _with_reread_notice(row: dict, *, is_ontology: bool, types_before: set | None) -> dict:
+    if not is_ontology:
+        return row
+    from connectors.sharepoint.facts_counts import reread_notice
+
+    notice = await run_in_threadpool(reread_notice, types_before=types_before)
+    return {**row, "reread_notice": notice} if notice else row
 
 
 @router.get("/api/admin/semantic-models/{model_id:path}")

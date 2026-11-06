@@ -2121,7 +2121,13 @@ generations even after a sandbox reference is cleared.
 - **kai-agent → docker.** Before cutover, stop source writers and import a complete
   workspace archive using the [workspace-transfer runbook](native-runtime-workspace-transfer.md).
   Native mode performs no Kai recovery requests. A missing, stale or invalid
-  snapshot blocks the chat. Restoration verifies checksums, replaces user files
+  snapshot blocks the chat. When no snapshot was imported at all, the person gets
+  the `session_awaiting_import` error, which turns the conversation read-only and
+  tells them to start a new one, and the app log names the reason
+  (`runtime handoff: <chat id> is not imported yet: …`); a stale or invalid
+  snapshot, or a restore that fails, keeps `session_runtime_unavailable` with
+  the transfer reason.
+  Restoration verifies checksums, replaces user files
   and keeps previous host files for recovery. The runner receives a bounded prompt
   excerpt plus the full persisted transcript at `/tmp/agnes-history.md`, including
   message parts and tool-call records.
@@ -2191,6 +2197,12 @@ How it works:
   (renaming where its spelling differs), logs what it drops, and omits the
   header when nothing survives — an unknown future beta degrades one
   optional feature instead of 400-ing every turn.
+- **No session-title call:** the runner starts the CLI with a session name
+  (`--name`), so the CLI never asks a model for a session title of its own;
+  Agnes titles chats itself. Without a name, the CLI makes that call on its
+  background model, which on Vertex is `claude-sonnet-4-5@20250929` unless
+  `chat.vertex_background_model` names another, and a project that has not
+  enabled that model refuses it twice on every turn.
 
 Operator prerequisites:
 
@@ -2298,7 +2310,7 @@ user's on-host workspace tree.
 
 ## Durable turns
 
-`features.chat_durable_turns` (default off, Postgres only, live) makes a web
+`features.chat_durable_turns` (default on since 2026-11-05, Postgres only, live) makes a web
 chat turn a recorded thing instead of an in-memory one. See
 [`feature-flags.md`](feature-flags.md).
 

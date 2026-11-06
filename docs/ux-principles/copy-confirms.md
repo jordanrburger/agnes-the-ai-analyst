@@ -1,6 +1,6 @@
 # copy-confirms
 
-**Status:** proposed
+**Status:** accepted
 
 **Rule:** Every copy to the clipboard confirms that it happened — a toast or the control changing to "Copied" — and when the browser blocks the clipboard, says so and offers another way to get the text; a copy never succeeds or fails silently.
 

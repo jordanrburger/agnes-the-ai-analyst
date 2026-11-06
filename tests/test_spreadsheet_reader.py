@@ -9,6 +9,7 @@ from src.ingest.spreadsheet import (
 )
 from tests.spreadsheet_fixtures import (
     LATE_TEXT_ROWS,
+    write_blank_row_workbook,
     write_corrupt_xlsx,
     write_late_text_workbook,
     write_plain_workbook,
@@ -35,6 +36,11 @@ def test_late_text_column_falls_back_to_text_and_keeps_every_row(conn, tmp_path)
     rows, filled = conn.execute(f"SELECT COUNT(*), COUNT(note) FROM {reader.relation}").fetchone()
     assert rows == LATE_TEXT_ROWS
     assert filled == LATE_TEXT_ROWS
+
+
+def test_blank_row_does_not_drop_the_rows_below_it(conn, tmp_path):
+    reader = open_xlsx(conn, write_blank_row_workbook(tmp_path / "blank.xlsx"))
+    assert conn.execute(f"SELECT id FROM {reader.relation} ORDER BY id").fetchall() == [(1.0,), (3.0,)]
 
 
 def test_unreadable_workbook_raises_a_plain_error(conn, tmp_path):

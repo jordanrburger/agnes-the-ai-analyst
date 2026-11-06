@@ -28,7 +28,7 @@ jobs:
       - name: Report rollout switches
         run: |
           status=0
-          python3 scripts/dev/switch_lifecycle.py --overdue-days 30 > switch-lifecycle.txt || status=$?
+          python3 scripts/dev/switch_lifecycle.py --overdue-days 30 --stale-days 60 > switch-lifecycle.txt || status=$?
           {
             echo '### Rollout switch lifecycle'
             echo

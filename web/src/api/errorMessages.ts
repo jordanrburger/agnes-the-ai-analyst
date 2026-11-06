@@ -1,4 +1,5 @@
 import { ApiError, rawDetail } from './errors'
+import { formatBytes as bytesText } from '../patterns/numberFormat'
 
 type Info = Record<string, unknown>
 type Message = string | ((info: Info) => string)
@@ -9,16 +10,7 @@ const RELOAD = 'Reload the page and try again.'
 
 function formatBytes(value: unknown): string {
   const bytes = Number(value)
-  if (!Number.isFinite(bytes) || bytes <= 0) return ''
-  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB']
-  let size = bytes
-  let unit = 0
-  while (size >= 1024 && unit < units.length - 1) {
-    size /= 1024
-    unit += 1
-  }
-  const digits = unit === 0 || size >= 10 ? 0 : 1
-  return `${size.toFixed(digits)} ${units[unit]}`
+  return Number.isFinite(bytes) && bytes > 0 ? bytesText(bytes) : ''
 }
 
 function reservedName(info: Info): string {
@@ -240,7 +232,7 @@ export function apiErrorCode(error: unknown): string | undefined {
   return inspect(error).code
 }
 
-function statusMessage(status: number): string {
+export function statusMessage(status: number): string {
   if (status === 401) return 'Your session has expired. Sign in again and retry.'
   if (status === 403) return 'You do not have permission to do that. Ask the owner or an admin.'
   if (status === 404) return 'That no longer exists. Reload the page to see what is current.'
@@ -290,5 +282,34 @@ export function humanError(error: unknown): string {
   if (validation) return validation
   if (!code && text && !text.startsWith('HTTP ') && !text.startsWith('{') && /\s/.test(text))
     return text
+  if (typeof info.hint === 'string' && info.hint) return info.hint
   return statusMessage(error.status)
+}
+
+export interface PlacedErrors {
+  at: (field: string) => string | undefined
+  rest: string | undefined
+}
+
+export function placeErrors(
+  error: unknown,
+  fields: Readonly<Record<string, readonly string[]>>,
+): PlacedErrors {
+  if (!error) return { at: () => undefined, rest: undefined }
+  const listed = error instanceof ApiError ? error.fieldErrors : []
+  const code = apiErrorCode(error)
+  const coded = Object.keys(fields).find(
+    (field) => code !== undefined && fields[field]?.includes(code),
+  )
+  const at = (field: string): string | undefined => {
+    if (coded === field) return humanError(error)
+    const messages = listed
+      .filter((item) => item.field === field)
+      .flatMap((item) => validationMessage([{ msg: item.message }]) ?? [])
+    return messages.length > 0 ? messages.join(' ') : undefined
+  }
+  const placed =
+    (coded !== undefined || listed.length > 0) &&
+    listed.every((item) => Object.hasOwn(fields, item.field))
+  return { at, rest: placed ? undefined : humanError(error) }
 }

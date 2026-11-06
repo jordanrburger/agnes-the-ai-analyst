@@ -107,7 +107,11 @@ def test_sidebar_row_and_its_page_agree_on_the_name(seeded_app, monkeypatch, lab
     monkeypatch.setitem(spa.GUARDS, "corporate_memory_v2", lambda: True)
 
     real_switch = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "wallet" else real_switch(name))
+    monkeypatch.setattr(
+        switches,
+        "switch_value",
+        lambda name: True if name in ("wallet", "open_counts") else real_switch(name),
+    )
     monkeypatch.setattr("src.repositories.wallet_repo", lambda: object())
 
     resp = seeded_app["client"].get(href, headers=_auth(seeded_app["admin_token"]))

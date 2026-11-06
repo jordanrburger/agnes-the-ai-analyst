@@ -7159,13 +7159,6 @@ def _facts_stream_every() -> int:
         return 0
 
 
-#: The job kind both the manual "run facts extraction now" trigger
-#: (``app/api/admin_sharepoint.py::trigger_facts_extraction``) and this
-#: module's streamed passes enqueue — one constant so a rename of either
-#: side cannot drift them apart.
-_FACTS_EXTRACTION_JOB_KIND = "sharepoint-facts-extraction"
-
-
 def _enqueue_streamed_facts_pass(connection_id: str) -> None:
     """Enqueue one standalone ``sharepoint-facts-extraction`` job for this
     connection — the SAME job kind, enqueue call and idempotency key
@@ -7293,15 +7286,9 @@ def _standalone_facts_pass_in_flight(connection_id: str) -> bool:
     ``jobs_repo().list(kind=..., status=...)`` in Python instead — cheap,
     since one instance's total row count for this job kind is small.
     """
-    from src.repositories import jobs_repo
+    from connectors.sharepoint.facts_pass_limits import facts_jobs_in_flight
 
-    repo = jobs_repo()
-    for status in ("queued", "running"):
-        for job in repo.list(kind=_FACTS_EXTRACTION_JOB_KIND, status=status, limit=200):
-            payload = job.get("payload_json") or {}
-            if isinstance(payload, dict) and str(payload.get("connection_id")) == str(connection_id):
-                return True
-    return False
+    return bool(facts_jobs_in_flight(connection_id))
 
 
 def maybe_run_facts_extraction(
@@ -7348,6 +7335,9 @@ def maybe_run_facts_extraction(
             "sharepoint crawl: connection %s — standalone pass in flight — skipping chained pass",
             connection_id,
         )
+        from connectors.sharepoint.facts_pass_limits import note_pass_skipped
+
+        note_pass_skipped(connection_id)
         return None
 
     from connectors.sharepoint.facts_extraction import maybe_run_after_crawl

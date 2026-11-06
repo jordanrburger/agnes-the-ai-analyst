@@ -316,6 +316,8 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "agnes_data_app_refresh",
         "artifact_access_requests",
         "artifact_agent_content_grants",
+        "artifact_utm_link",
+        "artifact_visits",
         "artifact_space_curation",
         "artifact_space_index",
         "artifact_space_map",
@@ -336,13 +338,18 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "personal_agent_rules",
         "personal_agent_settings",
         "personal_agent_status",
+        "artifact_asset_get",
+        "artifact_asset_list",
         "artifact_get",
         "artifact_knowledge",
         "artifact_links",
         "artifact_list",
         "artifact_page_get",
+        "artifact_page_links",
         "artifact_page_list",
+        "artifact_page_outline",
         "artifact_page_read",
+        "artifact_page_section_read",
         "artifact_page_versions",
         "artifact_query",
         "artifact_read",
@@ -398,6 +405,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "get_semantic_schema",
         "glossary_get",
         "glossary_search",
+        "graph_aggregate",
         "graph_claims",
         "graph_edges",
         "graph_facets",
@@ -417,6 +425,9 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "knowledge_repository_links",
         "knowledge_repository_read",
         "knowledge_repository_search",
+        "shared_knowledge_read",
+        "shared_knowledge_search",
+        "shared_with_me",
         "query",
         "schema",
         "semantic_model_get",
@@ -452,6 +463,10 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "wallet_status",
         "workflow_approvals",
         "workflow_tasks",
+        "collaborative_session_get",
+        "collaborative_session_guard_rails_get",
+        "collaborative_session_questions",
+        "collaborative_sessions_list",
         "wallet_top_spend",
         "whoami",
         "workflow_dsl",
@@ -4100,6 +4115,9 @@ async def _real_agent_loop(
     )
     if partial_streaming:
         options_kwargs["include_partial_messages"] = True
+
+    if "extra_args" in getattr(ClaudeAgentOptions, "__dataclass_fields__", {}):
+        options_kwargs["extra_args"] = {"name": "Agnes chat"}
 
     # Per-agent turn cap (agent execution profile, AGNES_MAX_TURNS — set by
     # the manager only when the session's agent has a profile). Field-guarded

@@ -2,7 +2,15 @@ import { Button, Link } from '@keboola/design'
 import { useQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query'
 import { useState } from 'react'
 import { ApiError } from '../../api/errors'
-import { AppLink, ConfirmAction, LoadMore, Note, StateView, StatusMark } from '../../patterns'
+import {
+  AppLink,
+  ConfirmAction,
+  FactList,
+  LoadMore,
+  Note,
+  StateView,
+  StatusMark,
+} from '../../patterns'
 import { BuilderItem, BuilderSection } from '../../patterns/BuilderShell'
 import { runStatus } from '../../patterns/statusWords'
 import { formatTimestamp } from '../../patterns/timeFormat'
@@ -23,6 +31,7 @@ import {
   type Run,
   type RunPage,
 } from './autonomyModel'
+import { reviewFacts, reviewNote } from '../agents-list/review'
 import { SectionLoadFailure, type SectionChrome } from './SectionLoadFailure'
 import { autonomyKey, type Autonomy } from './useAutonomy'
 
@@ -67,6 +76,16 @@ function RunDetailView({ autonomy, run }: { autonomy: Autonomy; run: Run }) {
           <span className="tw:text-muted-foreground">None reported</span>
         )}
       </p>
+      {detail.data.review ? (
+        <FactList
+          layout="columns"
+          label="Review of its answer"
+          facts={reviewFacts(
+            detail.data.review,
+            detail.data.review.duration_ms ? formatDuration(detail.data.review.duration_ms) : null,
+          )}
+        />
+      ) : null}
       {detail.data.prompt && (
         <>
           <strong className="tw:text-sm">Prompt</strong>
@@ -99,6 +118,7 @@ function RunRow({
     run.started_at ? formatTimestamp(run.started_at) : '',
     run.duration_ms != null ? formatDuration(run.duration_ms) : '',
     run.cost_usd != null ? formatCost(run.cost_usd) : '',
+    run.review ? reviewNote(run.review) : '',
   ]
     .filter(Boolean)
     .join(' · ')

@@ -44,6 +44,8 @@ import {
   type ScheduleChoice,
 } from './spSettings'
 import type { DataSource, SourceConnection } from './types'
+import { pluralize } from '../../patterns/pluralize'
+import { formatNumber } from '../../patterns/numberFormat'
 
 function message(error: unknown, fallback: string): string {
   if (error instanceof ApiError && error.detail && typeof error.detail === 'object') {
@@ -639,13 +641,13 @@ export function ShardPreviewDialog({
               facts={plan.shards.map((s) => ({
                 key: s.key,
                 label: s.label,
-                value: `≈ ${s.expected.toLocaleString()} documents · ${s.units} ${s.units === 1 ? 'unit' : 'units'}`,
+                value: `≈ ${formatNumber(s.expected)} documents · ${pluralize(s.units, 'unit')}`,
               }))}
             />
-            <p>{`Total expected documents across shards (≈, never exact): ${plan.total.toLocaleString()}`}</p>
+            <p>{`Total expected documents across shards (≈, never exact): ${formatNumber(plan.total)}`}</p>
             {plan.looseFiles.length > 0 && (
               <Note tone="neutral">
-                {`${plan.looseFiles.length} ${plan.looseFiles.length === 1 ? 'document sits' : 'documents sit'} directly at a drive root — covered by the remainder shard at crawl time: ${plan.looseFiles.slice(0, 10).join(', ')}${plan.looseFiles.length > 10 ? ', …' : ''}`}
+                {`${pluralize(plan.looseFiles.length, 'document sits', 'documents sit')} directly at a drive root — covered by the remainder shard at crawl time: ${plan.looseFiles.slice(0, 10).join(', ')}${plan.looseFiles.length > 10 ? ', …' : ''}`}
               </Note>
             )}
           </>

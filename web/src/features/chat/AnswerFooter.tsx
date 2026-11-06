@@ -7,7 +7,7 @@ import { apiErrorCode } from '../../api/errorMessages'
 import { handAnswerToArtifact, handQuestionToAgentBuilder } from './answerHandoff'
 import { PIN_COPY, pinFailureCopy, type PinCandidate, type PinToHome } from './pinHome'
 
-export type SendFeedback = (turnId: string, vote: AnswerVote, comment?: string) => Promise<boolean>
+export type SendFeedback = (turnId: string, vote: AnswerVote, comment?: string) => Promise<void>
 
 export interface AnswerPin {
   candidate: PinCandidate
@@ -58,9 +58,10 @@ export const AnswerFooter = ({
       toast.warning("Couldn't send feedback.")
       return
     }
-    void onFeedback(turnId, next).then((ok) => {
-      if (ok) setVote(next)
-    })
+    onFeedback(turnId, next).then(
+      () => setVote(next),
+      () => undefined,
+    )
   }
   return (
     <ChatAnswerActions time={!next && createdAt ? <Timestamp value={createdAt} /> : undefined}>
