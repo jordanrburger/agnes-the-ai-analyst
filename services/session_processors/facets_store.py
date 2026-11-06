@@ -22,6 +22,7 @@ from src.repositories import (
     users_repo,
 )
 from src.service_accounts import is_system_identity
+from src.session_analysis.extract import rendered_prompt_hash
 from src.session_analysis.record import ConversationRecord
 from src.session_telemetry.events import as_id
 from src.session_telemetry.legacy_turns import legacy_turns
@@ -32,6 +33,7 @@ LEDGER_NAME = "facets-store"
 QUIET_PERIOD = timedelta(minutes=30)
 _FAILED_PREFIX = "failed:"
 _UPLOAD_ONLY_PREFIX = "upload-only:"
+_TEXT_MARK = "#t"
 _COUNTERS = ("scanned", "processed", "skipped", "capped", "errors", "items_extracted")
 
 
@@ -47,6 +49,27 @@ def record_from_store(session: Mapping[str, Any], rows: Sequence[Mapping[str, An
 
 def _fingerprint(session: Mapping[str, Any]) -> str:
     return f"r{session['revision']}:{session['owner_user_id']}"
+
+
+def _renders_as(session: Mapping[str, Any], text: str, version: int) -> bool:
+    stored_version, _, content = (session.get("analysed_as") or "").partition(":")
+    if not stored_version[1:].isdigit() or int(stored_version[1:]) < version:
+        return False
+    revision_and_owner, mark, stored_text = content.partition(_TEXT_MARK)
+    return bool(mark) and stored_text == text and revision_and_owner.partition(":")[2] == session["owner_user_id"]
+
+
+def _analyse_store(
+    processor: FacetsProcessor, session: Mapping[str, Any], store: Any, fingerprint: str
+) -> tuple[ProcessorResult, str]:
+    record = record_from_store(session, store.events(session["id"]))
+    text = rendered_prompt_hash(record, knowledge_signals=processor.knowledge_signals)
+    analysed_as = f"{fingerprint}{_TEXT_MARK}{text}"
+    if _renders_as(session, text, processor.version) and session_facets_repo().get_cache_key(
+        "analyst", record.thread_id
+    ):
+        return ProcessorResult(items_count=0, free=True), analysed_as
+    return processor.analyse(record, force=True), analysed_as
 
 
 def _readable_upload(session: Mapping[str, Any], store: Any) -> Path | None:
@@ -167,7 +190,7 @@ def run_store_sessions(
             token = TICK_DEADLINE.set(deadline)
             try:
                 if upload is None:
-                    result = processor.analyse(record_from_store(session, store.events(session["id"])), force=True)
+                    result, fingerprint = _analyse_store(processor, session, store, fingerprint)
                 else:
                     result, fingerprint = _analyse_upload(processor, session, upload, store, ledger, username)
             except Exception as exc:

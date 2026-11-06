@@ -358,6 +358,10 @@ class FacetsProcessor:
         #: protective ceiling still applies.
         self.max_sessions_per_run = max_sessions_per_run
 
+    @property
+    def knowledge_signals(self) -> bool:
+        return self._knowledge_signals
+
     def process_session(
         self,
         session_path: Path,

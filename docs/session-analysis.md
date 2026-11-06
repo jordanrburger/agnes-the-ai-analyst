@@ -112,10 +112,19 @@ before anything else happens:
     `facets-store`, keyed by `legacy_key`, with the fingerprint
     `r<revision>:<owner>` and the facets `version` inside it. Any write to
     the session bumps `revision` and re-offers it, and a prompt-version bump
-    re-offers every store session once. A re-offered revision is always
-    extracted again, even when `conversation_end` did not move: a late
-    event or a merged file can add an earlier turn without changing the
-    end, and the conversation cache alone would keep the old facets. Purge, file retraction and key
+    re-offers every store session once. A re-offered revision is rendered
+    again, even when `conversation_end` did not move: a late event or a
+    merged file can add an earlier turn without changing the end, and the
+    conversation cache alone would keep the old facets. After a store
+    session is analysed, its fingerprint also carries `#t<hash>`: a SHA-256
+    of the exact prompt sent to the model (the platform metadata and the
+    clipped transcript). When a later revision renders the same prompt for
+    the same owner at a current prompt version, and the facet row is still
+    there, the new revision is recorded at no cost and makes no call. A
+    merge that adds no text therefore costs nothing, while an earlier turn
+    or a new tool error still changes the prompt and is extracted. The row
+    keeps the totals from the call it came from. A failed call records no
+    hash, so the next revision is extracted. Purge, file retraction and key
     adoption clear the row through the store's own `legacy_key` cleanup.
   - **One source per conversation.** When the store holds a session, the
     store wins: the file driver returns a free skip for an uploaded file
@@ -127,7 +136,7 @@ before anything else happens:
     with the file's full text. A file that lands after telemetry replaces the
     telemetry rows' timestamps, so `conversation_end` can move by a few
     seconds and the conversation is re-extracted once, on the merged
-    transcript. A file analysed before its telemetry arrived is likewise
+    transcript, unless the merged transcript renders the same prompt. A file analysed before its telemetry arrived is likewise
     re-extracted once by the store pass. Either way there is one row.
   - **Stopping it.** `session_analysis_telemetry_sessions` stops this pass
     from analysing telemetry: see
