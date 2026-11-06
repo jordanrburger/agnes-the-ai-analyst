@@ -301,7 +301,7 @@ def test_creation_requires_current_human_turn_and_enabled_feature(creation_world
 def test_a_name_comes_from_the_stated_purpose_and_a_generated_one_only_without_context(creation_world):
     from app.api.broker import _mint_identity_jwt
     from src.agent_chat_setup.names import GENERATED_AGENT_NAMES
-    from src.repositories import agents_repo, chat_session_repo
+    from src.repositories import agents_repo
 
     world = creation_world
     session = _live_turn(world, surface="slack_dm")
@@ -316,7 +316,6 @@ def test_a_name_comes_from_the_stated_purpose_and_a_generated_one_only_without_c
     assert created.status_code == 201, created.text
     agent = agents_repo().get_by_id(created.json()["agent_id"])
     assert agent["name"] in GENERATED_AGENT_NAMES and agent["status"] == "ready"
-    assert chat_session_repo().get_session(created.json()["conversation_id"]).title == agent["name"]
     assert not agent["system_prompt"]
     replayed = world.client.post(PATH, headers=headers, json={"key": "helper", "name": " "})
     assert replayed.status_code == 200, replayed.text

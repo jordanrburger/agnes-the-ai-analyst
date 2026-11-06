@@ -243,7 +243,6 @@ def create_from_conversation(
     `name` and `instructions` are optional. A request that states the agent's purpose (`instructions`,
     `description` or `role`) without a `name` answers `422 name_from_purpose_required`: the caller names
     the agent from that purpose. With neither, the agent gets a generated name, the same on retry.
-    The new agent's conversation is titled with its name.
     `key` identifies this creation within that human message; an identical retry returns the same agent
     and main conversation. Changed terms under the same key return `409 idempotency_conflict`.
     Requested resources must be available to both the human and the current agent session.
@@ -351,7 +350,6 @@ def create_from_conversation(
         conversation, _ = agent_conversation_repo().ensure_main(
             user_email=owner["email"], agent_id=created["id"], session_id=conversation_id
         )
-        chat_session_repo().set_title_if_unset(conversation.id, created["name"])
         if prior is None or prior.get("status") != "ready":
             agents_repo().update(created["id"], status="ready")
         result = {

@@ -14,5 +14,5 @@ it is yours. It can use only data, files, plugins and connections that both you 
 agent you asked can use. If you give no name, it is named after what you said it is for,
 such as "Invoice Summariser"; only when you say nothing about it does it get a generated
 name, such as "Report Ranger". You can rename it later. The answer names the new agent
-with a link to its conversation, which carries its name. A scheduled run, a delegated
+with a link to its conversation, and the card below the answer opens the agent's page. A scheduled run, a delegated
 request or a shared conversation cannot create an agent.

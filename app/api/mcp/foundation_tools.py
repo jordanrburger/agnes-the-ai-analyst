@@ -4700,7 +4700,7 @@ def register_foundation_tools(
         plugin and connection ids the person may use; omitted lists give it no resources. A template
         supplies defaults through `template_entity_id`. The server derives the owner from the verified
         human turn, checks each resource against that person's access and this session's current scope,
-        and saves a ready agent with selected scope and its lasting conversation, titled with its name.
+        and saves a ready agent with selected scope and its lasting conversation.
 
         In your reply, refer to the agent only through `link` (its name linking to its conversation),
         in one short sentence. Never show its id, slug, `conversation_id` or a bare URL. This creates no

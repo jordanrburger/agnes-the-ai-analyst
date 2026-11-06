@@ -295,7 +295,7 @@ SWITCHES: tuple[Switch, ...] = (
             "A person can ask an agent in a live chat (web, Slack or Teams) to create a new agent for them. "
             "The agent creates it at once, without an approval card, through the `create_agent_from_conversation` "
             "MCP tool (`POST /api/v1/conversational-agents`), and answers with the new agent's name as a link to "
-            "its conversation, which carries that name. The new agent is ready, owned by the person and never "
+            "its conversation; the chat's card opens the agent's page. The new agent is ready, owned by the person and never "
             "reaches beyond the person's and the current agent's access. It is named from its stated purpose, "
             "and gets a generated name only when the request gives neither a name nor a purpose. Scheduled, "
             "delegated and shared turns are refused. The workspace prompt tells agents that a request to create "
