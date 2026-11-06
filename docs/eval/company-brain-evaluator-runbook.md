@@ -120,7 +120,9 @@ failed quote's kind:
 
 - `in_text_but_rejected`: the quote is in the text but the check refused it, such as a table row starting with `|` or a bare
   `$120`.
-- `table_or_spacing_changed`: the quote matches once pipes and spacing are ignored.
+- `spacing_changed`: the quote matches once runs of whitespace are collapsed, pipes kept.
+- `pipes_changed`: the quote matches only once pipes are ignored too, such as a pipe left out or added at a cell edge.
+  The product's repair step treats whitespace as flexible but a pipe as exact, so these are what it can't rescue.
 - `not_in_text`: a paraphrase.
 
 It also gives each truth fact of the document one of three outcomes: `kept`, `emitted_then_dropped` or `not_emitted`.

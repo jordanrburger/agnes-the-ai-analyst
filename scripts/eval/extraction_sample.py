@@ -61,8 +61,12 @@ class RecordingExtractor:
         return reply
 
 
-def _flat(text: str) -> str:
-    return " ".join(text.replace("|", " ").split()).casefold()
+def _spaced(text: str) -> str:
+    return " ".join(text.split()).casefold()
+
+
+def _unpiped(text: str) -> str:
+    return _spaced(text.replace("|", " "))
 
 
 def quote_failure_kind(quote: str, text: str) -> str:
@@ -70,8 +74,10 @@ def quote_failure_kind(quote: str, text: str) -> str:
         return "no_quote"
     if quote in text:
         return "in_text_but_rejected"
-    if _flat(quote) and _flat(quote) in _flat(text):
-        return "table_or_spacing_changed"
+    if _spaced(quote) and _spaced(quote) in _spaced(text):
+        return "spacing_changed"
+    if _unpiped(quote) and _unpiped(quote) in _unpiped(text):
+        return "pipes_changed"
     return "not_in_text"
 
 

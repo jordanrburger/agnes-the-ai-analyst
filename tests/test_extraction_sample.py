@@ -83,6 +83,7 @@ def test_a_sample_row_says_which_facts_were_dropped_and_which_never_emitted() ->
 
 def test_a_failed_quote_is_told_apart_by_how_it_differs_from_the_text() -> None:
     assert quote_failure_kind("$1,250,000", TEXT) == "in_text_but_rejected"
-    assert quote_failure_kind("Fernhill Mills Waxed Canvas FY23", TEXT) == "table_or_spacing_changed"
+    assert quote_failure_kind("|  Fernhill Mills |   Waxed Canvas |", TEXT) == "spacing_changed"
+    assert quote_failure_kind("Fernhill Mills|Waxed Canvas|FY23", TEXT) == "pipes_changed"
     assert quote_failure_kind("Fernhill Mills charges a fair price", TEXT) == "not_in_text"
     assert quote_failure_kind("<edge with no evidence>", TEXT) == "no_quote"
