@@ -37,6 +37,8 @@ export function TextChange({
       <span className="tw:font-semibold">{label}:</span>
       {pieces === null ? (
         <ChangeValue value={after} />
+      ) : pieces.length === 0 ? (
+        <span className="tw:text-muted-foreground">Only blank lines or spacing changed.</span>
       ) : (
         pieces.map((piece, n) => (
           <p key={n} className="tw:m-0 tw:whitespace-pre-wrap">
