@@ -9596,12 +9596,28 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "OFF by default. Takes effect on the next request."
             ),
         },
+        "chat_artifact_sharing": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_artifact_sharing", False),
+            "hint": (
+                "Share artifacts from chat: in a person's own live chat, sharing with people and groups happens at "
+                "once, with an Undo. OFF by default. Takes effect on the next approval card."
+            ),
+        },
         "approval_levels": {
             "kind": "bool",
             "default": _flag_default("features", "approval_levels", False),
             "hint": (
                 "Approval levels: each person chooses how much their agents may do without asking. "
                 "OFF by default. Takes effect on the next approval card."
+            ),
+        },
+        "plain_approval_cards": {
+            "kind": "bool",
+            "default": _flag_default("features", "plain_approval_cards", False),
+            "hint": (
+                "Plain-language approval cards: every approval card says in one sentence what the agent wants to do, "
+                "for every tool. OFF by default. Takes effect on the next approval card."
             ),
         },
         "semantic_drafter_access": {

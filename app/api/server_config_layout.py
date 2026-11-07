@@ -3950,6 +3950,15 @@ FIELDS: dict[str, _Field] = {
         "more access than the person has. Off by default.",
         "control": "toggle",
     },
+    "features.chat_artifact_sharing": {
+        "label": "Share artifacts from chat",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "A person asks the chat to share an artifact with people or groups, and in their own live chat it "
+        "is shared at once with an Undo. Sharing with everyone still asks. Off by default.",
+        "control": "toggle",
+    },
     "features.approval_levels": {
         "label": "Choose how much agents may do without asking",
         "area": "ai",
@@ -3958,6 +3967,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Each person picks in their settings, with an override per agent: always ask, everything except "
         "critical, or everything. Deleting an agent, sharing with everyone and plans always ask; spending over a "
         "wallet budget is refused by the wallet. Off by default.",
+        "control": "toggle",
+    },
+    "features.plain_approval_cards": {
+        "label": "Plain-language approval cards",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Every approval card in chat says in one plain sentence what the agent wants to do, for every tool "
+        "and sandbox command; the raw call stays under Details. Off by default.",
         "control": "toggle",
     },
     "features.semantic_drafter_access": {

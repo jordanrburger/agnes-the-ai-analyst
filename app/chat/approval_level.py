@@ -60,7 +60,7 @@ def bare_name(tool: Any) -> str:
     return name.rsplit(".", 1)[-1]
 
 
-def _first_party_name(tool: Any) -> str | None:
+def first_party_name(tool: Any) -> str | None:
     if not isinstance(tool, str) or not tool.startswith("mcp__"):
         return None
     parts = tool.split("__", 2)
@@ -159,7 +159,7 @@ def is_critical(tool: Any, arguments: dict | None, command: Any = None) -> bool:
         return sharing
     try:
         return _reaches_everyone(name, args, _everyone_names()) or (
-            sharing and _first_party_name(tool) not in _NARROW_SHARE_TOOLS
+            sharing and first_party_name(tool) not in _NARROW_SHARE_TOOLS
         )
     except Exception:
         logger.debug("approval level: classification lookup failed; treating the call as critical", exc_info=True)
@@ -260,6 +260,7 @@ __all__ = [
     "bare_name",
     "effective_level",
     "enabled",
+    "first_party_name",
     "frame_arguments",
     "is_critical",
     "is_human_turn",

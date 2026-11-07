@@ -96,6 +96,24 @@ def test_put_users_end_state(env):
     assert _user_levels(env["pub"]["id"]) == {}
 
 
+def test_put_with_a_stale_share_generation_writes_nothing(env):
+    c, tok = env["c"], env["tok"]
+    seen = c.get(_url(env), headers=tok).json()["share_generation"]
+    assert (
+        c.put(_url(env), json={"users": [{"email": "bob@test.com", "level": "read"}]}, headers=tok).status_code == 200
+    )
+
+    stale = c.put(_url(env), json={"users": [], "expected_share_generation": seen}, headers=tok)
+    assert stale.status_code == 409, stale.text
+    assert stale.json()["detail"] == "share_changed_since"
+    assert _user_levels(env["pub"]["id"]) == {"bob1": "read"}
+
+    current = c.get(_url(env), headers=tok).json()["share_generation"]
+    fresh = c.put(_url(env), json={"users": [], "expected_share_generation": current}, headers=tok)
+    assert fresh.status_code == 200, fresh.text
+    assert _user_levels(env["pub"]["id"]) == {}
+
+
 def test_put_without_group_ids_keeps_groups(env):
     c, tok, g = env["c"], env["tok"], env["group"]
     first = c.put(_url(env), json={"group_ids": [g], "levels": {g: "contribute"}}, headers=tok)

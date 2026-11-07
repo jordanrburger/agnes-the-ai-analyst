@@ -19,6 +19,8 @@ import { artifactResultOf } from './artifactResult'
 import { scheduleProposalOf } from './scheduleProposalResult'
 import { createdAgentOf } from './createdAgentResult'
 import { CreatedAgentLink } from './CreatedAgentLink'
+import { ShareChangeCard } from './ShareChangeCard'
+import { shareChangeOf } from './shareChangeResult'
 import { ScheduleProposalCard } from '../schedule-proposals/ScheduleProposalCard'
 import type { ScheduleProposalsClient } from '../schedule-proposals/api'
 import { SettingsChangeCard } from '../settings-changes/SettingsChangeCard'
@@ -191,6 +193,19 @@ export const AssistantMessage = ({
                       artifact={artifact}
                       artifacts={artifactCards.artifacts}
                       undoable={message.persistedId === undefined}
+                    />,
+                  ]
+                : []
+            })}
+          {artifactCards &&
+            steps.flatMap((part) => {
+              const change = shareChangeOf(part)
+              return change
+                ? [
+                    <ShareChangeCard
+                      key={part.tool_use_id}
+                      change={change}
+                      artifacts={artifactCards.artifacts}
                     />,
                   ]
                 : []

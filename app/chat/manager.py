@@ -31,6 +31,7 @@ from app.chat import (
     agent_run_cancel,
     approval_actions,
     approval_level,
+    approval_plain,
     approval_policy,
     approval_preview,
     artifact_state_notes,
@@ -40,6 +41,7 @@ from app.chat import (
     routing,
     runner,
     runtime_handoff,
+    share_request,
     turn_record,
 )
 from app.chat.action_mode import (
@@ -8077,6 +8079,7 @@ class ChatManager:
                     continue
             if frame.get("type") == "approval_request":
                 engine = self._is_kai_session(live) is True
+                plain_arguments = approval_plain.arguments_for_sentence(frame)
                 if not approval_preview.previewable_name(frame.get("tool"), engine=engine):
                     # Not a previewed write: no identity lookups at all (two
                     # thread hops before the card is even registered — pure
@@ -8096,6 +8099,16 @@ class ChatManager:
                     except Exception:
                         logger.warning("approval preview failed for session %s", live.chat_id, exc_info=True)
                         frame.pop("arguments", None)
+                if approval_plain.enabled():
+                    try:
+                        if str(frame.get("tool") or "").startswith("mcp__"):
+                            await asyncio.to_thread(
+                                approval_plain.attach_plain_preview, frame, plain_arguments, engine=engine
+                            )
+                        else:
+                            approval_plain.attach_plain_preview(frame, plain_arguments, engine=engine)
+                    except Exception:
+                        logger.warning("plain approval sentence failed for session %s", live.chat_id, exc_info=True)
             if frame.get("type") == "confirmation_required":
                 # Same "is a human actually watching" question as the
                 # approval/question gate above: the runner's tool-budget note
@@ -10995,11 +11008,13 @@ class ChatManager:
             return False
         if is_designer_session(live) and not await self._designer_still_allowed(live):
             return False
+        grant_key = await self._requested_share_grant(live, frame)
         engine = self._is_kai_session(live) is True
         api = live.surface == Surface.API.value
-        grant_key = (None if api else await self._private_artifact_grant(live, frame, engine)) or (
-            await self._live_level_grant(live, frame, engine)
-        )
+        if grant_key is None:
+            grant_key = (None if api else await self._private_artifact_grant(live, frame, engine)) or (
+                await self._live_level_grant(live, frame, engine)
+            )
         if grant_key is None:
             return False
         live.prompt_free_approvals.add(request_id)
@@ -11017,6 +11032,19 @@ class ChatManager:
             },
         )
         return True
+
+    async def _requested_share_grant(self, live: LiveSession, frame: dict) -> str | None:
+        if live.surface == Surface.API.value:
+            return None
+        actor = self._level_actor(live)
+        arguments = approval_level.frame_arguments(frame)
+        try:
+            return await asyncio.to_thread(
+                share_request.grant, frame.get("tool"), arguments, actor, live.chat_id, live.agent_id
+            )
+        except Exception:
+            logger.warning("requested share check failed for session %s", live.chat_id, exc_info=True)
+            return None
 
     async def _private_artifact_grant(self, live: LiveSession, frame: dict, engine: bool) -> str | None:
         tool = approval_preview.bare_tool_name(frame.get("tool"), engine=engine)

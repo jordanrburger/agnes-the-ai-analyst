@@ -109553,6 +109553,18 @@
             "title": "Confirm Broad Share",
             "type": "boolean"
           },
+          "expected_share_generation": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Artifacts only: the share_generation this change was computed from. When it no longer matches, nothing is written and the request answers 409 share_changed_since. Omitted: no check. Ignored for every other resource type.",
+            "title": "Expected Share Generation"
+          },
           "group_ids": {
             "anyOf": [
               {
@@ -111566,6 +111578,18 @@
           "resource_type": {
             "title": "Resource Type",
             "type": "string"
+          },
+          "share_generation": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Artifacts only: moves on every sharing change; pass it back as expected_share_generation",
+            "title": "Share Generation"
           },
           "users": {
             "anyOf": [

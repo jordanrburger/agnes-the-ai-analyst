@@ -75465,6 +75465,11 @@ export interface components {
              */
             confirm_broad_share: boolean;
             /**
+             * Expected Share Generation
+             * @description Artifacts only: the share_generation this change was computed from. When it no longer matches, nothing is written and the request answers 409 share_changed_since. Omitted: no check. Ignored for every other resource type.
+             */
+            expected_share_generation?: number | null;
+            /**
              * Group Ids
              * @description Desired end state: the audiences this item should be shared with. Group ids, plus the literal "everyone" for the whole workspace. Empty = private. Omitted: for an artifact, group sharing is left untouched (so a people-only request cannot revoke groups); for every other type, the same as empty.
              */
@@ -76116,6 +76121,11 @@ export interface components {
             resource_id: string;
             /** Resource Type */
             resource_type: string;
+            /**
+             * Share Generation
+             * @description Artifacts only: moves on every sharing change; pass it back as expected_share_generation
+             */
+            share_generation?: number | null;
             /** Users */
             users?: components["schemas"]["ShareUserOut"][] | null;
             /**
