@@ -10978,11 +10978,11 @@ class ChatManager:
             return False
         if not request_id or live.handle is None or frame.get("plan"):
             return False
+        if is_artifact_profile(live.profile):
+            return False
         if is_designer_session(live) and not await self._designer_still_allowed(live):
             return False
         grant_key = await self._requested_share_grant(live, frame)
-        if grant_key is None and is_artifact_profile(live.profile):
-            return False
         engine = self._is_kai_session(live) is True
         api = live.surface == Surface.API.value
         if grant_key is None:

@@ -543,18 +543,32 @@ def test_only_everything_or_the_owners_pre_approval_answers_an_unattended_card(
     asyncio.run(_run())
 
 
+_PEOPLE = [
+    ("pavel.d@x.com", ["pavel.d@x.com", "Pavel Doležal"]),
+    ("pavel.n@x.com", ["pavel.n@x.com", "Pavel Novák"]),
+    ("dana@x.com", ["dana@x.com", "Dana Svobodová"]),
+]
+_GROUPS = [("g_sales", ["Sales"]), ("g_everyone", ["Everyone"])]
+
+
 @pytest.mark.parametrize(
     "switch,said,arguments,allowed",
     [
-        (True, "share this report with Pavel", {"users": ["pavel.d@x.com"]}, True),
-        (True, "give the sales group edit access", {"group_id": "g_sales", "level": "manage"}, True),
-        (True, "share it with my team", {"users": ["pavel.d@x.com"]}, False),
+        (True, "share this report with Pavel Doležal", {"users": ["pavel.d@x.com"]}, True),
+        (True, "sdílej to Daně", {"users": ["dana@x.com"]}, True),
+        (True, "give the sales group edit access", {"group_id": "Sales", "level": "manage"}, True),
+        (True, "share this report with Pavel", {"users": ["pavel.d@x.com"]}, False),
+        (True, "share it with the sales group", {"group_id": "g_sales", "level": "editor"}, False),
+        (True, "share it with my team", {"users": ["dana@x.com"]}, False),
         (True, "share it with everyone", {"group_id": "Everyone"}, False),
-        (False, "share this report with Pavel", {"users": ["pavel.d@x.com"]}, False),
+        (False, "share this report with Pavel Doležal", {"users": ["pavel.d@x.com"]}, False),
     ],
     ids=[
         "a-person-the-message-names",
-        "a-group-the-message-names",
+        "an-inflected-name",
+        "a-group-and-the-role-the-message-names",
+        "an-ambiguous-name-asks",
+        "a-role-the-message-does-not-ask-for-asks",
         "someone-the-message-does-not-name-asks",
         "sharing-with-everyone-asks",
         "switch-off-asks",
@@ -567,8 +581,8 @@ def test_a_share_the_person_asked_for_skips_the_card(
 
     monkeypatch.setattr(share_request, "enabled", lambda: switch)
     monkeypatch.setattr(share_request, "_turn_text", lambda email, session_id, agent_id: said)
-    monkeypatch.setattr(share_request, "_user_labels", lambda email: [email, "Pavel Doležal"])
-    monkeypatch.setattr(share_request, "_group_labels", lambda ref: [ref, "Sales"])
+    monkeypatch.setattr(share_request, "_people", lambda: _PEOPLE)
+    monkeypatch.setattr(share_request, "_groups", lambda: _GROUPS)
     frame = {"tool": "mcp__agnes__artifact_share", "arguments": {"artifact_id": "a1", **arguments}}
 
     async def _run():

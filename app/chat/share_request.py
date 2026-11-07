@@ -13,7 +13,11 @@ SWITCH = "chat_artifact_sharing"
 GRANT_KEY = "requested_share"
 TOOLS = frozenset({"artifact_share", "artifact_unshare"})
 MIN_TOKEN = 3
-PREFIX = 4
+PREFIX = 3
+ROLE_STEMS = ("edit", "manag", "comment", "contribut", "writ", "uprav", "koment", "sprav", "zapis")
+RAISED_LEVELS = frozenset({"contribute", "commenter", "manage", "editor"})
+
+Principal = tuple[str, list[str]]
 
 _WORD = re.compile(r"[a-z0-9]+")
 
@@ -40,45 +44,78 @@ def _same_word(said: str, name: str) -> bool:
     return len(said) >= stem and len(name) >= PREFIX and said[:stem] == name[:stem]
 
 
-def named_in(message: str, labels: list[str]) -> bool:
-    text = folded(message)
-    said = words(message)
-    for label in labels:
-        if "@" in label and folded(label) in text:
-            return True
-        name_words = [w for w in words(label.split("@", 1)[0]) if len(w) >= MIN_TOKEN]
-        if any(_same_word(s, n) for n in name_words for s in said):
-            return True
-    return False
+def _name_words(labels: list[str]) -> list[str]:
+    return [w for label in labels for w in words(label.split("@", 1)[0]) if len(w) >= MIN_TOKEN]
 
 
-def _group_labels(ref: str) -> list[str]:
-    from src.repositories import user_groups_repo
-
-    repo = user_groups_repo()
-    group = repo.get(ref) or repo.get_by_name(ref)
-    return [ref, str(group["name"])] if group and group.get("name") else [ref]
+def _fits(said_words: list[str], labels: list[str]) -> bool:
+    names = _name_words(labels)
+    return all(any(_same_word(s, n) for n in names) for s in said_words)
 
 
-def _user_labels(email: str) -> list[str]:
+def named_in(message: str, key: str, labels: list[str], population: list[Principal]) -> bool:
+    if len(key) >= MIN_TOKEN and folded(key) in folded(message):
+        return True
+    names = _name_words(labels)
+    matched = [s for s in dict.fromkeys(words(message)) if any(_same_word(s, n) for n in names)]
+    if not matched:
+        return False
+    return [k for k, other in population if _fits(matched, other)] == [key]
+
+
+def asks_for_role(message: str) -> bool:
+    return any(w.startswith(stem) for w in words(message) for stem in ROLE_STEMS)
+
+
+def _people() -> list[Principal]:
     from src.repositories import users_repo
 
-    row = users_repo().get_by_email_ci(email)
-    name = str(row.get("name") or "") if row else ""
-    return [email, name] if name else [email]
+    return [
+        (str(u["email"]).casefold(), [str(u["email"]), str(u.get("name") or "")])
+        for u in users_repo().list_all()
+        if u.get("email") and u.get("active") is not False
+    ]
 
 
-def recipients(arguments: dict) -> list[list[str]] | None:
+def _groups() -> list[Principal]:
+    from src.repositories import user_groups_repo
+
+    return [(str(g["id"]), [str(g.get("name") or "")]) for g in user_groups_repo().list_all() if g.get("id")]
+
+
+def _group_key(ref: str, groups: list[Principal]) -> str | None:
+    for key, labels in groups:
+        if ref == key or any(label and folded(ref) == folded(label) for label in labels):
+            return key
+    return None
+
+
+def _group_named(ref: str, message: str) -> bool:
+    groups = _groups()
+    key = _group_key(ref, groups)
+    return key is not None and named_in(message, key, dict(groups)[key], groups)
+
+
+def _people_named(emails: list[str], message: str) -> bool:
+    people = _people()
+    by_key = dict(people)
+    keys = [email.strip().casefold() for email in emails]
+    return all(key in by_key and named_in(message, key, by_key[key], people) for key in keys)
+
+
+def requested(arguments: dict, message: str) -> bool:
     group = arguments.get("group_id")
     users = arguments.get("users") or []
     if group is not None and not isinstance(group, str):
-        return None
+        return False
     if not isinstance(users, list) or not all(isinstance(u, str) and u.strip() for u in users):
-        return None
-    found = ([_group_labels(group.strip())] if group and group.strip() else []) + [
-        _user_labels(u.strip()) for u in users
-    ]
-    return found or None
+        return False
+    group = (group or "").strip()
+    if not group and not users:
+        return False
+    if str(arguments.get("level") or "read").casefold() in RAISED_LEVELS and not asks_for_role(message):
+        return False
+    return (not group or _group_named(group, message)) and (not users or _people_named(users, message))
 
 
 def _turn_text(actor_email: str, session_id: str, agent_id: str | None) -> str | None:
@@ -102,16 +139,12 @@ def grant(
     if not isinstance(arguments, dict) or approval_level.is_critical(tool, arguments):
         return None
     try:
-        wanted = recipients(arguments)
-        if wanted is None:
-            return None
         message = _turn_text(actor_email, session_id, agent_id)
+        allowed = message is not None and requested(arguments, message)
     except Exception:
         logger.warning("requested share check failed for session %s; asking", session_id, exc_info=True)
         return None
-    if message is None or not all(named_in(message, labels) for labels in wanted):
-        return None
-    return GRANT_KEY
+    return GRANT_KEY if allowed else None
 
 
-__all__ = ["GRANT_KEY", "SWITCH", "TOOLS", "enabled", "grant", "named_in", "recipients"]
+__all__ = ["GRANT_KEY", "SWITCH", "TOOLS", "asks_for_role", "enabled", "grant", "named_in", "requested"]
