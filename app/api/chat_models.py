@@ -430,6 +430,7 @@ class AnswerCard(BaseModel):
     period: str
     compare: str | None = None
     filters: list[CardFilter]
+    data_as_of: str | None = None
 
 
 class MessageSources(BaseModel):

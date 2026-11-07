@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -9,6 +10,7 @@ from app.chat.sources import extract_block, normalize_origin
 CARD_KINDS = ("kpi", "period", "compare", "filter")
 _LINE_RE = re.compile(r"^\s*(?:[-*+•]\s+|\d+[.)]\s+)?(kpi|period|compare|filter)\s*:", re.IGNORECASE)
 _ORIGIN_RE = re.compile(r"^\s*origin\s*:", re.IGNORECASE)
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -81,11 +83,28 @@ def card_to_dict(card: AnswerCard) -> dict[str, Any]:
     }
 
 
+def data_as_of(table_ids: list[str]) -> str | None:
+    import duckdb
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from src.repositories import sync_state_repo
+
+    try:
+        repo = sync_state_repo()
+        synced = [at for at in (repo.get_last_sync(table_id) for table_id in table_ids) if at is not None]
+    except (SQLAlchemyError, duckdb.Error):
+        logger.warning("answer card: last sync lookup failed", exc_info=True)
+        return None
+    return min(synced).isoformat() if synced else None
+
+
 def attach_card(sources: dict[str, Any], content: str) -> None:
     from app.switches import switch_value
 
     if not switch_value("answer_card"):
         return
     card = parse_card(content)
-    if card is not None:
-        sources["card"] = card_to_dict(card)
+    if card is None:
+        return
+    tables = [c["ref"] for c in sources.get("claims", []) if c.get("kind") == "table"]
+    sources["card"] = {**card_to_dict(card), "data_as_of": data_as_of(tables) if tables else None}

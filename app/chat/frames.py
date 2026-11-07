@@ -219,6 +219,7 @@ class AnswerCard(_Frame):
     period: str
     compare: str | None = None
     filters: list[CardFilter]
+    data_as_of: str | None = None
 
 
 class AnswerSources(_Frame):
