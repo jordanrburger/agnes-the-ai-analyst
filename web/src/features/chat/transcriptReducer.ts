@@ -1831,6 +1831,7 @@ export const transcriptReducer = (
       return settleDecision(state, action.requestId, (card) => ({
         ...card,
         sending: action.sending,
+        ...(card.kind === 'approval' && action.submitted ? { submitted: action.submitted } : {}),
       }))
     case 'dropNotice':
       return {
