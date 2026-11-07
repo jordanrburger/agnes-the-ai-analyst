@@ -9530,6 +9530,10 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   color: var(--ds-text-muted);
 }
 
+.state-hints--start {
+  justify-content: flex-start;
+}
+
 .state-hints__item {
   display: inline-flex;
   align-items: center;

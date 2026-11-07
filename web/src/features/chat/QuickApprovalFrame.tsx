@@ -32,13 +32,19 @@ export const QuickApprovalFrame = ({
     <div
       ref={ref}
       data-quick-card=""
-      tabIndex={-1}
-      aria-keyshortcuts="1 2 Escape"
       onKeyDown={onKeyDown}
-      className="tw:flex tw:flex-col tw:gap-1 tw:rounded-xl tw:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-ring"
+      className="tw:flex tw:flex-col tw:gap-1"
     >
-      {children}
+      <div
+        data-quick-focus=""
+        tabIndex={-1}
+        aria-keyshortcuts="1 2 Escape"
+        className="tw:rounded-xl tw:p-0.5 tw:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-inset tw:focus-visible:ring-ring"
+      >
+        {children}
+      </div>
       <KeyHints
+        align="start"
         hints={[
           { keys: ['1'], label: allowLabel },
           { keys: ['2', 'Esc'], label: denyLabel },

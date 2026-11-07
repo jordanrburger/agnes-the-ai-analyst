@@ -1,6 +1,6 @@
 const QUICK_CARD = '[data-quick-card]'
 
-const QUESTION_ROOT = '[data-testid="question-root"]'
+const FOCUS_TARGET = '[data-quick-focus], [data-testid="question-root"]'
 
 const ARMING_MS = 600
 
@@ -17,7 +17,7 @@ export const mayTakeFocus = () => !fieldWithText(document.activeElement) && !ove
 
 export const focusCard = (card: HTMLElement, arm = true) => {
   if (arm) card.dataset.quickArmsAt = String(performance.now() + ARMING_MS)
-  const target = card.querySelector<HTMLElement>(QUESTION_ROOT) ?? card
+  const target = card.querySelector<HTMLElement>(FOCUS_TARGET) ?? card
   target.focus({ preventScroll: true })
 }
 

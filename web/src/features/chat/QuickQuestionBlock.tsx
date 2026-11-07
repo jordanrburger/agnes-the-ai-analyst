@@ -1,6 +1,5 @@
 import { Question, type QuestionAnswers, type QuestionStep } from '@keboola/design'
 import { useRef, useState, type KeyboardEvent } from 'react'
-import { KeyHints } from '../../patterns'
 import { cardArmed, focusCard } from './quickFocus'
 import { quickKey } from './quickKeys'
 import { useQuickCardFocus } from './useQuickCardFocus'
@@ -83,7 +82,6 @@ export const QuickQuestionBlock = ({
       data-quick-card=""
       aria-keyshortcuts="1 2 3 4 5 6 7 8 9 Enter Escape"
       onKeyDownCapture={onKeyDownCapture}
-      className="tw:flex tw:flex-col tw:gap-1"
     >
       <Question
         key={current}
@@ -108,12 +106,6 @@ export const QuickQuestionBlock = ({
         onNext={() => advance()}
         onClose={onSkipAll}
         isSubmitting={sending}
-      />
-      <KeyHints
-        hints={[
-          { keys: ['↵'], label: last ? 'send' : 'next' },
-          { keys: ['Esc'], label: 'skip, you choose' },
-        ]}
       />
     </div>
   )
