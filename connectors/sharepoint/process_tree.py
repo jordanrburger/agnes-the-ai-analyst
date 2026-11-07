@@ -95,9 +95,9 @@ def kill_leftover_group(proc: Any) -> None:
     pid = getattr(proc, "pid", None)
     if not pid:
         return
-    table = _process_table()
-    if any(member == pid for member, _ppid, _pgrp, _name in table):
+    if os.path.exists(f"/proc/{pid}"):
         return
+    table = _process_table()
     leftovers = sorted(name for _member, _ppid, pgrp, name in table if pgrp == pid)
     if not leftovers:
         return
