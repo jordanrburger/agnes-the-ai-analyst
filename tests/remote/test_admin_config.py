@@ -165,12 +165,12 @@ SWEEP: dict[str, SweptFlag] = {
     "agent_exchanges": SweptFlag(
         ("features", "agent_exchanges_enabled"),
         (StatusProbe("analyst_a", "/api/v1/agent-exchanges", (404,), (200, 501), off_code="agent_exchanges_disabled"),),
-        surface_needs_on=(*AUTONOMOUS_AGENT_SWITCHES, "chat_channels"),
+        surface_needs_on=("agent_profiles", *AUTONOMOUS_AGENT_SWITCHES, "chat_channels"),
     ),
     "agent_handoffs": SweptFlag(
         ("features", "agent_handoffs_enabled"),
         (StatusProbe("analyst_a", "/api/v1/agent-handoffs", (404,), (200, 501), off_code="agent_handoffs_disabled"),),
-        surface_needs_on=AUTONOMOUS_AGENT_SWITCHES,
+        surface_needs_on=("agent_profiles", *AUTONOMOUS_AGENT_SWITCHES),
     ),
     "agent_handoff_chains": SweptFlag(("features", "agent_handoff_chains")),
     "store_review_gates": SweptFlag(("features", "store_review_gates")),
