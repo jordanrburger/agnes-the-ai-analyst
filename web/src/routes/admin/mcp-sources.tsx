@@ -15,6 +15,7 @@ import {
 import type { MCPSource } from '../../features/mcp-sources/types'
 import { humanError } from '../../api/errorMessages'
 import { listSearch, useUrlSearchTerm } from '../../patterns/listState'
+import { searchFlag } from '../../searchParams'
 
 const SUBTITLE_PREFIX = 'Inbound Model Context Protocol servers '
 const SUBTITLE_SUFFIX =
@@ -37,7 +38,7 @@ interface McpSourcesSearch {
 function validateSearch(raw: Record<string, unknown>): McpSourcesSearch {
   return {
     ...listSearch(raw),
-    ...(raw.add === 1 || raw.add === '1' || raw.add === 'true' || raw.add === true ? { add: 1 } : {}),
+    ...(searchFlag(raw.add) ? { add: 1 } : {}),
   }
 }
 

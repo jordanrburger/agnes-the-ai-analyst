@@ -8,8 +8,9 @@ function parseStructured(value: string): unknown {
 }
 
 function parseValue(value: string): unknown {
+  if (!STRUCTURED.test(value)) return value
   try {
-    return parseStructured(value)
+    return JSON.parse(value)
   } catch {
     return value
   }
@@ -28,3 +29,6 @@ export function parseSearch(searchStr: string): Record<string, unknown> {
 }
 
 export const stringifySearch = stringifySearchWith(JSON.stringify, parseStructured)
+
+export const searchFlag = (value: unknown): boolean =>
+  value === true || value === 1 || value === '1' || value === 'true'

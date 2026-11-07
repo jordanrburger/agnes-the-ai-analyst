@@ -590,7 +590,8 @@ variant the page needs.
   so `?q=2025` is the string `"2025"` and `?page=2` is `"2"`; only a value that
   starts with `"`, `[` or `{` is read as JSON. A route that wants a number or a
   flag converts it in its `validateSearch` (`Number(raw.page)`,
-  `raw.edit === 'true'`). A link built by hand goes through `stringifySearch`
+  `searchFlag(raw.edit)` from the same file, which also accepts the `true` or
+  `1` a typed `navigate({ search })` passes through). A link built by hand goes through `stringifySearch`
   from the same file, so a term such as `[draft]` round-trips as text.
 - **Never fetch relative URLs in tests** — Node's `Request` rejects them; pass
   `'http://localhost'` as the client's `baseUrl` in vitest.

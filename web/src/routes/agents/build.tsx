@@ -3,12 +3,12 @@ import { BuilderShell, DetailPage } from '../../patterns'
 import type { BuilderSearch } from '../../features/agent-builder/useAgentBuilder'
 import { useAgentBuilderShell } from '../../features/agent-builder/useAgentBuilderShell'
 import { useRailHold } from '../../features/agents-list/useRailHold'
+import { searchFlag } from '../../searchParams'
 
 const text = (value: unknown): string | undefined =>
   typeof value === 'string' && value.trim() ? value.trim() : undefined
 
-const flag = (value: unknown): true | undefined =>
-  value === true || value === '1' || value === 'true' || value === 1 ? true : undefined
+const flag = (value: unknown): true | undefined => (searchFlag(value) ? true : undefined)
 
 function validateSearch(raw: Record<string, unknown>): BuilderSearch {
   return {

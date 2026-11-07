@@ -47,6 +47,7 @@ import {
 } from '../../features/admin-tables/model'
 import type { TableRow } from '../../features/admin-tables/types'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
+import { searchFlag } from '../../searchParams'
 
 const KEY = ['admin-tables'] as const
 const FACET_KEYS = ['source', 'project', 'mode', 'package'] as const
@@ -81,10 +82,6 @@ const JIRA_DOCS = {
   href: '/documentation/admin-guide',
 }
 
-function flag(value: unknown): boolean {
-  return value === true || value === 1 || value === '1' || value === 'true'
-}
-
 function list(value: unknown): string[] | undefined {
   const values = (Array.isArray(value) ? value : [value]).filter(
     (v): v is string => typeof v === 'string' && v !== '',
@@ -98,9 +95,9 @@ function validateSearch(raw: Record<string, unknown>): TablesSearch {
   const result: TablesSearch = {
     ...(text(raw.q) && { q: text(raw.q) }),
     ...(sort && { sort }),
-    ...(flag(raw.unpackaged) && { unpackaged: true }),
-    ...(flag(raw.group_by_bucket) && { group_by_bucket: true }),
-    ...(flag(raw.new_package) && { new_package: true }),
+    ...(searchFlag(raw.unpackaged) && { unpackaged: true }),
+    ...(searchFlag(raw.group_by_bucket) && { group_by_bucket: true }),
+    ...(searchFlag(raw.new_package) && { new_package: true }),
     ...(text(raw.edit_package) && { edit_package: text(raw.edit_package) }),
     ...(text(raw.assign_to) && { assign_to: text(raw.assign_to) }),
     ...(text(raw.edit) && { edit: text(raw.edit) }),
