@@ -17,6 +17,11 @@ and lets the agent choose.
 
 **An approval or a plan.** Press **1** to allow it, **2** or **Esc** to deny it.
 
+**A bad answer.** After you click the thumbs-down, a card asks what was wrong. Press **1** to **4**
+to tick a reason, write anything else in the box, and press **5** to also report the answer to
+the admins. **Enter** sends it and asks the agent to fix the answer right away; **Send** only
+records it; **Esc** closes the card.
+
 The card does not take the keyboard while you are in the middle of writing a message. Click the
 card to answer it with the keyboard. After your last choice the next open card gets the keyboard,
 or, when none is left, the message box does.

@@ -3,6 +3,7 @@ import { JumpToLatest } from '@keboola/design'
 import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { activityLabel, activityMoment } from './activityLabel'
 import type { SendFeedback } from './AnswerFooter'
+import type { SendBadAnswer } from './badAnswer'
 import {
   AssistantMessage,
   type ArtifactCards,
@@ -61,6 +62,7 @@ export interface TranscriptProps {
   pinToHome?: PinToHome
   runCards?: readonly RunCardView[]
   onRunDetails?: (runId: string) => void
+  onBadAnswer?: SendBadAnswer
 }
 
 const isAnswering = (state: TranscriptState) => {
@@ -125,6 +127,7 @@ export const Transcript = ({
   pinToHome,
   runCards = [],
   onRunDetails,
+  onBadAnswer,
 }: TranscriptProps) => {
   const standing = useMemo(
     () => standingByMessage(state.items, state.liveStanding),
@@ -293,6 +296,7 @@ export const Transcript = ({
           citations={citations ?? undefined}
           paneErrored={paneErrored}
           pinToHome={pinToHome}
+          onBadAnswer={message.producerRunId ? undefined : onBadAnswer}
         />
       </div>
     )

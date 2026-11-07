@@ -137,11 +137,15 @@ class ChatSessionsPage(BaseModel):
     next_cursor: str | None = None
 
 
+FeedbackReason = Literal["wrong_number", "wrong_data", "misread_question", "hard_to_read"]
+
+
 class FeedbackRecorded(BaseModel):
     id: str
     turn_id: str
     verdict: Literal["up", "down"]
     comment: str | None = None
+    reasons: list[FeedbackReason] = []
     updated_at: ChatStamp | None = None
 
 

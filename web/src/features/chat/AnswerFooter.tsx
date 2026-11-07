@@ -5,6 +5,8 @@ import { ChatAnswerActions, formatExact, Timestamp, useLookNext } from '../../pa
 import { toast } from '../../patterns/toast'
 import { apiErrorCode } from '../../api/errorMessages'
 import { handAnswerToArtifact, handQuestionToAgentBuilder } from './answerHandoff'
+import type { BadAnswer, SendBadAnswer } from './badAnswer'
+import { QuickFeedbackCard } from './QuickFeedbackCard'
 import { PIN_COPY, pinFailureCopy, type PinCandidate, type PinToHome } from './pinHome'
 
 export type SendFeedback = (turnId: string, vote: AnswerVote, comment?: string) => Promise<void>
@@ -24,6 +26,8 @@ export const AnswerFooter = ({
   onAskAgain,
   pinToHome,
   onRunDetails,
+  onBadAnswer,
+  canFix = false,
 }: {
   createdAt?: string
   copyText: string
@@ -34,9 +38,13 @@ export const AnswerFooter = ({
   onAskAgain: (() => void) | undefined
   pinToHome: AnswerPin | undefined
   onRunDetails?: () => void
+  onBadAnswer?: SendBadAnswer
+  canFix?: boolean
 }) => {
   const next = useLookNext()
   const [vote, setVote] = useState<AnswerVote | null>(null)
+  const [askingWhy, setAskingWhy] = useState(false)
+  const [sendingWhy, setSendingWhy] = useState(false)
   const [pinned, setPinned] = useState(false)
   const [pinning, setPinning] = useState(false)
   const pinNow = (target: AnswerPin) => {
@@ -63,11 +71,25 @@ export const AnswerFooter = ({
       return
     }
     onFeedback(turnId, next).then(
-      () => setVote(next),
+      () => {
+        setVote(next)
+        setAskingWhy(next === 'down' && onBadAnswer !== undefined)
+      },
       () => undefined,
     )
   }
-  return (
+  const sendWhy = (detail: BadAnswer) => {
+    if (!turnId || !onBadAnswer) return
+    setSendingWhy(true)
+    onBadAnswer(turnId, question, detail).then(
+      () => {
+        setSendingWhy(false)
+        setAskingWhy(false)
+      },
+      () => setSendingWhy(false),
+    )
+  }
+  const actions = (
     <ChatAnswerActions time={!next && createdAt ? <Timestamp value={createdAt} /> : undefined}>
       <AnswerActions
         copyText={copyText}
@@ -122,13 +144,28 @@ export const AnswerFooter = ({
         vote={vote}
         onVote={rate}
         labels={{ up: 'Good answer', down: 'Bad answer' }}
-        onDownComment={(text) =>
-          turnId && text.trim() ? onFeedback(turnId, 'down', text.trim()) : undefined
+        onDownComment={
+          onBadAnswer
+            ? undefined
+            : (text) =>
+                turnId && text.trim() ? onFeedback(turnId, 'down', text.trim()) : undefined
         }
         commentPlaceholder="What was wrong? (optional)"
         onRegenerate={onAskAgain}
         regenerateLabel="Ask the same question again"
       />
     </ChatAnswerActions>
+  )
+  if (!askingWhy) return actions
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-3">
+      {actions}
+      <QuickFeedbackCard
+        sending={sendingWhy}
+        canFix={canFix}
+        onSend={sendWhy}
+        onClose={() => setAskingWhy(false)}
+      />
+    </div>
   )
 }

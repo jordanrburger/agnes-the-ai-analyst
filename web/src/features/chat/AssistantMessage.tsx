@@ -6,6 +6,7 @@ import { AgentQuestionCard } from './AgentQuestionCard'
 import { notesOf } from './userNotes'
 import { UserNoteLine } from './UserNoteLine'
 import { AnswerFooter, type SendFeedback } from './AnswerFooter'
+import type { SendBadAnswer } from './badAnswer'
 import { lastPinCandidate, type PinToHome } from './pinHome'
 import { AnswerProvenance } from './AnswerProvenance'
 import { answerShows } from './answerShows'
@@ -76,6 +77,7 @@ export const AssistantMessage = ({
   paneErrored,
   pinToHome,
   onRunDetails,
+  onBadAnswer,
 }: {
   message: ChatMessage
   identity: AssistantIdentity
@@ -96,6 +98,7 @@ export const AssistantMessage = ({
   paneErrored: ReadonlySet<string>
   pinToHome: PinToHome | undefined
   onRunDetails?: () => void
+  onBadAnswer?: SendBadAnswer
 }) => {
   const next = useLookNext()
   const live = message.streaming === true
@@ -160,6 +163,8 @@ export const AssistantMessage = ({
               pinToHome={
                 pinToHome && pinCandidate ? { candidate: pinCandidate, pin: pinToHome } : undefined
               }
+              onBadAnswer={onBadAnswer}
+              canFix={latest}
             />
           )
         }

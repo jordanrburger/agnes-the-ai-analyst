@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, model_validator
 from sqlalchemy import exc as sa_exc
 from starlette.types import Message
 from starlette.websockets import WebSocketState
@@ -34,6 +34,7 @@ from app.api.chat_models import (
     ChatSkillsCatalog,
     ChatSuggestions,
     CreatedSession,
+    FeedbackReason,
     FeedbackRecorded,
     JourneyState,
     MessagesPage,
@@ -2238,6 +2239,14 @@ class FeedbackBody(BaseModel):
     turn_id: str = Field(min_length=1, max_length=64)
     verdict: Literal["up", "down"]
     comment: str | None = Field(default=None, max_length=2000)
+    reasons: list[FeedbackReason] = Field(default_factory=list, max_length=4)
+
+    @model_validator(mode="after")
+    def _reasons_only_on_down(self) -> FeedbackBody:
+        if self.reasons and self.verdict != "down":
+            raise ValueError("reasons go with a down verdict only")
+        self.reasons = list(dict.fromkeys(self.reasons))
+        return self
 
 
 def _feedback_repo() -> Any:
@@ -2318,12 +2327,13 @@ def submit_feedback(
         user_id=user["id"],
         verdict=body.verdict,
         comment=comment,
+        reasons=body.reasons,
         message_id=None,
     )
     write_audit(
         user_email=user["email"],
         action="chat.feedback",
-        details={"session_id": chat_id, "turn_id": body.turn_id, "verdict": body.verdict},
+        details={"session_id": chat_id, "turn_id": body.turn_id, "verdict": body.verdict, "reasons": body.reasons},
     )
     product_events.record(
         "chat.answer_rated",
@@ -2341,6 +2351,7 @@ def submit_feedback(
             "turn_id": body.turn_id,
             "verdict": body.verdict,
             "has_comment": comment is not None,
+            "reasons": body.reasons,
         },
     )
     # Parent the feedback span under the turn's own span context when the
@@ -2362,6 +2373,7 @@ def submit_feedback(
         "turn_id": body.turn_id,
         "verdict": body.verdict,
         "comment": comment,
+        "reasons": body.reasons,
         "updated_at": row.get("updated_at"),
     }
 

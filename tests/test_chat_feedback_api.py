@@ -175,11 +175,17 @@ def test_feedback_upserts_and_audits(client: TestClient, fake_repo: _RecordingRe
 
     r = client.post(
         f"/api/chat/sessions/{chat_id}/feedback",
-        json={"turn_id": "t1", "verdict": "down", "comment": "wrong number"},
+        json={
+            "turn_id": "t1",
+            "verdict": "down",
+            "comment": "wrong number",
+            "reasons": ["wrong_number", "misread_question", "wrong_number"],
+        },
     )
     assert r.status_code == 200, r.text
     assert r.json()["verdict"] == "down"
     assert r.json()["comment"] == "wrong number"
+    assert r.json()["reasons"] == ["wrong_number", "misread_question"]
 
     assert fake_repo.calls == [
         {
@@ -188,13 +194,19 @@ def test_feedback_upserts_and_audits(client: TestClient, fake_repo: _RecordingRe
             "user_id": TEST_USER["id"],
             "verdict": "down",
             "comment": "wrong number",
+            "reasons": ["wrong_number", "misread_question"],
             "message_id": None,
         }
     ]
 
     (row,) = audits
     assert row["action"] == "chat.feedback"
-    assert row["details"] == {"session_id": chat_id, "turn_id": "t1", "verdict": "down"}
+    assert row["details"] == {
+        "session_id": chat_id,
+        "turn_id": "t1",
+        "verdict": "down",
+        "reasons": ["wrong_number", "misread_question"],
+    }
     assert "wrong number" not in json.dumps(row)
 
 
@@ -230,6 +242,13 @@ def test_feedback_validates_the_body(client: TestClient, fake_repo: _RecordingRe
         client.post(
             f"/api/chat/sessions/{chat_id}/feedback",
             json={"turn_id": "t1", "verdict": "up", "comment": "x" * 2001},
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            f"/api/chat/sessions/{chat_id}/feedback",
+            json={"turn_id": "t1", "verdict": "up", "reasons": ["wrong_number"]},
         ).status_code
         == 422
     )

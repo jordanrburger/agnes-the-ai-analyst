@@ -56418,6 +56418,8 @@ export interface components {
         FeedbackBody: {
             /** Comment */
             comment?: string | null;
+            /** Reasons */
+            reasons?: ("wrong_number" | "wrong_data" | "misread_question" | "hard_to_read")[];
             /** Turn Id */
             turn_id: string;
             /**
@@ -56466,6 +56468,11 @@ export interface components {
             comment?: string | null;
             /** Id */
             id: string;
+            /**
+             * Reasons
+             * @default []
+             */
+            reasons: ("wrong_number" | "wrong_data" | "misread_question" | "hard_to_read")[];
             /** Turn Id */
             turn_id: string;
             /** Updated At */

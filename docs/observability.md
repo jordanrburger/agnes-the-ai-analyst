@@ -941,14 +941,17 @@ was.
 ### Feedback
 
 `POST /api/chat/sessions/{chat_id}/feedback` (`{turn_id, verdict: "up"|
-"down", comment?}`, gated like the session's other routes — owner or a live
+"down", comment?, reasons?}`, where `reasons` is at most four of
+`wrong_number`, `wrong_data`, `misread_question`, `hard_to_read` and only with
+`down`, stored in `chat_message_feedback.reasons`, gated like the session's other routes — owner or a live
 participant — and only for a turn the session's own messages carry, so a
 caller cannot key feedback on another session's turn) writes one
 `chat_message_feedback` row per `(turn_id,
 user_id)` — a second submit updates it rather than piling up a second
-opinion. Audited as `chat.feedback` (session, turn, verdict — never the
-comment). The web chat renders thumbs on every completed assistant bubble
-(the frame carries `turn_id`) and a short optional comment on thumbs-down;
+opinion. Audited as `chat.feedback` (session, turn, verdict, reasons — never
+the comment). The web chat renders thumbs on every completed assistant bubble
+(the frame carries `turn_id`) and a short optional comment on thumbs-down, or,
+with the `quick_choices` switch on, a "What was wrong?" card with the reasons;
 read the queue with `agnes admin telemetry feedback` (never prints the comment
 text in its table — use `--json` for that). The queue also lists external
 outcomes reported for agent runs (`POST /api/v1/agents/{slug}/runs/{run_id}/outcome`),
