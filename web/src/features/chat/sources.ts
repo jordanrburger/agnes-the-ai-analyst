@@ -104,7 +104,7 @@ export const claimName = (claim: SourceClaim): string =>
       ? recordName(claim)
       : claim.ref
 
-const asOf = (iso: string): string =>
+export const asOf = (iso: string): string =>
   Number.isNaN(new Date(iso).getTime()) ? iso : formatAbsolute(iso)
 
 export const claimLabel = (claim: SourceClaim): string => {
@@ -150,7 +150,7 @@ export const claimTitle = (claim: SourceClaim): string | undefined => {
   return 'A tool call in this turn used this.'
 }
 
-const escapeLinkText = (text: string) => text.replace(/([\\[\]])/g, '\\$1')
+export const escapeLinkText = (text: string) => text.replace(/([\\[\]])/g, '\\$1')
 
 const FENCE = /^(\s*)(`{3,}|~{3,})/
 

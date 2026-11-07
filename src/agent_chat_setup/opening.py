@@ -11,16 +11,63 @@ from src.agent_chat_setup.check_before import (
 
 SETUP_FENCE = "setup_choices"
 
+OPENING: dict[str, dict[str, str]] = {
+    "en": {
+        "intro": "Hi, I'm **{name}**. One question before I start:",
+        "intro_job": "Hi, I'm **{name}**. Before I start:",
+        "job": "**What should I do for you?** Tell me in a sentence or two.",
+        "check": "**What should I check with you before acting?**",
+        "answer": "Answer 1–4, or S to skip: I'll ask {default}.",
+    },
+    "cs": {
+        "intro": "Ahoj, jsem **{name}**. Než začnu, jedna otázka:",
+        "intro_job": "Ahoj, jsem **{name}**. Než začnu:",
+        "job": "**Co pro tebe mám dělat?** Napiš mi to jednou nebo dvěma větami.",
+        "check": "**Na co se tě mám zeptat, než něco udělám?**",
+        "answer": "Odpověz 1–4, nebo S pro přeskočení: zeptám se {default}.",
+    },
+}
 
-def opening_text(name: str, *, ask_job: bool) -> str:
-    choices = "\n".join(f"{index}. {text[0].upper()}{text[1:]}" for index, text in enumerate(CHECK_BEFORE.values(), 1))
-    intro = f"Hi, I'm **{name}**. Before I start:" if ask_job else f"Hi, I'm **{name}**. One question before I start:"
-    job = "**What should I do for you?** Tell me in a sentence or two.\n\n" if ask_job else ""
+CHECK_BEFORE_SHOWN: dict[str, dict[str, str]] = {
+    "en": CHECK_BEFORE,
+    "cs": {
+        "writes": "před jakýmkoli zápisem, odesláním nebo smazáním",
+        "outside": "před čímkoli, co opouští Agnes: odesláním, sdílením nebo zveřejněním",
+        "deletes": "před smazáním čehokoli nebo utracením peněz",
+        "every_step": "před každým krokem: nejdřív mi ukaž plán",
+    },
+}
+
+
+def _language(language: str) -> str:
+    return language if language in OPENING else "en"
+
+
+def _shown(choice: str, language: str) -> str:
+    return CHECK_BEFORE_SHOWN[_language(language)][choice]
+
+
+def _capital(text: str) -> str:
+    return f"{text[0].upper()}{text[1:]}"
+
+
+def opening_text(name: str, *, ask_job: bool, language: str = "en") -> str:
+    lang = _language(language)
+    words = OPENING[lang]
+    choices = "\n".join(f"{index}. {_capital(_shown(choice, lang))}" for index, choice in enumerate(CHECK_BEFORE, 1))
+    intro = (words["intro_job"] if ask_job else words["intro"]).format(name=name)
+    job = f"{words['job']}\n\n" if ask_job else ""
     return (
-        f"{intro}\n\n{job}**What should I check with you before acting?**\n\n{choices}\n\n"
-        f"Answer 1–4, or S to skip: I'll ask {CHECK_BEFORE[DEFAULT_CHECK_BEFORE]}.\n\n"
-        f"{_choices_fence()}"
+        f"{intro}\n\n{job}{words['check']}\n\n{choices}\n\n"
+        f"{words['answer'].format(default=_shown(DEFAULT_CHECK_BEFORE, lang))}\n\n"
+        f"{_choices_fence(lang)}"
     )
+
+
+def _owner_language(agent: dict[str, Any]) -> str:
+    from src.agent_exchanges.language import person_language
+
+    return person_language(str(agent.get("owner_user_id") or "") or None)
 
 
 def _job(agent: dict[str, Any]) -> str:
@@ -37,7 +84,9 @@ def seed_opening(agent: dict[str, Any], conversation_id: str) -> None:
 
     if not open_questions(agent):
         return
-    text = opening_text(str(agent.get("name") or "your agent"), ask_job=not _job(agent))
+    text = opening_text(
+        str(agent.get("name") or "your agent"), ask_job=not _job(agent), language=_owner_language(agent)
+    )
     try:
         chat_message_repo().append_message(
             session_id=conversation_id,
@@ -74,10 +123,10 @@ def setup_turn_note(agent_id: str, session_id: str) -> str:
         "save the answer now with `agent_settings_update` (the job as `instructions`, the other as `check_before`) "
         "before anything else, then ask only what is still open. Do not start the work until both are answered. "
         "When you ask what to check before acting, end your reply with this block, unchanged, so the person can "
-        f"answer with a click or a key:\n{_choices_fence()}]"
+        f"answer with a click or a key:\n{_choices_fence(_owner_language(agent))}]"
     )
 
 
-def _choices_fence() -> str:
-    keys = "\n".join(f"- {choice}: {text[0].upper()}{text[1:]}" for choice, text in CHECK_BEFORE.items())
+def _choices_fence(language: str = "en") -> str:
+    keys = "\n".join(f"- {choice}: {_capital(_shown(choice, language))}" for choice in CHECK_BEFORE)
     return f"```{SETUP_FENCE}\n{keys}\n```"

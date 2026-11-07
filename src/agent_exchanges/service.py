@@ -145,6 +145,10 @@ def first_name(user: dict[str, Any] | None) -> str:
 def agent_label(agent: dict[str, Any] | None) -> str:
     if not agent:
         return "an agent"
+    if agent.get("is_default"):
+        from app.instance_config import get_instance_brand_short
+
+        return get_instance_brand_short()
     return str(agent.get("name") or agent.get("slug") or "an agent")
 
 

@@ -36,6 +36,7 @@ import type {
   ToolState,
   TranscriptItem,
   TranscriptState,
+  ApprovalChoice,
 } from './model'
 import { artifactsFromHistory } from './artifactStrip'
 import { emptyTranscript } from './model'
@@ -72,7 +73,12 @@ export type TranscriptAction =
   | { type: 'prepend'; messages: readonly HistoryMessage[]; brand: string }
   | { type: 'restoreUnsent'; submits: readonly { clientMsgId: string; text: string }[] }
   | { type: 'dropNotice'; id: string }
-  | { type: 'decisionSending'; requestId: string; sending: boolean; submitted?: 'allow' | 'deny' }
+  | {
+      type: 'decisionSending'
+      requestId: string
+      sending: boolean
+      submitted?: ApprovalChoice
+    }
 
 type HistoryPart = NonNullable<HistoryMessage['parts']>[number]
 type StoredPart = Exclude<HistoryPart, { type: 'context_cleared' }>
@@ -576,6 +582,7 @@ export const approvalCard = (frame: ApprovalRequestFrame): ApprovalCard => ({
   toolUseId: frame.tool_use_id ?? undefined,
   decision: null,
   sending: false,
+  sessionAllowed: frame.allow_session !== false && !frame.plan,
 })
 
 export const questionSpecs = (frame: QuestionRequestFrame): QuestionSpec[] =>
@@ -1824,6 +1831,7 @@ export const transcriptReducer = (
       return settleDecision(state, action.requestId, (card) => ({
         ...card,
         sending: action.sending,
+        ...(card.kind === 'approval' && action.submitted ? { submitted: action.submitted } : {}),
       }))
     case 'dropNotice':
       return {

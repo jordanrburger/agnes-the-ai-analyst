@@ -1542,13 +1542,20 @@ Limits to accept: single-gateway only, sandboxes contend with the gateway for
 host resources (`docker_max_total_sandboxes` defaults to 10), and `pause` is
 `docker pause`, lost on a daemon restart.
 
-**The LLM is the real constraint here.** The chat broker forwards only to the
-first-party model API or to one specific cloud vendor's hosted variant;
+**The LLM.** The chat broker forwards to the first-party model API, to one
+specific cloud vendor's hosted variant, or, with `chat.llm.provider: gateway`,
+to an Anthropic-compatible gateway you run (a LiteLLM proxy, a corporate AI
+gateway). On a gateway every chat completion and token count goes to
+`chat.llm.gateway.base_url` with the gateway's own key from the vault, and chat
+titles and the other calls that use the chat credentials follow it, so chat
+needs no egress to the model provider. The gateway's host must be in
+`AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, the gateway must serve the Claude model ids
+chat asks for, and the feature sits behind the `chat_llm_gateway` switch; see
+[`llm-routing.md`](llm-routing.md#chat-through-an-llm-gateway).
 `chat.llm.provider` accepts nothing else and refuses an unknown value at boot.
-`LLM_DISPATCHER_URL` will redirect `POST /v1/messages` to an endpoint you own,
-but it is a proof of concept — every other subpath, `count_tokens` included,
-still goes to the pinned upstream. If your policy forbids that egress, chat is
-blocked today even though everything else here is not.
+`LLM_DISPATCHER_URL`, which redirected only `POST /v1/messages` and sent every
+other path to the pinned upstream, is deprecated: it logs a warning at startup,
+a gateway ignores it, and a later release removes it.
 
 The **other** LLM surface is more flexible, but not uniformly — check
 per-feature before you promise anything. The shared `ai:` factory supports
@@ -1623,10 +1630,11 @@ cannot work for them. Templates are in
 | Container registry | image pull, every upgrade | Mirror it. Something must serve the bytes. |
 | Package index (workstations) | CLI install and self-upgrade | The *public* index is avoidable: point `UV_INDEX_URL` / `PIP_INDEX_URL` at an internal mirror, or ship pre-resolved environments and take the install path out entirely. What is **not** avoidable is needing *some* dependency source. |
 | DuckDB extension repository | every boot, per remote-mode source | Not with a `local` source. Otherwise vendoring, which is unimplemented. |
-| Model provider API | chat, and the Artifacts security check (`artifacts.code_review`, on by default) | Not on the chat surface. The `ai:` block is redirectable. The Artifacts check can be switched off with `artifacts.code_review.enabled: false`; an admin then approves each viewer-data version by hand. |
+| Model provider API | chat, and the Artifacts security check (`artifacts.code_review`, on by default) | On the chat surface only with `chat.llm.provider: gateway` (the `chat_llm_gateway` switch): chat, its titles and the Artifacts check then go to a gateway you run, whose host is on `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, and saving a gateway host the instance does not use yet needs an admin's acknowledgement as a new subprocessor. The `ai:` block is redirectable. The Artifacts check can be switched off with `artifacts.code_review.enabled: false`; an admin then approves each viewer-data version by hand. |
 | Model provider API (document processing) | Collection image transcription, scanned-PDF OCR, document anonymization, fact extraction and knowledge digests | Image uploads: set `extraction.image_transcription.enabled: false` (default on). Scans: `extraction.scan_ocr.enabled: false` (default off). Images and scans share the scan-OCR provider ladder. Fact extraction and knowledge digests have their own switches. Anonymization is configured per scope; disabling it leaves content unanonymized. These calls send document content to the selected provider. |
 | Gemini API (`generativelanguage.googleapis.com`), OpenAI API (`api.openai.com`) and Gemini on Vertex AI (`aiplatform.googleapis.com` or the configured region's host) | Only with the `inprocess_llm_runtime` switch on and `ai.provider` set to `google`, `openai`, or `vertex` with a `gemini-*` model, or with `llm_model_routing` on and a route or tier on a model a named provider (`ai.providers`) of one of those kinds serves: the prompts and structured answers of the server's own calls configured under `ai:`, and of the personal artifact agent's wakes when `personal_agent.model` is not Claude, sent from the API server and worker processes. The Gemini API and OpenAI get the AI key (`ai/api_key`), or a named provider's own key (`ai/providers/<name>/api_key`), in a request header; Vertex gets the server's Google credentials. Retention and processing location follow the provider's API terms | Leave the switch off, or keep `ai.provider` on `anthropic`, on `vertex` with a Claude model, or on `openai_compat` pointed at an internal endpoint (vLLM, LiteLLM), and add no named provider of those kinds. A named provider the instance does not use yet is saved only after an admin acknowledges it as a new subprocessor. |
 | Slack API (`slack.com`) | Only with `autonomous_agent` on and Slack configured: a title and a link to the agent's message in Agnes, sent as a DM to a person who linked Slack. Never the message content | Leave Slack unconfigured or `autonomous_agent` off; the message stays in Agnes and the conversation notes that Slack was skipped. |
+| Slack API (`slack.com`) and the upload URL Slack returns for a file | With the Slack bot configured: the questions people ask it and Agnes's answers, posted to their Slack conversation. With the `slack_rich_replies` switch on, answer content is also sent as Slack blocks (tables and chart data), and when the app has the `files:write` scope each chart is uploaded as a PNG image of its labels and values | Leave Slack unconfigured. Without `files:write`, or with `slack_rich_replies` off, no image is uploaded; the answer itself still goes to Slack. |
 | Search model endpoints (the hosts in `search.embeddings.url` and `search.reranker.url`) | Only with the `better_search` switch on and an endpoint set: at indexing, the worker sends each artifact's section text (its home document and its pages, titles and heading paths included) to the embeddings endpoint; at search, the API server sends the query text to the embeddings endpoint and the query with the leading results' titles and passages to the re-ranker. The optional key is the vault secret `search/api_key`, sent as a bearer token. A host must be on `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`; no redirects are followed | Run both models inside your network (the intended setup), or leave the endpoints empty or the switch off; search then ranks by words alone. |
 | Hugging Face Hub (`huggingface.co`) | Not on the standard image: the default embedding model's weights (bge-small, used for Collections search and session-analysis topics) are in the image, so it loads with no network. Only when `AGNES_EMBED_MODEL` names another model, or on the `-rich` image when Docling fetches its layout models on first use | Keep the default model. For another model or Docling, pre-populate `HF_HOME` (`/opt/agnes-models/huggingface`) from a host that can reach the hub. Blocked with an empty cache, embedding degrades until the worker restarts and the page says so. |
 | Public ACME CA | Caddy, for the Artifacts reader host, only while `AGNES_ARTIFACTS_HOST` is set and no loaded certificate covers it (Phase 4 path) | Set `AGNES_ARTIFACTS_HOST` in `.env` before the rotator's first run, so the first CSR and certificate already carry it. On an instance whose certificate predates it, expect the attempts until the re-issued certificate is loaded. |

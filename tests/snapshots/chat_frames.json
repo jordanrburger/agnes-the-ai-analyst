@@ -124,12 +124,36 @@
             "default": null,
             "title": "Compare"
           },
+          "data_as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Data As Of"
+          },
           "filters": {
             "items": {
               "$ref": "#/components/schemas/CardFilter"
             },
             "title": "Filters",
             "type": "array"
+          },
+          "headline": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Headline"
           },
           "label": {
             "title": "Label",
@@ -156,6 +180,17 @@
       "AnswerSources": {
         "additionalProperties": false,
         "properties": {
+          "cant_help": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CantHelp"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "card": {
             "anyOf": [
               {
@@ -189,6 +224,19 @@
       "ApprovalDecisionFrame": {
         "additionalProperties": false,
         "properties": {
+          "change": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Change"
+          },
           "decision": {
             "enum": [
               "allow",
@@ -900,6 +948,20 @@
           "type"
         ],
         "title": "CancelledFrame",
+        "type": "object"
+      },
+      "CantHelp": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "CantHelp",
         "type": "object"
       },
       "CardFilter": {

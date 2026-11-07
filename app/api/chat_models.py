@@ -137,11 +137,15 @@ class ChatSessionsPage(BaseModel):
     next_cursor: str | None = None
 
 
+FeedbackReason = Literal["wrong_number", "wrong_data", "misread_question", "hard_to_read"]
+
+
 class FeedbackRecorded(BaseModel):
     id: str
     turn_id: str
     verdict: Literal["up", "down"]
     comment: str | None = None
+    reasons: list[FeedbackReason] = []
     updated_at: ChatStamp | None = None
 
 
@@ -430,12 +434,19 @@ class AnswerCard(BaseModel):
     period: str
     compare: str | None = None
     filters: list[CardFilter]
+    data_as_of: str | None = None
+    headline: str | None = None
+
+
+class CantHelp(BaseModel):
+    reason: str
 
 
 class MessageSources(BaseModel):
     declared: bool
     claims: list[SourceClaim]
     card: AnswerCard | None = None
+    cant_help: CantHelp | None = None
 
 
 class MessageFile(BaseModel):

@@ -978,6 +978,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "create_agent_from_conversation",
     "agent_settings_update",
     "agent_settings_undo",
+    "agent_settings_get",
+    "agent_secret_offer",
     "connections_list",
     "connection_offer",
     "my_settings_get",
@@ -1783,6 +1785,8 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
         "agent_schedule_propose",
         "agent_settings_update",
         "agent_settings_undo",
+        "agent_settings_get",
+        "agent_secret_offer",
         "agent_exchanges_list",
         "agent_exchange_get",
         "agent_exchange_answer",
@@ -2306,6 +2310,8 @@ def feature_hidden_tool_names() -> frozenset[str]:
                 "create_agent_from_conversation",
                 "agent_settings_update",
                 "agent_settings_undo",
+                "agent_settings_get",
+                "agent_secret_offer",
                 "connections_list",
                 "connection_offer",
             )
@@ -4803,12 +4809,28 @@ def register_foundation_tools(
         schedules: list[dict] | None = None,
         timezone: str = "",
         check_before: str = "",
+        status: str | None = None,
+        runtime: str | None = None,
+        run_review: str | None = None,
+        instructions_artifact: str | None = None,
+        channels_allowed: bool | None = None,
+        execution_profile: dict[str, Any] | None = None,
+        voice: dict[str, Any] | None = None,
+        paused: bool | None = None,
+        unattended_tools: list[str] | None = None,
+        sharing: list[str] | None = None,
+        spending: dict[str, Any] | None = None,
+        triggers: dict[str, Any] | None = None,
+        my_approval_level: str | None = None,
+        lifecycle: str | None = None,
+        template_name: str | None = None,
+        template_description: str | None = None,
     ) -> dict:
-        """Change the settings of an agent the person owns, in one call: this agent (`agent_id` empty) or another of theirs by id. Use it whenever the person asks in this chat to rename, re-word, re-tone or re-scope an agent, give it data, plugins or connections, change where it answers, its sign-in modes, its allowed actions or its routines, and to save their answers to your setup questions: what you should do goes to `instructions`, what you check with them before acting to `check_before` (`writes`: before any write, send or delete, the default when they skip; `outside`: before anything that leaves Agnes; `deletes`: before deleting or spending; `every_step`: show the plan before every step).
+        """Change the settings of an agent the person owns, in one call: this agent (`agent_id` empty) or another of theirs by id. Use it whenever the person asks in this chat to change anything about an agent: rename, re-word, re-tone or re-scope it, give it data, plugins or connections, change where it answers, its sign-in modes, its allowed actions, its routines, its status, how it runs, its run limits, its voice calls, whether it may join team channels, or to pause or resume it; and to save their answers to your setup questions: what you should do goes to `instructions`, what you check with them before acting to `check_before` (`writes`: before any write, send or delete, the default when they skip; `outside`: before anything that leaves Agnes; `deletes`: before deleting or spending; `every_step`: show the plan before every step).
 
-        Pass only what changes. `instructions` replaces the whole text; `knowledge`, `plugins` and `connections` replace the whole list (ids from `library_list`); `surfaces`, `sign_in_modes` and `action_policy` are merged into what the agent has (`null` removes an entry); `schedules` is the full list of routines `[{"name", "schedule_local", "prompt", "enabled"}]`, clock times in the person's time zone or `timezone`. `tone` is one of `concise`, `friendly`, `formal`, `playful`.
+        Pass only what changes. `instructions` replaces the whole text; `knowledge`, `plugins` and `connections` replace the whole list (ids from `library_list`); `surfaces`, `sign_in_modes` and `action_policy` are merged into what the agent has (`null` removes an entry); `action_policy` is the allowed actions: `{tool_id: {}}` lets the agent call a connection tool with no limits, `{tool_id: {arg: {"fixed": value}}}` or `{arg: {"allowed": [values]}}` limits an argument, and once it holds any tool every other tool is blocked, so to allow only some tools pass those and `null` for the others it holds (tool ids and arguments: `choices.action_policy` of `agent_settings_get`; it is not `unattended_tools`, which only skips the question before a tool the agent may already call). `schedules` is the full list of routines `[{"name", "schedule_local", "prompt", "enabled"}]`, clock times in the person's time zone or `timezone`. `tone` is one of `concise`, `friendly`, `formal`, `playful`. `status` is `draft` or `ready` (only a ready agent can be shared). `runtime` is `sandbox` or `tools` (how unattended runs execute); `run_review` is `off`, `background` or `always` (review answers before delivery). `instructions_artifact` is the id of an artifact the agent then follows as its instructions (`""` stops); pass the id the person gives even when you cannot read that artifact yourself, because Agnes checks it with the person's own access. `channels_allowed` lets the agent join team channels. `execution_profile` sets run limits, merged (`null` returns a field to the instance default): `sandbox_template`, `egress_allow` (extra internet hosts the sandbox may reach), `max_turns`, `tool_timeout_s`, `run_budget_usd`, `max_run_minutes`. `voice` sets voice calls, merged: `enabled`, `voice_name`, `language_hint` (`auto`, `cs`, `en`), `twilio_number`, `require_pin`. `paused: true` pauses the agent (it starts no runs, schedules or chats), `false` resumes it. `unattended_tools` is the full list of grant keys the agent may use without asking in unattended runs (keys from `agent_settings_get`). `sharing` is the full list of groups (ids or names, `everyone` for the whole workspace) the agent is shared with; `[]` makes it private again; only a `ready` agent can be shared. `spending` sets the agent's standing USD budget: `amount_usd`, `period` (`none` or `monthly`), `task` (what it pays for), `per_purchase_cap_usd`, `expires_in_days`; `{"revoke": true}` removes it. `triggers` maps a trigger name to `{"prompt_template", "verifier", "event_filter", "payload_filter", "rate_limit_per_hour", "enabled"}` (merged; `null` removes the trigger); its address and secret are shown to the person once on the card, never to you. `my_approval_level` is how much the person lets this agent do without asking them: `ask`, `except_critical`, `everything` or `default`. `lifecycle` is one action: `duplicate`, `save_as_template` or `delete`; `save_as_template` takes `template_name` and `template_description` (at least 60 characters: what the template's agents do). Read the current values and the accepted ones with `agent_settings_get` first; in the person's own live turn its `choices.knowledge` lists the data, memory domains and collections they can give an agent, even ones you cannot see yourself. Adding knowledge, plugins or connections beyond what this agent reaches now becomes a card the person confirms. Never ask the person to type a password, token or secret in the chat: call `agent_secret_offer` for the agent's own connection token, Git token, agent token or a trigger's secret.
 
-        In the person's own live turn the change is applied at once (`status: applied`) and the chat shows it with an Undo; tell them in one line what changed. In a scheduled, triggered or delegated run, or for a critical change (a connection signed in with the owner's account, a new allowed action), it becomes a proposal the person confirms on a card (`status: pending`); say so and do not claim it is done. `ignored` lists values that were not accepted. Nothing the person cannot use is ever added (`scope_item_not_accessible`). Runs without a prompt.
+        In the person's own live turn the change is applied at once (`status: applied`) and the chat shows it with an Undo; tell them in one line what changed. In a scheduled, triggered or delegated run, or for a critical change (a connection signed in with the owner's account, a new allowed action, team channels, more internet access, a higher run limit, a new runtime or review policy, turning voice calls on, sharing with more people, a spending budget, a trigger, a change to unattended tools, a looser approval level, deleting the agent, pausing the agent of this chat), it becomes a card the person confirms (`status: pending`); say so and do not claim it is done. `ignored` lists values that were not accepted or are switched off on this instance. Nothing the person cannot use is ever added (`scope_item_not_accessible`). Runs without a prompt.
 
         Mirrors ``POST /api/v1/agent-settings-changes``.
         """
@@ -4827,12 +4849,56 @@ def register_foundation_tools(
             "schedules": [dict(item) for item in schedules] if schedules is not None else None,
             "timezone": timezone.strip() or None,
             "check_before": check_before.strip() or None,
+            "status": status,
+            "runtime": runtime,
+            "run_review": run_review,
+            "instructions_artifact": instructions_artifact,
+            "channels_allowed": channels_allowed,
+            "execution_profile": execution_profile,
+            "voice": voice,
+            "paused": paused,
+            "unattended_tools": unattended_tools,
+            "sharing": sharing,
+            "spending": spending,
+            "triggers": triggers,
+            "my_approval_level": my_approval_level,
+            "lifecycle": lifecycle,
+            "template_name": template_name,
+            "template_description": template_description,
         }
         payload: dict[str, Any] = {"patch": {key: value for key, value in raw.items() if value is not None}}
         if agent_id.strip():
             payload["agent_id"] = agent_id.strip()
         status, data = await _wallet_call("POST", "/api/v1/agent-settings-changes", json_body=payload)
         if status in (200, 201):
+            return data
+        detail = data.get("detail") if isinstance(data, dict) else None
+        reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
+        return {"status": "denied", "reason": reason or f"http_{status}", "detail": detail}
+
+    @tool(read_only=True)
+    async def agent_settings_get(agent_id: str = "") -> dict:
+        """Read every setting `agent_settings_update` can change on an agent the person owns, this agent (`agent_id` empty) or another of theirs: `settings` holds the current values, `choices` what each setting accepts (the grant keys for `unattended_tools`, the tools and their arguments for `action_policy`, the groups for `sharing`, the bounds and hosts for `execution_profile`, the runtimes and review policies). Settings switched off on this instance are left out. Call it before changing a setting whose current value or accepted values you do not know. Free and read-only.
+
+        Mirrors ``GET /api/v1/agent-settings-changes/current``.
+        """
+        params = {"agent_id": agent_id.strip()} if agent_id.strip() else None
+        status, data = await _wallet_call("GET", "/api/v1/agent-settings-changes/current", params=params)
+        if status == 200:
+            return data
+        detail = data.get("detail") if isinstance(data, dict) else None
+        reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
+        return {"status": "denied", "reason": reason or f"http_{status}", "detail": detail}
+
+    @tool(read_only=True)
+    async def agent_secret_offer(kind: str, ref: str = "", agent_id: str = "") -> dict:
+        """Show the person a card in this chat that opens a secure form for one of the agent's secrets, so the secret never goes through the chat or through you. `kind`: `connection` (the agent's own token for a connection, `ref` = its source id from `connections_list`), `git` (a Git access token, `ref` = the host, default `github.com`), `agent_token` (a new token the person uses to call the agent from a desktop app or the API, shown once) or `trigger_secret` (a new secret for the trigger named `ref`, shown once). Call it whenever the person wants to give the agent a token, password or key, or asks for a new one; never ask them to paste it in the chat. In your reply say in one short sentence what the card does. Free and read-only.
+
+        Mirrors ``GET /api/v1/agent-settings-changes/secret-card``.
+        """
+        params = {"kind": kind.strip(), "ref": ref.strip(), "agent_id": agent_id.strip()}
+        status, data = await _wallet_call("GET", "/api/v1/agent-settings-changes/secret-card", params=params)
+        if status == 200:
             return data
         detail = data.get("detail") if isinstance(data, dict) else None
         reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
@@ -5162,7 +5228,7 @@ def register_foundation_tools(
 
     @tool(read_only=False, idempotent=False)
     async def hand_off_to_agent(agent: str, goal: str, context: str = "") -> dict:
-        """Hand work to another of your owner's own agents and carry on: it works on it in the background as your owner, and its result is posted into this conversation when it lands (in a run that holds a task, your task waits and continues with the result: stop at once). Use it when your owner asks you to have another of their agents do something that takes longer than this reply ("ask my data agent to prepare the weekly numbers"); use `delegate_to_agent` only when you need the answer within this reply. `agent` is the other agent's name, slug or id (several or none matching come back as `candidates`); `goal` says what to do and what done looks like; `context` is what it needs to know. Only your owner can hand work off: in a turn someone else started it is refused (`handoff_owner_only`). Where agent chains are on, you may also hand work to an agent shared with your owner and hand on work handed to you, but never back to an agent already in the chain (`handoff_loop`); otherwise work handed to you cannot be handed on. The first handoff to a given agent returns `status: needs_permission`: your owner allows it once in a card, so tell them in one line and stop. After `status: handed_off`, tell your owner in one line and do not offer to check back. Runs without a prompt.
+        """Hand work to another of your owner's own agents and carry on: it works on it in the background as your owner, and its result is posted into this conversation when it lands, or into the conversation the answer names, whose link you pass on (in a run that holds a task, your task waits and continues with the result: stop at once). Use it when your owner asks you to have another of their agents do something that takes longer than this reply ("ask my data agent to prepare the weekly numbers"); use `delegate_to_agent` only when you need the answer within this reply. `agent` is the other agent's name, slug or id (several or none matching come back as `candidates`); `goal` says what to do and what done looks like; `context` is what it needs to know. Only your owner can hand work off: in a turn someone else started it is refused (`handoff_owner_only`). Where agent chains are on, you may also hand work to an agent shared with your owner and hand on work handed to you, but never back to an agent already in the chain (`handoff_loop`); otherwise work handed to you cannot be handed on. The first handoff to a given agent returns `status: needs_permission`: your owner allows it once in a card, where the answer says, so tell them in one line and stop. After `status: handed_off`, tell your owner in one line and do not offer to check back. Runs without a prompt.
 
         Args:
             agent: The other agent of your owner, by name, slug or id.

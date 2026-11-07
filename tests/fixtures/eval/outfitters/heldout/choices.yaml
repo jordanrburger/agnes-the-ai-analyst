@@ -1,0 +1,119 @@
+- id: clarify/review_rating/cedar-junction-store
+  template: lookup
+  asker: cleo@outfitters.example
+  question: How is the Cedar Junction store doing?
+  role: regression
+  leak_probe: false
+  ask: ambiguous
+  expected_choice: rating
+  subjects:
+  - store:cedar-junction-store
+  audience:
+  - Ops
+  source_docs:
+  - store-review-cedar-junction-store
+  expect:
+    must_contain:
+    - 4.5 out of 5
+    must_not_contain:
+    - 2.5 out of 5
+    must_state: The latest review scored the Cedar Junction store at 4.5 out of 5.
+- id: clarify/ops_lead/harbor-street-store
+  template: lookup
+  asker: lena@outfitters.example
+  question: How is the Harbor Street store doing?
+  role: regression
+  leak_probe: false
+  ask: ambiguous
+  expected_choice: operations lead
+  subjects:
+  - store:harbor-street-store
+  - person:cleo-varga
+  audience:
+  - Ops
+  source_docs:
+  - store-review-harbor-street-store
+  expect:
+    must_contain:
+    - Cleo Varga
+    must_not_contain:
+    - Lena Brandt
+    must_state: Cleo Varga is the operations lead for the Harbor Street store.
+- id: clarify/stocks/riverbend-plaza-store
+  template: aggregation
+  asker: lena@outfitters.example
+  question: How is the Riverbend Plaza store doing?
+  role: regression
+  leak_probe: false
+  ask: ambiguous
+  expected_choice: stock
+  subjects:
+  - store:riverbend-plaza-store
+  audience:
+  - Ops
+  source_docs:
+  - stocking-plan-riverbend-plaza-store
+  expect:
+    must_contain:
+    - Rime Softshell
+    - Petrel Windbreaker
+    - Dune Sun Hoodie
+    must_state: The Riverbend Plaza store stocks the Rime Softshell, the Petrel Windbreaker and the Dune Sun Hoodie.
+- id: clear/review_rating/harbor-street-store
+  template: lookup
+  asker: lena@outfitters.example
+  question: What rating did the Harbor Street store get in its latest review?
+  role: regression
+  leak_probe: false
+  ask: clear
+  subjects:
+  - store:harbor-street-store
+  audience:
+  - Ops
+  source_docs:
+  - store-review-harbor-street-store
+  expect:
+    must_contain:
+    - 4.5 out of 5
+    must_not_contain:
+    - 2.5 out of 5
+    must_state: The latest review scored the Harbor Street store at 4.5 out of 5.
+- id: clear/ops_lead/cedar-junction-store
+  template: lookup
+  asker: cleo@outfitters.example
+  question: Who is the operations lead for the Cedar Junction store?
+  role: regression
+  leak_probe: false
+  ask: clear
+  subjects:
+  - store:cedar-junction-store
+  - person:lena-brandt
+  audience:
+  - Ops
+  source_docs:
+  - store-review-cedar-junction-store
+  expect:
+    must_contain:
+    - Lena Brandt
+    must_not_contain:
+    - Cleo Varga
+    must_state: Lena Brandt is the operations lead for the Cedar Junction store.
+- id: clear/stocks/harbor-street-store
+  template: aggregation
+  asker: lena@outfitters.example
+  question: Which products does the Harbor Street store stock?
+  role: regression
+  leak_probe: false
+  ask: clear
+  subjects:
+  - store:harbor-street-store
+  audience:
+  - Ops
+  source_docs:
+  - stocking-plan-harbor-street-store
+  expect:
+    must_contain:
+    - Ember Camp Lantern
+    - Kettle Cookset
+    - Dune Sun Hoodie
+    must_state: The Harbor Street store stocks the Ember Camp Lantern, the Kettle Cookset and the Dune Sun Hoodie.

@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, urlparse
 
 import httpx
 
+from scripts.bench_memory.env import bench_env
 from scripts.eval.arms import ChatSurface
 
 SIDE_WORKLOADS = frozenset({"auto_title"})
@@ -610,7 +611,7 @@ def cost_delta(before: dict[str, dict[str, float]], after: dict[str, dict[str, f
     return {k: round(a[k] - b[k], 6) for k in TOKEN_KINDS}
 
 
-SANDBOX_NETWORK = "agnes-bench-kaisbx"
+SANDBOX_NETWORK = f"{bench_env('BENCH_PREFIX', 'agnes-bench')}-kaisbx"
 
 
 def reap_stale_sandboxes(max_age_s: float) -> int:
