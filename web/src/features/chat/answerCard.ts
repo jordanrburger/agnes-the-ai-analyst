@@ -19,17 +19,23 @@ export const cardOf = (message: ChatMessage): AnswerCardData | null =>
   message.streaming === true ? null : (message.sources?.card ?? null)
 
 const SENTENCE_END = /[.!?](?=\s)/g
+const ABBREVIATION = /(?:^|[\s(])(?:[A-Za-z]|[A-Za-z]+(?:\.[A-Za-z]+)+|Mr|Mrs|Ms|Dr|Prof|vs|etc|approx|inc|ltd|co|no)$/i
 const LIST_LINE = /^\s*(?:[-*+]\s|\d+[.)]\s|#)/
 
 const balanced = (text: string) =>
   (text.match(/\*\*/g) ?? []).length % 2 === 0 &&
+  (text.replace(/\*\*/g, '').match(/\*/g) ?? []).length % 2 === 0 &&
+  (text.match(/(?<![A-Za-z0-9])_|_(?![A-Za-z0-9])/g) ?? []).length % 2 === 0 &&
   (text.match(/`/g) ?? []).length % 2 === 0 &&
   (text.match(/\[/g) ?? []).length === (text.match(/\]/g) ?? []).length
 
 const firstSentenceEnd = (paragraph: string): number => {
   for (const match of paragraph.matchAll(SENTENCE_END)) {
     const cut = match.index + 1
-    if (balanced(paragraph.slice(0, cut))) return cut
+    const before = paragraph.slice(0, match.index)
+    const startsLowercase = /^\s+[a-z]/.test(paragraph.slice(cut))
+    const abbreviated = match[0] === '.' && (ABBREVIATION.test(before) || startsLowercase)
+    if (!abbreviated && balanced(paragraph.slice(0, cut))) return cut
   }
   return paragraph.length
 }

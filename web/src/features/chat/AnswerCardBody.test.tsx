@@ -31,7 +31,9 @@ describe('AnswerCardBody', () => {
 
     const tile = screen.getByRole('article')
     expect(within(tile).getByText('€4.82M')).toBeInTheDocument()
-    expect(screen.getAllByRole('listitem')).toHaveLength(2)
+    expect(tile.compareDocumentPosition(screen.getByText('Retail drove the growth'))).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    )
     const basedOn = screen.getByRole('region', { name: 'Based on' })
     expect(within(basedOn).getByText(/EU only/)).toBeInTheDocument()
     expect(within(basedOn).getByText(/without intercompany/)).toBeInTheDocument()
@@ -46,6 +48,12 @@ describe('splitHeadline', () => {
     })
     expect(splitHeadline('**Revenue rose. Growth came from retail.**')?.headline).toBe(
       '**Revenue rose. Growth came from retail.**',
+    )
+    expect(splitHeadline('Revenue in the U.S. rose 6%. Wholesale fell.')?.headline).toBe(
+      'Revenue in the U.S. rose 6%.',
+    )
+    expect(splitHeadline('*Revenue rose. Growth came from retail.*')?.headline).toBe(
+      '*Revenue rose. Growth came from retail.*',
     )
     expect(splitHeadline('Revenue was €4.82M.\n- Retail grew')?.rest).toBe('- Retail grew')
   })
