@@ -2378,6 +2378,12 @@ async def save_agent_as_template(
     group_ids = [g for g in (payload.group_ids or []) if g]
     if payload.access == "everyone" and EVERYONE_TARGET_ID not in group_ids:
         group_ids.append(EVERYONE_TARGET_ID)
+    if EVERYONE_TARGET_ID in group_ids:
+        from app.auth.critical_actions import SHARE_WITH_EVERYONE, require_person_ok
+
+        await run_in_threadpool(
+            require_person_ok, request, user, what=SHARE_WITH_EVERYONE, resource=f"agent_template:{agent_id}"
+        )
     admin = is_user_admin(user["id"], conn)
     if set(group_ids) - shareable_group_ids(user["id"], is_admin=admin):
         raise _err(403, "group_not_shareable", "you cannot share into one of those groups")

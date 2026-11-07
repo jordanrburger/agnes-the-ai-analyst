@@ -837,8 +837,22 @@ class TagsUpdate(BaseModel):
     remove: list[str] = Field(default_factory=list, max_length=100)
 
 
+def _guard_widening(
+    request: Request, user: Any, *, visibility: str | None, audience: str | None, current: dict
+) -> None:
+    from app.auth.critical_actions import MAKE_PUBLIC, SHARE_WITH_EVERYONE, require_person_ok
+
+    resource = f"artifact:{current.get('id') or 'new'}"
+    if visibility == "public" and current.get("visibility") != "public":
+        require_person_ok(request, user, what=MAKE_PUBLIC, resource=resource)
+    elif audience == "everyone" and current.get("instance_audience") != "everyone":
+        require_person_ok(request, user, what=SHARE_WITH_EVERYONE, resource=resource)
+
+
 @router.post("", status_code=201, response_model=ArtifactOut, response_model_exclude_unset=True)
-def create_artifact(body: ArtifactCreate, user: Any = Depends(get_current_user), svc: Any = Depends(_service)) -> dict:
+def create_artifact(
+    body: ArtifactCreate, request: Request, user: Any = Depends(get_current_user), svc: Any = Depends(_service)
+) -> dict:
     from app.auth.session_principal import AgentPrincipal
 
     # Of the restricted principals only an agent publishes: it has an
@@ -848,6 +862,13 @@ def create_artifact(body: ArtifactCreate, user: Any = Depends(get_current_user),
     if not isinstance(user, AgentPrincipal):
         pub_access.require_person(user)
     cfg = artifacts_config()
+    _guard_widening(
+        request,
+        user,
+        visibility=body.visibility or cfg["default_visibility"],
+        audience=body.instance_audience,
+        current={},
+    )
     actor = _actor(user)
     content = None
     design_system = RefChange.from_request(body.model_fields_set, "design_system", body.design_system)
@@ -990,9 +1011,10 @@ def clear_cover(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service
 
 @router.patch("/{artifact_id}", response_model=ArtifactOut, response_model_exclude_unset=True)
 def update_artifact_settings(
-    body: SettingsUpdate, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)
+    body: SettingsUpdate, request: Request, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)
 ) -> dict:
     user, pub, level = ctx
+    _guard_widening(request, user, visibility=None, audience=body.instance_audience, current=pub)
     fields = body.fields()
     try:
         updated = svc.update_settings(actor=_actor(user, level=level), artifact_id=pub["id"], **fields)
@@ -1003,8 +1025,11 @@ def update_artifact_settings(
 
 
 @router.put("/{artifact_id}/visibility", response_model=ArtifactOut, response_model_exclude_unset=True)
-def set_visibility(body: VisibilityUpdate, ctx: Any = Depends(_require_owner), svc: Any = Depends(_service)) -> dict:
+def set_visibility(
+    body: VisibilityUpdate, request: Request, ctx: Any = Depends(_require_owner), svc: Any = Depends(_service)
+) -> dict:
     user, pub, level = ctx
+    _guard_widening(request, user, visibility=body.visibility, audience=None, current=pub)
     try:
         updated = svc.set_visibility(
             actor=_actor(user, level=level), artifact_id=pub["id"], visibility=body.visibility, password=body.password

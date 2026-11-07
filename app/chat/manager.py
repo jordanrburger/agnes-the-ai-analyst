@@ -25,6 +25,7 @@ from uuid import uuid4
 # `runner` is imported for the stdin-protocol constants it defines (the
 # UNATTENDED approval decision) — it is stdlib-only at import time and does
 # not import back into this module.
+from app.auth import critical_actions
 from app.chat import (
     agent_job_turns,
     agent_profile,
@@ -8311,6 +8312,7 @@ class ChatManager:
                 _apply_unpaired_approval(live.unpaired_approvals, frame)
             if ftype == "done":
                 frame["completion"] = self._done_completion(frame, live)
+                await asyncio.to_thread(critical_actions.revoke_person_ok, live.chat_id)
             self._observe_turn_start_latency(live, frame, arrived)
             await self._broadcast(live, frame)
             # Accumulate in-flight turn frames for mid-turn replay and partial
@@ -8328,7 +8330,7 @@ class ChatManager:
                 live.turn_buffer.append(frame)
             elif ftype == "approval_resolved":
                 retired_request = live.pending_approvals.pop(frame.get("request_id"), None)
-                live.critical_approvals.discard(frame.get("request_id"))
+                await self._note_critical_decision(live, frame)
                 if is_action_mode_session(live) and frame.get("request_id"):
                     await asyncio.to_thread(
                         action_dispatch.note_runner_resolution,
@@ -10951,6 +10953,14 @@ class ChatManager:
             critical = True
         if critical:
             live.critical_approvals.add(request_id)
+
+    async def _note_critical_decision(self, live: LiveSession, frame: dict) -> None:
+        request_id = frame.get("request_id")
+        if request_id not in live.critical_approvals:
+            return
+        live.critical_approvals.discard(request_id)
+        if frame.get("decision") in ("allow", "allow_session"):
+            await asyncio.to_thread(critical_actions.grant_person_ok, live.chat_id)
 
     def _level_actor(self, live: LiveSession) -> str | None:
         return self._turn_actor_email(live, live.turn_sender_email)

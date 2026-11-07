@@ -6,7 +6,7 @@ import re
 from datetime import datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Header, Path, Query, Response
+from fastapi import APIRouter, Depends, Header, Path, Query, Request, Response
 from fastapi.responses import JSONResponse
 
 from app.api import wallet_purchases
@@ -26,6 +26,7 @@ from app.api.wallet_access_models import (
 from app.api.wallet_caller import WalletCaller, resolve_wallet_caller
 from app.api.wallet_purchases import PurchaseQuoteView, WalletError
 from app.auth.access import WALLET_READ_IDS, has_resource_access, require_wallet_spending_enabled
+from app.auth.critical_actions import SHARE_WITH_EVERYONE, require_person_ok
 from app.auth.dependencies import get_current_user
 from app.cursor import MAX_OFFSET
 from app.resource_types import ResourceType
@@ -146,7 +147,9 @@ _BUY_RESPONSES: dict[int | str, dict[str, Any]] = {
 async def create_access(
     body: BuyAccessBody,
     response: Response,
+    http_request: Request,
     caller: WalletCaller = Depends(resolve_wallet_caller),
+    user: dict = Depends(get_current_user),
 ):
     """Buy a Purchased Access for the calling agent from a reviewed Access Adapter (release one: `apify`),
     paid from the Agent Wallet under the agent's Spending Mandate. The credential goes to the vault and is
@@ -168,6 +171,8 @@ async def create_access(
         quote_only=body.quote_only,
     )
     resource = f"agent:{caller.agent_id}"
+    if "everyone" in body.sharing and not body.quote_only:
+        await asyncio.to_thread(require_person_ok, http_request, user, what=SHARE_WITH_EVERYONE, resource=resource)
     base = {"adapter": body.adapter, "amount_usd": body.amount_usd, "renew_access_id": body.renew_access_id}
     try:
         outcome = await buy_access(caller, request, service=wallet_purchases.wallet_service())
@@ -257,7 +262,9 @@ async def get_access(access_id: AccessIdPath, caller: WalletCaller = Depends(res
 async def put_access_sharing(
     access_id: AccessIdPath,
     body: SharingBody,
+    request: Request,
     caller: WalletCaller = Depends(resolve_wallet_caller),
+    user: dict = Depends(get_current_user),
 ):
     """Replace who may call a Purchased Access: `self` (the owner pair only), `everyone`, and
     `group:<id>` for groups the Funding User belongs to. Only a manager may change it: the buying agent
@@ -275,6 +282,8 @@ async def put_access_sharing(
     except ValueError:
         return _error(422, Refusal.invalid_sharing.value, "sharing values are self, everyone or group:<id>")
     params = {"access_id": access_id, "everyone": spec.everyone, "group_ids": sorted(spec.group_ids)}
+    if spec.everyone and not access.get("share_everyone"):
+        await asyncio.to_thread(require_person_ok, request, user, what=SHARE_WITH_EVERYONE, resource=resource)
     try:
         await asyncio.to_thread(set_sharing, access_id, spec, caller)
     except WalletRefused as exc:

@@ -428,6 +428,36 @@ def test_collection_share_cycles_private_shared_workspace(seeded_app):
     assert r.json()["group_ids"] == []
 
 
+def test_a_sandbox_credential_shares_with_everyone_only_with_the_persons_ok(seeded_app, monkeypatch):
+    from app.auth import critical_actions
+    from app.auth.access import mint_session_jwt
+    from app.chat import approval_level
+    from app.chat.types import Surface
+    from src.grant_scopes import EVERYONE_TARGET_ID
+    from src.repositories import chat_session_repo
+
+    monkeypatch.setattr(approval_level, "enabled", lambda: True)
+    c = seeded_app["client"]
+    tok = seeded_app["admin_token"]
+    col = _create_collection(seeded_app, "Sandbox Share", tok)
+    session = chat_session_repo().create_session(user_email="admin@test.com", surface=Surface.WEB)
+    sandbox = _auth(mint_session_jwt("admin@test.com", session.id))
+    url = f"/api/sharing/collection/{col['id']}"
+    everyone = {"group_ids": [EVERYONE_TARGET_ID]}
+
+    refused = c.put(url, json=everyone, headers=sandbox)
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["detail"]["code"] == "person_approval_required"
+    assert c.get(url, headers=_auth(tok)).json()["visibility"] == "private"
+
+    critical_actions.grant_person_ok(session.id)
+    assert c.put(url, json=everyone, headers=sandbox).json()["visibility"] == "workspace"
+
+    assert c.put(url, json={"group_ids": []}, headers=_auth(tok)).json()["visibility"] == "private"
+    assert c.put(url, json=everyone, headers=sandbox).status_code == 403
+    assert c.put(url, json=everyone, headers=_auth(tok)).json()["visibility"] == "workspace"
+
+
 def test_share_is_idempotent(seeded_app):
     c = seeded_app["client"]
     tok = seeded_app["admin_token"]

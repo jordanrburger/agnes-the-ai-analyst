@@ -46,12 +46,13 @@ from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.engine import Connection
 from starlette.concurrency import run_in_threadpool
 
 from app.auth.access import is_user_admin
+from app.auth.critical_actions import SHARE_WITH_EVERYONE, require_person_ok
 from app.auth.dependencies import get_current_user
 from app.auth.super_admin import user_reaches_private_content
 from app.services.journey import mark_journey
@@ -1301,6 +1302,15 @@ def _locked_validate_and_write_shares(
         )
 
 
+def _widens_to_everyone(resource_type: str, resource_id: str, payload: SetSharesRequest) -> bool:
+    from src.grant_scopes import carrier_group_id
+
+    wanted = {*(payload.group_ids or []), *(payload.levels or {})}
+    if not wanted & ({EVERYONE_TARGET_ID, carrier_group_id()} - {None}):
+        return False
+    return EVERYONE_TARGET_ID not in current_share_group_ids(resource_type, resource_id)
+
+
 @router.put("/{resource_type}/{resource_id}", response_model=ShareStateResponse)
 async def put_share_state(
     resource_type: str,
@@ -1308,6 +1318,7 @@ async def put_share_state(
     payload: SetSharesRequest,
     response: Response,
     background: BackgroundTasks,
+    request: Request,
     user: dict = Depends(get_current_user),
 ):
     """Set which groups a Library item is shared with (idempotent).
@@ -1325,6 +1336,10 @@ async def put_share_state(
     ``confirm_broad_share: true`` first — see ``_guard_data_app_broad_share``.
     """
     _require_owned(resource_type, resource_id, user)
+    if await run_in_threadpool(_widens_to_everyone, resource_type, resource_id, payload):
+        await run_in_threadpool(
+            require_person_ok, request, user, what=SHARE_WITH_EVERYONE, resource=f"{resource_type}:{resource_id}"
+        )
     if resource_type != "artifact" and payload.users:
         raise HTTPException(status_code=422, detail="users_not_supported_for_resource_type")
     admin = is_user_admin(user["id"])
