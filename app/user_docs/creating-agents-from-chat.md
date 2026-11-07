@@ -41,12 +41,12 @@ limits and internet access, the runtime and answer review, triggers, the tools
 it may use in unattended runs, who it is shared with, its spending budget,
 voice calls, how much it may do without asking you, pausing or resuming it,
 and making a copy, saving it as a template or deleting it. Sharing with more
-people, a spending budget, a trigger, internet access, a higher limit, a new
-unattended tool and deleting always wait for **Apply change**. A new trigger's
+people, a spending budget, a trigger, internet access, a higher limit, a change
+to unattended tools and deleting always wait for **Apply change**. A new trigger's
 address and secret appear once on the card after you apply it.
 
 The agent never asks you to type a password or token in the chat. To give it
-its own token for a connection, a Git token, a new agent token or a new
+its own token for a connection, a Git token, a new agent token or a change
 trigger secret, it shows a card with **Open secure form**: what you type there
 goes straight to Agnes, never into the chat.
 

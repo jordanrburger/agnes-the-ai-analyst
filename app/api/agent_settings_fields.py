@@ -537,7 +537,7 @@ def _action_apply(agent: dict[str, Any], value: str | None, ctx: Ctx) -> None:
     agent_id = str(agent["id"])
     if value == "duplicate":
         copy = asyncio.run(duplicate_agent(agent_id, ctx.owner, ctx.conn))
-        ctx.reveals.append({"label": f"Copy: {copy['name']}", "url": f"/agents/build?open={copy['id']}"})
+        ctx.reveals.append({"label": f"Copy: {copy.name}", "url": f"/agents/build?open={copy.id}"})
     elif value == "save_as_template":
         if ctx.request is None:
             raise NotAvailable("lifecycle")

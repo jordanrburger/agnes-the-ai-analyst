@@ -170,3 +170,25 @@ def test_a_failed_apply_restores_what_it_already_changed(settings_world, monkeyp
     with pytest.raises(RuntimeError):
         _chat(world, _live_turn(world), "post", PATH, json={"patch": patch})
     assert _agent(world)["name"] == "Biller"
+
+
+def test_delete_waits_for_the_owner_and_a_copy_cannot_be_undone(settings_world):
+    world = settings_world
+    session = _live_turn(world)
+    deleting = _chat(world, session, "post", PATH, json={"patch": {"lifecycle": "delete"}})
+    assert deleting.status_code == 201, deleting.text
+    assert deleting.json()["status"] == "pending" and deleting.json()["reason"]
+    assert _agent(world)["deleted_at"] is None
+    copied = _chat(world, session, "post", PATH, json={"patch": {"lifecycle": "duplicate"}})
+    assert copied.status_code == 201, copied.text
+    body = copied.json()
+    assert body["status"] == "applied" and body["undoable"] is False
+    assert body["revealed"] and not any(item.get("secret") for item in body["revealed"])
+    undo = _chat(world, session, "post", f"{PATH}/{body['id']}/undo-in-chat")
+    assert undo.status_code == 409 and undo.json()["detail"]["code"] == "change_not_undoable"
+
+
+def test_unattended_tools_change_only_in_the_owners_live_turn(settings_world):
+    world = settings_world
+    refused = _chat(world, _scheduled(world), "post", PATH, json={"patch": {"unattended_tools": ["agnes:query"]}})
+    assert refused.status_code == 403 and refused.json()["detail"]["code"] == "human_turn_required"

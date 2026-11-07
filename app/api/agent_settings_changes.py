@@ -614,8 +614,6 @@ def record_change(
     ctx: Ctx,
 ) -> dict[str, Any]:
     owner_id = str(owner["id"])
-    if not human and "unattended_tools" in values:
-        raise _err(403, "human_turn_required")
     if not human or is_critical(values, current) or _stops_this_turn(values, agent, session_id):
         return propose_change(
             agent=agent, owner_id=owner_id, session_id=session_id, values=values, current=current, human=human
@@ -694,6 +692,9 @@ def change_agent_settings(
     owner = _owner(owner_id)
     session = chat_session_repo().get_session(session_id)
     agent = _target_agent(body.agent_id or str(getattr(session, "agent_id", None) or ""), owner_id)
+    human = _human_turn(session_id, owner)
+    if not human and "unattended_tools" in body.patch.model_fields_set:
+        raise _err(403, "human_turn_required")
     current = current_settings(agent, owner_id)
     values, ignored = plan_patch(body.patch, current, owner, agent)
     if "instructions" in body.patch.model_fields_set and "instructions" in values:
@@ -708,7 +709,7 @@ def change_agent_settings(
         session_id=session_id,
         values=values,
         current=current,
-        human=_human_turn(session_id, owner),
+        human=human,
         ctx=ctx,
     )
     return change_view(row, agent, ignored, _not_secret(ctx.reveals))
