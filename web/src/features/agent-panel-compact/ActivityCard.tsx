@@ -7,6 +7,7 @@ import { isRecipient, type AgentIndexRow } from '../agents-list/model'
 import { RunsIndex } from '../agent-conversation/RunsIndex'
 import { runFacets, type IndexRun } from '../agent-conversation/runIndex'
 import { CardFailed } from './CardFailed'
+import { REFRESH_MS } from './model'
 import { PanelCard } from './PanelCard'
 
 const FIRST_PAGE: string | undefined = undefined
@@ -32,6 +33,7 @@ export function ActivityCard({
     initialPageParam: FIRST_PAGE,
     getNextPageParam: (last) => (last.has_more ? (last.next_cursor ?? undefined) : undefined),
     enabled: Boolean(slug),
+    refetchInterval: REFRESH_MS,
     retry: false,
   })
   const runs: IndexRun[] = history.data?.pages.flatMap((p) => p.data) ?? []

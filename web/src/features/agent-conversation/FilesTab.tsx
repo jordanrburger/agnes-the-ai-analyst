@@ -83,6 +83,7 @@ export function useConversationFiles(
     queryKey: ['agent-panel-live-session', agent.id],
     queryFn: () => conversationApi.list(agent.id),
     enabled: !sessionId,
+    refetchInterval: refreshMs,
     retry: false,
   })
   const session = sessionId ?? live.data?.live_session_id ?? null

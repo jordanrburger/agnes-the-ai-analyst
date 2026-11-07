@@ -20,7 +20,7 @@ from app.instance_config import get_compact_agent_panel_enabled, get_value
 from app.resource_types import ResourceType
 from src.audit_helpers import log_safe
 from src.repositories import users_repo, wallet_finance_repo, wallet_repo
-from src.repositories.wallet_finance_pg import InvalidFinanceQuery, MandateFilter
+from src.repositories.wallet_finance_pg import MAX_PAGE, InvalidFinanceQuery, MandateFilter
 from src.repositories.wallet_pg import AllowanceChanged, FreezeReasonRequired
 from src.wallet.control_audit import ControlAudit, ControlAuditFailed, control_state
 from src.wallet.cursor import InvalidCursor, decode_cursor, encode_cursor, filters_hash
@@ -614,27 +614,28 @@ def list_mandates(
     if mandate_id:
         filters["id"] = mandate_id
     views = with_spenders([mandate_view(r) for r in repo.list_mandates(**filters)[:limit]])
-    return _with_usage(views, user["id"], agent_id) if usage and get_compact_agent_panel_enabled() else views
+    return _with_usage(views, user["id"]) if usage and get_compact_agent_panel_enabled() else views
 
 
-def _usage_rows(user_id: str, agent_id: str | None, wanted: set[str]) -> dict[str, dict]:
+def _usage_rows(user_id: str, wanted: set[str]) -> dict[str, dict]:
     finance = wallet_finance_repo()
     now = datetime.now(UTC)
+    ids = sorted(wanted)
     found: dict[str, dict] = {}
-    after = None
-    while True:
-        page = finance.mandate_page(MandateFilter(user_id=user_id, agent_id=agent_id), now=now, after=after, limit=200)
-        found.update({r["id"]: r for r in page.rows if r["id"] in wanted})
-        if wanted <= found.keys() or page.next_after is None:
-            return found
-        after = page.next_after
+    for start in range(0, len(ids), MAX_PAGE):
+        chunk = tuple(ids[start : start + MAX_PAGE])
+        page = finance.mandate_page(
+            MandateFilter(user_id=user_id, mandate_ids=chunk), now=now, after=None, limit=len(chunk)
+        )
+        found.update({r["id"]: r for r in page.rows})
+    return found
 
 
-def _with_usage(views: list[dict], user_id: str, agent_id: str | None) -> list[dict]:
+def _with_usage(views: list[dict], user_id: str) -> list[dict]:
     wanted = {v["id"] for v in views if v["funding_user_id"] == user_id}
     if not wanted:
         return views
-    usage = _usage_rows(user_id, agent_id, wanted)
+    usage = _usage_rows(user_id, wanted)
     return [
         {
             **v,

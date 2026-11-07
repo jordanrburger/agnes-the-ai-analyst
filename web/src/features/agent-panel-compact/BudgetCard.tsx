@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { ApiError } from '../../api/errors'
 import type { CompactPanelApi } from './api'
 import { CardFailed } from './CardFailed'
-import { budgetFigures } from './model'
+import { budgetFigures, REFRESH_MS } from './model'
 import { PanelCard } from './PanelCard'
 
 const walletAbsent = (error: unknown) =>
@@ -13,6 +13,7 @@ export function BudgetCard({ api, agentId }: { api: CompactPanelApi; agentId: st
   const budgets = useQuery({
     queryKey: ['agent-panel-budgets', agentId],
     queryFn: () => api.budgets(agentId),
+    refetchInterval: REFRESH_MS,
     retry: false,
   })
   const shown = budgets.data ?? []

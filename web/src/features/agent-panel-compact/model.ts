@@ -15,6 +15,8 @@ const CARDS_KEY = 'agnes:agent-panel-cards'
 
 export const COMPACT_DOCK_QUERY = '(min-width: 1024px)'
 
+export const REFRESH_MS = 30_000
+
 const CARD_KEYS: readonly CardKey[] = [
   'works',
   'activity',

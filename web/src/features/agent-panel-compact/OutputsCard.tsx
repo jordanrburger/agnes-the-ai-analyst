@@ -1,9 +1,8 @@
 import type { AgentIndexRow } from '../agents-list/model'
 import { FilesTab, outputCount, useConversationFiles } from '../agent-conversation/FilesTab'
 import type { PanelConversation, PanelFileAction } from '../agent-conversation/model'
+import { REFRESH_MS } from './model'
 import { PanelCard } from './PanelCard'
-
-const REFRESH_MS = 30_000
 
 export function OutputsCard({
   agent,
