@@ -16,7 +16,7 @@ import { DataAppNotes } from './DataAppNotes'
 import { linkArtifactIds } from './sources'
 import { AnswerMarkdown } from './AnswerMarkdown'
 import { AnswerCardBody } from './AnswerCardBody'
-import { cardOf } from './answerCard'
+import { cardOf, linkBulletSources } from './answerCard'
 import { ArtifactCard } from './ArtifactCard'
 import { chipFilesOf, FileChips, type FileChipsContext } from './FileChips'
 import { artifactResultOf } from './artifactResult'
@@ -215,13 +215,21 @@ export const AssistantMessage = ({
                   card={card}
                   text={linkArtifactIds(segment.text, claims)}
                   chooser={identity.name}
+                  claims={claims}
+                  citations={citations}
+                  anchor={message.id}
                 />
               )
             }
             return (
               <div key={segment.key} data-answer-text>
                 <AnswerMarkdown
-                  text={live ? segment.text : linkArtifactIds(segment.text, claims)}
+                  text={
+                    linkBulletSources(
+                      live ? segment.text : linkArtifactIds(segment.text, claims),
+                      [],
+                    ).markdown
+                  }
                   streaming={live && index === segments.length - 1}
                   rawSvg
                 />

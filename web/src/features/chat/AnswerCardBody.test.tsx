@@ -1,8 +1,9 @@
 import { TooltipProvider } from '@keboola/design'
 import { render, screen, within } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it, vi } from 'vitest'
 import { AnswerCardBody } from './AnswerCardBody'
-import type { AnswerCardData } from './answerCard'
+import { linkBulletSources, type AnswerCardData } from './answerCard'
 
 const card: AnswerCardData = {
   label: 'Net revenue',
@@ -17,22 +18,33 @@ const card: AnswerCardData = {
   data_as_of: null,
 }
 
-const renderBody = (text: string, headline: string | null) =>
+const claims = [{ kind: 'table' as const, ref: 'crm_opportunities', verified: true }]
+
+const renderBody = (text: string, headline: string | null, onOpen = vi.fn()) => {
   render(
     <TooltipProvider>
-      <AnswerCardBody card={{ ...card, headline }} text={text} chooser="Agnes" />
+      <AnswerCardBody
+        card={{ ...card, headline }}
+        text={text}
+        chooser="Agnes"
+        claims={claims}
+        citations={{ onOpen }}
+        anchor="m1"
+      />
     </TooltipProvider>,
   )
+  return onOpen
+}
 
-const ANSWER =
-  'Revenue was €4.82M in Q3 2026, up 6% on Q2.\n\n- Retail drove the growth\n- Wholesale fell'
+const HEADLINE = 'Revenue was €4.82M in Q3 2026, up 6% on Q2.'
+const ANSWER = `${HEADLINE}\n\n- Retail drove the growth [source: crm_opportunities]\n- Wholesale fell [source: nowhere]`
 
 describe('AnswerCardBody', () => {
   it('shows the answer, the number tile, the bullets and what it is based on', () => {
-    renderBody(ANSWER, 'Revenue was €4.82M in Q3 2026, up 6% on Q2.')
+    renderBody(ANSWER, HEADLINE)
 
     const answer = screen.getByText(/Revenue was/)
-    const bullet = screen.getByText('Retail drove the growth')
+    const bullet = screen.getByText(/Retail drove the growth/)
     expect(answer.compareDocumentPosition(bullet) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(within(screen.getByRole('article')).getByText('€4.82M')).toBeInTheDocument()
     const basedOn = screen.getByRole('region', { name: 'Based on' })
@@ -40,12 +52,21 @@ describe('AnswerCardBody', () => {
     expect(within(basedOn).getByText(/without intercompany/)).toBeInTheDocument()
   })
 
+  it('opens the claim a bullet cites and drops a citation with no claim', async () => {
+    const onOpen = renderBody(ANSWER, HEADLINE)
+
+    await userEvent.click(screen.getByRole('link', { name: 'crm_opportunities' }))
+
+    expect(onOpen).toHaveBeenCalledWith(claims[0], expect.any(String))
+    expect(screen.getByText('Wholesale fell')).toBeInTheDocument()
+    expect(screen.queryByText(/nowhere/)).not.toBeInTheDocument()
+  })
+
   it.each([null, 'A sentence the answer does not start with.', 'Revenue was €4.82M'])(
     'shows the whole answer once when the headline is %s',
     (headline) => {
       renderBody(ANSWER, headline)
 
-      expect(screen.getByText(/Revenue was €4.82M in Q3 2026/)).toBeInTheDocument()
       expect(screen.getAllByText(/Revenue was €4.82M in Q3 2026/)).toHaveLength(1)
       expect(screen.getByText('Wholesale fell')).toBeInTheDocument()
     },
@@ -61,5 +82,20 @@ describe('AnswerCardBody', () => {
     const tile = within(screen.getByRole('article')).getByText('€4.82M')
     const first = screen.getByText(/^(Revenue was|There were)/)
     expect(first.compareDocumentPosition(tile) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+})
+
+describe('linkBulletSources', () => {
+  const orders = [{ kind: 'table' as const, ref: 'orders', verified: true }]
+
+  it('cites the claim, keeps trailing notes, and leaves code fences untouched', () => {
+    const linked = linkBulletSources('- Sales rose [source: orders] [estimated]', orders)
+    expect(linked.cited).toEqual(orders)
+    expect(linked.markdown).toMatch(/^- Sales rose .*\[estimated\]$/)
+    expect(linkBulletSources('- Sales rose [source: nowhere] [estimated]', orders).markdown).toBe(
+      '- Sales rose [estimated]',
+    )
+    const fenced = '```\n~~~\n- x [source: orders]\n```'
+    expect(linkBulletSources(fenced, orders)).toEqual({ markdown: fenced, cited: [] })
   })
 })
