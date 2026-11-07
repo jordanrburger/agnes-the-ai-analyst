@@ -13,10 +13,14 @@ describe('refetch backoff', () => {
   })
 
   it('does not poll when polling is off', () => {
-    expect(pollEvery(false)({ state: { errorUpdateCount: 3 } })).toBe(false)
+    expect(pollEvery(false)({ state: { status: 'error', errorUpdateCount: 3 } })).toBe(false)
   })
 
   it('polls slower for a query that keeps failing', () => {
-    expect(pollEvery(30_000)({ state: { errorUpdateCount: 2 } })).toBe(120_000)
+    expect(pollEvery(30_000)({ state: { status: 'error', errorUpdateCount: 2 } })).toBe(120_000)
+  })
+
+  it('returns to the base interval once a request succeeds again', () => {
+    expect(pollEvery(30_000)({ state: { status: 'success', errorUpdateCount: 2 } })).toBe(30_000)
   })
 })
