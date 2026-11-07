@@ -44,6 +44,7 @@ from src.agent_runs import (
     SUPERSEDED_BY,
     TERMINAL_STATUSES,
     WAIT_YIELD,
+    WAIT_YIELD_KEY,
     with_wait_marker,
 )
 from src.product_events.emit import record_agent_run
@@ -322,6 +323,8 @@ def close_run_on(
         is not None
     )
 
+
+NOT_WAITING_SQL = f"COALESCE(CAST(outcome_json AS JSONB) ->> '{WAIT_YIELD_KEY}', '') <> '{WAIT_YIELD}'"
 
 _FENCE_ERROR_CODES = frozenset({"engine_error", "turn_failed", "no_answer", "task_yielded"})
 _FENCE_JOB_ERROR_PREFIXES = ("engine_error:", "turn_failed:", "task_yielded:")
@@ -1706,7 +1709,7 @@ class AgentRunsPgRepository:
                         "PARTITION BY trigger_ref ORDER BY finished_at DESC, id DESC) AS rn "
                         "FROM agent_runs "
                         "WHERE trigger_kind = :trigger_kind AND trigger_ref IN :refs "
-                        "AND status = 'succeeded' AND finished_at IS NOT NULL"
+                        f"AND status = 'succeeded' AND finished_at IS NOT NULL AND {NOT_WAITING_SQL}"
                         ") ranked WHERE rn <= :per ORDER BY trigger_ref, rn"
                     ).bindparams(sa.bindparam("refs", expanding=True)),
                     {"trigger_kind": trigger_kind, "refs": refs, "per": per},
@@ -1800,7 +1803,10 @@ class AgentRunsPgRepository:
         return [d for d in (_decode(r) for r in rows) if d is not None]
 
     def count_succeeded_since(self, since: datetime, owner_user_id: str | None = None) -> int:
-        where = "status = 'succeeded' AND report_kind IS DISTINCT FROM 'question' AND finished_at >= :since"
+        where = (
+            "status = 'succeeded' AND report_kind IS DISTINCT FROM 'question' AND finished_at >= :since "
+            f"AND {NOT_WAITING_SQL}"
+        )
         params: dict[str, Any] = {"since": since}
         if owner_user_id is not None:
             where += " AND owner_user_id = :o"

@@ -594,8 +594,9 @@ def test_a_run_that_delivered_its_result_is_not_recorded_as_failed(world):
 
 
 def test_a_run_that_yielded_to_wait_is_not_recorded_as_failed_and_reads_as_waiting(world):
-    from src.agent_runs import end_reason
+    from src.agent_runs import TASK_STILL_WAITING, end_reason
     from src.agent_tasks.commands import wait_task
+    from src.repositories import agent_tasks_repo
 
     run_id, task = _hold(world)
     wait_task(run_id=run_id, caller_user_id=OWNER_ID, until="2h", note="Waiting for Finance Desk")
@@ -607,6 +608,18 @@ def test_a_run_that_yielded_to_wait_is_not_recorded_as_failed_and_reads_as_waiti
     assert row["report_kind"] == "none"
     assert end_reason(row) == "task_waiting"
     assert _task_state(world, task["task_id"]) == "queued"
+    tasks = agent_tasks_repo()
+    assert tasks.still_waiting_runs([run_id]) == {run_id}
+    assert world.runs.count_succeeded_since(datetime(2026, 1, 1, tzinfo=UTC)) == 0
+
+    _run(
+        world,
+        "UPDATE agent_tasks SET state = 'running', dispatch_generation = dispatch_generation + 1 WHERE id = :t",
+        t=task["task_id"],
+    )
+
+    assert tasks.still_waiting_runs([run_id]) == set()
+    assert end_reason({**row, TASK_STILL_WAITING: False}) == "completed"
 
 
 def test_a_run_that_did_not_yield_still_fails_on_an_engine_error(world):

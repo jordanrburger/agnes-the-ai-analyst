@@ -133,6 +133,7 @@ from src import transcript_parts
 from src.agent_runs import (
     ACTIVE_STATUSES,
     RUN_STATUSES,
+    TASK_STILL_WAITING,
     TERMINAL_STATUSES,
     TRIGGER_KINDS,
     asks_owner,
@@ -147,6 +148,7 @@ from src.agent_runs import (
     summarize_answer,
     unattended_denial_outcome,
     unattended_denied_tool,
+    yielded_to_wait,
 )
 from src.agent_tool_preflight import SNAPSHOT_KEYS, ToolsetOut, resolve_agent_toolset
 from src.audit_helpers import log_safe
@@ -1542,6 +1544,24 @@ async def _conversation_links(user: Any, rows: list[dict[str, Any]]) -> Conversa
     )
 
 
+async def _enrich_run_waits(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    waited = [str(row["id"]) for row in rows if yielded_to_wait(row)]
+    if not waited:
+        return rows
+    from src.repositories import agent_tasks_repo
+
+    try:
+        waiting = await asyncio.to_thread(agent_tasks_repo().still_waiting_runs, waited)
+    except Exception:
+        logger.warning("agent runs: could not read which waiting tasks still wait", exc_info=True)
+        return rows
+    return [{**row, TASK_STILL_WAITING: str(row["id"]) in waiting} if str(row["id"]) in waited else row for row in rows]
+
+
+async def _enrich_runs(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return await _enrich_run_waits(await _enrich_run_costs(rows))
+
+
 async def _enrich_run_costs(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     from src.routed_usage import routed_run_usage
 
@@ -1978,7 +1998,7 @@ async def list_agent_runs(
         before_id=before_id,
     )
     has_more = len(rows) > page_size
-    rows = await _enrich_run_costs(rows[:page_size])
+    rows = await _enrich_runs(rows[:page_size])
     links = await _conversation_links(principal.user, rows)
     sees_all = _caller_sees_all_runs(principal, conn)
     touched = session_audience.repository_touched_ids([str(r["session_id"]) for r in rows if r.get("session_id")])
@@ -2029,7 +2049,7 @@ async def get_agent_run(
     anyone else's run they are `null` and `content_withheld` is true.
     """
     row = _load_own_run(principal.agent, run_id)
-    row = (await _enrich_run_costs([row]))[0]
+    row = (await _enrich_runs([row]))[0]
     links = await _conversation_links(principal.user, [row])
     viewer = run_viewer(principal.user, is_user_admin(principal.user["id"], conn), request)
     if not viewer.cancel_enabled:
@@ -2287,7 +2307,7 @@ async def acknowledge_agent_run(
             by_user_id=str(principal.user["id"]),
         )
     acknowledged = _load_own_run(principal.agent, run_id)
-    acknowledged = (await _enrich_run_costs([acknowledged]))[0]
+    acknowledged = (await _enrich_runs([acknowledged]))[0]
     return _serialize_run(acknowledged, await _conversation_links(principal.user, [acknowledged]))
 
 
@@ -2599,7 +2619,7 @@ async def record_agent_run_outcome(
     )
 
     updated = _load_own_run(agent, run_id)
-    updated = (await _enrich_run_costs([updated]))[0]
+    updated = (await _enrich_runs([updated]))[0]
     return {
         **_serialize_run(updated, await _conversation_links(principal.user, [updated])),
         "outcome": updated.get("outcome_json"),
@@ -2623,7 +2643,7 @@ async def list_agent_run_attention(
         raise HTTPException(status_code=403, detail={"code": "session_required"})
     repo = agent_runs_repo()
     rows = repo.list_attention_for_owner(user["id"], limit=limit)
-    rows = await _enrich_run_costs(rows)
+    rows = await _enrich_runs(rows)
     links = await _conversation_links(user, rows)
     return {"count": repo.count_attention_for_owner(user["id"]), "data": [_serialize_run(r, links) for r in rows]}
 
@@ -2666,7 +2686,7 @@ async def list_recent_agent_runs(
     rows = await asyncio.to_thread(
         lambda: agent_runs_repo().list_recent_for_owner(user["id"], since=moment, limit=limit)
     )
-    rows = await _enrich_run_costs(rows)
+    rows = await _enrich_runs(rows)
     links = await _conversation_links(user, rows)
     return {"since": moment.isoformat(), "data": [_serialize_run(r, links) for r in rows]}
 
