@@ -152,6 +152,7 @@ from src.repositories import (
     use_pg,
     user_journey_repo,
 )
+from src.repositories.agent_conversations_pg import AGENT_POST_KEY_PREFIX
 from src.request_memo import request_memo_scope
 from src.session_purge import PurgeReport, purge_chat_sessions
 from src.sharepoint_access.scope import read_scope_for_request
@@ -3523,6 +3524,7 @@ def _message_sources(
         (prior_tool_calls or []) + (m.tool_calls or []),
         (prior_tool_results or []) + (parts_to_tool_results(m.parts) or []),
         chat_id=getattr(m, "session_id", None),
+        checked=not (getattr(m, "client_msg_id", None) or "").startswith(AGENT_POST_KEY_PREFIX),
     ).to_dict()
     attach_card(sources, m.content or "", getattr(m, "created_at", None))
     attach_cant_help(sources, m.content or "")
