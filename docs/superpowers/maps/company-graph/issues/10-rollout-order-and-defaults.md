@@ -32,6 +32,13 @@ Ticket 13 is done and #6704 has merged, so instances in SharePoint document mode
 `graph_source_anchors_document_mode`, off by default. Turn it on only once #6705 is released on that instance, one instance at a
 time, by Jordan's choice. The checks before any customer still apply.
 
+**Step 1 is done on internal, without waiting for the cut.** Internal runs main's daily build, not a release tag, so it already
+carried the record route. On 6 Nov, on Jordan's ask, `graph.source_anchors`, `graph.record_route` and
+`graph.record_skills_memory` went on there. The first sweeps wrote 150 tables, 275 metrics, 1,031 artifacts, 124 skills and 25
+memory items with no errors and no LLM call. Jordan's own type map then showed 1,325 nodes and 410 edges (221 `computed_from`,
+135 `mentions`, 54 `uses`), read in about 1.6 s. The Map is on Brain, so `features.knowledge_enabled` went on too. Internal's
+narrowed `/library` page never shows the graph card. Customer instances on a release channel still wait for a cut.
+
 ## Ruling (Jordan, 4 Nov)
 
 **The checks below must pass before any customer gets the record route.** The internal instance does not wait for them,

@@ -74,3 +74,8 @@ Accepted with it as defaults:
 
 **Follow-up (5 Nov).** A reviewed merge outside the list doesn't always survive re-extraction, so
 [ticket 17](17-reviewed-decisions-survive-re-extraction.md) asks how to keep those decisions by name.
+
+**How the ruling applies to extracted nodes (7 Nov, TEAG-1538).** An organisation node extracted from documents is never merged into
+its list row automatically, because correcting the row could not undo that merge. When exactly one row matches it at `exact_core`,
+the list proposes a reviewed merge through #6288, and an admin applies it. Extracted names with no row are the names seen but not
+on the list. Automatic merging would need a new ruling from Jordan.
