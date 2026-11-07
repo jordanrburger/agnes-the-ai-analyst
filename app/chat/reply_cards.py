@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 from app.chat.sources import strip_block, strip_next_actions_block, strip_run_report_block
@@ -32,6 +32,7 @@ class Table:
     headers: tuple[str, ...]
     rows: tuple[tuple[str, ...], ...]
     align: tuple[Align, ...]
+    markdown_rows: tuple[tuple[str, ...], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -46,6 +47,7 @@ class Chart:
     kind: ChartKind
     categories: tuple[str, ...]
     series: tuple[Series, ...]
+    subtitle: str = ""
 
 
 @dataclass(frozen=True)
@@ -108,6 +110,16 @@ def streaming_safe(content: str) -> str:
     if len(fences) % 2 == 1:
         text = text[: fences[-1]]
     return text.rstrip()
+
+
+def answer_after_tools(content: str, final_segment: str) -> str:
+    segment = (final_segment or "").strip()
+    body = (content or "").rstrip()
+    if not segment or len(segment) >= len(body):
+        return content
+    if body.endswith(segment):
+        return body[len(body) - len(segment) :]
+    return content
 
 
 def build_reply_card(content: str, *, with_prompts: bool = True) -> ReplyCard:
@@ -218,11 +230,12 @@ def _parse_table(block: list[str]) -> Table | None:
     width = len(headers)
     align = tuple(_align_of(c) for c in _split_row(block[1]))
     rows: list[tuple[str, ...]] = []
+    markdown_rows: list[tuple[str, ...]] = []
     for raw in block[2:]:
-        cells = [_plain_inline(c) for c in _split_row(raw)]
-        cells = (cells + [""] * width)[:width]
-        rows.append(tuple(cells))
-    return Table(headers=headers, rows=tuple(rows), align=align)
+        cells = (_split_row(raw) + [""] * width)[:width]
+        markdown_rows.append(tuple(cells))
+        rows.append(tuple(_plain_inline(c) for c in cells))
+    return Table(headers=headers, rows=tuple(rows), align=align, markdown_rows=tuple(markdown_rows))
 
 
 def _prose_elements(prose: list[str]) -> list[Element]:
@@ -318,9 +331,11 @@ def flint_chart(body: str) -> Chart | None:
     if kind is None or not isinstance(encodings, dict):
         return None
     title = str(chart_spec.get("title") or "").strip()
+    subtitle = str(chart_spec.get("subtitle") or "").strip()
     records = [r for r in rows if isinstance(r, dict)]
     if kind == "pie":
-        return _pie_chart(title, records, encodings)
+        pie = _pie_chart(title, records, encodings)
+        return replace(pie, subtitle=subtitle) if pie is not None else None
     x = _field_name(encodings, "x")
     y = _field_name(encodings, "y")
     if not x or not y:
@@ -344,7 +359,7 @@ def flint_chart(body: str) -> Chart | None:
     if not categories or not grid:
         return None
     series = tuple(Series(name=n, values=tuple(grid.get((n, c), 0.0) for c in categories)) for n in names)
-    return Chart(title=title or y, kind=kind, categories=tuple(categories), series=series)
+    return Chart(title=title or y, kind=kind, categories=tuple(categories), series=series, subtitle=subtitle)
 
 
 def _pie_chart(title: str, records: list[dict[str, Any]], encodings: dict[str, Any]) -> Chart | None:

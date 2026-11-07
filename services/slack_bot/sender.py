@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
-from typing import Optional
 
 import httpx
 
@@ -80,7 +79,7 @@ async def send_dm_checked(slack_user_id: str, text: str) -> SlackSendResult:
 async def send_ephemeral(
     response_url: str,
     text: str,
-    blocks: Optional[list] = None,
+    blocks: list | None = None,
 ) -> None:
     """Deliver an ephemeral message to a slash command's response_url.
 
@@ -94,7 +93,7 @@ async def send_ephemeral(
         await client.post(response_url, json=payload)
 
 
-async def open_im(slack_user_id: str) -> Optional[str]:
+async def open_im(slack_user_id: str) -> str | None:
     """Resolve a user's DM channel id via conversations.open.
 
     A slash command fired in a public channel carries that channel's id,
@@ -263,3 +262,38 @@ async def send_thread_reply(channel: str, thread_ts: str, text: str) -> None:
             headers={"Authorization": f"Bearer {token}"},
             json=payload,
         )
+
+
+async def upload_image(data: bytes, *, filename: str, title: str) -> str | None:
+    token = slack_secret("SLACK_BOT_TOKEN")
+    if not token or not data:
+        return None
+    headers = {"Authorization": f"Bearer {token}"}
+    try:
+        async with httpx.AsyncClient(timeout=20) as client:
+            ticket = _json(
+                await client.post(
+                    "https://slack.com/api/files.getUploadURLExternal",
+                    headers=headers,
+                    data={"filename": filename, "length": str(len(data))},
+                )
+            )
+            if not isinstance(ticket, dict) or not ticket.get("ok"):
+                logger.warning("files.getUploadURLExternal failed: %s", _slack_error(ticket, 200))
+                return None
+            upload = await client.post(str(ticket["upload_url"]), content=data)
+            upload.raise_for_status()
+            done = _json(
+                await client.post(
+                    "https://slack.com/api/files.completeUploadExternal",
+                    headers=headers,
+                    json={"files": [{"id": ticket["file_id"], "title": title}]},
+                )
+            )
+    except httpx.HTTPError:
+        logger.warning("Slack image upload failed for %s", filename, exc_info=True)
+        return None
+    if not isinstance(done, dict) or not done.get("ok"):
+        logger.warning("files.completeUploadExternal failed: %s", _slack_error(done, 200))
+        return None
+    return str(ticket["file_id"])
