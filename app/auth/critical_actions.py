@@ -22,27 +22,37 @@ ASK_IN_WEB_UI = "Ask the person to do it in the web UI."
 _AGENT_TOKEN_TYPES = frozenset({"agent_pat", "agent_session", "co_session"})
 
 
-def _key(session_id: str) -> str:
-    return f"chat:critical_ok:{session_id}"
+def _key(session_id: str, turn_id: str) -> str:
+    return f"chat:critical_ok:{session_id}:{turn_id}"
 
 
-def grant_person_ok(session_id: str) -> None:
+def _open_turn_id(session_id: str) -> str | None:
+    from app.chat.turn_context import read_turn
+
+    turn = read_turn(session_id)
+    return turn.turn_id if turn is not None and turn.is_open() is True and turn.turn_id else None
+
+
+def grant_person_ok(session_id: str, turn_id: str) -> None:
     try:
-        coordination().permit_add(_key(session_id), ttl_s=PERSON_OK_TTL_SECONDS)
+        coordination().permit_add(_key(session_id, turn_id), ttl_s=PERSON_OK_TTL_SECONDS)
     except CoordinationUnavailable:
         logger.warning("critical action: could not record the person's OK for session %s", session_id)
 
 
-def revoke_person_ok(session_id: str) -> None:
+def revoke_person_ok(session_id: str, turn_id: str) -> None:
     try:
-        coordination().kv_delete(_key(session_id))
+        coordination().kv_delete(_key(session_id, turn_id))
     except CoordinationUnavailable:
         logger.warning("critical action: could not clear the person's OK for session %s", session_id)
 
 
-def take_person_ok(session_id: str) -> bool:
+def take_person_ok(session_id: str, turn_id: str | None = None) -> bool:
+    turn_id = turn_id or _open_turn_id(session_id)
+    if turn_id is None:
+        return False
     try:
-        return coordination().permit_take(_key(session_id))
+        return coordination().permit_take(_key(session_id, turn_id))
     except CoordinationUnavailable:
         logger.warning("critical action: no coordination backend; refusing session %s", session_id)
         return False

@@ -503,7 +503,7 @@ def test_only_a_persons_allow_on_a_critical_card_lets_the_server_through(
         await _pump_one_frame(manager, live, frame, expect_decision=False)
         assert live.pending_approvals["appr-1"]["allow_session"] is False
         await manager.deliver_approval_decision(live.chat_id, "appr-1", decision, by_person=by_person)
-        assert coordination().kv_get(f"chat:critical_ok:{live.chat_id}") == permits
+        assert coordination().kv_get(f"chat:critical_ok:{live.chat_id}:{live.turn_id}") == permits
         assert [d["decision"] for d in _approval_decisions_written(live.handle)] == [delivered]
 
     asyncio.run(_run())

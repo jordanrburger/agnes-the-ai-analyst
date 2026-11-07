@@ -432,6 +432,7 @@ def test_a_sandbox_credential_shares_with_everyone_only_with_the_persons_ok(seed
     from app.auth import critical_actions
     from app.auth.access import mint_session_jwt
     from app.chat import approval_level
+    from app.chat.turn_context import TurnRecord, publish_turn
     from app.chat.types import Surface
     from src.grant_scopes import EVERYONE_TARGET_ID
     from src.repositories import chat_session_repo
@@ -450,7 +451,10 @@ def test_a_sandbox_credential_shares_with_everyone_only_with_the_persons_ok(seed
     assert refused.json()["detail"]["code"] == "person_approval_required"
     assert c.get(url, headers=_auth(tok)).json()["visibility"] == "private"
 
-    critical_actions.grant_person_ok(session.id)
+    publish_turn(session.id, TurnRecord("t1", None, None, "2026-11-07T00:00:00+00:00", None, None, "web", "chat"))
+    critical_actions.grant_person_ok(session.id, "t0")
+    assert c.put(url, json=everyone, headers=sandbox).status_code == 403
+    critical_actions.grant_person_ok(session.id, "t1")
     assert c.put(url, json=everyone, headers=sandbox).json()["visibility"] == "workspace"
 
     assert c.put(url, json={"group_ids": []}, headers=_auth(tok)).json()["visibility"] == "private"
