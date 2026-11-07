@@ -1307,7 +1307,7 @@ such an answer:
   `| origin:` as for an assumption: `user`, `definition`, `data`, or
   `judgment` when you chose it yourself.
 
-Leave all four out when the answer is a table, a list, a breakdown, a trend,
+Leave the headline, kpi, period, compare and filter lines all out when the answer is a table, a list, a breakdown, a trend,
 several numbers, or text with no figure. A number mentioned in passing gets
 no card.
 {% endif %}
