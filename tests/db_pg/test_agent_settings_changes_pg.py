@@ -154,6 +154,24 @@ def test_new_agent_conversation_opens_with_the_setup_questions(settings_world):
     assert "```setup_choices" in messages[0].content
 
 
+def test_new_agent_opens_in_its_owners_language(settings_world):
+    from app.api.broker import _mint_identity_jwt
+    from src.repositories import chat_message_repo, user_preferences_repo
+
+    world = settings_world
+    user_preferences_repo().set_language("owner1", "cs")
+    session = _live_turn(world)
+    created = world.client.post(
+        "/api/v1/conversational-agents",
+        headers=_auth(_mint_identity_jwt(session.id)),
+        json={"key": "weekly", "name": "Týdenní reporty"},
+    )
+    assert created.status_code == 201, created.text
+    opening = chat_message_repo().list_recent_messages(created.json()["conversation_id"], limit=10)[0].content
+    assert "Ahoj, jsem **Týdenní reporty**." in opening
+    assert "- outside: Před čímkoli, co opouští Agnes" in opening
+
+
 def test_a_failed_apply_restores_what_it_already_changed(settings_world, monkeypatch):
     from app.api import agent_self_settings
 
