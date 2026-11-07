@@ -9604,6 +9604,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "OFF by default. Takes effect on the next approval card."
             ),
         },
+        "plain_approval_cards": {
+            "kind": "bool",
+            "default": _flag_default("features", "plain_approval_cards", False),
+            "hint": (
+                "Plain-language approval cards: every approval card says in one sentence what the agent wants to do, "
+                "for every tool. OFF by default. Takes effect on the next approval card."
+            ),
+        },
         "semantic_drafter_access": {
             "kind": "bool",
             "default": _flag_default("features", "semantic_drafter_access", False),

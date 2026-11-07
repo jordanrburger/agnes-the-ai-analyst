@@ -153,6 +153,12 @@ def _gate_agent_chat_setup() -> bool:
     return enabled() and _gate_agent_profiles() and _gate_agent_conversations()
 
 
+def _gate_plain_approval_cards() -> bool:
+    from app.chat.approval_plain import enabled
+
+    return enabled()
+
+
 def _gate_approval_levels() -> bool:
     from app.chat.approval_level import enabled
 
@@ -431,6 +437,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "voice_calls": _gate_voice_calls,
     "agent_chat_setup": _gate_agent_chat_setup,
     "approval_levels": _gate_approval_levels,
+    "plain_approval_cards": _gate_plain_approval_cards,
     "push_notifications": _gate_push_notifications,
     "semantic_annotations": _gate_semantic_annotations,
     "company_decisions": _gate_company_decisions,

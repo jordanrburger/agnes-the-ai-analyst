@@ -255,7 +255,7 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Agent chat keeps the work in the main column: while the agent works one progress line names the step "
             "in use and replaces itself, and finished steps collapse into one summary line with no step list or "
-            "\"Ran a command\". On the Agents page the side panel opens closed, has no Runs tab, and run details "
+            '"Ran a command". On the Agents page the side panel opens closed, has no Runs tab, and run details '
             "show in the chat; run history stays on the agent's schedules and in admin. Off: the step group and the "
             "Runs tab work as before."
         ),
@@ -291,7 +291,7 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "The shipped workspace prompt gains a \"How to answer\" section: the default chat agent leads with the "
+            'The shipped workspace prompt gains a "How to answer" section: the default chat agent leads with the '
             "answer, stays under about 120 words unless asked for detail, and drops process narration, repeated "
             "table contents and closing summaries. Agents with their own instructions get the same rule appended. "
             "Off: neither is added."
@@ -343,6 +343,26 @@ SWITCHES: tuple[Switch, ...] = (
             "stays refused by the wallet. An agent owner's tool pre-approvals also skip the card in the owner's "
             "live chats. On an agent shared with you, your own level counts. Off: every card asks as before and "
             "pre-approvals apply only to unattended runs."
+        ),
+    ),
+    Switch(
+        name="plain_approval_cards",
+        purpose="rollout",
+        issue=6777,
+        introduced="2026-11-06",
+        config_keys=("features", "plain_approval_cards"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            'Every chat approval card says in one plain sentence what the agent wants to do ("Send a Slack '
+            'message to #sales: …", "Run a command in your workspace: …"), for Agnes tools, connected MCP tools '
+            "and sandbox commands alike. A tool without its own wording gets a sentence built from its name and "
+            "up to three main arguments, each cut to 120 characters; secret-looking arguments are never quoted. "
+            "The raw call stays under Details. Off: only artifact tools get a plain sentence."
         ),
     ),
     Switch(
@@ -2657,7 +2677,6 @@ SWITCHES: tuple[Switch, ...] = (
             "document, as before, so a long price list can lose most of its rows to the output limit."
         ),
     ),
-
     Switch(
         name="extraction_facts",
         purpose="config",
