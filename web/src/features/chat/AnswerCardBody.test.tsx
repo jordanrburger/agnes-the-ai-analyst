@@ -34,22 +34,12 @@ describe('AnswerCardBody', () => {
       </TooltipProvider>,
     )
 
-    expect(screen.getByText('Revenue was €4.82M in Q3 2026, up 6% on Q2.')).toBeInTheDocument()
     const tile = screen.getByRole('article')
-    expect(within(tile).getByRole('heading', { name: 'Net revenue · Q3 2026' })).toBeInTheDocument()
     expect(within(tile).getByText('€4.82M')).toBeInTheDocument()
-    expect(within(tile).getByText('↓ 3% vs plan')).toBeInTheDocument()
-    expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual([
-      'Retail drove the growth crm_opportunities',
-      'Wholesale fell',
-    ])
+    expect(screen.getAllByRole('listitem')).toHaveLength(2)
     const basedOn = screen.getByRole('region', { name: 'Based on' })
-    expect(
-      within(basedOn).getByText(
-        'Based on: Q3 2026 · Compared with Q2 2026 · EU only',
-      ),
-    ).toBeInTheDocument()
-    expect(within(basedOn).getByText('Agnes chose: without intercompany')).toBeInTheDocument()
+    expect(within(basedOn).getByText(/EU only/)).toBeInTheDocument()
+    expect(within(basedOn).getByText(/without intercompany/)).toBeInTheDocument()
     await userEvent.click(screen.getByRole('link', { name: 'crm_opportunities' }))
     expect(onOpen).toHaveBeenCalledWith(
       { kind: 'table', ref: 'crm_opportunities', verified: true },

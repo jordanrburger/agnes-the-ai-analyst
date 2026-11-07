@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 from app.chat.sources import extract_block, normalize_origin
@@ -83,7 +84,18 @@ def card_to_dict(card: AnswerCard) -> dict[str, Any]:
     }
 
 
-def data_as_of(table_ids: list[str]) -> str | None:
+def _utc(at: datetime | str | None) -> datetime | None:
+    if isinstance(at, str):
+        try:
+            at = datetime.fromisoformat(at)
+        except ValueError:
+            return None
+    if at is None:
+        return None
+    return at if at.tzinfo else at.replace(tzinfo=UTC)
+
+
+def data_as_of(table_ids: list[str], answered_at: datetime | str | None = None) -> str | None:
     import duckdb
     from sqlalchemy.exc import SQLAlchemyError
 
@@ -91,14 +103,17 @@ def data_as_of(table_ids: list[str]) -> str | None:
 
     try:
         repo = sync_state_repo()
-        synced = [at for at in (repo.get_last_sync(table_id) for table_id in table_ids) if at is not None]
+        synced = [_utc(repo.get_last_sync(table_id)) for table_id in table_ids]
     except (SQLAlchemyError, duckdb.Error):
         logger.warning("answer card: last sync lookup failed", exc_info=True)
         return None
-    return min(synced).isoformat() if synced else None
+    bound = _utc(answered_at)
+    if not synced or any(at is None or (bound is not None and at > bound) for at in synced):
+        return None
+    return min(at for at in synced if at is not None).isoformat()
 
 
-def attach_card(sources: dict[str, Any], content: str) -> None:
+def attach_card(sources: dict[str, Any], content: str, answered_at: datetime | str | None = None) -> None:
     from app.switches import switch_value
 
     if not switch_value("answer_card"):
@@ -107,4 +122,4 @@ def attach_card(sources: dict[str, Any], content: str) -> None:
     if card is None:
         return
     tables = [c["ref"] for c in sources.get("claims", []) if c.get("kind") == "table" and c.get("verified") is True]
-    sources["card"] = {**card_to_dict(card), "data_as_of": data_as_of(tables) if tables else None}
+    sources["card"] = {**card_to_dict(card), "data_as_of": data_as_of(tables, answered_at) if tables else None}
