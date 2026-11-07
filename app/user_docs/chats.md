@@ -736,11 +736,12 @@ card instead of plain text, and it fills in while {{ brand }} writes it:
 
 - Headings, bold text and links look the way they do on the web.
 - A list of values, such as "**Total:** 1.2M", shows as labelled fields.
-- The first table of an answer is a Slack data table you can search, page
-  through and open full size. Links in it stay clickable, a signed change
-  such as "+12 %" shows as a green or red chip, and a short repeated value
-  such as a region shows as a tag. Further tables appear as aligned text, and
-  a table over 200 rows or 20 columns says how much more is in the web chat.
+- Each table of an answer is a Slack data table you can search, page through
+  and open full size. Links in it stay clickable, a change such as "+12 %" or
+  "-$40K" shows as a green or red chip, and a short repeated value such as a
+  region shows as a tag. A very large answer shows its later tables as aligned
+  text, and a table over 200 rows or 20 columns says how much more is in the
+  web chat.
 - A chart shows as a picture: bars for a ranking, a line or area for a trend,
   a ring for shares, with the chart's title above it. While the answer is
   still being written you see Slack's own chart in its place. Where the
