@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import secrets
 import sys
 import threading
@@ -610,7 +611,7 @@ def cost_delta(before: dict[str, dict[str, float]], after: dict[str, dict[str, f
     return {k: round(a[k] - b[k], 6) for k in TOKEN_KINDS}
 
 
-SANDBOX_NETWORK = "agnes-bench-kaisbx"
+SANDBOX_NETWORK = f"{os.environ.get('BENCH_PREFIX', 'agnes-bench')}-kaisbx"
 
 
 def reap_stale_sandboxes(max_age_s: float) -> int:

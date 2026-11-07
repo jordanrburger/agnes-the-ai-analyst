@@ -119,7 +119,7 @@ class BuildRequest:
     provider: str
     out: Path | None = None
     api_key_env: str | None = None
-    base_url: str = "http://127.0.0.1:8765"
+    base_url: str = f"http://127.0.0.1:{os.environ.get('BENCH_AGNES_PORT', '8765')}"
     instance_dir: Path = Path(".bench-runs/instance")
     cache_dir: Path = Path(".eval-cache")
     vertex_project: str | None = None

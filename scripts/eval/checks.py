@@ -66,7 +66,7 @@ NEXT_TESTS = {
     "platform": "double the case count, as a new lock version",
     "graph": "double the join and aggregation cases, as a new lock version",
 }
-DEFAULT_BASE_URL = "http://127.0.0.1:8765"
+DEFAULT_BASE_URL = f"http://127.0.0.1:{os.environ.get('BENCH_AGNES_PORT', '8765')}"
 DEFAULT_INSTANCE_DIR = Path(".bench-runs/instance")
 DEFAULT_CACHE_DIR = Path(".eval-cache")
 ASK_TIMEOUT_S = 300.0
