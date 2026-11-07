@@ -160,6 +160,14 @@ def _artifact_plan(requested: Any, current: Any, agent: dict[str, Any]) -> str |
     return str(requested).strip() or None
 
 
+def _artifact_show(value: Any) -> Any:
+    from src.repositories import artifacts_repo
+
+    if not value:
+        return None
+    return str((artifacts_repo().get(str(value)) or {}).get("title") or value)
+
+
 def _artifact_apply(agent: dict[str, Any], value: str | None, ctx: Ctx) -> None:
     from app.api.agent_instructions import (
         InstructionArtifactBody,
@@ -574,6 +582,7 @@ SETTINGS: dict[str, Setting] = {
         plan=_artifact_plan,
         apply=_artifact_apply,
         available=_voice_enabled,
+        show=_artifact_show,
     ),
     "channels_allowed": Setting(
         label="Team channels",

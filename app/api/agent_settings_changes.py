@@ -354,7 +354,19 @@ def _routine(item: dict[str, Any]) -> str:
     return f"{item['name']} ({item['schedule']} UTC{state}): {item['prompt']}"
 
 
-def _change_rows(values: dict[str, Any], before: dict[str, Any]) -> list[dict[str, Any]]:
+def _names_for(values: dict[str, Any], owner_id: str) -> dict[str, str]:
+    from app.services.agent_ingredients import knowledge_source_names_for
+
+    if "knowledge" not in values:
+        return {}
+    try:
+        return knowledge_source_names_for(users_repo().get_by_id(owner_id) or {"id": owner_id})
+    except Exception:
+        logger.warning("settings change: knowledge names could not be read", exc_info=True)
+        return {}
+
+
+def _change_rows(values: dict[str, Any], before: dict[str, Any], names: dict[str, str]) -> list[dict[str, Any]]:
     shown = [key for key in SETTING_FIELDS if key in values]
     if "check_before" in values and values.get("_instructions_asked") is not True:
         shown = [key for key in shown if key != "instructions"]
@@ -363,7 +375,7 @@ def _change_rows(values: dict[str, Any], before: dict[str, Any]) -> list[dict[st
         row: dict[str, Any] = {"field": field, "label": LABELS[field]}
         old, new = before.get(field), values[field]
         if field in LIST_FIELDS:
-            name = _connection_name if field == "connections" else str
+            name = _connection_name if field == "connections" else lambda item_id: names.get(item_id, item_id)
             row["added"] = [name(v) for v in new if v not in (old or [])]
             row["removed"] = [name(v) for v in (old or []) if v not in new]
         elif field == "schedules":
@@ -472,7 +484,7 @@ def change_view(
         "status": row["status"],
         "origin": row["origin"],
         "critical": bool(row["critical"]),
-        "changes": _change_rows(values, row["before"]),
+        "changes": _change_rows(values, row["before"], _names_for(values, str(row["owner_user_id"]))),
         "ignored": ignored or [],
         "created_at": row["created_at"].isoformat(),
         "expires_at": row["expires_at"].isoformat() if row.get("expires_at") else None,
