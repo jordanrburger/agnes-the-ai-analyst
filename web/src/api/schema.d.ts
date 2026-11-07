@@ -3166,6 +3166,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/graph/organisations/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Graph Organisations Review
+         * @description What the Entity List could not settle: names that match two or more rows (linked to neither), Organisations
+         *     from other evidence whose name matches no row, and those that match exactly one row, as merge entries for
+         *     `POST /api/admin/graph/merges/apply`. Nothing is written.
+         */
+        get: operations["graph_organisations_review_api_admin_graph_organisations_review_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/graph/records/reconcile": {
         parameters: {
             query?: never;
@@ -41822,6 +41844,25 @@ export interface components {
             used_today_usd: string;
             user: components["schemas"]["PersonRef"];
         };
+        /** AmbiguousOrganisation */
+        AmbiguousOrganisation: {
+            /**
+             * Mentioned By
+             * @default []
+             */
+            mentioned_by: string[];
+            /** Name */
+            name?: string | null;
+            /**
+             * Names
+             * @default []
+             */
+            names: string[];
+            /** Node Id */
+            node_id?: string | null;
+            /** Row Ids */
+            row_ids: string[];
+        };
         /**
          * AnalystInitialWorkspaceResponse
          * @description PAT-authed analyst view; what ``agnes init`` consumes.
@@ -67269,6 +67310,32 @@ export interface components {
             /** Has Value */
             has_value: boolean;
         };
+        /** OrganisationNameSeen */
+        OrganisationNameSeen: {
+            /** Names */
+            names: string[];
+            /** Node Id */
+            node_id: string;
+        };
+        /** OrganisationReviewResult */
+        OrganisationReviewResult: {
+            /** Ambiguous */
+            ambiguous: components["schemas"]["AmbiguousOrganisation"][];
+            /** Enabled */
+            enabled: boolean;
+            /** Names Seen */
+            names_seen: components["schemas"]["OrganisationNameSeen"][];
+            /** Names Too Short */
+            names_too_short: number;
+            /** Proposed Merges */
+            proposed_merges: components["schemas"]["ProposedOrganisationMerge"][];
+            /** Refusal */
+            refusal: string | null;
+            /** Rows */
+            rows: number;
+            /** Table */
+            table: string | null;
+        };
         /** OriginSourceOut */
         OriginSourceOut: {
             /** Alias */
@@ -69708,6 +69775,13 @@ export interface components {
             /** Timezone */
             timezone?: string | null;
         };
+        /** ProposedOrganisationMerge */
+        ProposedOrganisationMerge: {
+            /** Canonical Id */
+            canonical_id: string;
+            /** Merged Id */
+            merged_id: string;
+        };
         /**
          * ProviderKeyStatus
          * @description Whether a named provider's key is saved, and whether `ai.providers` names it. Never the key itself.
@@ -70643,6 +70717,8 @@ export interface components {
         };
         /** RecordKindReport */
         RecordKindReport: {
+            /** Ambiguous */
+            ambiguous?: number | null;
             /** Anchors */
             anchors?: number | null;
             /** Below Floor */
@@ -70689,7 +70765,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "skill" | "memory";
+            kind: "skill" | "memory" | "organisation";
         };
         /** RecordRemoveResult */
         RecordRemoveResult: {
@@ -91398,6 +91474,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SeparateResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    graph_organisations_review_api_admin_graph_organisations_review_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganisationReviewResult"];
                 };
             };
             /** @description Not authenticated */
