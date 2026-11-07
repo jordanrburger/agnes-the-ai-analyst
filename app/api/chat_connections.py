@@ -247,7 +247,7 @@ def decide_connection_access_request(
     user: dict = Depends(require_admin_not_agent_token),
 ) -> dict[str, Any]:
     """Approve or decline a connection access request. The first decision wins. Approve adds the person to the
-    group `Connection: <name>`, which holds only this connection's grants, copied from the smallest group that has
+    group `Connection: <name> (<source id>)`, which holds only this connection's grants, copied from the smallest group that has
     it (`409 no_group_grants_access` when no group does, and the request stays pending; give a group access in
     MCP sources first). The person gets an Inbox notice that links back to their chat. `404` when missing or already decided."""
     _require_available()

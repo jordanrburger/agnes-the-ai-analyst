@@ -182,7 +182,11 @@ GRANT_SOURCES: Dict[str, GrantSource] = {
         surface="MCP sources",
         href="/admin/mcp-sources",
         revocable=True,
-        reason="Written when an admin approved a person's request for this connection; revoking it here removes the access.",
+        reason=(
+            "Written when an admin approved a connection access request: it opens the source to the group "
+            "'Connection: <name> (<source id>)'. That group's tool grants also give access; remove people from "
+            "the group to take it away."
+        ),
     ),
     "skill_contribution": GrantSource(
         key="skill_contribution",

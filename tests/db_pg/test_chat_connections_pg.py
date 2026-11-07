@@ -114,7 +114,7 @@ def test_the_agent_offers_the_next_step_for_each_case(world):
 
 
 def test_signing_in_from_the_card_returns_to_the_chat_and_the_agent_uses_it(world, monkeypatch):
-    import connectors.mcp.oauth_client as oauth_client
+    from connectors.mcp import oauth_client
     from src.repositories import agents_repo
 
     class _Tokens:
@@ -141,9 +141,7 @@ def test_signing_in_from_the_card_returns_to_the_chat_and_the_agent_uses_it(worl
         headers=owner,
         follow_redirects=False,
     )
-    assert callback.headers["location"] == (
-        f"/agents?open={world.agent_id}&session={session.id}&connected={SIGNED_IN}"
-    )
+    assert callback.headers["location"] == (f"/agents?open={world.agent_id}&session={session.id}&connected={SIGNED_IN}")
     assert ("connection", SIGNED_IN) in {
         (r["item_type"], r["item_id"]) for r in agents_repo().get_scope(world.agent_id)
     }
@@ -197,7 +195,7 @@ def test_an_access_request_reaches_the_admins_and_approval_lets_the_person_conne
         f"/api/admin/connection-access-requests/{filed.json()['id']}", json={"decision": "approve"}, headers=admin
     )
     assert decided.status_code == 200, decided.text
-    assert decided.json()["group_name"] == "Connection: Payroll"
+    assert decided.json()["group_name"] == f"Connection: Payroll ({OTHER_TEAM})"
     assert user_group_members_repo().has_membership("owner1", decided.json()["group_id"])
     assert not user_group_members_repo().has_membership("owner1", world.payroll_group)
     assert grants_access(OTHER_TEAM, users_repo().get_by_id("owner1"))
