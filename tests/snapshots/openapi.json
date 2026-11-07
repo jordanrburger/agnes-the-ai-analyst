@@ -85753,6 +85753,17 @@
             "title": "Content",
             "type": "string"
           },
+          "html_available": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Html Available"
+          },
           "kind": {
             "anyOf": [
               {

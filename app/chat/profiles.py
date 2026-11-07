@@ -498,7 +498,9 @@ _ARTIFACT_DISCUSS = ChatProfile(
         "`source_type` is `html` → you were given the Markdown companion, not "
         "the page. With `html_available: true`, also read "
         '`artifact_read(representation="html", version=<base_version>)` to the '
-        "end, change both, and republish with `html=` and `markdown_source=`. "
+        "end, change both, and republish with `html=` and `markdown_source=`, "
+        "without the fence lines. If the page is too long to send back whole, "
+        "say so and publish nothing. "
         "Without it, republishing it as Markdown would lose the HTML layout and "
         "scripts, so say so and ask before publishing anything. Change only "
         "what the comment asks for; publish with `artifact_update(..., "
@@ -631,7 +633,9 @@ _ARTIFACT_DISCUSS = ChatProfile(
         "Markdown companion the HTML was published alongside, not the page. "
         'With `html_available: true`, also read `artifact_read(artifact_id, '
         'representation="html", version=<base_version>)` to the end, change '
-        "both, and republish with `html=` and `markdown_source=`. Without it "
+        "both, and republish with `html=` and `markdown_source=`, without the "
+        "fence lines. If the page is too long to send back whole, say so and "
+        "publish nothing. Without `html_available` "
         "you cannot see that HTML, and republishing the companion as "
         "Markdown would drop the page's layout and scripts: say so, and ask "
         "the reader whether a Markdown version is acceptable (or whether "

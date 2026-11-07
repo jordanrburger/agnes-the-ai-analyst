@@ -278,12 +278,7 @@ def read_content(
     could mistake for something to execute. ``"source"`` is the retained
     source verbatim (Markdown or HTML) and additionally needs at least
     Editor (``manage``) access, the same bar the export/source routes
-    already hold callers to. ``"html"`` is the stored page of a version
-    published as HTML, even when ``"source"`` would give its Markdown
-    companion; it needs Editor access too and answers only while the Space
-    reader is on, like the same read through the Pages route. Whenever that
-    page exists and the caller could read it but got something else, the
-    result says ``html_available: true``.
+    already hold callers to.
 
     ``client_key`` charges the per-artifact-per-client hourly export counter
     (only the caller of this module knows who "the client" is) — one unit

@@ -1296,7 +1296,9 @@ def _read_all_pages(
 def read(
     artifact_id: str = _ARTIFACT_REF_AS_GIVEN,
     version: int | None = typer.Option(None, "--version", help="A specific version; omit for the current one"),
-    source: bool = typer.Option(False, "--source", help="Retained source verbatim, instead of the agent Markdown"),
+    source: bool = typer.Option(
+        False, "--source", help="Retained source verbatim: an HTML page's Markdown companion, if it has one"
+    ),
     as_html: bool = typer.Option(False, "--html", help="The stored HTML page of a version published as HTML"),
     offset: int = typer.Option(0, "--offset", help="Character offset to resume from (the printed next offset)"),
     limit: int | None = typer.Option(

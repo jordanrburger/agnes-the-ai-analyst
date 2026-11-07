@@ -67232,6 +67232,8 @@ export interface components {
             canonical_id?: string | null;
             /** Content */
             content: string;
+            /** Html Available */
+            html_available?: boolean | null;
             /** Kind */
             kind?: ("home" | "page") | null;
             /** Links */

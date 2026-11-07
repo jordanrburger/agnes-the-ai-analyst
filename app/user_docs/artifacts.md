@@ -934,7 +934,8 @@ An Editor can publish a new version of an HTML artifact, not only of a Markdown
 one. A designed page is usually published together with a Markdown companion,
 the text agents read. `agnes artifact read --source` gives you that companion,
 and republishing it as Markdown would lose the design, so read the page itself
-with `--html`. This also works for an agent acting for you.
+with `--html`. An agent acting for you can do the same while it has Editor
+access; an agent content editing grant lets it publish but not read the stored page.
 
 1. Find the newest version with `agnes artifact versions <id>`. Use that number,
    here `12`, in every step, so the page and its companion come from the same
@@ -946,9 +947,11 @@ with `--html`. This also works for an agent acting for you.
    agnes artifact read <id> --source --version 12 --all --raw > page.md
    ```
 
-   A page over five million characters needs `--max-chars` as well. If the
-   version has no companion, `--source` gives you the HTML again, and you write
-   `page.md` yourself: agents read that text, so it should say what the page says.
+   A page over five million characters needs `--max-chars` as well. The second
+   command prints `This is not the HTML page` when it found a companion. If it
+   prints nothing, the version has none and `page.md` holds the HTML again:
+   replace it with text you write yourself. Agents read that text, so it should
+   say what the page says.
 3. Change both files, so the page and its companion stay in agreement.
 4. Publish them, repeating the summary, which a new version does not inherit:
 

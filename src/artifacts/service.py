@@ -3524,7 +3524,6 @@ class ArtifactsService:
         return b"".join(chunks).decode("utf-8", "replace")
 
     def read_built_html(self, artifact_id: str, number: int | None = None) -> str:
-        """The stored page of a version published as HTML, verbatim, whatever source it retained."""
         version = self._require_version(artifact_id, number, servable=True)
         if version["source_type"] != "html":
             raise ArtifactError(
