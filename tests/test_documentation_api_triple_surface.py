@@ -2718,6 +2718,10 @@ _EXEMPT: dict[str, str] = {
         "Twilio Gather callback that checks the caller's phone PIN for a PIN-protected "
         "agent - Twilio is the only caller, signed; no human or agent surface"
     ),
+    "/api/teams/bind/preview": (
+        "read side of the Teams account linking for the browser page /teams/bind, "
+        "same browser-only flow and reason as /api/teams/bind"
+    ),
     "/api/teams/bind": (
         "Teams account linking for the browser page /teams/bind - the one-time code "
         "reaches a person only in their Teams chat with the bot and is confirmed "

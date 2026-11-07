@@ -29,18 +29,6 @@ class TeamsIdentitiesPgRepository:
                 {"t": tenant_id, "a": aad_object_id},
             ).scalar()
 
-    def account_for(self, user_id: str) -> TeamsAccount | None:
-        with self._engine.connect() as conn:
-            row = (
-                conn.execute(
-                    sa.text("SELECT tenant_id, aad_object_id, display_name FROM teams_identities WHERE user_id = :u"),
-                    {"u": user_id},
-                )
-                .mappings()
-                .first()
-            )
-        return TeamsAccount(**row) if row else None
-
     def issue_code(
         self,
         account: TeamsAccount,
@@ -52,11 +40,19 @@ class TeamsIdentitiesPgRepository:
     ) -> None:
         now = datetime.now(UTC)
         with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"),
+                {"k": f"teams_binding_codes:{account.tenant_id}:{account.aad_object_id}"},
+            )
+            conn.execute(
+                sa.text("DELETE FROM teams_binding_codes WHERE expires_at < :cutoff AND window_started_at < :cutoff"),
+                {"cutoff": now - window},
+            )
             row = (
                 conn.execute(
                     sa.text(
                         "SELECT window_started_at, issued_in_window FROM teams_binding_codes "
-                        "WHERE tenant_id = :t AND aad_object_id = :a FOR UPDATE"
+                        "WHERE tenant_id = :t AND aad_object_id = :a"
                     ),
                     {"t": account.tenant_id, "a": account.aad_object_id},
                 )
@@ -106,6 +102,7 @@ class TeamsIdentitiesPgRepository:
     def redeem_code(self, code_hash: str, user_id: str) -> TeamsAccount | None:
         now = datetime.now(UTC)
         with self._engine.begin() as conn:
+            conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext('teams_identities'))"))
             row = (
                 conn.execute(
                     sa.text(
@@ -139,10 +136,3 @@ class TeamsIdentitiesPgRepository:
                 },
             )
         return account
-
-    def unbind(self, user_id: str) -> bool:
-        with self._engine.begin() as conn:
-            deleted = conn.execute(
-                sa.text("DELETE FROM teams_identities WHERE user_id = :u RETURNING user_id"), {"u": user_id}
-            ).scalar()
-        return deleted is not None

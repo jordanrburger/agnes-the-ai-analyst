@@ -1053,6 +1053,7 @@ POSTURE: dict[str, str] = {
     # -- app.api.slack ---------------------------------------------------------
     "POST /api/slack/bind": "slack.bind",
     "POST /api/teams/bind": "teams.bind",
+    "POST /api/teams/bind/preview": "teams.bind_code.read",
     "POST /api/slack/commands": "slack.command_received",
     "POST /api/slack/events": "slack.event_received",
     "POST /api/slack/interactivity": "slack_share",
@@ -1775,7 +1776,6 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/support-secrets": "support.secret.read",
     "GET /api/admin/voice-secrets": "voice.secret.read",
     "GET /api/admin/teams-secrets": "teams.secret.read",
-    "GET /api/teams/bind": "teams.bind_code.read",
     "GET /api/admin/search/api-key": "search.api_key.read",
     "GET /api/admin/push-secrets": "push.secret.read",
     "GET /api/v1/me/push-devices": "exempt:self",

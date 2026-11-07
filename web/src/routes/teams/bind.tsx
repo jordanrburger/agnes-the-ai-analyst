@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import { teamsBindApi, type TeamsLink } from '../../features/teams-bind/api'
+import { LinkCheckFailed } from '../../features/teams-bind/LinkCheckFailed'
 import { Note } from '../../patterns'
 import { FormPage, type FormSection } from '../../patterns/FormPage'
 
@@ -51,14 +52,17 @@ function TeamsBindRoute() {
   return (
     <FormPage<TeamsLink>
       query={query}
-      header={() => ({
+      header={(link) => ({
         title: 'Link your Microsoft Teams account',
-        subtitle: `Continue only if you asked for this link in a Teams chat with ${brand} and the Teams account below is yours.`,
+        subtitle:
+          link.state === 'ready' && outcome === null
+            ? `Continue only if you asked for this link in a Teams chat with ${brand} and the Teams account below is yours.`
+            : undefined,
       })}
       notes={(link) => notice(link, outcome, brand, email)}
       sections={(link) => (link.state === 'ready' && outcome === null ? [linkSection(link)] : [])}
       loading="Loading the Teams link"
-      failed="The Teams link could not be checked. Reload to try again."
+      failed={<LinkCheckFailed onRetry={() => void query.refetch()} />}
       width="narrow"
     />
   )
@@ -67,7 +71,11 @@ function TeamsBindRoute() {
 function notice(link: TeamsLink, outcome: 'ok' | 'invalid' | null, brand: string, email: string) {
   if (outcome === 'ok')
     return (
-      <Note tone="neutral" heading="Teams account linked">
+      <Note
+        tone="neutral"
+        heading="Teams account linked"
+        actions={[{ label: `Open ${brand}`, href: '/' }]}
+      >
         Your Teams account is now linked to {email}. Go back to Teams and message {brand} again.
       </Note>
     )

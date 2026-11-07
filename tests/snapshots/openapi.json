@@ -228659,70 +228659,6 @@
       }
     },
     "/api/teams/bind": {
-      "get": {
-        "description": "Show which Teams account a binding link from the Teams bot would link, without linking it.",
-        "operationId": "preview_teams_bind_api_teams_bind_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "code",
-            "required": true,
-            "schema": {
-              "maxLength": 128,
-              "title": "Code",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TeamsBindPreview"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Preview Teams Bind",
-        "tags": [
-          "teams"
-        ]
-      },
       "post": {
         "description": "Link the Teams account that asked for this binding link to the signed-in Agnes account.",
         "operationId": "bind_teams_api_teams_bind_post",
@@ -228783,6 +228719,72 @@
           }
         },
         "summary": "Bind Teams",
+        "tags": [
+          "teams"
+        ]
+      }
+    },
+    "/api/teams/bind/preview": {
+      "post": {
+        "description": "Show which Teams account a binding link from the Teams bot would link, without linking it.",
+        "operationId": "preview_teams_bind_api_teams_bind_preview_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamsBindBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamsBindPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Teams Bind",
         "tags": [
           "teams"
         ]

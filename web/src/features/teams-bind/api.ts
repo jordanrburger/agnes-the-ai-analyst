@@ -12,7 +12,7 @@ export function teamsBindApi(api: ApiClient) {
     preview: async (code: string | null): Promise<TeamsLink> => {
       if (!code) return { state: 'missing' }
       try {
-        const r = await unwrap(api.GET('/api/teams/bind', { params: { query: { code } } }))
+        const r = await unwrap(api.POST('/api/teams/bind/preview', { body: { code } }))
         return { state: 'ready', code, displayName: r.display_name ?? null }
       } catch (error) {
         if (error instanceof ApiError && error.status === 400) return { state: 'invalid' }

@@ -29279,17 +29279,33 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Preview Teams Bind
-         * @description Show which Teams account a binding link from the Teams bot would link, without linking it.
-         */
-        get: operations["preview_teams_bind_api_teams_bind_get"];
+        get?: never;
         put?: never;
         /**
          * Bind Teams
          * @description Link the Teams account that asked for this binding link to the signed-in Agnes account.
          */
         post: operations["bind_teams_api_teams_bind_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/teams/bind/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Teams Bind
+         * @description Show which Teams account a binding link from the Teams bot would link, without linking it.
+         */
+        post: operations["preview_teams_bind_api_teams_bind_preview_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -146518,26 +146534,28 @@ export interface operations {
             };
         };
     };
-    preview_teams_bind_api_teams_bind_get: {
+    bind_teams_api_teams_bind_post: {
         parameters: {
-            query: {
-                code: string;
-            };
+            query?: never;
             header?: {
                 authorization?: string | null;
             };
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TeamsBindBody"];
+            };
+        };
         responses: {
             /** @description Successful Response */
-            200: {
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TeamsBindPreview"];
+                    "application/json": components["schemas"]["TeamsBindResult"];
                 };
             };
             /** @description Not authenticated */
@@ -146565,7 +146583,7 @@ export interface operations {
             };
         };
     };
-    bind_teams_api_teams_bind_post: {
+    preview_teams_bind_api_teams_bind_preview_post: {
         parameters: {
             query?: never;
             header?: {
@@ -146581,12 +146599,12 @@ export interface operations {
         };
         responses: {
             /** @description Successful Response */
-            201: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TeamsBindResult"];
+                    "application/json": components["schemas"]["TeamsBindPreview"];
                 };
             };
             /** @description Not authenticated */

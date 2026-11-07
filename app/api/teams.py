@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.auth.dependencies import get_current_user
@@ -32,13 +32,11 @@ def _require_enabled() -> None:
         raise HTTPException(status_code=404, detail={"kind": "teams_bot_disabled"})
 
 
-@router.get("/bind", response_model=TeamsBindPreview)
-def preview_teams_bind(
-    code: str = Query(..., max_length=128), user: dict = Depends(get_current_user)
-) -> TeamsBindPreview:
+@router.post("/bind/preview", response_model=TeamsBindPreview)
+def preview_teams_bind(body: TeamsBindBody, user: dict = Depends(get_current_user)) -> TeamsBindPreview:
     """Show which Teams account a binding link from the Teams bot would link, without linking it."""
     _require_enabled()
-    account = binding.peek_code(code)
+    account = binding.peek_code(body.code[:128])
     if account is None:
         raise HTTPException(status_code=400, detail="invalid_or_expired_code")
     return TeamsBindPreview(display_name=account.display_name)

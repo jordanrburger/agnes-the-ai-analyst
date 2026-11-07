@@ -11008,9 +11008,10 @@ Behind the `teams_bot` switch: while it is off every route answers 404
 `{"kind": "teams_bot_disabled"}`. Postgres app-state only; a DuckDB-backed
 instance answers 501 `requires_postgres_backend`.
 
-`GET /api/teams/bind?code=` shows which Teams account the binding link the
-bot sent in a Teams chat would link (`{display_name}`) without linking it;
-`POST /api/teams/bind` with `{"code": "..."}` links that Teams account to the
+`POST /api/teams/bind/preview` with `{"code": "..."}` shows which Teams account
+the binding link the bot sent in a Teams chat would link (`{display_name}`)
+without linking it; `POST /api/teams/bind` with the same body links that Teams
+account to the
 signed-in caller and answers 201 `{ok, display_name}`. Both answer 400
 `invalid_or_expired_code` for an unknown, used or expired code (a code works
 once, for 10 minutes). Linking a Teams account that was linked to someone
@@ -11021,6 +11022,7 @@ code only reaches a person through the Teams chat and is confirmed in the
 browser.
 
 - /api/teams/bind
+- /api/teams/bind/preview
 
 ### `/api/source-credentials` — Your own source accounts
 
