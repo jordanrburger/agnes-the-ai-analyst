@@ -141,7 +141,9 @@ def test_signing_in_from_the_card_returns_to_the_chat_and_the_agent_uses_it(worl
         headers=owner,
         follow_redirects=False,
     )
-    assert callback.headers["location"] == f"/chat?session={session.id}&connected={SIGNED_IN}"
+    assert callback.headers["location"] == (
+        f"/agents?open={world.agent_id}&session={session.id}&connected={SIGNED_IN}"
+    )
     assert ("connection", SIGNED_IN) in {
         (r["item_type"], r["item_id"]) for r in agents_repo().get_scope(world.agent_id)
     }
@@ -201,7 +203,7 @@ def test_an_access_request_reaches_the_admins_and_approval_lets_the_person_conne
     assert _card(world, session, source_id=OTHER_TEAM)["kind"] == "connect"
     updates = world.client.get("/api/notifications", headers=owner).json()["items"]
     decision = next(item for item in updates if item["kind"] == "connection_access_decision")
-    assert decision["url"] == f"/chat?session={session.id}"
+    assert decision["url"] == f"/agents?open={world.agent_id}&session={session.id}"
     still_open = world.client.get("/api/notifications", params={"section": "needs_you"}, headers=admin).json()["items"]
     assert all(item["kind"] != "connection_access_request" for item in still_open)
     assert (

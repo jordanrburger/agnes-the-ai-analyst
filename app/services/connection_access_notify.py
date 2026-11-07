@@ -49,7 +49,9 @@ def _return_url(request: dict[str, Any]) -> str:
     from app.services.per_user_connections import library_connection_href
 
     if request.get("session_id"):
-        return f"/chat?session={quote(str(request['session_id']), safe='')}"
+        from app.services.chat_connections import conversation_path
+
+        return conversation_path(str(request["session_id"]))
     return library_connection_href(request["source_id"])
 
 

@@ -490,7 +490,9 @@ async def oauth_connect_callback(
 
 
 def _chat_path(session_id: str) -> str:
-    return f"/chat?session={quote(session_id, safe='')}"
+    from app.services.chat_connections import conversation_path
+
+    return conversation_path(session_id)
 
 
 def _chat_return_allowed(session_id: str, user: dict) -> bool:

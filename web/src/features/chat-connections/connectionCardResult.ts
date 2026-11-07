@@ -15,8 +15,7 @@ const KINDS: ReadonlySet<string> = new Set([
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
-const text = (value: unknown): string | null =>
-  typeof value === 'string' && value ? value : null
+const text = (value: unknown): string | null => (typeof value === 'string' && value ? value : null)
 
 const isKind = (value: unknown): value is ConnectionCard['kind'] =>
   typeof value === 'string' && KINDS.has(value)

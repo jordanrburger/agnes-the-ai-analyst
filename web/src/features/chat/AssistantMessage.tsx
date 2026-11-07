@@ -206,7 +206,13 @@ export const AssistantMessage = ({
             steps.flatMap((part) => {
               const card = connectionCardOf(part)
               return card
-                ? [<ConnectionOfferCard key={part.tool_use_id} card={card} client={chatConnections} />]
+                ? [
+                    <ConnectionOfferCard
+                      key={part.tool_use_id}
+                      card={card}
+                      client={chatConnections}
+                    />,
+                  ]
                 : []
             })}
           {scheduleProposals &&

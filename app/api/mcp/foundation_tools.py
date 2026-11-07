@@ -4782,14 +4782,21 @@ def register_foundation_tools(
         `state`: `connected` (works now), `sign_in_needed` (they may use it but have not signed in), `no_access`
         (registered, but an admin limited it to other groups) or `requested` (their request waits for an admin).
         A service missing from the list is not registered in Agnes; only an admin can add it (`can_register`).
-        Call it when a task needs a service and you are not sure it is connected; then offer the right next step
-        with `connection_offer`. Free and read-only.
+        Call it when a task needs a service and you are not sure it is connected. For every service the task
+        needs that is not both `connected` and `attached`, call `connection_offer` in the same turn, whatever its
+        state: the card signs the person in, lets this agent use it, or asks an admin for access with one click.
+        Never tell the person to contact an admin or open a settings page themselves, and never show these state
+        names. Free and read-only.
 
         Mirrors ``GET /api/v1/chat-connections``.
         """
         status, data = await _wallet_call("GET", "/api/v1/chat-connections")
         if status == 200:
-            return data
+            return {
+                **data,
+                "next_step": "Call connection_offer for each service the task needs that is not connected and "
+                "attached, including no_access ones: its card asks an admin in one click.",
+            }
         detail = data.get("detail") if isinstance(data, dict) else None
         reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
         return {"status": "denied", "reason": reason or f"http_{status}"}

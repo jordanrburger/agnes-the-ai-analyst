@@ -37,6 +37,16 @@ def chat_context(session_id: str, user: dict[str, Any]) -> ChatContext | None:
     return ChatContext(session_id=session_id, user=user, agent=agent)
 
 
+def conversation_path(session_id: str) -> str:
+    from src.repositories import chat_session_repo
+
+    session = chat_session_repo().get_session(session_id)
+    agent_id = str(getattr(session, "agent_id", None) or "") if session is not None else ""
+    if agent_id:
+        return f"/agents?open={quote(agent_id, safe='')}&session={quote(session_id, safe='')}"
+    return f"/chat?session={quote(session_id, safe='')}"
+
+
 def display_name(source: dict[str, Any]) -> str:
     from app.services.connection_popularity import source_catalog_entry
     from src.mcp_catalog import readable_source_name
