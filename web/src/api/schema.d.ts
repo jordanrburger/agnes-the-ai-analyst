@@ -72957,6 +72957,8 @@ export interface components {
             cost_usd?: number | null;
             /** Duration Ms */
             duration_ms?: number | null;
+            /** End Reason */
+            end_reason?: ("not_started" | "waiting_for_input" | "cancelled" | "timed_out" | "budget_exhausted" | "max_turns" | "context_exhausted" | "error" | "output_truncated" | "refused" | "interrupted" | "background_wait" | "task_waiting" | "task_waited" | "completed" | "unknown") | null;
             /** Error Code */
             error_code?: string | null;
             /** Error Message */

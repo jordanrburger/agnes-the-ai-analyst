@@ -54,6 +54,7 @@ function lastRunView(s: ScheduleRow, live: LiveRun | undefined) {
   if (live)
     return {
       status: live.status,
+      endReason: null,
       sessionId: live.sessionId,
       at: live.at,
       unknown: live.stopped ? 'stopped' : live.stale ? 'stale' : null,
@@ -61,11 +62,12 @@ function lastRunView(s: ScheduleRow, live: LiveRun | undefined) {
   if (s.last_run)
     return {
       status: s.last_run.status,
+      endReason: s.last_run.end_reason ?? null,
       sessionId: s.last_run.session_id ?? null,
       at: s.last_run.started_at ?? s.last_run_at ?? null,
     }
   if (s.last_dispatch_status === 'enqueued' || s.last_dispatch_status === 'backlogged')
-    return { status: null, sessionId: null, at: s.last_run_at ?? null }
+    return { status: null, endReason: null, sessionId: null, at: s.last_run_at ?? null }
   return null
 }
 
@@ -88,7 +90,7 @@ function LastRunLine({ schedule, live }: { schedule: ScheduleRow; live: LiveRun 
   return (
     <p className="tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:text-sm" aria-live="polite">
       <span>{isActive(view.status) ? 'Run' : 'Last run'}</span>
-      <StatusMark {...runStatus(view.status, null)} />
+      <StatusMark {...runStatus(view.status, null, view.endReason)} />
       {view.at ? <Timestamp value={view.at} /> : null}
       {view.sessionId ? (
         <ResourceChip

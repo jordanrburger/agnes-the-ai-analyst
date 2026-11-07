@@ -54,7 +54,7 @@ from connectors.sharepoint.facts_prompt import (
     QUOTE_MAX_CHARS,
     resolve_extraction_prompt,
 )
-from connectors.sharepoint.facts_quotes import UNMEANINGFUL_QUOTE_REASON
+from connectors.sharepoint.facts_quotes import UNMEANINGFUL_QUOTE_REASON, fact_identity
 
 # ---------------------------------------------------------------------------
 # Fakes
@@ -935,7 +935,12 @@ def test_merge_retry_reply_recovers_and_drops_by_the_same_rule_as_extract_one():
     kept = [_node("rollout began in March", node_id="engagement:northwind-rollout")]
     fixed = _node("for Contoso", node_id="client:contoso")
     nodes, edges, dropped, parse_errors = fe._merge_retry_reply(
-        work=w, kept_nodes=kept, kept_edges=[], failed_count=1, retry_reply_text=_stream(fixed), parse_errors=0
+        work=w,
+        kept_nodes=kept,
+        kept_edges=[],
+        failed_identities=[fact_identity(fixed)],
+        retry_reply_text=_stream(fixed),
+        parse_errors=0,
     )
     assert sorted(n["id"] for n in nodes) == ["client:contoso", "engagement:northwind-rollout"]
     assert dropped == 0
@@ -945,10 +950,98 @@ def test_merge_retry_reply_counts_a_parse_error_from_the_retry_stream():
     w = _work()
     kept = [_node("rollout began in March")]
     nodes, edges, dropped, parse_errors = fe._merge_retry_reply(
-        work=w, kept_nodes=kept, kept_edges=[], failed_count=1, retry_reply_text="NODES\n{not json\n", parse_errors=0
+        work=w,
+        kept_nodes=kept,
+        kept_edges=[],
+        failed_identities=[fact_identity(_node("never appeared", node_id="client:x"))],
+        retry_reply_text="NODES\n{not json\n",
+        parse_errors=0,
     )
     assert parse_errors == 1
     assert dropped == 1  # the one failure the retry never addressed
+
+
+def test_a_sync_retry_that_returns_only_unrelated_facts_drops_every_failed_fact():
+    text = "The Northwind rollout began in March for Contoso. Fabrikam signed in May."
+    ok = _node("rollout began in March")
+    bad_client = _node("never appeared", node_id="client:contoso")
+    bad_edge = {
+        "src": "engagement:northwind-rollout",
+        "type": "for_client",
+        "dst": "client:contoso",
+        "attrs": {},
+        "evidence": [{"doc_id": "doc1", "quote": "invented sentence"}],
+    }
+    unrelated = _node("Fabrikam signed in May", node_id="client:fabrikam")
+    ok_again = _node("Northwind rollout")
+    extractor = StubExtractor([_stream(ok, bad_client, bad_edge), _stream(ok_again, unrelated)])
+
+    result = extract_one(extractor, _work(text), retry_mode="on_gate_fail")
+
+    assert result.retried is True
+    assert result.dropped == 2
+    assert [n["id"] for n in result.nodes] == ["engagement:northwind-rollout", "client:fabrikam"]
+    assert [e["quote"] for e in result.nodes[0]["evidence"]] == ["rollout began in March", "Northwind rollout"]
+    assert result.edges == []
+
+
+def test_a_retry_quote_for_a_kept_fact_keeps_its_own_attributes():
+    text = "The Northwind rollout was approved in March and was pending in May."
+    first = dict(_node("approved in March"), attrs={"status": "approved"})
+    bad = _node("never appeared", node_id="client:contoso")
+    again = dict(_node("pending in May"), attrs={"status": "pending"})
+    extractor = StubExtractor([_stream(first, bad), _stream(again)])
+
+    result = extract_one(extractor, _work(text), retry_mode="on_gate_fail")
+
+    assert result.dropped == 1
+    assert result.nodes[0]["attrs"] == {"status": "approved"}
+    assert [e.get("attrs") for e in result.nodes[0]["evidence"]] == [None, {"status": "pending"}]
+
+
+def test_an_always_retry_that_omits_a_repaired_fact_keeps_it():
+    text = "The client’s rollout began in March. Fabrikam signed in May."
+    repairable = _node("client's rollout")
+    unrelated = _node("Fabrikam signed in May", node_id="client:fabrikam")
+    extractor = StubExtractor([_stream(repairable), _stream(unrelated)])
+
+    result = extract_one(extractor, _work(text), retry_mode="always")
+
+    assert result.retried is True
+    assert result.dropped == 0
+    assert [n["id"] for n in result.nodes] == ["client:fabrikam", "engagement:northwind-rollout"]
+    assert result.nodes[1]["evidence"][0]["quote"] == "client’s rollout"
+
+
+def test_a_batch_retry_that_returns_only_unrelated_facts_drops_every_failed_fact():
+    text = "The Northwind rollout began in March for Contoso. Fabrikam signed in May."
+    w = _work(text)
+    ok = _node("rollout began in March")
+    bad = [_node("never appeared", node_id="client:contoso"), _node("invented", node_id="client:tailspin")]
+    failures = [(fact, fact["evidence"][0]["quote"]) for fact in bad]
+    docs_state: dict[str, Any] = {}
+    table_parts.submit_retry_batch(
+        [(w, [ok], [], [(w, failures)], 0)],
+        docs_state,
+        submit=lambda requests, messages: "batch-retry",
+        submitted_at="2026-11-07T00:00:00Z",
+        system_prompt_tokens=1_000,
+        max_prompt_tokens=100_000,
+    )
+    entry = json.loads(json.dumps(docs_state[w.file_id]))
+
+    nodes, _edges, dropped, _ = fe._merge_retry_reply(
+        work=w,
+        kept_nodes=entry["kept_nodes"],
+        kept_edges=entry["kept_edges"],
+        failed_identities=entry.get("failed_identities"),
+        failed_count=int(entry.get("failed_count") or 0),
+        retry_reply_text=_stream(ok, _node("Fabrikam signed in May", node_id="client:fabrikam")),
+        parse_errors=0,
+    )
+
+    assert dropped == 2
+    assert [n["id"] for n in nodes] == ["engagement:northwind-rollout", "client:fabrikam"]
 
 
 # ---------------------------------------------------------------------------
@@ -3114,3 +3207,60 @@ def test_every_part_carries_the_opening_text_and_a_node_named_in_every_part_come
     ]
     assert len(result.edges) == 250
     assert any(edge["src"] == "engagement:sku-120" for edge in result.edges)
+
+
+def test_a_table_part_retry_that_returns_only_unrelated_facts_drops_every_failed_fact():
+    text = _price_list(7)
+    metadata = {"doc_id": "doc1", "name": "prices.md", "path": "Sales/prices.xlsx", "collection_id": "col_a"}
+    work = table_parts.with_table_parts(
+        _work(text, user_message=build_user_message(metadata, text)), text=text, metadata=metadata, limits=(3, 10_000)
+    )
+    part = work.parts[1]
+    header = {"id": "concept:price-list", "type": "concept", "attrs": {}, "evidence": [{"quote": "SKU | Item | Price"}]}
+    bad = [
+        {
+            "id": f"product:sku-00{i}",
+            "type": "product",
+            "attrs": {},
+            "evidence": [{"quote": f"SKU-00{i} costs nothing"}],
+        }
+        for i in (3, 4)
+    ]
+    docs_state: dict[str, Any] = {}
+    table_parts.submit_retry_batch(
+        [(work, [header], [], [(part, [(fact, fact["evidence"][0]["quote"]) for fact in bad])], 0)],
+        docs_state,
+        submit=lambda requests, messages: "batch-retry",
+        submitted_at="2026-11-07T00:00:00Z",
+        system_prompt_tokens=1_000,
+        max_prompt_tokens=100_000,
+    )
+    entry = json.loads(json.dumps(docs_state[work.file_id]))
+    accepted: list[tuple] = []
+    collector = table_parts.SplitBatchCollector(
+        report=None,
+        accept=lambda *args: accepted.append(args),
+        requeue=lambda *args, **kwargs: None,
+        sync_retry=lambda *args, **kwargs: "",
+        record_message=lambda file_id, message: "",
+        load_work=lambda file_id, limits: None,
+        limits=(3, 10_000),
+        pending_retries=[],
+        docs_state=docs_state,
+        batch_attempts={},
+        retry_mode="on_gate_fail",
+        retry_transport="batch",
+        deadline=None,
+        system_prompt_tokens=1_000,
+        max_prompt_tokens=100_000,
+        provider="anthropic",
+        model="claude-haiku-4-5",
+    )
+    unrelated = {"id": "product:sku-005", "type": "product", "attrs": {}, "evidence": [{"quote": "SKU-005 | Widget 5"}]}
+
+    collector._finalize_retry(work, work.parts, entry, {1: _stream(header, unrelated)})
+
+    _work_out, nodes, _edges, dropped, retried, _repaired, _parse_errors = accepted[0]
+    assert dropped == 2
+    assert retried is True
+    assert sorted(n["id"] for n in nodes) == ["concept:price-list", "product:sku-005"]
