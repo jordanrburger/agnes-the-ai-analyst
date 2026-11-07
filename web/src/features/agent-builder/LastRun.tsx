@@ -9,7 +9,7 @@ const historyHref = (agentId: string, scheduleId: string) =>
 export function LastRun({ agentId, row, now }: { agentId: string; row: AgentSchedule; now: Date }) {
   const history = <AppLink href={historyHref(agentId, row.id)}>History →</AppLink>
   if (row.last_run) {
-    const status = runStatus(row.last_run.status)
+    const status = runStatus(row.last_run.status, null, row.last_run.end_reason)
     const needs = row.attention_count
     return (
       <p className="tw:m-0 tw:flex tw:flex-wrap tw:items-center tw:gap-1 tw:text-sm">

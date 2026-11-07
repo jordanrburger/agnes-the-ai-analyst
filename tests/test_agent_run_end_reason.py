@@ -296,3 +296,24 @@ def test_public_detail_hides_turn_identity_and_sequence():
     assert public["stop_reason"] == "end_turn"
     assert public["compactions_complete"] is True
     assert public_end_detail(None) is None
+
+
+@pytest.mark.parametrize(
+    "task_state, expected",
+    [
+        ({"task_still_waiting": True}, "task_waiting"),
+        ({"task_still_waiting": False}, "task_waited"),
+        ({}, "task_waiting"),
+    ],
+)
+def test_a_schedule_line_reports_a_wait_yielded_run_as_waiting_until_its_task_resumes(task_state, expected):
+    from app.services.agent_activity import _run
+
+    run = {"id": "r1", "status": "succeeded", "outcome_json": {"_agnes_yield": "wait"}, **task_state}
+    assert _run(run)["end_reason"] == expected
+
+
+def test_a_schedule_line_leaves_a_plain_finished_run_without_an_end_reason():
+    from app.services.agent_activity import _run
+
+    assert _run({"id": "r1", "status": "succeeded", "outcome_json": {"x": 1}})["end_reason"] is None

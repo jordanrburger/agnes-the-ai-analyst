@@ -101498,6 +101498,35 @@
             ],
             "title": "Duration Ms"
           },
+          "end_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "not_started",
+                  "waiting_for_input",
+                  "cancelled",
+                  "timed_out",
+                  "budget_exhausted",
+                  "max_turns",
+                  "context_exhausted",
+                  "error",
+                  "output_truncated",
+                  "refused",
+                  "interrupted",
+                  "background_wait",
+                  "task_waiting",
+                  "task_waited",
+                  "completed",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Reason"
+          },
           "error_code": {
             "anyOf": [
               {
