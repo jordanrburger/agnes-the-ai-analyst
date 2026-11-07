@@ -72,7 +72,8 @@ export const basedOnTags = (card: AnswerCardData, chooser: string): CardTag[] =>
 ]
 
 export const CITE_PREFIX = '#answer-source-'
-const SOURCE_MARKER = /[ \t]*\[source:\s*([^\]\n]+)\][ \t]*$/gim
+const SOURCE_MARKER = /[ \t]*\[source:\s*(.+)\][ \t]*$/i
+const FENCE_LINE = /^\s*(```|~~~)/
 
 export interface LinkedSources {
   markdown: string
@@ -84,13 +85,19 @@ export const linkBulletSources = (
   claims: readonly SourceClaim[],
 ): LinkedSources => {
   const cited: ClaimRef[] = []
-  const linked = markdown.replace(SOURCE_MARKER, (_whole, raw: string) => {
-    const wanted = raw.trim().replace(/^`|`$/g, '')
+  let fenced = false
+  const lines = markdown.split('\n').map((line) => {
+    if (FENCE_LINE.test(line)) fenced = !fenced
+    const match = fenced ? null : SOURCE_MARKER.exec(line)
+    if (!match) return line
+    const before = line.slice(0, match.index)
+    if ((before.match(/`/g) ?? []).length % 2 === 1) return line
+    const wanted = (match[1] ?? '').trim().replace(/^`|`$/g, '')
     const claim = claims.find((c) => c.ref === wanted)
     const ref = claim ? claimRefOf(claim) : null
-    if (!claim || !ref) return ''
+    if (!claim || !ref) return before
     cited.push(ref)
-    return ` [${escapeLinkText(claimName(claim))}](${CITE_PREFIX}${cited.length - 1})`
+    return `${before} [${escapeLinkText(claimName(claim))}](${CITE_PREFIX}${cited.length - 1})`
   })
-  return { markdown: linked, cited }
+  return { markdown: lines.join('\n'), cited }
 }

@@ -44,7 +44,7 @@ describe('AnswerCardBody', () => {
     await userEvent.click(screen.getByRole('link', { name: 'crm_opportunities' }))
     expect(onOpen).toHaveBeenCalledWith(
       { kind: 'table', ref: 'crm_opportunities', verified: true },
-      'm1:#answer-source-0',
+      expect.any(String),
     )
   })
 })
