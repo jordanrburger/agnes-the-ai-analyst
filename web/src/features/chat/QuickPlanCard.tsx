@@ -63,7 +63,7 @@ export const QuickPlanCard = ({
         <PlanApproval
           status="pending"
           title={title}
-          stepCount={planStepCount(plan)}
+          stepCount={planStepCount(plan) || undefined}
           planBody={<AnswerMarkdown text={plan} streaming={false} />}
           defaultExpanded
           isSubmitting={sending}

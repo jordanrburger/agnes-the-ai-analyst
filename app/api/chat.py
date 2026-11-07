@@ -4900,7 +4900,11 @@ async def _deliver_user_msg(
 
 
 def _approval_change(frame: dict) -> str:
+    from app.switches import switch_value
+
     change = frame.get("change")
+    if not switch_value("quick_choices"):
+        return ""
     return change if isinstance(change, str) else ""
 
 

@@ -60,6 +60,9 @@ export const QuickClarifyCard = ({
     if (sending) return
     const card = event.currentTarget
     if (startsOwnAnswer(event.nativeEvent)) {
+      event.preventDefault()
+      event.stopPropagation()
+      write(`${own}${event.key}`)
       ownRef.current?.focus()
       return
     }
