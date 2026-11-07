@@ -1,7 +1,7 @@
 import { Question, type QuestionAnswers, type QuestionStep } from '@keboola/design'
 import { useRef, useState, type KeyboardEvent } from 'react'
 import { KeyHints } from '../../patterns'
-import { focusCard } from './quickFocus'
+import { cardArmed, focusCard } from './quickFocus'
 import { quickKey } from './quickKeys'
 import { useQuickCardFocus } from './useQuickCardFocus'
 
@@ -54,8 +54,13 @@ export const QuickQuestionBlock = ({
     if (key.kind === 'escape') {
       event.preventDefault()
       event.stopPropagation()
-      if (key.fromField) focusCard(card)
+      if (key.fromField) focusCard(card, false)
       else onSkipAll()
+      return
+    }
+    if (!cardArmed(card)) {
+      event.preventDefault()
+      event.stopPropagation()
       return
     }
     if (key.kind === 'digit') {

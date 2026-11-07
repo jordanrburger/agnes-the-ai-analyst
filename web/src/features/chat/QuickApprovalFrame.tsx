@@ -1,5 +1,6 @@
 import { useRef, type KeyboardEvent, type ReactNode } from 'react'
 import { KeyHints } from '../../patterns'
+import { cardArmed } from './quickFocus'
 import { approvalChoice, quickKey, type ApprovalChoice } from './quickKeys'
 import { useQuickCardFocus } from './useQuickCardFocus'
 
@@ -19,11 +20,13 @@ export const QuickApprovalFrame = ({
   const ref = useRef<HTMLDivElement | null>(null)
   useQuickCardFocus(ref)
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const choice = approvalChoice(quickKey(event.nativeEvent))
+    const key = quickKey(event.nativeEvent)
+    const choice = approvalChoice(key)
     if (choice === null) return
     event.preventDefault()
     event.stopPropagation()
-    if (!sending) onDecide(choice)
+    if (sending || (key?.kind !== 'escape' && !cardArmed(event.currentTarget))) return
+    onDecide(choice)
   }
   return (
     <div

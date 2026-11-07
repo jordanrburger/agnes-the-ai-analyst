@@ -2,6 +2,8 @@ const QUICK_CARD = '[data-quick-card]'
 
 const QUESTION_ROOT = '[data-testid="question-root"]'
 
+const ARMING_MS = 600
+
 const fieldWithText = (element: Element | null) =>
   (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) &&
   element.value !== ''
@@ -13,8 +15,14 @@ const overlayOpen = () =>
 
 export const mayTakeFocus = () => !fieldWithText(document.activeElement) && !overlayOpen()
 
-export const focusCard = (card: HTMLElement) =>
-  (card.querySelector<HTMLElement>(QUESTION_ROOT) ?? card).focus({ preventScroll: true })
+export const focusCard = (card: HTMLElement, arm = true) => {
+  if (arm) card.dataset.quickArmsAt = String(performance.now() + ARMING_MS)
+  const target = card.querySelector<HTMLElement>(QUESTION_ROOT) ?? card
+  target.focus({ preventScroll: true })
+}
+
+export const cardArmed = (card: HTMLElement) =>
+  Number(card.dataset.quickArmsAt ?? 0) <= performance.now()
 
 export const handFocusOn = (from: HTMLElement, fallback: () => void) => {
   const next = [...document.querySelectorAll<HTMLElement>(QUICK_CARD)].find(
