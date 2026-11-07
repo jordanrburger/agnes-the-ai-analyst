@@ -1,5 +1,7 @@
 import { Button, FormGroup, Label, PasswordInput, TextInput } from '@keboola/design'
 import { useId, useState } from 'react'
+import { ConfirmAction } from '../../patterns'
+import { LeaveGuard } from '../../patterns/leaveGuard'
 import type { SecretCard, SettingsChangesClient } from './api'
 
 const TOKEN_DAYS = 90
@@ -25,6 +27,7 @@ export function SecretForm({
   const [value, setValue] = useState('')
   const [repos, setRepos] = useState('')
   const [name, setName] = useState('')
+  const [removing, setRemoving] = useState(false)
   if (card.kind === 'trigger_secret') {
     return (
       <div>
@@ -52,8 +55,14 @@ export function SecretForm({
           <Label htmlFor={ids.name}>Token name</Label>
           <TextInput id={ids.name} value={name} onChange={(event) => setName(event.target.value)} />
         </FormGroup>
+        <LeaveGuard dirty={name.trim() !== ''} />
         <div>
-          <Button type="submit" size="small" disabled={busy || !name.trim()}>
+          <Button
+            type="submit"
+            size="small"
+            disabled={busy}
+            disabledReason={name.trim() ? undefined : 'Name the token first.'}
+          >
             Create token
           </Button>
         </div>
@@ -91,8 +100,14 @@ export function SecretForm({
           />
         </FormGroup>
       )}
+      <LeaveGuard dirty={value !== '' || repos.trim() !== ''} />
       <div className="tw:flex tw:flex-wrap tw:gap-2">
-        <Button type="submit" size="small" disabled={busy || !value}>
+        <Button
+          type="submit"
+          size="small"
+          disabled={busy}
+          disabledReason={value ? undefined : 'Type the secret first.'}
+        >
           Save
         </Button>
         {card.stored && (
@@ -101,17 +116,27 @@ export function SecretForm({
             size="small"
             variant="secondary"
             disabled={busy}
-            onClick={() =>
-              run(async () => {
-                await client.removeCredential(card)
-                return null
-              }, 'Removed.')
-            }
+            onClick={() => setRemoving(true)}
           >
             Remove
           </Button>
         )}
       </div>
+      <ConfirmAction
+        open={removing}
+        title={`Remove the ${card.label}?`}
+        body="The stored secret is deleted. From the next run the agent works without it."
+        confirmLabel="Remove"
+        busy={busy}
+        onCancel={() => setRemoving(false)}
+        onConfirm={() => {
+          setRemoving(false)
+          run(async () => {
+            await client.removeCredential(card)
+            return null
+          }, 'Removed.')
+        }}
+      />
     </form>
   )
 }
