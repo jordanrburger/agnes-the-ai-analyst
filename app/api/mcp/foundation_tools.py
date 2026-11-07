@@ -16357,9 +16357,9 @@ def register_foundation_tools(
     # route's own audit row is what records the change.
     # -----------------------------------------------------------------
     async def _share_person_email(ref: str) -> str:
-        from app.chat.share_request import fits_name, words
+        from app.chat.share_request import enabled, fits_name, words
 
-        if "@" in ref:
+        if "@" in ref or not enabled():
             return ref
         tried = [ref.strip(), *sorted((w for w in words(ref) if len(w) >= 3), key=len, reverse=True)]
         found: dict[str, dict] = {}
