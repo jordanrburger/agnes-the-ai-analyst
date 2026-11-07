@@ -374,7 +374,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="quick_choices",
         purpose="rollout",
-        issue=0,
+        issue=6795,
         introduced="2026-11-07",
         config_keys=("features", "quick_choices"),
         env_var="",
