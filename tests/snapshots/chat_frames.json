@@ -156,6 +156,17 @@
       "AnswerSources": {
         "additionalProperties": false,
         "properties": {
+          "cant_help": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CantHelp"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "card": {
             "anyOf": [
               {
@@ -900,6 +911,20 @@
           "type"
         ],
         "title": "CancelledFrame",
+        "type": "object"
+      },
+      "CantHelp": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "CantHelp",
         "type": "object"
       },
       "CardFilter": {

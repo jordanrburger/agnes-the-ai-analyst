@@ -432,10 +432,15 @@ class AnswerCard(BaseModel):
     filters: list[CardFilter]
 
 
+class CantHelp(BaseModel):
+    reason: str
+
+
 class MessageSources(BaseModel):
     declared: bool
     claims: list[SourceClaim]
     card: AnswerCard | None = None
+    cant_help: CantHelp | None = None
 
 
 class MessageFile(BaseModel):

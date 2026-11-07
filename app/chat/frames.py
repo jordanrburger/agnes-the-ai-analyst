@@ -221,10 +221,15 @@ class AnswerCard(_Frame):
     filters: list[CardFilter]
 
 
+class CantHelp(_Frame):
+    reason: str
+
+
 class AnswerSources(_Frame):
     declared: bool
     claims: list[SourceClaim]
     card: AnswerCard | None = None
+    cant_help: CantHelp | None = None
 
 
 class ConversationArtifact(_Frame):

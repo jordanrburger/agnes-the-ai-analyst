@@ -24856,6 +24856,19 @@
         "title": "CantAnswerReportView",
         "type": "object"
       },
+      "CantHelp": {
+        "properties": {
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "CantHelp",
+        "type": "object"
+      },
       "CaptureBody": {
         "properties": {
           "message_id": {
@@ -79655,6 +79668,16 @@
       },
       "MessageSources": {
         "properties": {
+          "cant_help": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CantHelp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "card": {
             "anyOf": [
               {

@@ -80,6 +80,8 @@ export interface components {
         /** AnswerSources */
         AnswerSources: {
             /** @default null */
+            cant_help?: components["schemas"]["CantHelp"] | null;
+            /** @default null */
             card?: components["schemas"]["AnswerCard"] | null;
             /** Claims */
             claims: components["schemas"]["SourceClaim"][];
@@ -394,6 +396,11 @@ export interface components {
              * @enum {string}
              */
             type: "cancelled";
+        };
+        /** CantHelp */
+        CantHelp: {
+            /** Reason */
+            reason: string;
         };
         /** CardFilter */
         CardFilter: {
@@ -1665,6 +1672,7 @@ export type BackgroundResultReadyFrame = components['schemas']['BackgroundResult
 export type CancelFrame = components['schemas']['CancelFrame'];
 export type CancelResultFrame = components['schemas']['CancelResultFrame'];
 export type CancelledFrame = components['schemas']['CancelledFrame'];
+export type CantHelp = components['schemas']['CantHelp'];
 export type CardFilter = components['schemas']['CardFilter'];
 export type ClientFrame = components['schemas']['ClientFrame'];
 export type ConfirmationRequiredFrame = components['schemas']['ConfirmationRequiredFrame'];

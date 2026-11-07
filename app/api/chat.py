@@ -73,6 +73,7 @@ from app.chat.artifact_sources import (
     read_uses,
 )
 from app.chat.audit import write_audit
+from app.chat.cant_help import attach_cant_help
 from app.chat.context_clear import ContextClearRefused, builtin_commands
 from app.chat.conversation_link import conversation_url
 from app.chat.document_links import attach_document_urls
@@ -3509,6 +3510,7 @@ def _message_sources(
         chat_id=getattr(m, "session_id", None),
     ).to_dict()
     attach_card(sources, m.content or "")
+    attach_cant_help(sources, m.content or "")
     if any(c.get("kind") == "document" for c in sources.get("claims", [])):
         attach_document_urls(sources, user, read_scope_for_request(user))
     attach_record_sources(

@@ -46382,6 +46382,11 @@ export interface components {
             /** What */
             what: string;
         };
+        /** CantHelp */
+        CantHelp: {
+            /** Reason */
+            reason: string;
+        };
         /** CaptureBody */
         CaptureBody: {
             /** Message Id */
@@ -65484,6 +65489,7 @@ export interface components {
         };
         /** MessageSources */
         MessageSources: {
+            cant_help?: components["schemas"]["CantHelp"] | null;
             card?: components["schemas"]["AnswerCard"] | null;
             /** Claims */
             claims: components["schemas"]["SourceClaim"][];

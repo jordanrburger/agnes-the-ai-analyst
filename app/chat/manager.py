@@ -81,6 +81,7 @@ from app.chat.artifact_sources import (
     strip_prior_parts,
 )
 from app.chat.audit import hash_args, write_audit
+from app.chat.cant_help import attach_cant_help
 from app.chat.channel_seat import ChannelBufferSink, ChannelSeatRefused
 from app.chat.config import (
     ChatConfig,
@@ -8219,6 +8220,7 @@ class ChatManager:
                     chat_id=live.chat_id,
                 ).to_dict()
                 attach_card(frame["sources"], frame.get("content", "") or "")
+                attach_cant_help(frame["sources"], frame.get("content", "") or "")
                 # A `document:` claim's ref is a filename, not a stable id
                 # (see app/chat/document_links.py) — resolving it to a real
                 # `/library/{slug}/f/{file_id}` link needs a DB lookup scoped
