@@ -1,6 +1,6 @@
 import { Button, ButtonInline, Card } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AppLink, KindTile, Note } from '../../patterns'
 import { sameOriginParent } from '../chat/railBridge'
 import { connectionCardKey, type ChatConnectionsClient, type ConnectionCard } from './api'
@@ -47,7 +47,15 @@ export const ConnectionOfferCard = ({
   const [error, setError] = useState(() => (signInFailed(card.source_id) ? SIGN_IN_FAILED : ''))
   const [undoable, setUndoable] = useState(() => justConnected(card.source_id))
 
-  const retry = useRef<() => void>(() => openConnect(card.href ?? ''))
+  const liveHref = useRef(card.href ?? '')
+  liveHref.current = current.href ?? liveHref.current
+  const retry = useRef<() => void>(() => openConnect(liveHref.current))
+  const liveSource = current.source_id
+  useEffect(() => {
+    if (!liveSource || liveSource === card.source_id) return
+    if (justConnected(liveSource)) setUndoable(true)
+    if (signInFailed(liveSource)) setError(SIGN_IN_FAILED)
+  }, [liveSource, card.source_id])
 
   const run = (
     work: () => Promise<ConnectionCard | null>,

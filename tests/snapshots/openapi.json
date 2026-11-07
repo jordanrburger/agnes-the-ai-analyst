@@ -34806,6 +34806,11 @@
             "title": "Name",
             "type": "string"
           },
+          "owner": {
+            "default": false,
+            "title": "Owner",
+            "type": "boolean"
+          },
           "redirect": {
             "default": false,
             "title": "Redirect",

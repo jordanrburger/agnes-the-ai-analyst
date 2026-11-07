@@ -42,5 +42,6 @@ export const connectionCardOf = (part: ToolPart): ConnectionCard | null => {
     attach: card.attach === true,
     redirect: card.redirect === true,
     admin: card.admin === true,
+    owner: card.owner === true,
   }
 }

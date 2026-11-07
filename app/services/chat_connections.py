@@ -10,7 +10,7 @@ NO_ACCESS = "no_access"
 REQUESTED = "requested"
 
 REGISTER_HREF = "/admin/mcp-sources"
-REQUEST_SOURCE = "connection_access_request"
+MEMBERSHIP_SOURCE = "admin"
 
 
 @dataclass(frozen=True)
@@ -174,7 +174,7 @@ def card(context: ChatContext, offer: dict[str, Any] | None, service: str) -> di
             "admin": is_admin(context.user),
             "href": REGISTER_HREF,
         }
-    common = {**base, "source_id": offer["source_id"], "name": offer["name"]}
+    common = {**base, "source_id": offer["source_id"], "name": offer["name"], "owner": context.owns_agent}
     if offer["state"] == SIGN_IN_NEEDED:
         return {
             **common,
@@ -299,10 +299,10 @@ def _ready_group(source: dict[str, Any], group: dict[str, Any], allow_writes: bo
         return True
     if user_group_members_repo().count_members(group["id"]) > 0:
         return False
+    sync_tool_grants(source["id"], group_ids=[group["id"]], allow_writes=allow_writes)
     resource_grants_repo().ensure_grant(
         group["id"], ResourceType.MCP_SOURCE.value, source["id"], assigned_by=actor_id, source=GRANT_SOURCE
     )
-    sync_tool_grants(source["id"], group_ids=[group["id"]], allow_writes=allow_writes)
     return True
 
 
@@ -320,8 +320,8 @@ def grant_through_member_access(
         return None
     members = user_group_members_repo()
     requester_id = str(requester["id"])
-    members.add_member(requester_id, group["id"], source=REQUEST_SOURCE, added_by=actor_id)
+    members.add_member(requester_id, group["id"], source=MEMBERSHIP_SOURCE, added_by=actor_id)
     if grants_access(source["id"], requester):
         return group
-    members.remove_member(requester_id, group["id"], require_source=REQUEST_SOURCE)
+    members.remove_member(requester_id, group["id"], require_source=MEMBERSHIP_SOURCE)
     return None

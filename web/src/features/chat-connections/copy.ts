@@ -28,7 +28,7 @@ export const cardDetail = (card: ConnectionCard): string => {
     case 'attach':
       return `${agentName(card)} doesn’t use it yet.`
     case 'ready':
-      return `${agentName(card)} can use it.`
+      return card.owner ? `${agentName(card)} can use it.` : 'Your account is connected.'
     case 'not_in_agent':
       return `${agentName(card)} doesn’t use it. Only its owner can add it.`
     case 'request_access':

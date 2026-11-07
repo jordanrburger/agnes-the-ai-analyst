@@ -49544,6 +49544,11 @@ export interface components {
             /** Name */
             name: string;
             /**
+             * Owner
+             * @default false
+             */
+            owner: boolean;
+            /**
              * Redirect
              * @default false
              */

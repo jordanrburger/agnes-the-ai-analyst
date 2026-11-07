@@ -96,7 +96,9 @@ class ConnectionAccessRequestsPgRepository:
             )
         return dict(row) if row else None
 
-    def finish(self, request_id: str, *, decided_by: str, granted_group_id: str | None) -> dict[str, Any] | None:
+    def finish(
+        self, request_id: str, *, decided_by: str, claimed_at: Any, granted_group_id: str | None
+    ) -> dict[str, Any] | None:
         with self._engine.begin() as conn:
             row = (
                 conn.execute(
@@ -104,24 +106,31 @@ class ConnectionAccessRequestsPgRepository:
                         """UPDATE connection_access_requests
                            SET status = 'approved', granted_group_id = :group_id, decided_at = now()
                            WHERE id = :id AND status = 'approving' AND decided_by = :decided_by
+                             AND decided_at = :claimed_at
                            RETURNING *"""
                     ),
-                    {"id": request_id, "decided_by": decided_by, "group_id": granted_group_id},
+                    {
+                        "id": request_id,
+                        "decided_by": decided_by,
+                        "group_id": granted_group_id,
+                        "claimed_at": claimed_at,
+                    },
                 )
                 .mappings()
                 .first()
             )
         return dict(row) if row else None
 
-    def release(self, request_id: str, decided_by: str) -> None:
+    def release(self, request_id: str, decided_by: str, claimed_at: Any) -> None:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
                     """UPDATE connection_access_requests
                        SET status = 'pending', decided_by = NULL, decided_at = NULL
-                       WHERE id = :id AND status = 'approving' AND decided_by = :decided_by"""
+                       WHERE id = :id AND status = 'approving' AND decided_by = :decided_by
+                         AND decided_at = :claimed_at"""
                 ),
-                {"id": request_id, "decided_by": decided_by},
+                {"id": request_id, "decided_by": decided_by, "claimed_at": claimed_at},
             )
 
     def granted_group_ids(self, source_id: str) -> list[str]:

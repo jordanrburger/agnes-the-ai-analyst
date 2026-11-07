@@ -79,6 +79,7 @@ class ConnectionCard(BaseModel):
     attach: bool = False
     redirect: bool = False
     admin: bool = False
+    owner: bool = False
 
 
 @router.get("/api/v1/chat-connections", response_model=ConnectionOffers)
@@ -282,9 +283,14 @@ def decide_connection_access_request(
                             "message": "Check this connection's member access in MCP sources (turned on, and including its `Connection:` group), then approve again.",
                         },
                     )
-            finished = repo.finish(request_id, decided_by=admin_id, granted_group_id=group["id"] if group else None)
+            finished = repo.finish(
+                request_id,
+                decided_by=admin_id,
+                claimed_at=claimed["decided_at"],
+                granted_group_id=group["id"] if group else None,
+            )
         except BaseException:
-            repo.release(request_id, admin_id)
+            repo.release(request_id, admin_id, claimed["decided_at"])
             raise
         if finished is None:
             raise _err("connection_access_request_not_found", 404)
