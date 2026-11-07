@@ -403,6 +403,7 @@ SWEEP: dict[str, SweptFlag] = {
     "native_table_definition_push": SweptFlag(("features", "native_table_definition_push")),
     "agent_chat_setup": SweptFlag(("features", "agent_chat_setup")),
     "chat_artifact_sharing": SweptFlag(("features", "chat_artifact_sharing")),
+    "plain_approval_cards": SweptFlag(("features", "plain_approval_cards")),
     "approval_levels": SweptFlag(
         ("features", "approval_levels"),
         (StatusProbe("admin", "/api/me/preferences/approval-level", (404,), (200,)),),
@@ -466,6 +467,7 @@ SWEEP: dict[str, SweptFlag] = {
     "table_retirement": SweptFlag(("features", "table_retirement")),
     "short_answers": SweptFlag(("features", "short_answers")),
     "inline_agent_output": SweptFlag(("features", "inline_agent_output")),
+    "agent_first_prompts": SweptFlag(("features", "agent_first_prompts")),
     "quiet_telemetry": SweptFlag(
         ("features", "quiet_telemetry"),
         (

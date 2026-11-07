@@ -16,7 +16,7 @@ export type IndexRun = AgentRun & { headline?: string | null; report_kind?: Repo
 export const runTone = (run: IndexRun) =>
   runStuck(run)
     ? { tone: 'stuck' as const, label: STATUS_WORDS.stuck }
-    : runStatus(run.status, run.report_kind)
+    : runStatus(run.status, run.report_kind, run.end_reason)
 
 const FILTER_WORDS: readonly string[] = [...RUN_FILTER_WORDS, FINISHED_WORD]
 

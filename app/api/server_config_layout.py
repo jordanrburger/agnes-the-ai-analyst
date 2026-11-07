@@ -3921,6 +3921,15 @@ FIELDS: dict[str, _Field] = {
         "stays on the agent's schedules and in admin. Off by default.",
         "control": "toggle",
     },
+    "features.agent_first_prompts": {
+        "label": "First prompts for a new agent chat",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "An agent with no conversation yet shows its greeting and suggested first prompts instead of an "
+        "empty page. Off by default.",
+        "control": "toggle",
+    },
     "features.short_answers": {
         "label": "Shorter chat answers",
         "area": "chat",
@@ -3958,6 +3967,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Each person picks in their settings, with an override per agent: always ask, everything except "
         "critical, or everything. Deleting an agent, sharing with everyone and plans always ask; spending over a "
         "wallet budget is refused by the wallet. Off by default.",
+        "control": "toggle",
+    },
+    "features.plain_approval_cards": {
+        "label": "Plain-language approval cards",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Every approval card in chat says in one plain sentence what the agent wants to do, for every tool "
+        "and sandbox command; the raw call stays under Details. Off by default.",
         "control": "toggle",
     },
     "features.semantic_drafter_access": {

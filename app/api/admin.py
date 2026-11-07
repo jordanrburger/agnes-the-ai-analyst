@@ -9570,6 +9570,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Runs tab. OFF by default. Takes effect on the next page load."
             ),
         },
+        "agent_first_prompts": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_first_prompts", False),
+            "hint": (
+                "First prompts for a new agent chat: an agent with no conversation yet shows its greeting (or one "
+                "line on what it does) and suggested prompts instead of an empty page. OFF by default. Takes effect "
+                "on the next page load."
+            ),
+        },
         "short_answers": {
             "kind": "bool",
             "default": _flag_default("features", "short_answers", False),
@@ -9601,6 +9610,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Approval levels: each person chooses how much their agents may do without asking. "
                 "OFF by default. Takes effect on the next approval card."
+            ),
+        },
+        "plain_approval_cards": {
+            "kind": "bool",
+            "default": _flag_default("features", "plain_approval_cards", False),
+            "hint": (
+                "Plain-language approval cards: every approval card says in one sentence what the agent wants to do, "
+                "for every tool. OFF by default. Takes effect on the next approval card."
             ),
         },
         "semantic_drafter_access": {
