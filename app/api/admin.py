@@ -4335,6 +4335,8 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("deploy_wait_seconds",),
         ("query_cache_seconds",),
         ("host_memory_reserve_bytes",),
+        ("credential_refresh_days",),
+        ("credential_expiry_warning_days",),
     ),
     "artifacts": (
         ("code_review", "model"),
