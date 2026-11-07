@@ -1473,9 +1473,9 @@ def summary_markdown(result: CheckResult) -> str:
 
 def _card_answers(cases: Mapping[str, Case], answers: Iterable[Answer]) -> list[CardAnswer]:
     return [
-        CardAnswer(cases[a.case_id].figure, a.answer, a.graded.passed if a.graded else None)
+        CardAnswer(cases[a.case_id].figure, a.answer, a.graded.passed if a.graded else None, failed=bool(a.error))
         for a in answers
-        if not a.error and a.case_id in cases
+        if a.case_id in cases
     ]
 
 

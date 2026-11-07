@@ -386,18 +386,19 @@ compare: Q2 2026
 filter: without intercompany | origin: judgment
 ```
 
-A case with a `figure:` is a number case. `tests/fixtures/eval/outfitters/heldout/cards.yaml` holds eight: three rating and
+A case with a `figure:` is a number case. Only the KPI value's first quantity counts, with its sign and a magnitude word or suffix (`4.2M`, `4.2 million`), and it must match the figure and appear in the answer's first prose sentence, headings skipped. `tests/fixtures/eval/outfitters/heldout/cards.yaml` holds eight: three rating and
 discount lookups from the regression set and five counts. As `--targets` in the comparison tier they run next to the whole
 regression set, whose cases have no figure and serve as the answers that must not get a card. When any case has a figure,
 `result.json` and `summary.md` carry a `card_format` block per arm:
 
 | Field | What it counts |
 |---|---|
-| `compliance` | Number answers whose trailer parses into a card with `kpi` and `period`, and whose `kpi` value is in the first sentence |
-| `figure_match` | Number answers whose `kpi` value is the case's `figure` |
-| `wrong_card` | Answers to cases without a figure that still carry a card |
+| `compliance` | Share of number answers whose trailer parses into a card with `kpi` and `period`, and whose `kpi` value is in the first sentence |
+| `figure_match` | Share of number answers whose `kpi` value is the case's `figure` |
+| `wrong_card` | Share of answers to cases without a figure that still carry a card |
 | `pass_rate`, `number_pass_rate` | The grader's pass rate over all answers and over number answers |
 | `correctness_kept` | Whether the candidate's pass rate is no more than the lock's `regression_drop` below the baseline's |
+| `failed`, `ungraded` | Answers that failed to ask, and answers without a grade. A failed answer counts as one without a card, and either kind makes the pass rate and `correctness_kept` unknown |
 
 The visible length stays measured by the answer-length line, which leaves the `sources` trailer out, so the card lines never
 count as prose.
