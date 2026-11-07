@@ -26,7 +26,7 @@ from app.api.wallet_access_models import (
 from app.api.wallet_caller import WalletCaller, resolve_wallet_caller
 from app.api.wallet_purchases import PurchaseQuoteView, WalletError
 from app.auth.access import WALLET_READ_IDS, has_resource_access, require_wallet_spending_enabled
-from app.auth.critical_actions import SHARE_WITH_EVERYONE, require_person_ok
+from app.auth.critical_actions import ASK_IN_WEB_UI, SHARE_WITH_EVERYONE, require_person_ok
 from app.auth.dependencies import get_current_user
 from app.cursor import MAX_OFFSET
 from app.resource_types import ResourceType
@@ -179,7 +179,9 @@ async def create_access(
     )
     resource = f"agent:{caller.agent_id}"
     if not body.quote_only and await asyncio.to_thread(_buys_for_everyone, body.sharing):
-        await asyncio.to_thread(require_person_ok, http_request, user, what=SHARE_WITH_EVERYONE, resource=resource)
+        await asyncio.to_thread(
+            require_person_ok, http_request, user, what=SHARE_WITH_EVERYONE, resource=resource, hint=_WIDEN_IN_WEB_UI
+        )
     base = {"adapter": body.adapter, "amount_usd": body.amount_usd, "renew_access_id": body.renew_access_id}
     try:
         outcome = await buy_access(caller, request, service=wallet_purchases.wallet_service())
@@ -290,7 +292,9 @@ async def put_access_sharing(
         return _error(422, Refusal.invalid_sharing.value, "sharing values are self, everyone or group:<id>")
     params = {"access_id": access_id, "everyone": spec.everyone, "group_ids": sorted(spec.group_ids)}
     if await asyncio.to_thread(_widens_to_everyone, spec, access):
-        await asyncio.to_thread(require_person_ok, request, user, what=SHARE_WITH_EVERYONE, resource=resource)
+        await asyncio.to_thread(
+            require_person_ok, request, user, what=SHARE_WITH_EVERYONE, resource=resource, hint=_WIDEN_IN_WEB_UI
+        )
     try:
         await asyncio.to_thread(set_sharing, access_id, spec, caller)
     except WalletRefused as exc:
@@ -298,6 +302,9 @@ async def put_access_sharing(
         return _error(_refusal_status(exc.code), exc.code.value, exc.detail or None)
     await _audit(caller, "wallet.access.share", resource, params)
     return await asyncio.to_thread(access_view, access_id, caller)
+
+
+_WIDEN_IN_WEB_UI = f"Share it with yourself or a group instead. {ASK_IN_WEB_UI}"
 
 
 def _widens_to_everyone(spec: SharingSpec, access: dict) -> bool:

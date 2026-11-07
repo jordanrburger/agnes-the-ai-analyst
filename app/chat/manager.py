@@ -2149,6 +2149,7 @@ class ChatManager:
         """
         self._start_turn_latency_clock(live)
         live.turn_sender_email = sender_email
+        critical_actions.revoke_person_ok(live.chat_id)
         user_id = None
         with contextlib.suppress(Exception):
             # Best-effort, like every other identity read on this path:
@@ -10128,6 +10129,7 @@ class ChatManager:
         *,
         sender_email: str | None = None,
         action_run: bool = False,
+        by_person: bool = False,
     ) -> Delivery:
         """Route a user's approval decision to ``chat_id``'s runner.
 
@@ -10186,7 +10188,7 @@ class ChatManager:
                 # B5c: an AFFIRMATIVE continuation of a companion turn is
                 # gated like the turn itself; a deny always lands.
                 return Delivery(DeliveryOutcome.FAILED, "companion_access_revoked")
-            ok = await self._deliver_person_decision(live, request_id, decision)
+            ok = await self._deliver_person_decision(live, request_id, decision, by_person=by_person)
             return Delivery(DeliveryOutcome.ACCEPTED_LOCAL if ok else DeliveryOutcome.FAILED)
         # No local runner. Forward over the inbound control stream ONLY if
         # another gateway positively owns the session (mirror the kill/cancel
@@ -10204,7 +10206,12 @@ class ChatManager:
                 await inbound.publish_control(
                     chat_id,
                     "approval",
-                    extra={"request_id": request_id, "decision": decision, "sender": sender_email or ""},
+                    extra={
+                        "request_id": request_id,
+                        "decision": decision,
+                        "sender": sender_email or "",
+                        "by_person": by_person,
+                    },
                 )
             except inbound.InboundPublishFailed:
                 # Same posture as the cross-gateway kill path below: a
@@ -10968,15 +10975,17 @@ class ChatManager:
             critical = True
         if critical:
             live.critical_approvals.add(request_id)
+            frame["allow_session"] = False
 
-    async def _deliver_person_decision(self, live: LiveSession, request_id: str, decision: str) -> bool:
-        consents = request_id in live.critical_approvals and decision in ("allow", "allow_session")
-        if consents:
+    async def _deliver_person_decision(
+        self, live: LiveSession, request_id: str, decision: str, *, by_person: bool
+    ) -> bool:
+        critical = request_id in live.critical_approvals
+        if critical and decision == "allow_session":
+            decision = "allow"
+        if critical and by_person and decision == "allow":
             await asyncio.to_thread(critical_actions.grant_person_ok, live.chat_id)
-        delivered = await self._deliver_local_approval(live, request_id, decision)
-        if consents and not delivered:
-            await asyncio.to_thread(critical_actions.revoke_person_ok, live.chat_id)
-        return delivered
+        return await self._deliver_local_approval(live, request_id, decision)
 
     def _level_actor(self, live: LiveSession) -> str | None:
         return self._turn_actor_email(live, live.turn_sender_email)
@@ -11938,7 +11947,10 @@ class ChatManager:
                                         live, str(entry.get("sender") or "") or None
                                     ):
                                         await self._deliver_person_decision(
-                                            live, str(entry.get("request_id", "")), fwd_decision
+                                            live,
+                                            str(entry.get("request_id", "")),
+                                            fwd_decision,
+                                            by_person=entry.get("by_person") is True,
                                         )
                                 except Exception:
                                     logger.exception("inbound consumer: approval delivery failed for %s", chat_id)

@@ -486,6 +486,30 @@ _SHARE_EVERYONE = {"arguments": {"slug": "sales", "everyone": True}}
 
 
 @pytest.mark.parametrize(
+    "by_person,decision,permits,delivered",
+    [(False, "allow", None, "allow"), (True, "allow_session", "1", "allow")],
+    ids=["an-agent-credential-cannot-approve-its-own-critical-card", "a-person-allows-one-critical-call-only"],
+)
+def test_only_a_persons_allow_on_a_critical_card_lets_the_server_through(
+    manager, approvals, levels, by_person, decision, permits, delivered
+):
+    from app.coordination.factory import coordination
+
+    levels.update(level="everything")
+
+    async def _run():
+        live = await _web_live(manager)
+        frame = _mcp_approval_frame(tool="mcp__agnes__data_app_share", **_SHARE_EVERYONE)
+        await _pump_one_frame(manager, live, frame, expect_decision=False)
+        assert live.pending_approvals["appr-1"]["allow_session"] is False
+        await manager.deliver_approval_decision(live.chat_id, "appr-1", decision, by_person=by_person)
+        assert coordination().kv_get(f"chat:critical_ok:{live.chat_id}") == permits
+        assert [d["decision"] for d in _approval_decisions_written(live.handle)] == [delivered]
+
+    asyncio.run(_run())
+
+
+@pytest.mark.parametrize(
     "level,human,owner,frame,allowed",
     [
         ("except_critical", True, False, {}, True),
