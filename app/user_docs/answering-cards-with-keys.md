@@ -17,7 +17,10 @@ or any letter, starts your own answer in the "Something else" box; **Enter** sen
 takes you back to the options. **Esc** on the card, or **Skip, you choose**, sends the answers you
 have given so far and lets the agent choose the rest.
 
-**An approval.** Press **1** to allow it, **2** or **Esc** to deny it.
+**An approval.** Press **1** to allow it and **Esc** to deny it. Most approvals also offer
+**… and don't ask again in this chat** on **2**: the agent may then repeat this exact action in this
+chat without asking, and **3** denies. It is not offered for a plan, for an action your approval
+level always asks about, or in a conversation about an artifact.
 
 **A plan.** The card lists the plan's steps. Press **1** to start, **2** to change the plan or
 **3** or **Esc** to cancel it. **Change the plan** opens a box under the steps: write what should

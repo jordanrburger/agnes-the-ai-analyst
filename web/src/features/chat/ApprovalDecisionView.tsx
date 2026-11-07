@@ -1,11 +1,15 @@
-import { ToolCallApproval, type ToolCallApprovalNoticeItem } from '@keboola/design'
+import {
+  ToolCallApproval,
+  type ToolCallApprovalAction,
+  type ToolCallApprovalNoticeItem,
+} from '@keboola/design'
 import { Hand } from '@keboola/design/icons'
 import { ChatCardEyebrow, CodeBlock, FactList } from '../../patterns'
 import { ApprovalPreviewBody } from './ApprovalPreviewBody'
 import { AnswerMarkdown } from './AnswerMarkdown'
 import { APPROVAL_RECORD, approvalView } from './approvalView'
 import { DetailsToggle } from './DetailsToggle'
-import type { ApprovalCard, ApprovalDecision } from './model'
+import type { ApprovalCard, ApprovalChoice, ApprovalDecision } from './model'
 import { QuickApprovalFrame } from './QuickApprovalFrame'
 import { QuickPlanCard } from './QuickPlanCard'
 
@@ -18,6 +22,12 @@ const STATUS: Readonly<Record<ApprovalDecision, Status>> = {
   timeout: 'timed-out',
   cancelled: 'cancelled',
   unattended: 'unattended',
+}
+
+const PENDING: Readonly<Record<ApprovalChoice, ToolCallApprovalAction>> = {
+  allow: 'approve',
+  allow_session: 'extra',
+  deny: 'reject',
 }
 
 const notices = (
@@ -39,7 +49,7 @@ export const ApprovalDecisionView = ({
   card: ApprovalCard
   brand: string
   quick?: boolean
-  onDecide: (decision: 'allow' | 'deny', change?: string) => void
+  onDecide: (decision: ApprovalChoice, change?: string) => void
 }) => {
   const view = approvalView(card, brand)
   if (card.decision) {
@@ -62,6 +72,8 @@ export const ApprovalDecisionView = ({
       />
     )
   }
+  const sessionLabel =
+    quick && card.sessionAllowed ? `${view.allowLabel} and don't ask again in this chat` : undefined
   const pending = (
     <ToolCallApproval
       status="pending"
@@ -73,7 +85,10 @@ export const ApprovalDecisionView = ({
       approveLabel={view.allowLabel}
       rejectLabel={view.denyLabel}
       approveVariant={view.danger ? 'danger' : 'primary'}
-      pendingAction={card.sending ? (card.submitted === 'deny' ? 'reject' : 'approve') : null}
+      pendingAction={card.sending ? PENDING[card.submitted ?? 'allow'] : null}
+      extraAction={
+        sessionLabel ? { label: sessionLabel, onClick: () => onDecide('allow_session') } : undefined
+      }
       onApprove={() => onDecide('allow')}
       onReject={() => onDecide('deny')}
     >
@@ -91,6 +106,7 @@ export const ApprovalDecisionView = ({
   return quick ? (
     <QuickApprovalFrame
       allowLabel={view.allowLabel}
+      sessionLabel={sessionLabel}
       denyLabel={view.denyLabel}
       sending={card.sending}
       onDecide={onDecide}
