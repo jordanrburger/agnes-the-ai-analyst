@@ -997,7 +997,8 @@ function AgentsRoute() {
         ? 'You can build agents here, but not chat with them yet. Ask an admin for chat access.'
         : 'Web chat is off on this instance, so agents can be built but not chatted with here.'
       : null
-  const adminHint = Boolean(index.data?.is_admin) && !adminHintHidden && (agents ?? []).length > 0
+  const adminHint =
+    !simpleList && Boolean(index.data?.is_admin) && !adminHintHidden && (agents ?? []).length > 0
   const agentsNext = bootstrap.switches?.agents_inbox_next ?? false
   const recentRuns = useRecentRuns(api, agentsNext && paintGate && view !== 'templates')
   const today =

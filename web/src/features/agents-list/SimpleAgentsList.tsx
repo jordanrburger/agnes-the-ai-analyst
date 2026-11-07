@@ -111,7 +111,7 @@ export function SimpleAgentsList({
   }
 
   return (
-    <div className="agents-split__list">
+    <div className="agents-split__list agents-split__list--simple">
       <ListPaneHeader
         title="Agents"
         phone={phone}

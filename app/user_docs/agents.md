@@ -574,7 +574,8 @@ or `--each-person <connection>`.
 ## The simple agents list
 
 Where your administrator has switched on the simple agents list, the list on
-[Agents](/agents) starts with Agnes. Opening her shows your one lasting
+[Agents](/agents) starts with Agnes, on her own above the others with a star
+on her picture, because she is your default agent. Opening her shows your one lasting
 conversation with her in the middle of the page; it stays there and never
 shows among **Chats**. Below her are your other agents in one list, the most
 recently active first: an agent that just received work, such as a handoff,
@@ -583,7 +584,8 @@ only when it needs you: a question, a failed run or one running too long.
 **Rename** and **Delete** are in the **⋯** menu on each of your own agents.
 **+** asks for a name, and Enter creates the agent and opens its chat; with
 no name it gets one. **Start from a template** there opens the templates. A
-search box appears once you have more than six agents.
+search box appears once you have more than six agents. The list shows no hint
+about **Admin → Agents** to admins.
 
 ## One lasting conversation
 
