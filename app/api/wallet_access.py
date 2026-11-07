@@ -35,7 +35,14 @@ from src.repositories import RequiresPostgresBackend, wallet_access_repo
 from src.wallet.access import BuyAccessRequest, access_view, access_views, buy_access
 from src.wallet.access_adapters import adapter_for
 from src.wallet.access_executor import AccessCallResult, execute
-from src.wallet.access_policy import is_manager, parse_sharing, reachable_accesses, set_sharing, within_reach
+from src.wallet.access_policy import (
+    SharingSpec,
+    is_manager,
+    parse_sharing,
+    reachable_accesses,
+    set_sharing,
+    within_reach,
+)
 from src.wallet.chain import ChainUnavailable
 from src.wallet.refusals import Refusal, WalletRefused
 from src.wallet.service import MerchantUnreachable, PurchaseQuote
@@ -171,7 +178,7 @@ async def create_access(
         quote_only=body.quote_only,
     )
     resource = f"agent:{caller.agent_id}"
-    if "everyone" in body.sharing and not body.quote_only:
+    if not body.quote_only and await asyncio.to_thread(_buys_for_everyone, body.sharing):
         await asyncio.to_thread(require_person_ok, http_request, user, what=SHARE_WITH_EVERYONE, resource=resource)
     base = {"adapter": body.adapter, "amount_usd": body.amount_usd, "renew_access_id": body.renew_access_id}
     try:
@@ -282,7 +289,7 @@ async def put_access_sharing(
     except ValueError:
         return _error(422, Refusal.invalid_sharing.value, "sharing values are self, everyone or group:<id>")
     params = {"access_id": access_id, "everyone": spec.everyone, "group_ids": sorted(spec.group_ids)}
-    if spec.everyone and not access.get("share_everyone"):
+    if await asyncio.to_thread(_widens_to_everyone, spec, access):
         await asyncio.to_thread(require_person_ok, request, user, what=SHARE_WITH_EVERYONE, resource=resource)
     try:
         await asyncio.to_thread(set_sharing, access_id, spec, caller)
@@ -291,6 +298,24 @@ async def put_access_sharing(
         return _error(_refusal_status(exc.code), exc.code.value, exc.detail or None)
     await _audit(caller, "wallet.access.share", resource, params)
     return await asyncio.to_thread(access_view, access_id, caller)
+
+
+def _widens_to_everyone(spec: SharingSpec, access: dict) -> bool:
+    from src.grant_scopes import carrier_group_id
+
+    carrier = carrier_group_id()
+    current = set(access.get("group_ids") or [])
+    if access.get("share_everyone") or (carrier and carrier in current):
+        return False
+    return spec.everyone or (carrier is not None and carrier in spec.group_ids)
+
+
+def _buys_for_everyone(sharing: list[str]) -> bool:
+    try:
+        spec = parse_sharing(sharing)
+    except ValueError:
+        return False
+    return _widens_to_everyone(spec, {})
 
 
 def _finance_reader(user: dict) -> bool:

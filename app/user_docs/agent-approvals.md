@@ -24,6 +24,10 @@ Some actions always ask, whatever you choose:
 - sharing something with everyone, or making it public,
 - plans the agent wants you to approve before it starts.
 
+Agnes checks the first two on the server too. If an agent tries to share with everyone or make
+something public from a script, without your OK on a card for that step, Agnes refuses it and the
+agent has to ask you. Your own sharing in the web app is not affected.
+
 Spending more than an agent's wallet budget is refused by the wallet itself. Raise the budget
 first if you want the purchase to go through.
 
