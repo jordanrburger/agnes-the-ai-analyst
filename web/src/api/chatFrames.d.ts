@@ -89,6 +89,11 @@ export interface components {
         /** ApprovalDecisionFrame */
         ApprovalDecisionFrame: {
             /**
+             * Change
+             * @default null
+             */
+            change?: string | null;
+            /**
              * Decision
              * @enum {string}
              */

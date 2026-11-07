@@ -1664,6 +1664,36 @@ describe('AgentsPage list: order, status and empty states', () => {
     ).toBeInTheDocument()
   })
 
+  it('opens an agent created a moment ago that the cached list does not have yet', async () => {
+    const created = agent({ id: 'a-new', slug: 'weekly-reports', name: 'Weekly reports' })
+    let calls = 0
+    mount(
+      {
+        'GET /api/v1/agents/index': () => {
+          calls += 1
+          return json({
+            agents: calls === 1 ? AGENTS : [...AGENTS, created],
+            attention_total: 1,
+            chat_enabled: true,
+            can_chat: true,
+            is_admin: false,
+          })
+        },
+        'GET /api/v1/agents/a-new': () =>
+          json({ id: 'a-new', greeting: null, instructions: 'Write the weekly report.' }),
+        'GET /api/v1/agents/a-new/reach': () =>
+          json({ agent_id: 'a-new', areas: [], acts_as_owner: [], acts_as_owner_hidden: 0 }),
+        'GET /api/v1/agents/weekly-reports/runs': () => json({ data: [], has_more: false }),
+      },
+      '/agents?open=a-new',
+    )
+    expect(await screen.findByRole('heading', { name: 'Weekly reports' })).toBeInTheDocument()
+    expect(calls).toBeGreaterThan(1)
+    expect(toastMock).not.toHaveBeenCalledWith(
+      "We couldn't open that agent. It may have been deleted or not shared with you.",
+    )
+  })
+
   it('opens an agent by its address, and accepts attention as the Needs you view', async () => {
     const { unmount } = mount({}, '/agents?open=partner')
     expect(await screen.findByRole('heading', { name: 'Partner deal-desk' })).toBeInTheDocument()

@@ -11,7 +11,7 @@ export interface DecisionHandlers {
   memory: boolean
   quickChoices?: boolean
   focusComposer?: () => void
-  onApproval: (requestId: string, decision: 'allow' | 'deny') => void
+  onApproval: (requestId: string, decision: 'allow' | 'deny', change?: string) => void
   onAnswer: (requestId: string, answers: Record<string, string>) => void
   onDismiss: (requestId: string) => void
 }
@@ -40,9 +40,9 @@ export const DecisionView = ({
           card={card}
           brand={handlers.brand}
           quick={handlers.quickChoices === true}
-          onDecide={(decision) => {
+          onDecide={(decision, change) => {
             settle()
-            handlers.onApproval(card.requestId, decision)
+            handlers.onApproval(card.requestId, decision, change)
           }}
         />
       ) : (

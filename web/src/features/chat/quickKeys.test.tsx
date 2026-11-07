@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { approvalChoice, quickKey, type QuickKeyEvent } from './quickKeys'
+import {
+  approvalChoice,
+  clarifyAction,
+  planChoice,
+  quickKey,
+  startsOwnAnswer,
+  type QuickKeyEvent,
+} from './quickKeys'
 
 const press = (key: string, code: string, extra: Partial<QuickKeyEvent> = {}): QuickKeyEvent => ({
   key,
@@ -33,5 +40,30 @@ describe('quick choice keys', () => {
       kind: 'escape',
       fromField: true,
     })
+  })
+
+  it('starts a plan on 1, opens the change box on 2, cancels on 3 and on Esc', () => {
+    expect(planChoice(quickKey(press('1', 'Digit1')))).toBe('start')
+    expect(planChoice(quickKey(press('2', 'Digit2')))).toBe('change')
+    expect(planChoice(quickKey(press('3', 'Digit3')))).toBe('cancel')
+    expect(planChoice(quickKey(press('Escape', 'Escape')))).toBe('cancel')
+    expect(planChoice(quickKey(press('4', 'Digit4')))).toBeNull()
+    expect(planChoice(quickKey(press('Enter', 'Enter')))).toBeNull()
+  })
+
+  it('picks an option by its number, the next number or a letter opens the own answer, Esc skips', () => {
+    expect(clarifyAction(quickKey(press('2', 'Digit2')), 3)).toEqual({ kind: 'pick', index: 1 })
+    expect(clarifyAction(quickKey(press('4', 'Digit4')), 3)).toEqual({ kind: 'own' })
+    expect(clarifyAction(quickKey(press('5', 'Digit5')), 3)).toBeNull()
+    expect(clarifyAction(quickKey(press('Enter', 'Enter')), 3)).toEqual({ kind: 'next' })
+    expect(clarifyAction(quickKey(press('Escape', 'Escape')), 3)).toEqual({ kind: 'skip' })
+    const field = document.createElement('input')
+    expect(clarifyAction(quickKey(press('Escape', 'Escape', { target: field })), 3)).toEqual({
+      kind: 'back-to-card',
+    })
+    expect(startsOwnAnswer(press('n', 'KeyN'))).toBe(true)
+    expect(startsOwnAnswer(press('1', 'Digit1'))).toBe(false)
+    expect(startsOwnAnswer(press('n', 'KeyN', { metaKey: true }))).toBe(false)
+    expect(startsOwnAnswer(press('n', 'KeyN', { target: field }))).toBe(false)
   })
 })

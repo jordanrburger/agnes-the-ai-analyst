@@ -1,6 +1,6 @@
 const QUICK_CARD = '[data-quick-card]'
 
-const FOCUS_TARGET = '[data-quick-focus], [data-testid="question-root"]'
+const FOCUS_TARGET = '[data-quick-focus]'
 
 const ARMING_MS = 600
 

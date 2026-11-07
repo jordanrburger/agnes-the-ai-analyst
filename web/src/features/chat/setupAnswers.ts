@@ -26,8 +26,8 @@ export const setupChoicesOf = (markdown: string): SetupChoice[] => {
 export const setupAnswer = (choices: readonly SetupChoice[], index: number | null): string => {
   const picked = index === null ? choices[0] : choices[index]
   if (!picked) return ''
-  const lead = index === null ? 'Skip, use the default' : `${index + 1}`
-  return `${lead}: check with me ${picked.label.charAt(0).toLowerCase()}${picked.label.slice(1)}.`
+  const lead = index === null ? SKIP_KEY.toUpperCase() : `${index + 1}`
+  return `${lead}: ${picked.label}`
 }
 
 export const choiceIndexOfKey = (key: string, count: number): number | null | undefined => {

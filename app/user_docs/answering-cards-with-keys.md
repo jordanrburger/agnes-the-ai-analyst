@@ -9,16 +9,23 @@ requires: quick_choices
 When the agent asks you something or needs your OK, the card takes the keyboard while it is open,
 so you can answer without the mouse.
 
-**A question.** Press a number to choose that option, then **Enter** to go on to the next question
-or send your answers. On a question that takes several answers, each number ticks or unticks its
-option. The number after the last option, or any letter, starts your own answer in the box below;
-**Enter** sends it and **Esc** takes you back to the options. **Esc** on the card skips the question
-and lets the agent choose.
+**A question.** Each option shows its number and a one-line description; when the agent asks
+several questions, the card says which one you are on, such as "1 of 2". Press a number to choose
+that option, then **Enter** to go on to the next question or send your answers. On a question that
+takes several answers, each number ticks or unticks its option. The number after the last option,
+or any letter, starts your own answer in the "Something else" box; **Enter** sends it and **Esc**
+takes you back to the options. **Esc** on the card, or **Skip, you choose**, sends the answers you
+have given so far and lets the agent choose the rest.
 
 The agent asks only when your answer changes the result; otherwise it picks the likely reading and
 says what it assumed. It offers at most three options, the one it recommends first.
 
-**An approval or a plan.** Press **1** to allow it, **2** or **Esc** to deny it.
+**An approval.** Press **1** to allow it, **2** or **Esc** to deny it.
+
+**A plan.** The card lists the plan's steps. Press **1** to start, **2** to change the plan or
+**3** or **Esc** to cancel it. **Change the plan** opens a box under the steps: write what should
+change and press **Enter**, and the agent revises the plan and shows it again. **Esc** in the box
+takes you back to the plan.
 
 The card does not take the keyboard while you are in the middle of writing a message. Click the
 card to answer it with the keyboard. After your last choice the next open card gets the keyboard,

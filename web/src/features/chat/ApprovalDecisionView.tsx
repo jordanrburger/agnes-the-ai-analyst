@@ -7,6 +7,7 @@ import { APPROVAL_RECORD, approvalView } from './approvalView'
 import { DetailsToggle } from './DetailsToggle'
 import type { ApprovalCard, ApprovalDecision } from './model'
 import { QuickApprovalFrame } from './QuickApprovalFrame'
+import { QuickPlanCard } from './QuickPlanCard'
 
 type Status = Parameters<typeof ToolCallApproval>[0]['status']
 
@@ -38,7 +39,7 @@ export const ApprovalDecisionView = ({
   card: ApprovalCard
   brand: string
   quick?: boolean
-  onDecide: (decision: 'allow' | 'deny') => void
+  onDecide: (decision: 'allow' | 'deny', change?: string) => void
 }) => {
   const view = approvalView(card, brand)
   if (card.decision) {
@@ -48,6 +49,16 @@ export const ApprovalDecisionView = ({
         statusLabel={APPROVAL_RECORD[card.decision]}
         density="record"
         title={view.question.replace(/\?$/, '')}
+      />
+    )
+  }
+  if (quick && view.plan) {
+    return (
+      <QuickPlanCard
+        title={view.question}
+        plan={view.plan}
+        sending={card.sending}
+        onDecide={onDecide}
       />
     )
   }
