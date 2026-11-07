@@ -2,7 +2,7 @@ import { TooltipProvider } from '@keboola/design'
 import { render, screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { AnswerCardBody } from './AnswerCardBody'
-import type { AnswerCardData } from './answerCard'
+import { splitHeadline, type AnswerCardData } from './answerCard'
 
 const card: AnswerCardData = {
   label: 'Net revenue',
@@ -35,5 +35,18 @@ describe('AnswerCardBody', () => {
     const basedOn = screen.getByRole('region', { name: 'Based on' })
     expect(within(basedOn).getByText(/EU only/)).toBeInTheDocument()
     expect(within(basedOn).getByText(/without intercompany/)).toBeInTheDocument()
+  })
+})
+
+describe('splitHeadline', () => {
+  it('takes the first sentence, never inside emphasis, and stops before a list', () => {
+    expect(splitHeadline('Revenue reached €4.82M. Wholesale fell.\n\n- Retail grew')).toEqual({
+      headline: 'Revenue reached €4.82M.',
+      rest: 'Wholesale fell.\n\n- Retail grew',
+    })
+    expect(splitHeadline('**Revenue rose. Growth came from retail.**')?.headline).toBe(
+      '**Revenue rose. Growth came from retail.**',
+    )
+    expect(splitHeadline('Revenue was €4.82M.\n- Retail grew')?.rest).toBe('- Retail grew')
   })
 })
