@@ -243,14 +243,16 @@ def _updated_at(row: dict) -> datetime:
 def _plain_error(detail: Any) -> str | None:
     if not isinstance(detail, dict) or not set(detail) <= {"code", "message"}:
         return None
-    message = detail.get("message")
-    if isinstance(message, str) and message.strip():
-        return message.strip()
     code = detail.get("code")
-    if isinstance(code, str) and code.strip():
-        words = code.strip().replace("_", " ")
-        return f"{words[:1].upper()}{words[1:]}."
-    return None
+    code = code.strip() if isinstance(code, str) else ""
+    message = detail.get("message")
+    sentence = message.strip() if isinstance(message, str) else ""
+    if not sentence and code:
+        words = code.replace("_", " ")
+        sentence = f"{words[:1].upper()}{words[1:]}."
+    if not sentence:
+        return None
+    return f"{sentence} ({code})" if code else sentence
 
 
 def _raise_for_status_with_detail(r: httpx.Response) -> None:
@@ -279,8 +281,8 @@ def _raise_for_status_with_detail(r: httpx.Response) -> None:
         detail = None
     plain = _plain_error(detail)
     if plain:
-        raise httpx.HTTPStatusError(plain, request=r.request, response=r)
-    if detail is None:
+        body = plain
+    elif detail is None:
         body = r.text or ""
     elif isinstance(detail, str):
         body = detail

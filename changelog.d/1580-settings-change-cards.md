@@ -2,7 +2,7 @@
 - **The cards an agent shows when its settings change from chat show only what
   changed.** A changed instruction text lists just the added, removed or edited
   lines, with the changed words marked, instead of the whole old and new text.
-  A failed agent call reads as a plain sentence instead of a raw error code, an
+  A failed agent call reads as a plain sentence instead of raw JSON, an
   approval card names the agent you are talking to instead of Agnes, and its
   summary joins line breaks with a space instead of ↵. The secret card's reply
   points to the card below it.
