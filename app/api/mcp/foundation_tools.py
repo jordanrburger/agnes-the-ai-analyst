@@ -4803,12 +4803,20 @@ def register_foundation_tools(
         schedules: list[dict] | None = None,
         timezone: str = "",
         check_before: str = "",
+        status: str | None = None,
+        runtime: str | None = None,
+        run_review: str | None = None,
+        instructions_artifact: str | None = None,
+        channels_allowed: bool | None = None,
+        execution_profile: dict[str, Any] | None = None,
+        voice: dict[str, Any] | None = None,
+        paused: bool | None = None,
     ) -> dict:
-        """Change the settings of an agent the person owns, in one call: this agent (`agent_id` empty) or another of theirs by id. Use it whenever the person asks in this chat to rename, re-word, re-tone or re-scope an agent, give it data, plugins or connections, change where it answers, its sign-in modes, its allowed actions or its routines, and to save their answers to your setup questions: what you should do goes to `instructions`, what you check with them before acting to `check_before` (`writes`: before any write, send or delete, the default when they skip; `outside`: before anything that leaves Agnes; `deletes`: before deleting or spending; `every_step`: show the plan before every step).
+        """Change the settings of an agent the person owns, in one call: this agent (`agent_id` empty) or another of theirs by id. Use it whenever the person asks in this chat to change anything about an agent: rename, re-word, re-tone or re-scope it, give it data, plugins or connections, change where it answers, its sign-in modes, its allowed actions, its routines, its status, how it runs, its run limits, its voice calls, whether it may join team channels, or to pause or resume it; and to save their answers to your setup questions: what you should do goes to `instructions`, what you check with them before acting to `check_before` (`writes`: before any write, send or delete, the default when they skip; `outside`: before anything that leaves Agnes; `deletes`: before deleting or spending; `every_step`: show the plan before every step).
 
-        Pass only what changes. `instructions` replaces the whole text; `knowledge`, `plugins` and `connections` replace the whole list (ids from `library_list`); `surfaces`, `sign_in_modes` and `action_policy` are merged into what the agent has (`null` removes an entry); `schedules` is the full list of routines `[{"name", "schedule_local", "prompt", "enabled"}]`, clock times in the person's time zone or `timezone`. `tone` is one of `concise`, `friendly`, `formal`, `playful`.
+        Pass only what changes. `instructions` replaces the whole text; `knowledge`, `plugins` and `connections` replace the whole list (ids from `library_list`); `surfaces`, `sign_in_modes` and `action_policy` are merged into what the agent has (`null` removes an entry); `schedules` is the full list of routines `[{"name", "schedule_local", "prompt", "enabled"}]`, clock times in the person's time zone or `timezone`. `tone` is one of `concise`, `friendly`, `formal`, `playful`. `status` is `draft` or `ready` (only a ready agent can be shared). `runtime` is `sandbox` or `tools` (how unattended runs execute); `run_review` is `off`, `background` or `always` (review answers before delivery). `instructions_artifact` is the id of an artifact the agent then follows as its instructions (`""` stops). `channels_allowed` lets the agent join team channels. `execution_profile` sets run limits, merged (`null` returns a field to the instance default): `sandbox_template`, `egress_allow` (extra internet hosts the sandbox may reach), `max_turns`, `tool_timeout_s`, `run_budget_usd`, `max_run_minutes`. `voice` sets voice calls, merged: `enabled`, `voice_name`, `language_hint` (`auto`, `cs`, `en`), `twilio_number`, `require_pin`. `paused: true` pauses the agent (it starts no runs, schedules or chats), `false` resumes it.
 
-        In the person's own live turn the change is applied at once (`status: applied`) and the chat shows it with an Undo; tell them in one line what changed. In a scheduled, triggered or delegated run, or for a critical change (a connection signed in with the owner's account, a new allowed action), it becomes a proposal the person confirms on a card (`status: pending`); say so and do not claim it is done. `ignored` lists values that were not accepted. Nothing the person cannot use is ever added (`scope_item_not_accessible`). Runs without a prompt.
+        In the person's own live turn the change is applied at once (`status: applied`) and the chat shows it with an Undo; tell them in one line what changed. In a scheduled, triggered or delegated run, or for a critical change (a connection signed in with the owner's account, a new allowed action, team channels, more internet access, a higher run limit, pausing the agent of this chat), it becomes a card the person confirms (`status: pending`); say so and do not claim it is done. `ignored` lists values that were not accepted or are switched off on this instance. Nothing the person cannot use is ever added (`scope_item_not_accessible`). Runs without a prompt.
 
         Mirrors ``POST /api/v1/agent-settings-changes``.
         """
@@ -4827,6 +4835,14 @@ def register_foundation_tools(
             "schedules": [dict(item) for item in schedules] if schedules is not None else None,
             "timezone": timezone.strip() or None,
             "check_before": check_before.strip() or None,
+            "status": status,
+            "runtime": runtime,
+            "run_review": run_review,
+            "instructions_artifact": instructions_artifact,
+            "channels_allowed": channels_allowed,
+            "execution_profile": execution_profile,
+            "voice": voice,
+            "paused": paused,
         }
         payload: dict[str, Any] = {"patch": {key: value for key, value in raw.items() if value is not None}}
         if agent_id.strip():

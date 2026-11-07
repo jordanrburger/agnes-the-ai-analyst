@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import re
+from pathlib import Path
+
 import pytest
 import typer
 
@@ -85,23 +88,25 @@ CHAT_ONLY = {
     "schedules": "routines live beside the agent row; the web and CLI manage them with `agnes agent schedule`",
     "timezone": "reads the clock times of `schedules`",
     "check_before": "the setup answer, saved as a line of the instructions",
+    "instructions_artifact": "PUT /api/v1/agents/{agent_id}/instruction-artifact",
+    "channels_allowed": "PUT /api/v1/agents/{agent_slug}/allow-in-channels",
+    "execution_profile": "PUT /api/v1/agents/{agent_id}/execution-profile",
+    "voice": "PUT /api/v1/agents/{agent_id}/voice-settings",
+    "paused": "POST /api/v1/agents/{agent_id}/pause and /resume",
 }
 
 NOT_IN_CHAT = {
     "slug": "never changes after creation",
     "description": "the role line is what chat sets",
     "system_prompt": "the same column as instructions, which chat takes",
-    "status": "a chat-made agent is ready; drafts belong to the web builder",
     "model": "spend control: web app or a full-surface token",
     "token_budget_monthly": "spend control: web app or a full-surface token",
-    "run_review": "review policy: web app or a full-surface token",
-    "graph_mode": "an execution setting, not part of setting up an agent in chat",
-    "runtime": "an execution setting, not part of setting up an agent in chat",
+    "graph_mode": "the builder does not edit it",
     "plugins_mode": "scope modes are derived from the lists chat sets",
     "connections_mode": "scope modes are derived from the lists chat sets",
     "tables_mode": "scope modes are derived from the lists chat sets",
     "memory_mode": "scope modes are derived from the lists chat sets",
-    "memory_write_mode": "a memory policy, not part of setting up an agent in chat",
+    "memory_write_mode": "a memory policy the builder does not edit",
 }
 
 
@@ -114,3 +119,55 @@ def test_chat_settings_take_the_same_fields_as_the_agent_update():
     assert rest - chat - set(NOT_IN_CHAT) == set(), "an agent field has no chat parameter and no recorded reason"
     assert set(AGENT_FIELDS) == chat & rest, "chat applies a field outside the agent update path"
     assert _mcp_fields("agent_settings_update") == chat, "the MCP tool and the REST patch drifted"
+
+
+BUILDER_SOURCES = ("web/src/features/agent-builder", "web/src/features/agents-list/api.ts")
+BUILDER_WRITE = re.compile(r"api\.(PUT|POST|PATCH|DELETE)\('([^']+)'")
+
+CHAT_PATH_OF_BUILDER_WRITE = {
+    "PUT /api/v1/agents/{agent_id}": "agent_settings_update, the fields of UpdateAgentRequest",
+    "POST /api/v1/agents": "create_agent_from_conversation",
+    "PUT /api/v1/agents/{agent_id}/instruction-artifact": "agent_settings_update instructions_artifact",
+    "DELETE /api/v1/agents/{agent_id}/instruction-artifact": "agent_settings_update instructions_artifact",
+    "POST /api/v1/agents/{agent_id}/instruction-revisions/{revision_id}/restore": "agent_settings_update instructions",
+    "PUT /api/v1/agents/{agent_slug}/allow-in-channels": "agent_settings_update channels_allowed",
+    "PUT /api/v1/agents/{agent_id}/execution-profile": "agent_settings_update execution_profile",
+    "PUT /api/v1/agents/{agent_id}/voice-settings": "agent_settings_update voice",
+    "POST /api/v1/agents/{slug}/schedules": "agent_settings_update schedules",
+    "PATCH /api/v1/agents/{slug}/schedules/{schedule_id}": "agent_settings_update schedules",
+    "DELETE /api/v1/agents/{slug}/schedules/{schedule_id}": "agent_settings_update schedules",
+}
+
+NOT_A_SETTING = {
+    "POST /api/agents/{agent_id}/builder/engine-reply": "the builder's own conversation",
+    "POST /api/agents/{agent_id}/builder/turn": "the builder's own conversation",
+    "POST /api/chat/sessions": "the builder's preview chat",
+    "DELETE /api/chat/sessions/{chat_id}": "the builder's preview chat",
+    "POST /api/chat/uploads": "the builder's preview chat",
+    "POST /api/v1/agent-runs/{run_id}/cancel": "stops one run",
+    "POST /api/v1/agents/{slug}/runs/{run_id}/acknowledge": "dismisses one run",
+    "POST /api/v1/agents/{slug}/schedules/{schedule_id}/runs": "starts one run of a routine",
+    "PUT /api/v1/agents/{agent_id}/avatar": "the agents list, not the builder",
+    "DELETE /api/v1/agents/{agent_id}/avatar": "the agents list, not the builder",
+    "PATCH /api/v1/agent-templates/{template_id}": "edits a template, not an agent",
+    "POST /api/v1/agent-templates/{template_id}/update-from-agent": "edits a template, not an agent",
+    "DELETE /api/v1/agent-templates/{template_id}": "edits a template, not an agent",
+}
+
+
+def _builder_writes() -> set[str]:
+    root = Path(__file__).resolve().parents[1]
+    writes: set[str] = set()
+    for source in BUILDER_SOURCES:
+        path = root / source
+        files = [path] if path.is_file() else [f for f in path.rglob("*.ts*") if ".test." not in f.name]
+        for file in files:
+            writes |= {f"{verb} {route}" for verb, route in BUILDER_WRITE.findall(file.read_text())}
+    return writes
+
+
+def test_every_builder_write_has_a_chat_path():
+    writes = _builder_writes()
+    assert writes, "no builder writes found; the source paths moved"
+    unmapped = writes - set(CHAT_PATH_OF_BUILDER_WRITE) - set(NOT_A_SETTING)
+    assert unmapped == set(), "the builder changes a setting that chat cannot change"
