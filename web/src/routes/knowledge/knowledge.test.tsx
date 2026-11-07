@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
@@ -130,7 +130,10 @@ describe('Knowledge', () => {
   it('runs a digits-only search typed into the address on a tab page', async () => {
     mount('/knowledge/definitions?q=2025')
     expect(await screen.findByRole('searchbox', { name: 'Search definitions' })).toHaveValue('2025')
-    expect(await screen.findByRole('link', { name: /Decisions/ })).toBeInTheDocument()
+    const clear = await screen.findByRole('button', { name: /Clear search/ })
+    expect(screen.queryByText('Annual Recurring Revenue')).not.toBeInTheDocument()
+    fireEvent.click(clear)
+    expect(await screen.findByText('Annual Recurring Revenue')).toBeInTheDocument()
   })
 
   it('shows the Brain sidebar without Home or Semantic models', async () => {
