@@ -19,6 +19,14 @@ export const activityByAgent = (rows: readonly ConversationActivity[]): Activity
       .map((row) => [row.agent_id, row.last_message_at ?? '']),
   )
 
+export const latestActivity = (...sources: ActivityByAgent[]): ActivityByAgent => {
+  const out = new Map<string, string>()
+  for (const source of sources)
+    for (const [agentId, at] of source)
+      if (stamp(at) > stamp(out.get(agentId))) out.set(agentId, at)
+  return out
+}
+
 export const lastActivity = (agent: AgentIndexRow, activity: ActivityByAgent): number =>
   Math.max(stamp(activity.get(agent.id)), stamp(agent.updated_at))
 

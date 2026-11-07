@@ -138,6 +138,10 @@
   text-decoration: none;
 }
 
+.agents-simple > .agents-simple__agnes {
+  margin: 2px 0 10px;
+}
+
 .agents-simple__agnes:hover {
   background: var(--ds-state-hover);
 }

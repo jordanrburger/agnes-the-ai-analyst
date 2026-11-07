@@ -1,5 +1,5 @@
 import { TextInput } from '@keboola/design'
-import { useState, type KeyboardEvent } from 'react'
+import { useRef, useState, type KeyboardEvent } from 'react'
 import { OverflowMenu, type OverflowMenuItem } from '../../patterns'
 import { StatusMark } from '../../patterns/StatusMark'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
@@ -31,10 +31,16 @@ function RenameField({
   onDone: () => void
 }) {
   const [name, setName] = useState(agentDisplayName(agent, brand))
+  const settled = useRef(false)
+  const finish = () => {
+    settled.current = true
+    onDone()
+  }
   const commit = () => {
+    if (settled.current) return
     const next = name.trim()
     if (next && next !== agent.name) onRename(agent, next)
-    onDone()
+    finish()
   }
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') {
@@ -42,7 +48,7 @@ function RenameField({
       commit()
     } else if (e.key === 'Escape') {
       e.preventDefault()
-      onDone()
+      finish()
     }
   }
   return (
@@ -82,6 +88,7 @@ export function SimpleAgentRow({
         brand={brand}
         open={open}
         focusable={focusable}
+        calm
         end={mark ? <StatusMark tone={mark.tone} label={mark.label} compact bare /> : null}
         onOpen={onOpen}
       />

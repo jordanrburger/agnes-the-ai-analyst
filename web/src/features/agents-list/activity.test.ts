@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { activityByAgent, needsYouMark, simpleListOrder } from './activity'
+import { activityByAgent, latestActivity, needsYouMark, simpleListOrder } from './activity'
 import type { AgentIndexRow } from './model'
 
 const agent = (id: string, over: Partial<AgentIndexRow> = {}): AgentIndexRow => ({
@@ -63,6 +63,20 @@ describe('simpleListOrder', () => {
       'old',
       'quiet',
     ])
+  })
+})
+
+describe('latestActivity', () => {
+  it('keeps the newest of a message and a run for each agent', () => {
+    const merged = latestActivity(
+      activityByAgent([{ agent_id: 'a', last_message_at: '2026-11-01T00:00:00Z' }]),
+      new Map([
+        ['a', '2026-11-02T00:00:00Z'],
+        ['b', '2026-10-01T00:00:00Z'],
+      ]),
+    )
+    expect(merged.get('a')).toBe('2026-11-02T00:00:00Z')
+    expect(merged.get('b')).toBe('2026-10-01T00:00:00Z')
   })
 })
 

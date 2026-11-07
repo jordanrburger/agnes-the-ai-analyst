@@ -47,7 +47,7 @@ import { useAgentPanel } from '../../features/agent-conversation/useAgentPanel'
 import { AgentsList } from '../../features/agents-list/AgentsList'
 import { SimpleAgentsList } from '../../features/agents-list/SimpleAgentsList'
 import { NewAgentDialog } from '../../features/agents-list/NewAgentDialog'
-import { simpleListOrder } from '../../features/agents-list/activity'
+import { latestActivity, simpleListOrder } from '../../features/agents-list/activity'
 import { useAgentActivity } from '../../features/agents-list/useAgentActivity'
 import { TopicTree } from '../../features/agents-list/TopicTree'
 import { conversationApi } from '../../features/agent-conversation/api'
@@ -258,7 +258,6 @@ function AgentsRoute() {
   )
   const nextLook = useMotionEnv().look
   const simpleList = bootstrap.switches?.simple_agents_list ?? false
-  const agnesHere = simpleList && Boolean(bootstrap.agent_conversations)
   const galleryTemplates = nextLook || simpleList
   const linkedView = toAgentView(search.view)
   const view: AgentView = simpleList
@@ -365,10 +364,24 @@ function AgentsRoute() {
     [index.data, pendingAcks, schedulesByAgent],
   )
   const rows = useMemo(() => orderAgents(agents ?? [], ordering, brand), [agents, ordering, brand])
-  const activity = useAgentActivity(api, simpleList && paintGate)
+  const { activity, conversations } = useAgentActivity(api, simpleList)
+  const agnesHere = simpleList && conversations === true
+  const agnesPending = simpleList && conversations === undefined
+  const runActivity = useMemo(
+    () =>
+      new Map(
+        [...schedulesByAgent].flatMap(([agentId, rows]) =>
+          rows.flatMap((row) => (row.last_run_at ? [[agentId, row.last_run_at] as const] : [])),
+        ),
+      ),
+    [schedulesByAgent],
+  )
   const simpleRows = useMemo(
-    () => (simpleList ? simpleListOrder(defaultAgent, agents ?? [], activity, brand) : []),
-    [simpleList, defaultAgent, agents, activity, brand],
+    () =>
+      simpleList
+        ? simpleListOrder(defaultAgent, agents ?? [], latestActivity(activity, runActivity), brand)
+        : [],
+    [simpleList, defaultAgent, agents, activity, runActivity, brand],
   )
   const openable = useMemo(
     () => (agnesHere && defaultAgent && agents ? [defaultAgent, ...agents] : agents),
@@ -384,7 +397,7 @@ function AgentsRoute() {
   }, [search.open, search.section, search.schedule, search.focus])
 
   useEffect(() => {
-    if (!openable) return
+    if (!openable || agnesPending) return
     if (!search.open || search.section) return
     if (
       !agnesHere &&
@@ -418,6 +431,7 @@ function AgentsRoute() {
   }, [
     openable,
     agnesHere,
+    agnesPending,
     defaultAgent,
     index.data?.is_admin,
     paintGate,
@@ -937,6 +951,7 @@ function AgentsRoute() {
   )
   const listEmpty =
     listState !== 'ready' ||
+    agnesPending ||
     (simpleList
       ? listOrder.length === 0
       : view === 'scheduled'
@@ -1158,7 +1173,7 @@ function AgentsRoute() {
       onRetry={() => void index.refetch()}
       onNew={startNew}
       onOpen={(agent) => {
-        if (agent.is_default && !agnesHere) {
+        if (agent.is_default && conversations === false) {
           window.location.assign('/chat')
           return
         }
