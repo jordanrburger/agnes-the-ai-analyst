@@ -22,7 +22,7 @@ says what it assumed. It offers at most three options, the one it recommends fir
 
 **An approval.** Press **1** to allow it and **Esc** to deny it. Most approvals also offer
 **Allow for this chat** on **2**: the agent may then repeat this exact action in this chat without
-asking, and **3** denies. It is not offered for a plan, for a delete or another action that cannot
+asking, and **3** denies. It is not offered for a plan, for a shell command, for a delete or another action that cannot
 be undone, while you have chosen an approval level (how much an agent may do without asking), or in
 a conversation about an artifact.
 

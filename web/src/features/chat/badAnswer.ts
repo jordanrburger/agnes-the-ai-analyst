@@ -33,13 +33,26 @@ export const fixRequest = (detail: Pick<BadAnswer, 'reasons' | 'comment'>) => {
     : 'Your last answer was wrong. Please fix it.'
 }
 
-export const adminReport = (detail: Pick<BadAnswer, 'reasons' | 'comment'>) => {
+export const COMMENT_MAX = 2000
+
+const QUESTION_MAX = 4000
+
+export const adminReport = (
+  detail: Pick<BadAnswer, 'reasons' | 'comment'>,
+  where: { chatId: string; turnId: string },
+) => {
   const wrong = whatWasWrong(detail)
-  return wrong ? `Marked as a bad answer in chat: ${wrong}.` : 'Marked as a bad answer in chat.'
+  const said = wrong
+    ? `Marked as a bad answer in chat: ${wrong}.`
+    : 'Marked as a bad answer in chat.'
+  return `${said} Conversation ${where.chatId}, turn ${where.turnId}.`.slice(0, QUESTION_MAX)
 }
 
 export const reportedQuestion = (question: string) =>
-  question.trim() || 'A question asked in chat without text, such as an attachment only'
+  (question.trim() || 'A question asked in chat without text, such as an attachment only').slice(
+    0,
+    QUESTION_MAX,
+  )
 
 export const toggledReason = (reasons: readonly BadAnswerReason[], reason: BadAnswerReason) =>
   reasons.includes(reason) ? reasons.filter((other) => other !== reason) : [...reasons, reason]

@@ -167,6 +167,7 @@ export const AssistantMessage = ({
               }
               onBadAnswer={onBadAnswer}
               canFix={canFix}
+              focusComposer={decisionHandlers.focusComposer}
             />
           )
         }

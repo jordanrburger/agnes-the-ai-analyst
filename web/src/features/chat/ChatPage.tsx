@@ -1127,7 +1127,10 @@ export const ChatPage = ({
     try {
       await client.feedback(chatId, turnId, 'down', detail.comment || undefined, detail.reasons)
       if (detail.tellAdmins)
-        await client.reportWrongAnswer(reportedQuestion(question), adminReport(detail))
+        await client.reportWrongAnswer(
+          reportedQuestion(question),
+          adminReport(detail, { chatId, turnId }),
+        )
     } catch (error: unknown) {
       toast.warning(
         errorStatus(error) === 501
@@ -1139,7 +1142,7 @@ export const ChatPage = ({
     toast.success(
       detail.tellAdmins ? 'Thanks. The admins got your report.' : 'Thanks for the feedback.',
     )
-    if (detail.fix && !readOnly && !paused && !busy) submit(fixRequest(detail))
+    if (detail.fix && !readOnly && !paused && !busy) session.send(fixRequest(detail))
   }
 
   const lastQuestion = history[history.length - 1]
