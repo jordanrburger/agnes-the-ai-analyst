@@ -28,7 +28,7 @@ def _key(session_id: str) -> str:
 
 def grant_person_ok(session_id: str) -> None:
     try:
-        coordination().incr(_key(session_id), amount=1, ttl_s=PERSON_OK_TTL_SECONDS)
+        coordination().permit_add(_key(session_id), ttl_s=PERSON_OK_TTL_SECONDS)
     except CoordinationUnavailable:
         logger.warning("critical action: could not record the person's OK for session %s", session_id)
 
@@ -40,15 +40,12 @@ def revoke_person_ok(session_id: str) -> None:
         logger.warning("critical action: could not clear the person's OK for session %s", session_id)
 
 
-def _take_person_ok(session_id: str) -> bool:
+def take_person_ok(session_id: str) -> bool:
     try:
-        left = coordination().incr_existing(_key(session_id), amount=-1)
-        if left is not None and left < 0:
-            coordination().kv_delete(_key(session_id))
+        return coordination().permit_take(_key(session_id))
     except CoordinationUnavailable:
         logger.warning("critical action: no coordination backend; refusing session %s", session_id)
         return False
-    return left is not None and left >= 0
 
 
 def is_agent_credential(request: Request, user: Any) -> bool:
@@ -64,13 +61,12 @@ def is_agent_credential(request: Request, user: Any) -> bool:
 
 
 def is_person_credential(request: Request, user: Any) -> bool:
-    from app.auth.dependencies import is_mcp_connector_credential, non_interactive_credential_kind
+    from app.auth.dependencies import credential_type, is_mcp_connector_credential, non_interactive_credential_kind
+    from src.service_accounts import is_person
 
-    return not (
-        is_agent_credential(request, user)
-        or is_mcp_connector_credential(request)
-        or non_interactive_credential_kind(request) is not None
-    )
+    if is_agent_credential(request, user) or is_mcp_connector_credential(request) or not is_person(user):
+        return False
+    return non_interactive_credential_kind(request) is None or credential_type(request) == "pat"
 
 
 def _refusal(what: str, hint: str) -> HTTPException:
@@ -92,7 +88,7 @@ def require_person_ok(request: Request, user: Any, *, what: str, resource: str, 
     if not approval_level.enabled() or not is_agent_credential(request, user):
         return
     session_id = credential_chat_session_id(request)
-    if session_id is not None and _take_person_ok(session_id):
+    if session_id is not None and take_person_ok(session_id):
         return
     log_safe(
         user_id=human_id(user),
@@ -123,4 +119,5 @@ __all__ = [
     "require_person_ok",
     "require_person_ok_to_publish",
     "revoke_person_ok",
+    "take_person_ok",
 ]

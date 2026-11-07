@@ -845,7 +845,11 @@ def _guard_widening(
     resource = f"artifact:{current.get('id') or 'new'}"
     if visibility == "public" and current.get("visibility") != "public":
         require_person_ok(request, user, what=MAKE_PUBLIC, resource=resource)
-    elif audience == "everyone" and current.get("instance_audience") != "everyone":
+    elif (
+        audience == "everyone"
+        and current.get("instance_audience") != "everyone"
+        and current.get("visibility") != "public"
+    ):
         require_person_ok(request, user, what=SHARE_WITH_EVERYONE, resource=resource)
 
 

@@ -1061,6 +1061,7 @@ class LiveSession:
     prompt_free_approvals: set = field(default_factory=set)
     critical_approvals: set = field(default_factory=set)
     critical_consents: set = field(default_factory=set)
+    critical_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     artifact_states_told: dict = field(default_factory=dict)
     standing_instructions_version: str | None = None
     own_settings_version: str | None = None
@@ -1822,6 +1823,7 @@ class ChatManager:
         self._harvest_gates: dict[str, _HarvestGate] = {}
         self._agent_job_turns = agent_job_turns.BoundTurns()
         self._cancel_evidence_tasks: set[asyncio.Task] = set()
+        self._critical_revokes: set[asyncio.Task] = set()
         self._run_dispatch: dict[tuple[str, str], tuple[str, str | None]] = {}
 
     @staticmethod
@@ -2150,7 +2152,9 @@ class ChatManager:
         """
         self._start_turn_latency_clock(live)
         live.turn_sender_email = sender_email
-        critical_actions.revoke_person_ok(live.chat_id)
+        revoke = asyncio.create_task(asyncio.to_thread(critical_actions.revoke_person_ok, live.chat_id))
+        self._critical_revokes.add(revoke)
+        revoke.add_done_callback(self._critical_revokes.discard)
         user_id = None
         with contextlib.suppress(Exception):
             # Best-effort, like every other identity read on this path:
@@ -10982,13 +10986,19 @@ class ChatManager:
     async def _deliver_person_decision(
         self, live: LiveSession, request_id: str, decision: str, *, by_person: bool
     ) -> bool:
-        critical = request_id in live.critical_approvals
-        if critical and decision == "allow_session":
-            decision = "allow"
-        if critical and by_person and decision == "allow" and request_id not in live.critical_consents:
-            live.critical_consents.add(request_id)
-            await asyncio.to_thread(critical_actions.grant_person_ok, live.chat_id)
-        return await self._deliver_local_approval(live, request_id, decision)
+        if request_id not in live.critical_approvals:
+            return await self._deliver_local_approval(live, request_id, decision)
+        decision = "allow" if decision == "allow_session" else decision
+        async with live.critical_lock:
+            consents = by_person and decision == "allow" and request_id not in live.critical_consents
+            if consents:
+                live.critical_consents.add(request_id)
+                await asyncio.to_thread(critical_actions.grant_person_ok, live.chat_id)
+            delivered = await self._deliver_local_approval(live, request_id, decision)
+            if consents and not delivered:
+                live.critical_consents.discard(request_id)
+                await asyncio.to_thread(critical_actions.take_person_ok, live.chat_id)
+            return delivered
 
     def _level_actor(self, live: LiveSession) -> str | None:
         return self._turn_actor_email(live, live.turn_sender_email)
