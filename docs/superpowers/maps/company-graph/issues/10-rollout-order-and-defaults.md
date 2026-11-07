@@ -20,7 +20,8 @@ Test B has reported.
 ## Update (Jordan, 5 Nov)
 
 - **The record route goes on for the internal instance after the next weekly cut,** probably 2026.46.0 on Mon 9 Nov, unconfirmed.
-  It can't turn on anywhere until a cut carries it. The checks below still don't hold up internal.
+  It can't turn on anywhere until a cut carries it. The checks below still don't hold up internal. Superseded for internal on
+  6 Nov: internal runs main's daily build, so it went on without a cut (see the 6 Nov update). Release-channel instances still wait.
 - **`<instance>`'s fixes wait for that cut too.**
 - **Cost comes first.** `<instance>`'s re-extraction waits for the cheaper-model work, with no Haiku 5.5 fallback and no date.
 - **#6288 keeps its place in the build order.** Running merges on `<instance>` waits until after its last planned re-extraction.
