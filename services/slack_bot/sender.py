@@ -174,12 +174,12 @@ async def post_thread_reply_with_blocks(
     return data.get("ts")
 
 
-async def update_message(channel: str, ts: str, text: str, blocks: list[dict]) -> None:
+async def update_message(channel: str, ts: str, text: str, blocks: list[dict]) -> bool:
     """Edit an existing message (used to strip the Stop button at turn end)."""
     token = slack_secret("SLACK_BOT_TOKEN")
     if not token:
         logger.error("SLACK_BOT_TOKEN missing — cannot update")
-        return
+        return False
     async with httpx.AsyncClient(timeout=10) as client:
         resp = await client.post(
             "https://slack.com/api/chat.update",
@@ -189,6 +189,8 @@ async def update_message(channel: str, ts: str, text: str, blocks: list[dict]) -
     data = resp.json()
     if data.get("ok") is False:
         logger.warning("chat.update failed: %s", data.get("error"))
+        return False
+    return True
 
 
 async def post_channel_message(

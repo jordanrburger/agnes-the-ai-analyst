@@ -162,6 +162,54 @@ def test_slack_sink_strips_both_wire_trailers(monkeypatch):
     assert sent == [("D1", "1.1", "Revenue was 4.2M.")]
 
 
+def test_slack_sink_rich_reply_streams_then_settles_into_a_card(monkeypatch):
+    import asyncio
+
+    from services.slack_bot import sink as sink_mod
+
+    posts: list[list[dict]] = []
+    updates: list[list[dict]] = []
+
+    async def fake_post(ch, ts, text, blocks):
+        posts.append(blocks)
+        return "9.9"
+
+    async def fake_update(ch, ts, text, blocks):
+        updates.append(blocks)
+        return True
+
+    monkeypatch.setattr(sink_mod, "_rich_replies_on", lambda: True)
+    monkeypatch.setattr(sink_mod, "_LIVE_FIRST_POST_SECONDS", 0.0)
+    monkeypatch.setattr(sink_mod, "post_thread_reply_with_blocks", fake_post)
+    monkeypatch.setattr(sink_mod, "update_message", fake_update)
+
+    answer = (
+        "## Revenue\n\n- **Total:** 1.2M\n- **Growth:** 12 %\n\n| Region | Revenue |\n|---|---:|\n| EMEA | 520 |\n\n"
+        "```next_actions\n- Split by product\n- Compare with Q2\n```"
+    )
+
+    async def _run():
+        bridge = sink_mod.SlackSinkBridge(channel="D1", thread_ts="1.1", chat_id="c1", owner="a@x.test")
+        await bridge.send_json({"type": "token", "text": "## Revenue\n\nWorking"})
+        await bridge._settle_live()
+        await bridge.send_json({"type": "token", "text": " on it\n```flint\n{"})
+        await bridge.send_json({"type": "assistant_message", "content": answer})
+        await bridge.send_json({"type": "done"})
+        await bridge.close()
+
+    asyncio.run(_run())
+    assert len(posts) == 1
+    assert [b["type"] for b in posts[0]][:3] == ["header", "section", "context"]
+    final, stripped = updates[0], updates[-1]
+    kinds = [b["type"] for b in final]
+    assert kinds[:3] == ["header", "section", "table"]
+    prompts = next(b for b in final if b.get("block_id") == "agnes_prompts")
+    assert [e["text"]["text"] for e in prompts["elements"]] == ["Split by product", "Compare with Q2"]
+    assert any(e.get("action_id") == "agnes_stop" for b in final for e in b.get("elements", []))
+    assert not any(e.get("action_id") == "agnes_stop" for b in stripped for e in b.get("elements", []))
+    assert any(b.get("block_id") == "agnes_prompts" for b in stripped)
+
+
 def test_slack_sink_nudges_to_the_web_for_an_unattended_approval(monkeypatch):
     """Slack renders no approve/deny card, so an unattended approval_request
     posts the reason plus the Continue-on-web button — otherwise the turn

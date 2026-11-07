@@ -16,8 +16,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 
 from app.chat import session_file_delivery
+from app.chat.reply_cards import ReplyCard, build_reply_card, parse_elements, streaming_safe, visible_reply
 from app.chat.sources import strip_block, strip_next_actions_block, strip_run_report_block
 from services.slack_bot.blocks import (
     _slack_text,
@@ -26,8 +28,10 @@ from services.slack_bot.blocks import (
     files_note_blocks,
     files_unavailable_blocks,
     new_session_block,
+    stop_actions_block,
     stop_button_blocks,
 )
+from services.slack_bot.cards import card_blocks, fallback_text, plain_blocks, to_mrkdwn
 from services.slack_bot.sender import (
     post_thread_reply_with_blocks,
     send_ephemeral,
@@ -100,6 +104,13 @@ class SlackSinkBridge:
         self._announced_files: set[tuple[str, str, int]] = set()
         self._file_tasks: set[asyncio.Task] = set()
         self._file_lock = asyncio.Lock()
+        self._stop_msg_blocks: list[dict] = []
+        self._rich_turn: bool | None = None
+        self._live_text = ""
+        self._live_closed = False
+        self._live_flushed_at = 0.0
+        self._live_task: asyncio.Task | None = None
+        self._post_lock = asyncio.Lock()
 
     def _turn_blocks(self, content: str) -> list[dict]:
         """Reply section + Stop + Continue-on-web (if web_base) + New-session.
@@ -113,8 +124,124 @@ class SlackSinkBridge:
         blks.append(new_session_block(channel_id=self._channel, owner=self._owner))
         return blks
 
+    def _rich(self) -> bool:
+        if self._rich_turn is None:
+            self._rich_turn = _rich_replies_on()
+        return self._rich_turn
+
+    def _turn_extras(self) -> list[dict]:
+        extras = [stop_actions_block(chat_id=self._chat_id, owner=self._owner)]
+        link = continue_on_web_block(web_base=self._web_base, chat_id=self._chat_id)
+        if link is not None:
+            extras.append(link)
+        extras.append(new_session_block(channel_id=self._channel, owner=self._owner))
+        return extras
+
+    def _card_body(self, card: ReplyCard, *, reserve: int) -> list[dict]:
+        return card_blocks(card, chat_id=self._chat_id, owner=self._owner, is_dm=self._is_dm, reserve=reserve)
+
+    async def _on_token(self, text: str) -> None:
+        if not text or self._live_closed or not self._chat_id or not self._rich():
+            return
+        self._live_text += text
+        if self._live_task is not None and not self._live_task.done():
+            return
+        interval = _LIVE_FIRST_POST_SECONDS if self._stop_msg_ts is None else _LIVE_UPDATE_SECONDS
+        if time.monotonic() - self._live_flushed_at < interval:
+            return
+        self._live_task = asyncio.get_running_loop().create_task(self._flush_live())
+
+    async def _flush_live(self) -> None:
+        async with self._post_lock:
+            if self._live_closed:
+                return
+            visible = streaming_safe(self._live_text)
+            if not visible:
+                return
+            self._live_flushed_at = time.monotonic()
+            extras = self._turn_extras()
+            body = self._card_body(ReplyCard(elements=tuple(parse_elements(visible))), reserve=len(extras) + 1)
+            body.append({"type": "context", "elements": [{"type": "mrkdwn", "text": _WRITING_NOTE}]})
+            text = fallback_text(visible)
+            try:
+                if self._stop_msg_ts is None:
+                    ts = await post_thread_reply_with_blocks(self._channel, self._thread_ts, text, body + extras)
+                    if ts is None:
+                        self._live_closed = True
+                        return
+                    self._stop_msg_ts = ts
+                else:
+                    await update_message(self._channel, self._stop_msg_ts, text, body + extras)
+                self._stop_msg_text = text
+                self._stop_msg_blocks = body[:-1]
+            except Exception:
+                logger.warning("live Slack reply update failed for %s", self._chat_id, exc_info=True)
+
+    async def _settle_live(self) -> None:
+        task = self._live_task
+        self._live_task = None
+        if task is not None and not task.done():
+            await asyncio.gather(task, return_exceptions=True)
+
+    async def _post_rich_answer(self, raw: str) -> bool:
+        await self._settle_live()
+        async with self._post_lock:
+            live_ts = self._stop_msg_ts if not self._live_closed and self._live_text else None
+            streamed = live_ts is not None
+            self._live_closed = True
+            card = build_reply_card(raw, with_prompts=bool(self._chat_id))
+            if card.empty:
+                return True
+            text = fallback_text(visible_reply(raw))
+            first = bool(self._chat_id) and (self._stop_msg_ts is None or streamed)
+            extras = self._turn_extras() if first else []
+            body = self._card_body(card, reserve=len(extras))
+            if live_ts is not None:
+                if not await update_message(self._channel, live_ts, text, body + extras):
+                    body = plain_blocks(visible_reply(raw))
+                    await update_message(self._channel, live_ts, text, body + extras)
+            else:
+                ts = await post_thread_reply_with_blocks(self._channel, self._thread_ts, text, body + extras)
+                if ts is None:
+                    return False
+                if first:
+                    self._stop_msg_ts = ts
+            if first:
+                self._stop_msg_text = text
+                self._stop_msg_blocks = body
+            return True
+
+    def _end_live_turn(self) -> None:
+        self._rich_turn = None
+        self._live_text = ""
+        self._live_closed = False
+        self._live_flushed_at = 0.0
+        task = self._live_task
+        self._live_task = None
+        if task is not None and not task.done():
+            task.cancel()
+
+    async def _close_live(self) -> None:
+        await self._settle_live()
+        self._live_closed = True
+
     async def send_json(self, data: dict) -> None:
         t = data.get("type")
+        if t == "token":
+            await self._on_token(str(data.get("text") or ""))
+            return
+        if t == "assistant_message" and self._rich():
+            raw = str(data.get("content") or "")
+            try:
+                if await self._post_rich_answer(raw):
+                    return
+            except Exception:
+                logger.warning("rich Slack reply failed for %s; posting plain text", self._chat_id, exc_info=True)
+            self._stop_msg_blocks = []
+            content = visible_reply(raw)
+            if content:
+                await send_thread_reply(self._channel, self._thread_ts, to_mrkdwn(content))
+            return
         if t == "assistant_message":
             # Slack has no chips to draw the verdict into and no buttons wired
             # to the follow-up trailer, so both machine-readable fences would
@@ -143,11 +270,15 @@ class SlackSinkBridge:
             parts = [p for p in (kind, msg) if p]
             detail = ": ".join(parts)
             text = f":warning: {detail}" if detail else ":warning:"
+            await self._close_live()
             await send_thread_reply(self._channel, self._thread_ts, text)
             await self._strip_stop_button()
+            self._end_live_turn()
         elif t == "cancelled":
+            await self._close_live()
             await send_thread_reply(self._channel, self._thread_ts, "_(stopped)_")
             await self._strip_stop_button()
+            self._end_live_turn()
         elif t == "approval_request":
             await self._post_approval_request(data)
         elif t == "approval_resolved":
@@ -159,9 +290,10 @@ class SlackSinkBridge:
         elif t == "confirmation_required":
             await self._post_confirmation_required(data)
         elif t == "done":
+            await self._close_live()
             await self._strip_stop_button()
+            self._end_live_turn()
             self._schedule_session_files()
-        # ready, runner_ready, token, tool_call, tool_result: silently ignored
 
     async def _post_approval_request(self, data: dict) -> None:
         """Tell the thread a tool call is waiting on a human, with the
@@ -422,10 +554,11 @@ class SlackSinkBridge:
         """
         if self._stop_msg_ts is None:
             return
-        ts, text = self._stop_msg_ts, self._stop_msg_text
+        ts, text, blocks = self._stop_msg_ts, self._stop_msg_text, self._stop_msg_blocks
         self._stop_msg_ts = None
         self._stop_msg_text = ""
-        await update_message(self._channel, ts, text, [])
+        self._stop_msg_blocks = []
+        await update_message(self._channel, ts, text, blocks)
 
     async def receive_json(self) -> dict:
         """The Slack surface is push-only from the manager's POV.
@@ -470,7 +603,11 @@ class EphemeralCommandSink:
             content = strip_run_report_block(strip_next_actions_block(strip_block(data.get("content", ""))))
             if content:
                 self._delivered = True
-                await send_ephemeral(self._response_url, content)
+                if _rich_replies_on():
+                    card = build_reply_card(content, with_prompts=False)
+                    await send_ephemeral(self._response_url, fallback_text(content), card_blocks(card))
+                else:
+                    await send_ephemeral(self._response_url, content)
         elif t == "error":
             from app.chat.manager import SENDER_LIMIT_FRAME_KINDS
 
@@ -503,7 +640,20 @@ class EphemeralCommandSink:
         self._closed.set()
 
 
+def _rich_replies_on() -> bool:
+    from app.switches import switch_value
+
+    try:
+        return bool(switch_value("slack_rich_replies"))
+    except Exception:
+        logger.warning("slack_rich_replies could not be read; posting plain text", exc_info=True)
+        return False
+
+
 _SLACK_FACTS_MAX = 8
+_LIVE_FIRST_POST_SECONDS = 1.0
+_LIVE_UPDATE_SECONDS = 2.0
+_WRITING_NOTE = "_Writing…_"
 _ZWSP = "\u200b"
 
 

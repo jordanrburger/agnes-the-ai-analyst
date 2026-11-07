@@ -356,3 +356,72 @@ def test_interactivity_endpoint_acks_and_schedules(monkeypatch, slack_vault):
     assert r.content in (b"", b"null")  # empty 200 ack
     assert len(scheduled) == 1          # exactly one dispatch scheduled
     assert dispatched == [blocks.ACTION_STOP]  # inner coroutine ran to completion
+
+
+def test_on_prompt_owner_sends_the_suggestion_and_retires_the_buttons(monkeypatch):
+    from services.slack_bot import events as events_mod
+    from services.slack_bot import interactivity as inter
+
+    app, _ = _stop_app(monkeypatch, bound_email="a@example.com")
+    updated, dispatched = [], []
+
+    async def fake_update(channel, ts, text, blocks):
+        updated.append(blocks)
+        return True
+
+    async def fake_dispatch(app, event):
+        dispatched.append(event)
+
+    monkeypatch.setattr(inter.sender, "update_message", fake_update)
+    monkeypatch.setattr(events_mod, "dispatch_event", fake_dispatch)
+    it = inter.Interaction(
+        action_id=f"{inter.blocks.ACTION_PROMPT}:0",
+        slack_user_id="U1",
+        channel_id="D1",
+        response_url="https://r",
+        value={"chat_id": "s1", "owner": "a@example.com", "text": "Split by product", "dm": 1},
+        action_ts="5.5",
+        message_ts="2.2",
+        thread_ts="1.1",
+        message_blocks=[{"type": "section"}, {"type": "actions", "block_id": "agnes_prompts", "elements": []}],
+    )
+    asyncio.run(inter.dispatch_interaction(app, it))
+    assert [b["type"] for b in updated[0]] == ["section", "context"]
+    assert dispatched == [
+        {
+            "type": "message",
+            "channel_type": "im",
+            "channel": "D1",
+            "user": "U1",
+            "text": "Split by product",
+            "ts": "5.5",
+            "thread_ts": "1.1",
+        }
+    ]
+
+
+def test_on_prompt_non_owner_is_refused(monkeypatch):
+    from services.slack_bot import events as events_mod
+    from services.slack_bot import interactivity as inter
+
+    app, _ = _stop_app(monkeypatch, bound_email="b@example.com")
+    eph, dispatched = [], []
+
+    async def fake_eph(url, text, blocks=None):
+        eph.append(text)
+
+    async def fake_dispatch(app, event):
+        dispatched.append(event)
+
+    monkeypatch.setattr(inter.sender, "send_ephemeral", fake_eph)
+    monkeypatch.setattr(events_mod, "dispatch_event", fake_dispatch)
+    it = inter.Interaction(
+        action_id=f"{inter.blocks.ACTION_PROMPT}:0",
+        slack_user_id="U2",
+        channel_id="C1",
+        response_url="https://r",
+        value={"chat_id": "s1", "owner": "a@example.com", "text": "Split by product", "dm": 0},
+    )
+    asyncio.run(inter.dispatch_interaction(app, it))
+    assert dispatched == []
+    assert eph and "someone else" in eph[0]

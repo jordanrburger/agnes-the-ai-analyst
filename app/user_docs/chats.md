@@ -725,6 +725,22 @@ questions there too:
    using your own access; each person who mentions it in a thread gets their
    own conversation with it.
 
+### Answers as cards in Slack
+
+Where your admin turned on rich replies in Slack, an answer arrives as a
+card instead of plain text, and it fills in while {{ brand }} writes it:
+
+- Headings, bold text and links look the way they do on the web.
+- A list of values, such as "**Total:** 1.2M", shows as labelled fields.
+- The first table of an answer is a real Slack table; Slack shows one table
+  per message, so further tables appear as aligned text. A table longer than
+  100 rows or wider than 20 columns says how much more is in the web chat.
+- A chart shows as bars or a trend line drawn in text, with its title. Open
+  the conversation on the web for the interactive chart.
+- The suggested next steps are buttons. Clicking one sends that step as your
+  next message, in the same conversation. Only the person whose conversation
+  it is can use them.
+
 Slack conversations appear in [Chats](/chats), labelled **Slack DM** or
 **Slack thread**. Some things — approving an action, for example — need the
 web chat; {{ brand }} posts a link to continue there when that happens.
