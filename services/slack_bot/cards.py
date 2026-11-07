@@ -563,6 +563,20 @@ def prompt_actions_block(card: ReplyCard, *, chat_id: str, owner: str, is_dm: bo
     }
 
 
+def _element_chars(element: Element) -> int:
+    if isinstance(element, Text):
+        return len(element.markdown)
+    if isinstance(element, Heading):
+        return len(element.text)
+    if isinstance(element, Fields):
+        return sum(len(label) + len(value) for label, value in element.items)
+    if isinstance(element, Code):
+        return len(element.text)
+    if isinstance(element, Chart):
+        return len(element.title) + len(element.subtitle)
+    return 0
+
+
 def card_blocks(
     card: ReplyCard,
     *,
@@ -573,7 +587,7 @@ def card_blocks(
     images: dict[int, str] | None = None,
 ) -> list[dict[str, Any]]:
     blocks: list[dict[str, Any]] = []
-    table_budget = DATA_TABLE_MESSAGE_CHARS
+    table_budget = DATA_TABLE_MESSAGE_CHARS - sum(_element_chars(e) for e in card.elements)
     viz_used = 0
     for index, element in enumerate(card.elements):
         rendered = element_blocks(
@@ -584,7 +598,9 @@ def card_blocks(
             image_file_id=(images or {}).get(index, ""),
         )
         table_budget -= sum(
-            _cell_chars(cell) for b in rendered if b.get("type") == "data_table" for row in b["rows"] for cell in row
+            len(b["caption"]) + sum(_cell_chars(cell) for row in b["rows"] for cell in row)
+            for b in rendered
+            if b.get("type") == "data_table"
         )
         viz_used += sum(1 for b in rendered if b.get("type") == "data_visualization")
         blocks.extend(rendered)
