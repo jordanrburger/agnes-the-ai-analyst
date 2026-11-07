@@ -491,6 +491,7 @@ END_REASONS = (
     "interrupted",
     "background_wait",
     "task_waiting",
+    "task_waited",
     "completed",
     "unknown",
 )
@@ -706,7 +707,7 @@ def end_reason(row: Mapping[str, Any]) -> str | None:
     if status in ("queued", "running"):
         return None
     if status == "succeeded" and yielded_to_wait(row):
-        return "completed" if row.get(TASK_STILL_WAITING) is False else "task_waiting"
+        return "task_waited" if row.get(TASK_STILL_WAITING) is False else "task_waiting"
     error_code = row.get("error_code")
     detail = coerce_end_detail(row.get("end_detail")) or {}
     cause = detail.get("local_cause")

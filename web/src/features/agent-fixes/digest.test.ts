@@ -25,6 +25,7 @@ describe('bucketOf', () => {
   it('sorts every status into one of five buckets', () => {
     expect(bucketOf('succeeded')).toBe('finished')
     expect(bucketOf('succeeded', 'task_waiting')).toBe('held')
+    expect(bucketOf('succeeded', 'task_waited')).toBeNull()
     expect(bucketOf('failed')).toBe('failed')
     expect(bucketOf('expired')).toBe('failed')
     expect(bucketOf('queued')).toBe('running')

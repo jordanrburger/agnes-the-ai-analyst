@@ -40584,7 +40584,7 @@ export interface components {
             duration_ms?: number | null;
             end_detail?: components["schemas"]["AgentRunEndDetailOut"] | null;
             /** End Reason */
-            end_reason?: ("not_started" | "waiting_for_input" | "cancelled" | "timed_out" | "budget_exhausted" | "max_turns" | "context_exhausted" | "error" | "output_truncated" | "refused" | "interrupted" | "background_wait" | "task_waiting" | "completed" | "unknown") | null;
+            end_reason?: ("not_started" | "waiting_for_input" | "cancelled" | "timed_out" | "budget_exhausted" | "max_turns" | "context_exhausted" | "error" | "output_truncated" | "refused" | "interrupted" | "background_wait" | "task_waiting" | "task_waited" | "completed" | "unknown") | null;
             /** Error Code */
             error_code?: string | null;
             /** Error Message */
@@ -40741,7 +40741,7 @@ export interface components {
             duration_ms?: number | null;
             end_detail?: components["schemas"]["AgentRunEndDetailOut"] | null;
             /** End Reason */
-            end_reason?: ("not_started" | "waiting_for_input" | "cancelled" | "timed_out" | "budget_exhausted" | "max_turns" | "context_exhausted" | "error" | "output_truncated" | "refused" | "interrupted" | "background_wait" | "task_waiting" | "completed" | "unknown") | null;
+            end_reason?: ("not_started" | "waiting_for_input" | "cancelled" | "timed_out" | "budget_exhausted" | "max_turns" | "context_exhausted" | "error" | "output_truncated" | "refused" | "interrupted" | "background_wait" | "task_waiting" | "task_waited" | "completed" | "unknown") | null;
             /** Error Code */
             error_code?: string | null;
             /** Error Message */
@@ -71930,7 +71930,7 @@ export interface components {
             duration_ms?: number | null;
             end_detail?: components["schemas"]["AgentRunEndDetailOut"] | null;
             /** End Reason */
-            end_reason?: ("not_started" | "waiting_for_input" | "cancelled" | "timed_out" | "budget_exhausted" | "max_turns" | "context_exhausted" | "error" | "output_truncated" | "refused" | "interrupted" | "background_wait" | "task_waiting" | "completed" | "unknown") | null;
+            end_reason?: ("not_started" | "waiting_for_input" | "cancelled" | "timed_out" | "budget_exhausted" | "max_turns" | "context_exhausted" | "error" | "output_truncated" | "refused" | "interrupted" | "background_wait" | "task_waiting" | "task_waited" | "completed" | "unknown") | null;
             /** Error Code */
             error_code?: string | null;
             /** Error Message */

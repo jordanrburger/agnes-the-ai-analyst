@@ -1828,6 +1828,7 @@ EndReasonName = Literal[
     "interrupted",
     "background_wait",
     "task_waiting",
+    "task_waited",
     "completed",
     "unknown",
 ]

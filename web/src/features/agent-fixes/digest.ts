@@ -1,6 +1,6 @@
 import type { components } from '../../api/schema'
 import { keepAcronyms } from '../../patterns'
-import { TASK_WAITING_END, type StatusTone } from '../../patterns/statusWords'
+import { TASK_WAITED_END, TASK_WAITING_END, type StatusTone } from '../../patterns/statusWords'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentIndexRow } from '../agents-list/model'
 import { humanRunMessage } from '../dashboard/model'
@@ -55,6 +55,7 @@ const BUCKET_TONE: Record<DigestBucket, StatusTone> = {
 const ORDER: DigestBucket[] = ['waiting', 'failed', 'running', 'held', 'finished']
 
 export function bucketOf(status: string, endReason?: string | null): DigestBucket | null {
+  if (status === 'succeeded' && endReason === TASK_WAITED_END) return null
   if (status === 'succeeded') return endReason === TASK_WAITING_END ? 'held' : 'finished'
   if (status === 'failed' || status === 'expired') return 'failed'
   if (status === 'queued' || status === 'running') return 'running'

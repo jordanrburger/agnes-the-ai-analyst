@@ -619,7 +619,7 @@ def test_a_run_that_yielded_to_wait_is_not_recorded_as_failed_and_reads_as_waiti
     )
 
     assert tasks.still_waiting_runs([run_id]) == set()
-    assert end_reason({**row, TASK_STILL_WAITING: False}) == "completed"
+    assert end_reason({**row, TASK_STILL_WAITING: False}) == "task_waited"
 
 
 def test_a_run_that_did_not_yield_still_fails_on_an_engine_error(world):
