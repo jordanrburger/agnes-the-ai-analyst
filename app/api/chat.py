@@ -4899,6 +4899,11 @@ async def _deliver_user_msg(
     await _send_answer_frame(ws, chat_id, not_ready)
 
 
+def _approval_change(frame: dict) -> str:
+    change = frame.get("change")
+    return change if isinstance(change, str) else ""
+
+
 async def _steer_on_socket(ws: WebSocket, mgr: ChatManager, chat_id: str, email: str, frame: dict) -> None:
     from app.chat.frames import SteerFrame
     from app.chat.steering import SteeringRefused
@@ -5293,7 +5298,12 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                     if isinstance(rid, str) and rid and dec in APPROVAL_DECISIONS:
                         try:
                             await mgr.deliver_approval_decision(
-                                chat_id_v, rid, dec, sender_email=user_email, by_person=by_person
+                                chat_id_v,
+                                rid,
+                                dec,
+                                sender_email=user_email,
+                                by_person=by_person,
+                                change=_approval_change(frame),
                             )
                         except SessionNotFound:
                             pass
@@ -5541,7 +5551,12 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
                     if isinstance(rid, str) and rid and dec in APPROVAL_DECISIONS:
                         try:
                             await mgr.deliver_approval_decision(
-                                session_id, rid, dec, sender_email=participant_email, by_person=participant_is_person
+                                session_id,
+                                rid,
+                                dec,
+                                sender_email=participant_email,
+                                by_person=participant_is_person,
+                                change=_approval_change(frame),
                             )
                         except SessionNotFound:
                             pass

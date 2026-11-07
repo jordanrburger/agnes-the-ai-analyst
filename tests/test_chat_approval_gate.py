@@ -1057,6 +1057,23 @@ def test_exit_plan_mode_deny_says_stay_in_plan_mode(tmp_path):
     asyncio.run(_run())
 
 
+def test_a_plan_denied_with_a_change_tells_the_agent_what_to_change(tmp_path):
+    async def _run():
+        emitted: list[dict] = []
+        gate = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=5)
+        task = asyncio.create_task(gate.check(_plan("do the thing"), None, {}))
+        req = await _wait_for_request(emitted)
+        gate.resolve(req["request_id"], "deny", "  skip step 3  ")
+        out = await task
+        assert _decision_of(out) == "deny"
+        reason = out["hookSpecificOutput"]["permissionDecisionReason"]
+        assert "asked for these changes: skip step 3\n" in reason
+        assert "still in plan mode" in reason
+        assert "Ask the user what they want changed" not in reason
+
+    asyncio.run(_run())
+
+
 def test_exit_plan_mode_timeout_says_the_plan_is_waiting(tmp_path):
     """Nobody answered: the plan was NOT approved, nothing may be
     implemented, and the turn-stop latch counts it like any other

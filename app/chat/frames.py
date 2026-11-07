@@ -450,6 +450,7 @@ class ApprovalDecisionFrame(_Frame):
     type: Literal["approval_decision"]
     request_id: str
     decision: ApprovalDecision
+    change: str | None = Field(default=None, max_length=4000)
 
 
 class QuestionAnswerFrame(_Frame):
