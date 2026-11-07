@@ -281,7 +281,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="compact_agent_panel",
         purpose="rollout",
-        issue=0,
+        issue=6793,
         introduced="2026-11-07",
         config_keys=("features", "compact_agent_panel"),
         env_var="",
