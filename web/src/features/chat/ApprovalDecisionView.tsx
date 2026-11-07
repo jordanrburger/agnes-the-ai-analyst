@@ -24,6 +24,8 @@ const STATUS: Readonly<Record<ApprovalDecision, Status>> = {
   unattended: 'unattended',
 }
 
+const SESSION_LABEL = 'Allow for this chat'
+
 const PENDING: Readonly<Record<ApprovalChoice, ToolCallApprovalAction>> = {
   allow: 'approve',
   allow_session: 'extra',
@@ -73,9 +75,7 @@ export const ApprovalDecisionView = ({
     )
   }
   const sessionOffered = quick && card.sessionAllowed === true && !view.danger
-  const sessionLabel = sessionOffered
-    ? `${view.allowLabel} and don't ask again in this chat`
-    : undefined
+  const sessionLabel = sessionOffered ? SESSION_LABEL : undefined
   const pending = (
     <ToolCallApproval
       status="pending"
@@ -90,7 +90,7 @@ export const ApprovalDecisionView = ({
       pendingAction={card.sending ? PENDING[card.submitted ?? 'allow'] : null}
       extraAction={
         sessionOffered
-          ? { label: 'Allow for this chat', onClick: () => onDecide('allow_session') }
+          ? { label: SESSION_LABEL, onClick: () => onDecide('allow_session') }
           : undefined
       }
       onApprove={() => onDecide('allow')}
