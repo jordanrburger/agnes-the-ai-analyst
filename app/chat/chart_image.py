@@ -54,7 +54,7 @@ def compact_number(value: float, precision: int = 3) -> str:
     for divisor, suffix in ((1e12, "T"), (1e9, "B"), (1e6, "M"), (1e3, "K")):
         if magnitude >= divisor:
             scaled = value / divisor
-            digits = f"{scaled:.{precision}g}" if abs(scaled) < 10 ** precision else f"{scaled:.0f}"
+            digits = f"{scaled:.{precision}g}" if abs(scaled) < 10 ** (precision - 1) else f"{scaled:.0f}"
             return f"{digits}{suffix}"
     if float(value).is_integer():
         return f"{value:,.0f}"
