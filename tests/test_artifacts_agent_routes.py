@@ -166,6 +166,78 @@ def test_source_is_403_for_a_reader(client: TestClient, other_user_headers, publ
     assert r.json()["detail"]["error"] == "insufficient_level"
 
 
+@pytest.fixture
+def html_pub(client: TestClient, auth_headers) -> dict:  # noqa: F811
+    r = client.post(
+        "/api/artifacts",
+        json={
+            "html": "<!doctype html><title>Page</title><h1 class=brand>The page</h1>",
+            "markdown_source": "# The companion",
+            "visibility": "instance",
+            "instance_audience": "everyone",
+        },
+        headers=auth_headers,
+    )
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def _space_reader(monkeypatch, on: bool) -> None:
+    from app import switches
+
+    real = switches.switch_value
+    names = {"artifact_knowledge_spaces", "artifact_space_reader"}
+    monkeypatch.setattr(switches, "switch_value", lambda name: on if name in names else real(name))
+
+
+def test_html_gives_an_editor_the_page_while_source_gives_the_companion(
+    client: TestClient,  # noqa: F811
+    monkeypatch,
+    auth_headers,  # noqa: F811
+    html_pub,
+):
+    _space_reader(monkeypatch, True)
+    url = f"/api/artifacts/{html_pub['id']}/content"
+    source = client.get(url, params={"representation": "source"}, headers=auth_headers).json()
+    assert (source["representation"], source["content"]) == ("source_markdown", "# The companion")
+    assert source["html_available"] is True
+    page = client.get(url, params={"representation": "html"}, headers=auth_headers).json()
+    assert page["representation"] == "source_html"
+    assert "class=brand" in page["content"]
+    assert "html_available" not in page
+
+
+def test_html_is_refused_below_editor_and_while_the_reader_is_off(
+    client: TestClient,  # noqa: F811
+    monkeypatch,
+    auth_headers,  # noqa: F811
+    other_user_headers,  # noqa: F811
+    html_pub,
+):
+    url = f"/api/artifacts/{html_pub['id']}/content"
+    _space_reader(monkeypatch, True)
+    r = client.get(url, params={"representation": "html"}, headers=other_user_headers)
+    assert (r.status_code, r.json()["detail"]["error"]) == (403, "insufficient_level")
+    agent = client.get(url, headers=other_user_headers).json()
+    assert "html_available" not in agent
+    _space_reader(monkeypatch, False)
+    assert client.get(url, params={"representation": "html"}, headers=auth_headers).status_code == 404
+    assert "html_available" not in client.get(url, params={"representation": "source"}, headers=auth_headers).json()
+
+
+def test_html_refuses_a_version_published_as_markdown(
+    client: TestClient,  # noqa: F811
+    monkeypatch,
+    auth_headers,  # noqa: F811
+    public_pub,
+):
+    _space_reader(monkeypatch, True)
+    r = client.get(
+        f"/api/artifacts/{public_pub['id']}/content", params={"representation": "html"}, headers=auth_headers
+    )
+    assert (r.status_code, r.json()["detail"]["error"]) == (409, "not_an_html_version")
+
+
 def test_data_query_as_caller_viewer_mode(
     client: TestClient,  # noqa: F811
     monkeypatch,

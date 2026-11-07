@@ -1998,7 +1998,7 @@ def refresh_data(ctx: Any = Depends(_require_manage), svc: Any = Depends(_servic
 @router.get("/{artifact_id}/content", response_model=ArtifactContentResponse, response_model_exclude_unset=True)
 def get_content(
     version: int | None = Query(default=None, ge=1),
-    representation: Literal["agent", "source"] = Query(default="agent"),
+    representation: Literal["agent", "source", "html"] = Query(default="agent"),
     offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
     limit: int = Query(default=40000, ge=1, le=200_000),
     ctx: Any = Depends(_require_agent_read),
@@ -2011,6 +2011,9 @@ def get_content(
     there is one, else a Markdown/plain-text conversion — never raw markup
     to execute. ``"source"`` is the retained source verbatim and needs at
     least Editor (``manage``) access, same as the export/source routes.
+    ``"html"`` is the stored page of a version published as HTML, needs the
+    same access and the Space reader switches; ``html_available`` says when
+    that page exists but another representation was returned.
     Charges the per-artifact-per-client hourly export counter under the
     caller's id — one unit per version and representation per hour,
     whatever the ``offset`` — and only once the version is known to exist.

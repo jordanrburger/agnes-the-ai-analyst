@@ -15030,6 +15030,9 @@ export interface paths {
          *     there is one, else a Markdown/plain-text conversion — never raw markup
          *     to execute. ``"source"`` is the retained source verbatim and needs at
          *     least Editor (``manage``) access, same as the export/source routes.
+         *     ``"html"`` is the stored page of a version published as HTML, needs the
+         *     same access and the Space reader switches; ``html_available`` says when
+         *     that page exists but another representation was returned.
          *     Charges the per-artifact-per-client hourly export counter under the
          *     caller's id — one unit per version and representation per hour,
          *     whatever the ``offset`` — and only once the version is known to exist.
@@ -42114,6 +42117,11 @@ export interface components {
             artifact_id: string;
             /** Content */
             content: string;
+            /**
+             * Html Available
+             * @description True when this version's HTML page can be read with representation=html instead.
+             */
+            html_available?: boolean | null;
             /**
              * Links
              * @description Page links in the text with what each resolves to; absent when the text links to no page.
@@ -115246,7 +115254,7 @@ export interface operations {
         parameters: {
             query?: {
                 version?: number | null;
-                representation?: "agent" | "source";
+                representation?: "agent" | "source" | "html";
                 offset?: number;
                 limit?: number;
             };

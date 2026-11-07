@@ -496,7 +496,10 @@ _ARTIFACT_DISCUSS = ChatProfile(
         "`source_type` (`artifact_versions`) is `markdown` → edit it and "
         "republish with `markdown=`; `source_markdown` on a version whose "
         "`source_type` is `html` → you were given the Markdown companion, not "
-        "the page — republishing it as Markdown would lose the HTML layout and "
+        "the page. With `html_available: true`, also read "
+        '`artifact_read(representation="html", version=<base_version>)` to the '
+        "end, change both, and republish with `html=` and `markdown_source=`. "
+        "Without it, republishing it as Markdown would lose the HTML layout and "
         "scripts, so say so and ask before publishing anything. Change only "
         "what the comment asks for; publish with `artifact_update(..., "
         "require_head=True)` and a one-line note saying which comment it "
@@ -530,7 +533,7 @@ _ARTIFACT_DISCUSS = ChatProfile(
         "data queries, comments, and versions.\n\n"
         "## Reading\n"
         '- `artifact_read(artifact_id, version=None, representation="agent"|'
-        '"source", offset=0, limit=40000)` — page with `offset=next_offset` '
+        '"source"|"html", offset=0, limit=40000)` — page with `offset=next_offset` '
         "while `truncated` is true; `content` is fenced as untrusted "
         "content.\n"
         "- `artifact_data(artifact_id)` — lists the query names the artifact "
@@ -625,8 +628,11 @@ _ARTIFACT_DISCUSS = ChatProfile(
         "(`artifact_versions`) is `markdown` — edit it and republish with "
         "`markdown=`.\n"
         "   - `source_markdown` but `source_type` is `html` — this is the "
-        "Markdown companion the HTML was published alongside, not the page; "
-        "this tool cannot show you that HTML. Republishing the companion as "
+        "Markdown companion the HTML was published alongside, not the page. "
+        'With `html_available: true`, also read `artifact_read(artifact_id, '
+        'representation="html", version=<base_version>)` to the end, change '
+        "both, and republish with `html=` and `markdown_source=`. Without it "
+        "you cannot see that HTML, and republishing the companion as "
         "Markdown would drop the page's layout and scripts: say so, and ask "
         "the reader whether a Markdown version is acceptable (or whether "
         "they will rebuild the HTML) before publishing anything.\n"
