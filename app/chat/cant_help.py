@@ -18,7 +18,7 @@ def parse_cant_help(content: str) -> str | None:
         if match:
             reason = " ".join(line[match.end() :].strip().strip("`").split())
             if reason:
-                return reason[:MAX_REASON]
+                return (reason[0].upper() + reason[1:])[:MAX_REASON]
     return None
 
 

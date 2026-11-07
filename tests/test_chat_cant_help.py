@@ -7,7 +7,7 @@ ANSWER = """Revenue by store isn't in Agnes yet.
 
 ```sources
 assumption: no store table is registered | origin: data
-cant_help: Store-level revenue isn't in Agnes; only company totals are.
+cant_help: store-level revenue isn't in Agnes; only company totals are.
 ```
 """
 
