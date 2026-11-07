@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from collections.abc import Iterator
-from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
@@ -198,56 +196,36 @@ def attach(context: ChatContext, source_id: str) -> bool:
     agent = context.agent
     if agent is None or not context.owns_agent:
         return False
-    with _agent_scope_lock(agent["id"]):
-        attached = _attached_ids(agent)
-        if attached is None or source_id in attached:
-            return False
-        from app.api.agents_builder_shared import _validated_connections
+    attached = _attached_ids(agent)
+    if attached is None or source_id in attached:
+        return False
+    from app.api.agents_builder_shared import _validated_connections
+    from src.repositories import agents_repo
 
-        _validated_connections([source_id], str(context.user["id"]), attached)
-        _write_connection(agent["id"], source_id, str(context.user["id"]), present=True)
-    return True
+    user_id = str(context.user["id"])
+    _validated_connections([source_id], user_id, attached)
+    changed = agents_repo().add_scope_item(agent["id"], "connection", source_id, granted_by=user_id)
+    _audit_connections(agent["id"], user_id, changed)
+    return changed
 
 
 def detach(context: ChatContext, source_id: str) -> bool:
     agent = context.agent
-    if agent is None or not context.owns_agent:
+    if agent is None or not context.owns_agent or _attached_ids(agent) is None:
         return False
-    with _agent_scope_lock(agent["id"]):
-        attached = _attached_ids(agent)
-        if attached is None or source_id not in attached:
-            return False
-        _write_connection(agent["id"], source_id, str(context.user["id"]), present=False)
-    return True
-
-
-@contextmanager
-def _agent_scope_lock(agent_id: str) -> Iterator[None]:
-    import sqlalchemy as sa
-
-    from src.db_pg import get_engine
-
-    key = f"chat-connections:{agent_id}"
-    with get_engine().connect() as conn:
-        conn.execute(sa.text("SELECT pg_advisory_lock(hashtext(:key))"), {"key": key})
-        try:
-            yield
-        finally:
-            conn.execute(sa.text("SELECT pg_advisory_unlock(hashtext(:key))"), {"key": key})
-            conn.commit()
-
-
-def _write_connection(agent_id: str, source_id: str, user_id: str, *, present: bool) -> None:
-    from src.audit_helpers import log_safe
     from src.repositories import agents_repo
 
-    repo = agents_repo()
-    items = [(row["item_type"], row["item_id"]) for row in repo.get_scope(agent_id)]
-    items = [item for item in items if item != ("connection", source_id)]
-    if present:
-        items.append(("connection", source_id))
-    repo.set_scope(agent_id, items, granted_by=user_id)
-    log_safe(user_id=user_id, action="agent.update", resource=agent_id, params={"fields": ["connections"]})
+    user_id = str(context.user["id"])
+    changed = agents_repo().remove_scope_item(agent["id"], "connection", source_id)
+    _audit_connections(agent["id"], user_id, changed)
+    return changed
+
+
+def _audit_connections(agent_id: str, user_id: str, changed: bool) -> None:
+    from src.audit_helpers import log_safe
+
+    if changed:
+        log_safe(user_id=user_id, action="agent.update", resource=agent_id, params={"fields": ["connections"]})
 
 
 def grants_access(source_id: str, user: dict[str, Any]) -> bool:
@@ -277,8 +255,6 @@ def _dedicated(group: dict[str, Any], source: dict[str, Any]) -> bool:
     from app.resource_types import ResourceType
     from src.repositories import resource_grants_repo, tool_registry_repo
 
-    if group.get("name") != connection_group_name(source):
-        return False
     for row in resource_grants_repo().list_all():
         if row["group_id"] != group["id"]:
             continue

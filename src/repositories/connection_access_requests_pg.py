@@ -84,7 +84,8 @@ class ConnectionAccessRequestsPgRepository:
                             SET status = :status, decided_by = :decided_by, decided_at = now()
                             WHERE id = :id AND (
                               status = 'pending'
-                              OR (status = 'approving' AND decided_at < now() - {STALE_CLAIM})
+                              OR (:status = 'approving' AND status = 'approving'
+                                  AND decided_at < now() - {STALE_CLAIM})
                             )
                             RETURNING *"""
                     ),

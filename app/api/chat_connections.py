@@ -248,8 +248,8 @@ def decide_connection_access_request(
     user: dict = Depends(require_admin_not_agent_token),
 ) -> dict[str, Any]:
     """Approve or decline a connection access request. The first decision wins: approving claims the request,
-    grants access, then marks it approved, and a failure puts it back to pending (a claim left by a crash can be
-    taken over after two minutes). Approve adds the person to the
+    grants access, then marks it approved, and a failure puts it back to pending (an approval left by a crash can be
+    taken over by another approval after two minutes). Approve adds the person to the
     group `Connection: <name> (<source id>)` and that group to the source's member access, so they get exactly
     what member access gives and an admin removes it there. `409 member_access_required` when the source has no
     member access or no enabled tools; the request then stays pending. The person gets an Inbox notice that links back to their chat. `404` when missing or already decided."""
