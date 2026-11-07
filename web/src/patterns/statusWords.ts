@@ -77,13 +77,17 @@ function outcome(tone: StatusTone, label: string = STATUS_WORDS[tone]) {
   return { tone, label }
 }
 
+export const TASK_WAITING_END = 'task_waiting'
+
 export function runStatus(
   status: string,
   reportKind?: ReportKind | null,
+  endReason?: string | null,
 ): { tone: StatusTone; label: string } {
   if (status === 'running') return outcome('running')
   if (status === 'queued') return outcome('running', 'Queued')
   if (status === 'cancelled') return outcome('stopped')
+  if (FINISHED.has(status) && endReason === TASK_WAITING_END) return outcome('waiting')
   if (FAILED.has(status) || reportKind === 'problem') return outcome('failed')
   if (ASKING.has(status) || reportKind === 'question') return outcome('needs-you')
   if (reportKind === 'none') return outcome('nothing-new')

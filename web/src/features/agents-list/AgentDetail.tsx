@@ -957,10 +957,10 @@ export function AgentDetail({
       ? [
           {
             id: 'chats',
-            tone: runStatus(chatLast.status, chatLast.report_kind).tone,
+            tone: runStatus(chatLast.status, chatLast.report_kind, chatLast.end_reason).tone,
             title: 'From chats',
             context: 'Runs people started in a chat',
-            outcome: <b>{runLabel(chatLast.status, chatLast.report_kind)}</b>,
+            outcome: <b>{runLabel(chatLast.status, chatLast.report_kind, chatLast.end_reason)}</b>,
             outcomeDetail: chatLast.started_at ? relativeAgo(chatLast.started_at) : undefined,
             open: openSchedules.has('chats'),
             onToggle: () => toggleSchedule('chats'),

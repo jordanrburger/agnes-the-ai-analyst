@@ -1,6 +1,6 @@
 import type { components } from '../../api/schema'
 import { keepAcronyms } from '../../patterns'
-import type { StatusTone } from '../../patterns/statusWords'
+import { TASK_WAITING_END, type StatusTone } from '../../patterns/statusWords'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentIndexRow } from '../agents-list/model'
 import { humanRunMessage } from '../dashboard/model'
@@ -9,7 +9,7 @@ import { asksOwner, fixFrom, scheduleFix, type AgentFix } from './model'
 export type RecentRun = components['schemas']['AgentRunOut']
 export type RecentRuns = components['schemas']['AgentRunRecentOut']
 
-export type DigestBucket = 'waiting' | 'failed' | 'running' | 'finished'
+export type DigestBucket = 'waiting' | 'failed' | 'running' | 'held' | 'finished'
 
 export interface DigestLine {
   key: string
@@ -32,6 +32,7 @@ export const DIGEST_LABELS: Record<DigestBucket, string> = {
   finished: 'finished',
   failed: 'failed',
   running: 'running',
+  held: 'waiting',
   waiting: 'waiting on you',
 }
 
@@ -39,6 +40,7 @@ export const DIGEST_TONES: Record<DigestBucket, StatusTone | undefined> = {
   finished: undefined,
   failed: 'failed',
   running: 'running',
+  held: 'waiting',
   waiting: 'needs-you',
 }
 
@@ -46,13 +48,14 @@ const BUCKET_TONE: Record<DigestBucket, StatusTone> = {
   finished: 'ready',
   failed: 'failed',
   running: 'running',
+  held: 'waiting',
   waiting: 'needs-you',
 }
 
-const ORDER: DigestBucket[] = ['waiting', 'failed', 'running', 'finished']
+const ORDER: DigestBucket[] = ['waiting', 'failed', 'running', 'held', 'finished']
 
-export function bucketOf(status: string): DigestBucket | null {
-  if (status === 'succeeded') return 'finished'
+export function bucketOf(status: string, endReason?: string | null): DigestBucket | null {
+  if (status === 'succeeded') return endReason === TASK_WAITING_END ? 'held' : 'finished'
   if (status === 'failed' || status === 'expired') return 'failed'
   if (status === 'queued' || status === 'running') return 'running'
   if (status === 'needs_input' || status === 'needs_attention') return 'waiting'
@@ -68,6 +71,7 @@ const firstLine = (text: string | null | undefined) =>
 
 function detailOf(run: RecentRun, bucket: DigestBucket): string {
   if (bucket === 'running') return run.status === 'queued' ? 'Starting' : 'Running'
+  if (bucket === 'held') return firstLine(run.headline) || 'Waiting'
   if (bucket === 'waiting')
     return firstLine(run.attention_reason) || firstLine(run.headline) || 'Needs you'
   if (bucket === 'failed') {
@@ -112,10 +116,16 @@ export function buildDigest(
 ): Digest {
   const byAgent = new Map((agents ?? []).map((agent) => [agent.id, agent]))
   const bySchedule = new Map((schedules ?? []).map((schedule) => [schedule.id, schedule]))
-  const counts: Record<DigestBucket, number> = { waiting: 0, failed: 0, running: 0, finished: 0 }
+  const counts: Record<DigestBucket, number> = {
+    waiting: 0,
+    failed: 0,
+    running: 0,
+    held: 0,
+    finished: 0,
+  }
   const lines: DigestLine[] = []
   for (const run of runs) {
-    const bucket = bucketOf(run.status)
+    const bucket = bucketOf(run.status, run.end_reason)
     if (!bucket) continue
     counts[bucket] += 1
     const agent = byAgent.get(run.agent_id)

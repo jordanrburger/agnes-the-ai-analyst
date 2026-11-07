@@ -593,6 +593,21 @@ def test_a_run_that_delivered_its_result_is_not_recorded_as_failed(world):
     assert _task_state(world, task["task_id"]) == "done"
 
 
+def test_a_run_that_yielded_to_wait_is_not_recorded_as_failed_and_reads_as_waiting(world):
+    from src.agent_runs import end_reason
+    from src.agent_tasks.commands import wait_task
+
+    run_id, task = _hold(world)
+    wait_task(run_id=run_id, caller_user_id=OWNER_ID, until="2h", note="Waiting for Finance Desk")
+
+    row = _close_with_engine_error(world, run_id)
+
+    assert row["status"] == "succeeded"
+    assert row["error_code"] is None
+    assert end_reason(row) == "task_waiting"
+    assert _task_state(world, task["task_id"]) == "queued"
+
+
 def test_a_run_that_did_not_yield_still_fails_on_an_engine_error(world):
     run_id, _task = _hold(world)
 

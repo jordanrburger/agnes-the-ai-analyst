@@ -1807,6 +1807,7 @@ EndReasonName = Literal[
     "refused",
     "interrupted",
     "background_wait",
+    "task_waiting",
     "completed",
     "unknown",
 ]

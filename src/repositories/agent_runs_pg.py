@@ -43,6 +43,8 @@ from src.agent_runs import (
     STUCK_AFTER,
     SUPERSEDED_BY,
     TERMINAL_STATUSES,
+    WAIT_YIELD,
+    with_wait_marker,
 )
 from src.product_events.emit import record_agent_run
 from src.repositories.jobs_pg import decode_job_row
@@ -335,7 +337,7 @@ def _yield_kind_on(conn: Any, run_id: str) -> str | None:
     return conn.execute(
         sa.text(
             "SELECT yield_kind FROM agent_task_runs WHERE run_id = :r AND yielded_at IS NOT NULL "
-            "AND (yield_kind = 'ask' OR (yield_kind = 'deliver' AND yield_receipt IS NOT NULL))"
+            "AND (yield_kind = 'ask' OR (yield_kind IN ('deliver', 'wait') AND yield_receipt IS NOT NULL))"
         ),
         {"r": run_id},
     ).scalar()
@@ -366,14 +368,18 @@ def close_run_row_on(
     done = datetime.now(UTC) if finished_at is None else finished_at
     terminal = _TERMINAL_SQL
     fenced = status == "failed" and _is_fence_failure(error_code, error_message)
-    yield_kind = _yield_kind_on(conn, id) if fenced else None
+    yield_kind = _yield_kind_on(conn, id) if fenced or status == "succeeded" else None
     yielded_on_ask = yield_kind == "ask"
-    if yield_kind is not None:
+    waiting = yield_kind == WAIT_YIELD
+    if fenced and yield_kind is not None:
         status = "succeeded"
         error_code = None
         error_message = None
         attention_reason = None
-        report_kind = "question" if yielded_on_ask else "findings"
+        if not waiting:
+            report_kind = "question" if yielded_on_ask else "findings"
+    if waiting:
+        outcome = with_wait_marker(outcome)
     res = conn.execute(
         sa.text(
             f"""
@@ -459,7 +465,7 @@ def close_run_row_on(
     closed = res.first()
     if closed is not None:
         record_agent_run(closed._mapping, conn=conn)
-        if closed.status == "succeeded" and not yielded_on_ask:
+        if closed.status == "succeeded" and not yielded_on_ask and not waiting:
             _supersede_attention(conn, closed.trigger_kind, closed.trigger_ref, closed.started_at, done)
     return closed
 

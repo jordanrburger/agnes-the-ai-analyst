@@ -22,8 +22,9 @@ const agents = [
 ] as AgentIndexRow[]
 
 describe('bucketOf', () => {
-  it('sorts every status into one of four buckets', () => {
+  it('sorts every status into one of five buckets', () => {
     expect(bucketOf('succeeded')).toBe('finished')
+    expect(bucketOf('succeeded', 'task_waiting')).toBe('held')
     expect(bucketOf('failed')).toBe('failed')
     expect(bucketOf('expired')).toBe('failed')
     expect(bucketOf('queued')).toBe('running')
@@ -50,7 +51,7 @@ describe('buildDigest', () => {
       agents,
       [],
     )
-    expect(digest.counts).toEqual({ waiting: 0, failed: 1, running: 1, finished: 1 })
+    expect(digest.counts).toEqual({ waiting: 0, failed: 1, running: 1, held: 0, finished: 1 })
     expect(digest.lines.map((line) => line.key)).toEqual(['r3'])
     expect(digest.lines[0]).toMatchObject({ name: 'Pipeline watcher', detail: 'Running' })
   })

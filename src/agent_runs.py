@@ -490,9 +490,26 @@ END_REASONS = (
     "refused",
     "interrupted",
     "background_wait",
+    "task_waiting",
     "completed",
     "unknown",
 )
+
+WAIT_YIELD_KEY = "_agnes_yield"
+WAIT_YIELD = "wait"
+
+
+def yielded_to_wait(row: Mapping[str, Any]) -> bool:
+    outcome = row.get("outcome_json")
+    return isinstance(outcome, dict) and outcome.get(WAIT_YIELD_KEY) == WAIT_YIELD
+
+
+def with_wait_marker(outcome: Any) -> Any:
+    if outcome is None:
+        return {WAIT_YIELD_KEY: WAIT_YIELD}
+    if isinstance(outcome, dict):
+        return {**outcome, WAIT_YIELD_KEY: WAIT_YIELD}
+    return outcome
 
 _END_DETAIL_PUBLIC_KEYS = (
     "engine",
@@ -684,6 +701,8 @@ def end_reason(row: Mapping[str, Any]) -> str | None:
     status = row.get("status")
     if status in ("queued", "running"):
         return None
+    if status == "succeeded" and yielded_to_wait(row):
+        return "task_waiting"
     error_code = row.get("error_code")
     detail = coerce_end_detail(row.get("end_detail")) or {}
     cause = detail.get("local_cause")
