@@ -4021,7 +4021,9 @@ FIELDS: dict[str, _Field] = {
         "group": "Chat",
         "tier": "advanced",
         "help": "A question or approval card in chat takes the keyboard while it is open: number keys choose, Enter "
-        "continues and Esc skips the question or denies the action. Off by default.",
+        "continues and Esc skips the question or denies the action. The agent also asks only when the answer "
+        "changes the result, offers at most three described options, and keeps plans to five steps with a time "
+        "estimate. A saved workspace prompt is unaffected. Off by default.",
         "control": "toggle",
     },
     "features.plain_approval_cards": {
