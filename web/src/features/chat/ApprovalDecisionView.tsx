@@ -6,6 +6,7 @@ import { AnswerMarkdown } from './AnswerMarkdown'
 import { APPROVAL_RECORD, approvalView } from './approvalView'
 import { DetailsToggle } from './DetailsToggle'
 import type { ApprovalCard, ApprovalDecision } from './model'
+import { QuickApprovalFrame } from './QuickApprovalFrame'
 
 type Status = Parameters<typeof ToolCallApproval>[0]['status']
 
@@ -31,10 +32,12 @@ const notices = (
 export const ApprovalDecisionView = ({
   card,
   brand,
+  quick = false,
   onDecide,
 }: {
   card: ApprovalCard
   brand: string
+  quick?: boolean
   onDecide: (decision: 'allow' | 'deny') => void
 }) => {
   const view = approvalView(card, brand)
@@ -48,7 +51,7 @@ export const ApprovalDecisionView = ({
       />
     )
   }
-  return (
+  const pending = (
     <ToolCallApproval
       status="pending"
       eyebrow={
@@ -73,5 +76,17 @@ export const ApprovalDecisionView = ({
         </DetailsToggle>
       )}
     </ToolCallApproval>
+  )
+  return quick ? (
+    <QuickApprovalFrame
+      allowLabel={view.allowLabel}
+      denyLabel={view.denyLabel}
+      sending={card.sending}
+      onDecide={onDecide}
+    >
+      {pending}
+    </QuickApprovalFrame>
+  ) : (
+    pending
   )
 }

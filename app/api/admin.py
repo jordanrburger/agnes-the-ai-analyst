@@ -9612,6 +9612,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "OFF by default. Takes effect on the next approval card."
             ),
         },
+        "quick_choices": {
+            "kind": "bool",
+            "default": _flag_default("features", "quick_choices", False),
+            "hint": (
+                "Quick choices: chat question and approval cards take the keyboard while open (number keys choose, "
+                "Enter continues, Esc skips or denies). OFF by default. Takes effect on the next page load."
+            ),
+        },
         "plain_approval_cards": {
             "kind": "bool",
             "default": _flag_default("features", "plain_approval_cards", False),

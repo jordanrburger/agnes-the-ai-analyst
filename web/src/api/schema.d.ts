@@ -48063,6 +48063,8 @@ export interface components {
             merge_follow_ups: boolean;
             /** Pin To Home */
             pin_to_home: boolean;
+            /** Quick Choices */
+            quick_choices: boolean;
             /** Stream Block Sealing */
             stream_block_sealing: boolean;
             user_memory: components["schemas"]["ComposerMemory"];

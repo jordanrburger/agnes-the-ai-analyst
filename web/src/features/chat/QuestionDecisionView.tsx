@@ -1,5 +1,6 @@
-import { AnswerSummary, QuestionBlock } from '@keboola/design'
+import { AnswerSummary, QuestionBlock, type QuestionAnswers } from '@keboola/design'
 import type { QuestionCard, QuestionDecision } from './model'
+import { QuickQuestionBlock } from './QuickQuestionBlock'
 import {
   answersFrom,
   QUESTION_RECORD,
@@ -21,11 +22,13 @@ const VARIANT: Readonly<Record<QuestionDecision, Variant>> = {
 export const QuestionDecisionView = ({
   card,
   brand,
+  quick = false,
   onAnswer,
   onDismiss,
 }: {
   card: QuestionCard
   brand: string
+  quick?: boolean
   onAnswer: (answers: Record<string, string>) => void
   onDismiss: () => void
 }) => {
@@ -51,25 +54,31 @@ export const QuestionDecisionView = ({
       </section>
     )
   }
+  const submit = (answers: QuestionAnswers) => {
+    if (card.sending) return
+    const picked = answersFrom(card.questions, answers)
+    if (Object.keys(picked).length === 0) onDismiss()
+    else onAnswer(picked)
+  }
+  const dismiss = () => {
+    if (!card.sending) onDismiss()
+  }
   return (
     <section
       aria-label={`${title}: ${first.question}`}
       className="tailwindcss-preflight tw:flex tw:flex-col tw:gap-1"
     >
       <p className="tw:m-0 tw:text-sm tw:font-medium">{title}</p>
-      <QuestionBlock
-        steps={[first, ...rest]}
-        showSkip
-        onSubmit={(answers) => {
-          if (card.sending) return
-          const picked = answersFrom(card.questions, answers)
-          if (Object.keys(picked).length === 0) onDismiss()
-          else onAnswer(picked)
-        }}
-        onClose={() => {
-          if (!card.sending) onDismiss()
-        }}
-      />
+      {quick ? (
+        <QuickQuestionBlock
+          steps={[first, ...rest]}
+          sending={card.sending}
+          onSubmit={submit}
+          onSkipAll={dismiss}
+        />
+      ) : (
+        <QuestionBlock steps={[first, ...rest]} showSkip onSubmit={submit} onClose={dismiss} />
+      )}
     </section>
   )
 }
