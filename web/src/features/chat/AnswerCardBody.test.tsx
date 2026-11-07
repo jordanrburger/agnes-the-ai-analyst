@@ -3,7 +3,7 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { AnswerCardBody } from './AnswerCardBody'
-import { splitHeadline, type AnswerCardData } from './answerCard'
+import { linkBulletSources, splitHeadline, type AnswerCardData } from './answerCard'
 
 const card: AnswerCardData = {
   label: 'Net revenue',
@@ -25,7 +25,9 @@ describe('AnswerCardBody', () => {
       <TooltipProvider>
         <AnswerCardBody
           card={card}
-          text={'Revenue was €4.82M in Q3 2026, up 6% on Q2.\n\n- Retail drove the growth [source: crm_opportunities]\n- Wholesale fell [source: nowhere]'}
+          text={
+            'Revenue was €4.82M in Q3 2026, up 6% on Q2.\n\n- Retail drove the growth [source: crm_opportunities]\n- Wholesale fell [source: nowhere]'
+          }
           chooser="Agnes"
           claims={[{ kind: 'table', ref: 'crm_opportunities', verified: true }]}
           citations={{ onOpen }}
@@ -36,8 +38,9 @@ describe('AnswerCardBody', () => {
 
     const tile = screen.getByRole('article')
     expect(within(tile).getByText('€4.82M')).toBeInTheDocument()
-    expect(screen.getAllByRole('listitem')).toHaveLength(2)
-    expect(screen.queryByText(/\[source:/)).not.toBeInTheDocument()
+    expect(tile.compareDocumentPosition(screen.getByText('Retail drove the growth'))).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    )
     const basedOn = screen.getByRole('region', { name: 'Based on' })
     expect(within(basedOn).getByText(/EU only/)).toBeInTheDocument()
     expect(within(basedOn).getByText(/without intercompany/)).toBeInTheDocument()
@@ -58,6 +61,27 @@ describe('splitHeadline', () => {
     expect(splitHeadline('**Revenue rose. Growth came from retail.**')?.headline).toBe(
       '**Revenue rose. Growth came from retail.**',
     )
+    expect(splitHeadline('Revenue in the U.S. rose 6%. Wholesale fell.')?.headline).toBe(
+      'Revenue in the U.S. rose 6%.',
+    )
+    expect(splitHeadline('*Revenue rose. Growth came from retail.*')?.headline).toBe(
+      '*Revenue rose. Growth came from retail.*',
+    )
     expect(splitHeadline('Revenue was €4.82M.\n- Retail grew')?.rest).toBe('- Retail grew')
+  })
+})
+
+describe('linkBulletSources', () => {
+  const claims = [{ kind: 'table' as const, ref: 'orders', verified: true }]
+
+  it('keeps trailing bracketed notes and leaves code fences untouched', () => {
+    const linked = linkBulletSources('- Sales rose [source: orders] [estimated]', claims)
+    expect(linked.markdown).toMatch(/\(#answer-source-0\) \[estimated\]$/)
+    expect(linked.cited).toHaveLength(1)
+    expect(linkBulletSources('- Sales rose [source: nowhere] [estimated]', claims).markdown).toBe(
+      '- Sales rose [estimated]',
+    )
+    const fenced = '```\n~~~\n- x [source: orders]\n```'
+    expect(linkBulletSources(fenced, claims)).toEqual({ markdown: fenced, cited: [] })
   })
 })
