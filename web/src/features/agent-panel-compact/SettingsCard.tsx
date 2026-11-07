@@ -1,7 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
-import { ReadMore } from '../../patterns'
-import { isRecipient, type AgentIndexRow } from '../agents-list/model'
+import { Button } from '@keboola/design'
+import { AppLink, ReadMore } from '../../patterns'
+import { builderHref, isRecipient, type AgentIndexRow } from '../agents-list/model'
 import type { CompactPanelApi } from './api'
 import { InstructionsField } from './InstructionsField'
 import { PanelCard } from './PanelCard'
@@ -32,6 +33,11 @@ export function SettingsCard({ agent, api }: { agent: AgentIndexRow; api: Compac
             disabled={false}
             onSave={(tokenCap) => save('tokenCap', { ...current, tokenCap })}
           />
+          <div>
+            <Button variant="secondary" size="small" asChild>
+              <AppLink href={builderHref(agent)}>Edit agent</AppLink>
+            </Button>
+          </div>
         </div>
       ) : (
         <ReadMore lines={4}>

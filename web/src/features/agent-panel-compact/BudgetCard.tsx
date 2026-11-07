@@ -13,7 +13,7 @@ export function BudgetCard({ api, agentId }: { api: CompactPanelApi; agentId: st
   const shown = budgets.data ?? []
   if (shown.length === 0) return null
   return (
-    <PanelCard card="budget" title="Budget">
+    <PanelCard card="budget" title="Spending">
       <ul className="agent-panel-compact__list">
         {shown.map((budget) => {
           const figures = budgetFigures(budget)

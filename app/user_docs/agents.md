@@ -581,6 +581,32 @@ only when it needs you: a question, a failed run or one running too long.
 no name it gets one. **Start from a template** there opens the templates. A
 search box appears once you have more than six agents.
 
+## The compact agent panel
+
+Where your administrator has switched on the compact agent panel, the panel
+beside an agent's chat on [Agents](/agents) is narrower and made of small
+cards. A card shows only once it has something in it:
+
+- **Works with**: the data and connections the agent uses. Its header says
+  how many connections need you to sign in again, for example *2 to
+  reconnect*.
+- **Activity**: the agent's recent runs. Click one to read its details in the
+  panel; **Runs** takes you back.
+- **In progress**: work handed between this agent and your other agents that
+  is still running or waiting for you.
+- **Outputs**: files from this conversation and from the agent's runs.
+- **Schedule**: when the agent runs on its own, with **Manage schedules**.
+- **Spending**: for the person who funds it, the agent's Spending Mandate and
+  how much of it is spent this period.
+- **Settings**: the agent's instructions and its monthly token cap. Change one
+  and leave the field (or press Enter): it saves at once, and **Undo** in the
+  message that follows puts the earlier value back. **Edit agent** opens all
+  its settings.
+
+Click a card's title to fold it; it stays folded the next time. **Hide panel**
+(×) hides the whole panel until you open it again with the panel button in
+the chat header, and Agnes remembers that too.
+
 ## One lasting conversation
 
 Where your administrator has turned it on, you keep one lasting conversation

@@ -3927,7 +3927,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Chat",
         "tier": "advanced",
         "help": "Beside an agent's chat on the Agents page, a narrow panel of small cards you can collapse or hide: "
-        "what the agent works with, activity, work in progress, outputs, schedule, budget and settings. Settings "
+        "what the agent works with, activity, work in progress, outputs, schedule, spending and settings. Settings "
         "save as you leave the field, with Undo. Off by default.",
         "control": "toggle",
     },

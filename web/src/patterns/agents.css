@@ -1342,8 +1342,9 @@
 .agent-panel-compact__list {
   display: grid;
   gap: 6px;
-  margin: 0;
+  margin: 0 0 8px;
   padding: 0;
+  font-size: var(--fs-13, 13px);
   list-style: none;
 }
 
