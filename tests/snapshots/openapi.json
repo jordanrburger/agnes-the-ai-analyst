@@ -9109,6 +9109,30 @@
             ],
             "title": "Surfaces"
           },
+          "template_description": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Description"
+          },
+          "template_name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Name"
+          },
           "timezone": {
             "anyOf": [
               {

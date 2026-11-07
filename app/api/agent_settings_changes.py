@@ -57,6 +57,7 @@ SETTING_FIELDS = (*AGENT_FIELDS, "priorities", "schedules", "check_before", *SET
 LIST_FIELDS = ("knowledge", "plugins", "connections")
 MODE_FIELDS = ("plugins_mode", "connections_mode", "tables_mode", "memory_mode")
 STALE_APPLYING = timedelta(minutes=5)
+TEMPLATE_KEYS = ("timezone", "template_name", "template_description")
 CHOICES = {
     "status": frozenset({"draft", "ready"}),
     "runtime": frozenset(RUNTIMES),
@@ -138,6 +139,8 @@ class AgentSettingsPatch(BaseModel):
     triggers: dict[str, TriggerPatch | None] | None = None
     my_approval_level: str | None = None
     lifecycle: Literal["duplicate", "save_as_template", "delete"] | None = None
+    template_name: str | None = Field(default=None, max_length=200)
+    template_description: str | None = Field(default=None, max_length=2000)
 
 
 class AgentSettingsChangeRequest(BaseModel):
@@ -239,6 +242,9 @@ def plan_patch(
     for key, setting in SETTINGS.items():
         if key in raw and key in current:
             values[key] = setting.plan(raw[key], current[key], agent)
+    template = {"name": body.template_name, "description": body.template_description}
+    if values.get("lifecycle") == "save_as_template":
+        values["_template"] = {key: value for key, value in template.items() if value}
     schedules = _utc_schedules(body, str(owner["id"]))
     if schedules is not None:
         values["schedules"] = schedules
@@ -251,7 +257,7 @@ def plan_patch(
             values.get("instructions", current["instructions"]), body.check_before
         )
     values = {key: value for key, value in values.items() if not _same(key, current.get(key), value)}
-    ignored = sorted({key for key in raw if key not in values and key != "timezone"} | set(unavailable))
+    ignored = sorted({key for key in raw if key not in values and key not in TEMPLATE_KEYS} | set(unavailable))
     return values, ignored
 
 
@@ -302,6 +308,7 @@ def _target_agent(agent_id: str, owner_id: str) -> dict[str, Any]:
 
 
 def apply_values(agent: dict[str, Any], values: dict[str, Any], ctx: Ctx) -> None:
+    ctx.template = dict(values.get("_template") or {})
     from app.api.agent_self_settings import _replace_schedules
     from app.api.agents_admin import UpdateAgentRequest, update_agent
 

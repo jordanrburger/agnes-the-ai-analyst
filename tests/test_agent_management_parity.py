@@ -99,6 +99,8 @@ CHAT_ONLY = {
     "triggers": "/api/v1/agents/{slug}/triggers",
     "my_approval_level": "PUT /api/me/preferences/approval-level/agents/{agent_id}",
     "lifecycle": "duplicate, save as template and delete",
+    "template_name": "names the template `lifecycle: save_as_template` saves",
+    "template_description": "describes the template `lifecycle: save_as_template` saves",
 }
 
 NOT_IN_CHAT = {

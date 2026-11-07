@@ -41513,6 +41513,10 @@ export interface components {
             surfaces?: {
                 [key: string]: boolean;
             } | null;
+            /** Template Description */
+            template_description?: string | null;
+            /** Template Name */
+            template_name?: string | null;
             /** Timezone */
             timezone?: string | null;
             /** Tone */

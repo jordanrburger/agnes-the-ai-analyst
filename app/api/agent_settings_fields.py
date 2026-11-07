@@ -86,6 +86,7 @@ class Ctx:
     conn: Any
     request: Request | None
     reveals: list[dict[str, Any]] = field(default_factory=list)
+    template: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -548,7 +549,9 @@ def _action_apply(agent: dict[str, Any], value: str | None, ctx: Ctx) -> None:
             raise NotAvailable("lifecycle")
         background = BackgroundTasks()
         asyncio.run(
-            save_agent_as_template(agent_id, SaveAgentTemplateRequest(), background, ctx.request, ctx.owner, ctx.conn)
+            save_agent_as_template(
+                agent_id, SaveAgentTemplateRequest(**ctx.template), background, ctx.request, ctx.owner, ctx.conn
+            )
         )
         asyncio.run(background())
         ctx.reveals.append({"label": f"Template: {agent.get('name')}", "url": "/agents?view=templates"})
