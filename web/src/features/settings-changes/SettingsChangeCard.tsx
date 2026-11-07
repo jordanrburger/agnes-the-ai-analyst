@@ -54,7 +54,11 @@ export function SettingsChangeCard({
           <AppLink key={item.label} href={item.url} className="tw:text-sm">
             {item.label}
           </AppLink>
-        ) : null,
+        ) : (
+          <p key={item.label} className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+            {item.label}
+          </p>
+        ),
       )}
       {row.status === 'pending' && (
         <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">

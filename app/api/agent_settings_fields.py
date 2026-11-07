@@ -30,7 +30,7 @@ APPROVAL_WORDS = {
     "except_critical": "acts without asking, except critical actions",
     "everything": "acts without asking",
 }
-SPENDING_KEYS = ("amount_usd", "period", "task", "per_purchase_cap_usd", "expires_on")
+SPENDING_KEYS = ("amount_usd", "period", "task", "per_purchase_cap_usd", "expires_at")
 
 
 class NotAvailable(Exception):
@@ -336,7 +336,7 @@ def _share_apply(agent: dict[str, Any], value: list[str], ctx: Ctx) -> None:
     from app.api.sharing import SetSharesRequest, put_share_state
 
     background = BackgroundTasks()
-    asyncio.run(
+    state = asyncio.run(
         put_share_state(
             "agent",
             str(agent["id"]),
@@ -348,6 +348,10 @@ def _share_apply(agent: dict[str, Any], value: list[str], ctx: Ctx) -> None:
         )
     )
     asyncio.run(background())
+    pending = state.get("pending_group_ids") if isinstance(state, dict) else getattr(state, "pending_group_ids", None)
+    for group_id in pending or []:
+        name = _share_targets(str(ctx.owner["id"])).get(group_id, group_id)
+        ctx.reveals.append({"label": f"Sharing with {name} waits for an admin's approval."})
 
 
 def _share_show(value: Any) -> str:
@@ -379,6 +383,8 @@ def _triggers_plan(requested: Any, current: Any, agent: dict[str, Any]) -> dict[
             continue
         base = out.get(name, {"verifier": "agnes", "enabled": True})
         merged = {**base, **{key: value for key, value in spec.items() if value is not None}}
+        if name in (current or {}) and merged["verifier"] != current[name].get("verifier"):
+            raise _refused("trigger_verifier_fixed", f"trigger {name!r} keeps its verifier; remove and re-add it")
         if not merged.get("prompt_template"):
             raise _refused("invalid_prompt_template", f"trigger {name!r} needs a prompt_template")
         out[_validate_name(name)] = {
@@ -405,9 +411,6 @@ def _triggers_apply(agent: dict[str, Any], value: dict[str, dict[str, Any]], ctx
         raise NotAvailable("triggers")
     slug = str(agent["slug"])
     held = {row["name"]: row for row in agent_triggers_repo().list_for_agent(str(agent["id"]))}
-    for name, row in held.items():
-        if name not in (value or {}):
-            asyncio.run(delete_trigger(slug, ctx.request, row["id"], ctx.owner))
     for name, spec in (value or {}).items():
         row = held.get(name)
         if row is None:
@@ -418,6 +421,9 @@ def _triggers_apply(agent: dict[str, Any], value: dict[str, dict[str, Any]], ctx
                 raise _refused("trigger_verifier_fixed", f"trigger {name!r} keeps its verifier; remove and re-add it")
             fields = {key: spec[key] for key in TRIGGER_KEYS if key != "verifier"}
             asyncio.run(update_trigger(slug, row["id"], UpdateTriggerRequest(**fields), ctx.request, ctx.owner))
+    for name, row in held.items():
+        if name not in (value or {}):
+            asyncio.run(delete_trigger(slug, ctx.request, row["id"], ctx.owner))
 
 
 def _approval_read(agent: dict[str, Any]) -> str | None:
@@ -470,7 +476,7 @@ def _spending_read(agent: dict[str, Any]) -> dict[str, Any] | None:
         "period": view["period"],
         "task": view["task"],
         "per_purchase_cap_usd": view["per_purchase_cap_usd"],
-        "expires_on": view["expires_at"].date().isoformat(),
+        "expires_at": view["expires_at"].isoformat(),
     }
 
 
@@ -481,16 +487,16 @@ def _spending_plan(requested: Any, current: Any, agent: dict[str, Any]) -> dict[
         **(current or {"period": "none", "per_purchase_cap_usd": None}),
         **{key: value for key, value in requested.items() if key in SPENDING_KEYS and value is not None},
     }
-    days = requested.get("expires_in_days") or (None if merged.get("expires_on") else 30)
+    days = requested.get("expires_in_days") or (None if merged.get("expires_at") else 30)
     if days:
-        merged["expires_on"] = (datetime.now(UTC) + timedelta(days=days)).date().isoformat()
+        merged["expires_at"] = (datetime.now(UTC) + timedelta(days=days)).isoformat()
     if not merged.get("amount_usd") or not merged.get("task"):
         raise _refused("spending_needs_amount_and_task", "a budget needs amount_usd and the task it pays for")
     return {key: merged.get(key) for key in SPENDING_KEYS}
 
 
 def _expiry(value: dict[str, Any]) -> datetime:
-    return datetime.fromisoformat(str(value["expires_on"])).replace(hour=23, minute=59, tzinfo=UTC)
+    return datetime.fromisoformat(str(value["expires_at"]))
 
 
 def _spending_apply(agent: dict[str, Any], value: dict[str, Any] | None, ctx: Ctx) -> None:
@@ -526,7 +532,7 @@ def _spending_show(value: Any) -> str:
         return "no budget"
     period = "a month" if value.get("period") == "monthly" else "once"
     cap = f", at most ${value['per_purchase_cap_usd']} a purchase" if value.get("per_purchase_cap_usd") else ""
-    return f"${value['amount_usd']} {period}{cap}, until {value['expires_on']}: {value['task']}"
+    return f"${value['amount_usd']} {period}{cap}, until {str(value['expires_at'])[:10]}: {value['task']}"
 
 
 def _no_read(agent: dict[str, Any]) -> None:
@@ -639,6 +645,7 @@ SETTINGS: dict[str, Setting] = {
         widens=lambda new, old: new != old,
         available=_switch("wallet"),
         show=_spending_show,
+        undoable=False,
     ),
     "triggers": Setting(
         label="Triggers",

@@ -77,6 +77,7 @@ export function SecretForm({
         run(async () => {
           await client.setCredential(card, value, reposOf(repos))
           setValue('')
+          setRepos('')
           return null
         }, 'Saved. The agent uses it from now on.')
       }}

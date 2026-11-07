@@ -130,7 +130,7 @@ def test_chat_settings_take_the_same_fields_as_the_agent_update():
 
 
 BUILDER_SOURCES = ("web/src/features/agent-builder", "web/src/features/agents-list/api.ts")
-BUILDER_WRITE = re.compile(r"api\.(PUT|POST|PATCH|DELETE)\('([^']+)'")
+BUILDER_WRITE = re.compile(r"api\.(PUT|POST|PATCH|DELETE)\(\s*['\"`]([^'\"`]+)['\"`]")
 
 CHAT_PATH_OF_BUILDER_WRITE = {
     "PUT /api/v1/agents/{agent_id}": ("agent_settings_update", None),
