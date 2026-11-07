@@ -4635,6 +4635,29 @@ of the feature: `docs/CONFIGURATION.md` → *Voice calls to agents*.
 - /api/admin/voice-secrets
 - /api/admin/voice-secrets/{name}
 
+### `/api/admin/teams-secrets` - Microsoft Teams bot secret
+
+Admin-only, write-only vault (writes need a super admin while super admin mode
+is on) for the Microsoft Teams bot's `app_password` (the client secret of the
+Azure Bot's Entra app registration), stored as the `system_secrets` row
+`teams/app_password`. Behind the `teams_bot` switch: while it is off every
+route answers 404 `{"kind": "teams_bot_disabled"}`. `GET` returns
+`{"secrets": [{name, source, has_value, usable}], "settings": [{name, source}],
+"app_type", "messaging_endpoint"}`: whether the password is stored (never its
+value), whether `teams.app_id` and `teams.tenant_id` are filled in
+`instance.yaml`, the configured `teams.app_type`, and the URL to enter as the
+Azure Bot's messaging endpoint. `PUT {name}` with `{"value": "..."}` stores or
+rotates it and answers `{name, source, has_value, usable}` (400
+`unknown_teams_secret`, 400 for an empty value, 409 `vault_key_not_configured`
+without `AGNES_VAULT_KEY`); `DELETE {name}` clears it (204). Read on every
+request, so a write applies without a restart. CLI:
+`agnes admin teams-secret status|set|clear` (the value comes from a hidden
+prompt or `--value-stdin`). Audit actions `teams.secret.set|clear|read`,
+params always empty. Deliberately not MCP-exposed.
+
+- /api/admin/teams-secrets
+- /api/admin/teams-secrets/{name}
+
 ### `/api/admin/search/api-key` - artifact search models' API key
 
 Admin-only, write-only vault row `search/api_key` (writes need a super admin
