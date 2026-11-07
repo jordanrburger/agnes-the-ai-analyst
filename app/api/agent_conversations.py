@@ -6,7 +6,7 @@ import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
-from app.api.agent_runtime import refuse_paused_agent
+from app.api.agent_runtime import OWNER_CREDENTIAL_REQUIRED, refuse_paused_agent
 from app.auth.access import can_access, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.pat_resolver import agent_id_from_request
@@ -83,7 +83,7 @@ def _conversation_agent(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> tuple[dict, dict]:
     if isinstance(user, PRINCIPAL_TYPES):
-        raise HTTPException(status_code=403, detail={"code": "agent_runtime_requires_owner_credential"})
+        raise HTTPException(status_code=403, detail=OWNER_CREDENTIAL_REQUIRED)
     if agent_id_from_request(request) is not None:
         raise HTTPException(status_code=403, detail={"code": "agent_pat_not_allowed"})
     agent = agents_repo().get_runnable_by_slug(user["id"], agent_id)
@@ -100,7 +100,7 @@ def _conversation_caller(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
     if isinstance(user, PRINCIPAL_TYPES):
-        raise HTTPException(status_code=403, detail={"code": "agent_runtime_requires_owner_credential"})
+        raise HTTPException(status_code=403, detail=OWNER_CREDENTIAL_REQUIRED)
     if agent_id_from_request(request) is not None:
         raise HTTPException(status_code=403, detail={"code": "agent_pat_not_allowed"})
     if not can_access(user["id"], ResourceType.CHAT.value, "chat", conn):

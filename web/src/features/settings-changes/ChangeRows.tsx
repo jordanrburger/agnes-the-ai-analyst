@@ -1,5 +1,7 @@
 import { ChangeValue } from './ChangeValue'
 import type { SettingRow } from './api'
+import { TextChange } from './TextChange'
+import { isLongText } from './textPieces'
 
 const listText = (items: readonly string[] | null | undefined) =>
   items && items.length > 0 ? items.join(', ') : ''
@@ -24,6 +26,13 @@ export function ChangeRows({ rows }: { rows: readonly SettingRow[] }) {
       {rows.map((row) =>
         row.added || row.removed ? (
           <ListChange key={row.field} row={row} />
+        ) : isLongText(row.before, row.after) ? (
+          <TextChange
+            key={row.field}
+            label={row.label}
+            before={String(row.before)}
+            after={String(row.after)}
+          />
         ) : (
           <p key={row.field} className="tw:m-0 tw:text-sm tw:whitespace-pre-wrap">
             <span className="tw:font-semibold">{row.label}: </span>
