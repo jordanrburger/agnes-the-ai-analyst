@@ -4,6 +4,10 @@
 set -euo pipefail
 exec > /var/log/agnes-startup.log 2>&1
 chmod 640 /var/log/agnes-startup.log  # defense in depth — not readable by non-root
+exec 9>/var/lock/agnes-auto-upgrade.lock
+if ! flock -w 1800 9; then
+    echo "WARN: an auto-upgrade tick still holds /var/lock/agnes-auto-upgrade.lock after 30 minutes; booting without waiting for it"
+fi
 
 CUSTOMER_NAME="${customer_name}"
 IMAGE_REPO="${image_repo}"
