@@ -1,4 +1,4 @@
-import { Button, Card, Kbd } from '@keboola/design'
+import { Button, Card } from '@keboola/design'
 import { useRef, type KeyboardEvent } from 'react'
 import { KeyHints, type KeyHint } from '../../patterns'
 import { cardArmed } from './quickFocus'
@@ -9,9 +9,10 @@ export const CANT_HELP_MAX_ACTIONS = 2
 
 const PAUSED_REASON = 'This conversation is read-only or paused.'
 
-const hints = (count: number): KeyHint[] => [
-  { keys: [count > 1 ? `1–${count}` : '1'], label: 'choose' },
-]
+const STEP_LABELS = ['first step', 'second step']
+
+const hints = (count: number): KeyHint[] =>
+  STEP_LABELS.slice(0, count).map((label, index) => ({ keys: [String(index + 1)], label }))
 
 export const CantHelpCard = ({
   reason,
@@ -39,13 +40,19 @@ export const CantHelpCard = ({
   }
 
   return (
-    <div ref={ref} data-quick-card="" aria-keyshortcuts="1 2" onKeyDown={onKeyDown}>
+    <div
+      ref={ref}
+      data-quick-card=""
+      onKeyDown={onKeyDown}
+      className="tw:flex tw:flex-col tw:gap-1"
+    >
       <div
         data-quick-focus=""
         tabIndex={-1}
         role="group"
         aria-label={`Can't help: ${reason}`}
-        className="tw:rounded-xl tw:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-ring"
+        aria-keyshortcuts={shown.map((_, index) => String(index + 1)).join(' ')}
+        className="tw:rounded-xl tw:p-0.5 tw:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-inset tw:focus-visible:ring-ring"
       >
         <Card bordered padding="medium">
           <div className="tw:flex tw:flex-col tw:gap-3">
@@ -61,17 +68,14 @@ export const CantHelpCard = ({
                   aria-keyshortcuts={String(index + 1)}
                   onClick={() => onPick(action)}
                 >
-                  <span className="tw:inline-flex tw:items-center tw:gap-2">
-                    <Kbd aria-hidden>{index + 1}</Kbd>
-                    {action}
-                  </span>
+                  {action}
                 </Button>
               ))}
             </div>
-            <KeyHints align="start" hints={hints(shown.length)} />
           </div>
         </Card>
       </div>
+      <KeyHints align="start" hints={hints(shown.length)} />
     </div>
   )
 }
