@@ -1,8 +1,13 @@
 from __future__ import annotations
 
+import logging
 import os
 import signal
 from typing import Any
+
+logger = logging.getLogger(__name__)
+
+_PF_EXITING = 0x4
 
 
 def become_group_leader() -> None:
@@ -23,12 +28,12 @@ def _rss_bytes(pid: int) -> int | None:
     return None
 
 
-def _process_table() -> list[tuple[int, int, int]]:
+def _process_table() -> list[tuple[int, int, int, str]]:
     try:
         entries = os.listdir("/proc")
     except OSError:
         return []
-    table: list[tuple[int, int, int]] = []
+    table: list[tuple[int, int, int, str]] = []
     for entry in entries:
         if not entry.isdigit():
             continue
@@ -36,7 +41,9 @@ def _process_table() -> list[tuple[int, int, int]]:
             with open(f"/proc/{entry}/stat") as f:
                 stat = f.read()
             fields = stat[stat.rindex(")") + 2 :].split()
-            table.append((int(entry), int(fields[1]), int(fields[2])))
+            if fields[0] in ("Z", "X") or int(fields[6]) & _PF_EXITING:
+                continue
+            table.append((int(entry), int(fields[1]), int(fields[2]), stat[stat.find("(") + 1 : stat.rindex(")")]))
         except (OSError, ValueError, IndexError):
             continue
     return table
@@ -45,9 +52,9 @@ def _process_table() -> list[tuple[int, int, int]]:
 def _members(leader: int) -> set[int]:
     table = _process_table()
     children: dict[int, list[int]] = {}
-    for pid, ppid, _pgrp in table:
+    for pid, ppid, _pgrp, _name in table:
         children.setdefault(ppid, []).append(pid)
-    members = {pid for pid, _ppid, pgrp in table if pgrp == leader}
+    members = {pid for pid, _ppid, pgrp, _name in table if pgrp == leader}
     pending = [leader, *members]
     while pending:
         for child in children.get(pending.pop(), ()):
@@ -89,9 +96,18 @@ def kill_leftover_group(proc: Any) -> None:
     if not pid:
         return
     table = _process_table()
-    leader_gone = all(member != pid for member, _ppid, _pgrp in table)
-    if leader_gone and any(pgrp == pid for _pid, _ppid, pgrp in table):
-        try:
-            os.killpg(pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass
+    if any(member == pid for member, _ppid, _pgrp, _name in table):
+        return
+    leftovers = sorted(name for _member, _ppid, pgrp, name in table if pgrp == pid)
+    if not leftovers:
+        return
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        return
+    logger.warning(
+        "sharepoint crawl: killed %d process(es) a conversion worker left behind in its group %d: %s",
+        len(leftovers),
+        pid,
+        ", ".join(leftovers),
+    )

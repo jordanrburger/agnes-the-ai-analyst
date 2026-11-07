@@ -4,5 +4,7 @@
   process a conversion starts, not only the conversion worker itself, so a
   runaway LibreOffice conversion is stopped and that one file counts as
   `convert_failed` instead of pushing the extraction worker towards an OOM
-  kill. A conversion stopped for its timeout or its memory guard now also
-  ends the LibreOffice process it started.
+  kill. A conversion that is stopped, recycled or crashes now also ends the
+  LibreOffice processes it started; any process that outlived its conversion
+  worker is logged as a warning (`killed N process(es) a conversion worker
+  left behind`).
