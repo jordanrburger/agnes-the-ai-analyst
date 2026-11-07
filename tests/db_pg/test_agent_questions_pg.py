@@ -604,6 +604,7 @@ def test_a_run_that_yielded_to_wait_is_not_recorded_as_failed_and_reads_as_waiti
 
     assert row["status"] == "succeeded"
     assert row["error_code"] is None
+    assert row["report_kind"] == "none"
     assert end_reason(row) == "task_waiting"
     assert _task_state(world, task["task_id"]) == "queued"
 

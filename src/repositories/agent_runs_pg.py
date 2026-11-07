@@ -376,8 +376,7 @@ def close_run_row_on(
         error_code = None
         error_message = None
         attention_reason = None
-        if not waiting:
-            report_kind = "question" if yielded_on_ask else "findings"
+        report_kind = "none" if waiting else ("question" if yielded_on_ask else "findings")
     if waiting:
         outcome = with_wait_marker(outcome)
     res = conn.execute(

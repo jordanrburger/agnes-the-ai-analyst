@@ -509,7 +509,8 @@ def with_wait_marker(outcome: Any) -> Any:
         return {WAIT_YIELD_KEY: WAIT_YIELD}
     if isinstance(outcome, dict):
         return {**outcome, WAIT_YIELD_KEY: WAIT_YIELD}
-    return outcome
+    return {"value": outcome, WAIT_YIELD_KEY: WAIT_YIELD}
+
 
 _END_DETAIL_PUBLIC_KEYS = (
     "engine",

@@ -137,7 +137,7 @@ export function RunDrawer({
       ? asked
       : runStuck(r)
         ? STATUS_WORDS.stuck
-        : runLabel(r.status, r.report_kind)
+        : runLabel(r.status, r.report_kind, r.end_reason)
   const sourceOf = (r: AgentRun) =>
     scheduleOf(r)?.name ??
     (r.trigger_kind === 'chat'
@@ -157,6 +157,7 @@ export function RunDrawer({
         'Queued',
         recipient ? asked : STATUS_WORDS['needs-you'],
         STATUS_WORDS.failed,
+        STATUS_WORDS.waiting,
         STATUS_WORDS.found,
         STATUS_WORDS['nothing-new'],
         STATUS_WORDS.stopped,

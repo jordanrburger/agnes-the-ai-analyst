@@ -65,6 +65,7 @@ export type ReportKind = 'findings' | 'question' | 'problem' | 'none'
 export const RUN_FILTER_WORDS = [
   STATUS_WORDS['needs-you'],
   STATUS_WORDS.failed,
+  STATUS_WORDS.waiting,
   STATUS_WORDS.found,
   STATUS_WORDS['nothing-new'],
 ] as const

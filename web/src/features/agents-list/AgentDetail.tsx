@@ -996,7 +996,7 @@ export function AgentDetail({
           titleOf={(r) =>
             r.status === 'needs_input'
               ? `Asked ${ownerFirst} something`
-              : runLabel(r.status, r.report_kind)
+              : runLabel(r.status, r.report_kind, r.end_reason)
           }
           onOpen={openRunIn}
           onAll={() => setDrawer({ mode: 'history', filter: {} })}
