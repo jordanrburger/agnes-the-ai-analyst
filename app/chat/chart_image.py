@@ -34,7 +34,6 @@ LINE_MAX_SERIES = len(SERIES)
 LINE_MAX_POINTS = 120
 SMOOTH_MAX_POINTS = 12
 PIE_MAX_SLICES = len(SLICES)
-AXIS_MAX_LABELS = 12
 LABEL_MAX_CHARS = 26
 TITLE_MAX_CHARS = 60
 SUBTITLE_MAX_CHARS = 40
@@ -125,14 +124,16 @@ def _smooth_path(xs: list[float], ys: list[float]) -> str:
     n = len(xs)
     if n > SMOOTH_MAX_POINTS:
         return " ".join(parts + [f"L{x:.1f},{y:.1f}" for x, y in zip(xs[1:], ys[1:])])
+    slopes = [(ys[i + 1] - ys[i]) / (xs[i + 1] - xs[i]) for i in range(n - 1)]
+    tangents = [slopes[0]] + [
+        0.0 if slopes[i - 1] * slopes[i] <= 0 else 2 / (1 / slopes[i - 1] + 1 / slopes[i]) for i in range(1, n - 1)
+    ]
+    tangents.append(slopes[-1])
     for i in range(1, n):
-        p0 = (xs[max(i - 2, 0)], ys[max(i - 2, 0)])
-        p1 = (xs[i - 1], ys[i - 1])
-        p2 = (xs[i], ys[i])
-        p3 = (xs[min(i + 1, n - 1)], ys[min(i + 1, n - 1)])
-        c1 = (p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6)
-        c2 = (p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6)
-        parts.append(f"C{c1[0]:.1f},{c1[1]:.1f} {c2[0]:.1f},{c2[1]:.1f} {p2[0]:.1f},{p2[1]:.1f}")
+        h = (xs[i] - xs[i - 1]) / 3
+        c1 = (xs[i - 1] + h, ys[i - 1] + tangents[i - 1] * h)
+        c2 = (xs[i] - h, ys[i] - tangents[i] * h)
+        parts.append(f"C{c1[0]:.1f},{c1[1]:.1f} {c2[0]:.1f},{c2[1]:.1f} {xs[i]:.1f},{ys[i]:.1f}")
     return " ".join(parts)
 
 
@@ -143,23 +144,28 @@ def _line_svg(chart: Chart) -> str | None:
     multi = len(chart.series) > 1
     top = 104 if multi else 84
     bottom = top + 186
-    left, right = 40.0, WIDTH - 40.0
+    right = WIDTH - 40.0
     every = [v for s in chart.series for v in s.values]
-    low = min(0.0, min(every))
-    high = max(every)
-    if high <= low:
-        high = low + 1
-    high += (high - low) * 0.15
+    filled = chart.kind == "area"
+    low, high = min(every), max(every)
+    if filled:
+        low = min(0.0, low)
+    span = high - low or abs(high) * 0.1 or 1.0
+    high += span * 0.15
+    if not filled:
+        low -= span * 0.15
+    ticks = [high - k * (high - low) / 3 for k in range(4)]
+    left = PAD + max(_text_width(compact_number(t), 13) for t in ticks) + 14
     xs = [left + i * (right - left) / (points - 1) for i in range(points)]
 
     def y_of(value: float) -> float:
         return bottom - (value - low) / (high - low) * (bottom - top)
 
-    body = [
-        f'<line x1="{left}" x2="{right}" y1="{top + k * (bottom - top) / 3:.1f}" '
-        f'y2="{top + k * (bottom - top) / 3:.1f}" stroke="{GRID}"/>'
-        for k in range(4)
-    ]
+    body = []
+    for k in range(4):
+        y = top + k * (bottom - top) / 3
+        body.append(f'<line x1="{left}" x2="{right}" y1="{y:.1f}" y2="{y:.1f}" stroke="{GRID}"/>')
+        body.append(_text(PAD, y + 5, compact_number(ticks[k]), size=13, fill=MUTED))
     if multi:
         x = float(PAD)
         for i, s in enumerate(chart.series):
@@ -171,7 +177,7 @@ def _line_svg(chart: Chart) -> str | None:
         ys = [y_of(v) for v in s.values]
         path = _smooth_path(xs, ys)
         color = SERIES[i]
-        if chart.kind == "area" or not multi:
+        if filled:
             gradient = f"fill{i}"
             body.append(
                 f'<defs><linearGradient id="{gradient}" x1="0" x2="0" y1="0" y2="1">'
@@ -187,17 +193,23 @@ def _line_svg(chart: Chart) -> str | None:
     )
     callout = f"{_clip(chart.categories[-1], 16)} · {compact_number(lead.values[-1])}"
     callout_width = _text_width(callout, 16) + 28
-    bx = max(left, xs[-1] - callout_width - 14)
-    by = min(max(top - 10, end_y - 20), bottom - 40)
+    above = end_y - 52 >= top - 24
+    bx = max(left, xs[-1] - callout_width - (14 if above else 20))
+    by = end_y - 52 if above else end_y - 17
     body.append(
         f'<rect x="{bx:.1f}" y="{by:.1f}" width="{callout_width:.1f}" height="34" rx="8" '
         f'fill="{CALLOUT}" stroke="{SERIES[0]}"/>'
     )
     body.append(_text(bx + callout_width / 2, by + 23, callout, size=16, bold=True, anchor="middle"))
-    step = max(1, math.ceil(points / AXIS_MAX_LABELS))
-    shown = [i for i in range(points) if i % step == 0 or i == points - 1]
-    if len(shown) > 1 and shown[-1] - shown[-2] < step:
-        shown.pop(-2)
+    labels = [_clip(c, 12) for c in chart.categories]
+    slot = max(_text_width(lb, 16) for lb in labels) + 18
+    fits = max(2, int((right - left) / slot) + 1)
+    step = max(1, math.ceil((points - 1) / (fits - 1)))
+    shown = list(range(0, points, step))
+    if shown[-1] != points - 1:
+        if (points - 1 - shown[-1]) * (right - left) / (points - 1) < slot:
+            shown.pop()
+        shown.append(points - 1)
     for i in shown:
         anchor = "start" if i == 0 else "end" if i == points - 1 else "middle"
         recent = i >= points - max(1, points // 4)
@@ -205,7 +217,7 @@ def _line_svg(chart: Chart) -> str | None:
             _text(
                 xs[i],
                 bottom + 34,
-                _clip(chart.categories[i], 12),
+                labels[i],
                 size=16,
                 fill=TEXT if recent else MUTED,
                 bold=recent,
