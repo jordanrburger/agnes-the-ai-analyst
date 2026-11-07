@@ -573,15 +573,26 @@ def change_agent_settings(
     return change_view(row, agent, ignored)
 
 
-def _owned_change(change_id: str, user_id: str) -> dict[str, Any]:
+def _owned_change(change_id: str, user_id: str, reap: bool = True) -> dict[str, Any]:
     repo = agent_settings_changes_repo()
     row = repo.get(change_id)
     if row is None or str(row["owner_user_id"]) != str(user_id):
         raise _err(404, "change_not_found")
     started = row.get("decided_at")
-    if row["status"] == "applying" and started is not None and datetime.now(UTC) - started > STALE_APPLYING:
-        row = repo.transition(change_id, "applying", "failed", str(user_id)) or repo.get(change_id) or row
+    if reap and row["status"] == "applying" and started is not None and datetime.now(UTC) - started > STALE_APPLYING:
+        row = _reap_abandoned(row, str(user_id))
     return row
+
+
+def _reap_abandoned(row: dict[str, Any], user_id: str) -> dict[str, Any]:
+    from src.repositories.agent_settings_changes_pg import AgentLockBusy
+
+    repo = agent_settings_changes_repo()
+    try:
+        with repo.agent_lock(str(row["agent_id"])):
+            return repo.transition(str(row["id"]), "applying", "failed", user_id) or repo.get(str(row["id"])) or row
+    except AgentLockBusy:
+        return row
 
 
 @contextmanager
@@ -608,7 +619,7 @@ def _unchanged_since(row: dict[str, Any], current: dict[str, Any], expected: dic
 def _undo(change_id: str, user_id: str, conn: Any, reach: Any = None) -> dict[str, Any]:
     row = _owned_change(change_id, user_id)
     with _agent_lock(str(row["agent_id"])):
-        return _undo_locked(_owned_change(change_id, user_id), user_id, conn, reach)
+        return _undo_locked(_owned_change(change_id, user_id, reap=False), user_id, conn, reach)
 
 
 def _undo_locked(row: dict[str, Any], user_id: str, conn: Any, reach: Any) -> dict[str, Any]:
@@ -684,7 +695,7 @@ def confirm_settings_change(
     user_id = str(user["id"])
     row = _owned_change(change_id, user_id)
     with _agent_lock(str(row["agent_id"])):
-        return _confirm_locked(_owned_change(change_id, user_id), user_id, conn)
+        return _confirm_locked(_owned_change(change_id, user_id, reap=False), user_id, conn)
 
 
 def _confirm_locked(row: dict[str, Any], user_id: str, conn: Any) -> dict:
