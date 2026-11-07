@@ -327,8 +327,8 @@ def test_saving_a_refused_list_table_is_rejected(repo):
         ("Zeta renewed.", set()),
         ("Zeta, Inc. renewed.", {"r5"}),
         ("zeta inc renewed.", set()),
-        ("We use OneTrust for consent.", {"r6"}),
-        ("Plan the ONETRUST import.", set()),
+        ("We use TessaLoop for consent.", {"r6"}),
+        ("Plan the TESSALOOP import.", set()),
         ("It works as well as before.", set()),
     ],
 )
@@ -340,8 +340,8 @@ def test_a_text_mention_links_only_a_whole_name(text, expected):
             ("r3", "Corundum Foods"),
             ("r4", "Osprey Fulfillment Group"),
             ("r5", "Zeta"),
-            ("r6", "OneTrust"),
-            ("r7", "well.company"),
+            ("r6", "TessaLoop"),
+            ("r7", "heron.company"),
         ]
     )
     assert index.in_text(text)[0] == expected
@@ -362,3 +362,61 @@ def test_two_rows_with_the_identical_name_get_two_nodes_labelled_without_their_i
     assert len(found) == 2
     assert "acct-" not in str(found)
     assert _org_edges(repo, READER) == set()
+
+
+def test_question_four_answers_across_sources_and_keeps_a_customer_apart_from_a_vendor_sharing_its_name(repo):
+    from src.record_route import organisation_review
+    from src.repositories import graph_merge_repo
+
+    _on()
+    _list(
+        [
+            ("acct-c1", "Acme Ltd", 91000),
+            ("acct-v1", "Acme Inc", 4700),
+            ("acct-c2", "Corundum Foods", 15300),
+        ]
+    )
+    _grant_table(LIST, READER)
+    _item("mem_both", statement="Acme Ltd raised its prices.", title="Prices")
+    _item("mem_c2", statement="Corundum Foods renewed for two years.", title="Renewal")
+    _sweep()
+    corpus_id, file_id = _document_collection()
+    anchor_tests._grant_collection(corpus_id, READER)
+    documents = {}
+    for key, quote in (
+        ("organisation:acme-ltd", "Acme Ltd invoiced us for the kick-off workshop."),
+        ("organisation:acme-inc", "Acme Inc shipped the replacement servers."),
+        ("organisation:corundum-foods", "Corundum Foods named a new data lead."),
+    ):
+        documents[key] = repo.create_node(type="organisation", natural_key=key, corpus_id=corpus_id)
+        repo.add_claim(fact_id=documents[key], corpus_file_id=file_id, corpus_id=corpus_id, file_sha256="doc-sha", quote=quote)
+
+    customer, vendor, other = (_node("organisation", r) for r in ("acct-c1", "acct-v1", "acct-c2"))
+    review = organisation_review()
+    assert review["proposed_merges"] == [{"canonical_id": other, "merged_id": documents["organisation:corundum-foods"]}]
+    assert {tuple(e["row_ids"]) for e in review["ambiguous"]} == {("acct-c1", "acct-v1")}
+    merges = graph_merge_repo()
+    merges.merge_nodes(canonical_id=other, merged_id=documents["organisation:corundum-foods"], merged_by=ADMIN)
+    merges.merge_nodes(canonical_id=customer, merged_id=documents["organisation:acme-ltd"], merged_by=ADMIN)
+    merges.merge_nodes(canonical_id=vendor, merged_id=documents["organisation:acme-inc"], merged_by=ADMIN)
+    _sweep()
+
+    scope = _scope(READER)
+
+    def known(node: str) -> tuple[set[str], set[str]]:
+        quotes = {c["quote"] for c in repo.claims(scope, node)["claims"]}
+        sources = {row["id"] for row in repo.neighbors(scope, node, depth=1)["nodes"]} - {node}
+        return quotes, sources
+
+    other_quotes, other_sources = known(other)
+    assert other_quotes == {"Corundum Foods", "Corundum Foods named a new data lead."}
+    assert other_sources == {_node("memory", "mem_c2")}
+    customer_quotes, customer_sources = known(customer)
+    assert customer_quotes == {"Acme Ltd", "Acme Ltd invoiced us for the kick-off workshop."}
+    assert customer_sources == set()
+    vendor_quotes, _ = known(vendor)
+    assert vendor_quotes == {"Acme Inc", "Acme Inc shipped the replacement servers."}
+    assert not customer_quotes & vendor_quotes
+    cited = [c.get("source_record") for c in repo.claims(scope, customer)["claims"] if c.get("source_record")]
+    assert cited == [{"kind": "organisation", "id": LIST, "url": f"/catalog/t/{LIST}", "label": "record"}]
+    assert [e["mentioned_by"] for e in organisation_review()["ambiguous"] if e.get("name")] == [["memory:mem_both"]]

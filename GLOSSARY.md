@@ -68,8 +68,12 @@ A table, metric, artifact, skill, plugin, agent, memory item or entity-list row 
 _Avoid_: Anchor, source document, record (unqualified)
 
 **Record Route**:
-How Claims get into the graph from Source Records with no LLM call: a sweep compares each object with what the graph holds, writes what changed and removes what is gone. It records that an artifact uses a table or a metric, that a metric is computed from a table, and, where it is turned on, that a skill or an organisational memory item mentions a table or a metric.
+How Claims get into the graph from Source Records with no LLM call: a sweep compares each object with what the graph holds, writes what changed and removes what is gone. It records that an artifact uses a table or a metric, that a metric is computed from a table, and, where it is turned on, that a skill or an organisational memory item mentions a table, a metric or an Organisation from the Entity List.
 _Avoid_: Record sync, graph import
+
+**Entity List**:
+A table an admin names whose rows are the Organisations the Knowledge Graph knows: one Organisation per row, kept apart by the row's id, so two with the same name stay two. Only each row's id and name are read, and the id is never shown. A mention links to a row only when its name matches exactly one row once legal forms are dropped; a name matching several rows links to none and waits for review. Everyone who may read the table sees all its Organisations, and nobody does while it carries an access policy.
+_Avoid_: Customer list, master list, entity table
 
 **Quote**:
 The verbatim text of a Document that a Claim cites as its support.
@@ -128,6 +132,10 @@ _Avoid_: Edge type, relation type, predicate
 **Ontology Curation** _(not built yet)_:
 Deciding changes to the Ontology based on what the Knowledge Graph holds, and consolidating Attribute Conflicts.
 _Avoid_: Ontology sync, ontology update
+
+**Organisation**:
+The Entity Type for a company or other body the organization deals with, such as a customer, a vendor or a partner. It is a core type, so it needs no Ontology work. Being a customer or a vendor is a Relationship, not a type, so one Organisation can be both. Written with an s, as the type is named, which keeps it apart from the organization that runs Agnes.
+_Avoid_: Company, account, client (as a type), customer (as a type)
 
 **Entity Resolution**:
 Deciding that two mentions, or two Nodes, denote the same real-world Entity.

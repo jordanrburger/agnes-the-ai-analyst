@@ -926,7 +926,7 @@ anchor: same hash, nothing; different, the anchor's Claims and name are replaced
 transaction through `add_claim`; source gone, the anchor is deleted; no anchor, one is
 created. `sweep_orphans` runs after any change. Relationship types are the constant
 `CORE_EDGE_TYPES` (`artifact uses table`, `artifact uses metric`, `metric computed_from
-table`, and `skill` or `memory` `mentions table` or `metric`), and the writer refuses anything else. An edge Claim's quote is always its source's
+table`, and `skill` or `memory` `mentions table`, `metric` or `organisation`), and the writer refuses anything else. An edge Claim's quote is always its source's
 own name, never the other end's, and the other end's name only comes from its own anchor,
 so a reader of a shared artifact who cannot read the table sees the relationship with an
 opaque id. An artifact whose head queries can't be resolved keeps what it had and counts as an
@@ -965,6 +965,36 @@ skills and items against 142 tables and 246 metrics, judged by hand: matching ev
 142 links, 92 of them false; this rule gave 58, 1 of them false. It misses a common word used in
 prose, such as "the Jira organizations table".
 
+**Organisations from an Entity List (`graph_record_organisations`).** An admin names one registered table in
+`graph.organisation_list_table`, with `organisation_list_id_column` and `organisation_list_name_column`, read on
+every call. Each row is one `organisation` node, keyed `organisation:id:<row id>`, so two rows with one name stay
+two nodes; a second node with a taken name is labelled with its anchor's random id, never the row id. The sweep
+reads only those two columns, through `policied_relation` and `get_analytics_db_readonly` (`src/organisation_list.py`),
+and the anchor's only Claim quotes the row's name: `add_claim` refuses anything else on `anchor_organisation`,
+including an attribute or an edge Claim, and still refuses any row text on `anchor_table`. Its reader answers all
+or nothing: "all" when the switch is on, the caller may read the list table (`get_accessible_tables`, the table
+reader's rule), the table has no `access_policy_sql` and isn't internal, and nothing otherwise or on any error.
+Answering as one collection keeps a list of any size clear of `MAX_READABLE_ANCHORS`. The same three conditions are
+checked when the setting is saved (`422 organisation_list_<reason>`), by the writer on every anchor and by the sweep:
+while a policy is attached the reader hides every list-made name at once and the next sweep deletes every anchor,
+past the delete share (`list_refused`). Until then a node a readable skill or memory item mentions stays reachable
+as an unnamed endpoint, as a table's does. A citation opens the list table's catalog page, never a row.
+
+A skill's or memory item's text, and a memory item's `entities`, link to a row only when exactly one row matches
+at `exact_core` (`src/facts/resolution.py`'s legal-form and stopword tokens dropped). Two or more rows link to
+neither, and the mention is counted in the kind's `ambiguous` and listed by
+`GET /api/admin/graph/organisations/review`, which writes nothing. Prose matches only a whole name: every word as
+the row capitalises it, no capitalised word joined before or after, and a one-word name only with a capitalised
+legal form after it ("Quillfeather, Inc.") or an inner capital ("TessaLoop"). A name whose core is under four
+characters is never matched. Measured read-only on the internal instance's CRM account list (6,990 rows, 88 cores
+shared by two or more rows, covering 180 rows) against 26 memory items and 50 marketplace skills, judged by hand:
+matching every core gave 96 links, about two-thirds of them ordinary words that are also account names; this rule
+gave 8, all right, and no ambiguous mention. It misses a one-word name written plainly, such as a customer's
+bare brand name. Organisations from other evidence (Claim Extraction) are never merged by the sweep, because
+correcting the row couldn't undo it: the review lists one matching exactly one row as an entry for
+`POST /api/admin/graph/merges/apply`, one matching several under `ambiguous`, and one matching none as a name
+seen but not on the list.
+
 Guards, because a sweep deletes: existence comes from the source's table and never a
 reader; an error reading a kind stops that kind and deletes nothing; a run deleting more
 than `MAX_DELETE_SHARE` of a kind's anchors (or `MIN_DELETE_ALLOWANCE`, if larger) stops
@@ -978,7 +1008,8 @@ switch state, and never fail the source's operation.
 The core ontology is that constant and is not a semantic model: it carries no
 `ontology_node_type:` marker, so `render_ontology` and the extraction fingerprint never see
 it. Node keys are stable ids (`<kind>:id:<id>`) and never appear as a label; a title is only
-an alias, and two objects with one title keep two nodes, the second named `title [id]`. Each
+an alias, and two objects with one title keep two nodes, the second named `title [id]` (an organisation's
+second is named after its anchor's random id, so a list row id never shows). Each
 name also gets a hidden `<kind>:<slug>:~` alias, because name search matches slugs, so a title
 with a space or a three-letter metric name can be found.
 
