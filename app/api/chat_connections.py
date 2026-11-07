@@ -246,9 +246,10 @@ def decide_connection_access_request(
     body: AccessDecisionBody,
     user: dict = Depends(require_admin_not_agent_token),
 ) -> dict[str, Any]:
-    """Approve or decline a connection access request. Approve adds the person to the smallest group that gives
-    them the connection (`409 no_group_grants_access` when no group does; give a group access in MCP sources
-    first). The person gets an Inbox notice that links back to their chat. `404` when missing or already decided."""
+    """Approve or decline a connection access request. The first decision wins. Approve adds the person to the
+    group `Connection: <name>`, which holds only this connection's grants, copied from the smallest group that has
+    it (`409 no_group_grants_access` when no group does, and the request stays pending; give a group access in
+    MCP sources first). The person gets an Inbox notice that links back to their chat. `404` when missing or already decided."""
     _require_available()
     repo = connection_access_requests_repo()
     pending = repo.get(request_id)
@@ -258,17 +259,18 @@ def decide_connection_access_request(
     requester = users_repo().get_by_id(pending["requested_by"])
     if source is None or requester is None:
         raise _err("connection_access_request_not_found", 404)
-    group = None
-    if body.decision == "approve" and not offers.grants_access(pending["source_id"], requester):
-        group = offers.grant_through_group(pending["source_id"], requester, str(user["id"]))
-        if group is None:
-            raise _err("no_group_grants_access", 409)
     status = "approved" if body.decision == "approve" else "declined"
-    decided = repo.decide(
-        request_id, status=status, decided_by=str(user["id"]), granted_group_id=group["id"] if group else None
-    )
+    decided = repo.decide(request_id, status=status, decided_by=str(user["id"]))
     if decided is None:
         raise _err("connection_access_request_not_found", 404)
+    group = None
+    if status == "approved" and not offers.grants_access(pending["source_id"], requester):
+        group = offers.grant_through_group(source, requester, str(user["id"]))
+        if group is None:
+            repo.reopen(request_id, str(user["id"]))
+            raise _err("no_group_grants_access", 409)
+        repo.record_group(request_id, group["id"])
+        decided = {**decided, "granted_group_id": group["id"]}
     log_safe(
         user_id=str(user["id"]),
         action="connection.access_request.decide",

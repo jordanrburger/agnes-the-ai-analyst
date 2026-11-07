@@ -87,27 +87,44 @@ def _pending_requests(user_id: str) -> set[str]:
         return set()
 
 
-def _states(user: dict[str, Any]) -> dict[str, tuple[str, str]]:
-    from app.api.mcp_passthrough import visible_passthrough_sources
+def reachable_source_ids(user: dict[str, Any]) -> set[str] | None:
+    from app.api.mcp_passthrough import _visible_passthrough_tools
+    from app.api.mcp_policy import caller_authority
+    from app.services.mcp_member_access import member_access_source_ids_for
+
+    authority = caller_authority(user)
+    if authority.is_admin:
+        return None
+    reachable = {tool["source_id"] for tool in _visible_passthrough_tools(user)}
+    if not authority.restricted:
+        reachable |= member_access_source_ids_for(authority.user_id)
+    return reachable
+
+
+def _states(user: dict[str, Any], sources: list[dict[str, Any]]) -> dict[str, tuple[str, str]]:
     from app.services.per_user_connections import connection_statuses
 
+    reachable = reachable_source_ids(user)
+    statuses = {status["id"]: status for status in connection_statuses(user, is_admin=is_admin(user))}
     states: dict[str, tuple[str, str]] = {}
-    for source in visible_passthrough_sources(user):
-        states[source["id"]] = (CONNECTED, "shared")
-    for status in connection_statuses(user, is_admin=is_admin(user)):
-        if not status["can_act"]:
+    for source in sources:
+        if reachable is not None and source["id"] not in reachable:
             continue
-        state = CONNECTED if status["has_secret"] else SIGN_IN_NEEDED
-        states[status["id"]] = (state, status["auth_kind"])
+        status = statuses.get(source["id"])
+        if status is None:
+            states[source["id"]] = (CONNECTED, "shared")
+        else:
+            states[source["id"]] = (CONNECTED if status["has_secret"] else SIGN_IN_NEEDED, status["auth_kind"])
     return states
 
 
 def connection_offers(context: ChatContext) -> list[dict[str, Any]]:
-    states = _states(context.user)
+    sources = _registered_sources()
+    states = _states(context.user, sources)
     pending = _pending_requests(str(context.user["id"]))
     attached = _attached_ids(context.agent)
     offers: list[dict[str, Any]] = []
-    for source in _registered_sources():
+    for source in sources:
         state, auth_kind = states.get(source["id"], (NO_ACCESS, ""))
         if state == NO_ACCESS and source["id"] in pending:
             state = REQUESTED
@@ -182,7 +199,10 @@ def attach(context: ChatContext, source_id: str) -> bool:
     attached = _attached_ids(agent)
     if attached is None or source_id in attached:
         return False
-    _write_connections(agent, sorted(attached | {source_id}), str(context.user["id"]))
+    from app.api.agents_builder_shared import _validated_connections
+
+    _validated_connections([source_id], str(context.user["id"]), attached)
+    _write_connection(agent["id"], source_id, str(context.user["id"]), present=True)
     return True
 
 
@@ -193,19 +213,21 @@ def detach(context: ChatContext, source_id: str) -> bool:
     attached = _attached_ids(agent)
     if attached is None or source_id not in attached:
         return False
-    _write_connections(agent, sorted(attached - {source_id}), str(context.user["id"]))
+    _write_connection(agent["id"], source_id, str(context.user["id"]), present=False)
     return True
 
 
-def _write_connections(agent: dict[str, Any], connections: list[str], user_id: str) -> None:
-    from app.api.agents_builder_shared import _decode, _hydrate_builder_axes, _sync_builder_scope
+def _write_connection(agent_id: str, source_id: str, user_id: str, *, present: bool) -> None:
     from src.audit_helpers import log_safe
+    from src.repositories import agents_repo
 
-    knowledge, plugins = _hydrate_builder_axes(
-        agent["id"], _decode(agent.get("knowledge"), []), _decode(agent.get("plugins"), [])
-    )
-    _sync_builder_scope(agent["id"], knowledge, plugins, user_id, connections=connections)
-    log_safe(user_id=user_id, action="agent.update", resource=agent["id"], params={"fields": ["connections"]})
+    repo = agents_repo()
+    items = [(row["item_type"], row["item_id"]) for row in repo.get_scope(agent_id)]
+    items = [item for item in items if item != ("connection", source_id)]
+    if present:
+        items.append(("connection", source_id))
+    repo.set_scope(agent_id, items, granted_by=user_id)
+    log_safe(user_id=user_id, action="agent.update", resource=agent_id, params={"fields": ["connections"]})
 
 
 def _member_counts(group_ids: list[str]) -> dict[str, int]:
@@ -231,26 +253,50 @@ def granting_groups(source_id: str, requester_id: str) -> list[dict[str, Any]]:
 
 
 def grants_access(source_id: str, user: dict[str, Any]) -> bool:
-    from fastapi import HTTPException
-
-    from app.api.mcp_user_secrets import _require_source_grant
     from src.request_memo import clear
 
     clear()
-    try:
-        _require_source_grant(source_id, user)
-    except HTTPException:
-        return False
-    return True
+    reachable = reachable_source_ids(user)
+    return reachable is None or source_id in reachable
 
 
-def grant_through_group(source_id: str, requester: dict[str, Any], actor_id: str) -> dict[str, Any] | None:
+def connection_group_name(source: dict[str, Any]) -> str:
+    return f"Connection: {display_name(source)}"
+
+
+def _connection_group(source: dict[str, Any], template_id: str, actor_id: str) -> dict[str, Any]:
+    from app.resource_types import ResourceType
+    from app.services.mcp_member_access import member_access_group_ids
+    from src.repositories import resource_grants_repo, tool_registry_repo, user_groups_repo
+
+    groups = user_groups_repo()
+    name = connection_group_name(source)
+    group = groups.get_by_name(name) or groups.create(
+        name=name,
+        description=f"People an admin let use {display_name(source)} through a connection access request.",
+        created_by=actor_id,
+    )
+    tools = tool_registry_repo()
+    for tool in tools.list_for_source(source["id"]):
+        for row in tools.grant_rows_for_tool(tool["tool_id"]):
+            if row["group_id"] == template_id:
+                tools.add_grant(tool["tool_id"], group["id"], allow_mutating=bool(row["allow_mutating"]))
+    if template_id in member_access_group_ids(source["id"]):
+        resource_grants_repo().ensure_grant(
+            group["id"], ResourceType.MCP_SOURCE.value, source["id"], assigned_by=actor_id, source=REQUEST_SOURCE
+        )
+    return group
+
+
+def grant_through_group(source: dict[str, Any], requester: dict[str, Any], actor_id: str) -> dict[str, Any] | None:
     from src.repositories import user_group_members_repo
 
     members = user_group_members_repo()
-    for group in granting_groups(source_id, str(requester["id"])):
-        members.add_member(str(requester["id"]), group["id"], source=REQUEST_SOURCE, added_by=actor_id)
-        if grants_access(source_id, requester):
+    requester_id = str(requester["id"])
+    for template in granting_groups(source["id"], requester_id):
+        group = _connection_group(source, template["id"], actor_id)
+        members.add_member(requester_id, group["id"], source=REQUEST_SOURCE, added_by=actor_id)
+        if grants_access(source["id"], requester):
             return group
-        members.remove_member(str(requester["id"]), group["id"], require_source=REQUEST_SOURCE)
+        members.remove_member(requester_id, group["id"], require_source=REQUEST_SOURCE)
     return None

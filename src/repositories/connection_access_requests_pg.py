@@ -97,3 +97,21 @@ class ConnectionAccessRequestsPgRepository:
                 .first()
             )
         return dict(row) if row else None
+
+    def record_group(self, request_id: str, group_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE connection_access_requests SET granted_group_id = :group_id WHERE id = :id"),
+                {"id": request_id, "group_id": group_id},
+            )
+
+    def reopen(self, request_id: str, decided_by: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    """UPDATE connection_access_requests
+                       SET status = 'pending', decided_by = NULL, decided_at = NULL, granted_group_id = NULL
+                       WHERE id = :id AND status = 'approved' AND decided_by = :decided_by"""
+                ),
+                {"id": request_id, "decided_by": decided_by},
+            )

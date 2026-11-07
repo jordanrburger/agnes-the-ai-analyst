@@ -191,14 +191,15 @@ def test_an_access_request_reaches_the_admins_and_approval_lets_the_person_conne
     inbox = world.client.get("/api/notifications", params={"section": "needs_you"}, headers=admin).json()["items"]
     notice = next(item for item in inbox if item["kind"] == "connection_access_request")
     assert notice["target_id"] == filed.json()["id"]
-    assert "Approve adds them to" in notice["body"]
+    assert "Approve gives them only this connection" in notice["body"]
 
     decided = world.client.patch(
         f"/api/admin/connection-access-requests/{filed.json()['id']}", json={"decision": "approve"}, headers=admin
     )
     assert decided.status_code == 200, decided.text
-    assert decided.json()["group_id"] == world.payroll_group
-    assert user_group_members_repo().has_membership("owner1", world.payroll_group)
+    assert decided.json()["group_name"] == "Connection: Payroll"
+    assert user_group_members_repo().has_membership("owner1", decided.json()["group_id"])
+    assert not user_group_members_repo().has_membership("owner1", world.payroll_group)
     assert grants_access(OTHER_TEAM, users_repo().get_by_id("owner1"))
     assert _card(world, session, source_id=OTHER_TEAM)["kind"] == "connect"
     updates = world.client.get("/api/notifications", headers=owner).json()["items"]

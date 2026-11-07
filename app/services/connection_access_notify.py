@@ -13,8 +13,8 @@ DECISION_KIND = "connection_access_decision"
 TARGET = "connection_access_request"
 
 
-def _request_body(requester: dict[str, Any], group: dict[str, Any] | None) -> str:
-    grant = f"Approve adds them to “{group['name']}”" if group else "No group has access yet"
+def _request_body(requester: dict[str, Any], grantable: bool) -> str:
+    grant = "Approve gives them only this connection" if grantable else "No group has access yet"
     return row_body("Wants access", person_name(requester), grant)
 
 
@@ -26,7 +26,7 @@ def notify_admins(request: dict[str, Any], source_name: str, requester: dict[str
     payload = {
         "kind": REQUEST_KIND,
         "title": source_name,
-        "body": _request_body(requester, groups[0] if groups else None),
+        "body": _request_body(requester, bool(groups)),
         "url": f"/admin/mcp-sources/{quote(request['source_id'], safe='')}",
         "event_key": f"{REQUEST_KIND}:{request['id']}",
         "target_type": TARGET,

@@ -176,6 +176,14 @@ GRANT_SOURCES: Dict[str, GrantSource] = {
         revocable=True,
         reason="Written when an admin enabled the source for these groups; revoking it here removes the group's access.",
     ),
+    "connection_access_request": GrantSource(
+        key="connection_access_request",
+        label="Approved connection access request",
+        surface="MCP sources",
+        href="/admin/mcp-sources",
+        revocable=True,
+        reason="Written when an admin approved a person's request for this connection; revoking it here removes the access.",
+    ),
     "skill_contribution": GrantSource(
         key="skill_contribution",
         label="Published skill",
