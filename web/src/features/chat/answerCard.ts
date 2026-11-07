@@ -15,42 +15,14 @@ export interface HeadlineSplit {
   rest: string
 }
 
-const NOT_PROSE = /^\s*(?:[-*+]\s|[#>|]|\d+[.)]\s|```)/
-
 export const cardOf = (message: ChatMessage): AnswerCardData | null =>
   message.streaming === true ? null : (message.sources?.card ?? null)
 
-const SENTENCE_END = /[.!?](?=\s)/g
-const ABBREVIATION =
-  /(?:^|[\s(])(?:[A-Za-z]|[A-Za-z]+(?:\.[A-Za-z]+)+|Mr|Mrs|Ms|Dr|Prof|vs|etc|approx|inc|ltd|co|no)$/i
-const LIST_LINE = /^\s*(?:[-*+]\s|\d+[.)]\s|#)/
-
-const balanced = (text: string) =>
-  (text.match(/\*\*/g) ?? []).length % 2 === 0 &&
-  (text.replace(/\*\*/g, '').match(/\*/g) ?? []).length % 2 === 0 &&
-  (text.match(/(?<![A-Za-z0-9])_|_(?![A-Za-z0-9])/g) ?? []).length % 2 === 0 &&
-  (text.match(/`/g) ?? []).length % 2 === 0 &&
-  (text.match(/\[/g) ?? []).length === (text.match(/\]/g) ?? []).length
-
-const firstSentenceEnd = (paragraph: string): number => {
-  for (const match of paragraph.matchAll(SENTENCE_END)) {
-    const cut = match.index + 1
-    const before = paragraph.slice(0, match.index)
-    const startsLowercase = /^\s+[a-z]/.test(paragraph.slice(cut))
-    const abbreviated = match[0] === '.' && (ABBREVIATION.test(before) || startsLowercase)
-    if (!abbreviated && balanced(paragraph.slice(0, cut))) return cut
-  }
-  return paragraph.length
-}
-
-export const splitHeadline = (text: string): HeadlineSplit | null => {
+export const splitHeadline = (text: string, headline: string | null | undefined): HeadlineSplit | null => {
   const trimmed = text.trimStart()
-  if (!trimmed.trim() || NOT_PROSE.test(trimmed)) return null
-  const lines = trimmed.split('\n')
-  const stop = lines.findIndex((line, index) => index > 0 && (!line.trim() || LIST_LINE.test(line)))
-  const paragraph = (stop === -1 ? lines : lines.slice(0, stop)).join('\n')
-  const cut = firstSentenceEnd(paragraph)
-  return { headline: paragraph.slice(0, cut).trim(), rest: trimmed.slice(cut).trim() }
+  const mark = headline?.trim()
+  if (!mark || !trimmed.startsWith(mark)) return null
+  return { headline: mark, rest: trimmed.slice(mark.length).trim() }
 }
 
 const movementOf = (change: string): DeltaMovement => {

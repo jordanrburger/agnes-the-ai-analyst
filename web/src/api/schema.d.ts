@@ -41855,6 +41855,8 @@ export interface components {
             data_as_of?: string | null;
             /** Filters */
             filters: components["schemas"]["CardFilter"][];
+            /** Headline */
+            headline?: string | null;
             /** Label */
             label: string;
             /** Period */

@@ -22,7 +22,7 @@ export const AnswerCardBody = ({
   anchor: string
 }) => {
   const { markdown: linked, cited } = linkBulletSources(text, claims)
-  const split = splitHeadline(linked)
+  const split = splitHeadline(linked, card.headline)
   const body = split ? split.rest : linked
   const openSource = (event: MouseEvent<HTMLDivElement>) => {
     const link = event.target instanceof Element ? event.target.closest('a') : null

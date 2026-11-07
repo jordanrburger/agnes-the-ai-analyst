@@ -143,6 +143,18 @@
             "title": "Filters",
             "type": "array"
           },
+          "headline": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Headline"
+          },
           "label": {
             "title": "Label",
             "type": "string"
