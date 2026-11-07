@@ -234,7 +234,7 @@ def plan_patch(
     if body.action_policy is not None:
         values["action_policy"] = _merged(current["action_policy"], dict(body.action_policy))
     for key in ("status", "runtime", "run_review"):
-        if raw.get(key) is not None and raw[key] in CHOICES[key]:
+        if raw.get(key) is not None and raw[key] in CHOICES[key] and _offered(key, raw[key], current.get(key)):
             values[key] = raw[key]
     for key, setting in SETTINGS.items():
         if key in raw and key in current:
@@ -253,6 +253,19 @@ def plan_patch(
     values = {key: value for key, value in values.items() if not _same(key, current.get(key), value)}
     ignored = sorted({key for key in raw if key not in values and key != "timezone"} | set(unavailable))
     return values, ignored
+
+
+def _offered(key: str, value: str, held: Any) -> bool:
+    from app.chat.tool_runtime import RUN_REVIEW_OFF, RUNTIME_TOOLS, tools_runtime_available
+    from connectors.llm.routing import routing_enabled
+
+    if value == held:
+        return True
+    if key == "runtime" and value == RUNTIME_TOOLS:
+        return tools_runtime_available()
+    if key == "run_review" and value != RUN_REVIEW_OFF:
+        return routing_enabled()
+    return True
 
 
 def is_critical(values: dict[str, Any], current: dict[str, Any]) -> bool:
