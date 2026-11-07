@@ -4998,7 +4998,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="slack_rich_replies",
         purpose="rollout",
-        issue=0,
+        issue=6814,
         introduced="2026-11-07",
         config_keys=("features", "slack_rich_replies"),
         env_var="",
