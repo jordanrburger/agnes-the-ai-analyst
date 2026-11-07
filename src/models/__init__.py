@@ -21,6 +21,7 @@ from src.models.agent_instruction_revisions import AgentInstructionRevision
 from src.models.agent_pauses import AgentPause
 from src.models.agent_run_shadows import AgentRunShadow
 from src.models.agent_settings_versions import AgentPriorities, AgentSettingsVersion
+from src.models.agent_settings_changes import AgentSettingsChange
 from src.models.agent_questions import AgentContact, AgentQuestion
 from src.models.cant_answer_reports import CantAnswerReport
 from src.models.agent_tasks import AgentTask, AgentTaskRun
@@ -253,6 +254,7 @@ from src.models.session_topics import (
     SessionTopicRun,
 )
 from src.models.share_requests import ShareRequest
+from src.models.connection_access_requests import ConnectionAccessRequest
 from src.models.sharepoint_access import SpContentDependency
 from src.models.sharepoint_state import SharepointConnectionState, SharepointCrawlItem
 from src.models.sso import SsoConfig, UserExternalIdentity
@@ -338,6 +340,7 @@ from src.models.workflows import (
 from src.models.ui_preview_feedback import UiPreviewFeedback
 
 __all__ = [
+    "AgentSettingsChange",
     "GraphMergeLog",
     "GraphMergeRetainedClaim",
     "Workflow",
@@ -631,6 +634,7 @@ __all__ = [
     "SessionTopicRun",
     "SetupToken",
     "ShareRequest",
+    "ConnectionAccessRequest",
     "SharepointConnectionState",
     "SharepointCrawlItem",
     "SpContentDependency",

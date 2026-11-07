@@ -168,6 +168,7 @@ __all__ = [
     "graph_repo",
     "ontology_drafts_repo",
     "share_requests_repo",
+    "connection_access_requests_repo",
     "graph_ingest_runs_repo",
     "source_anchors_repo",
     "facts_prompt_repo",
@@ -370,6 +371,7 @@ __all__ = [
     "agent_questions_repo",
     "agent_tasks_repo",
     "agent_settings_versions_repo",
+    "agent_settings_changes_repo",
     # Credentials an agent holds in its own right (0148_agent_credentials) — Postgres-only
     "agent_credentials_repo",
     "agent_exchanges_repo",
@@ -815,6 +817,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "user_external_identities": {
         PG: ("src.repositories.user_external_identities_pg", "UserExternalIdentitiesPgRepository"),
+    },
+    "connection_access_requests": {
+        PG: ("src.repositories.connection_access_requests_pg", "ConnectionAccessRequestsPgRepository"),
     },
     # Agent-sharing approval queue (Track C6) — PG-only, A3 ratchet: no
     # DuckDB backend.
@@ -1478,6 +1483,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "agent_tasks": {
         PG: ("src.repositories.agent_tasks_pg", "AgentTasksPgRepository"),
     },
+    "agent_settings_changes": {
+        PG: ("src.repositories.agent_settings_changes_pg", "AgentSettingsChangesPgRepository"),
+    },
     "agent_settings_versions": {
         PG: ("src.repositories.agent_settings_versions_pg", "AgentSettingsVersionsPgRepository"),
     },
@@ -1940,6 +1948,10 @@ def user_external_identities_repo() -> Any:
     (design 2026-08-28). PG-only — raises ``RequiresPostgresBackend`` on a
     DuckDB-backed instance."""
     return _build("user_external_identities")
+
+
+def connection_access_requests_repo() -> Any:
+    return _build("connection_access_requests")
 
 
 def share_requests_repo() -> Any:
@@ -2695,6 +2707,10 @@ def agent_tasks_repo() -> Any:
 
 def agent_settings_versions_repo() -> Any:
     return _build("agent_settings_versions")
+
+
+def agent_settings_changes_repo() -> Any:
+    return _build("agent_settings_changes")
 
 
 def agent_questions_repo() -> Any:

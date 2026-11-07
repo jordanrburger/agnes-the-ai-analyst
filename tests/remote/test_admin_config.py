@@ -402,6 +402,8 @@ SWEEP: dict[str, SweptFlag] = {
     "keboola_precision_notice": SweptFlag(("features", "keboola_precision_notice")),
     "native_table_definition_push": SweptFlag(("features", "native_table_definition_push")),
     "agent_chat_setup": SweptFlag(("features", "agent_chat_setup")),
+    "chat_artifact_sharing": SweptFlag(("features", "chat_artifact_sharing")),
+    "plain_approval_cards": SweptFlag(("features", "plain_approval_cards")),
     "approval_levels": SweptFlag(
         ("features", "approval_levels"),
         (StatusProbe("admin", "/api/me/preferences/approval-level", (404,), (200,)),),
@@ -463,7 +465,9 @@ SWEEP: dict[str, SweptFlag] = {
         (StatusProbe("admin", "/api/admin/data-requests", (404,), (200,)),),
     ),
     "table_retirement": SweptFlag(("features", "table_retirement")),
+    "quick_choices": SweptFlag(("features", "quick_choices")),
     "short_answers": SweptFlag(("features", "short_answers")),
+    "answer_card": SweptFlag(("features", "answer_card")),
     "inline_agent_output": SweptFlag(("features", "inline_agent_output")),
     "agent_first_prompts": SweptFlag(("features", "agent_first_prompts")),
     "simple_agents_list": SweptFlag(("features", "simple_agents_list")),

@@ -471,6 +471,11 @@ POSTURE: dict[str, str] = {
     "POST /api/v1/own-schedules/{name}/runs": "agent_schedules.self_run",
     "PATCH /api/v1/own-settings": "agent.self_setup.update",
     "POST /api/v1/own-settings/undo": "agent.self_setup.undo",
+    "POST /api/v1/agent-settings-changes": "agent.settings_change.apply",
+    "POST /api/v1/agent-settings-changes/{change_id}/undo": "agent.settings_change.undo",
+    "POST /api/v1/agent-settings-changes/{change_id}/undo-in-chat": "agent.settings_change.undo",
+    "POST /api/v1/agent-settings-changes/{change_id}/confirm": "agent.settings_change.confirm",
+    "POST /api/v1/agent-settings-changes/{change_id}/decline": "agent.settings_change.decline",
     # -- app.api.agent_triggers ------------------------------------------------
     # The handlers write their own log_safe rows (with the agent id the
     # middleware cannot derive); the declared action is what those rows use.
@@ -595,6 +600,10 @@ POSTURE: dict[str, str] = {
     "POST /api/v1/agents/{agent_id}/memories/{memory_id}/promotion-draft": "agent.memory.promotion_draft",
     "POST /api/v1/agents": "agent.create",
     "POST /api/v1/conversational-agents": "agent.create",
+    "PUT /api/v1/chat-connections/{source_id}/agent": "agent.update",
+    "DELETE /api/v1/chat-connections/{source_id}/agent": "agent.update",
+    "POST /api/v1/connection-access-requests": "connection.access_request.create",
+    "PATCH /api/admin/connection-access-requests/{request_id}": "connection.access_request.decide",
     "POST /api/v1/agents/{agent_id}/duplicate": "agent.duplicate",
     "POST /api/v1/agents/{agent_id}/template": "agent.save_template",
     "PATCH /api/v1/agent-templates/{template_id}": "agent_template.edit",
@@ -1869,6 +1878,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/schedule-proposals/{proposal_id}": "exempt:self",
     "GET /api/v1/own-schedules": "exempt:self",
     "GET /api/v1/own-settings": "exempt:self",
+    "GET /api/v1/agent-settings-changes/{change_id}": "agent.settings_change.read",
     # -- app.api.agent_triggers --
     # The owner's own trigger config (never the secret) and its delivery
     # history (ids + statuses, never payloads).
@@ -2374,6 +2384,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/settings": "exempt:self",
     # -- app.api.share_requests_admin --
     "GET /api/admin/share-requests": "exempt:ui_support",
+    "GET /api/v1/chat-connections": "exempt:self",
+    "GET /api/v1/chat-connections/card": "exempt:self",
     # -- app.api.sharing --
     "GET /api/sharing/groups": "exempt:ui_support",
     "GET /api/sharing/{resource_type}/{resource_id}": "exempt:ui_support",
@@ -3612,6 +3624,10 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "agent_schedules": "exempt:self",
     "agent_schedule_propose": "agent_schedule_proposals.create",
     "create_agent_from_conversation": "agent.create",
+    "agent_settings_update": "agent.settings_change.apply",
+    "agent_settings_undo": "agent.settings_change.undo",
+    "connections_list": "exempt:self",
+    "connection_offer": "exempt:self",
     "agent_schedule_list": "exempt:self",
     "data_apps_list": "exempt:ui_support",
     "data_app_get": "exempt:ui_support",

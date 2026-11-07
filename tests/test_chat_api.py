@@ -674,7 +674,7 @@ def test_ws_stream_closes_4503_on_coordination_unavailable(fake_provider_client:
     def _raise(_ticket: str):
         raise CoordinationUnavailable("redis blip")
 
-    monkeypatch.setattr(chat_mod, "_consume_ticket", _raise)
+    monkeypatch.setattr(chat_mod, "_consume_session_ticket", _raise)
 
     with pytest.raises(WebSocketDisconnect) as excinfo, fake_provider_client.websocket_connect(ws_url) as ws:
         ws.receive_json()

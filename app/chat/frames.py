@@ -207,9 +207,24 @@ class SourceClaim(_Frame):
     refreshed_at: str | None = None
 
 
+class CardFilter(_Frame):
+    text: str
+    origin: str | None = None
+
+
+class AnswerCard(_Frame):
+    label: str
+    value: str
+    change: str | None = None
+    period: str
+    compare: str | None = None
+    filters: list[CardFilter]
+
+
 class AnswerSources(_Frame):
     declared: bool
     claims: list[SourceClaim]
+    card: AnswerCard | None = None
 
 
 class ConversationArtifact(_Frame):

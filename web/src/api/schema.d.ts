@@ -1883,6 +1883,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/connection-access-requests/{request_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Decide Connection Access Request
+         * @description Approve or decline a connection access request. The first decision wins: approving claims the request,
+         *     grants access, then marks it approved, and a failure puts it back to pending (an approval left by a crash can be
+         *     taken over by another approval after two minutes). Approve adds the person to the
+         *     group `Connection: <name> (<source id>)` and that group to the source's member access, so they get exactly
+         *     what member access gives and an admin removes it there. `409 member_access_required` when the source has no
+         *     member access or no enabled tools; the request then stays pending. The person gets an Inbox notice that links back to their chat. `404` when missing or already decided.
+         */
+        patch: operations["decide_connection_access_request_api_admin_connection_access_requests__request_id__patch"];
+        trace?: never;
+    };
     "/api/admin/content-systems/import-examples": {
         parameters: {
             query?: never;
@@ -30269,6 +30294,126 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agent-settings-changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change Agent Settings
+         * @description Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`) and `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`). `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action). Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`.
+         */
+        post: operations["change_agent_settings_api_v1_agent_settings_changes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-settings-changes/{change_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Settings Change
+         * @description One settings change made from chat to an agent the caller owns: what changed (before and after), whether it was applied, is waiting for the owner (`pending`), was declined, undone or `expired`. Anyone but the owner gets `404 change_not_found`.
+         */
+        get: operations["get_settings_change_api_v1_agent_settings_changes__change_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-settings-changes/{change_id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Settings Change
+         * @description Apply a proposed settings change, from the owner's own browser session. `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired.
+         */
+        post: operations["confirm_settings_change_api_v1_agent_settings_changes__change_id__confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-settings-changes/{change_id}/decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decline Settings Change
+         * @description Decline a proposed settings change; nothing changes. Only the owner's own browser session. `409 change_not_pending` once it was decided or expired.
+         */
+        post: operations["decline_settings_change_api_v1_agent_settings_changes__change_id__decline_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-settings-changes/{change_id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo Settings Change
+         * @description Undo an applied settings change from the owner's browser: the changed fields return to their values before it. `409 changed_since` when one of them was changed again afterwards, `409 change_not_applied` for a change that is pending, declined or already undone.
+         */
+        post: operations["undo_settings_change_api_v1_agent_settings_changes__change_id__undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-settings-changes/{change_id}/undo-in-chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo Settings Change In Chat
+         * @description Undo an applied settings change from the owner's live chat, when the person asks for it in this turn: the changed fields return to their values before it. `403 human_turn_required` from a scheduled, triggered or delegated run; `409 changed_since`, `409 change_not_applied`.
+         */
+        post: operations["undo_settings_change_in_chat_api_v1_agent_settings_changes__change_id__undo_in_chat_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agent-tasks": {
         parameters: {
             query?: never;
@@ -32757,6 +32902,84 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/chat-connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Chat Connections
+         * @description Every registered connection for the person of a chat, with its state for them and whether the chat's agent uses it.
+         *
+         *     `state`: `connected` (usable now), `sign_in_needed` (the person may use it but has not signed in), `no_access`
+         *     (registered, limited by an admin to other groups) or `requested` (an access request is waiting for an admin).
+         *     `attached` is true when the chat's agent already uses it. Called by the `connections_list` tool with the chat
+         *     session's credential, or from the browser with `?session=<conversation id>`. Behind the `agent_chat_setup`
+         *     switch (`404 agent_chat_setup_disabled`).
+         */
+        get: operations["list_chat_connections_api_v1_chat_connections_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/chat-connections/card": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Chat Connection Card
+         * @description The card a chat shows for one connection, by `source_id` or by a service name (`service`).
+         *
+         *     `kind`: `connect` (sign in; `href` starts it and returns to the chat), `attach` (connected, the agent does not
+         *     use it yet), `ready`, `not_in_agent` (connected, but the agent belongs to someone else and does not use it),
+         *     `request_access` (ask an admin), `requested`, or `not_registered` (no such service;
+         *     `admin` says whether the person can add it at `href`). Called by the `connection_offer` tool and by the
+         *     card itself in the browser with `?session=`.
+         */
+        get: operations["chat_connection_card_api_v1_chat_connections_card_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/chat-connections/{source_id}/agent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Attach Chat Connection
+         * @description Let the chat's agent use a connection the person can use, at once. The person's click on the card in their
+         *     own browser; only the agent's owner (`403 not_agent_owner`), only a connection they may use (`403 not_granted`).
+         *     Undo with DELETE on the same path.
+         */
+        put: operations["attach_chat_connection_api_v1_chat_connections__source_id__agent_put"];
+        post?: never;
+        /**
+         * Detach Chat Connection
+         * @description Undo of the PUT: the chat's agent stops using the connection. Owner only (`403 not_agent_owner`).
+         */
+        delete: operations["detach_chat_connection_api_v1_chat_connections__source_id__agent_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/collaborative-sessions": {
         parameters: {
             query?: never;
@@ -32979,6 +33202,28 @@ export interface paths {
         get: operations["find_colleagues_api_v1_colleagues_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/connection-access-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Connection Access Request
+         * @description Ask the admins for access to a registered connection the person may not use yet. Every admin gets an Inbox
+         *     item to approve or decline; a repeat while one is pending returns it (`200`, `created: false`).
+         *     `409 already_granted` when the person can already use it.
+         */
+        post: operations["create_connection_access_request_api_v1_connection_access_requests_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -33509,7 +33754,7 @@ export interface paths {
         get?: never;
         /**
          * Set Own Schedule
-         * @description Create or replace one schedule of the agent the calling session belongs to, by name. Clock times in `schedule` (`daily HH:MM`, a numeric cron hour) are read in the owner's time zone, or in `timezone`, and stored in UTC; `every Nm` / `every Nh` need no conversion. `400 invalid_name|invalid_schedule|invalid_prompt|invalid_timezone|schedule_limit`. Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`, `409 own_setup_requires_live_chat` from an unattended run, `409 own_settings_conflict` when it changed at the same moment).
+         * @description Create or replace one schedule of the agent the calling session belongs to, by name. Clock times in `schedule` (`daily HH:MM`, a numeric cron hour) are read in the owner's time zone, or in `timezone`, and stored in UTC; `every Nm` / `every Nh` need no conversion. `400 invalid_name|invalid_schedule|invalid_prompt|invalid_timezone|schedule_limit`. Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`, `409 own_setup_requires_live_chat` from an unattended run, `409 own_settings_conflict` when it changed at the same moment). While the agent chat setup switch is on, a call outside the owner's own live turn (a scheduled, triggered or delegated run) changes nothing and answers `202` with a settings-change proposal the owner confirms (`POST /api/v1/agent-settings-changes/{change_id}/confirm`).
          */
         put: operations["set_own_schedule_api_v1_own_schedules__name__put"];
         post?: never;
@@ -33562,7 +33807,7 @@ export interface paths {
         head?: never;
         /**
          * Patch Own Settings
-         * @description Change the setup of the agent the calling session belongs to, in one call: any of `instructions`, `tone`, `priorities` (a free text block the agent follows) and `schedules`, a full list of `{name, schedule_local, prompt, enabled}` that replaces the agent's schedules, clock times read in the owner's time zone (or `timezone`) and stored in UTC. Fields left out stay as they are; `instructions`, `tone` or `priorities` sent as JSON `null` is cleared to empty (an empty tone reads as the default tone), and the clear is kept in the settings versions like any other change. The previous version is kept for `POST /api/v1/own-settings/undo`. `400 invalid_instructions|invalid_tone|invalid_priorities|invalid_name|invalid_schedule|invalid_prompt|invalid_timezone|schedule_limit`, `400 nothing_to_change` for an empty patch. Only a session of the agent's owner (`403 own_settings_owner_only`, `409 own_settings_require_agent_session`, `409 own_setup_requires_live_chat` from an unattended run, `409 own_settings_conflict` when another change to its routines ran at the same moment).
+         * @description Change the setup of the agent the calling session belongs to, in one call: any of `instructions`, `tone`, `priorities` (a free text block the agent follows) and `schedules`, a full list of `{name, schedule_local, prompt, enabled}` that replaces the agent's schedules, clock times read in the owner's time zone (or `timezone`) and stored in UTC. Fields left out stay as they are; `instructions`, `tone` or `priorities` sent as JSON `null` is cleared to empty (an empty tone reads as the default tone), and the clear is kept in the settings versions like any other change. The previous version is kept for `POST /api/v1/own-settings/undo`. `400 invalid_instructions|invalid_tone|invalid_priorities|invalid_name|invalid_schedule|invalid_prompt|invalid_timezone|schedule_limit`, `400 nothing_to_change` for an empty patch. Only a session of the agent's owner (`403 own_settings_owner_only`, `409 own_settings_require_agent_session`, `409 own_setup_requires_live_chat` from an unattended run, `409 own_settings_conflict` when another change to its routines ran at the same moment). While the agent chat setup switch is on, a call outside the owner's own live turn (a scheduled, triggered or delegated run) changes nothing and answers `202` with a settings-change proposal the owner confirms (`POST /api/v1/agent-settings-changes/{change_id}/confirm`).
          */
         patch: operations["patch_own_settings_api_v1_own_settings_patch"];
         trace?: never;
@@ -38152,6 +38397,25 @@ export interface components {
             /** Usage Id */
             usage_id: string | null;
         };
+        /** AccessDecisionBody */
+        AccessDecisionBody: {
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "approve" | "decline";
+        };
+        /** AccessDecisionOut */
+        AccessDecisionOut: {
+            /** Group Id */
+            group_id?: string | null;
+            /** Group Name */
+            group_name?: string | null;
+            /** Id */
+            id: string;
+            /** Status */
+            status: string;
+        };
         /** AccessDriveStatus */
         AccessDriveStatus: {
             /** Acl Gap Since */
@@ -38429,6 +38693,13 @@ export interface components {
             /** Unbound Sharepoint Files */
             unbound_sharepoint_files: number;
         };
+        /** AccessRequestBody */
+        AccessRequestBody: {
+            /** Session Id */
+            session_id?: string | null;
+            /** Source Id */
+            source_id: string;
+        };
         /** AccessRequestCreate */
         AccessRequestCreate: {
             /**
@@ -38526,6 +38797,17 @@ export interface components {
              * @enum {string}
              */
             state: "form" | "pending" | "declined" | "has_access";
+        };
+        /** AccessRequestOut */
+        AccessRequestOut: {
+            /** Created */
+            created: boolean;
+            /** Id */
+            id: string;
+            /** Source Id */
+            source_id: string;
+            /** Status */
+            status: string;
         };
         /** AccessRequestRef */
         AccessRequestRef: {
@@ -41054,6 +41336,98 @@ export interface components {
             /** Runs Available */
             runs_available: boolean;
         };
+        /** AgentSettingsChangeOut */
+        AgentSettingsChangeOut: {
+            /** Agent Id */
+            agent_id: string;
+            /** Agent Name */
+            agent_name?: string | null;
+            /** Changes */
+            changes: components["schemas"]["SettingChangeOut"][];
+            /**
+             * Confirm In Chat
+             * @default true
+             */
+            confirm_in_chat: boolean;
+            /** Created At */
+            created_at: string;
+            /** Critical */
+            critical: boolean;
+            /** Decided At */
+            decided_at?: string | null;
+            /** Expires At */
+            expires_at?: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Ignored
+             * @default []
+             */
+            ignored: string[];
+            /** Origin */
+            origin: string;
+            /** Status */
+            status: string;
+        };
+        /** AgentSettingsChangeRequest */
+        AgentSettingsChangeRequest: {
+            /** Agent Id */
+            agent_id?: string | null;
+            patch: components["schemas"]["AgentSettingsPatch"];
+        };
+        /** AgentSettingsPatch */
+        AgentSettingsPatch: {
+            /** Action Policy */
+            action_policy?: {
+                [key: string]: {
+                    [key: string]: unknown;
+                } | null;
+            } | null;
+            /** Check Before */
+            check_before?: ("writes" | "outside" | "deletes" | "every_step") | null;
+            /** Connections */
+            connections?: string[] | null;
+            /** Greeting */
+            greeting?: string | null;
+            /** Instructions */
+            instructions?: string | null;
+            /** Knowledge */
+            knowledge?: string[] | null;
+            /** Name */
+            name?: string | null;
+            /** Plugins */
+            plugins?: string[] | null;
+            /** Role */
+            role?: string | null;
+            /** Schedules */
+            schedules?: components["schemas"]["AgentSettingsScheduleItem"][] | null;
+            /** Sign In Modes */
+            sign_in_modes?: {
+                [key: string]: string;
+            } | null;
+            /** Surfaces */
+            surfaces?: {
+                [key: string]: boolean;
+            } | null;
+            /** Timezone */
+            timezone?: string | null;
+            /** Tone */
+            tone?: string | null;
+        };
+        /** AgentSettingsScheduleItem */
+        AgentSettingsScheduleItem: {
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /** Name */
+            name: string;
+            /** Prompt */
+            prompt: string;
+            /** Schedule Local */
+            schedule_local: string;
+        };
         /** AgentShareEvent */
         AgentShareEvent: {
             /** Actor */
@@ -41470,6 +41844,21 @@ export interface components {
         AnswerBody: {
             /** Text */
             text: string;
+        };
+        /** AnswerCard */
+        AnswerCard: {
+            /** Change */
+            change?: string | null;
+            /** Compare */
+            compare?: string | null;
+            /** Filters */
+            filters: components["schemas"]["CardFilter"][];
+            /** Label */
+            label: string;
+            /** Period */
+            period: string;
+            /** Value */
+            value: string;
         };
         /** AnswerOut */
         AnswerOut: {
@@ -46067,6 +46456,13 @@ export interface components {
             /** Waiting Notes */
             waiting_notes: number;
         };
+        /** CardFilter */
+        CardFilter: {
+            /** Origin */
+            origin?: string | null;
+            /** Text */
+            text: string;
+        };
         /** CatalogParentPackage */
         CatalogParentPackage: {
             /** Name */
@@ -47689,6 +48085,8 @@ export interface components {
             merge_follow_ups: boolean;
             /** Pin To Home */
             pin_to_home: boolean;
+            /** Quick Choices */
+            quick_choices: boolean;
             /** Stream Block Sealing */
             stream_block_sealing: boolean;
             user_memory: components["schemas"]["ComposerMemory"];
@@ -49144,6 +49542,46 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** ConnectionCard */
+        ConnectionCard: {
+            /**
+             * Admin
+             * @default false
+             */
+            admin: boolean;
+            /** Agent Id */
+            agent_id?: string | null;
+            /** Agent Name */
+            agent_name?: string | null;
+            /**
+             * Attach
+             * @default false
+             */
+            attach: boolean;
+            /** Href */
+            href?: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "connect" | "attach" | "ready" | "not_in_agent" | "request_access" | "requested" | "not_registered";
+            /** Name */
+            name: string;
+            /**
+             * Owner
+             * @default false
+             */
+            owner: boolean;
+            /**
+             * Redirect
+             * @default false
+             */
+            redirect: boolean;
+            /** Session Id */
+            session_id: string;
+            /** Source Id */
+            source_id?: string | null;
+        };
         /**
          * ConnectionIssueOut
          * @description A per-user connection a schedule's agent reaches that would not pass
@@ -49160,6 +49598,36 @@ export interface components {
             kind: string;
             /** Name */
             name: string;
+        };
+        /** ConnectionOffer */
+        ConnectionOffer: {
+            /** Attached */
+            attached: boolean;
+            /** Name */
+            name: string;
+            /**
+             * Sign In
+             * @enum {string}
+             */
+            sign_in: "oauth" | "secret" | "none";
+            /** Source Id */
+            source_id: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "connected" | "sign_in_needed" | "no_access" | "requested";
+        };
+        /** ConnectionOffers */
+        ConnectionOffers: {
+            /** Agent Name */
+            agent_name?: string | null;
+            /** Can Register */
+            can_register: boolean;
+            /** Connections */
+            connections: components["schemas"]["ConnectionOffer"][];
+            /** Register Href */
+            register_href: string;
         };
         /**
          * ConnectionTable
@@ -64988,6 +65456,7 @@ export interface components {
         };
         /** MessageSources */
         MessageSources: {
+            card?: components["schemas"]["AnswerCard"] | null;
             /** Claims */
             claims: components["schemas"]["SourceClaim"][];
             /** Declared */
@@ -75268,6 +75737,11 @@ export interface components {
              */
             confirm_broad_share: boolean;
             /**
+             * Expected Share Generation
+             * @description Artifacts only: the share_generation this change was computed from. When it no longer matches, nothing is written and the request answers 409 share_changed_since. Omitted: no check. Ignored for every other resource type.
+             */
+            expected_share_generation?: number | null;
+            /**
              * Group Ids
              * @description Desired end state: the audiences this item should be shared with. Group ids, plus the literal "everyone" for the whole workspace. Empty = private. Omitted: for an artifact, group sharing is left untouched (so a people-only request cannot revoke groups); for every other type, the same as empty.
              */
@@ -75289,6 +75763,21 @@ export interface components {
              * @description Artifacts only: desired end state of the direct (per-person) grants, each an email plus a level. Omitted = leave people untouched; [] = remove every direct grant. A non-empty list is refused with 422 for every other resource type.
              */
             users?: components["schemas"]["ShareUser"][] | null;
+        };
+        /** SettingChangeOut */
+        SettingChangeOut: {
+            /** Added */
+            added?: string[] | null;
+            /** After */
+            after?: unknown;
+            /** Before */
+            before?: unknown;
+            /** Field */
+            field: string;
+            /** Label */
+            label: string;
+            /** Removed */
+            removed?: string[] | null;
         };
         /** SettingEntry */
         SettingEntry: {
@@ -75904,6 +76393,11 @@ export interface components {
             resource_id: string;
             /** Resource Type */
             resource_type: string;
+            /**
+             * Share Generation
+             * @description Artifacts only: moves on every sharing change; pass it back as expected_share_generation
+             */
+            share_generation?: number | null;
             /** Users */
             users?: components["schemas"]["ShareUserOut"][] | null;
             /**
@@ -87927,6 +88421,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConfigureResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decide_connection_access_request_api_admin_connection_access_requests__request_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessDecisionBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessDecisionOut"];
                 };
             };
             /** @description Not authenticated */
@@ -133149,6 +133694,7 @@ export interface operations {
         parameters: {
             query?: {
                 origin?: string;
+                session?: string;
             };
             header?: {
                 authorization?: string | null;
@@ -147859,6 +148405,290 @@ export interface operations {
             };
         };
     };
+    change_agent_settings_api_v1_agent_settings_changes_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentSettingsChangeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentSettingsChangeOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_settings_change_api_v1_agent_settings_changes__change_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                change_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentSettingsChangeOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_settings_change_api_v1_agent_settings_changes__change_id__confirm_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                change_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentSettingsChangeOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decline_settings_change_api_v1_agent_settings_changes__change_id__decline_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                change_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentSettingsChangeOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    undo_settings_change_api_v1_agent_settings_changes__change_id__undo_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                change_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentSettingsChangeOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    undo_settings_change_in_chat_api_v1_agent_settings_changes__change_id__undo_in_chat_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                change_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentSettingsChangeOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_session_agent_tasks_api_v1_agent_tasks_get: {
         parameters: {
             query?: {
@@ -155143,6 +155973,198 @@ export interface operations {
             };
         };
     };
+    list_chat_connections_api_v1_chat_connections_get: {
+        parameters: {
+            query?: {
+                session?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionOffers"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    chat_connection_card_api_v1_chat_connections_card_get: {
+        parameters: {
+            query?: {
+                source_id?: string;
+                service?: string;
+                session?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionCard"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    attach_chat_connection_api_v1_chat_connections__source_id__agent_put: {
+        parameters: {
+            query: {
+                session: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionCard"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    detach_chat_connection_api_v1_chat_connections__source_id__agent_delete: {
+        parameters: {
+            query: {
+                session: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_collaborative_sessions_api_v1_collaborative_sessions_get: {
         parameters: {
             query?: {
@@ -155752,6 +156774,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ColleagueListOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_connection_access_request_api_v1_connection_access_requests_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessRequestBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessRequestOut"];
                 };
             };
             /** @description Not authenticated */
@@ -157138,6 +158209,15 @@ export interface operations {
                     "application/json": components["schemas"]["OwnScheduleOut"];
                 };
             };
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentSettingsChangeOut"];
+                };
+            };
             /** @description Not authenticated */
             401: {
                 headers: {
@@ -157326,6 +158406,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OwnSettingsOut"];
+                };
+            };
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentSettingsChangeOut"];
                 };
             };
             /** @description Not authenticated */

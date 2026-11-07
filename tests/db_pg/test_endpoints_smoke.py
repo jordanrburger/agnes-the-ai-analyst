@@ -3939,7 +3939,9 @@ class TestAgentSessionAnswerRoutesSmoke:
         from app.chat.manager import Delivery, DeliveryOutcome
 
         class _OneCardManager:
-            async def deliver_approval_decision(self, chat_id, request_id, decision, *, sender_email=None):
+            async def deliver_approval_decision(
+                self, chat_id, request_id, decision, *, sender_email=None, by_person=False
+            ):
                 if request_id != cls.OPEN_CARD:
                     return Delivery(DeliveryOutcome.FAILED, "unknown_request")
                 return Delivery(DeliveryOutcome.ACCEPTED_LOCAL)

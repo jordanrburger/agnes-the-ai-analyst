@@ -294,6 +294,8 @@ _FOUNDATION_MCP_SERVER_NAME = "agnes-foundation"
 _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
     {
         "agent_attention",
+        "connection_offer",
+        "connections_list",
         "agent_builder_propose",
         "agent_exchange_get",
         "agent_exchanges_list",
@@ -635,6 +637,8 @@ _POSTING_TOOLS = frozenset(
         "channel_thread_wait",
         "agent_schedule_list",
         "create_agent_from_conversation",
+        "agent_settings_update",
+        "agent_settings_undo",
         "hand_off_to_agent",
     )
 )
@@ -1246,11 +1250,6 @@ class _ApprovalRequest:
     #: `tool_call` on exactly this id, and `appr-…` request ids match
     #: nothing (#2161 fixed the engine path only).
     tool_use_id: str = ""
-    #: The call's raw arguments (MCP and unknown-builtin classes; a Bash
-    #: command has none beyond `command`). The manager derives the card's
-    #: readable preview from them server-side (app/chat/approval_preview.py)
-    #: and drops the key before the fan-out — `command` stays the truncated
-    #: text every older client renders.
     arguments: dict | None = None
 
 
@@ -1494,6 +1493,7 @@ class ApprovalGate:
                 session_key=command,
                 copy=_COMMAND_COPY,
                 tool_use_id=tool_use_id,
+                arguments=tool_input if isinstance(tool_input, dict) else None,
             )
         )
 
@@ -4670,9 +4670,7 @@ def _all_user_msgs_mergeable(frames: list[dict]) -> bool:
 
 
 def _live_follow_ups(pending_frames: list[dict], dropped_turn_ids: set[str]) -> bool:
-    live = [
-        f for f in pending_frames if f.get("type") == "user_msg" and f.get("turn_id") not in dropped_turn_ids
-    ]
+    live = [f for f in pending_frames if f.get("type") == "user_msg" and f.get("turn_id") not in dropped_turn_ids]
     return bool(live) and _all_user_msgs_mergeable(live)
 
 
