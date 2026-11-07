@@ -34402,8 +34402,12 @@
         "type": "object"
       },
       "ConnectionCard": {
-        "additionalProperties": true,
         "properties": {
+          "admin": {
+            "default": false,
+            "title": "Admin",
+            "type": "boolean"
+          },
           "agent_id": {
             "anyOf": [
               {
@@ -34425,6 +34429,11 @@
               }
             ],
             "title": "Agent Name"
+          },
+          "attach": {
+            "default": false,
+            "title": "Attach",
+            "type": "boolean"
           },
           "href": {
             "anyOf": [
@@ -34452,6 +34461,11 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "redirect": {
+            "default": false,
+            "title": "Redirect",
+            "type": "boolean"
           },
           "session_id": {
             "title": "Session Id",

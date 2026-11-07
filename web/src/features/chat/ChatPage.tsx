@@ -75,6 +75,7 @@ import { LegacyCompanionNote } from './LegacyCompanionNote'
 import { StarterQuestions } from './StarterQuestions'
 import { artifactsApi } from './artifactsApi'
 import { scheduleProposalsApi } from '../schedule-proposals/api'
+import { chatConnectionsApi } from '../chat-connections/api'
 import {
   dataAppTitle,
   httpHref,
@@ -310,6 +311,7 @@ export const ChatPage = ({
   const touched = useRef(0)
   const artifactsClient = useMemo(() => artifactsApi(api), [api])
   const scheduleProposalsClient = useMemo(() => scheduleProposalsApi(api), [api])
+  const chatConnectionsClient = useMemo(() => chatConnectionsApi(api), [api])
   const opened = useRef<string | null>(chatId)
   const createdHere = useRef<string | null>(null)
   const startedHere = useRef<string | null>(null)
@@ -1690,6 +1692,7 @@ export const ChatPage = ({
             pinToHome={pinToHome ? pinHome : undefined}
             artifactCards={{ artifacts: artifactsClient, origin: readerOrigin }}
             scheduleProposals={scheduleProposalsClient}
+            chatConnections={chatConnectionsClient}
             fileChips={
               chatId ? { chatId, saves, onPreview: openPreview, delivered: files.delivered } : null
             }

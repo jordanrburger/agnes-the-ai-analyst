@@ -12,11 +12,13 @@ import { UNDO_MS } from './rowActions'
 import { isHandled } from './state'
 
 export type AccessDecision = 'approve' | 'decline'
+const CONNECTION_ACCESS = 'connection_access_request'
 export type InlineKind = 'access' | 'answer' | 'retry_task' | 'confirm'
 
 export function inlineKind(item: NotificationItem): InlineKind | null {
   if (isHandled(item) || !item.target_id) return null
   if (item.kind === 'artifact_access_request') return 'access'
+  if (item.kind === CONNECTION_ACCESS) return 'access'
   if (item.kind === 'agent_question') return 'answer'
   if (item.kind === 'agent_task_failed') return 'retry_task'
   if (item.kind === 'decision_confirmation_requested' && item.target_type === 'company_decision')
@@ -31,8 +33,9 @@ export function requester(item: NotificationItem): string {
 
 export function decisionText(item: NotificationItem, decision: AccessDecision): string {
   const who = requester(item) || 'They'
+  const granted = item.kind === CONNECTION_ACCESS ? 'can connect' : 'can open'
   return decision === 'approve'
-    ? `Approved · ${who} can open “${item.title}”`
+    ? `Approved · ${who} ${granted} “${item.title}”`
     : `Declined · ${who} does not get “${item.title}”`
 }
 
@@ -164,7 +167,9 @@ export function useInboxResolve({ api, onFocusNext }: InboxResolveOptions) {
       const requestId = item.target_id
       if (!requestId) return
       defer(item.id, decisionText(item, decision), (options) =>
-        client.decideAccess(requestId, decision, options),
+        item.kind === CONNECTION_ACCESS
+          ? client.decideConnectionAccess(requestId, decision, options)
+          : client.decideAccess(requestId, decision, options),
       )
     },
     [client, defer],

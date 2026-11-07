@@ -23,6 +23,9 @@ import { ShareChangeCard } from './ShareChangeCard'
 import { shareChangeOf } from './shareChangeResult'
 import { ScheduleProposalCard } from '../schedule-proposals/ScheduleProposalCard'
 import type { ScheduleProposalsClient } from '../schedule-proposals/api'
+import type { ChatConnectionsClient } from '../chat-connections/api'
+import { ConnectionOfferCard } from '../chat-connections/ConnectionOfferCard'
+import { connectionCardOf } from '../chat-connections/connectionCardResult'
 import type { ArtifactsApi } from './artifactsApi'
 import { DecisionView, type DecisionHandlers } from './DecisionView'
 import type { ChatMessage, DecisionCard } from './model'
@@ -60,6 +63,7 @@ export const AssistantMessage = ({
   suggest,
   artifactCards,
   scheduleProposals,
+  chatConnections,
   fileChips,
   citations,
   paneErrored,
@@ -78,6 +82,7 @@ export const AssistantMessage = ({
   suggest: Suggest | undefined
   artifactCards: ArtifactCards | undefined
   scheduleProposals?: ScheduleProposalsClient
+  chatConnections?: ChatConnectionsClient
   fileChips: FileChipsContext | undefined
   citations: Citations | undefined
   paneErrored: ReadonlySet<string>
@@ -197,6 +202,13 @@ export const AssistantMessage = ({
             const agent = createdAgentOf(part)
             return agent ? [<CreatedAgentLink key={part.tool_use_id} agent={agent} />] : []
           })}
+          {chatConnections &&
+            steps.flatMap((part) => {
+              const card = connectionCardOf(part)
+              return card
+                ? [<ConnectionOfferCard key={part.tool_use_id} card={card} client={chatConnections} />]
+                : []
+            })}
           {scheduleProposals &&
             steps.flatMap((part) => {
               const proposal = scheduleProposalOf(part)

@@ -69,8 +69,6 @@ class ConnectionOffers(BaseModel):
 
 
 class ConnectionCard(BaseModel):
-    model_config = ConfigDict(extra="allow")
-
     kind: Literal["connect", "attach", "ready", "request_access", "requested", "not_registered"]
     name: str
     source_id: str | None = None
@@ -78,6 +76,9 @@ class ConnectionCard(BaseModel):
     agent_name: str | None = None
     session_id: str
     href: str | None = None
+    attach: bool = False
+    redirect: bool = False
+    admin: bool = False
 
 
 @router.get("/api/v1/chat-connections", response_model=ConnectionOffers)

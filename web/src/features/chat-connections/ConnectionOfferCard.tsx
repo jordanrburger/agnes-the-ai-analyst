@@ -1,0 +1,119 @@
+import { Button, ButtonInline, Card } from '@keboola/design'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
+import { AppLink, KindTile } from '../../patterns'
+import { sameOriginParent } from '../chat/railBridge'
+import { connectionCardKey, type ChatConnectionsClient, type ConnectionCard } from './api'
+import { cardDetail, cardTitle } from './copy'
+
+const FAILED = 'That didn’t work. Try again.'
+
+const justConnected = (sourceId: string | null | undefined): boolean =>
+  Boolean(sourceId) && new URLSearchParams(window.location.search).get('connected') === sourceId
+
+const openConnect = (href: string) => (sameOriginParent() ?? window).location.assign(href)
+
+export const ConnectionOfferCard = ({
+  card,
+  client,
+}: {
+  card: ConnectionCard
+  client: ChatConnectionsClient
+}) => {
+  const queryClient = useQueryClient()
+  const sourceId = card.source_id ?? ''
+  const key = connectionCardKey(card.session_id, sourceId)
+  const live = useQuery({
+    queryKey: key,
+    queryFn: () => client.card(sourceId, card.session_id),
+    enabled: Boolean(sourceId),
+    initialData: card,
+    initialDataUpdatedAt: 0,
+    retry: false,
+  })
+  const current = live.data
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [undoable, setUndoable] = useState(() => justConnected(card.source_id))
+
+  const run = (work: () => Promise<ConnectionCard | null>, afterwards?: (next: ConnectionCard) => void) => {
+    setBusy(true)
+    setError('')
+    work().then(
+      (next) => {
+        setBusy(false)
+        if (next) {
+          queryClient.setQueryData(key, next)
+          afterwards?.(next)
+        } else void live.refetch()
+      },
+      () => {
+        setBusy(false)
+        setError(FAILED)
+      },
+    )
+  }
+
+  const attach = () => run(() => client.attach(sourceId, card.session_id), () => setUndoable(true))
+  const undo = () => run(() => client.detach(sourceId, card.session_id), () => setUndoable(false))
+  const ask = () =>
+    run(async () => {
+      await client.requestAccess(sourceId, card.session_id)
+      return null
+    })
+
+  return (
+    <section aria-label={`Connection: ${current.name}`}>
+      <Card
+        bordered
+        padding="small"
+        className="tw:flex-row tw:flex-wrap tw:items-center tw:justify-between tw:gap-3"
+      >
+        <div className="tw:flex tw:min-w-0 tw:items-center tw:gap-3">
+          <KindTile kind="connection" size={28} />
+          <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-0.5">
+            <span className="tw:text-sm tw:font-medium tw:wrap-anywhere">{cardTitle(current)}</span>
+            <span className="tw:text-sm tw:text-muted-foreground">{cardDetail(current)}</span>
+            {error && (
+              <span role="status" className="tw:text-sm">
+                {error}
+              </span>
+            )}
+          </div>
+        </div>
+        <div className="tw:flex tw:items-center tw:gap-3">
+          {current.kind === 'connect' && current.href && current.redirect && (
+            <Button size="small" disabled={busy} onClick={() => openConnect(current.href ?? '')}>
+              Connect {current.name}
+            </Button>
+          )}
+          {current.kind === 'connect' && current.href && !current.redirect && (
+            <AppLink href={current.href} external className="tw:text-sm">
+              Add your token
+            </AppLink>
+          )}
+          {current.kind === 'attach' && (
+            <Button size="small" disabled={busy} onClick={attach}>
+              Use in {current.agent_name ?? 'this agent'}
+            </Button>
+          )}
+          {current.kind === 'ready' && undoable && (
+            <ButtonInline color="link" disabled={busy} onClick={undo}>
+              Undo
+            </ButtonInline>
+          )}
+          {current.kind === 'request_access' && (
+            <Button size="small" disabled={busy} onClick={ask}>
+              Ask an admin for access
+            </Button>
+          )}
+          {current.kind === 'not_registered' && current.admin && current.href && (
+            <AppLink href={current.href} external className="tw:text-sm">
+              Open MCP sources
+            </AppLink>
+          )}
+        </div>
+      </Card>
+    </section>
+  )
+}

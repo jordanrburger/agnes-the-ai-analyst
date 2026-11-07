@@ -27,6 +27,7 @@ import { useProgressive } from './useProgressive'
 import { useStickToBottom } from './useStickToBottom'
 import { waitingOn } from './waitingOn'
 import type { ScheduleProposalsClient } from '../schedule-proposals/api'
+import type { ChatConnectionsClient } from '../chat-connections/api'
 import { UserMessage, type Viewer } from './UserMessage'
 
 const OLDER_TRIGGER_PX = 160
@@ -51,6 +52,7 @@ export interface TranscriptProps {
   suggest: Suggest | null
   artifactCards: ArtifactCards | null
   scheduleProposals?: ScheduleProposalsClient
+  chatConnections?: ChatConnectionsClient
   fileChips: FileChipsContext | null
   citations: Citations | null
   paneErrored: ReadonlySet<string>
@@ -113,6 +115,7 @@ export const Transcript = ({
   suggest,
   artifactCards,
   scheduleProposals,
+  chatConnections,
   fileChips,
   citations,
   paneErrored,
@@ -281,6 +284,7 @@ export const Transcript = ({
           suggest={index === lastAnswer && index > lastUser && suggest ? suggest : undefined}
           artifactCards={artifactCards ?? undefined}
           scheduleProposals={scheduleProposals}
+          chatConnections={chatConnections}
           fileChips={fileChips ?? undefined}
           citations={citations ?? undefined}
           paneErrored={paneErrored}
