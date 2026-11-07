@@ -174,23 +174,33 @@ def test_compare_covers_a_fingerprint_section_the_profile_does_not_write(tmp_pat
     assert "differs: config.data_apps.query_cache_seconds" in capsys.readouterr().out
 
 
-def test_compare_sees_a_setting_the_section_projection_leaves_out(tmp_path, capsys):
-    def capture(name: str, refresh_days: int | None, *, extra: bool = False) -> Path:
-        rows = [
-            {"key": "data_apps.credential_refresh_days", "section": "data_apps", "kind": "integer", "value": refresh_days},
-            {"key": "data_apps.signing_key", "section": "data_apps", "kind": "secret", "value": None, "secret_set": True},
-        ]
-        if extra:
-            rows.append({"key": "data_apps.only_new", "section": "data_apps", "kind": "integer", "value": 1})
+def test_compare_sees_a_configured_setting_the_section_projection_leaves_out(tmp_path, capsys):
+    def row(key: str, value, source: str = "changed", **extra) -> dict:
+        return {"key": key, "section": key.split(".")[0], "kind": "integer", "value": value, "source": source, **extra}
+
+    def capture(name: str, refresh: dict, *rows: dict) -> Path:
         profile = tmp_path / "profile.yaml"
         profile.write_text(PROFILE + "fingerprint_sections:\n  - data_apps\n")
         out = tmp_path / f"{name}.json"
-        transport = _transport(SYNCED, flags=("news", "future"), settings=rows)
+        merged = {**SYNCED, "data_apps": {"query_cache_seconds": 60}}
+        settings = [refresh, row("data_apps.signing_key", None, kind="secret", secret_set=True), *rows]
+        transport = _transport(SYNCED, flags=("news", "future"), merged=merged, settings=settings)
         assert fp.main(["--out", str(out), "--profile", str(profile)], environ=ENV, transport=transport) == 0
         return out
 
-    base = capture("a", 30)
+    refresh = "data_apps.credential_refresh_days"
+    base = capture(
+        "a", row(refresh, 30), row("data_apps.home", True, "default"), row("data_apps.query_cache_seconds", 1)
+    )
     assert "data_apps.signing_key" not in json.loads(base.read_text())["settings"]
-    assert fp.main(["compare", str(base), str(capture("b", 30, extra=True))]) == fp.EXIT_EQUAL
-    assert fp.main(["compare", str(base), str(capture("c", 7))]) == fp.EXIT_DIFFERENT
+    same = capture(
+        "b",
+        row(refresh, 30),
+        row("data_apps.home", False, "default"),
+        row("data_apps.query_cache_seconds", 2),
+        row("data_apps.only_new", 1),
+    )
+    assert fp.main(["compare", str(base), str(same)]) == fp.EXIT_EQUAL
+    assert fp.main(["compare", str(base), str(capture("c", row(refresh, 7)))]) == fp.EXIT_DIFFERENT
+    assert fp.main(["compare", str(base), str(capture("d", row(refresh, 14, "default")))]) == fp.EXIT_DIFFERENT
     assert "differs: setting.data_apps.credential_refresh_days" in capsys.readouterr().out

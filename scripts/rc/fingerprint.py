@@ -81,7 +81,7 @@ def touched_sections(profile: Any) -> set[str]:
     )
 
 
-def setting_values(client: httpx.Client, sections: set[str], patterns: Sequence[str]) -> dict[str, str]:
+def setting_values(client: httpx.Client, sections: set[str], patterns: Sequence[str]) -> dict[str, dict[str, Any]]:
     try:
         response = client.get(SETTINGS_PATH)
         body = response.json() if response.status_code == 200 else None
@@ -90,7 +90,7 @@ def setting_values(client: httpx.Client, sections: set[str], patterns: Sequence[
     rows = body.get("settings") if isinstance(body, dict) else None
     if not isinstance(rows, list):
         raise ap.InstanceError(f"GET {SETTINGS_PATH} did not return a settings list")
-    values: dict[str, str] = {}
+    values: dict[str, dict[str, Any]] = {}
     for row in rows:
         if not isinstance(row, dict) or row.get("section") not in sections:
             continue
@@ -99,7 +99,7 @@ def setting_values(client: httpx.Client, sections: set[str], patterns: Sequence[
             continue
         if _secret_shaped(key, row.get("value"), patterns):
             continue
-        values[key] = _digest(row.get("value"))
+        values[key] = {"value": _digest(row.get("value")), "configured": row.get("source") != "default"}
     return values
 
 
@@ -165,7 +165,9 @@ def _excluded(path: str, unknown: Sequence[str]) -> bool:
 def differing_keys(a: Mapping[str, Any], b: Mapping[str, Any]) -> list[str]:
     unknown = sorted(set(_unknown(a)) | set(_unknown(b)))
     differing: list[str] = []
-    for key in sorted((set(a) | set(b)) - IGNORED_KEYS - {"profile", "leaves", "config_sha256", "switches", "settings"}):
+    for key in sorted(
+        (set(a) | set(b)) - IGNORED_KEYS - {"profile", "leaves", "config_sha256", "switches", "settings"}
+    ):
         if a.get(key) != b.get(key):
             differing.append(key)
     profile_a = _mapping(a.get("profile"))
@@ -182,13 +184,14 @@ def differing_keys(a: Mapping[str, Any], b: Mapping[str, Any]) -> list[str]:
             differing.append(f"switch.{name}")
     settings_a = _mapping(a.get("settings"))
     settings_b = _mapping(b.get("settings"))
-    for key in sorted(set(settings_a) & set(settings_b)):
-        if _excluded(key, unknown):
-            continue
-        if settings_a[key] != settings_b[key]:
-            differing.append(f"setting.{key}")
     leaves_a = _mapping(a.get("leaves"))
     leaves_b = _mapping(b.get("leaves"))
+    for key in sorted((set(settings_a) & set(settings_b)) - set(leaves_a) - set(leaves_b)):
+        state_a, state_b = _mapping(settings_a[key]), _mapping(settings_b[key])
+        if _excluded(key, unknown) or not (state_a.get("configured") or state_b.get("configured")):
+            continue
+        if state_a.get("value") != state_b.get("value"):
+            differing.append(f"setting.{key}")
     for path in sorted(set(leaves_a) | set(leaves_b)):
         if _excluded(path, unknown):
             continue
