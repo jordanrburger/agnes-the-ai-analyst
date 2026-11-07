@@ -223,6 +223,7 @@ function AgentsRoute() {
 
   const paintGate = usePaintGate()
   const index = useQuery({ queryKey: QUERY_KEY, queryFn: client.index })
+  const { refetch: refetchIndex } = index
   const scheduleClient = useMemo(() => agentSchedulesApi(api), [api])
   const ownerSchedules = useQuery({
     queryKey: SCHEDULES_KEY,
@@ -295,6 +296,7 @@ function AgentsRoute() {
     })
   const [badLink, setBadLink] = useState(false)
   const deletedIds = useRef(new Set<string>())
+  const recheckedOpen = useRef<string | null>(null)
   const adminHintKey = `${ADMIN_HINT_KEY}:${userId}`
   const [adminHintHidden, setAdminHintHidden] = useState(() => readFlag(adminHintKey))
   const [sharing, setSharing] = useState<AgentIndexRow | null>(null)
@@ -386,6 +388,11 @@ function AgentsRoute() {
       return
     } else if (deletedIds.current.has(search.open)) {
       void navigate({ search: (s) => ({ ...s, open: undefined }), replace: true })
+    } else if (index.isFetching) {
+      return
+    } else if (recheckedOpen.current !== search.open) {
+      recheckedOpen.current = search.open
+      void refetchIndex()
     } else if (index.data?.is_admin) {
       window.location.replace(`/admin/agents#agent-${encodeURIComponent(search.open)}`)
     } else {
@@ -397,6 +404,9 @@ function AgentsRoute() {
     agents,
     defaultAgent,
     index.data?.is_admin,
+    index.dataUpdatedAt,
+    index.isFetching,
+    refetchIndex,
     paintGate,
     search.open,
     search.section,
