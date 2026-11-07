@@ -263,7 +263,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="agent_first_prompts",
         purpose="rollout",
-        issue=0,
+        issue=6788,
         introduced="2026-11-07",
         config_keys=("features", "agent_first_prompts"),
         env_var="",
