@@ -1301,9 +1301,9 @@ such an answer:
 - `period:` — the period the number covers, in words the reader uses
   ("Q3 2026", "October 2026", "the 30 days to 6 Nov").
 - `compare:` — what the change is measured against, only with a change.
-- `filter:` — one line per filter the number depends on, with
-  `| origin: user` when the question asked for it and `| origin: judgment`
-  when you chose it yourself.
+- `filter:` — one line per filter the number depends on, with its
+  `| origin:` as for an assumption: `user`, `definition`, `data`, or
+  `judgment` when you chose it yourself.
 
 Leave all four out when the answer is a table, a list, a breakdown, a trend,
 several numbers, or text with no figure. A number mentioned in passing gets

@@ -13,6 +13,7 @@ _TRAILER = re.compile(r"```(?:next_actions|sources)\b.*?(?:```|\Z)", re.DOTALL |
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=\S)")
 _HEADING = re.compile(r"^\s*#{1,6}\s")
 _MARKDOWN = re.compile(r"[*_`>]")
+_LIST_MARKER = re.compile(r"^\s*(?:\d+[.)]|[-*+•])\s+")
 _QUANTITY = re.compile(
     r"(?<![\w.,])([-+−]?)(\d[\d,]*(?:\.\d+)?)\s?(thousand|million|billion|bn|k|m|b)?\b", re.IGNORECASE
 )
@@ -39,7 +40,7 @@ def first_sentence(answer: str) -> str:
             if paragraph:
                 break
             continue
-        paragraph.append(line.strip())
+        paragraph.append(_LIST_MARKER.sub("", line).strip())
     prose = _MARKDOWN.sub("", " ".join(paragraph))
     return _SENTENCE_END.split(prose, maxsplit=1)[0]
 
@@ -53,7 +54,7 @@ def quantities(text: str) -> list[float]:
 
 
 def _same(a: float, b: float) -> bool:
-    return math.isclose(a, b, rel_tol=0.005, abs_tol=1e-9)
+    return math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-9)
 
 
 def figure_matches(value: str, figure: str) -> bool:
