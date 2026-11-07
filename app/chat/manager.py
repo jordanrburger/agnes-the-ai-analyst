@@ -8330,7 +8330,10 @@ class ChatManager:
                 live.turn_buffer.append(frame)
             elif ftype == "approval_resolved":
                 retired_request = live.pending_approvals.pop(frame.get("request_id"), None)
-                live.critical_approvals.discard(frame.get("request_id"))
+                if frame.get("request_id") in live.critical_approvals:
+                    live.critical_approvals.discard(frame.get("request_id"))
+                    if frame.get("decision") not in ("allow", "allow_session"):
+                        await asyncio.to_thread(critical_actions.revoke_person_ok, live.chat_id)
                 if is_action_mode_session(live) and frame.get("request_id"):
                     await asyncio.to_thread(
                         action_dispatch.note_runner_resolution,
