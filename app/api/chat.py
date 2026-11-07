@@ -3524,7 +3524,7 @@ def _message_sources(
         (prior_tool_results or []) + (parts_to_tool_results(m.parts) or []),
         chat_id=getattr(m, "session_id", None),
     ).to_dict()
-    attach_card(sources, m.content or "")
+    attach_card(sources, m.content or "", getattr(m, "created_at", None))
     attach_cant_help(sources, m.content or "")
     if any(c.get("kind") == "document" for c in sources.get("claims", [])):
         attach_document_urls(sources, user, read_scope_for_request(user))

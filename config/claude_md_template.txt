@@ -1289,12 +1289,14 @@ such an answer:
 
     ```sources
     table: finance_revenue
+    headline: Net revenue was 4.2M EUR in Q3 2026.
     kpi: Net revenue | 4.2M EUR | ↑ 6% vs Q2 2026
     period: Q3 2026
     compare: Q2 2026
     filter: without intercompany | origin: judgment
     ```
 
+- `headline:` — the first sentence of the answer, copied word for word.
 - `kpi:` — the label, the value exactly as the first sentence writes it, and,
   only when you computed one, the change against the comparison, separated by
   ` | `.
@@ -1305,7 +1307,7 @@ such an answer:
   `| origin:` as for an assumption: `user`, `definition`, `data`, or
   `judgment` when you chose it yourself.
 
-Leave all four out when the answer is a table, a list, a breakdown, a trend,
+Leave the headline, kpi, period, compare and filter lines all out when the answer is a table, a list, a breakdown, a trend,
 several numbers, or text with no figure. A number mentioned in passing gets
 no card.
 {% endif %}

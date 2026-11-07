@@ -10118,12 +10118,34 @@
             ],
             "title": "Compare"
           },
+          "data_as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data As Of"
+          },
           "filters": {
             "items": {
               "$ref": "#/components/schemas/CardFilter"
             },
             "title": "Filters",
             "type": "array"
+          },
+          "headline": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headline"
           },
           "label": {
             "title": "Label",
