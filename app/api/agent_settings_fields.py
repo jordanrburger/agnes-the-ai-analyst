@@ -432,10 +432,9 @@ def _approval_apply(agent: dict[str, Any], value: str | None, ctx: Ctx) -> None:
 
 
 def _approval_widens(new: Any, old: Any) -> bool:
-    def rank(level: Any) -> int:
-        return APPROVAL_LEVELS.index(level) if level in APPROVAL_LEVELS else 0
-
-    return rank(new) > rank(old)
+    if new is None:
+        return old is not None
+    return old is None or APPROVAL_LEVELS.index(new) > APPROVAL_LEVELS.index(old)
 
 
 def _standing_mandate(agent: dict[str, Any]) -> dict[str, Any] | None:
