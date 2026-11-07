@@ -68,9 +68,12 @@ export const artifactsApi = (api: ApiClient) => {
     },
     trash: (id: string): Promise<void> => shared.trash(id),
     shares: async (id: string): Promise<ShareState> => {
-      const { data, error, response } = await api.GET('/api/sharing/{resource_type}/{resource_id}', {
-        params: { path: { resource_type: 'artifact', resource_id: id } },
-      })
+      const { data, error, response } = await api.GET(
+        '/api/sharing/{resource_type}/{resource_id}',
+        {
+          params: { path: { resource_type: 'artifact', resource_id: id } },
+        },
+      )
       if (!response.ok || data === undefined) throw failure(response, error)
       return data
     },

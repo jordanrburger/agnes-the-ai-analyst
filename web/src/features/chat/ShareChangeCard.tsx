@@ -43,8 +43,15 @@ export const ShareChangeCard = ({
   }
 
   return (
-    <section aria-label="Sharing changed in this conversation" className="tw:flex tw:flex-col tw:gap-2">
-      <Card bordered padding="small" className="tw:flex-row tw:flex-wrap tw:items-center tw:justify-between tw:gap-3">
+    <section
+      aria-label="Sharing changed in this conversation"
+      className="tw:flex tw:flex-col tw:gap-2"
+    >
+      <Card
+        bordered
+        padding="small"
+        className="tw:flex-row tw:flex-wrap tw:items-center tw:justify-between tw:gap-3"
+      >
         <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-0.5">
           <span className="tw:text-sm tw:font-medium">
             {undone ? 'Sharing change undone' : 'Sharing changed'}
