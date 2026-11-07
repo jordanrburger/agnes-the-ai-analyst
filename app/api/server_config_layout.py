@@ -3930,6 +3930,16 @@ FIELDS: dict[str, _Field] = {
         "empty page. Off by default.",
         "control": "toggle",
     },
+    "features.answer_card": {
+        "label": "Answer card",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "A chat answer with one headline number declares the number, its period, what it is compared with "
+        "and the filters used, so the chat can show it as a card. An instance with its own saved workspace prompt "
+        "keeps it. Off by default.",
+        "control": "toggle",
+    },
     "features.short_answers": {
         "label": "Shorter chat answers",
         "area": "chat",

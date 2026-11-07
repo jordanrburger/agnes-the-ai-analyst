@@ -10094,6 +10094,59 @@
         "title": "AnswerBody",
         "type": "object"
       },
+      "AnswerCard": {
+        "properties": {
+          "change": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change"
+          },
+          "compare": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compare"
+          },
+          "filters": {
+            "items": {
+              "$ref": "#/components/schemas/CardFilter"
+            },
+            "title": "Filters",
+            "type": "array"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "period": {
+            "title": "Period",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "value",
+          "period",
+          "filters"
+        ],
+        "title": "AnswerCard",
+        "type": "object"
+      },
       "AnswerOut": {
         "properties": {
           "reason": {
@@ -25043,6 +25096,30 @@
           "waiting_notes"
         ],
         "title": "CaptureProgress",
+        "type": "object"
+      },
+      "CardFilter": {
+        "properties": {
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "CardFilter",
         "type": "object"
       },
       "CatalogParentPackage": {
@@ -79554,6 +79631,16 @@
       },
       "MessageSources": {
         "properties": {
+          "card": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnswerCard"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "claims": {
             "items": {
               "$ref": "#/components/schemas/SourceClaim"

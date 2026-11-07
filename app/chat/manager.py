@@ -61,6 +61,7 @@ from app.chat.agent_run_chat import (
     open_chat_run,
     record_turn_end_frame,
 )
+from app.chat.answer_card import attach_card
 from app.chat.artifact_chat import is_artifact_bound, is_artifact_profile
 from app.chat.artifact_chat import validate_bound_session as validate_companion_session
 from app.chat.artifact_companion import (
@@ -8217,6 +8218,7 @@ class ChatManager:
                     prior_tool_results + (parts_to_tool_results(frame.get("parts")) or []),
                     chat_id=live.chat_id,
                 ).to_dict()
+                attach_card(frame["sources"], frame.get("content", "") or "")
                 # A `document:` claim's ref is a filename, not a stable id
                 # (see app/chat/document_links.py) — resolving it to a real
                 # `/library/{slug}/f/{file_id}` link needs a DB lookup scoped
