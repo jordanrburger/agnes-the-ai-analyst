@@ -5551,12 +5551,7 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
                     if isinstance(rid, str) and rid and dec in APPROVAL_DECISIONS:
                         try:
                             await mgr.deliver_approval_decision(
-                                session_id,
-                                rid,
-                                dec,
-                                sender_email=participant_email,
-                                by_person=participant_is_person,
-                                change=_approval_change(frame),
+                                session_id, rid, dec, sender_email=participant_email, by_person=participant_is_person
                             )
                         except SessionNotFound:
                             pass
