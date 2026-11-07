@@ -14,7 +14,8 @@ export function OutputsCard({
 }) {
   const outputs = useConversationFiles(agent, sessionId)
   const count = outputCount(outputs) + (conversation?.artifacts.length ?? 0)
-  if (count === 0) return null
+  const failed = [outputs.live, outputs.files, outputs.runs].some((q) => q.isError)
+  if (count === 0 && !failed) return null
   return (
     <PanelCard card="outputs" title="Outputs">
       <FilesTab agent={agent} sessionId={sessionId} conversation={conversation} />

@@ -614,14 +614,24 @@ def list_mandates(
     return _with_usage(views, user["id"], agent_id) if usage else views
 
 
+def _usage_rows(user_id: str, agent_id: str | None, wanted: set[str]) -> dict[str, dict]:
+    finance = wallet_finance_repo()
+    now = datetime.now(UTC)
+    found: dict[str, dict] = {}
+    after = None
+    while True:
+        page = finance.mandate_page(MandateFilter(user_id=user_id, agent_id=agent_id), now=now, after=after, limit=200)
+        found.update({r["id"]: r for r in page.rows if r["id"] in wanted})
+        if wanted <= found.keys() or page.next_after is None:
+            return found
+        after = page.next_after
+
+
 def _with_usage(views: list[dict], user_id: str, agent_id: str | None) -> list[dict]:
-    own = [v for v in views if v["funding_user_id"] == user_id]
-    if not own:
+    wanted = {v["id"] for v in views if v["funding_user_id"] == user_id}
+    if not wanted:
         return views
-    page = wallet_finance_repo().mandate_page(
-        MandateFilter(user_id=user_id, agent_id=agent_id), now=datetime.now(UTC), after=None, limit=200
-    )
-    usage = {r["id"]: r for r in page.rows}
+    usage = _usage_rows(user_id, agent_id, wanted)
     return [
         {
             **v,

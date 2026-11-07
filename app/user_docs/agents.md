@@ -599,8 +599,8 @@ cards. A card shows only once it has something in it:
 - **Spending**: for the person who funds it, the agent's Spending Mandate and
   how much of it is spent this period.
 - **Settings**: the agent's instructions and its monthly token cap. Change one
-  and leave the field (or press Enter): it saves at once, and **Undo** in the
-  message that follows puts the earlier value back. **Edit agent** opens all
+  and leave the field (for the token cap, Enter works too): it saves at once,
+  and **Undo** in the message that follows puts the earlier value back. **Edit agent** opens all
   its settings.
 
 Click a card's title to fold it; it stays folded the next time. **Hide panel**

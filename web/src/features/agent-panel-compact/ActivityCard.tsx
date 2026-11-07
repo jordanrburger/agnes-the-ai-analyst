@@ -1,12 +1,15 @@
+import { useInfiniteQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import type { FacetSelection } from '../../patterns'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentsListApi } from '../agents-list/api'
 import { isRecipient, type AgentIndexRow } from '../agents-list/model'
 import { RunsIndex } from '../agent-conversation/RunsIndex'
-import { useRunHistory } from '../agent-conversation/RunsTab'
 import { runFacets, type IndexRun } from '../agent-conversation/runIndex'
+import { CardFailed } from './CardFailed'
 import { PanelCard } from './PanelCard'
+
+const FIRST_PAGE: string | undefined = undefined
 
 export function ActivityCard({
   agent,
@@ -20,7 +23,17 @@ export function ActivityCard({
   onDetail: (id: string) => void
 }) {
   const [selection, setSelection] = useState<FacetSelection>({})
-  const history = useRunHistory(client, agent.slug ?? '', isRecipient(agent))
+  const slug = agent.slug ?? ''
+  const recipient = isRecipient(agent)
+  const history = useInfiniteQuery({
+    queryKey: ['agent-panel-activity', slug, recipient ? 'mine' : 'all'],
+    queryFn: ({ pageParam }) =>
+      client.runs(slug, pageParam, recipient ? { limit: 25, mine: true } : { limit: 25 }),
+    initialPageParam: FIRST_PAGE,
+    getNextPageParam: (last) => (last.has_more ? (last.next_cursor ?? undefined) : undefined),
+    enabled: Boolean(slug),
+    retry: false,
+  })
   const runs: IndexRun[] = history.data?.pages.flatMap((p) => p.data) ?? []
   const facets = useMemo(
     () =>
@@ -30,7 +43,13 @@ export function ActivityCard({
       ),
     [schedules],
   )
-  if (!history.isError && runs.length === 0) return null
+  if (history.isError && runs.length === 0)
+    return (
+      <PanelCard card="activity" title="Activity">
+        <CardFailed message="Runs could not be loaded." onRetry={() => void history.refetch()} />
+      </PanelCard>
+    )
+  if (runs.length === 0) return null
   return (
     <PanelCard card="activity" title="Activity">
       <RunsIndex
@@ -46,7 +65,7 @@ export function ActivityCard({
         hasMore={Boolean(history.hasNextPage)}
         fetchingMore={history.isFetchingNextPage}
         onMore={() => void history.fetchNextPage()}
-        state={history.isError ? 'error' : 'ready'}
+        state="ready"
       />
     </PanelCard>
   )
