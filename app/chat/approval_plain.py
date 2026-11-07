@@ -42,7 +42,8 @@ _MAIN_ARGUMENT_ORDER = (
     "prompt",
 )
 _LINE_BREAK = re.compile(r"\r\n|\r|\n")
-FIRST_PARTY_SERVERS = frozenset({"agnes", "agnes-foundation", "host"})
+FIRST_PARTY_SERVERS = frozenset({"agnes", "agnes-foundation"})
+ENGINE_FIRST_PARTY_SERVERS = frozenset({"host"})
 _MESSAGING_SERVICES = frozenset({"slack", "telegram", "teams", "discord"})
 _MESSAGE_TOOLS = frozenset({"send_message", "post_message", "chat_post_message"})
 
@@ -83,7 +84,7 @@ def _scalar(value: Any) -> str | None:
     return None
 
 
-def split_tool(tool: str | None) -> tuple[str, str | None, str]:
+def split_tool(tool: str | None, *, engine: bool = False) -> tuple[str, str | None, str]:
     if not isinstance(tool, str) or not tool:
         return "builtin", None, ""
     if not tool.startswith("mcp__"):
@@ -92,7 +93,7 @@ def split_tool(tool: str | None) -> tuple[str, str | None, str]:
     if len(parts) != 3 or not parts[2]:
         return "connected", None, tool
     server, name = parts[1], parts[2]
-    if server not in FIRST_PARTY_SERVERS:
+    if server not in (ENGINE_FIRST_PARTY_SERVERS if engine else FIRST_PARTY_SERVERS):
         return "connected", server, name
     if "." in name:
         source, _, bare = name.partition(".")
@@ -253,7 +254,8 @@ def _agent_change(args: dict, _source: str | None) -> Described:
 def _schedule(args: dict, _source: str | None) -> Described:
     action = (_arg(args, "action") or "create").lower()
     when = _arg(args, "cadence", "cron", "schedule", "every", "when")
-    task = _arg(args, "name", "prompt", "task", "title")
+    new_name = _arg(args, "name", "title")
+    task = new_name or _arg(args, "prompt", "task")
     existing = _arg(args, "schedule_id")
     verbs = {
         "create": "Schedule",
@@ -270,8 +272,10 @@ def _schedule(args: dict, _source: str | None) -> Described:
         s.text(" ").quoted(existing or task or "")
     if action == "update":
         changes = []
-        if task and existing:
-            changes.append(f"rename it to “{_bounded(task, 60)}”")
+        if new_name and existing:
+            changes.append(f"rename it to “{_bounded(new_name, 60)}”")
+        if _arg(args, "prompt") and existing:
+            changes.append("change what it asks the agent")
         if when:
             changes.append(f"run {_bounded(when, 60)}")
         if changes:
@@ -422,8 +426,8 @@ def _describer(origin: str, source: str | None, name: str) -> Describer | None:
     return AGNES_WORDINGS.get(name) if origin == "agnes" else None
 
 
-def build_plain_preview(tool: str | None, arguments: dict | None) -> dict:
-    origin, source, name = split_tool(tool)
+def build_plain_preview(tool: str | None, arguments: dict | None, *, engine: bool = False) -> dict:
+    origin, source, name = split_tool(tool, engine=engine)
     if source is None and origin != "builtin":
         prefix = name.partition("_")[0]
         source = prefix if prefix in _MESSAGING_SERVICES else None
@@ -474,15 +478,16 @@ def arguments_for_sentence(frame: dict) -> dict | None:
     return None
 
 
-def attach_plain_preview(frame: dict, arguments: dict | None) -> None:
+def attach_plain_preview(frame: dict, arguments: dict | None, *, engine: bool = False) -> None:
     if frame.get("plan") or isinstance(frame.get("preview"), dict):
         return
-    frame["preview"] = build_plain_preview(frame.get("tool"), arguments)
+    frame["preview"] = build_plain_preview(frame.get("tool"), arguments, engine=engine)
 
 
 __all__ = [
     "AGNES_WORDINGS",
     "BUILTIN_WORDINGS",
+    "ENGINE_FIRST_PARTY_SERVERS",
     "FIRST_PARTY_SERVERS",
     "MAX_MAIN_ARGUMENTS",
     "SWITCH",

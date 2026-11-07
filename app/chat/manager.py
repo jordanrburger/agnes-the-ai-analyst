@@ -8091,9 +8091,11 @@ class ChatManager:
                 if approval_plain.enabled():
                     try:
                         if str(frame.get("tool") or "").startswith("mcp__"):
-                            await asyncio.to_thread(approval_plain.attach_plain_preview, frame, plain_arguments)
+                            await asyncio.to_thread(
+                                approval_plain.attach_plain_preview, frame, plain_arguments, engine=engine
+                            )
                         else:
-                            approval_plain.attach_plain_preview(frame, plain_arguments)
+                            approval_plain.attach_plain_preview(frame, plain_arguments, engine=engine)
                     except Exception:
                         logger.warning("plain approval sentence failed for session %s", live.chat_id, exc_info=True)
             if frame.get("type") == "confirmation_required":
