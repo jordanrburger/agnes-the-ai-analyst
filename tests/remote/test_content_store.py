@@ -367,7 +367,14 @@ def test_contributed_skill_create_read_delete(admin, seeder, personas, remote_co
     group = f"{remote_config.prefix}A"
     created = admin.post("/api/admin/contributed-skills", json={"skill_md": text, "grant_group": group})
     assert created.status_code == 201, f"contributed skill: admin must publish the corpus SKILL.md; {brief(created)}"
-    seeder.register_cleanup(f"contributed skill {name}", delete_action(admin, f"/api/admin/contributed-skills/{name}"))
+    stored = str(_body(created).get("plugin_name") or "") or name
+    seeder.register_cleanup(
+        f"contributed skill {stored}", delete_action(admin, f"/api/admin/contributed-skills/{stored}")
+    )
+    assert name.startswith(stored), (
+        f"contributed skill: the stored name must be the submitted one cut to fit; {brief(created)}"
+    )
+    name = stored
     listed = admin.get("/api/admin/contributed-skills")
     assert listed.status_code == 200, f"contributed skill: the list must answer; {brief(listed)}"
     row = next((p for p in _body(listed).get("plugins") or [] if p.get("name") == name), None)
