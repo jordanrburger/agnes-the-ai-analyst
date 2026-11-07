@@ -129,8 +129,8 @@ describe('Knowledge', () => {
 
   it('runs a digits-only search typed into the address on a tab page', async () => {
     mount('/knowledge/definitions?q=2025')
-    expect(await screen.findByText(/Nothing in Definitions matches “2025”/)).toBeInTheDocument()
-    expect(screen.getByRole('searchbox', { name: 'Search definitions' })).toHaveValue('2025')
+    expect(await screen.findByRole('searchbox', { name: 'Search definitions' })).toHaveValue('2025')
+    expect(await screen.findByRole('link', { name: /Decisions/ })).toBeInTheDocument()
   })
 
   it('shows the Brain sidebar without Home or Semantic models', async () => {

@@ -168,14 +168,18 @@ describe('DocumentationRoute', () => {
   })
 
   it('searches a digits-only ?q= typed into the address', async () => {
+    let searched = false
     mount(
       {
-        'GET /api/documentation?q=2025&limit=50': () =>
-          json({ query: '2025', count: 1, pages: [{ ...SYNCING, score: 5, snippet: null }] }),
+        'GET /api/documentation?q=2025&limit=50': () => {
+          searched = true
+          return json({ query: '2025', count: 1, pages: [{ ...SYNCING, score: 5, snippet: null }] })
+        },
       },
       `${PILOT}?q=2025`,
     )
-    expect(await screen.findByText('1 result for “2025”')).toBeInTheDocument()
+    expect(await screen.findByRole('link', { name: /Syncing data/ })).toBeInTheDocument()
+    expect(searched).toBe(true)
     expect(screen.getByLabelText('Search the documentation')).toHaveValue('2025')
   })
 
