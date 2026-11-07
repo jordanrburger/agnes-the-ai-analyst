@@ -11300,11 +11300,13 @@ def register_foundation_tools(
         denied tool is in ``attention_reason``).
 
         Every finished run also carries ``end_reason`` (why it ended:
-        completed, background_wait, context_exhausted, max_turns, error,
-        cancelled, unknown, ...) and ``compactions`` (how many times the
-        engine compacted its context; null only for runs recorded before
-        this was tracked). ``unknown`` means the engine gave no affirmative sign of a normal
-        ending, not that the run succeeded.
+        completed, task_waiting (its task waits and a later run continues it),
+        task_waited (its task has since moved on), background_wait,
+        context_exhausted, max_turns, error, cancelled, unknown, ...) and
+        ``compactions`` (how many times the engine compacted its context; null
+        only for runs recorded before this was tracked). ``unknown`` means the
+        engine gave no affirmative sign of a normal ending, not that the run
+        succeeded.
 
         Copilot run costs use recorded physical calls, including calls that
         arrive after Stop. ``cost_accounting`` is recorded, partial or

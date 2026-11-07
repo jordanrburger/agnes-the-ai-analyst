@@ -7167,6 +7167,8 @@
                   "refused",
                   "interrupted",
                   "background_wait",
+                  "task_waiting",
+                  "task_waited",
                   "completed",
                   "unknown"
                 ],
@@ -7774,6 +7776,8 @@
                   "refused",
                   "interrupted",
                   "background_wait",
+                  "task_waiting",
+                  "task_waited",
                   "completed",
                   "unknown"
                 ],
@@ -99739,6 +99743,8 @@
                   "refused",
                   "interrupted",
                   "background_wait",
+                  "task_waiting",
+                  "task_waited",
                   "completed",
                   "unknown"
                 ],

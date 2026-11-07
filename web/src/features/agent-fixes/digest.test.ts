@@ -22,8 +22,10 @@ const agents = [
 ] as AgentIndexRow[]
 
 describe('bucketOf', () => {
-  it('sorts every status into one of four buckets', () => {
+  it('sorts every status into one of five buckets', () => {
     expect(bucketOf('succeeded')).toBe('finished')
+    expect(bucketOf('succeeded', 'task_waiting')).toBe('held')
+    expect(bucketOf('succeeded', 'task_waited')).toBeNull()
     expect(bucketOf('failed')).toBe('failed')
     expect(bucketOf('expired')).toBe('failed')
     expect(bucketOf('queued')).toBe('running')
@@ -50,9 +52,29 @@ describe('buildDigest', () => {
       agents,
       [],
     )
-    expect(digest.counts).toEqual({ waiting: 0, failed: 1, running: 1, finished: 1 })
+    expect(digest.counts).toEqual({ waiting: 0, failed: 1, running: 1, held: 0, finished: 1 })
     expect(digest.lines.map((line) => line.key)).toEqual(['r3'])
     expect(digest.lines[0]).toMatchObject({ name: 'Pipeline watcher', detail: 'Running' })
+  })
+
+  it('counts a waiting run only until its task runs again', () => {
+    const waiting = run({
+      id: 'wait',
+      trigger_ref: 'task_1',
+      end_reason: 'task_waiting',
+      started_at: '2026-10-22T08:00:00Z',
+      finished_at: '2026-10-22T08:01:00Z',
+    })
+    expect(buildDigest([waiting], agents, []).counts.held).toBe(1)
+    const resumed = run({
+      id: 'done',
+      trigger_ref: 'task_1',
+      started_at: '2026-10-22T09:00:00Z',
+      finished_at: '2026-10-22T09:05:00Z',
+    })
+    const digest = buildDigest([resumed, waiting], agents, [])
+    expect(digest.counts.held).toBe(0)
+    expect(digest.lines.map((line) => line.key)).toEqual(['done'])
   })
 
   it('puts what still asks for the owner first, with its fix', () => {

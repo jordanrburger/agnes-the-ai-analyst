@@ -30,8 +30,11 @@ import { elapsed } from './when'
 import { formatUsd } from '../../patterns/numberFormat'
 import { reviewFacts, reviewNote } from './review'
 
-export const runLabel = (status: string, reportKind?: ReportKind | null) =>
-  runStatus(status, reportKind).label
+export const runLabel = (
+  status: string,
+  reportKind?: ReportKind | null,
+  endReason?: string | null,
+) => runStatus(status, reportKind, endReason).label
 export const isFailed = (status: string) => status === 'failed' || status === 'error'
 
 export function runStuck(r: Pick<AgentRun, 'status' | 'started_at'>, now = Date.now()): boolean {
@@ -65,8 +68,8 @@ export function runRow(
   const stuck = runStuck(r)
   return {
     id: r.id,
-    tone: stuck ? 'stuck' : runStatus(r.status, r.report_kind).tone,
-    title: title ?? (stuck ? STATUS_WORDS.stuck : runLabel(r.status, r.report_kind)),
+    tone: stuck ? 'stuck' : runStatus(r.status, r.report_kind, r.end_reason).tone,
+    title: title ?? (stuck ? STATUS_WORDS.stuck : runLabel(r.status, r.report_kind, r.end_reason)),
     context:
       [source, r.review ? reviewNote(r.review) : null].filter(Boolean).join(' · ') || undefined,
     detail: r.content_withheld
@@ -134,7 +137,7 @@ export function RunDrawer({
       ? asked
       : runStuck(r)
         ? STATUS_WORDS.stuck
-        : runLabel(r.status, r.report_kind)
+        : runLabel(r.status, r.report_kind, r.end_reason)
   const sourceOf = (r: AgentRun) =>
     scheduleOf(r)?.name ??
     (r.trigger_kind === 'chat'
@@ -154,6 +157,7 @@ export function RunDrawer({
         'Queued',
         recipient ? asked : STATUS_WORDS['needs-you'],
         STATUS_WORDS.failed,
+        STATUS_WORDS.waiting,
         STATUS_WORDS.found,
         STATUS_WORDS['nothing-new'],
         STATUS_WORDS.stopped,
