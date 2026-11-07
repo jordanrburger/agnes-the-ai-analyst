@@ -167,6 +167,18 @@ describe('DocumentationRoute', () => {
     expect(screen.getByLabelText('Search the documentation')).toHaveValue('pull')
   })
 
+  it('searches a digits-only ?q= typed into the address', async () => {
+    mount(
+      {
+        'GET /api/documentation?q=2025&limit=50': () =>
+          json({ query: '2025', count: 1, pages: [{ ...SYNCING, score: 5, snippet: null }] }),
+      },
+      `${PILOT}?q=2025`,
+    )
+    expect(await screen.findByText('1 result for “2025”')).toBeInTheDocument()
+    expect(screen.getByLabelText('Search the documentation')).toHaveValue('2025')
+  })
+
   it('writes the term into ?q= only when the search is submitted, like the Jinja form', async () => {
     const { router } = mount({
       'GET /api/documentation?q=sync&limit=50': () => json({ query: 'sync', count: 0, pages: [] }),

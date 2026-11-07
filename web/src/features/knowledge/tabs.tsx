@@ -3,6 +3,7 @@ import { KnowledgeHelp } from './KnowledgeHelp'
 import type { IndexViewsModel } from '../../patterns'
 import type { Bootstrap } from '../../bootstrap'
 import { useKnowledgeMatches, useKnowledgeNeeds } from './needsYou'
+import { stringifySearch } from '../../searchParams'
 
 export type KnowledgeTabId =
   | 'all'
@@ -98,7 +99,9 @@ export function knowledgeTabs(bootstrap?: Pick<Bootstrap, 'switches'>): readonly
 export function knowledgeTabHref(tab: KnowledgeTabId, q?: string): string {
   const term = q?.trim()
   const path = knowledgePath(tab)
-  return term ? `${path}${path.includes('?') ? '&' : '?'}q=${encodeURIComponent(term)}` : path
+  return term
+    ? `${path}${path.includes('?') ? '&' : '?'}${stringifySearch({ q: term }).slice(1)}`
+    : path
 }
 
 export function useKnowledgeViews(active: KnowledgeTabId): IndexViewsModel {

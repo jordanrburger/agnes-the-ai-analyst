@@ -50,7 +50,7 @@ const WAITING_ONLY: FacetSelection = { [WAITING_FACET_KEY]: [WAITING_FACET_VALUE
 function validateSearch(raw: Record<string, unknown>): { owner?: 'left'; pending?: 1 } {
   const search: { owner?: 'left'; pending?: 1 } = {}
   if (raw.owner === 'left') search.owner = 'left'
-  if (raw.pending === 1 || raw.pending === '1' || raw.pending === true) search.pending = 1
+  if (raw.pending === 1 || raw.pending === '1' || raw.pending === 'true' || raw.pending === true) search.pending = 1
   return search
 }
 

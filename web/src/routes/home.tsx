@@ -10,7 +10,7 @@ interface HomeSearch {
 
 export const Route = createFileRoute('/home')({
   validateSearch: (raw: Record<string, unknown>): HomeSearch => ({
-    ...(raw.installed === '1' || raw.installed === 1 || raw.installed === true
+    ...(raw.installed === '1' || raw.installed === 'true' || raw.installed === 1 || raw.installed === true
       ? { installed: true }
       : {}),
     ...(typeof raw.tool === 'string' ? { tool: raw.tool } : {}),

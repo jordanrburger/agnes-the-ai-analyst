@@ -37,7 +37,7 @@ interface McpSourcesSearch {
 function validateSearch(raw: Record<string, unknown>): McpSourcesSearch {
   return {
     ...listSearch(raw),
-    ...(raw.add === 1 || raw.add === '1' || raw.add === true ? { add: 1 } : {}),
+    ...(raw.add === 1 || raw.add === '1' || raw.add === 'true' || raw.add === true ? { add: 1 } : {}),
   }
 }
 

@@ -314,6 +314,12 @@ describe('AgentsPage', () => {
     ).toBeVisible()
   })
 
+  it('keeps a digits-only search typed into the address', async () => {
+    mount({}, '/agents?q=2025')
+    expect(await screen.findByText(/No agents match “2025”/)).toBeInTheDocument()
+    expect(screen.getByRole('searchbox', { name: 'Search agents' })).toHaveValue('2025')
+  })
+
   it('labels only the agents worth noticing, with one status mark and a plain face', async () => {
     document.documentElement.dataset.look = 'next'
     onTestFinished(() => {

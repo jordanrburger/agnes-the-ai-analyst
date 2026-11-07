@@ -14,7 +14,7 @@ import { toast } from '../../patterns/toast'
 
 export const Route = createFileRoute('/workflows/$artifact_id_/form')({
   validateSearch: (raw: Record<string, unknown>): { test?: true } =>
-    raw.test === '1' || raw.test === 1 || raw.test === true ? { test: true } : {},
+    raw.test === '1' || raw.test === 'true' || raw.test === 1 || raw.test === true ? { test: true } : {},
   remountDeps: ({ params }) => params.artifact_id,
   component: WorkflowFormRoute,
 })

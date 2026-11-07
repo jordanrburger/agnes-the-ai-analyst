@@ -6,7 +6,7 @@ import { validateLoginSearch } from '../../features/login/search'
 export const Route = createFileRoute('/login/email')({
   validateSearch: (raw: Record<string, unknown>) => ({
     ...validateLoginSearch(raw),
-    ...(raw.sent === '1' || raw.sent === 1 || raw.sent === true ? { sent: true } : {}),
+    ...(raw.sent === '1' || raw.sent === 'true' || raw.sent === 1 || raw.sent === true ? { sent: true } : {}),
   }),
   component: EmailLoginRoute,
 })

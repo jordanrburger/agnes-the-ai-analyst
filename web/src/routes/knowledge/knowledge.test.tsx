@@ -121,6 +121,18 @@ describe('Knowledge', () => {
     expect(screen.queryByText('Sales reporting')).not.toBeInTheDocument()
   })
 
+  it('runs a digits-only search typed into the address on the all-knowledge page', async () => {
+    mount('/knowledge/all?q=2025')
+    expect(await screen.findByRole('searchbox', { name: 'Search everything' })).toHaveValue('2025')
+    expect(screen.queryByText('Something went wrong!')).not.toBeInTheDocument()
+  })
+
+  it('runs a digits-only search typed into the address on a tab page', async () => {
+    mount('/knowledge/definitions?q=2025')
+    expect(await screen.findByText(/Nothing in Definitions matches “2025”/)).toBeInTheDocument()
+    expect(screen.getByRole('searchbox', { name: 'Search definitions' })).toHaveValue('2025')
+  })
+
   it('shows the Brain sidebar without Home or Semantic models', async () => {
     mount('/knowledge/definitions')
     const nav = await screen.findByRole('navigation', { name: 'Brain' })

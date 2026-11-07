@@ -32,7 +32,7 @@ export const Route = createFileRoute('/artifacts/$artifact_id/')({
       ? { page: raw.page }
       : {}),
     ...(typeof raw.return === 'string' ? { return: raw.return } : {}),
-    ...(raw.edit === 1 || raw.edit === '1' || raw.edit === true ? { edit: true } : {}),
+    ...(raw.edit === 1 || raw.edit === '1' || raw.edit === 'true' || raw.edit === true ? { edit: true } : {}),
   }),
   remountDeps: ({ params }) => params.artifact_id,
   component: ArtifactDetailRoute,
