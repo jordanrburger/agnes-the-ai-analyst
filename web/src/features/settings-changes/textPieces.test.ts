@@ -16,11 +16,15 @@ describe('textChanges', () => {
   })
 
   it('marks only the changed words of an edited paragraph', () => {
-    const pieces = textChanges(`${RULES}\n\n${CHECK}`, `${RULES}\n\n${CHECK.replace('write', 'payment')}`)
+    const pieces = textChanges(
+      `${RULES}\n\n${CHECK}`,
+      `${RULES}\n\n${CHECK.replace('write', 'payment')}`,
+    )
     expect(pieces?.[0]).toEqual({ kind: 'gap' })
     const edited = pieces?.[1]
     expect(edited?.kind).toBe('edited')
-    const changed = edited?.kind === 'edited' ? edited.parts.filter((part) => part.kind !== 'same') : []
+    const changed =
+      edited?.kind === 'edited' ? edited.parts.filter((part) => part.kind !== 'same') : []
     expect(changed).toEqual([
       { kind: 'removed', text: 'write,' },
       { kind: 'added', text: 'payment,' },

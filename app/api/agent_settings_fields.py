@@ -573,9 +573,7 @@ def _token_cap_plan(requested: Any, current: Any, agent: dict[str, Any]) -> int 
 def _token_cap_apply(agent: dict[str, Any], value: int | None, ctx: Ctx) -> None:
     from app.api.agents_admin import UpdateAgentRequest, update_agent
 
-    asyncio.run(
-        update_agent(str(agent["id"]), UpdateAgentRequest(token_budget_monthly=value), ctx.owner, ctx.conn)
-    )
+    asyncio.run(update_agent(str(agent["id"]), UpdateAgentRequest(token_budget_monthly=value), ctx.owner, ctx.conn))
 
 
 def _token_cap_raised(new: Any, old: Any) -> bool:
