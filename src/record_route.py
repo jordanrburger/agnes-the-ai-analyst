@@ -45,6 +45,7 @@ MIN_NAME_LENGTH = 2
 MAX_SKILL_BYTES = 1_000_000
 STORE_PAGE = 500
 REVIEW_LIMIT = 200
+PURGING_REFUSALS = frozenset({"access_policy_attached", "internal_table"})
 _LETTER_OR_DIGIT = re.compile(r"[^\W_]")
 
 
@@ -188,8 +189,13 @@ def _collect_organisations() -> Collected:
     if not organisations_enabled():
         return Collected(skipped=True)
     config = list_config()
-    if config is None or list_table_refusal(config.table, table_registry_repo().get(config.table)) is not None:
+    if config is None:
+        return Collected()
+    refusal = list_table_refusal(config.table, table_registry_repo().get(config.table))
+    if refusal in PURGING_REFUSALS:
         return Collected(purge=True)
+    if refusal is not None:
+        return Collected()
     collected = Collected()
     for row_id, name in list_rows(config):
         if not row_id or row_id.startswith("graph:"):

@@ -977,7 +977,9 @@ reader's rule), the table has no `access_policy_sql` and isn't internal, and not
 Answering as one collection keeps a list of any size clear of `MAX_READABLE_ANCHORS`. The same three conditions are
 checked when the setting is saved (`422 organisation_list_<reason>`), by the writer on every anchor and by the sweep:
 while a policy is attached the reader hides every list-made name at once and the next sweep deletes every anchor,
-past the delete share (`list_refused`). Until then a node a readable skill or memory item mentions stays reachable
+past the delete share (`list_refused`); so does an internal table. Only those two pass the guard: a list that is
+unregistered or no longer named hides at once too, but its anchors go only within the usual share, and a list that
+can't be read stops the kind with nothing deleted. Until then a node a readable skill or memory item mentions stays reachable
 as an unnamed endpoint, as a table's does. A citation opens the list table's catalog page, never a row.
 
 A skill's or memory item's text, and a memory item's `entities`, link to a row only when exactly one row matches

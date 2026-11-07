@@ -446,3 +446,52 @@ def test_a_bare_node_never_shows_its_row_id_as_a_name(repo):
     summary = repo.file_graph_summary(_scope(READER), file_id, corpus_id=corpus_id)
     assert bare in str(summary)
     assert "acct-0009" not in str(summary)
+
+
+def test_only_a_policy_or_an_internal_table_passes_the_delete_guard(repo, monkeypatch):
+    from src.repositories import table_registry_repo
+
+    _on()
+    _list([(f"acct-{n:04d}", f"Partner Number {n}", n) for n in range(10)])
+    _sweep()
+
+    def broken(_config):
+        raise RuntimeError("warehouse down")
+
+    with monkeypatch.context() as patched:
+        patched.setattr("src.record_route.list_rows", broken)
+        assert _sweep()["organisation"]["status"] == "error"
+    assert len(_anchors().anchor_hashes("organisation")) == 10
+
+    _on(table="no_such_table")
+    assert _sweep()["organisation"]["status"] == "stopped_large_delete"
+    _on()
+    table_registry_repo().unregister(LIST)
+    assert _sweep()["organisation"]["status"] == "stopped_large_delete"
+    assert len(_anchors().anchor_hashes("organisation")) == 10
+    _list([(f"acct-{n:04d}", f"Partner Number {n}", n) for n in range(10)])
+    _policy()
+    assert _sweep()["organisation"]["status"] == "list_refused"
+    assert _anchors().anchor_hashes("organisation") == {}
+
+
+def test_switched_off_records_keep_admins_on_the_slow_path_until_removed(repo):
+    from src.record_route import RecordSwitchOn, remove_records
+
+    _seed(repo)
+    assert _scope(ADMIN, is_admin=True).anchors.reads.every_kind_all is False
+    with pytest.raises(RecordSwitchOn):
+        remove_records("organisation")
+    assert len(_anchors().anchor_hashes("organisation")) == 4
+
+    _on(organisations=False)
+    assert _named(_organisations(repo, READER)) == []
+    assert _scope(ADMIN, is_admin=True).anchors.reads.every_kind_all is False
+    assert remove_records("organisation")["anchors_removed"] == 4
+    with _engine().connect() as conn:
+        assert conn.execute(sa.text("SELECT count(*) FROM claims WHERE corpus_id = 'anchor_organisation'")).scalar() == 0
+    assert remove_records("organisation")["anchors_removed"] == 0
+
+    _on()
+    assert _sweep()["organisation"]["created"] == 4
+    assert len(_organisations(repo, READER)) == 4
