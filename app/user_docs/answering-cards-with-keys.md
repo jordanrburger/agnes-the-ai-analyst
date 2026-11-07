@@ -17,6 +17,9 @@ or any letter, starts your own answer in the "Something else" box; **Enter** sen
 takes you back to the options. **Esc** on the card, or **Skip, you choose**, sends the answers you
 have given so far and lets the agent choose the rest.
 
+The agent asks only when your answer changes the result; otherwise it picks the likely reading and
+says what it assumed. It offers at most three options, the one it recommends first.
+
 **An approval.** Press **1** to allow it and **Esc** to deny it. Most approvals also offer
 **Allow for this chat** on **2**: the agent may then repeat this exact action in this chat without
 asking, and **3** denies. It is not offered for a plan, for a delete or another action that cannot

@@ -406,9 +406,10 @@ SWITCHES: tuple[Switch, ...] = (
             "keys choose an option or decide (1 allow, 2 deny; where an approval offers Allow for this chat, 2 "
             "allows this exact action again in this chat and 3 denies; never while approval levels decide), Enter "
             "continues, Esc is the safe answer (skip the question, deny the action), and after the last choice focus "
-            "goes to the next open card or back to the "
-            "message box. The card does not take focus from a message box that already holds text. Off: the "
-            "cards behave as before."
+            "goes to the next open card or back to the message box. The card does not take focus from a message box "
+            "that already holds text. The workspace prompt gets a section on when to ask (only when the reading "
+            "changes the result), offering at most 3 described options with the best first, and plans of at most 5 "
+            "steps with a time estimate. Off: the cards and the prompt behave as before."
         ),
     ),
     Switch(
