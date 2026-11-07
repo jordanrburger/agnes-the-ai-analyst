@@ -531,7 +531,7 @@ Ticked only once React /chat renders it through her patterns on AIKit (agreed on
 
 ## Not ported (decided)
 
-- [ ] "Allow for session" approval button (decided: removed in #4196; history still labels old `allow_session` decisions)
+- [ ] "Allow for session" approval button (decided: removed in #4196; history still labels old `allow_session` decisions). Back behind `quick_choices` as "… and don't ask again in this chat" (TEAG-1523), offered only when the request frame allows it (`allow_session !== false`, never on a plan)
 - [ ] Approval expiry countdown (decided: deferred)
 - [ ] Separate Stop button (decided: replaced by the design system's single send/stop button)
 - [ ] IME Enter guard (decided: dropped)

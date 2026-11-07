@@ -509,6 +509,19 @@ def test_only_a_persons_allow_on_a_critical_card_lets_the_server_through(
     asyncio.run(_run())
 
 
+def test_approval_levels_never_offer_or_honour_allow_for_this_chat(manager, approvals, levels):
+    levels.update(owner=False)
+
+    async def _run():
+        live = await _web_live(manager)
+        await _pump_one_frame(manager, live, _mcp_approval_frame(), expect_decision=False)
+        assert live.pending_approvals["appr-1"]["allow_session"] is False
+        await manager.deliver_approval_decision(live.chat_id, "appr-1", "allow_session", by_person=True)
+        assert [d["decision"] for d in _approval_decisions_written(live.handle)] == ["allow"]
+
+    asyncio.run(_run())
+
+
 @pytest.mark.parametrize(
     "level,human,owner,frame,allowed",
     [
