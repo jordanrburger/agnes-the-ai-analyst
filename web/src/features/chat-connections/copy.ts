@@ -29,12 +29,12 @@ export const cardDetail = (card: ConnectionCard): string => {
     case 'ready':
       return `${agentName(card)} can use it.`
     case 'request_access':
-      return 'An admin limited it to other groups. Ask them for access in one click.'
+      return 'An admin limited it to other groups.'
     case 'requested':
       return 'An admin decides in their Inbox. You get a notice when they do.'
     case 'not_registered':
       return card.admin
         ? 'Add it in MCP sources, then come back to this chat.'
-        : 'Only an admin can add a new service.'
+        : 'Only an admin can add a new connection.'
   }
 }

@@ -1,7 +1,7 @@
 import { Button, ButtonInline, Card } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
-import { AppLink, KindTile } from '../../patterns'
+import { useRef, useState } from 'react'
+import { AppLink, KindTile, Note } from '../../patterns'
 import { sameOriginParent } from '../chat/railBridge'
 import { connectionCardKey, type ChatConnectionsClient, type ConnectionCard } from './api'
 import { cardDetail, cardTitle } from './copy'
@@ -45,10 +45,13 @@ export const ConnectionOfferCard = ({
   const [error, setError] = useState(() => (signInFailed(card.source_id) ? SIGN_IN_FAILED : ''))
   const [undoable, setUndoable] = useState(() => justConnected(card.source_id))
 
+  const retry = useRef<() => void>(() => openConnect(card.href ?? ''))
+
   const run = (
     work: () => Promise<ConnectionCard | null>,
     afterwards?: (next: ConnectionCard) => void,
   ) => {
+    retry.current = () => run(work, afterwards)
     setBusy(true)
     setError('')
     work().then(
@@ -83,8 +86,35 @@ export const ConnectionOfferCard = ({
       return null
     })
 
+  const action =
+    current.kind === 'connect' && current.href && current.redirect ? (
+      <Button size="small" disabled={busy} onClick={() => openConnect(current.href ?? '')}>
+        Connect {current.name}
+      </Button>
+    ) : current.kind === 'connect' && current.href ? (
+      <AppLink href={current.href} external className="tw:text-sm">
+        Add your token
+      </AppLink>
+    ) : current.kind === 'attach' ? (
+      <Button size="small" disabled={busy} onClick={attach}>
+        Use in {current.agent_name ?? 'this agent'}
+      </Button>
+    ) : current.kind === 'ready' && undoable ? (
+      <ButtonInline color="link" disabled={busy} onClick={undo}>
+        Undo
+      </ButtonInline>
+    ) : current.kind === 'request_access' ? (
+      <Button size="small" disabled={busy} onClick={ask}>
+        Ask an admin for access
+      </Button>
+    ) : current.kind === 'not_registered' && current.admin && current.href ? (
+      <AppLink href={current.href} external className="tw:text-sm">
+        Open MCP sources
+      </AppLink>
+    ) : null
+
   return (
-    <section aria-label={`Connection: ${current.name}`}>
+    <section aria-label={`Connection: ${current.name}`} className="tw:flex tw:flex-col tw:gap-2">
       <Card
         bordered
         padding="small"
@@ -95,46 +125,19 @@ export const ConnectionOfferCard = ({
           <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-0.5">
             <span className="tw:text-sm tw:font-medium tw:wrap-anywhere">{cardTitle(current)}</span>
             <span className="tw:text-sm tw:text-muted-foreground">{cardDetail(current)}</span>
-            {error && (
-              <span role="status" className="tw:text-sm">
-                {error}
-              </span>
-            )}
           </div>
         </div>
-        <div className="tw:flex tw:items-center tw:gap-3">
-          {current.kind === 'connect' && current.href && current.redirect && (
-            <Button size="small" disabled={busy} onClick={() => openConnect(current.href ?? '')}>
-              Connect {current.name}
-            </Button>
-          )}
-          {current.kind === 'connect' && current.href && !current.redirect && (
-            <AppLink href={current.href} external className="tw:text-sm">
-              Add your token
-            </AppLink>
-          )}
-          {current.kind === 'attach' && (
-            <Button size="small" disabled={busy} onClick={attach}>
-              Use in {current.agent_name ?? 'this agent'}
-            </Button>
-          )}
-          {current.kind === 'ready' && undoable && (
-            <ButtonInline color="link" disabled={busy} onClick={undo}>
-              Undo
-            </ButtonInline>
-          )}
-          {current.kind === 'request_access' && (
-            <Button size="small" disabled={busy} onClick={ask}>
-              Ask an admin for access
-            </Button>
-          )}
-          {current.kind === 'not_registered' && current.admin && current.href && (
-            <AppLink href={current.href} external className="tw:text-sm">
-              Open MCP sources
-            </AppLink>
-          )}
-        </div>
+        {action && <div className="tw:flex tw:items-center tw:gap-3">{action}</div>}
       </Card>
+      {error && (
+        <Note
+          tone="neutral"
+          icon="danger"
+          actions={[{ label: 'Retry', onClick: () => retry.current() }]}
+        >
+          {error}
+        </Note>
+      )}
     </section>
   )
 }
