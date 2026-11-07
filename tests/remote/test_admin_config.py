@@ -261,6 +261,7 @@ SWEEP: dict[str, SweptFlag] = {
     "chat_tool_search": SweptFlag(("features", "chat_tool_search")),
     "activity_skills": SweptFlag(("features", "activity_skills")),
     "everyone_plugins_automatic": SweptFlag(("features", "everyone_plugins_automatic")),
+    "slack_rich_replies": SweptFlag(("features", "slack_rich_replies")),
     "agent_memory_capture": SweptFlag(("features", "agent_memory_capture"), inert_while_off=("corporate_memory_v2",)),
     "agent_panel": SweptFlag(
         ("features", "agent_panel_enabled"),
@@ -465,6 +466,7 @@ SWEEP: dict[str, SweptFlag] = {
         (StatusProbe("admin", "/api/admin/data-requests", (404,), (200,)),),
     ),
     "table_retirement": SweptFlag(("features", "table_retirement")),
+    "quick_choices": SweptFlag(("features", "quick_choices")),
     "short_answers": SweptFlag(("features", "short_answers")),
     "answer_card": SweptFlag(("features", "answer_card")),
     "inline_agent_output": SweptFlag(("features", "inline_agent_output")),
@@ -543,6 +545,10 @@ SWEEP: dict[str, SweptFlag] = {
     "graph_source_anchors_document_mode": SweptFlag(("graph", "source_anchors_document_mode")),
     "graph_record_skills_memory": SweptFlag(("graph", "record_skills_memory")),
     "artifact_watch_manager_events": SweptFlag(("features", "artifact_watch_manager_events")),
+    "chat_llm_gateway": SweptFlag(
+        ("features", "chat_llm_gateway_enabled"),
+        (StatusProbe("admin", "/api/admin/ai/chat-gateway/key", (404,), (200,), off_code="chat_llm_gateway_disabled"),),
+    ),
 }
 
 

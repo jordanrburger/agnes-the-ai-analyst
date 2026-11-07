@@ -144,7 +144,14 @@ class TestDataAppFilesSecretsSmoke:
 
 
 class TestAiProviderKeySmoke:
-    def test_round_trip_never_echoes_the_value(self, seeded_app_both, monkeypatch):
+    @pytest.mark.parametrize(
+        ("flag", "path"),
+        [
+            ("llm_model_routing_enabled", "/api/admin/ai/providers/gw/key"),
+            ("chat_llm_gateway_enabled", "/api/admin/ai/chat-gateway/key"),
+        ],
+    )
+    def test_round_trip_never_echoes_the_value(self, seeded_app_both, monkeypatch, flag, path):
         from cryptography.fernet import Fernet
 
         from app.secrets_vault import _reset_ephemeral_key_for_tests
@@ -153,9 +160,9 @@ class TestAiProviderKeySmoke:
         _reset_ephemeral_key_for_tests()
         try:
             c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
-            routing_on = {"sections": {"features": {"llm_model_routing_enabled": True}}}
-            assert c.post("/api/admin/server-config", json=routing_on, headers=h).status_code == 200
-            path = "/api/admin/ai/providers/gw/key"
+            assert c.get(path, headers=h).status_code == 404
+            switch_on = {"sections": {"features": {flag: True}}}
+            assert c.post("/api/admin/server-config", json=switch_on, headers=h).status_code == 200
             assert c.put(path, json={"value": "sk-gw-sensitive-value"}, headers=h).status_code == 204
             r = c.get(path, headers=h)
             assert r.status_code == 200, r.text

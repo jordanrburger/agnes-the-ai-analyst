@@ -159,6 +159,12 @@ def _gate_plain_approval_cards() -> bool:
     return enabled()
 
 
+def _gate_quick_choices() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("quick_choices"))
+
+
 def _gate_approval_levels() -> bool:
     from app.chat.approval_level import enabled
 
@@ -445,6 +451,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "approval_levels": _gate_approval_levels,
     "chat_artifact_sharing": _gate_chat_artifact_sharing,
     "plain_approval_cards": _gate_plain_approval_cards,
+    "quick_choices": _gate_quick_choices,
     "push_notifications": _gate_push_notifications,
     "semantic_annotations": _gate_semantic_annotations,
     "company_decisions": _gate_company_decisions,

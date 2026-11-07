@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, model_validator
 from sqlalchemy import exc as sa_exc
 from starlette.types import Message
 from starlette.websockets import WebSocketState
@@ -34,6 +34,7 @@ from app.api.chat_models import (
     ChatSkillsCatalog,
     ChatSuggestions,
     CreatedSession,
+    FeedbackReason,
     FeedbackRecorded,
     JourneyState,
     MessagesPage,
@@ -73,6 +74,7 @@ from app.chat.artifact_sources import (
     read_uses,
 )
 from app.chat.audit import write_audit
+from app.chat.cant_help import attach_cant_help
 from app.chat.context_clear import ContextClearRefused, builtin_commands
 from app.chat.conversation_link import conversation_url
 from app.chat.document_links import attach_document_urls
@@ -2238,6 +2240,14 @@ class FeedbackBody(BaseModel):
     turn_id: str = Field(min_length=1, max_length=64)
     verdict: Literal["up", "down"]
     comment: str | None = Field(default=None, max_length=2000)
+    reasons: list[FeedbackReason] = Field(default_factory=list, max_length=4)
+
+    @model_validator(mode="after")
+    def _reasons_only_on_down(self) -> FeedbackBody:
+        if self.reasons and self.verdict != "down":
+            raise ValueError("reasons go with a down verdict only")
+        self.reasons = list(dict.fromkeys(self.reasons))
+        return self
 
 
 def _feedback_repo() -> Any:
@@ -2312,18 +2322,22 @@ def submit_feedback(
     if not repo.has_turn(chat_id, body.turn_id):
         raise HTTPException(404, detail="turn not found in this session")
     comment = (body.comment or "").strip() or None
+    from app.switches import switch_value
+
+    reasons = body.reasons if switch_value("quick_choices") else []
     row = feedback_repo.upsert(
         session_id=chat_id,
         turn_id=body.turn_id,
         user_id=user["id"],
         verdict=body.verdict,
         comment=comment,
+        reasons=reasons,
         message_id=None,
     )
     write_audit(
         user_email=user["email"],
         action="chat.feedback",
-        details={"session_id": chat_id, "turn_id": body.turn_id, "verdict": body.verdict},
+        details={"session_id": chat_id, "turn_id": body.turn_id, "verdict": body.verdict, "reasons": reasons},
     )
     product_events.record(
         "chat.answer_rated",
@@ -2341,6 +2355,7 @@ def submit_feedback(
             "turn_id": body.turn_id,
             "verdict": body.verdict,
             "has_comment": comment is not None,
+            "reasons": reasons,
         },
     )
     # Parent the feedback span under the turn's own span context when the
@@ -2362,6 +2377,7 @@ def submit_feedback(
         "turn_id": body.turn_id,
         "verdict": body.verdict,
         "comment": comment,
+        "reasons": reasons,
         "updated_at": row.get("updated_at"),
     }
 
@@ -3509,6 +3525,7 @@ def _message_sources(
         chat_id=getattr(m, "session_id", None),
     ).to_dict()
     attach_card(sources, m.content or "", getattr(m, "created_at", None))
+    attach_cant_help(sources, m.content or "")
     if any(c.get("kind") == "document" for c in sources.get("claims", [])):
         attach_document_urls(sources, user, read_scope_for_request(user))
     attach_record_sources(
@@ -4901,6 +4918,15 @@ async def _deliver_user_msg(
     await _send_answer_frame(ws, chat_id, not_ready)
 
 
+def _approval_change(frame: dict) -> str:
+    from app.switches import switch_value
+
+    change = frame.get("change")
+    if not switch_value("quick_choices"):
+        return ""
+    return change if isinstance(change, str) else ""
+
+
 async def _steer_on_socket(ws: WebSocket, mgr: ChatManager, chat_id: str, email: str, frame: dict) -> None:
     from app.chat.frames import SteerFrame
     from app.chat.steering import SteeringRefused
@@ -5295,7 +5321,12 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                     if isinstance(rid, str) and rid and dec in APPROVAL_DECISIONS:
                         try:
                             await mgr.deliver_approval_decision(
-                                chat_id_v, rid, dec, sender_email=user_email, by_person=by_person
+                                chat_id_v,
+                                rid,
+                                dec,
+                                sender_email=user_email,
+                                by_person=by_person,
+                                change=_approval_change(frame),
                             )
                         except SessionNotFound:
                             pass

@@ -30,7 +30,7 @@ export interface ApprovalView {
 
 export const APPROVAL_RECORD: Readonly<Record<ApprovalDecision, string>> = {
   allow: 'You allowed',
-  allow_session: 'You allowed',
+  allow_session: 'You allowed for this chat',
   deny: 'You declined',
   timeout: 'No answer in time',
   cancelled: 'Not answered',
@@ -40,7 +40,7 @@ export const APPROVAL_RECORD: Readonly<Record<ApprovalDecision, string>> = {
 export const STEP_APPROVAL: Readonly<Record<ApprovalDecision | 'waiting', string>> = {
   waiting: 'waiting for your OK',
   allow: 'approved by you',
-  allow_session: 'approved by you for this session',
+  allow_session: 'approved by you for this chat',
   deny: 'denied by you',
   timeout: 'approval timed out',
   unattended: 'denied — nobody could answer',

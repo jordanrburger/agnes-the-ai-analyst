@@ -18,6 +18,7 @@ import yaml
 from scripts.bench_memory.budget import Budget
 from scripts.bench_memory.cbb_agnes import Driver
 from scripts.bench_memory.cost import GenerationLedger
+from scripts.bench_memory.env import default_base_url
 from scripts.eval.corpus_gen import EVERYONE, load_company, load_jsonl
 from scripts.eval.extraction_score import score_extraction, score_markdown
 from scripts.eval.lock import Lock, LockMismatch, load_lock, tree_digest, verify_lock, write_lock
@@ -119,7 +120,7 @@ class BuildRequest:
     provider: str
     out: Path | None = None
     api_key_env: str | None = None
-    base_url: str = "http://127.0.0.1:8765"
+    base_url: str = default_base_url()
     instance_dir: Path = Path(".bench-runs/instance")
     cache_dir: Path = Path(".eval-cache")
     vertex_project: str | None = None
