@@ -68,7 +68,7 @@ export const ShareChangeCard = ({
           <AppLink href={sharingHref} external className="tw:text-sm">
             Open artifact
           </AppLink>
-          {!undone && change.restorable && (
+          {!undone && change.restorable && failure !== 'changed' && (
             <ButtonInline
               color="link"
               disabled={busy}
