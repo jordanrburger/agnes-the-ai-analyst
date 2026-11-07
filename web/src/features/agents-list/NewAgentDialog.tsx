@@ -51,7 +51,7 @@ export function NewAgentDialog({
     >
       <form onSubmit={submit}>
         <FormGroup>
-          <Label htmlFor={nameId}>Name it</Label>
+          <Label htmlFor={nameId}>Name</Label>
           <TextInput
             id={nameId}
             value={name}

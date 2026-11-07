@@ -1,17 +1,20 @@
 import { TextInput } from '@keboola/design'
-import { useRef, useState, type KeyboardEvent } from 'react'
+import { useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import { OverflowMenu, type OverflowMenuItem } from '../../patterns'
-import { StatusMark } from '../../patterns/StatusMark'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
-import { AgentRow } from './AgentRow'
+import { ListRow } from '../../patterns/ListRow'
+import { StatusMark } from '../../patterns/StatusMark'
+import { agentListHref } from './AgentRow'
 import { needsYouMark } from './activity'
-import { agentDisplayName, type AgentIndexRow } from './model'
+import { agentDisplayName, agentStatus, faceState, type AgentIndexRow } from './model'
+
+const plainClick = (e: MouseEvent) =>
+  !(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0)
 
 export interface SimpleAgentRowProps {
   agent: AgentIndexRow
   brand: string
   open: boolean
-  focusable: boolean
   renaming: boolean
   menu: OverflowMenuItem[]
   onOpen: (agent: AgentIndexRow) => void
@@ -71,7 +74,6 @@ export function SimpleAgentRow({
   agent,
   brand,
   open,
-  focusable,
   renaming,
   menu,
   onOpen,
@@ -80,27 +82,33 @@ export function SimpleAgentRow({
 }: SimpleAgentRowProps) {
   if (renaming)
     return <RenameField agent={agent} brand={brand} onRename={onRename} onDone={onRenameDone} />
+  const name = agentDisplayName(agent, brand)
   const mark = needsYouMark(agent)
   return (
-    <div className="agents-simple__item" data-open={open || undefined}>
-      <AgentRow
-        agent={agent}
-        brand={brand}
-        open={open}
-        focusable={focusable}
-        calm
-        end={mark ? <StatusMark tone={mark.tone} label={mark.label} compact bare /> : null}
-        onOpen={onOpen}
-      />
-      {menu.length > 0 ? (
-        <span className="agents-simple__menu">
-          <OverflowMenu
-            label={`More for ${agentDisplayName(agent, brand)}`}
-            items={menu}
-            variant="invisible"
-          />
-        </span>
-      ) : null}
-    </div>
+    <ListRow
+      href={agentListHref(agent.id)}
+      selected={open}
+      data-agent-row={agent.id}
+      clamp={1}
+      mark={
+        <AgentAvatar
+          seed={agent.id}
+          size={28}
+          state={faceState(agentStatus(agent))}
+          look={agent.avatar}
+        />
+      }
+      title={name}
+      trailing={mark ? <StatusMark tone={mark.tone} label={mark.label} compact /> : undefined}
+      action={
+        menu.length > 0 ? <OverflowMenu label={`More for ${name}`} items={menu} /> : undefined
+      }
+      actionReveal="hover"
+      onClick={(e: MouseEvent<HTMLAnchorElement>) => {
+        if (!plainClick(e)) return
+        e.preventDefault()
+        onOpen(agent)
+      }}
+    />
   )
 }

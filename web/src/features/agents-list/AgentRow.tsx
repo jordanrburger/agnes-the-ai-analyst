@@ -38,7 +38,6 @@ export function AgentRow({
   open,
   focusable,
   quiet = false,
-  calm = false,
   end,
   onOpen,
 }: {
@@ -47,7 +46,6 @@ export function AgentRow({
   open: boolean
   focusable: boolean
   quiet?: boolean
-  calm?: boolean
   end?: ReactNode
   onOpen: (agent: AgentIndexRow) => void
 }) {
@@ -86,7 +84,7 @@ export function AgentRow({
         seed={agent.id}
         kind={agent.is_default ? 'default' : gone ? 'gone' : 'named'}
         size={lookNext ? 28 : 24}
-        state={lookNext || calm ? faceState(status) : status.avatar}
+        state={lookNext ? faceState(status) : status.avatar}
         look={agent.avatar}
         flat={isUnpublished(agent) || gone}
         outline={isUnpublished(agent) && !gone}

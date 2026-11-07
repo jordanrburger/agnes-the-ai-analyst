@@ -602,6 +602,7 @@ function AgentsRoute() {
   }
   const create = useMutation({
     mutationFn: (name: string) => client.create(name),
+    meta: { success: 'Agent created.' },
     onSuccess: async (created) => {
       setNaming(false)
       await queryClient.invalidateQueries({ queryKey: QUERY_KEY })
@@ -611,6 +612,7 @@ function AgentsRoute() {
   const rename = useMutation({
     mutationFn: ({ agent, name }: { agent: AgentIndexRow; name: string }) =>
       client.rename(agent.id, name),
+    meta: { success: 'Agent renamed.' },
     onMutate: ({ agent, name }) => {
       queryClient.setQueryData(QUERY_KEY, (old: typeof index.data) =>
         old
@@ -1169,6 +1171,8 @@ function AgentsRoute() {
       openId={openAgent?.id ?? openId}
       state={listState}
       notices={notices}
+      term={search.q ?? ''}
+      onTerm={(q) => setSearch({ q: q || undefined })}
       menuFor={simpleMenuFor}
       onRetry={() => void index.refetch()}
       onNew={startNew}

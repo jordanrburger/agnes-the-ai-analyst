@@ -7080,6 +7080,10 @@ button.resource-chip:active {
   padding-inline-end: 32px;
 }
 
+.list-row[data-action-reveal] .list-row__end {
+  margin-inline-end: 28px;
+}
+
 .list-row[data-action-reveal] .list-row__action {
   top: 50%;
   right: 2px;

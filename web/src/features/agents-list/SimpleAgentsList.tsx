@@ -1,6 +1,6 @@
 import { Button, Tooltip } from '@keboola/design'
 import { PlusIcon } from '@keboola/design/icons'
-import { useState, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { StateView, type OverflowMenuItem } from '../../patterns'
 import { ListPaneHeader } from '../../patterns/ListPaneHeader'
 import { QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
@@ -18,6 +18,8 @@ export interface SimpleAgentsListProps {
   openId: string | undefined
   state: 'loading' | 'failed' | 'ready'
   notices: ReactNode
+  term: string
+  onTerm: (term: string) => void
   menuFor: (agent: AgentIndexRow) => OverflowMenuItem[]
   onRetry: () => void
   onNew: () => void
@@ -34,6 +36,8 @@ export function SimpleAgentsList({
   openId,
   state,
   notices,
+  term,
+  onTerm,
   menuFor,
   onRetry,
   onNew,
@@ -43,11 +47,42 @@ export function SimpleAgentsList({
   onRenameDone,
 }: SimpleAgentsListProps) {
   const phone = useNarrow(PHONE_QUERY)
-  const [term, setTerm] = useState('')
   const searchable = agents.length > QUICK_FILTER_THRESHOLD
   const shown = searchable ? agents.filter((a) => matchesAgent(a, term, brand)) : agents
-  const firstId = agnes?.id ?? shown[0]?.id
-  const focusId = [agnes, ...shown].some((a) => a?.id === openId) ? openId : firstId
+  const newAgent = (
+    <Button type="button" variant="secondary" onClick={onNew}>
+      New agent
+    </Button>
+  )
+
+  const rows = () => {
+    if (shown.length > 0)
+      return (
+        <section className="agents-simple__list" aria-label="Your agents">
+          {shown.map((agent) => (
+            <SimpleAgentRow
+              key={agent.id}
+              agent={agent}
+              brand={brand}
+              open={agent.id === openId}
+              renaming={agent.id === renamingId}
+              menu={menuFor(agent)}
+              onOpen={onOpen}
+              onRename={onRename}
+              onRenameDone={onRenameDone}
+            />
+          ))}
+        </section>
+      )
+    if (searchable && term) return <NoMatches term={term} onClear={() => onTerm('')} />
+    return (
+      <StateView
+        state="empty"
+        message="Agents you make show up here. Name one and tell it what to do."
+        action={newAgent}
+      />
+    )
+  }
 
   const body = () => {
     if (state === 'loading') return <StateView state="loading" message="Loading your agents…" />
@@ -66,33 +101,9 @@ export function SimpleAgentsList({
     return (
       <>
         {agnes ? (
-          <AgnesRow
-            agent={agnes}
-            brand={brand}
-            open={agnes.id === openId}
-            focusable={agnes.id === focusId}
-            onOpen={onOpen}
-          />
+          <AgnesRow agent={agnes} brand={brand} open={agnes.id === openId} onOpen={onOpen} />
         ) : null}
-        {shown.length === 0 && term ? <NoMatches term={term} onClear={() => setTerm('')} /> : null}
-        {shown.length > 0 ? (
-          <section className="agents-simple__list" aria-label="Your agents">
-            {shown.map((agent) => (
-              <SimpleAgentRow
-                key={agent.id}
-                agent={agent}
-                brand={brand}
-                open={agent.id === openId}
-                focusable={agent.id === focusId}
-                renaming={agent.id === renamingId}
-                menu={menuFor(agent)}
-                onOpen={onOpen}
-                onRename={onRename}
-                onRenameDone={onRenameDone}
-              />
-            ))}
-          </section>
-        ) : null}
+        {rows()}
       </>
     )
   }
@@ -121,7 +132,7 @@ export function SimpleAgentsList({
                 label: 'Search agents',
                 placeholder: 'Search agents…',
                 value: term,
-                onChange: setTerm,
+                onChange: onTerm,
               }
             : undefined
         }
