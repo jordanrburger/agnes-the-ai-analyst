@@ -42,3 +42,36 @@ export const approvalChoice = (key: QuickKey | null): ApprovalChoice | null => {
   if (key.digit === 2) return 'deny'
   return null
 }
+
+export type PlanChoice = 'start' | 'change' | 'cancel'
+
+export const planChoice = (key: QuickKey | null): PlanChoice | null => {
+  if (key === null) return null
+  if (key.kind === 'escape') return 'cancel'
+  if (key.kind !== 'digit') return null
+  return key.digit === 1 ? 'start' : key.digit === 2 ? 'change' : key.digit === 3 ? 'cancel' : null
+}
+
+export type ClarifyAction =
+  | { kind: 'pick'; index: number }
+  | { kind: 'own' }
+  | { kind: 'next' }
+  | { kind: 'skip' }
+  | { kind: 'back-to-card' }
+
+export const clarifyAction = (key: QuickKey | null, optionCount: number): ClarifyAction | null => {
+  if (key === null) return null
+  if (key.kind === 'escape') return key.fromField ? { kind: 'back-to-card' } : { kind: 'skip' }
+  if (key.kind === 'enter') return { kind: 'next' }
+  if (key.digit <= optionCount) return { kind: 'pick', index: key.digit - 1 }
+  return key.digit === optionCount + 1 ? { kind: 'own' } : null
+}
+
+export const startsOwnAnswer = (event: QuickKeyEvent) =>
+  quickKey(event) === null &&
+  event.key.length === 1 &&
+  event.key !== ' ' &&
+  !event.altKey &&
+  !event.ctrlKey &&
+  !event.metaKey &&
+  !isField(event.target)

@@ -10142,6 +10142,7 @@ class ChatManager:
         sender_email: str | None = None,
         action_run: bool = False,
         by_person: bool = False,
+        change: str = "",
     ) -> Delivery:
         """Route a user's approval decision to ``chat_id``'s runner.
 
@@ -10167,6 +10168,7 @@ class ChatManager:
         """
         if decision not in APPROVAL_DECISIONS:
             decision = "deny"
+        change = change.strip()[: runner.PLAN_CHANGE_MAX_CHARS] if decision == "deny" else ""
         if not action_run and await self._is_action_chat(chat_id):
             return Delivery(DeliveryOutcome.FAILED, "action_mode_approval_via_run")
         if action_run and decision == "allow_session":
@@ -10183,7 +10185,7 @@ class ChatManager:
         write_audit(
             user_email=sender_email or "",
             action="chat.approval_decision",
-            details={"session_id": chat_id, "request_id": request_id, "decision": decision},
+            details={"session_id": chat_id, "request_id": request_id, "decision": decision, "change": bool(change)},
         )
         live = self._live.get(chat_id)
         if live is not None and live.handle is not None:
@@ -10200,7 +10202,7 @@ class ChatManager:
                 # B5c: an AFFIRMATIVE continuation of a companion turn is
                 # gated like the turn itself; a deny always lands.
                 return Delivery(DeliveryOutcome.FAILED, "companion_access_revoked")
-            ok = await self._deliver_person_decision(live, request_id, decision, by_person=by_person)
+            ok = await self._deliver_person_decision(live, request_id, decision, by_person=by_person, change=change)
             return Delivery(DeliveryOutcome.ACCEPTED_LOCAL if ok else DeliveryOutcome.FAILED)
         # No local runner. Forward over the inbound control stream ONLY if
         # another gateway positively owns the session (mirror the kill/cancel
@@ -10223,6 +10225,7 @@ class ChatManager:
                         "decision": decision,
                         "sender": sender_email or "",
                         "by_person": by_person,
+                        "change": change,
                     },
                 )
             except inbound.InboundPublishFailed:
@@ -11001,10 +11004,10 @@ class ChatManager:
             frame["allow_session"] = False
 
     async def _deliver_person_decision(
-        self, live: LiveSession, request_id: str, decision: str, *, by_person: bool
+        self, live: LiveSession, request_id: str, decision: str, *, by_person: bool, change: str = ""
     ) -> bool:
         if request_id not in live.critical_approvals:
-            return await self._deliver_local_approval(live, request_id, decision)
+            return await self._deliver_local_approval(live, request_id, decision, change=change)
         decision = "allow" if decision == "allow_session" else decision
         async with live.critical_lock:
             consents = (
@@ -11016,7 +11019,7 @@ class ChatManager:
             if consents:
                 live.critical_consents.add(request_id)
                 await asyncio.to_thread(critical_actions.grant_person_ok, live.chat_id, str(_executing_turn_id(live)))
-            delivered = await self._deliver_local_approval(live, request_id, decision)
+            delivered = await self._deliver_local_approval(live, request_id, decision, change=change)
             if consents and not delivered:
                 live.critical_consents.discard(request_id)
                 await asyncio.to_thread(critical_actions.take_person_ok, live.chat_id, str(_executing_turn_id(live)))
@@ -11128,7 +11131,9 @@ class ChatManager:
             logger.warning("approval level check failed for session %s", live.chat_id, exc_info=True)
             return None
 
-    async def _deliver_local_approval(self, live: LiveSession, request_id: str, decision: str) -> bool:
+    async def _deliver_local_approval(
+        self, live: LiveSession, request_id: str, decision: str, *, change: str = ""
+    ) -> bool:
         """Write one ``approval_decision`` frame to the runner's stdin.
 
         Returns whether the write reached the pipe. It used to swallow the
@@ -11142,7 +11147,10 @@ class ChatManager:
             # Defence in depth for the forwarded path (the publisher already
             # downgraded it — see `deliver_approval_decision`).
             decision = "allow"
-        payload = json.dumps({"type": "approval_decision", "request_id": request_id, "decision": decision}) + "\n"
+        frame = {"type": "approval_decision", "request_id": request_id, "decision": decision}
+        if change and decision == "deny":
+            frame["change"] = change
+        payload = json.dumps(frame) + "\n"
 
         async def _write() -> None:
             async with live._stdin_lock:
@@ -12001,6 +12009,7 @@ class ChatManager:
                                             str(entry.get("request_id", "")),
                                             fwd_decision,
                                             by_person=entry.get("by_person") is True,
+                                            change=str(entry.get("change") or ""),
                                         )
                                 except Exception:
                                     logger.exception("inbound consumer: approval delivery failed for %s", chat_id)
