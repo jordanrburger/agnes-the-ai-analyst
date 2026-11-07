@@ -72,7 +72,7 @@ export const basedOnTags = (card: AnswerCardData, chooser: string): CardTag[] =>
 ]
 
 export const CITE_PREFIX = '#answer-source-'
-const SOURCE_MARKER = /[ \t]*\[source:\s*([^\]\n]+)\]/gi
+const SOURCE_MARKER = /[ \t]*\[source:\s*([^\]\n]+)\][ \t]*$/gim
 
 export interface LinkedSources {
   markdown: string

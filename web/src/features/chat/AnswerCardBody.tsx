@@ -21,8 +21,9 @@ export const AnswerCardBody = ({
   citations: Citations | undefined
   anchor: string
 }) => {
-  const split = splitHeadline(text)
-  const { markdown: body, cited } = linkBulletSources(split ? split.rest : text, claims)
+  const { markdown: linked, cited } = linkBulletSources(text, claims)
+  const split = splitHeadline(linked)
+  const body = split ? split.rest : linked
   const openSource = (event: MouseEvent<HTMLDivElement>) => {
     const link = event.target instanceof Element ? event.target.closest('a') : null
     const href = link?.getAttribute('href') ?? ''

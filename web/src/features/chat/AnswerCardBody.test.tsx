@@ -37,6 +37,7 @@ describe('AnswerCardBody', () => {
     const tile = screen.getByRole('article')
     expect(within(tile).getByText('€4.82M')).toBeInTheDocument()
     expect(screen.getAllByRole('listitem')).toHaveLength(2)
+    expect(screen.queryByText(/\[source:/)).not.toBeInTheDocument()
     const basedOn = screen.getByRole('region', { name: 'Based on' })
     expect(within(basedOn).getByText(/EU only/)).toBeInTheDocument()
     expect(within(basedOn).getByText(/without intercompany/)).toBeInTheDocument()
