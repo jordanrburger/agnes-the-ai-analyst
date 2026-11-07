@@ -1,9 +1,8 @@
 import { FormGroup, Label, TextInput } from '@keboola/design'
 import { useState } from 'react'
-import { formatNumber } from '../../patterns/numberFormat'
 import { parseTokenCap } from './model'
 
-const shown = (cap: number | null) => (cap === null ? '' : formatNumber(cap))
+const shown = (cap: number | null) => (cap === null ? '' : String(cap))
 
 export function TokenCapField({
   cap,
@@ -15,16 +14,20 @@ export function TokenCapField({
   onSave: (cap: number | null) => Promise<unknown>
 }) {
   const [draft, setDraft] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
   const parsed = draft === null ? null : parseTokenCap(draft)
   const commit = () => {
     if (!parsed?.ok || parsed.value === cap) {
       if (parsed?.ok) setDraft(null)
       return
     }
-    void onSave(parsed.value).then(
-      () => setDraft(null),
-      () => undefined,
-    )
+    setSaving(true)
+    void onSave(parsed.value)
+      .then(
+        () => setDraft(null),
+        () => undefined,
+      )
+      .finally(() => setSaving(false))
   }
   return (
     <FormGroup>
@@ -35,7 +38,7 @@ export function TokenCapField({
         placeholder="No cap"
         value={draft ?? shown(cap)}
         state={parsed && !parsed.ok ? 'error' : undefined}
-        disabled={disabled}
+        disabled={disabled || saving}
         onValueChange={setDraft}
         onValueBlur={commit}
         onKeyDown={(event) => {

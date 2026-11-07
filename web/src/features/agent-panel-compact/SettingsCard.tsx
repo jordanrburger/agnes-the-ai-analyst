@@ -4,6 +4,7 @@ import { Button } from '@keboola/design'
 import { AppLink, ReadMore } from '../../patterns'
 import { builderHref, isRecipient, type AgentIndexRow } from '../agents-list/model'
 import type { CompactPanelApi } from './api'
+import { BoundInstructions } from './BoundInstructions'
 import { CardFailed } from './CardFailed'
 import { InstructionsField } from './InstructionsField'
 import { PanelCard } from './PanelCard'
@@ -34,10 +35,14 @@ export function SettingsCard({ agent, api }: { agent: AgentIndexRow; api: Compac
     <PanelCard card="settings" title="Settings">
       {canEdit ? (
         <div className="agent-panel-compact__fields" key={revision}>
-          <InstructionsField
-            instructions={current.instructions}
-            onSave={(instructions) => save('instructions', { ...current, instructions })}
-          />
+          {current.boundPath ? (
+            <BoundInstructions instructions={current.instructions} path={current.boundPath} />
+          ) : (
+            <InstructionsField
+              instructions={current.instructions}
+              onSave={(instructions) => save('instructions', { ...current, instructions })}
+            />
+          )}
           <TokenCapField
             cap={current.tokenCap}
             disabled={false}

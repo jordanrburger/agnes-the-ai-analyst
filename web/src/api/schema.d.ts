@@ -160195,7 +160195,7 @@ export interface operations {
                 /** @description Only this mandate */
                 mandate_id?: string | null;
                 limit?: number;
-                /** @description Add `settled_usd`, `pending_usd` and `remaining_usd` to your own mandates */
+                /** @description Add `settled_usd`, `pending_usd` and `remaining_usd` to your own mandates; only while the `compact_agent_panel` switch is on */
                 usage?: boolean;
             };
             header?: {

@@ -1,3 +1,4 @@
+import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { SidePanel, StateView } from '../../patterns'
 import type { HandoffsApi } from '../agent-handoffs/api'
@@ -84,6 +85,28 @@ export function CompactAgentPanel({
           <StateView
             state={detail.isError ? 'failed' : 'loading'}
             message={detail.isError ? 'That run could not be loaded.' : 'Loading run…'}
+            action={
+              detail.isError ? (
+                <div className="agent-panel-compact__actions">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="small"
+                    onClick={() => onDetailRun(null)}
+                  >
+                    Back
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="small"
+                    onClick={() => void detail.refetch()}
+                  >
+                    Try again
+                  </Button>
+                </div>
+              ) : undefined
+            }
           />
         )
       ) : (

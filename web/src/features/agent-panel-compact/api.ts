@@ -7,6 +7,7 @@ export type AgentBudget = components['schemas']['MandateView']
 export interface AgentSettings {
   instructions: string
   tokenCap: number | null
+  boundPath: string | null
 }
 
 export type SettingsPatch = { instructions: string } | { token_budget_monthly: number | null }
@@ -16,9 +17,13 @@ const settingsOf = (row: unknown): AgentSettings => {
     row && typeof row === 'object' ? Reflect.get(row, name) : undefined
   const instructions = field('instructions')
   const cap = Number(field('token_budget_monthly'))
+  const binding = field('prompt_binding')
+  const path: unknown =
+    binding && typeof binding === 'object' ? Reflect.get(binding, 'git_path') : null
   return {
     instructions: typeof instructions === 'string' ? instructions : '',
     tokenCap: cap > 0 ? cap : null,
+    boundPath: typeof path === 'string' ? path : null,
   }
 }
 

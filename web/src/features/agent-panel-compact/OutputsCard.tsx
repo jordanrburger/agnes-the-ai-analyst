@@ -3,6 +3,8 @@ import { FilesTab, outputCount, useConversationFiles } from '../agent-conversati
 import type { PanelConversation, PanelFileAction } from '../agent-conversation/model'
 import { PanelCard } from './PanelCard'
 
+const REFRESH_MS = 30_000
+
 export function OutputsCard({
   agent,
   sessionId,
@@ -12,7 +14,7 @@ export function OutputsCard({
   sessionId: string | null
   conversation?: PanelConversation & { act: (request: PanelFileAction) => void }
 }) {
-  const outputs = useConversationFiles(agent, sessionId)
+  const outputs = useConversationFiles(agent, sessionId, REFRESH_MS)
   const count = outputCount(outputs) + (conversation?.artifacts.length ?? 0)
   const failed = [outputs.live, outputs.files, outputs.runs].some((q) => q.isError)
   if (count === 0 && !failed) return null

@@ -67,6 +67,12 @@ export function ActivityCard({
         onMore={() => void history.fetchNextPage()}
         state="ready"
       />
+      {history.isFetchNextPageError ? (
+        <CardFailed
+          message="Older runs could not be loaded."
+          onRetry={() => void history.fetchNextPage()}
+        />
+      ) : null}
     </PanelCard>
   )
 }

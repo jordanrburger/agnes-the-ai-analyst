@@ -73,7 +73,11 @@ const retry = (onRetry: () => void) => (
   </Button>
 )
 
-export function useConversationFiles(agent: AgentIndexRow, sessionId: string | null) {
+export function useConversationFiles(
+  agent: AgentIndexRow,
+  sessionId: string | null,
+  refreshMs: number | false = false,
+) {
   const recipient = isRecipient(agent)
   const live = useQuery({
     queryKey: ['agent-panel-live-session', agent.id],
@@ -86,6 +90,7 @@ export function useConversationFiles(agent: AgentIndexRow, sessionId: string | n
     queryKey: ['agent-panel-files', session],
     queryFn: () => conversationApi.files(session!),
     enabled: Boolean(session),
+    refetchInterval: refreshMs,
     retry: false,
   })
   const runs = useQuery({
@@ -99,6 +104,7 @@ export function useConversationFiles(agent: AgentIndexRow, sessionId: string | n
       }
     },
     enabled: Boolean(session) && !recipient,
+    refetchInterval: refreshMs,
     retry: false,
   })
   return { recipient, live, session, files, runs }

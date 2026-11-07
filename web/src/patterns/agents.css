@@ -1355,6 +1355,11 @@
   gap: 6px;
 }
 
+.agent-panel-compact__actions {
+  display: flex;
+  gap: 8px;
+}
+
 .agent-panel-compact__fields {
   display: grid;
   gap: 12px;

@@ -3,28 +3,53 @@ import { humanError } from '../../api/errorMessages'
 import { toast } from '../../patterns/toast'
 import type { AgentSettings, CompactPanelApi, SettingsPatch } from './api'
 
+export type SettingField = 'instructions' | 'tokenCap'
+
 export const settingsKey = (agentId: string) => ['agent-panel-settings', agentId]
 
-const SAVED: Record<'instructions' | 'tokenCap', string> = {
+const SAVED: Record<SettingField, string> = {
   instructions: 'Instructions saved',
   tokenCap: 'Monthly token cap saved',
 }
 
-const patchOf = (field: keyof AgentSettings, settings: AgentSettings): SettingsPatch =>
+const patchOf = (field: SettingField, settings: AgentSettings): SettingsPatch =>
   field === 'instructions'
     ? { instructions: settings.instructions }
     : { token_budget_monthly: settings.tokenCap }
 
+const withField = (
+  current: AgentSettings,
+  field: SettingField,
+  from: AgentSettings,
+): AgentSettings =>
+  field === 'instructions'
+    ? { ...current, instructions: from.instructions }
+    : { ...current, tokenCap: from.tokenCap }
+
+interface Write {
+  field: SettingField
+  value: AgentSettings
+}
+
 export function useSettingsSave(api: CompactPanelApi, agentId: string, onRestored: () => void) {
   const queryClient = useQueryClient()
-  const store = (next: AgentSettings) => {
-    queryClient.setQueryData(settingsKey(agentId), next)
+  const key = settingsKey(agentId)
+  const scope = { id: `agent-panel-settings-${agentId}` }
+  const keep = (field: SettingField, saved: AgentSettings) =>
+    queryClient.setQueryData<AgentSettings>(key, (current) =>
+      current ? withField(current, field, saved) : saved,
+    )
+  const write = (variables: Write) =>
+    api.saveSettings(agentId, patchOf(variables.field, variables.value))
+  const settled = (field: SettingField, saved: AgentSettings) => {
+    keep(field, saved)
     void queryClient.invalidateQueries({ queryKey: ['agent-instructions', agentId] })
   }
   const restore = useMutation({
-    mutationFn: (patch: SettingsPatch) => api.saveSettings(agentId, patch),
-    onSuccess: (next) => {
-      store(next)
+    scope,
+    mutationFn: write,
+    onSuccess: (saved, { field }) => {
+      settled(field, saved)
       onRestored()
       toast('Change undone', 'success')
     },
@@ -32,19 +57,19 @@ export function useSettingsSave(api: CompactPanelApi, agentId: string, onRestore
     meta: { errorShownInline: true },
   })
   const save = useMutation({
-    mutationFn: ({ field, value }: { field: keyof AgentSettings; value: AgentSettings }) =>
-      api.saveSettings(agentId, patchOf(field, value)),
-    onSuccess: (next, { field }) => {
-      const before = queryClient.getQueryData<AgentSettings>(settingsKey(agentId))
-      store(next)
+    scope,
+    mutationFn: (variables: Write & { before: AgentSettings | undefined }) => write(variables),
+    onSuccess: (saved, { field, before }) => {
+      settled(field, saved)
       toast(SAVED[field], 'success', {
         action: before
-          ? { label: 'Undo', onClick: () => restore.mutate(patchOf(field, before)) }
+          ? { label: 'Undo', onClick: () => restore.mutate({ field, value: before }) }
           : undefined,
       })
     },
     onError: (error) => toast(humanError(error), 'error'),
     meta: { errorShownInline: true },
   })
-  return (field: keyof AgentSettings, value: AgentSettings) => save.mutateAsync({ field, value })
+  return (field: SettingField, value: AgentSettings) =>
+    save.mutateAsync({ field, value, before: queryClient.getQueryData<AgentSettings>(key) })
 }

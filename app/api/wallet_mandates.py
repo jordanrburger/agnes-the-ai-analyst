@@ -16,7 +16,7 @@ from app.auth.access import (
     require_wallet_spending_enabled,
 )
 from app.auth.dependencies import require_human_credential
-from app.instance_config import get_value
+from app.instance_config import get_compact_agent_panel_enabled, get_value
 from app.resource_types import ResourceType
 from src.audit_helpers import log_safe
 from src.repositories import users_repo, wallet_finance_repo, wallet_repo
@@ -593,7 +593,10 @@ def list_mandates(
     status: str | None = None,
     mandate_id: str | None = Query(None, description="Only this mandate"),
     limit: int = Query(50, ge=1, le=500),
-    usage: bool = Query(False, description="Add `settled_usd`, `pending_usd` and `remaining_usd` to your own mandates"),
+    usage: bool = Query(
+        False,
+        description="Add `settled_usd`, `pending_usd` and `remaining_usd` to your own mandates; only while the `compact_agent_panel` switch is on",
+    ),
     user: dict = Depends(require_human_credential),
 ):
     """The caller's Spending Mandates, newest first. `mandate_id` narrows to one mandate. `usage=true` adds what each of your own mandates has paid in its usage window, what is pending, and its remaining headroom."""
@@ -611,7 +614,7 @@ def list_mandates(
     if mandate_id:
         filters["id"] = mandate_id
     views = with_spenders([mandate_view(r) for r in repo.list_mandates(**filters)[:limit]])
-    return _with_usage(views, user["id"], agent_id) if usage else views
+    return _with_usage(views, user["id"], agent_id) if usage and get_compact_agent_panel_enabled() else views
 
 
 def _usage_rows(user_id: str, agent_id: str | None, wanted: set[str]) -> dict[str, dict]:
