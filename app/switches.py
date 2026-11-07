@@ -5002,6 +5002,25 @@ SWITCHES: tuple[Switch, ...] = (
             "each person to add it, as before. Read on every request."
         ),
     ),
+    Switch(
+        name="slack_rich_replies",
+        purpose="rollout",
+        issue=6814,
+        introduced="2026-11-07",
+        config_keys=("features", "slack_rich_replies"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agnes answers in Slack as native cards: headings, label and value fields, a native table, charts drawn "
+            "in text and the suggested next steps as buttons that send the step as the next message. The reply "
+            "appears as the agent writes it and is updated in place. Off: a reply is posted once, as plain text. "
+            "Read on every reply."
+        ),
+    ),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}

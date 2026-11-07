@@ -3269,6 +3269,16 @@ FIELDS: dict[str, _Field] = {
         "without Agents use it in the Library. Off, an Optional grant to Everyone waits for each person to add it.",
         "control": "toggle",
     },
+    "features.slack_rich_replies": {
+        "label": "Rich replies in Slack",
+        "area": "integrations",
+        "group": "Slack",
+        "tier": "advanced",
+        "help": "Agnes answers in Slack as native cards with fields, a table, charts drawn in text and the suggested "
+        "next steps as buttons, and updates the reply while the agent writes it. Off, each reply is posted once as "
+        "plain text.",
+        "control": "toggle",
+    },
     "features.activity_skills": {
         "label": "Show skills on the leaderboard",
         "area": "privacy",

@@ -9011,6 +9011,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "without Agents use it in the Library. OFF keeps the opt-in for an Optional grant to Everyone."
             ),
         },
+        "slack_rich_replies": {
+            "kind": "bool",
+            "default": _flag_default("features", "slack_rich_replies", False),
+            "hint": (
+                "Agnes answers in Slack as native cards (fields, a table, charts drawn in text, next-step buttons) "
+                "and updates the reply in place while the agent writes it. OFF posts each reply once as plain text."
+            ),
+        },
         "open_counts": {
             "kind": "bool",
             "default": _flag_default("features", "open_counts", False),
