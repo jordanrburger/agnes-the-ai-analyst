@@ -62,16 +62,15 @@ describe('AnswerCardBody', () => {
     expect(screen.queryByText(/nowhere/)).not.toBeInTheDocument()
   })
 
-  it.each([
-    null,
-    'A sentence the answer does not start with.',
-    'Revenue was €4.82M',
-  ])('shows the whole answer once when the headline is %s', (headline) => {
-    renderBody(ANSWER, headline)
+  it.each([null, 'A sentence the answer does not start with.', 'Revenue was €4.82M'])(
+    'shows the whole answer once when the headline is %s',
+    (headline) => {
+      renderBody(ANSWER, headline)
 
-    expect(screen.getAllByText(/Revenue was €4.82M in Q3 2026/)).toHaveLength(1)
-    expect(screen.getByText('Wholesale fell')).toBeInTheDocument()
-  })
+      expect(screen.getAllByText(/Revenue was €4.82M in Q3 2026/)).toHaveLength(1)
+      expect(screen.getByText('Wholesale fell')).toBeInTheDocument()
+    },
+  )
 
   it.each([
     ['Revenue was €4.82M in Q3 2026, up 6% on Q2', ANSWER],

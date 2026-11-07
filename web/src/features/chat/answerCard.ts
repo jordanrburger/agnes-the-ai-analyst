@@ -25,9 +25,7 @@ const TRAILING = /["')\]”’.!?…*_~`]/
 const withoutEmphasis = (text: string): { plain: string; origin: number[] } =>
   [...text].reduce(
     (acc, char, index) =>
-      EMPHASIS.test(char)
-        ? acc
-        : { plain: acc.plain + char, origin: [...acc.origin, index] },
+      EMPHASIS.test(char) ? acc : { plain: acc.plain + char, origin: [...acc.origin, index] },
     { plain: '', origin: [] as number[] },
   )
 
