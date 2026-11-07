@@ -3979,6 +3979,15 @@ FIELDS: dict[str, _Field] = {
         "wallet budget is refused by the wallet. Off by default.",
         "control": "toggle",
     },
+    "features.quick_choices": {
+        "label": "Answer chat cards with the keyboard",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "A question or approval card in chat takes the keyboard while it is open: number keys choose, Enter "
+        "continues and Esc skips the question or denies the action. Off by default.",
+        "control": "toggle",
+    },
     "features.plain_approval_cards": {
         "label": "Plain-language approval cards",
         "area": "chat",

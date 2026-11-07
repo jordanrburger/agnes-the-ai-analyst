@@ -180,6 +180,7 @@ export interface ChatPageProps {
   voice: Bootstrap['voice']
   agentPanel: boolean
   agentFirstPrompts?: boolean
+  quickChoices?: boolean
   onCreated: (chatId: string) => void
   onOpen: (chatId: string) => void
   onClearLink: () => void
@@ -277,6 +278,7 @@ export const ChatPage = ({
   voice,
   agentPanel,
   agentFirstPrompts = false,
+  quickChoices = false,
   onCreated,
   onOpen,
   onClearLink,
@@ -1193,6 +1195,8 @@ export const ChatPage = ({
     brand,
     client,
     memory: userMemory?.on === true,
+    quickChoices,
+    focusComposer: () => textareaRef.current?.focus(),
     onApproval: session.decide,
     onAnswer: session.answer,
     onDismiss: session.dismissQuestion,

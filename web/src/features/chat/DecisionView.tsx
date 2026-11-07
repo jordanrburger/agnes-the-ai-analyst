@@ -3,11 +3,14 @@ import type { ChatApi } from './api'
 import { ApprovalDecisionView } from './ApprovalDecisionView'
 import type { DecisionCard } from './model'
 import { QuestionDecisionView } from './QuestionDecisionView'
+import { handFocusOn } from './quickFocus'
 
 export interface DecisionHandlers {
   brand: string
   client: ChatApi
   memory: boolean
+  quickChoices?: boolean
+  focusComposer?: () => void
   onApproval: (requestId: string, decision: 'allow' | 'deny') => void
   onAnswer: (requestId: string, answers: Record<string, string>) => void
   onDismiss: (requestId: string) => void
@@ -25,20 +28,36 @@ export const DecisionView = ({
   useEffect(() => {
     if (waiting) ref.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
   }, [waiting])
+  const settle = () => {
+    const own = ref.current
+    if (handlers.quickChoices && own?.contains(document.activeElement))
+      handFocusOn(own, () => handlers.focusComposer?.())
+  }
   return (
     <div ref={ref} data-decision-id={card.requestId} className="tailwindcss-preflight">
       {card.kind === 'approval' ? (
         <ApprovalDecisionView
           card={card}
           brand={handlers.brand}
-          onDecide={(decision) => handlers.onApproval(card.requestId, decision)}
+          quick={handlers.quickChoices === true}
+          onDecide={(decision) => {
+            settle()
+            handlers.onApproval(card.requestId, decision)
+          }}
         />
       ) : (
         <QuestionDecisionView
           card={card}
           brand={handlers.brand}
-          onAnswer={(answers) => handlers.onAnswer(card.requestId, answers)}
-          onDismiss={() => handlers.onDismiss(card.requestId)}
+          quick={handlers.quickChoices === true}
+          onAnswer={(answers) => {
+            settle()
+            handlers.onAnswer(card.requestId, answers)
+          }}
+          onDismiss={() => {
+            settle()
+            handlers.onDismiss(card.requestId)
+          }}
         />
       )}
     </div>

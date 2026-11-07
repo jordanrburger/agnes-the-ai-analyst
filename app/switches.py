@@ -390,6 +390,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="quick_choices",
+        purpose="rollout",
+        issue=6795,
+        introduced="2026-11-07",
+        config_keys=("features", "quick_choices"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A chat question or approval card that needs the person takes the keyboard while it is open: number "
+            "keys choose an option or decide (1 allow, 2 deny), Enter continues, Esc is the safe answer (skip the "
+            "question, deny the action), and after the last choice focus goes to the next open card or back to the "
+            "message box. The card does not take focus from a message box that already holds text. Off: the "
+            "cards behave as before."
+        ),
+    ),
+    Switch(
         name="plain_approval_cards",
         purpose="rollout",
         issue=6777,
