@@ -40,14 +40,11 @@ describe('AnswerCardBody', () => {
       'Wholesale fell',
     ])
     const basedOn = screen.getByRole('region', { name: 'Based on' })
-    for (const tag of [
-      'Metric: finance/net_revenue',
-      'Q3 2026',
-      'Compared with Q2 2026',
-      'Agnes chose: without intercompany',
-      'EU only',
-    ]) {
-      expect(within(basedOn).getByText(tag)).toBeInTheDocument()
-    }
+    expect(
+      within(basedOn).getByText(
+        'Based on: Metric: finance/net_revenue · Q3 2026 · Compared with Q2 2026 · EU only',
+      ),
+    ).toBeInTheDocument()
+    expect(within(basedOn).getByText('Agnes chose: without intercompany')).toBeInTheDocument()
   })
 })

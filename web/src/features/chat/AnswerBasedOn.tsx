@@ -12,18 +12,27 @@ export const AnswerBasedOn = ({
   claims: readonly SourceClaim[]
   chooser: string
 }) => {
+  const tags = basedOnTags(card, claims, chooser)
   const asOf = card.data_as_of ? dateTime(card.data_as_of) : ''
+  const facts = [
+    ...tags.filter((tag) => !tag.chosen).map((tag) => tag.text),
+    ...(asOf ? [`Data as of ${asOf}`] : []),
+  ]
+  const chosen = tags.filter((tag) => tag.chosen)
   return (
-    <section aria-label="Based on" className="tw:flex tw:flex-col tw:gap-2">
-      <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">Based on</p>
-      <div className="tw:flex tw:flex-wrap tw:gap-1.5">
-        {basedOnTags(card, claims, chooser).map((tag) => (
-          <TagChip key={tag.text} active={tag.chosen}>
-            {tag.text}
-          </TagChip>
-        ))}
-        {asOf && <TagChip>{`Data as of ${asOf}`}</TagChip>}
-      </div>
+    <section aria-label="Based on" className="tw:flex tw:flex-col tw:gap-1.5">
+      <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+        {`Based on: ${facts.join(' · ')}`}
+      </p>
+      {chosen.length > 0 && (
+        <div className="tw:flex tw:flex-wrap tw:gap-1.5">
+          {chosen.map((tag) => (
+            <TagChip key={tag.text} active>
+              {tag.text}
+            </TagChip>
+          ))}
+        </div>
+      )}
     </section>
   )
 }
