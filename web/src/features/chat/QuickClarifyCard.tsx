@@ -149,7 +149,8 @@ export const QuickClarifyCard = ({
               </Button>
               <Button
                 size="small"
-                disabled={!answered || sending}
+                disabled={sending}
+                disabledReason={answered ? undefined : 'Pick an option or write your own answer'}
                 isLoading={sending}
                 onClick={advance}
               >
