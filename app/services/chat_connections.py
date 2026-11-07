@@ -255,6 +255,8 @@ def _dedicated(group: dict[str, Any], source: dict[str, Any]) -> bool:
     from app.resource_types import ResourceType
     from src.repositories import resource_grants_repo, tool_registry_repo
 
+    if not str(group.get("name") or "").endswith(f"({source['id']})"):
+        return False
     for row in resource_grants_repo().list_all():
         if row["group_id"] != group["id"]:
             continue
@@ -270,8 +272,8 @@ def _connection_group(source: dict[str, Any], actor_id: str) -> dict[str, Any] |
     groups = user_groups_repo()
     for group_id in connection_access_requests_repo().granted_group_ids(source["id"]):
         group = groups.get(group_id)
-        if group is not None:
-            return group if _dedicated(group, source) else None
+        if group is not None and _dedicated(group, source):
+            return group
     if groups.get_by_name(connection_group_name(source)) is not None:
         return None
     return groups.create(
