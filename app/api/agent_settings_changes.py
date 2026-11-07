@@ -275,6 +275,8 @@ def _offered(key: str, value: str, held: Any) -> bool:
 
 
 def is_critical(values: dict[str, Any], current: dict[str, Any]) -> bool:
+    if values.get("_beyond_reach"):
+        return True
     if any(setting.widens(values[key], current.get(key)) for key, setting in SETTINGS.items() if key in values):
         return True
     if any(key in values for key in ("runtime", "run_review")):
@@ -727,7 +729,12 @@ def change_agent_settings(
         values["_instructions_asked"] = True
     if not [key for key in values if not key.startswith("_")]:
         raise _err(400, "nothing_to_change", ignored=ignored)
-    _validate_reach(owner_id, session_id, authenticated, values, current)
+    try:
+        _validate_reach(owner_id, session_id, authenticated, values, current)
+    except HTTPException as exc:
+        if not human or not _beyond_reach(exc):
+            raise
+        values["_beyond_reach"] = True
     ctx = Ctx(owner=owner, conn=conn, request=request)
     row = record_change(
         agent=agent,
@@ -739,6 +746,10 @@ def change_agent_settings(
         ctx=ctx,
     )
     return change_view(row, agent, ignored, _not_secret(ctx.reveals))
+
+
+def _beyond_reach(exc: HTTPException) -> bool:
+    return isinstance(exc.detail, dict) and exc.detail.get("code") == "scope_item_not_accessible"
 
 
 def _not_secret(reveals: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -826,6 +837,7 @@ def _choices_for(agent: dict[str, Any], owner_id: str, request: Request) -> dict
     from app.agent_execution_policy import get_execution_policy
     from app.api.agent_settings_fields import APPROVAL_LEVELS, _share_targets
     from app.api.agent_tool_approvals import _available, _instance_uses_engine
+    from app.services.agent_ingredients import knowledge_sources_for
 
     policy = get_execution_policy().to_dict()
     return {
@@ -837,6 +849,10 @@ def _choices_for(agent: dict[str, Any], owner_id: str, request: Request) -> dict
             for item in _available(agent, _instance_uses_engine(request, agent))
         ],
         "sharing": [{"id": target_id, "name": name} for target_id, name in _share_targets(owner_id).items()],
+        "knowledge": [
+            {"id": str(item["id"]), "name": item["name"], "kind": item["kind"]}
+            for item in knowledge_sources_for(users_repo().get_by_id(owner_id) or {"id": owner_id})
+        ],
         "execution_profile": {key: value for key, value in policy.items() if key != "egress_warnings"},
         "my_approval_level": [*APPROVAL_LEVELS, "default"],
         "lifecycle": ["duplicate", "save_as_template", "delete"],
