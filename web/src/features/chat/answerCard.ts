@@ -18,11 +18,18 @@ export interface HeadlineSplit {
 export const cardOf = (message: ChatMessage): AnswerCardData | null =>
   message.streaming === true ? null : (message.sources?.card ?? null)
 
-export const splitHeadline = (text: string, headline: string | null | undefined): HeadlineSplit | null => {
+const SENTENCE_END = /[.!?…]["')\]”’]*$/
+
+export const splitHeadline = (
+  text: string,
+  headline: string | null | undefined,
+): HeadlineSplit | null => {
   const trimmed = text.trimStart()
   const mark = headline?.trim()
-  if (!mark || !trimmed.startsWith(mark)) return null
-  return { headline: mark, rest: trimmed.slice(mark.length).trim() }
+  if (!mark || !SENTENCE_END.test(mark) || !trimmed.startsWith(mark)) return null
+  const rest = trimmed.slice(mark.length)
+  if (rest !== '' && !/^\s/.test(rest)) return null
+  return { headline: mark, rest: rest.trim() }
 }
 
 const movementOf = (change: string): DeltaMovement => {

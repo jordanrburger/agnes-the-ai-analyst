@@ -43,9 +43,10 @@ describe('AnswerCardBody', () => {
   it('shows the answer, the number tile, the bullets and what it is based on', () => {
     renderBody(ANSWER, HEADLINE)
 
-    expect(screen.getByText(HEADLINE)).toBeInTheDocument()
+    const answer = screen.getByText(/Revenue was/)
+    const bullet = screen.getByText(/Retail drove the growth/)
+    expect(answer.compareDocumentPosition(bullet) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(within(screen.getByRole('article')).getByText('€4.82M')).toBeInTheDocument()
-    expect(screen.getByText(/Retail drove the growth/)).toBeInTheDocument()
     const basedOn = screen.getByRole('region', { name: 'Based on' })
     expect(within(basedOn).getByText(/EU only/)).toBeInTheDocument()
     expect(within(basedOn).getByText(/without intercompany/)).toBeInTheDocument()
@@ -61,15 +62,16 @@ describe('AnswerCardBody', () => {
     expect(screen.queryByText(/nowhere/)).not.toBeInTheDocument()
   })
 
-  it.each([null, 'A sentence the answer does not start with.'])(
-    'shows the whole answer once when the headline is %s',
-    (headline) => {
-      renderBody(ANSWER, headline)
+  it.each([
+    null,
+    'A sentence the answer does not start with.',
+    'Revenue was €4.82M in Q3 2026, up 6% on Q2',
+  ])('shows the whole answer once when the headline is %s', (headline) => {
+    renderBody(ANSWER, headline)
 
-      expect(screen.getAllByText(/Revenue was €4.82M in Q3 2026/)).toHaveLength(1)
-      expect(screen.getByText('Wholesale fell')).toBeInTheDocument()
-    },
-  )
+    expect(screen.getAllByText(/Revenue was €4.82M in Q3 2026/)).toHaveLength(1)
+    expect(screen.getByText('Wholesale fell')).toBeInTheDocument()
+  })
 })
 
 describe('linkBulletSources', () => {
