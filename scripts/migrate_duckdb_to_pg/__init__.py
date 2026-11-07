@@ -132,6 +132,8 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "agent_voice_extensions": ["extension"],
     "user_phone_pins": ["user_id"],
     "voice_dtmf_failures": ["call_sid", "kind", "seq"],
+    "teams_identities": ["user_id"],
+    "teams_binding_codes": ["tenant_id", "aad_object_id"],
     "agent_instruction_artifacts": ["agent_id"],
     "ui_preview_feedback": ["preview_key", "user_id"],
     "workflows": ["artifact_id"],

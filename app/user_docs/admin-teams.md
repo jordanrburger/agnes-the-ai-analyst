@@ -46,3 +46,12 @@ Open [Instance settings](/admin/server-config/integrations):
 The card also has **Copy messaging endpoint**. Changes apply without a
 restart. The same is available as `agnes admin teams-secret status`, `set`
 and `clear`.
+
+## How people link their Teams account
+
+The bot answers only people who linked their Teams account to their
+{{ brand }} account. Someone who writes to the bot for the first time gets a
+link that works once and for 10 minutes; they open it while signed in to
+{{ brand }}, check that the Teams account shown is theirs and confirm. Each
+{{ brand }} account has one linked Teams account; linking again replaces it.
+Linking needs the Postgres database.

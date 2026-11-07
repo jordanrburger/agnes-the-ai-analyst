@@ -280,6 +280,12 @@ def _issue_triage_enabled() -> bool:
     return triage_on()
 
 
+def _teams_bot_enabled() -> bool:
+    from services.teams_bot.config import teams_enabled
+
+    return teams_enabled()
+
+
 GUARDS: dict[str, Callable[[], bool]] = {
     "knowledge": lambda: get_knowledge_enabled(),
     "knowledge_decisions": lambda: get_knowledge_enabled() and company_decisions_available(),
@@ -312,6 +318,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "telemetry_health": _telemetry_health_enabled,
     "open_counts": _open_counts_enabled,
     "issue_triage": _issue_triage_enabled,
+    "teams_bot": _teams_bot_enabled,
     "debug": _debug_enabled,
 }
 REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
@@ -320,6 +327,7 @@ REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
 }
 NOT_FOUND_GUARDS: Final = frozenset(
     {
+        "teams_bot",
         "knowledge",
         "knowledge_decisions",
         "agnes_features",

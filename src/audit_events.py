@@ -106,6 +106,10 @@ CATALOG: dict[str, AuditEvent] = {
         "A sign-in from another tenant of the bound SSO provider was refused; an admin relinks the identity.",
     ),
     "slack.bind": AuditEvent("slack.bind", "auth", "A Slack account was bound to an Agnes user."),
+    "teams.bind": AuditEvent("teams.bind", "auth", "A Microsoft Teams account was linked to an Agnes user."),
+    "teams.bind_code.read": AuditEvent(
+        "teams.bind_code.read", "read", "The Teams account a Teams binding link would link was looked up."
+    ),
     # -- read: catalog/query/data-access/downloads/observability-self-read -
     "activity.read": AuditEvent("activity.read", "read", "The Activity Center timeline/facets/KPIs were read."),
     "admin.user_activity_read": AuditEvent(

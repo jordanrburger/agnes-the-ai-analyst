@@ -1052,6 +1052,7 @@ POSTURE: dict[str, str] = {
     "POST /api/sharing/{resource_type}/{resource_id}/declines/seen": "share_request.acknowledged",
     # -- app.api.slack ---------------------------------------------------------
     "POST /api/slack/bind": "slack.bind",
+    "POST /api/teams/bind": "teams.bind",
     "POST /api/slack/commands": "slack.command_received",
     "POST /api/slack/events": "slack.event_received",
     "POST /api/slack/interactivity": "slack_share",
@@ -1774,6 +1775,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/support-secrets": "support.secret.read",
     "GET /api/admin/voice-secrets": "voice.secret.read",
     "GET /api/admin/teams-secrets": "teams.secret.read",
+    "GET /api/teams/bind": "teams.bind_code.read",
     "GET /api/admin/search/api-key": "search.api_key.read",
     "GET /api/admin/push-secrets": "push.secret.read",
     "GET /api/v1/me/push-devices": "exempt:self",
@@ -2738,6 +2740,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /setup-advanced": "exempt:ui_support",
     "GET /skills": "exempt:ui_support",
     "GET /slack/bind": "exempt:ui_support",
+    "GET /teams/bind": "exempt:ui_support",
     "GET /stack": "exempt:ui_support",
     "GET /store/examples": "exempt:ui_support",
     "GET /store/new": "exempt:ui_support",

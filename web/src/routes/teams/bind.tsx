@@ -1,0 +1,93 @@
+import { useQuery } from '@tanstack/react-query'
+import { createFileRoute } from '@tanstack/react-router'
+import { useMemo, useState } from 'react'
+import { teamsBindApi, type TeamsLink } from '../../features/teams-bind/api'
+import { Note } from '../../patterns'
+import { FormPage, type FormSection } from '../../patterns/FormPage'
+
+type BindSearch = { code?: string }
+
+function validateSearch(raw: Record<string, unknown>): BindSearch {
+  return typeof raw.code === 'string' && raw.code.trim() ? { code: raw.code.trim() } : {}
+}
+
+export const Route = createFileRoute('/teams/bind')({
+  validateSearch,
+  component: TeamsBindRoute,
+})
+
+function TeamsBindRoute() {
+  const { api, bootstrap } = Route.useRouteContext()
+  const { code } = Route.useSearch()
+  const client = useMemo(() => teamsBindApi(api), [api])
+  const brand = bootstrap.instance.brand || 'Agnes'
+  const email = bootstrap.user.email ?? ''
+  const [outcome, setOutcome] = useState<'ok' | 'invalid' | null>(null)
+  const query = useQuery({
+    queryKey: ['teams-bind', code ?? ''],
+    queryFn: () => client.preview(code ?? null),
+    retry: false,
+  })
+
+  const linkSection = (link: Extract<TeamsLink, { state: 'ready' }>): FormSection => ({
+    id: 'link',
+    title: 'Accounts to link',
+    fields: [
+      {
+        kind: 'readonly',
+        name: 'teams',
+        label: 'Microsoft Teams account',
+        value: link.displayName || 'The Teams account that asked for this link',
+      },
+      { kind: 'readonly', name: 'agnes', label: `${brand} account`, value: email },
+    ],
+    values: {},
+    submitLabel: 'Link my Teams account',
+    onSubmit: async () => {
+      setOutcome(await client.bind(link.code))
+    },
+  })
+
+  return (
+    <FormPage<TeamsLink>
+      query={query}
+      header={() => ({
+        title: 'Link your Microsoft Teams account',
+        subtitle: `Continue only if you asked for this link in a Teams chat with ${brand} and the Teams account below is yours.`,
+      })}
+      notes={(link) => notice(link, outcome, brand, email)}
+      sections={(link) => (link.state === 'ready' && outcome === null ? [linkSection(link)] : [])}
+      loading="Loading the Teams link"
+      failed="The Teams link could not be checked. Reload to try again."
+      width="narrow"
+    />
+  )
+}
+
+function notice(link: TeamsLink, outcome: 'ok' | 'invalid' | null, brand: string, email: string) {
+  if (outcome === 'ok')
+    return (
+      <Note tone="neutral" heading="Teams account linked">
+        Your Teams account is now linked to {email}. Go back to Teams and message {brand} again.
+      </Note>
+    )
+  if (outcome === 'invalid' || link.state === 'invalid')
+    return (
+      <Note tone="warn" heading="This link can't be used">
+        It has expired or was already used. Message {brand} in Teams again to get a new link.
+      </Note>
+    )
+  if (link.state === 'missing')
+    return (
+      <Note tone="neutral" heading="Nothing to link">
+        Open this page from the link {brand} sends you in a Teams chat.
+      </Note>
+    )
+  if (link.state === 'off')
+    return (
+      <Note tone="neutral" heading="Teams is not set up here">
+        Linking a Teams account is not available on this instance. Ask an admin.
+      </Note>
+    )
+  return null
+}

@@ -289,6 +289,34 @@ class TestTeamsSecretsSmoke:
             _reset_ephemeral_key_for_tests()
 
 
+class TestTeamsBindSmoke:
+    def test_link_round_trip(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        assert c.get("/api/teams/bind", params={"code": "x"}, headers=h).status_code == 404
+        switch_on = {"sections": {"teams": {"enabled": True}}}
+        assert (
+            c.post("/api/admin/server-config", json=switch_on, headers=_admin_headers(seeded_app_both)).status_code
+            == 200
+        )
+        if seeded_app_both["backend"] == "duckdb":
+            r = c.post("/api/teams/bind", json={"code": "x"}, headers=h)
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        from services.teams_bot import binding
+
+        account = binding.TeamsAccount(tenant_id="t-1", aad_object_id="aad-1", display_name="Dana Teams")
+        code = binding.issue_code(account)
+        preview = c.get("/api/teams/bind", params={"code": code}, headers=h)
+        assert preview.status_code == 200, preview.text
+        assert preview.json() == {"display_name": "Dana Teams"}
+        linked = c.post("/api/teams/bind", json={"code": code}, headers=h)
+        assert linked.status_code == 201, linked.text
+        assert binding.user_id_for("t-1", "aad-1") == "analyst1"
+        assert c.post("/api/teams/bind", json={"code": code}, headers=h).status_code == 400
+        assert c.get("/api/teams/bind", params={"code": "nope"}, headers=h).status_code == 400
+
+
 class TestPhoneNumbersSmoke:
     def test_status_shapes(self, seeded_app_both):
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
@@ -5089,7 +5117,7 @@ class TestSemanticLayerSmoke:
             json={"package_id": pkg_id},
             headers=h,
         )
-        assert linked.status_code == 200, linked.text
+        assert linked.status_code == 201, linked.text
         assert linked.json()["package_ids"] == [pkg_id]
 
         unlinked = c.delete(f"/api/admin/semantic-models/{slug}/packages/{pkg_id}", headers=h)
