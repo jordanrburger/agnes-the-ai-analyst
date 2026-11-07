@@ -9,13 +9,12 @@ import hashlib
 import hmac
 import json
 import logging
-from datetime import datetime, timezone
+import re
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
-
-import re
 
 from app.auth.access import require_admin as _require_admin
 from connectors.jira import config as jira_config
@@ -50,8 +49,7 @@ def _verify_signature(payload: bytes, signature: str | None, secret: str) -> boo
     if not signature:
         return False
 
-    if signature.startswith("sha256="):
-        signature = signature[7:]
+    signature = signature.removeprefix("sha256=")
 
     expected = hmac.new(
         secret.encode("utf-8"),
@@ -71,7 +69,7 @@ def _log_webhook_event(event_data: dict) -> None:
     """
     try:
         WEBHOOK_LOG_DIR.mkdir(parents=True, exist_ok=True)
-        timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
+        timestamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S_%f")
         raw_event = event_data.get("webhookEvent", "unknown")
         if not isinstance(raw_event, str):
             raw_event = "unknown"

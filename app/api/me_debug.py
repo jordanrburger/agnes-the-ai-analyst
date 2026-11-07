@@ -17,7 +17,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
-from typing import Any, Dict, Optional
+from typing import Any
 
 from fastapi import HTTPException, Request
 
@@ -53,7 +53,7 @@ async def require_debug_auth_enabled() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _token_fingerprint(token: Optional[str]) -> Optional[str]:
+def _token_fingerprint(token: str | None) -> str | None:
     """Short sha256 of the raw token, for log correlation.
 
     The full hash isn't a credential (HMAC-SHA256 is one-way) but truncating
@@ -65,7 +65,7 @@ def _token_fingerprint(token: Optional[str]) -> Optional[str]:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()[:12]
 
 
-def _read_session_token(request: Request) -> Optional[str]:
+def _read_session_token(request: Request) -> str | None:
     """The session JWT lives in the ``access_token`` cookie (set by every
     auth provider's callback). Authorization-header bearers are PATs and
     are out of scope for this diagnostic — the page is for interactive
@@ -73,7 +73,7 @@ def _read_session_token(request: Request) -> Optional[str]:
     return request.cookies.get("access_token")
 
 
-def _decoded_claims(token: Optional[str]) -> Optional[Dict[str, Any]]:
+def _decoded_claims(token: str | None) -> dict[str, Any] | None:
     """Return verified JWT claims (or ``None`` if missing/invalid).
 
     Goes through the project's :func:`app.auth.jwt.verify_token` so an
@@ -85,7 +85,7 @@ def _decoded_claims(token: Optional[str]) -> Optional[Dict[str, Any]]:
     return verify_token(token)
 
 
-def _last_sync_summary(user_id: str) -> Dict[str, Any]:
+def _last_sync_summary(user_id: str) -> dict[str, Any]:
     """Summary of the most recent google_sync run for this user, drawn from
     user_group_members. Not authoritative timestamps (Google sync writes
     DELETE+INSERT every login, so all rows share the same added_at), but

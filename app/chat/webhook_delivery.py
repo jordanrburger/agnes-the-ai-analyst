@@ -46,8 +46,8 @@ import logging
 import os
 import socket
 import time
-from datetime import datetime, timezone
-from typing import Any, Optional
+from datetime import UTC, datetime
+from typing import Any
 from urllib.parse import urlparse, urlunparse
 
 import httpx
@@ -100,7 +100,7 @@ _DEFAULT_MAX_FAILURES = 5
 _MAX_RESPONSE_BYTES_READ = 8 * 1024
 
 
-def _is_forbidden_ip(ip: "ipaddress.IPv4Address | ipaddress.IPv6Address") -> bool:
+def _is_forbidden_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     """True if ``ip`` must never be connected to on this server's behalf —
     private/loopback/link-local/reserved/multicast/unspecified ranges, the
     cloud metadata address, IPv6 ULA space, 6to4 space, and CGNAT space. An
@@ -338,26 +338,25 @@ def _post_status_to_pinned_ip(
     # proxied deployment. This module always connects to an explicitly
     # resolved/pinned IP itself (module docstring C10) and has no
     # legitimate use for an ambient proxy, so disable it outright.
-    with httpx.Client(timeout=timeout_s, trust_env=False) as client:
-        with client.stream(
-            "POST",
-            target_url,
-            content=body,
-            headers=headers,
-            # Forces TLS certificate/SNI validation against the ORIGINAL
-            # hostname even though the socket connects to `pinned_ip` — see
-            # module docstring. Supported by httpx's httpcore transport.
-            extensions={"sni_hostname": parsed.hostname},
-            follow_redirects=False,
-        ) as resp:
-            status = resp.status_code
-            read = 0
-            for chunk in resp.iter_bytes():
-                read += len(chunk)
-                if read >= _MAX_RESPONSE_BYTES_READ:
-                    break
-                if time.monotonic() >= deadline:
-                    raise TimeoutError(f"webhook response body exceeded the {timeout_s:.1f}s delivery deadline")
+    with httpx.Client(timeout=timeout_s, trust_env=False) as client, client.stream(
+        "POST",
+        target_url,
+        content=body,
+        headers=headers,
+        # Forces TLS certificate/SNI validation against the ORIGINAL
+        # hostname even though the socket connects to `pinned_ip` — see
+        # module docstring. Supported by httpx's httpcore transport.
+        extensions={"sni_hostname": parsed.hostname},
+        follow_redirects=False,
+    ) as resp:
+        status = resp.status_code
+        read = 0
+        for chunk in resp.iter_bytes():
+            read += len(chunk)
+            if read >= _MAX_RESPONSE_BYTES_READ:
+                break
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"webhook response body exceeded the {timeout_s:.1f}s delivery deadline")
     return status
 
 
@@ -476,7 +475,7 @@ def _job_event_targets(*, agent_id: str, job_id: str, status: str) -> tuple[list
     if not webhooks:
         return None
 
-    agent_slug: Optional[str] = None
+    agent_slug: str | None = None
     try:
         agent = agents_repo().get_by_id(agent_id)
         agent_slug = agent.get("slug") if agent else None
@@ -488,6 +487,6 @@ def _job_event_targets(*, agent_id: str, job_id: str, status: str) -> tuple[list
         "job_id": job_id,
         "agent_slug": agent_slug,
         "status": status,
-        "ts": datetime.now(timezone.utc).isoformat(),
+        "ts": datetime.now(UTC).isoformat(),
     }
     return webhooks, notification

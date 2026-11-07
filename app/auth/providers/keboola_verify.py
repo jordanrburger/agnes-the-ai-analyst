@@ -32,7 +32,7 @@ Facts this encodes (verified against the platform, 2026-08-12):
 
 import logging
 from dataclasses import dataclass
-from typing import Any, Dict, Optional
+from typing import Any
 
 import httpx
 from fastapi import HTTPException
@@ -66,17 +66,17 @@ class VerifiedKeboolaIdentity:
     role: str
 
 
-def stack_url() -> Optional[str]:
+def stack_url() -> str | None:
     url = get_value("auth", "keboola", "stack_url") or get_value("data_source", "keboola", "stack_url")
     return str(url).rstrip("/") if url else None
 
 
-def oauth_host() -> Optional[str]:
+def oauth_host() -> str | None:
     url = get_value("auth", "keboola", "oauth_host")
     return str(url).rstrip("/") if url else stack_url()
 
 
-def configured_project_id() -> Optional[str]:
+def configured_project_id() -> str | None:
     value = get_value("auth", "keboola", "project_id")
     if value is None or str(value).strip() == "":
         return None
@@ -113,7 +113,7 @@ def is_wildcard_project() -> bool:
     return pid is None or pid == "*"
 
 
-def allowed_roles() -> Optional[list[str]]:
+def allowed_roles() -> list[str] | None:
     value = get_value("auth", "keboola", "allowed_roles")
     if not value:
         return None
@@ -130,7 +130,7 @@ def client_secret() -> str:
     return str(get_value("auth", "keboola", "client_secret") or "")
 
 
-def _fetch_verify(base_url: str, headers: Dict[str, str]) -> Dict[str, Any]:
+def _fetch_verify(base_url: str, headers: dict[str, str]) -> dict[str, Any]:
     """GET {base_url}/v2/storage/tokens/verify. The ONLY HTTP call site.
 
     SSRF: the target is re-validated at every use (not store time) — same
@@ -173,7 +173,7 @@ def _fetch_verify(base_url: str, headers: Dict[str, str]) -> Dict[str, Any]:
         raise KeboolaVerifyError("verify_failed", "Keboola verify returned a non-JSON response")
 
 
-def _identity_from_payload(payload: Dict[str, Any], *, source: str = "header") -> VerifiedKeboolaIdentity:
+def _identity_from_payload(payload: dict[str, Any], *, source: str = "header") -> VerifiedKeboolaIdentity:
     """``source`` is which verify path produced ``payload`` — ``"header"``
     (plain Storage token) or ``"oauth"`` (login flow). It only picks the
     master-token failure's reason: the login path self-describes with

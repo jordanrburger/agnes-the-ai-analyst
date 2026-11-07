@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import shutil
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
@@ -38,7 +38,7 @@ class ContributedSkillResponse(BaseModel):
     plugin_name: str
     description: str
     marketplace_slug: str
-    granted_group: Optional[str] = None
+    granted_group: str | None = None
     detail_url: str
     skill_url: str
     plugin_count: int
@@ -52,7 +52,7 @@ class ContributedSkillResponse(BaseModel):
 def post_contributed_skill(
     body: _ContributeRequest,
     user: dict = Depends(require_admin),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Publish a SKILL.md into the Agnes Contributed marketplace."""
     from app.marketplace_server.packager import invalidate_etag_cache
 
@@ -71,13 +71,13 @@ def post_contributed_skill(
 @router.get("/api/admin/contributed-skills")
 def list_contributed_skills(
     user: dict = Depends(require_admin),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """List all plugins in the Agnes Contributed marketplace."""
     repo_root = get_marketplaces_dir() / CONTRIBUTED_MARKETPLACE_SLUG
     plugins_dir = repo_root / "plugins"
 
     grants = resource_grants_repo().list_all(resource_type="marketplace_plugin")
-    grant_map: Dict[str, Optional[str]] = {}
+    grant_map: dict[str, str | None] = {}
     prefix = f"{CONTRIBUTED_MARKETPLACE_SLUG}/"
     for g in grants:
         rid = g.get("resource_id") or ""
@@ -85,13 +85,13 @@ def list_contributed_skills(
             pname = rid[len(prefix) :]
             grant_map[pname] = g.get("group_name")
 
-    plugins: List[Dict[str, Any]] = []
+    plugins: list[dict[str, Any]] = []
     if plugins_dir.is_dir():
         for entry in sorted(plugins_dir.iterdir()):
             if not entry.is_dir():
                 continue
             plugin_json_path = entry / ".claude-plugin" / "plugin.json"
-            meta: Dict[str, Any] = {"name": entry.name}
+            meta: dict[str, Any] = {"name": entry.name}
             if plugin_json_path.is_file():
                 try:
                     meta.update(json.loads(plugin_json_path.read_text(encoding="utf-8")))

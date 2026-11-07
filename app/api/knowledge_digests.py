@@ -26,12 +26,12 @@ from __future__ import annotations
 import logging
 import re
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Union
 
 import duckdb
-from sqlalchemy import exc as sa_exc
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, field_validator
+from sqlalchemy import exc as sa_exc
 
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
@@ -61,7 +61,7 @@ class CreateKnowledgeDigestRequest(BaseModel):
     slug: str
     title: str
     instructions: str
-    source_corpus_ids: List[str] = []
+    source_corpus_ids: list[str] = []
 
     @field_validator("slug")
     @classmethod
@@ -92,20 +92,20 @@ class CreateKnowledgeDigestRequest(BaseModel):
 
     @field_validator("source_corpus_ids")
     @classmethod
-    def _check_source_corpus_ids(cls, v: List[str]) -> List[str]:
+    def _check_source_corpus_ids(cls, v: list[str]) -> list[str]:
         if len(v) > 50:
             raise ValueError("source_corpus_ids must have <= 50 entries")
         return v
 
 
 class UpdateKnowledgeDigestRequest(BaseModel):
-    title: Optional[str] = None
-    instructions: Optional[str] = None
-    source_corpus_ids: Optional[List[str]] = None
+    title: str | None = None
+    instructions: str | None = None
+    source_corpus_ids: list[str] | None = None
 
     @field_validator("title")
     @classmethod
-    def _check_title(cls, v: Optional[str]) -> Optional[str]:
+    def _check_title(cls, v: str | None) -> str | None:
         if v is None:
             return v
         v = v.strip()
@@ -117,7 +117,7 @@ class UpdateKnowledgeDigestRequest(BaseModel):
 
     @field_validator("instructions")
     @classmethod
-    def _check_instructions(cls, v: Optional[str]) -> Optional[str]:
+    def _check_instructions(cls, v: str | None) -> str | None:
         if v is None:
             return v
         v = v.strip()
@@ -129,7 +129,7 @@ class UpdateKnowledgeDigestRequest(BaseModel):
 
     @field_validator("source_corpus_ids")
     @classmethod
-    def _check_source_corpus_ids(cls, v: Optional[List[str]]) -> Optional[List[str]]:
+    def _check_source_corpus_ids(cls, v: list[str] | None) -> list[str] | None:
         if v is not None and len(v) > 50:
             raise ValueError("source_corpus_ids must have <= 50 entries")
         return v
@@ -142,18 +142,18 @@ class KnowledgeDigestDetail(BaseModel):
     slug: str
     title: str
     instructions: str
-    source_corpus_ids: List[str] = []
-    output_md: Optional[str] = None
-    source_fingerprint: Optional[str] = None
-    generated_at: Optional[str] = None
-    model: Optional[str] = None
+    source_corpus_ids: list[str] = []
+    output_md: str | None = None
+    source_fingerprint: str | None = None
+    generated_at: str | None = None
+    model: str | None = None
     status: str = "pending"
-    status_reason: Optional[str] = None
-    created_by: Optional[str] = None
+    status_reason: str | None = None
+    created_by: str | None = None
     # Returned raw by _serialize — may be a datetime or an ISO string depending
     # on the backend. Pydantic serializes both as ISO text on the wire.
-    created_at: Optional[Union[datetime, str]] = None
-    updated_at: Optional[Union[datetime, str]] = None
+    created_at: datetime | str | None = None
+    updated_at: datetime | str | None = None
 
 
 class KnowledgeDigestPreview(KnowledgeDigestDetail):
@@ -163,7 +163,7 @@ class KnowledgeDigestPreview(KnowledgeDigestDetail):
 
 
 class KnowledgeDigestList(BaseModel):
-    items: List[KnowledgeDigestPreview]
+    items: list[KnowledgeDigestPreview]
 
 
 class KnowledgeDigestRef(BaseModel):
@@ -181,8 +181,8 @@ def _audit(
     actor_id: str,
     action: str,
     resource: str,
-    params: Optional[Dict[str, Any]] = None,
-    params_before: Optional[Dict[str, Any]] = None,
+    params: dict[str, Any] | None = None,
+    params_before: dict[str, Any] | None = None,
 ) -> None:
     try:
         audit_repo().log(
@@ -196,7 +196,7 @@ def _audit(
         logger.warning("audit log failed for %s/%s", action, resource)
 
 
-def _validate_source_corpus_ids(source_corpus_ids: List[str]) -> None:
+def _validate_source_corpus_ids(source_corpus_ids: list[str]) -> None:
     """400 if any id does not resolve to a live ``file_corpora`` row."""
     repo = file_corpora_repo()
     for cid in source_corpus_ids:
@@ -204,7 +204,7 @@ def _validate_source_corpus_ids(source_corpus_ids: List[str]) -> None:
             raise HTTPException(status_code=400, detail=f"unknown_source_corpus_id:{cid}")
 
 
-def _serialize(d: Dict[str, Any]) -> Dict[str, Any]:
+def _serialize(d: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": d["id"],
         "slug": d["slug"],
@@ -223,7 +223,7 @@ def _serialize(d: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def _serialize_preview(d: Dict[str, Any]) -> Dict[str, Any]:
+def _serialize_preview(d: dict[str, Any]) -> dict[str, Any]:
     """List-view serialization: output_md truncated to a preview + char count."""
     out = _serialize(d)
     full_md = out.get("output_md") or ""

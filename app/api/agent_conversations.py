@@ -14,8 +14,8 @@ from app.auth.session_principal import PRINCIPAL_TYPES
 from app.chat.agent_conversations import conversation_view, require_conversations_enabled, topics_enabled
 from app.chat.manager import get_current_chat_manager
 from app.resource_types import ResourceType
-from src.personal_agent.provisioning import personal_agent_ids
 from src.agent_runnable import runnable_agent_ids
+from src.personal_agent.provisioning import personal_agent_ids
 from src.repositories import agent_conversation_repo, agents_repo
 from src.request_memo import request_memo_scope
 from src.source_access import session_audience

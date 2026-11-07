@@ -259,9 +259,9 @@ def _calls(aid: str) -> dict[str, tuple[str, str]]:
 
 
 def space_context(svc: Any, user: Any, pub: dict, actor: dict) -> dict:
+    from src.artifacts.pages import ArtifactPagesService
     from src.artifacts.spaces import reader_enabled
     from src.artifacts.spaces import service as spaces_service
-    from src.artifacts.pages import ArtifactPagesService
 
     aid = pub["id"]
     pages = ArtifactPagesService(svc).list(actor=actor, artifact_id=aid)

@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
-from typing import Any, Optional
+from typing import Any
 
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
@@ -50,7 +50,7 @@ _COUNTER_KINDS = (
 _PROMPT_KINDS = ("input_tokens", "cache_read_tokens", "cache_creation_tokens")
 
 
-def last_call_prompt_tokens(session_id: str) -> Optional[int]:
+def last_call_prompt_tokens(session_id: str) -> int | None:
     try:
         raw = coordination().kv_get(_key(session_id, "last_call_prompt_tokens"))
         return int(raw) if raw is not None else None

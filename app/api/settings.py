@@ -1,17 +1,16 @@
 """User sync settings endpoints."""
 
+import duckdb
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-import duckdb
-
 from app.auth.access import can_access
-from app.auth.dependencies import get_current_user, _get_db
+from app.auth.dependencies import _get_db, get_current_user
 from app.resource_types import ResourceType
-
 from src.repositories import (
     sync_settings_repo,
 )
+
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
 

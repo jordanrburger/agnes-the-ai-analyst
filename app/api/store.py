@@ -1857,9 +1857,8 @@ async def list_owners(
     # Backend-aware: aggregate owners from the factory-backed entity list +
     # resolve display names through users_repo(), instead of a raw DuckDB
     # JOIN (which was empty on a Postgres instance).
-    from src.repositories import store_entities_repo, users_repo
-
     from app.auth.elevation import admin_reach
+    from src.repositories import store_entities_repo, users_repo
 
     visibility, own = admin_listing_scope(user) if admin_reach(user) else (["approved"], None)
     items, _ = store_entities_repo().list(visibility_status=visibility, include_owner_id=own, limit=100_000)

@@ -54,7 +54,6 @@ import json
 import logging
 import os
 from collections import defaultdict
-from typing import Optional
 
 import jwt
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
@@ -81,7 +80,7 @@ MAX_CONNECTIONS_PER_USER = int(os.environ.get("MAX_CONNECTIONS_PER_USER", "5"))
 _connections: dict[str, list[WebSocket]] = defaultdict(list)
 
 
-def _desktop_jwt_secret() -> Optional[str]:
+def _desktop_jwt_secret() -> str | None:
     """Resolve the desktop-app JWT signing secret.
 
     Read directly from the environment. Returns ``None`` (not raise) when
@@ -100,7 +99,7 @@ def _desktop_jwt_secret() -> Optional[str]:
     return os.environ.get("DESKTOP_JWT_SECRET") or None
 
 
-def validate_desktop_token(token: str) -> Optional[dict]:
+def validate_desktop_token(token: str) -> dict | None:
     """Validate a desktop-app JWT and return its payload, or ``None``.
 
     Ported from ``services/ws_gateway/auth.py::validate_token`` — same
@@ -167,7 +166,7 @@ def _audit_ws_connect(user_id: str) -> None:
     log_safe(user_id=user_id, action="notifications.ws_connect", resource=f"user:{user_id}", result="success")
 
 
-def _audit_ws_rejected(reason: str, user_id: Optional[str] = None) -> None:
+def _audit_ws_rejected(reason: str, user_id: str | None = None) -> None:
     """One row per refused handshake. ``user_id`` is only known once a
     (possibly invalid) token has already been decoded far enough to carry a
     ``sub`` claim — every earlier rejection (timeout, malformed JSON, wrong
@@ -218,15 +217,15 @@ async def notifications_ws(ws: WebSocket) -> None:
         return
 
     await ws.accept()
-    user: Optional[str] = None
+    user: str | None = None
     registered = False
-    heartbeat_task: Optional[asyncio.Task] = None
+    heartbeat_task: asyncio.Task | None = None
     unsubscribe = None
 
     try:
         try:
             raw = await asyncio.wait_for(ws.receive_text(), timeout=10.0)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             _audit_ws_rejected("auth_timeout")
             await ws.send_json({"type": "auth_error", "message": "Auth timeout"})
             await ws.close()

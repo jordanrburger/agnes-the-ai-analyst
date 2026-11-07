@@ -26,9 +26,8 @@ from __future__ import annotations
 
 import logging
 import os
-import re
-from datetime import datetime, timezone
-from typing import Any, Optional
+from datetime import UTC, datetime
+from typing import Any
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -37,9 +36,9 @@ from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
-from app.instance_config import normalize_renamed_feature_keys
 from app.auth.dependencies import _get_db, get_current_user, get_optional_user
 from app.auth.super_admin import require_super_admin
+from app.instance_config import normalize_renamed_feature_keys
 from app.secrets import persist_overlay_token
 from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL
 from src.initial_workspace import (
@@ -50,12 +49,10 @@ from src.initial_workspace import (
     list_template_files,
     sync_template,
 )
-
 from src.repositories import (
     audit_repo,
 )
 from src.scheduler import INITIAL_WORKSPACE_SYNC_SCHEDULE_DEFAULT, initial_workspace_default_schedule
-
 
 logger = logging.getLogger(__name__)
 
@@ -89,23 +86,23 @@ class RegisterRequest(BaseModel):
     """
 
     url: str
-    branch: Optional[str] = None
-    token: Optional[str] = None
-    sync_schedule: Optional[str] = None
+    branch: str | None = None
+    token: str | None = None
+    sync_schedule: str | None = None
 
 
 class AdminInitialWorkspaceResponse(BaseModel):
     """Admin-facing view; surfaces sync state + has_token (no secret leak)."""
 
     configured: bool = False
-    url: Optional[str] = None
-    branch: Optional[str] = None
+    url: str | None = None
+    branch: str | None = None
     has_token: bool = False
-    sync_schedule: Optional[str] = None
+    sync_schedule: str | None = None
     sync_schedule_default: str = INITIAL_WORKSPACE_SYNC_SCHEDULE_DEFAULT
-    last_synced_at: Optional[str] = None
-    last_commit_sha: Optional[str] = None
-    last_error: Optional[str] = None
+    last_synced_at: str | None = None
+    last_commit_sha: str | None = None
+    last_error: str | None = None
     file_count: int = 0
 
 
@@ -120,7 +117,7 @@ class RenderDryRun(BaseModel):
 
 class AdminInitialWorkspaceSyncResponse(BaseModel):
     action: str
-    commit_sha: Optional[str] = None
+    commit_sha: str | None = None
     file_count: int
     path: str
     synced_at: str
@@ -132,9 +129,9 @@ class AnalystInitialWorkspaceResponse(BaseModel):
 
     configured: bool = False
     synced: bool = False
-    template_source: Optional[str] = None
-    template_sha: Optional[str] = None
-    synced_at: Optional[str] = None
+    template_source: str | None = None
+    template_sha: str | None = None
+    synced_at: str | None = None
     files: list[str] = []
 
 
@@ -142,7 +139,7 @@ class AppliedRequest(BaseModel):
     """CLI audit event after the analyst's workspace has been extracted."""
 
     mode: str  # "force_overwrite" | "fresh_install" | "update"
-    template_sha: Optional[str] = None
+    template_sha: str | None = None
     files_overwritten: int = 0
     files_created: int = 0
 
@@ -285,15 +282,15 @@ def _drop_section() -> bool:
 
 def _audit(
     conn: duckdb.DuckDBPyConnection,
-    actor_id: Optional[str],
+    actor_id: str | None,
     action: str,
-    params: Optional[dict] = None,
+    params: dict | None = None,
 ) -> None:
     """Same shape as ``app/api/marketplaces.py::_audit``. Best-effort —
     audit failure must never abort the actual operation.
     """
     try:
-        safe_params: Optional[dict] = None
+        safe_params: dict | None = None
         if params:
             safe_params = {}
             for k, v in params.items():
@@ -424,7 +421,7 @@ async def admin_post(
 
     # Token routing — same three-state semantics as the marketplace POST:
     # None = leave alone, "" = clear, non-empty = rotate.
-    token_changed: Optional[str] = None
+    token_changed: str | None = None
     if body.token is not None:
         if body.token == "":
             persist_overlay_token(_TOKEN_ENV_NAME, None)
@@ -541,7 +538,7 @@ async def admin_sync_if_configured(
     return await run_in_threadpool(_do_sync, conn, user.get("id"))
 
 
-def _do_sync(conn: duckdb.DuckDBPyConnection, user_id: Optional[str]) -> dict:
+def _do_sync(conn: duckdb.DuckDBPyConnection, user_id: str | None) -> dict:
     """Clone / fast-forward the registered template repo and persist sync
     state. Shared by the manual ``/sync`` route and the nightly
     ``/sync-if-configured`` wrapper.
@@ -586,7 +583,7 @@ def _do_sync(conn: duckdb.DuckDBPyConnection, user_id: Optional[str]) -> dict:
             detail={"kind": "git_failed", "message": str(e)},
         ) from None
 
-    now_iso = datetime.now(timezone.utc).isoformat()
+    now_iso = datetime.now(UTC).isoformat()
     _write_section(
         {
             "last_synced_at": now_iso,
@@ -638,7 +635,7 @@ def _do_sync(conn: duckdb.DuckDBPyConnection, user_id: Optional[str]) -> dict:
 _CANONICAL_INSTALL_TEMPLATE = "install-prompt/template.md.tmpl"
 
 
-def _install_prompt_bound_git_path() -> Optional[str]:
+def _install_prompt_bound_git_path() -> str | None:
     """Repo-relative seed path the install prompt actually renders, or
     ``None`` when it renders no seed file (editor mode). ``bind-git``
     accepts any repo-relative path, so the bound file is not always the
@@ -928,7 +925,7 @@ async def analyst_status(
 @router.get("/api/initial-workspace.zip")
 async def analyst_zip(
     request: Request,
-    user: Optional[dict] = Depends(get_optional_user),
+    user: dict | None = Depends(get_optional_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Return the zip of the cloned template tree (sans ``.git/``).

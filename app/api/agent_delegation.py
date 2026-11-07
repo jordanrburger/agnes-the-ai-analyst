@@ -40,7 +40,6 @@ enforces for a LIVE delegating turn (see the module docstring above).
 from __future__ import annotations
 
 import logging
-from typing import Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, field_validator
@@ -70,7 +69,7 @@ class DelegateRequest(BaseModel):
         return v
 
 
-def require_delegating_session(request: Request, user=Depends(get_current_user)) -> Tuple[str, str, str]:
+def require_delegating_session(request: Request, user=Depends(get_current_user)) -> tuple[str, str, str]:
     """Resolve the (session_id, caller_user_id, caller_email) triple for
     the LIVE session this delegation call is running inside of.
 
@@ -117,7 +116,7 @@ def require_delegating_session(request: Request, user=Depends(get_current_user))
         return user.session_id, user.caller_user_id, user.caller_email
     if isinstance(user, SessionPrincipal):
         raise HTTPException(status_code=403, detail={"code": "delegation_requires_single_driver"})
-    session_id: Optional[str] = getattr(request.state, "chat_session_id", None)
+    session_id: str | None = getattr(request.state, "chat_session_id", None)
     if not session_id:
         raise HTTPException(status_code=403, detail={"code": "delegation_requires_agent_session"})
     return session_id, user["id"], user["email"]
@@ -127,7 +126,7 @@ def require_delegating_session(request: Request, user=Depends(get_current_user))
 async def delegate_to_agent(
     slug: str,
     body: DelegateRequest,
-    principal: Tuple[str, str, str] = Depends(require_delegating_session),
+    principal: tuple[str, str, str] = Depends(require_delegating_session),
 ) -> dict:
     """Delegate the current turn's ``message`` to agent ``slug``.
 

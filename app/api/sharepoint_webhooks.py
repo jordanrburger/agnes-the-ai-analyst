@@ -44,8 +44,8 @@ from __future__ import annotations
 import hmac
 import json
 import logging
-from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import anyio
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -92,7 +92,7 @@ _AUDIT_FIELD_MAX_CHARS = 200
 _AUDIT_LIST_MAX_ITEMS = 10
 _LAST_WEBHOOK_RUN_AFTER_KEY = "webhook_last_run_after"
 _LAST_WEBHOOK_JOB_KEY = "webhook_last_job_id"
-_CURSOR_PERSIST_LOCKS: Dict[str, anyio.Lock] = {}
+_CURSOR_PERSIST_LOCKS: dict[str, anyio.Lock] = {}
 
 
 def _cursor_persist_lock(connection_id: str) -> anyio.Lock:
@@ -104,7 +104,7 @@ async def _read_bounded_body(request: Request) -> bytes:
     cumulative size exceeds :data:`_MAX_WEBHOOK_BODY_SIZE` — never buffers
     an oversized body in memory first."""
     total = 0
-    chunks: List[bytes] = []
+    chunks: list[bytes] = []
     async for chunk in request.stream():
         total += len(chunk)
         if total > _MAX_WEBHOOK_BODY_SIZE:
@@ -113,14 +113,14 @@ async def _read_bounded_body(request: Request) -> bytes:
     return b"".join(chunks)
 
 
-def _sharepoint_connection(connection_id: str) -> Dict[str, Any] | None:
+def _sharepoint_connection(connection_id: str) -> dict[str, Any] | None:
     row = source_connections_repo().get(connection_id)
     if row is None or row.get("source_type") != "sharepoint":
         return None
     return row
 
 
-def _verified_notifications(notifications: List[Any], secret: str) -> List[Dict[str, Any]]:
+def _verified_notifications(notifications: list[Any], secret: str) -> list[dict[str, Any]]:
     """Every element of ``value`` whose ``clientState`` matches ``secret`` in
     constant time. Checks EVERY element (never short-circuits on the first
     match) so the walk's shape does not itself leak how many notifications
@@ -213,7 +213,7 @@ async def receive_sharepoint_webhook(connection_id: str, request: Request) -> Re
     return JSONResponse({"status": "accepted"}, status_code=202)
 
 
-async def _route_directory(connection_id: str, verified: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+async def _route_directory(connection_id: str, verified: list[dict[str, Any]]) -> list[dict[str, Any]]:
     handled, rest, outcome = await run_in_threadpool(route_directory, connection_id, verified)
     if not handled:
         return rest
@@ -235,8 +235,8 @@ async def _route_directory(connection_id: str, verified: List[Dict[str, Any]]) -
 
 
 async def _dispatch_managed(
-    row: Dict[str, Any], connection_id: str, verified: List[Dict[str, Any]]
-) -> List[Dict[str, Any]]:
+    row: dict[str, Any], connection_id: str, verified: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
     drive_of = [change_scope.notification_drive_id(row, n) for n in verified]
     drive_ids = [d for d in dict.fromkeys(drive_of) if d is not None]
     managed, _legacy = await run_in_threadpool(partition_by_management, connection_id, drive_ids)
@@ -266,8 +266,8 @@ async def _dispatch_managed(
     return [n for n, d in zip(verified, drive_of) if d not in managed]
 
 
-def _bounded_strings(notifications: List[Dict[str, Any]], field: str) -> List[str]:
-    values: List[str] = []
+def _bounded_strings(notifications: list[dict[str, Any]], field: str) -> list[str]:
+    values: list[str] = []
     for notification in notifications:
         value = notification.get(field)
         if isinstance(value, str) and value:
@@ -296,7 +296,7 @@ def _parse_iso(value: Any) -> datetime | None:
             return None
     if not isinstance(value, datetime):
         return None
-    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
 
 
 def _previous_job_activity(job_id: Any) -> datetime | None:
@@ -322,7 +322,7 @@ def _previous_run_finished(connection_id: Any) -> datetime | None:
     return _parse_iso(run.get("finished_at")) if run else None
 
 
-def _earliest_run_after(row: Dict[str, Any], now: datetime) -> datetime:
+def _earliest_run_after(row: dict[str, Any], now: datetime) -> datetime:
     earliest = now + timedelta(seconds=_WEBHOOK_DEBOUNCE_SECONDS)
     interval = _webhook_min_interval_seconds()
     extraction = (row.get("config") or {}).get("extraction") or {}
@@ -339,10 +339,10 @@ def _earliest_run_after(row: Dict[str, Any], now: datetime) -> datetime:
 
 
 async def _assess_notifications(
-    row: Dict[str, Any], verified: List[Dict[str, Any]]
-) -> List[change_scope.DriveAssessment]:
-    drive_ids: List[str] = []
-    assessments: List[change_scope.DriveAssessment] = []
+    row: dict[str, Any], verified: list[dict[str, Any]]
+) -> list[change_scope.DriveAssessment]:
+    drive_ids: list[str] = []
+    assessments: list[change_scope.DriveAssessment] = []
     for notification in verified:
         drive_id = change_scope.notification_drive_id(row, notification)
         if drive_id is None:
@@ -358,7 +358,7 @@ async def _assess_notifications(
 
 
 def _persist_cursors(
-    connection_id: str, assessments: List[change_scope.DriveAssessment], *, hold_unsettled: bool = False
+    connection_id: str, assessments: list[change_scope.DriveAssessment], *, hold_unsettled: bool = False
 ) -> None:
     updates = {
         a.drive_id: a.cursor
@@ -375,14 +375,14 @@ def _persist_cursors(
     source_connections_repo().merge_extraction(connection_id, {change_scope.CURSORS_KEY: cursors})
 
 
-async def _process_verified_notifications(connection_id: str, verified: List[Dict[str, Any]]) -> None:
+async def _process_verified_notifications(connection_id: str, verified: list[dict[str, Any]]) -> None:
     try:
         await _handle_verified_notifications(connection_id, verified)
     except Exception:
         logger.exception("sharepoint webhook: handling verified notifications for connection %s failed", connection_id)
 
 
-async def _handle_verified_notifications(connection_id: str, verified: List[Dict[str, Any]]) -> None:
+async def _handle_verified_notifications(connection_id: str, verified: list[dict[str, Any]]) -> None:
     from app.api.admin_sharepoint import _extraction_readiness
 
     row = await run_in_threadpool(_sharepoint_connection, connection_id)
@@ -394,7 +394,7 @@ async def _handle_verified_notifications(connection_id: str, verified: List[Dict
 
     assessments = await _assess_notifications(row, verified)
     decision = change_scope.combine(assessments)
-    params: Dict[str, Any] = {
+    params: dict[str, Any] = {
         "notification_count": len(verified),
         "subscription_ids": _bounded_strings(verified, "subscriptionId"),
         "resources": _bounded_strings(verified, "resource"),
@@ -403,7 +403,7 @@ async def _handle_verified_notifications(connection_id: str, verified: List[Dict
         "reasons": sorted({a.reason for a in assessments}),
         "job_id": None,
     }
-    dispatched: Dict[str, Any] = {}
+    dispatched: dict[str, Any] = {}
     if decision != change_scope.OUT_OF_SCOPE:
         dispatched = await run_in_threadpool(_dispatch_extraction, connection_id)
     cursor_held = bool(dispatched.pop("running", False))
@@ -435,7 +435,7 @@ def _shard_crawl_still_live(connection_id: str) -> bool:
         return True
 
 
-def _dispatch_extraction(connection_id: str) -> Dict[str, Any]:
+def _dispatch_extraction(connection_id: str) -> dict[str, Any]:
     from app.api.admin_sharepoint import _extraction_idempotency_key, _extraction_run_already_in_flight
     from app.worker.registry import job_max_attempts
     from src.repositories import jobs_repo
@@ -444,7 +444,7 @@ def _dispatch_extraction(connection_id: str) -> Dict[str, Any]:
     if in_flight_run is not None and _shard_crawl_still_live(connection_id):
         return {"job_id": None, "run_id": in_flight_run, "deduped": True, "running": True}
     row = _sharepoint_connection(connection_id) or {}
-    run_after = _earliest_run_after(row, datetime.now(timezone.utc))
+    run_after = _earliest_run_after(row, datetime.now(UTC))
     job = jobs_repo().enqueue(
         "corpus-extraction",
         {"connection_id": connection_id},

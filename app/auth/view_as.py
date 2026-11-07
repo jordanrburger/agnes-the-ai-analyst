@@ -67,8 +67,6 @@ from __future__ import annotations
 
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Optional
-
 from urllib.parse import quote
 
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
@@ -123,7 +121,7 @@ class ViewAsTicket:
 # Request-scoped active ticket. Default None, so every non-request context
 # (scheduler, worker, CLI, a direct function call in a test) behaves exactly
 # as it did before this feature existed.
-_active: ContextVar[Optional[ViewAsTicket]] = ContextVar("agnes_view_as_active", default=None)
+_active: ContextVar[ViewAsTicket | None] = ContextVar("agnes_view_as_active", default=None)
 
 
 def _serializer() -> URLSafeTimedSerializer:
@@ -155,7 +153,7 @@ def sign_ticket(
     )
 
 
-def verify_ticket(raw: Optional[str]) -> Optional[ViewAsTicket]:
+def verify_ticket(raw: str | None) -> ViewAsTicket | None:
     """Signature + age + shape, or ``None``.
 
     Every failure mode collapses to ``None`` on purpose: callers treat a bad
@@ -224,7 +222,7 @@ def ticket_expires_at(raw: str | None) -> float | None:
 # a value stamped in a sync dependency does not propagate back out.
 
 
-def set_active_for_request(ticket: Optional[ViewAsTicket]):
+def set_active_for_request(ticket: ViewAsTicket | None):
     """Mark this request as being in view-as; returns the reset token."""
     return _active.set(ticket)
 
@@ -233,12 +231,12 @@ def reset_for_request(token) -> None:
     _active.reset(token)
 
 
-def active_ticket() -> Optional[ViewAsTicket]:
+def active_ticket() -> ViewAsTicket | None:
     """The ticket in force for this request, or ``None``."""
     return _active.get()
 
 
-def active_target_user_id() -> Optional[str]:
+def active_target_user_id() -> str | None:
     """Id of the user this request is being viewed AS, or ``None``.
 
     The single read both authorization guards use
@@ -260,7 +258,7 @@ def ticket_from_scope(scope) -> ViewAsTicket | None:
     return value if isinstance(value, ViewAsTicket) else None
 
 
-def is_narrowed_subject(subject_user_id: Optional[str]) -> bool:
+def is_narrowed_subject(subject_user_id: str | None) -> bool:
     """True when ``subject_user_id`` is the identity this request is narrowed to.
 
     Subject-scoped for the same reason ``elevation_paused`` is: ``can_access``
@@ -289,7 +287,7 @@ def viewer_still_permitted(viewer_user_id: str, target_user_id: str, conn=None) 
     return is_super_admin(viewer_user_id, conn) or not is_protected_account(target_user_id, conn)
 
 
-def local_dev_viewer_id() -> Optional[str]:
+def local_dev_viewer_id() -> str | None:
     """The id every request authenticates as under ``LOCAL_DEV_MODE``, else ``None``.
 
     Not a relaxation of the binding rule — the same rule applied to the
@@ -313,7 +311,7 @@ def local_dev_viewer_id() -> Optional[str]:
     return str(user["id"]) if user and user.get("id") else None
 
 
-def session_matches_viewer(session_token: Optional[str], ticket: Optional["ViewAsTicket"]) -> bool:
+def session_matches_viewer(session_token: str | None, ticket: ViewAsTicket | None) -> bool:
     """Does this request's OWN session belong to the ticket's viewer?
 
     :func:`verify_ticket` proves only that Agnes minted the string and that it
@@ -342,7 +340,6 @@ def session_matches_viewer(session_token: Optional[str], ticket: Optional["ViewA
 
     if session_token:
         from app.auth.jwt import verify_token
-
         from app.auth.pat_resolver import GENERAL_AUTH_TOKEN_TYPES
 
         payload = verify_token(session_token) or {}
@@ -375,7 +372,7 @@ def session_matches_viewer(session_token: Optional[str], ticket: Optional["ViewA
     return dev_viewer is not None and dev_viewer == ticket.viewer_user_id
 
 
-def binding_is_possible(session_token: Optional[str]) -> bool:
+def binding_is_possible(session_token: str | None) -> bool:
     """Could a ticket minted for this request ever engage?
 
     Asked at ENTRY, before a cookie is set. Every consumer of a ticket binds
@@ -388,7 +385,7 @@ def binding_is_possible(session_token: Optional[str]) -> bool:
     return bool(session_token) or local_dev_viewer_id() is not None
 
 
-def safe_internal_path(candidate: Optional[str], default: str) -> str:
+def safe_internal_path(candidate: str | None, default: str) -> str:
     """A same-origin absolute path, or ``default``.
 
     Stricter than ``app.auth._common.safe_next_path``, which also accepts this
@@ -409,7 +406,7 @@ def safe_internal_path(candidate: Optional[str], default: str) -> str:
 _DEFAULT_RETURN = "/admin/users/{target_user_id}#library"
 
 
-def return_path(ticket: Optional[ViewAsTicket]) -> str:
+def return_path(ticket: ViewAsTicket | None) -> str:
     """The page exit should land on for ``ticket``.
 
     The ticket is the only input, deliberately. The exit route mounts no auth

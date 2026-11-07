@@ -12,7 +12,7 @@ summary" section for the maintenance contract.
 
 from __future__ import annotations
 
-from typing import Dict, List, Literal, Optional
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -44,12 +44,12 @@ class StatsRebuildRequest(BaseModel):
     #: carries at least one claim — the full backfill. A non-empty list
     #: scopes the rebuild to exactly those collections (the targeted
     #: repair for "this one collection's numbers look wrong").
-    corpus_ids: Optional[List[str]] = Field(default=None)
+    corpus_ids: list[str] | None = Field(default=None)
 
 
 @router.post("/stats/rebuild")
 def facts_stats_rebuild(
-    body: Optional[StatsRebuildRequest] = None,
+    body: StatsRebuildRequest | None = None,
     user: dict = Depends(require_admin),
 ) -> dict:
     """Recompute the collection-stats summary from `claims` — bounded PER
@@ -95,7 +95,7 @@ del _route
 class AliasProvenanceRebuildRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    corpus_ids: Optional[List[str]] = Field(default=None)
+    corpus_ids: list[str] | None = Field(default=None)
     dry_run: bool = False
 
 
@@ -108,7 +108,7 @@ class AliasProvenanceRebuildResult(BaseModel):
 
 @router.post("/alias-provenance/rebuild", response_model=AliasProvenanceRebuildResult)
 def alias_provenance_rebuild(
-    body: Optional[AliasProvenanceRebuildRequest] = None,
+    body: AliasProvenanceRebuildRequest | None = None,
     user: dict = Depends(require_admin),
 ) -> AliasProvenanceRebuildResult:
     """Record which document each fact-graph alias came from, for aliases written before
@@ -138,11 +138,11 @@ def alias_provenance_rebuild(
 class RecordReconcileRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    kind: Optional[str] = None
+    kind: str | None = None
     allow_large_delete: bool = False
 
     @model_validator(mode="after")
-    def _large_delete_names_one_kind(self) -> "RecordReconcileRequest":
+    def _large_delete_names_one_kind(self) -> RecordReconcileRequest:
         if self.kind is not None and self.kind not in RECORD_KINDS:
             raise ValueError(f"kind must be one of {', '.join(RECORD_KINDS)}")
         if self.allow_large_delete and self.kind is None:
@@ -159,20 +159,20 @@ class RecordKindReport(BaseModel):
     deleted: int
     errors: int
     below_floor: int
-    would_delete: Optional[int] = None
-    anchors: Optional[int] = None
+    would_delete: int | None = None
+    anchors: int | None = None
 
 
 class RecordReconcileResult(BaseModel):
     status: str
-    kinds: List[RecordKindReport]
+    kinds: list[RecordKindReport]
     orphans_deleted: int
 
 
 @router.post("/records/reconcile", response_model=RecordReconcileResult)
 def graph_records_reconcile(
     request: Request,
-    body: Optional[RecordReconcileRequest] = None,
+    body: RecordReconcileRequest | None = None,
     user: dict = Depends(require_admin),
 ) -> RecordReconcileResult:
     """Run the record route's sweep now and report it per source kind. The
@@ -274,7 +274,7 @@ def require_graph_merge_tools() -> None:
         raise HTTPException(status_code=404, detail="Not Found")
 
 
-def _extraction_in_flight() -> Optional[Dict[str, str]]:
+def _extraction_in_flight() -> dict[str, str] | None:
     from connectors.sharepoint.facts_exclusions import PruneRefused, _refuse_while_extracting
     from src.repositories import source_connections_repo
 
@@ -302,16 +302,16 @@ class MergeEntry(BaseModel):
 class MergeApplyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    merges: List[MergeEntry] = Field(max_length=MAX_MERGES_PER_REQUEST)
+    merges: list[MergeEntry] = Field(max_length=MAX_MERGES_PER_REQUEST)
     dry_run: bool = False
 
 
 class SeparateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    aliases: List[str] = Field(min_length=1, max_length=100)
-    claim_ids: Optional[List[str]] = Field(default=None, max_length=5000)
-    file_glob: Optional[str] = Field(default=None, max_length=1000)
+    aliases: list[str] = Field(min_length=1, max_length=100)
+    claim_ids: list[str] | None = Field(default=None, max_length=5000)
+    file_glob: str | None = Field(default=None, max_length=1000)
     dry_run: bool = False
 
 
@@ -323,35 +323,35 @@ class ExtractionInFlight(BaseModel):
 class MergeCounts(BaseModel):
     aliases_moved: int = 0
     claims_moved: int = 0
-    claims_already_on_canonical: Optional[int] = None
-    edges_moved: Optional[int] = None
-    edges_collapsed: Optional[int] = None
-    edge_claims_moved: Optional[int] = None
-    edge_claims_already_on_canonical: Optional[int] = None
-    proposals_dropped: Optional[int] = None
-    internal_edges_dropped: Optional[int] = None
-    internal_edge_claims_dropped: Optional[int] = None
-    claim_attrs_added: Optional[int] = None
-    claim_attr_values_dropped: Optional[int] = None
-    disjoint_evidence: Optional[bool] = None
-    evidence_unknown: Optional[bool] = None
-    edge_claims_left: Optional[int] = None
+    claims_already_on_canonical: int | None = None
+    edges_moved: int | None = None
+    edges_collapsed: int | None = None
+    edge_claims_moved: int | None = None
+    edge_claims_already_on_canonical: int | None = None
+    proposals_dropped: int | None = None
+    internal_edges_dropped: int | None = None
+    internal_edge_claims_dropped: int | None = None
+    claim_attrs_added: int | None = None
+    claim_attr_values_dropped: int | None = None
+    disjoint_evidence: bool | None = None
+    evidence_unknown: bool | None = None
+    edge_claims_left: int | None = None
 
 
 class MergeResultRow(BaseModel):
     canonical_id: str
     merged_id: str
     status: str
-    merge_id: Optional[str] = None
-    counts: Optional[MergeCounts] = None
-    reason: Optional[str] = None
-    message: Optional[str] = None
-    edge_types: Optional[List[str]] = None
-    attr_keys: Optional[List[str]] = None
-    canonical_verdict: Optional[str] = None
-    merged_verdict: Optional[str] = None
-    edge_id: Optional[str] = None
-    survivor_id: Optional[str] = None
+    merge_id: str | None = None
+    counts: MergeCounts | None = None
+    reason: str | None = None
+    message: str | None = None
+    edge_types: list[str] | None = None
+    attr_keys: list[str] | None = None
+    canonical_verdict: str | None = None
+    merged_verdict: str | None = None
+    edge_id: str | None = None
+    survivor_id: str | None = None
 
 
 class MergeTotals(BaseModel):
@@ -362,10 +362,10 @@ class MergeTotals(BaseModel):
 
 class MergeApplyResult(BaseModel):
     dry_run: bool
-    results: List[MergeResultRow]
+    results: list[MergeResultRow]
     totals: MergeTotals
-    extraction_in_flight: Optional[ExtractionInFlight] = None
-    stopped_by: Optional[ExtractionInFlight] = None
+    extraction_in_flight: ExtractionInFlight | None = None
+    stopped_by: ExtractionInFlight | None = None
     not_attempted: int = 0
 
 
@@ -375,45 +375,45 @@ class MergeLogEntry(BaseModel):
     canonical_id: str
     merged_id: str
     type: str
-    aliases: List[str]
+    aliases: list[str]
     counts: MergeCounts
     applied_by: str
-    applied_at: Optional[str] = None
-    undone_at: Optional[str] = None
-    undone_by: Optional[str] = None
-    restored_node_id: Optional[str] = None
+    applied_at: str | None = None
+    undone_at: str | None = None
+    undone_by: str | None = None
+    restored_node_id: str | None = None
 
 
 class MergeLogPage(BaseModel):
-    data: List[MergeLogEntry]
+    data: list[MergeLogEntry]
     has_more: bool
-    next_cursor: Optional[str] = None
+    next_cursor: str | None = None
 
 
 class MergeUndoResult(BaseModel):
     id: str
     kind: str
-    restored_node_id: Optional[str] = None
+    restored_node_id: str | None = None
     aliases_restored: int
     claims_restored: int
     claims_gone: int
-    edges_restored: Optional[int] = None
-    edges_gone: Optional[int] = None
-    edge_claims_restored: Optional[int] = None
-    edge_claims_gone: Optional[int] = None
-    new_node_removed: Optional[bool] = None
+    edges_restored: int | None = None
+    edges_gone: int | None = None
+    edge_claims_restored: int | None = None
+    edge_claims_gone: int | None = None
+    new_node_removed: bool | None = None
 
 
 class SeparateResult(BaseModel):
-    id: Optional[str] = None
+    id: str | None = None
     node_id: str
-    new_node_id: Optional[str] = None
+    new_node_id: str | None = None
     aliases_moved: int
     claims_moved: int
     edge_claims_left: int
-    edge_claim_ids_left: List[str]
+    edge_claim_ids_left: list[str]
     dry_run: bool
-    extraction_in_flight: Optional[ExtractionInFlight] = None
+    extraction_in_flight: ExtractionInFlight | None = None
 
 
 @router.post("/merges/apply", dependencies=[Depends(require_admin), Depends(refuse_agent_surface_credential), Depends(require_graph_merge_tools)])
@@ -458,7 +458,7 @@ def graph_merges_apply(body: MergeApplyRequest, user: dict = Depends(require_adm
 @router.get("/merges", dependencies=[Depends(require_admin), Depends(require_graph_merge_tools)])
 def graph_merges_list(
     limit: int = Query(default=50, ge=1, le=200),
-    cursor: Optional[int] = Query(default=None, ge=1),
+    cursor: int | None = Query(default=None, ge=1),
     _user: dict = Depends(require_admin),
 ) -> MergeLogPage:
     """List past merges and separations, newest first, with what each moved."""

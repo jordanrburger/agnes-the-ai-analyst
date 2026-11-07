@@ -25,8 +25,8 @@ from src.repositories.certified_queries_pg import DefinitionChanged, SlugTaken
 from src.semantic import certified_query as binder
 from src.semantic import certified_query_checks as checks
 from src.semantic import certified_result as results
-from src.semantic.execution_category import CategorizedHTTPException, execution_failure_category
 from src.semantic.certified_query import CertifiedQueryError
+from src.semantic.execution_category import CategorizedHTTPException, execution_failure_category
 
 router = APIRouter(tags=["certified-queries"], dependencies=[Depends(require_metric_governance)])
 admin_router = APIRouter(

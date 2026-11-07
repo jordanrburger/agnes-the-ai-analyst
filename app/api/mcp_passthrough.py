@@ -37,7 +37,6 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from app.api.mcp_policy import (
-    ActionArgumentRefused,
     AgentIdentityUnavailable,
     CallerAuthority,
     GrantDenied,
@@ -58,12 +57,12 @@ from app.api.mcp_policy import (
     enforce_agent_tool_arguments,
     enforce_driver_grant,
     enforce_passthrough_access,
-    note_denial,
     enforce_per_user_credential,
     enforce_personal_sign_in,
     enforce_source_url_runtime_policy,
     filter_by_agent_tool_policy,
     forward_agent_id,
+    note_denial,
     redact_response,
     sign_in_plan,
     source_unavailable_text,
@@ -84,8 +83,8 @@ from src.agent_credentials import AgentCredentialUnavailable
 from src.artifacts.action_dispatch import DispatchRefused, action_recheck, forward_guarded, prepare_guard
 from src.audit_helpers import log_safe
 from src.mcp_catalog import match_catalog_entry
-from src.mcp_tooling import cap_passthrough_result
 from src.mcp_tool_shape import transport_schema_code
+from src.mcp_tooling import cap_passthrough_result
 from src.repositories import mcp_sources_repo, tool_registry_repo
 from src.repositories.tool_registry import PASSTHROUGH
 from src.request_memo import memoized

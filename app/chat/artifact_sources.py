@@ -965,7 +965,7 @@ __all__ = [
     "derivation_guard",
     "drop_artifact_claims",
     "has_artifact_uses",
-    "resolve_artifact",
     "read_uses",
+    "resolve_artifact",
     "strip_prior_parts",
 ]

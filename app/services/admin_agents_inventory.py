@@ -27,8 +27,8 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Literal
+from datetime import UTC, datetime
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_serializer
 
@@ -189,7 +189,7 @@ class AdminAgentsInventory(BaseModel):
     pending_total: int | None = 0
 
 
-def _token_is_live(token: Dict[str, Any]) -> bool:
+def _token_is_live(token: dict[str, Any]) -> bool:
     """Unrevoked and unexpired — the shared `pat_is_expired` reading of
     ``expires_at`` (datetime on Postgres, ISO text on DuckDB, naive or aware),
     so this page and the revoke verb count the same tokens."""
@@ -198,12 +198,12 @@ def _token_is_live(token: Dict[str, Any]) -> bool:
     return token.get("revoked_at") is None and not pat_is_expired(token)
 
 
-def live_agent_tokens_by_agent() -> Dict[str, int]:
+def live_agent_tokens_by_agent() -> dict[str, int]:
     """`{agent_id: live PAT count}` — one read of the token table, never a
     per-agent query. A token counts while it is unrevoked and unexpired."""
     from src.repositories import access_token_repo
 
-    counts: Dict[str, int] = {}
+    counts: dict[str, int] = {}
     for token in access_token_repo().list_all() or []:
         agent_id = token.get("agent_id")
         if not agent_id or not _token_is_live(token):
@@ -212,7 +212,7 @@ def live_agent_tokens_by_agent() -> Dict[str, int]:
     return counts
 
 
-def reach_of(agent: Dict[str, Any]) -> Dict[str, Any]:
+def reach_of(agent: dict[str, Any]) -> dict[str, Any]:
     """How far the agent's authority extends, RELATIVE TO ITS OWNER.
 
     `all` — every mode column is `'all'`: the runtime passes the owner's
@@ -247,7 +247,7 @@ def reach_of(agent: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def _attachment_name_lookup() -> Dict[str, Dict[str, str]]:
+def _attachment_name_lookup() -> dict[str, dict[str, str]]:
     """``{kind: {id: display name}}`` for what owners attach to agents
     (``knowledge`` is the union of ``package``, ``domain`` and ``collection``).
 
@@ -262,7 +262,7 @@ def _attachment_name_lookup() -> Dict[str, Dict[str, str]]:
         "collection": (lambda: file_corpora_repo().list_all(),),
         "connection": (lambda: mcp_sources_repo().list_all(),),
     }
-    out: Dict[str, Dict[str, str]] = {"knowledge": {}, "connection": {}, "package": {}, "domain": {}, "collection": {}}
+    out: dict[str, dict[str, str]] = {"knowledge": {}, "connection": {}, "package": {}, "domain": {}, "collection": {}}
     for kind, fns in readers.items():
         for fn in fns:
             try:
@@ -271,12 +271,12 @@ def _attachment_name_lookup() -> Dict[str, Dict[str, str]]:
                     out[kind][str(item["id"])] = name
                     if kind != "connection":
                         out["knowledge"][str(item["id"])] = name
-            except Exception:  # noqa: BLE001 — names degrade to ids
+            except Exception:
                 logger.warning("admin agents: %s name read failed; showing ids", kind, exc_info=True)
     return out
 
 
-def _owner_sign_ins(agent_ids: List[str]) -> Dict[str, set[str]]:
+def _owner_sign_ins(agent_ids: list[str]) -> dict[str, set[str]]:
     from app.api.mcp_policy import uses_personal_login
     from src.repositories import RequiresPostgresBackend, agent_connection_sign_ins_repo, mcp_sources_repo
 
@@ -333,8 +333,8 @@ def _plugin_label(item_id: str) -> str:
 
 
 def _attach_member_counts(
-    pending_by_agent: Dict[str, List[Dict[str, Any]]],
-    owner_by_agent: Dict[str, Any] | None = None,
+    pending_by_agent: dict[str, list[dict[str, Any]]],
+    owner_by_agent: dict[str, Any] | None = None,
 ) -> None:
     """Fill ``member_count`` on every pending share: ONE grouped query for all
     requested groups, plus the people total for the Everyone carrier. A group's
@@ -359,7 +359,7 @@ def _attach_member_counts(
             if r.get("group_id") and not r.get("is_everyone")
         }
         people = users_repo().count_people() if any(r.get("is_everyone") for r in requests) else None
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.exception("admin agents: group sizes unavailable; requests will show without a head count")
         return
     for req in requests:
@@ -370,9 +370,9 @@ def _attach_member_counts(
 
 
 def _attach_share_summaries(
-    pending_by_agent: Dict[str, List[Dict[str, Any]]],
-    agents_by_id: Dict[str, Dict[str, Any]],
-    users_by_id: Dict[str, Dict[str, Any]] | None = None,
+    pending_by_agent: dict[str, list[dict[str, Any]]],
+    agents_by_id: dict[str, dict[str, Any]],
+    users_by_id: dict[str, dict[str, Any]] | None = None,
     users_known: bool = True,
 ) -> None:
     """Fill the list facts (``new_count``, ``total_count``, ``memory_count``,
@@ -391,7 +391,7 @@ def _attach_share_summaries(
         summarize_share_preview,
     )
 
-    def fallback(agent: Dict[str, Any] | None, req: Dict[str, Any]) -> None:
+    def fallback(agent: dict[str, Any] | None, req: dict[str, Any]) -> None:
         if agent is None:
             return
         owner = (users_by_id or {}).get(str(agent.get("owner_user_id") or ""))
@@ -424,7 +424,7 @@ def _attach_share_summaries(
                     agent, str(req["group_id"]), str(req.get("group") or ""), bool(req.get("is_everyone"))
                 )
                 req.update(summarize_share_preview(preview))
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.exception("admin agents: share summary failed for request %s", req.get("request_id"))
                 fallback(agent, req)
 
@@ -454,7 +454,7 @@ def _last_failures(agent_ids: list[str]) -> dict[str, dict[str, Any]]:
     return out
 
 
-def build_inventory() -> Dict[str, Any]:
+def build_inventory() -> dict[str, Any]:
     """Rows for `/admin/agents`, plus the aggregates its strip and facets read.
 
     Every subsystem is read once, batched: agents, their scope rows, all
@@ -474,18 +474,18 @@ def build_inventory() -> Dict[str, Any]:
     raw_rows = repo.list_for_admin()
     scope_by_agent = repo.get_scope_for_agents([r["id"] for r in raw_rows]) if raw_rows else {}
 
-    users_by_id: Dict[str, Dict[str, Any]] = {}
+    users_by_id: dict[str, dict[str, Any]] = {}
     users_known = True
     try:
         users_by_id = {str(u["id"]): u for u in users_repo().list_all() or []}
-    except Exception:  # noqa: BLE001 — owner labels degrade to ids, the list still renders
+    except Exception:
         users_known = False
         logger.exception("admin agents: users read failed; owner state will read as unknown")
 
     users_by_email = {str(u["email"]).lower(): u for u in users_by_id.values() if u.get("email")}
 
-    groups: Dict[str, str] = {}
-    grants_by_agent: Dict[str, List[Dict[str, Any]]] = {}
+    groups: dict[str, str] = {}
+    grants_by_agent: dict[str, list[dict[str, Any]]] = {}
     grants_known = True
     try:
         groups = {g["id"]: g.get("name") or g["id"] for g in user_groups_repo().list_all() or []}
@@ -514,14 +514,14 @@ def build_inventory() -> Dict[str, Any]:
                     "source": g.get("source"),
                 }
             )
-    except Exception:  # noqa: BLE001
+    except Exception:
         grants_known = False
         logger.exception("admin agents: grants read failed; 'who can use it' will read as unknown")
 
     from src.repositories import use_pg
 
     approvals_enabled = use_pg()
-    pending_by_agent: Dict[str, List[Dict[str, Any]]] = {}
+    pending_by_agent: dict[str, list[dict[str, Any]]] = {}
     pending_total: int | None = 0
     if approvals_enabled:
         try:
@@ -559,14 +559,14 @@ def build_inventory() -> Dict[str, Any]:
                 )
             _attach_member_counts(pending_by_agent, owner_by_agent)
             _attach_share_summaries(pending_by_agent, {str(r["id"]): r for r in raw_rows}, users_by_id, users_known)
-        except Exception:  # noqa: BLE001
+        except Exception:
             pending_total = None
             logger.exception("admin agents: share-request read failed; pending approvals will not show")
 
     tokens_known = True
     try:
         live_tokens = live_agent_tokens_by_agent()
-    except Exception:  # noqa: BLE001
+    except Exception:
         tokens_known = False
         live_tokens = {}
         logger.exception("admin agents: token read failed; token counts will read as unknown")
@@ -579,15 +579,15 @@ def build_inventory() -> Dict[str, Any]:
     for owner_id in sorted({str(r.get("owner_user_id")) for r in raw_rows if r["id"] in run_health}):
         run_states_for_owner(owner_id, runs)
     failures = _last_failures(sorted(runs.failed))
-    attachment_names: Dict[str, Dict[str, str]] | None = None
-    owner_sign_ins: Dict[str, set[str]] | None = None
-    looks: Dict[str, Dict[str, str]] = {}
+    attachment_names: dict[str, dict[str, str]] | None = None
+    owner_sign_ins: dict[str, set[str]] | None = None
+    looks: dict[str, dict[str, str]] = {}
     if avatars_enabled():
         try:
             looks = looks_for_agents(raw_rows, allow_ai=False)
         except Exception:
             logger.warning("admin agents: avatars unavailable", exc_info=True)
-    rows: List[Dict[str, Any]] = []
+    rows: list[dict[str, Any]] = []
     for raw in raw_rows:
         knowledge, plugins = _hydrate_builder_axes(
             raw["id"],
@@ -736,7 +736,7 @@ def _iso(value: Any) -> str | None:
     return value.isoformat() if hasattr(value, "isoformat") else str(value)
 
 
-def build_share_history(agent_id: str) -> Dict[str, Any]:
+def build_share_history(agent_id: str) -> dict[str, Any]:
     from app.services.library_sharing import COVERED_BY_EVERYONE, closed_as_covered
     from src.grant_scopes import EVERYONE_TARGET_LABEL, carrier_group_id
     from src.repositories import audit_repo, share_requests_repo, use_pg, user_groups_repo, users_repo
@@ -749,12 +749,12 @@ def build_share_history(agent_id: str) -> Dict[str, Any]:
             return ""
         return EVERYONE_TARGET_LABEL if gid == carrier else groups.get(gid, "a deleted group")
 
-    people: Dict[str, str] = {}
+    people: dict[str, str] = {}
 
     def person(uid: Any) -> str | None:
         return people.get(str(uid)) if uid else None
 
-    def audit_params(entry: Dict[str, Any]) -> Dict[str, Any]:
+    def audit_params(entry: dict[str, Any]) -> dict[str, Any]:
         params = entry.get("params") or {}
         if isinstance(params, str):
             import json
@@ -765,16 +765,16 @@ def build_share_history(agent_id: str) -> Dict[str, Any]:
                 params = {}
         return params if isinstance(params, dict) else {}
 
-    events: List[Dict[str, Any]] = []
+    events: list[dict[str, Any]] = []
     approvals_enabled = use_pg()
     if approvals_enabled:
         rows, _ = share_requests_repo().list_for_admin(resource_type="agent", resource_id=agent_id, limit=500)
         # How an approval happened (Access page vs the queue) lives on its audit
         # row, not on the request: the `q` scan is narrowed to this agent here.
-        approval_via: Dict[str, str] = {}
+        approval_via: dict[str, str] = {}
         if any(r["status"] == "approved" for r in rows):
             approvals, _ = audit_repo().query(
-                action="share_request.approved", q=agent_id, since=datetime(2000, 1, 1, tzinfo=timezone.utc), limit=500
+                action="share_request.approved", q=agent_id, since=datetime(2000, 1, 1, tzinfo=UTC), limit=500
             )
             for a in approvals:
                 p = audit_params(a)

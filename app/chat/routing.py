@@ -50,7 +50,6 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Optional
 
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
@@ -152,7 +151,7 @@ class OwnerState:
 
     #: The gateway holding the lease, or ``None`` when nobody does / it
     #: could not be read.
-    owner: Optional[str]
+    owner: str | None
     #: Whether the backend actually answered. ``False`` means "unknown",
     #: never "unowned".
     resolved: bool
@@ -170,7 +169,7 @@ def owner_state(chat_id: str) -> OwnerState:
         return OwnerState(owner=None, resolved=False)
 
 
-def owner_of(chat_id: str) -> Optional[str]:
+def owner_of(chat_id: str) -> str | None:
     """Return the ``gateway_id`` that currently owns ``chat_id``'s routing
     lease, or ``None`` if unclaimed, expired, or the backend is
     unavailable.

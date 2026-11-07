@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from src.corporate_memory.scope import MemoryReader
-
 import re
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
@@ -21,6 +19,7 @@ from app.auth.dependencies import is_chat_session_credential, require_person_cre
 from app.chat import user_memory
 from src.audit_helpers import log_safe
 from src.corporate_memory import explicit_capture
+from src.corporate_memory.scope import MemoryReader
 from src.repositories import agents_repo, client_sessions_repo, memory_notes_repo, memory_signals_repo
 from src.sharepoint_access.manifest import readable_agent_memories
 from src.sharepoint_access.scope import read_scope_for_request

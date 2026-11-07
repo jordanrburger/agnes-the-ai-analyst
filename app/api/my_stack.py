@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from typing import Any, List, Literal, Optional
+from typing import Any, Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException
@@ -46,8 +46,8 @@ class CuratedPlugin(BaseModel):
     marketplace_slug: str
     plugin_name: str
     manifest_name: str
-    description: Optional[str] = None
-    version: Optional[str] = None
+    description: str | None = None
+    version: str | None = None
     enabled: bool
     # TRUE when the caller cannot unsubscribe: some audience they are in
     # holds this plugin at ``requirement='required'`` — one of their groups,
@@ -66,21 +66,21 @@ class StoreInstallEntry(BaseModel):
     entity_id: str
     type: str
     name: str
-    description: Optional[str] = None
-    category: Optional[str] = None
+    description: str | None = None
+    category: str | None = None
     version: str
     owner_user_id: str
     owner_username: str
     invocation_name: str
     install_count: int
     is_required: bool = False
-    photo_url: Optional[str] = None
-    installed_at: Optional[str] = None
+    photo_url: str | None = None
+    installed_at: str | None = None
     # v35: surface visibility so my_ai_stack.html can render an
     # "Archived by owner" badge on cards whose owner soft-deleted the
     # entity. Bundle still serves to existing installs (per
     # UserStoreInstallsRepository.list_for_user filter).
-    visibility_status: Optional[str] = None
+    visibility_status: str | None = None
 
 
 class UndeliveredPlugin(BaseModel):
@@ -90,9 +90,9 @@ class UndeliveredPlugin(BaseModel):
 
 
 class MyStackResponse(BaseModel):
-    curated: List[CuratedPlugin]
-    store: List[StoreInstallEntry]
-    undelivered: List[UndeliveredPlugin] = []
+    curated: list[CuratedPlugin]
+    store: list[StoreInstallEntry]
+    undelivered: list[UndeliveredPlugin] = []
 
 
 class ToggleRequest(BaseModel):
@@ -103,7 +103,7 @@ class OkResponse(BaseModel):
     ok: bool = True
 
 
-def _to_iso(value: Any) -> Optional[str]:
+def _to_iso(value: Any) -> str | None:
     if value is None:
         return None
     if isinstance(value, datetime):
@@ -116,7 +116,7 @@ def _audit(
     actor_id: str,
     action: str,
     target: str,
-    params: Optional[dict] = None,
+    params: dict | None = None,
 ) -> None:
     try:
         audit_repo().log(user_id=actor_id, action=action, resource=target, params=params)
@@ -145,7 +145,7 @@ async def get_my_stack(
     # same question for a flag that no longer exists.
     required = required_plugin_keys(conn, user["id"])
 
-    curated: List[CuratedPlugin] = []
+    curated: list[CuratedPlugin] = []
     for p in granted:
         key = (p["marketplace_id"], p["original_name"])
         is_subscribed = key in subs
@@ -167,7 +167,7 @@ async def get_my_stack(
     installs = user_store_installs_repo().list_for_user(
         user["id"], sorted(granted_store_entity_keys(conn, user["id"]))
     )
-    store_items: List[StoreInstallEntry] = []
+    store_items: list[StoreInstallEntry] = []
     required_store = required_store_entity_ids(user["id"], conn)
     from app.api.store import entity_cover_url
     from src.store_naming import strip_archive_suffix

@@ -121,6 +121,7 @@ class AgentBuilderPageContext(BaseModel):
 
 def _page_context(app: Any, user: dict, template: str | None) -> AgentBuilderPageContext:
     from app.api.chat import chat_is_available
+    from app.chat.approval_level import enabled as approval_levels_enabled
     from app.chat.tool_runtime import tools_runtime_available
     from app.instance_config import get_agent_inbound_triggers_enabled
     from app.services.agent_activity import attention_by_agent
@@ -140,7 +141,6 @@ def _page_context(app: Any, user: dict, template: str | None) -> AgentBuilderPag
         voice_page_state,
     )
     from connectors.llm.routing import routing_enabled
-    from app.chat.approval_level import enabled as approval_levels_enabled
     from src.chat_channels.config import channels_enabled
 
     knowledge = knowledge_sources_for(user)

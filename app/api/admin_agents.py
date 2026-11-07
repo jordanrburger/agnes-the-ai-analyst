@@ -26,9 +26,7 @@ the worker pool rather than the event loop:
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict
-
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -37,13 +35,13 @@ from app.auth.access import can_access, require_admin
 from app.auth.pat_resolver import pat_is_expired
 from app.auth.super_admin import guard_protected_account, require_super_admin_not_agent_token
 from app.resource_types import ResourceType
-from app.services.agent_share_preview import SharePreview, build_share_preview
 from app.services.admin_agents_inventory import (
     AdminAgentsInventory,
     AgentShareHistory,
     build_inventory,
     build_share_history,
 )
+from app.services.agent_share_preview import SharePreview, build_share_preview
 from src.agent_tool_preflight import ToolsetOut, resolve_agent_toolset
 from src.audit_helpers import log_safe
 from src.repositories import access_token_repo, agents_repo, resource_grants_repo, users_repo
@@ -74,14 +72,14 @@ class AdminAgentTransferred(BaseModel):
 
 
 @router.get("", response_model=AdminAgentsInventory)
-def admin_list_agents(user: dict = Depends(require_admin)) -> Dict[str, Any]:
+def admin_list_agents(user: dict = Depends(require_admin)) -> dict[str, Any]:
     """Every agent on the instance, whoever owns it, with its owner's state,
     reach, sharing and live token count — the inventory /admin/agents renders."""
     return build_inventory()
 
 
 @router.get("/{agent_id}/sharing-history", response_model=AgentShareHistory)
-def admin_agent_sharing_history(agent_id: str, user: dict = Depends(require_admin)) -> Dict[str, Any]:
+def admin_agent_sharing_history(agent_id: str, user: dict = Depends(require_admin)) -> dict[str, Any]:
     """Who asked to share this agent with which group, who approved, declined
     or removed it, and why — newest first. Backs the agent panel on
     /admin/agents."""
@@ -96,7 +94,7 @@ def admin_agent_share_preview(
     group_id: str = Query(..., min_length=1),
     show_all: bool = Query(False, alias="all", description="List every row of an open-ended area, not the first 50."),
     user: dict = Depends(require_admin),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """What an admin approves by letting one group use this agent: the data
     packages, collections, memory domains, skills and connections the group
     would reach through the owner's access, with what is inside them, what
@@ -119,14 +117,14 @@ def admin_agent_share_preview(
     return build_share_preview(agent, group_id, group_name, is_everyone, show_all)
 
 
-def _load_live_agent(agent_id: str) -> Dict[str, Any]:
+def _load_live_agent(agent_id: str) -> dict[str, Any]:
     row = agents_repo().get_by_id(agent_id)
     if not row or row.get("deleted_at") is not None:
         raise HTTPException(status_code=404, detail={"code": "agent_not_found", "message": "no such agent"})
     return row
 
 
-def _load_agent_for_delete(agent_id: str) -> Dict[str, Any]:
+def _load_agent_for_delete(agent_id: str) -> dict[str, Any]:
     """Like `_load_live_agent`, but a SOFT-DELETED row is accepted: the delete
     below is several independent writes (soft-delete, token revocation, the
     resource cascade, grant cleanup), so a failure after the first one leaves
@@ -150,7 +148,7 @@ def _audit_tools_inspection(
     )
 
 
-def _inspected_person(identifier: str) -> Dict[str, Any] | None:
+def _inspected_person(identifier: str) -> dict[str, Any] | None:
     users = users_repo()
     return users.get_by_id(identifier) or users.get_by_email(identifier)
 
@@ -204,7 +202,7 @@ def admin_agent_tools(
 
 
 @router.post("/{agent_id}/revoke-tokens", response_model=AdminAgentTokensRevoked)
-def admin_revoke_agent_tokens(agent_id: str, user: dict = Depends(require_admin)) -> Dict[str, Any]:
+def admin_revoke_agent_tokens(agent_id: str, user: dict = Depends(require_admin)) -> dict[str, Any]:
     """Revoke every live agent PAT minted for this agent; the agent stays."""
     row = _load_live_agent(agent_id)
     tokens = access_token_repo()
@@ -271,7 +269,7 @@ def admin_delete_agent(agent_id: str, user: dict = Depends(require_admin)) -> No
         access_token_repo().revoke_for_agent(agent_id)
         _cascade_delete_agent_resources(agent_id)
         resource_grants_repo().delete_by_resource(ResourceType.AGENT.value, agent_id)
-    except Exception as exc:  # noqa: BLE001 — recorded, then surfaced as retryable
+    except Exception as exc:
         logger.exception("admin agents: cleanup incomplete for %s", agent_id)
         log_safe(
             user_id=user["id"],

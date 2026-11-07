@@ -9,17 +9,17 @@ share the audit-suppression cache and require_admin gate.
 """
 
 from __future__ import annotations
+
 import logging
-from datetime import datetime, timezone, timedelta
-from typing import Any, Literal, Optional
+from datetime import UTC, datetime, timedelta
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 
-from app.auth.access import require_admin
 from app.api.activity import _should_audit, audit_filtered_read
+from app.auth.access import require_admin
 from app.services import usage_stats
-
 from src.repositories import (
     audit_repo,
     usage_repo,
@@ -101,13 +101,13 @@ def usage_summary(
       snapshot.create audit rows (top_tables, frequency, scan-byte totals,
       remote/local split). See UsageRepository.summary_query_telemetry (#410).
     """
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     if window == "7d":
         cutoff = now - timedelta(days=7)
     elif window == "30d":
         cutoff = now - timedelta(days=30)
     else:
-        cutoff = datetime(1970, 1, 1, tzinfo=timezone.utc)
+        cutoff = datetime(1970, 1, 1, tzinfo=UTC)
 
     repo = usage_repo()
     top_tools = repo.summary_top_tools(cutoff)
@@ -157,7 +157,7 @@ def usage_summary(
 
 
 def _usage_window_cutoff(since_minutes: int) -> datetime:
-    return datetime.now(timezone.utc) - timedelta(minutes=since_minutes)
+    return datetime.now(UTC) - timedelta(minutes=since_minutes)
 
 
 @router.get("/facets", response_model=UsageFacetsResponse)
@@ -181,12 +181,12 @@ def usage_facets(
 @router.get("/kpis", response_model=UsageKpisResponse)
 def usage_kpis(
     since_minutes: int = Query(default=10080, ge=1, le=525600),
-    username: Optional[str] = None,
-    tool_name: Optional[str] = None,
-    source: Optional[str] = None,
-    event_type: Optional[str] = None,
+    username: str | None = None,
+    tool_name: str | None = None,
+    source: str | None = None,
+    event_type: str | None = None,
     only_errors: bool = False,
-    q: Optional[str] = None,
+    q: str | None = None,
     user: dict = Depends(require_admin),
 ):
     """Four headline numbers, scoped to the same filters as /query — plus what
@@ -246,7 +246,7 @@ def usage_kpis(
     }
 
 
-def _window_cost(username: Optional[str], since_minutes: int) -> Optional[float]:
+def _window_cost(username: str | None, since_minutes: int) -> float | None:
     """USD spent in the window by the filtered user (all users when the filter
     is absent), or ``None`` when the scope cannot be resolved.
 
@@ -274,13 +274,13 @@ def _window_cost(username: Optional[str], since_minutes: int) -> Optional[float]
 @router.get("/query", response_model=UsageQueryResponse)
 def usage_query(
     since_minutes: int = Query(default=10080, ge=1, le=525600),
-    username: Optional[str] = None,
-    tool_name: Optional[str] = None,
-    source: Optional[str] = None,
-    event_type: Optional[str] = None,
+    username: str | None = None,
+    tool_name: str | None = None,
+    source: str | None = None,
+    event_type: str | None = None,
     only_errors: bool = False,
-    q: Optional[str] = None,
-    group_by: Optional[str] = Query(default=None),
+    q: str | None = None,
+    group_by: str | None = Query(default=None),
     sort: str = Query(default="invocations:desc"),
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(

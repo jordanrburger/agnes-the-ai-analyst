@@ -1195,8 +1195,8 @@ def _iter_chat_conversations(
     that comes back full (more rows exist past ``limit``) is simply picked
     up by a later tick once the watermark advances past this one.
     """
-    from app.worker.kinds_conversation_export import _repo_bundle
     from app.instance_config import session_analysis_quiet_minutes
+    from app.worker.kinds_conversation_export import _repo_bundle
     from src.conversation_export import SETTLE_WINDOW, ConversationExportRepoBundle, iter_conversations
 
     bundle = ConversationExportRepoBundle(content_mode="full", **_repo_bundle())
@@ -1214,7 +1214,7 @@ def _iter_chat_conversations(
 __all__ = [
     "FEEDBACK_WATERMARK_NAME",
     "WATERMARK_NAME",
-    "walk_watermark_name",
     "record_from_conversation",
     "run_session_facets",
+    "walk_watermark_name",
 ]

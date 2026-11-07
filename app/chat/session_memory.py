@@ -177,10 +177,9 @@ def repository_capture_on() -> bool:
 
 
 def _repository_session(session: Any) -> str | None:
+    from src.repositories import use_pg
     from src.source_access.session_audience import REPOSITORY_FULL_ORIGINS
     from src.source_access.session_origin import effective_origin
-
-    from src.repositories import use_pg
 
     session_id = getattr(session, "id", None)
     if not session_id or not use_pg() or not repository_capture_on():

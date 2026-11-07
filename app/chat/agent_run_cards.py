@@ -28,14 +28,14 @@ _KNOWN_ERRORS: dict[str, tuple[str, str]] = {
     "budget_exhausted": ("It used up its monthly token budget.", "limit"),
     "wait_exhausted": ("It waited too long for an answer and gave up.", "limit"),
 }
-_AUTH = re.compile(r"unauthori[sz]ed|forbidden|invalid[ _-]?token|\bcredentials?\b|\b40[13]\b", re.I)
+_AUTH = re.compile(r"unauthori[sz]ed|forbidden|invalid[ _-]?token|\bcredentials?\b|\b40[13]\b", re.IGNORECASE)
 _UNREACHABLE = re.compile(
     r"couldn'?t reach|could not reach|not reachable|unreachable|connection (refused|reset|error|failed)"
     r"|econnrefused|enotfound|getaddrinfo|network error|name resolution",
-    re.I,
+    re.IGNORECASE,
 )
-_MACHINE_LEAD = re.compile(r"^([a-z][\w.-]*:\s*[^.]*\b[45]\d\d\b[^.]*\.)\s+(\S.+)$", re.I | re.S)
-_STATUS_IN_TEXT = re.compile(r"(?:^|:\s*|\bHTTP\s*|\bstatus(?: code)?\s*)([45]\d\d)\b", re.I)
+_MACHINE_LEAD = re.compile(r"^([a-z][\w.-]*:\s*[^.]*\b[45]\d\d\b[^.]*\.)\s+(\S.+)$", re.IGNORECASE | re.DOTALL)
+_STATUS_IN_TEXT = re.compile(r"(?:^|:\s*|\bHTTP\s*|\bstatus(?: code)?\s*)([45]\d\d)\b", re.IGNORECASE)
 _GENERIC_FAILURE = "Something went wrong while it ran. Trying again usually helps."
 
 
@@ -47,9 +47,9 @@ def _to_you(text: str) -> str:
 def _looks_machine(text: str) -> bool:
     return bool(
         re.search(r"\b[a-z0-9]+_[a-z0-9_]+\b", text)
-        or re.match(r"^[a-z][\w .-]*:\s", text, re.I)
+        or re.match(r"^[a-z][\w .-]*:\s", text, re.IGNORECASE)
         or re.search(r"\b[A-Z]\w*(Error|Exception):", text)
-        or re.search(r"traceback|exception|\berror:", text, re.I)
+        or re.search(r"traceback|exception|\berror:", text, re.IGNORECASE)
         or not re.search(r"\s", text)
     )
 
@@ -76,7 +76,7 @@ def plain_error(message: str | None, code: str | None = None) -> dict[str, str] 
         known = next((v for k, v in _KNOWN_ERRORS.items() if k in raw), None)
     if known is not None:
         return {"text": known[0], "cause": known[1], "raw": raw}
-    engine = bool(re.match(r"engine\b", raw, re.I))
+    engine = bool(re.match(r"engine\b", raw, re.IGNORECASE))
     explained = _MACHINE_LEAD.match(raw)
     if explained and not _looks_machine(explained.group(2)):
         return {

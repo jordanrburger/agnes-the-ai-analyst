@@ -133,7 +133,7 @@ import logging
 import os
 import socket
 from collections.abc import Mapping
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Response
@@ -521,7 +521,7 @@ class _QueuedJobsCollector:
         capped = len(rows) > _QUEUED_SCAN_LIMIT
         rows = rows[:_QUEUED_SCAN_LIMIT]
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         counts: dict[str, int] = {}
         oldest_created_at: dict[str, datetime] = {}
         for row in rows:
@@ -536,9 +536,9 @@ class _QueuedJobsCollector:
             # (timezone=True)` column returns a tz-aware one. Normalize
             # both to aware-UTC before comparing/subtracting.
             if created_at.tzinfo is None:
-                created_at = created_at.replace(tzinfo=timezone.utc)
+                created_at = created_at.replace(tzinfo=UTC)
             else:
-                created_at = created_at.astimezone(timezone.utc)
+                created_at = created_at.astimezone(UTC)
             current_oldest = oldest_created_at.get(kind)
             if current_oldest is None or created_at < current_oldest:
                 oldest_created_at[kind] = created_at

@@ -17,7 +17,6 @@ from __future__ import annotations
 import logging
 import os
 import re
-from typing import Optional
 
 from src.corpus_allowlist import classify
 from src.file_storage import store_corpus_bytes
@@ -38,8 +37,8 @@ def create_single_file_artefact(
     owner_id: str,
     filename: str,
     data: bytes,
-    description: Optional[str] = None,
-) -> Optional[dict]:
+    description: str | None = None,
+) -> dict | None:
     """Create a private one-file artifact owned by ``owner_id``.
 
     Returns ``{"collection": <row>, "file_id": <str>, "file_type": <str|None>}``
@@ -64,7 +63,7 @@ def create_single_file_artefact(
     # must be unique, and two "report.pdf" drops collide, so retry with a short
     # random suffix on a unique-constraint violation.
     base = _slug(filename.rsplit(".", 1)[0] or filename)
-    corpus_id: Optional[str] = None
+    corpus_id: str | None = None
     for attempt in range(6):
         slug = base if attempt == 0 else f"{base}-{os.urandom(2).hex()}"
         try:

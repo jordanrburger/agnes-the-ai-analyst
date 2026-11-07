@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -53,7 +52,7 @@ class ConnectorMeta(BaseModel):
     display_name: str
     short_summary: str
     estimated_minutes: int
-    vendor_url: Optional[str] = None
+    vendor_url: str | None = None
     requires_oauth_app: bool = False
     required: bool = False
 
@@ -121,7 +120,7 @@ def _entry_to_meta(entry: ConnectorEntry) -> ConnectorMeta:
     response_model=ConnectorsManifestResponse,
 )
 async def get_manifest(
-    user: dict = Depends(get_current_user),  # noqa: ARG001 — auth gate only
+    user: dict = Depends(get_current_user),
 ):
     """Return the seed-derived connector manifest.
 
@@ -145,7 +144,7 @@ async def get_manifest(
 )
 async def get_connector_prompt(
     slug: str,
-    user: dict = Depends(get_current_user),  # noqa: ARG001 — auth gate only
+    user: dict = Depends(get_current_user),
 ):
     """Return one connector's setup prompt (SKILL.md body, brand-substituted).
 

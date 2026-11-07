@@ -8,10 +8,10 @@ from this module and ``_get_db``, which both come from here.
 import json
 import logging
 import os
-from typing import Any, Optional
+from typing import Any
 
 import duckdb
-from fastapi import Depends, HTTPException, Header, Request, status
+from fastapi import Depends, Header, HTTPException, Request, status
 
 from app.auth.jwt import verify_token, verify_token_allow_expired
 from src.auth_error_literals import AUTH_DETAIL_BY_REASON, MISSING_AUTH_HEADER_DETAIL
@@ -39,7 +39,7 @@ _LOCAL_DEV_GROUPS_CACHE: tuple[str, list[dict]] | None = None
 _AUTH_DETAIL_BY_REASON = AUTH_DETAIL_BY_REASON
 
 
-def bearer_token(authorization: str) -> Optional[str]:
+def bearer_token(authorization: str) -> str | None:
     if authorization[:7].lower() != "bearer ":
         return None
     return authorization[7:] or None
@@ -162,7 +162,7 @@ def _get_db():
         conn.close()
 
 
-def _client_ip(request: Optional[Request]) -> Optional[str]:
+def _client_ip(request: Request | None) -> str | None:
     """Return the request's client IP (security audit F9).
 
     Delegates to :func:`app.auth.client_ip.trusted_client_ip`, which trusts only
@@ -176,7 +176,7 @@ def _client_ip(request: Optional[Request]) -> Optional[str]:
     return trusted_client_ip(request)
 
 
-def _get_local_dev_user(conn: Optional[duckdb.DuckDBPyConnection] = None) -> Optional[dict]:
+def _get_local_dev_user(conn: duckdb.DuckDBPyConnection | None = None) -> dict | None:
     """Return the seeded dev user when LOCAL_DEV_MODE is on, else None.
 
     ``conn`` retained for signature compat; ignored — uses the factory.
@@ -215,7 +215,7 @@ def _get_local_dev_user(conn: Optional[duckdb.DuckDBPyConnection] = None) -> Opt
     return user
 
 
-def _stash_chat_session_id_from_token(request: Optional[Request], token: str) -> None:
+def _stash_chat_session_id_from_token(request: Request | None, token: str) -> None:
     """Decode ``token`` and, if it carries ``scope=chat`` plus a
     ``chat_session_id`` claim, stash that claim on ``request.state``.
 
@@ -245,7 +245,7 @@ def _stash_chat_session_id_from_token(request: Optional[Request], token: str) ->
         pass
 
 
-def _stash_user(request: Optional[Request], user: dict) -> dict:
+def _stash_user(request: Request | None, user: dict) -> dict:
     """Park the resolved user on ``request.state.user``.
 
     Read by response-phase middleware (e.g. the unhandled-exception handler
@@ -297,7 +297,7 @@ def _stash_user(request: Optional[Request], user: dict) -> dict:
 
 def get_current_user(
     request: Request = None,
-    authorization: Optional[str] = Header(None),
+    authorization: str | None = Header(None),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
     """Extract and validate JWT from Authorization header or cookie. Returns user dict.
@@ -456,7 +456,7 @@ def get_current_user(
     )
 
 
-def _maybe_view_as(user: dict, conn: duckdb.DuckDBPyConnection) -> Optional[dict]:
+def _maybe_view_as(user: dict, conn: duckdb.DuckDBPyConnection) -> dict | None:
     """The TARGET's user row when this request is a live read-only view-as,
     else ``None`` (the caller keeps their own identity).
 
@@ -558,9 +558,9 @@ def _attach_admin_flag(user: dict, conn: duckdb.DuckDBPyConnection) -> None:
 
 def get_optional_user(
     request: Request = None,
-    authorization: Optional[str] = Header(None),
+    authorization: str | None = Header(None),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-) -> Optional[dict]:
+) -> dict | None:
     """Like get_current_user but returns None instead of 401 if no token.
 
     Plain ``def`` (not ``async def``) so FastAPI offloads it to the anyio
@@ -603,7 +603,7 @@ def request_credential_token(request: Request) -> str | None:
     return token
 
 
-def non_interactive_credential_kind(request: Request) -> Optional[str]:
+def non_interactive_credential_kind(request: Request) -> str | None:
     """Name the non-interactive credential kind on ``request``, or None.
 
     Returns a short noun phrase — ``"a Storage API token"``, ``"a service
@@ -642,11 +642,11 @@ def non_interactive_credential_kind(request: Request) -> Optional[str]:
     return _non_interactive_token_kind(token, payload)
 
 
-def non_interactive_token_kind(token: str) -> Optional[str]:
+def non_interactive_token_kind(token: str) -> str | None:
     return _non_interactive_token_kind(token, verify_token_allow_expired(token) or {})
 
 
-def _non_interactive_token_kind(token: Optional[str], payload: dict) -> Optional[str]:
+def _non_interactive_token_kind(token: str | None, payload: dict) -> str | None:
     if token:
         from app.auth.scheduler_token import is_scheduler_token
 
@@ -679,7 +679,7 @@ def refuse_driving_another_session(request: Request, user: Any, session_id: str)
         )
 
 
-def revocable_credential_id(request: Request) -> Optional[str]:
+def revocable_credential_id(request: Request) -> str | None:
     """Id of the revocable credential authenticating ``request``, or None.
 
     Returns the ``jti`` of a PAT-like token (``typ`` in

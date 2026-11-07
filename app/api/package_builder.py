@@ -26,15 +26,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from app.api.data_packages import (
-    EXAMPLE_QUESTION_MAX_CHARS,
-    EXAMPLE_QUESTIONS_MAX_COUNT,
-)
 from app.api.builder_core import (
     ENGINE_MODEL,
     ENGINE_STUB,
@@ -49,6 +45,10 @@ from app.api.builder_core import (
     stub_enabled,
     turn_failure,
     turn_response,
+)
+from app.api.data_packages import (
+    EXAMPLE_QUESTION_MAX_CHARS,
+    EXAMPLE_QUESTIONS_MAX_COUNT,
 )
 from app.auth.access import require_admin
 
@@ -113,15 +113,15 @@ class PackageDraft(BaseModel):
 
     name: str = Field(default="", max_length=MAX_NAME_CHARS)
     description: str = Field(default="", max_length=4000)
-    tables: List[str] = Field(default_factory=list)
-    groups: List[str] = Field(default_factory=list)
-    example_questions: List[str] = Field(default_factory=list)
+    tables: list[str] = Field(default_factory=list)
+    groups: list[str] = Field(default_factory=list)
+    example_questions: list[str] = Field(default_factory=list)
 
 
 class PackageTurnRequest(BaseModel):
     message: str = Field(max_length=MAX_MESSAGE_CHARS)
-    history: List[BuilderMessage] = Field(default_factory=list)
-    draft: Optional[PackageDraft] = None
+    history: list[BuilderMessage] = Field(default_factory=list)
+    draft: PackageDraft | None = None
 
 
 SYSTEM = """You are helping an administrator of Agnes, a governed data platform,
@@ -151,7 +151,7 @@ turns out to be unanswerable is worse than no suggestion at all.
 """
 
 
-def _candidates() -> Dict[str, List[Dict[str, Any]]]:
+def _candidates() -> dict[str, list[dict[str, Any]]]:
     """The tables and groups this instance actually has.
 
     Fetched server-side on purpose — see the module docstring. A caller
@@ -183,7 +183,7 @@ def _candidates() -> Dict[str, List[Dict[str, Any]]]:
     # list. Best-effort: an instance whose metric_definitions table does not
     # exist yet (or whose read fails) must still get a turn — grounding is an
     # accelerator here, never a precondition.
-    metrics_by_table: Dict[str, List[str]] = {}
+    metrics_by_table: dict[str, list[str]] = {}
     try:
         for m in metric_repo().list():
             metric_name = str(m.get("name") or "").strip()
@@ -195,7 +195,7 @@ def _candidates() -> Dict[str, List[Dict[str, Any]]]:
     except Exception:
         logger.debug("package builder: metrics unavailable for grounding", exc_info=True)
 
-    tables: List[Dict[str, Any]] = []
+    tables: list[dict[str, Any]] = []
     for row in table_registry_repo().list_all():
         table_id = str(row.get("id") or "")
         table_name = str(row.get("name") or table_id)
@@ -224,13 +224,13 @@ def _candidates() -> Dict[str, List[Dict[str, Any]]]:
                 "metrics_total": len(table_metrics),
             }
         )
-    groups: List[Dict[str, Any]] = [
+    groups: list[dict[str, Any]] = [
         {"id": str(row.get("id") or ""), "name": str(row.get("name") or "")} for row in user_groups_repo().list_all()
     ]
     return {"tables": tables, "groups": groups}
 
 
-def _schema(tables: List[Dict[str, Any]], groups: List[Dict[str, Any]]) -> Dict[str, Any]:
+def _schema(tables: list[dict[str, Any]], groups: list[dict[str, Any]]) -> dict[str, Any]:
     return {
         "type": "object",
         "properties": {
@@ -283,10 +283,10 @@ def _schema(tables: List[Dict[str, Any]], groups: List[Dict[str, Any]]) -> Dict[
 def _prompt(
     *,
     message: str,
-    history: List[BuilderMessage],
-    draft: Dict[str, Any],
-    tables: List[Dict[str, Any]],
-    groups: List[Dict[str, Any]],
+    history: list[BuilderMessage],
+    draft: dict[str, Any],
+    tables: list[dict[str, Any]],
+    groups: list[dict[str, Any]],
 ) -> str:
     lines = ["The drawer currently reads:"]
     lines.append(f"- name: {(draft.get('name') or '').strip() or '(empty)'}")
@@ -331,7 +331,7 @@ def _prompt(
     return "\n".join(lines)
 
 
-def _sanitize_patch(raw: Any, *, table_ids: set, group_ids: set) -> Dict[str, Any]:
+def _sanitize_patch(raw: Any, *, table_ids: set, group_ids: set) -> dict[str, Any]:
     """The trust boundary.
 
     An id the instance does not have is dropped rather than corrected — for
@@ -340,7 +340,7 @@ def _sanitize_patch(raw: Any, *, table_ids: set, group_ids: set) -> Dict[str, An
     """
     if not isinstance(raw, dict):
         return {}
-    out: Dict[str, Any] = {}
+    out: dict[str, Any] = {}
     if isinstance(raw.get("name"), str):
         out["name"] = raw["name"].strip()[:MAX_NAME_CHARS]
     if isinstance(raw.get("description"), str):
@@ -351,7 +351,7 @@ def _sanitize_patch(raw: Any, *, table_ids: set, group_ids: set) -> Dict[str, An
     # row with no words in it) and duplicates collapsed.
     if isinstance(raw.get("example_questions"), list):
         seen_q: set = set()
-        questions: List[str] = []
+        questions: list[str] = []
         for item in raw["example_questions"]:
             if not isinstance(item, str):
                 continue
@@ -371,7 +371,7 @@ def _sanitize_patch(raw: Any, *, table_ids: set, group_ids: set) -> Dict[str, An
             continue
         # Order-preserving dedupe; anything not on the instance is dropped.
         seen: set = set()
-        kept: List[str] = []
+        kept: list[str] = []
         for item in value:
             if isinstance(item, str) and item in allowed and item not in seen:
                 seen.add(item)
@@ -380,7 +380,7 @@ def _sanitize_patch(raw: Any, *, table_ids: set, group_ids: set) -> Dict[str, An
     return out
 
 
-def _stub_turn(message: str, draft: Dict[str, Any], tables: List[Dict[str, Any]]) -> Dict[str, Any]:
+def _stub_turn(message: str, draft: dict[str, Any], tables: list[dict[str, Any]]) -> dict[str, Any]:
     if not message.strip():
         from app.api.builder_core import open_slots
 
@@ -398,11 +398,11 @@ def _stub_turn(message: str, draft: Dict[str, Any], tables: List[Dict[str, Any]]
     return _stub_turn_body(message, draft, tables)
 
 
-def _stub_turn_body(message: str, draft: Dict[str, Any], tables: List[Dict[str, Any]]) -> Dict[str, Any]:
+def _stub_turn_body(message: str, draft: dict[str, Any], tables: list[dict[str, Any]]) -> dict[str, Any]:
     """A deterministic stand-in so the whole path can be exercised with no
     credential and no network. Deliberately proposes NO groups: the scripted
     engine must not be the thing that teaches this flow to hand out access."""
-    patch: Dict[str, Any] = {}
+    patch: dict[str, Any] = {}
     if not (draft.get("name") or "").strip():
         patch["name"] = message.strip()[:60] or "New package"
     if not (draft.get("description") or "").strip():
@@ -435,8 +435,8 @@ def _build_extractor() -> Any:
 
 
 def _llm_turn(
-    prompt: str, schema: Dict[str, Any], *, user_id: str | None = None, subject_id: str | None = None
-) -> Dict[str, Any]:
+    prompt: str, schema: dict[str, Any], *, user_id: str | None = None, subject_id: str | None = None
+) -> dict[str, Any]:
     """One structured call. Raises ``ValueError`` when nothing is configured."""
     from src.observability.llm_context import llm_context
 
@@ -471,7 +471,7 @@ async def package_builder_turn(payload: PackageTurnRequest, user: dict = Depends
 
     engine = ENGINE_STUB if stub_enabled() else ENGINE_MODEL
     if engine == ENGINE_STUB:
-        result: Dict[str, Any] = _stub_turn(message, draft, tables)
+        result: dict[str, Any] = _stub_turn(message, draft, tables)
     else:
         try:
             # No subject_id: a data-package draft has no row until the admin

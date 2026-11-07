@@ -42,8 +42,8 @@ import json
 import logging
 import re
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from datetime import UTC, datetime
+from typing import Any
 from uuid import uuid4
 
 from app.auth.providers import keboola_projects as kp
@@ -96,27 +96,27 @@ class ProjectOutcome:
     project_id: str
     project_name: str
     role: str
-    connection_id: Optional[str] = None
+    connection_id: str | None = None
     connection_created: bool = False
     token_stored: bool = False
     master_token_stored: bool = False
-    group_id: Optional[str] = None
-    group_name: Optional[str] = None
+    group_id: str | None = None
+    group_name: str | None = None
     #: True when a still-valid stored token made minting unnecessary.
     token_reused: bool = False
-    error: Optional[str] = None
+    error: str | None = None
 
 
 @dataclass
 class ProvisionSummary:
     """Inline provisioning result + the work deferred to the background task."""
 
-    outcomes: List[ProjectOutcome] = field(default_factory=list)
-    desired_group_ids: List[str] = field(default_factory=list)
+    outcomes: list[ProjectOutcome] = field(default_factory=list)
+    desired_group_ids: list[str] = field(default_factory=list)
     #: Connections whose chat tools still need enabling (MCP introspection —
     #: slow, background only), with the grants to apply once tools register.
-    connections_needing_chat_tools: List[str] = field(default_factory=list)
-    deferred_grants: List[Dict[str, str]] = field(default_factory=list)
+    connections_needing_chat_tools: list[str] = field(default_factory=list)
+    deferred_grants: list[dict[str, str]] = field(default_factory=list)
     semantic_sync_needed: bool = False
     memberships_added: int = 0
     memberships_removed: int = 0
@@ -126,7 +126,7 @@ class ProvisionSummary:
     #: (Devin Review on this PR). Additions stay safe either way.
     membership_removals_safe: bool = True
 
-    def as_dict(self) -> Dict[str, Any]:
+    def as_dict(self) -> dict[str, Any]:
         return {
             "projects": [asdict(o) for o in self.outcomes],
             "memberships_added": self.memberships_added,
@@ -147,7 +147,7 @@ def group_name_for(project_id: str, role: str) -> str:
     return f"kbc-{project_id}-{role_slug(role)}"
 
 
-def _find_connections(stack_url: str, project_id: str) -> List[Dict[str, Any]]:
+def _find_connections(stack_url: str, project_id: str) -> list[dict[str, Any]]:
     """Every Keboola connection bound to ``(stack_url, project_id)``, sorted
     by id so all callers agree on which row is canonical when a race left a
     duplicate behind (see the reconcile in ``_provision_one``)."""
@@ -166,7 +166,7 @@ def _find_connections(stack_url: str, project_id: str) -> List[Dict[str, Any]]:
     return rows
 
 
-def _find_connection(stack_url: str, project_id: str) -> Optional[Dict[str, Any]]:
+def _find_connection(stack_url: str, project_id: str) -> dict[str, Any] | None:
     """The canonical Keboola connection bound to ``(stack_url, project_id)``.
 
     One connection per project per stack is the invariant this module keeps
@@ -199,7 +199,7 @@ def _unique_connection_name(base: str, project_id: str) -> str:
     return f"{base} ({project_id}) {uuid4().hex[:8]}"
 
 
-def _may_write_secret(connection: Dict[str, Any], user_email: str, *, slot_key: str) -> bool:
+def _may_write_secret(connection: dict[str, Any], user_email: str, *, slot_key: str) -> bool:
     """Whether this login may write the vault slot ``slot_key`` on
     ``connection``.
 
@@ -236,7 +236,7 @@ def _may_write_secret(connection: Dict[str, Any], user_email: str, *, slot_key: 
         return False
 
 
-def _ensure_group(project: kp.DiscoveredProject) -> Dict[str, Any]:
+def _ensure_group(project: kp.DiscoveredProject) -> dict[str, Any]:
     from src.repositories import user_groups_repo
 
     return user_groups_repo().ensure(
@@ -276,7 +276,7 @@ def apply_tool_grants(connection_id: str, group_id: str, role: str) -> int:
     return granted
 
 
-def _verify_project_token(stack_url: str, token: str) -> tuple[Optional[Dict[str, Any]], str]:
+def _verify_project_token(stack_url: str, token: str) -> tuple[dict[str, Any] | None, str]:
     """``(payload, verdict)`` for ``token`` against ``/tokens/verify``.
 
     ``verdict`` separates the two failure meanings a caller must never
@@ -326,7 +326,7 @@ def _verify_project_token(stack_url: str, token: str) -> tuple[Optional[Dict[str
 
 
 def _mint_and_store_tokens(
-    connection: Dict[str, Any],
+    connection: dict[str, Any],
     project: kp.DiscoveredProject,
     access_token: str,
     stack_url: str,
@@ -350,11 +350,10 @@ def _mint_and_store_tokens(
     token IS a master, the role could not mint one, or the slot is not ours
     to write), nothing is minted at all. (Devin Review on this PR.)
     """
+    from app.api.admin_source_connections import master_secret_key
     from app.keboola_identity import project_identity
     from src.keboola_chat_tools import derived_source_id
     from src.repositories import connection_secrets_repo, mcp_sources_repo, shared_secrets_repo
-
-    from app.api.admin_source_connections import master_secret_key
 
     connection_id = connection["id"]
     secrets = connection_secrets_repo()
@@ -376,13 +375,13 @@ def _mint_and_store_tokens(
     # row) and the dead-credential repair check (a login-provisioned row
     # whose owner lost the project — see below).
     login_provisioned = config.get("provisioned_by") == LOGIN_PROVISIONED_BY
-    stored: Optional[str] = None
+    stored: str | None = None
     if may_storage or login_provisioned:
         try:
             stored = secrets.get(connection_id) if secrets.has(connection_id) else None
         except Exception:
             stored = None
-    stored_info: Optional[Dict[str, Any]] = None
+    stored_info: dict[str, Any] | None = None
     stored_verdict = "unknown"
     if stored:
         stored_info, stored_verdict = _verify_project_token(stack_url, stored)
@@ -603,7 +602,7 @@ def _mint_and_store_tokens(
 def _provision_one(
     project: kp.DiscoveredProject,
     *,
-    user: Dict[str, Any],
+    user: dict[str, Any],
     access_token: str,
     stack_url: str,
     vault_ok: bool,
@@ -762,7 +761,7 @@ def _has_storage_token(connection_id: str) -> bool:
 
 
 def sync_group_memberships(
-    user_id: str, desired_group_ids: List[str], *, allow_removals: bool = True
+    user_id: str, desired_group_ids: list[str], *, allow_removals: bool = True
 ) -> tuple[int, int]:
     """Diff the user's ``source='keboola_sync'`` memberships to the desired
     set: additions for projects gained, removals for projects lost upstream.
@@ -810,9 +809,9 @@ def sync_group_memberships(
 
 
 def provision_projects(
-    user: Dict[str, Any],
-    to_provision: List[kp.DiscoveredProject],
-    all_discovered: List[kp.DiscoveredProject],
+    user: dict[str, Any],
+    to_provision: list[kp.DiscoveredProject],
+    all_discovered: list[kp.DiscoveredProject],
     access_token: str,
 ) -> ProvisionSummary:
     """Provision ``to_provision`` and sync memberships against
@@ -898,7 +897,7 @@ def provision_projects(
 
 
 async def run_login_provisioning(
-    user: Dict[str, Any], discovery: List[kp.DiscoveredProject], access_token: str
+    user: dict[str, Any], discovery: list[kp.DiscoveredProject], access_token: str
 ) -> None:
     """The WHOLE ``auto``-mode provisioning as the post-response tail.
 
@@ -915,13 +914,13 @@ async def run_login_provisioning(
     """
     try:
         summary = await asyncio.to_thread(provision_projects, user, discovery, discovery, access_token)
-    except Exception:  # noqa: BLE001 — post-response: log, never propagate
+    except Exception:
         logger.warning("keboola auto-provision: login provisioning failed", exc_info=True)
         return
     await finish_login_provisioning(summary)
 
 
-def _enable_chat_tools_off_loop(connection_id: str) -> Dict[str, Any]:
+def _enable_chat_tools_off_loop(connection_id: str) -> dict[str, Any]:
     """Run the admin enable coroutine on its own short-lived event loop in
     the calling worker thread. The coroutine is ``async`` for the MCP
     introspection await alone — everything around it is synchronous
@@ -1001,7 +1000,7 @@ async def finish_login_provisioning(summary: ProvisionSummary) -> None:
 # ---------------------------------------------------------------------------
 
 
-def store_pending_discovery(user: Dict[str, Any], projects: List[kp.DiscoveredProject], access_token: str) -> bool:
+def store_pending_discovery(user: dict[str, Any], projects: list[kp.DiscoveredProject], access_token: str) -> bool:
     """Vault the discovery (project list + the OAuth access token needed to
     mint PATs later) for the user's import decision. Returns False — logged,
     never raised — when the vault is unconfigured; the projects page then
@@ -1019,7 +1018,7 @@ def store_pending_discovery(user: Dict[str, Any], projects: List[kp.DiscoveredPr
         "v": 1,
         "access_token": access_token,
         "stack_url": kv.stack_url() or "",
-        "stored_at": datetime.now(timezone.utc).isoformat(),
+        "stored_at": datetime.now(UTC).isoformat(),
         "projects": [asdict(p) for p in projects],
     }
     try:
@@ -1030,7 +1029,7 @@ def store_pending_discovery(user: Dict[str, Any], projects: List[kp.DiscoveredPr
         return False
 
 
-def load_pending_discovery(user_id: str) -> Optional[Dict[str, Any]]:
+def load_pending_discovery(user_id: str) -> dict[str, Any] | None:
     """The user's stored discovery, or None when absent/expired/corrupt —
     or when the instance's stack changed under it. Every invalidation
     deletes the blob: it holds a live access token and must not outstay
@@ -1050,7 +1049,7 @@ def load_pending_discovery(user_id: str) -> Optional[Dict[str, Any]]:
     except (ValueError, KeyError, TypeError):
         clear_pending_discovery(user_id)
         return None
-    if (datetime.now(timezone.utc) - stored_at).total_seconds() > PENDING_DISCOVERY_TTL_SECONDS:
+    if (datetime.now(UTC) - stored_at).total_seconds() > PENDING_DISCOVERY_TTL_SECONDS:
         clear_pending_discovery(user_id)
         return None
     stored_stack = str(blob.get("stack_url") or "").rstrip("/")
@@ -1078,7 +1077,7 @@ def clear_pending_discovery(user_id: str) -> None:
         logger.debug("no pending keboola discovery to clear for user %s", user_id)
 
 
-def discovered_from_blob(blob: Dict[str, Any]) -> List[kp.DiscoveredProject]:
+def discovered_from_blob(blob: dict[str, Any]) -> list[kp.DiscoveredProject]:
     """The stash's projects, re-run through the instance gates at USE time.
 
     ``allowed_roles`` / ``project_id`` can be narrowed inside the stash's
@@ -1095,7 +1094,7 @@ def discovered_from_blob(blob: Dict[str, Any]) -> List[kp.DiscoveredProject]:
     return kp.filter_projects(projects)
 
 
-def provision_selected(user: Dict[str, Any], selected_ids: List[str]) -> ProvisionSummary:
+def provision_selected(user: dict[str, Any], selected_ids: list[str]) -> ProvisionSummary:
     """``select``-mode import: provision the chosen subset of the stored
     discovery. Raises :class:`DiscoveryStateError` when the discovery is
     gone/expired (``discovery_expired``) or a requested id is not in the

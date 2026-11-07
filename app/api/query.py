@@ -44,9 +44,9 @@ from connectors.bigquery.access import (
 )
 from connectors.bigquery.labels import job_labels_for
 from connectors.internal.access import (
-    InternalQueryBusy,
     SHARED_USAGE_TABLE_IDS,
     InternalAccessError,
+    InternalQueryBusy,
     execute_internal_query,
     find_internal_refs,
     is_aggregate_table,

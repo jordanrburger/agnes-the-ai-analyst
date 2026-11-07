@@ -126,7 +126,7 @@ async def _rate_limit_exceeded_handler(request: Request, exc: RateLimitExceeded)
 
 
 __all__ = [
-    "limiter",
     "RateLimitExceeded",
     "_rate_limit_exceeded_handler",
+    "limiter",
 ]

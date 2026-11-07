@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Any, Optional
+from typing import Any
 
 import duckdb
 from fastapi import Depends, HTTPException, Request, status
@@ -105,7 +105,7 @@ def _maybe_resync_google_groups(user_id: str, email: str) -> bool:
         clear_request_memo()
 
 
-def _get_group_id_by_name(name: str, conn: Optional[duckdb.DuckDBPyConnection] = None) -> Optional[str]:
+def _get_group_id_by_name(name: str, conn: duckdb.DuckDBPyConnection | None = None) -> str | None:
     """Look up a group's id by its (unique) name. Returns None if absent —
     typically only happens during the very first migration pass before
     _seed_system_groups has run, or in mis-seeded test fixtures.
@@ -129,7 +129,7 @@ def _get_group_id_by_name(name: str, conn: Optional[duckdb.DuckDBPyConnection] =
     return row["id"] if row else None
 
 
-def _user_group_ids(user_id: str, conn: Optional[duckdb.DuckDBPyConnection] = None) -> set[str]:
+def _user_group_ids(user_id: str, conn: duckdb.DuckDBPyConnection | None = None) -> set[str]:
     """Set of group_ids the user is in.
 
     Returns only the rows present in ``user_group_members``. The implicit
@@ -154,7 +154,7 @@ def _user_group_ids(user_id: str, conn: Optional[duckdb.DuckDBPyConnection] = No
     return set(memoized(("group_ids", user_id), lambda: set(user_group_members_repo().list_groups_for_user(user_id))))
 
 
-def _reaches_everyone_scope(user_id: str, conn: Optional[duckdb.DuckDBPyConnection] = None) -> bool:
+def _reaches_everyone_scope(user_id: str, conn: duckdb.DuckDBPyConnection | None = None) -> bool:
     """Whether an ``scope='everyone'`` grant reaches this account (#2256).
 
     An everyone-scoped grant names no group, so nothing else in this module
@@ -189,7 +189,7 @@ def _reaches_everyone_scope(user_id: str, conn: Optional[duckdb.DuckDBPyConnecti
     return is_person(row)
 
 
-def is_user_admin(user_id: str, conn: Optional[duckdb.DuckDBPyConnection] = None) -> bool:
+def is_user_admin(user_id: str, conn: duckdb.DuckDBPyConnection | None = None) -> bool:
     """True iff the user is a member of the Admin system group.
 
     ``conn`` honored when explicitly passed (test isolation); falls back
@@ -234,13 +234,13 @@ def _is_super_admin_in_mode(user_id: str) -> bool:
     return is_super_admin_in_mode(user_id)
 
 
-def is_unrestricted_admin(user, conn: Optional[duckdb.DuckDBPyConnection] = None) -> bool:
+def is_unrestricted_admin(user, conn: duckdb.DuckDBPyConnection | None = None) -> bool:
     from app.auth.elevation import admin_reach
 
     return isinstance(user, dict) and admin_reach(user, conn, rolling_out=True)
 
 
-def unrestricted_admin_reaches(user, owner_id: Optional[str], conn: Optional[duckdb.DuckDBPyConnection] = None) -> bool:
+def unrestricted_admin_reaches(user, owner_id: str | None, conn: duckdb.DuckDBPyConnection | None = None) -> bool:
     from app.auth.super_admin import admin_reaches_item
 
     return is_unrestricted_admin(user, conn) and admin_reaches_item(owner_id, user["id"], conn)
@@ -263,7 +263,7 @@ def unrestricted_admin_reaches(user, owner_id: Optional[str], conn: Optional[duc
 # still counted as a god-mode hit — table bypass counts are an UPPER BOUND
 # (over-counts reliance, the safe direction for "which surfaces need god-mode"
 # data). (review note on #1143.)
-_god_mode_logged: "dict[tuple[str, str, str], float]" = {}
+_god_mode_logged: dict[tuple[str, str, str], float] = {}
 _GOD_MODE_LOG_COOLDOWN_SECONDS = 900
 _GOD_MODE_CACHE_MAX = 4096
 
@@ -271,7 +271,7 @@ _GOD_MODE_CACHE_MAX = 4096
 # list-style endpoint that checks N distinct resource_ids in a tight loop
 # pays ONE grant query, not N — the observability lookup must not add a
 # per-item DB round trip to the auth hot path (review finding on #1143).
-_god_mode_grants: "dict[tuple[str, str], tuple[float, frozenset[str]]]" = {}
+_god_mode_grants: dict[tuple[str, str], tuple[float, frozenset[str]]] = {}
 _GOD_MODE_GRANTS_TTL_SECONDS = 5.0
 
 
@@ -279,7 +279,7 @@ def _god_mode_allowed_ids(
     user_id: str,
     resource_type: str,
     now: float,
-    conn: Optional[duckdb.DuckDBPyConnection] = None,
+    conn: duckdb.DuckDBPyConnection | None = None,
 ) -> frozenset:
     # Only memoize the production path (conn is None → global repo factory,
     # one stable backend per process). When an explicit conn is passed (test
@@ -304,7 +304,7 @@ def _note_god_mode_hit(
     user_id: str,
     resource_type: str,
     resource_id: str,
-    conn: Optional[duckdb.DuckDBPyConnection] = None,
+    conn: duckdb.DuckDBPyConnection | None = None,
 ) -> None:
     # The ENTIRE body is guarded: observability must never break
     # authorization. This runs on FastAPI's thread pool (require_* deps are
@@ -354,9 +354,9 @@ def can_access(
     user_id: str,
     resource_type: str,
     resource_id: str,
-    conn: Optional[duckdb.DuckDBPyConnection] = None,
+    conn: duckdb.DuckDBPyConnection | None = None,
     *,
-    access_level: Optional[str] = None,
+    access_level: str | None = None,
 ) -> bool:
     """Generic access check. Admin short-circuits; otherwise group JOIN.
 
@@ -402,11 +402,11 @@ def _group_grant_reaches(
     group_ids: set[str],
     resource_type: str,
     resource_id: str,
-    conn: Optional[duckdb.DuckDBPyConnection],
+    conn: duckdb.DuckDBPyConnection | None,
     *,
-    access_level: Optional[str] = None,
+    access_level: str | None = None,
 ) -> bool:
-    from src.repositories import use_pg, resource_grants_repo
+    from src.repositories import resource_grants_repo, use_pg
 
     include_everyone = _reaches_everyone_scope(user_id, conn=conn)
     if conn is not None and not use_pg():
@@ -431,7 +431,7 @@ def _group_grant_reaches(
 def _allowed_ids_for_user(
     user_id: str,
     resource_type: str,
-    conn: Optional[duckdb.DuckDBPyConnection] = None,
+    conn: duckdb.DuckDBPyConnection | None = None,
 ) -> frozenset[str]:
     """Set of resource_ids the user is granted for ``resource_type``.
 
@@ -454,7 +454,7 @@ def _allowed_ids_for_user(
     # repositories answer an empty list correctly; short-circuiting here
     # would deny access the grants say exists.
     from src import request_memo
-    from src.repositories import use_pg, resource_grants_repo
+    from src.repositories import resource_grants_repo, use_pg
 
     include_everyone = _reaches_everyone_scope(user_id, conn=conn)
     if conn is not None and not use_pg():
@@ -486,7 +486,7 @@ def _allowed_ids_for_user(
 
 def granted_store_entity_ids(
     user_id: str,
-    conn: Optional[duckdb.DuckDBPyConnection] = None,
+    conn: duckdb.DuckDBPyConnection | None = None,
 ) -> frozenset[str]:
     """Store entities the user's groups have been granted, at any tier.
 
@@ -506,7 +506,7 @@ def granted_store_entity_ids(
 
 def required_store_entity_ids(
     user_id: str,
-    conn: Optional[duckdb.DuckDBPyConnection] = None,
+    conn: duckdb.DuckDBPyConnection | None = None,
 ) -> frozenset[str]:
     """Store entities the user's groups hold at ``requirement='required'``.
 
@@ -551,7 +551,7 @@ def has_explicit_grant(
     user_id: str,
     resource_type: str,
     resource_id: str,
-    conn: Optional[duckdb.DuckDBPyConnection] = None,
+    conn: duckdb.DuckDBPyConnection | None = None,
 ) -> bool:
     """True iff one of the user's groups holds an explicit ``resource_grant``
     for ``(resource_type, resource_id)``.
@@ -579,7 +579,7 @@ def has_explicit_grant(
     # group model could not express and the reason the scope exists. The
     # repositories answer an empty list correctly; short-circuiting here
     # would deny access the grants say exists.
-    from src.repositories import use_pg, resource_grants_repo
+    from src.repositories import resource_grants_repo, use_pg
 
     include_everyone = _reaches_everyone_scope(user_id, conn=conn)
     if conn is not None and not use_pg():
@@ -600,7 +600,7 @@ def has_explicit_grant(
 
 
 def can_access_session(
-    principal: "Principal",
+    principal: Principal,
     resource_type: str,
     resource_id: str,
 ) -> bool:
@@ -1098,7 +1098,7 @@ require_chat_access = require_resource_access(ResourceType.CHAT, "chat")
 def can_access_collection(
     user_id: str,
     collection_id: str,
-    conn: Optional[duckdb.DuckDBPyConnection] = None,
+    conn: duckdb.DuckDBPyConnection | None = None,
     *,
     admin_sees_all: bool = True,
 ) -> bool:
@@ -1128,7 +1128,7 @@ def can_access_collection(
 def can_user_access_collection(
     user: dict,
     collection_id: str,
-    conn: Optional[duckdb.DuckDBPyConnection] = None,
+    conn: duckdb.DuckDBPyConnection | None = None,
 ) -> bool:
     from src.rbac import _credential_surface
 
@@ -1138,7 +1138,7 @@ def can_user_access_collection(
 def can_edit_collection(
     user_id: str,
     collection_id: str,
-    conn: Optional[duckdb.DuckDBPyConnection] = None,
+    conn: duckdb.DuckDBPyConnection | None = None,
     *,
     admin_sees_all: bool = True,
 ) -> bool:
@@ -1161,7 +1161,7 @@ def can_edit_collection(
 def can_user_edit_collection(
     user: Any,
     collection_id: str,
-    conn: Optional[duckdb.DuckDBPyConnection] = None,
+    conn: duckdb.DuckDBPyConnection | None = None,
 ) -> bool:
     from app.auth.session_principal import AgentPrincipal
     from src.rbac import _credential_surface
@@ -1435,6 +1435,7 @@ def mint_co_session_jwt(session_id: str, *, ttl: int = 3600) -> str:
     decodes it in every env.
     """
     from datetime import timedelta
+
     from app.auth.jwt import create_access_token
 
     return create_access_token(
@@ -1484,6 +1485,7 @@ def mint_agent_session_jwt(session_id: str, *, ttl: int = 3600) -> str:
     decodes it in every env.
     """
     from datetime import timedelta
+
     from app.auth.jwt import create_access_token
 
     return create_access_token(

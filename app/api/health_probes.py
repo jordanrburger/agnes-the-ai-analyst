@@ -15,8 +15,9 @@ import math
 import os
 import threading
 import time
-from datetime import datetime, timezone
-from typing import Any, Callable, TypeVar
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Any, TypeVar
 
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
@@ -52,7 +53,7 @@ class ReadinessState:
 
     def record_canary(self, ok: bool) -> None:
         with self._lock:
-            self._last_canary_at = datetime.now(timezone.utc).isoformat()
+            self._last_canary_at = datetime.now(UTC).isoformat()
             if ok:
                 self._consec_ok += 1
                 self._consec_fail = 0

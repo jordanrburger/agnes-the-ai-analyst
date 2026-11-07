@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Collection
 from dataclasses import replace
 from datetime import UTC, datetime
-from typing import Any, Collection
+from typing import Any
 
 from app.chat.auto_title import fallback_title
 from app.chat.types import ConversationHead, Surface

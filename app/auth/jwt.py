@@ -2,8 +2,7 @@
 
 import os
 import uuid
-from datetime import datetime, timedelta, timezone
-from typing import Optional
+from datetime import UTC, datetime, timedelta
 
 import jwt
 
@@ -48,7 +47,7 @@ def validate_jwt_secret_or_raise() -> None:
     _get_secret_key()
 
 
-_SECRET_KEY_CACHE: Optional[str] = None
+_SECRET_KEY_CACHE: str | None = None
 
 ALGORITHM = "HS256"
 
@@ -143,12 +142,12 @@ def _refuse_if_service_account_session(user_id: str, typ: str) -> None:
 def create_access_token(
     user_id: str,
     email: str,
-    expires_delta: Optional[timedelta] = None,
-    token_id: Optional[str] = None,
+    expires_delta: timedelta | None = None,
+    token_id: str | None = None,
     typ: str = "session",
     omit_exp: bool = False,
-    extra_claims: Optional[dict] = None,
-    expires_at: Optional[datetime] = None,
+    extra_claims: dict | None = None,
+    expires_at: datetime | None = None,
 ) -> str:
     """Create a JWT. `typ` is "session" (interactive login) or "pat" (long-lived).
 
@@ -175,11 +174,11 @@ def create_access_token(
         "sub": user_id,
         "email": email,
         "typ": typ,
-        "iat": datetime.now(timezone.utc),
+        "iat": datetime.now(UTC),
         "jti": token_id or uuid.uuid4().hex,
     }
     if not omit_exp:
-        payload["exp"] = expires_at or datetime.now(timezone.utc) + (
+        payload["exp"] = expires_at or datetime.now(UTC) + (
             expires_delta or timedelta(hours=ACCESS_TOKEN_EXPIRE_HOURS)
         )
     if extra_claims:
@@ -191,7 +190,7 @@ def create_access_token(
     return jwt.encode(payload, _get_cached_secret_key(), algorithm=ALGORITHM)
 
 
-def verify_token(token: str) -> Optional[dict]:
+def verify_token(token: str) -> dict | None:
     """Verify and decode a JWT token. Returns payload dict or None."""
     try:
         payload = jwt.decode(token, _get_cached_secret_key(), algorithms=[ALGORITHM])
@@ -202,7 +201,7 @@ def verify_token(token: str) -> Optional[dict]:
         return None
 
 
-def verify_token_allow_expired(token: str) -> Optional[dict]:
+def verify_token_allow_expired(token: str) -> dict | None:
     try:
         return jwt.decode(
             token,

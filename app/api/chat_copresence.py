@@ -24,8 +24,8 @@ from app.auth.access import can_access, require_chat_access
 from app.auth.dependencies import _get_db, refuse_driving_another_session
 from app.chat.agent_conversations import refuse_agent_thread
 from app.chat.artifact_chat import is_artifact_bound
-from app.chat.workflow_designer import is_designer_session
 from app.chat.session_principal_guard import deny_principal
+from app.chat.workflow_designer import is_designer_session
 from app.resource_types import ResourceType
 from app.serialization import encode_datetime
 from src.repositories import users_repo
@@ -265,7 +265,6 @@ def join_ticket(
         raise HTTPException(403, "not a live participant")
     session_audience.refuse_if_private(session_id, user["id"])
     from app.api.chat import _issue_ticket
-
     from app.auth.critical_actions import is_person_credential
 
     ticket = _issue_ticket(session_id, user["email"], by_person=is_person_credential(request, user))

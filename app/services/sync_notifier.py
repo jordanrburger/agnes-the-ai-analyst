@@ -42,8 +42,8 @@ import logging
 
 import httpx  # noqa: F401  — re-exported so tests patch sync_notifier.httpx.post
 
-from app.notifications import publish_notification  # noqa: F401  — re-exported for monkeypatching
-from src.repositories import users_repo  # noqa: F401  — re-exported for monkeypatching
+from app.notifications import publish_notification
+from src.repositories import users_repo
 
 logger = logging.getLogger(__name__)
 

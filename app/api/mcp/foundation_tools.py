@@ -16856,7 +16856,7 @@ def register_foundation_tools(
         if resolved and resolved != "everyone" and not available and share_undo_enabled():
             try:
                 available = await _fetch_share_groups()
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.warning("artifact_unshare: group names for the Undo could not be read", exc_info=True)
         result = await _artifact_call("put", f"/api/sharing/artifact/{_path_segment(artifact_id)}", json=body)
         return _with_share_undo(artifact_id, state, result, resolved, users, available)

@@ -38,7 +38,6 @@ from __future__ import annotations
 
 from src.audit_helpers import WindowedAuditGate
 
-
 # (user_id, slug) -> the monotonic time of the last audited access. Module
 # level (one map per process, like the fallback middleware's contextvars) —
 # bounded so a churn of distinct users/apps can't leak memory forever. The
@@ -59,7 +58,7 @@ def _should_audit_access(user_id: str, slug: str) -> bool:
     return _ACCESS_GATE.should_log((user_id, slug))
 
 
-def _user_from_session_cookie(scope) -> "str | None":
+def _user_from_session_cookie(scope) -> str | None:
     """The ``sub`` claim of a valid ``access_token`` session cookie, or
     ``None`` — no DB lookup, see module docstring."""
     from starlette.requests import HTTPConnection

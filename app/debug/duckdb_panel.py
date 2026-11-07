@@ -91,7 +91,7 @@ class InstrumentedConnection:
                 pass
             record_query(self._db, sql, params, started, rows, err)
 
-    def cursor(self) -> "InstrumentedConnection":
+    def cursor(self) -> InstrumentedConnection:
         return InstrumentedConnection(self._real.cursor(), self._db)
 
     def __getattr__(self, name: str) -> Any:
@@ -102,8 +102,8 @@ class InstrumentedConnection:
 # (dev dependency). The try/except keeps src/db.py import-safe in prod where
 # the toolbar isn't on the import path.
 try:
-    from fastapi import Request, Response
     from debug_toolbar.panels import Panel
+    from fastapi import Request, Response
 
     class DuckDBPanel(Panel):
         """fastapi-debug-toolbar panel rendering captured DuckDB queries."""

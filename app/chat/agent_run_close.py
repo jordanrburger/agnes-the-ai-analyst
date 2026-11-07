@@ -23,7 +23,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Callable
-from typing import Any, Optional
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +39,7 @@ RUN_STATUS_FOR_JOB_STATUS = {"completed": "succeeded", "failed": "failed"}
 _WORKER_STATUS_FOR_ROW_STATUS = {"done": "completed", "failed": "failed"}
 
 
-def parse_schema_validation_error(error: str) -> Optional[dict]:
+def parse_schema_validation_error(error: str) -> dict | None:
     """The structured body behind a ``schema_validation_failed`` job error.
 
     ``None`` for any other error, or a malformed payload — the caller then
@@ -64,7 +64,7 @@ def parse_schema_validation_error(error: str) -> Optional[dict]:
     }
 
 
-def parse_turn_failed_error(error: str) -> Optional[dict]:
+def parse_turn_failed_error(error: str) -> dict | None:
     """The structured body behind a ``turn_failed`` job error (an engine
     error with no answer, ``app/worker/kinds.py::TURN_FAILED_ERROR_PREFIX``),
     or ``None`` for any other error or a malformed payload."""
@@ -127,7 +127,7 @@ def parse_mandate_refused_error(error: str) -> dict | None:
     return {"code": payload.get("code"), "message": payload.get("message"), "status": payload.get("status")}
 
 
-def measured_cost_usd(agent_id: Optional[str], session_id: Optional[str]) -> Optional[float]:
+def measured_cost_usd(agent_id: str | None, session_id: str | None) -> float | None:
     """The turn's measured USD cost, or ``None`` if it cannot be measured.
 
     Cost is an ENRICHMENT of the run row, never a precondition for writing
@@ -172,7 +172,7 @@ def close_run_with_outcome_fallback(close: Callable[..., Any], *args: Any, outco
 
 
 def close_agent_run_for_job(
-    job: dict, status: str, *, result: Optional[dict] = None, error: Optional[str] = None
+    job: dict, status: str, *, result: dict | None = None, error: str | None = None
 ) -> None:
     """Close the ``agent_runs`` row for a terminal ``agent_response`` job.
 

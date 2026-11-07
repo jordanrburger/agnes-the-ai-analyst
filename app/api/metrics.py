@@ -1,7 +1,7 @@
 """Metrics API endpoints — CRUD for metric definitions stored in DuckDB."""
 
 import json
-from typing import Any, List, Literal, Optional
+from typing import Any, Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
@@ -9,9 +9,8 @@ from pydantic import BaseModel, model_validator
 
 from app.api.metric_catalog_models import MetricCatalog, MetricDetail
 from app.auth.access import require_admin
+from app.auth.dependencies import _get_db, get_current_user
 from app.markdown_render import render_plain, stores_html
-from app.auth.dependencies import get_current_user, _get_db
-
 from src.audit_helpers import client_kind_from_user, log_safe
 from src.metric_yaml import (
     DIRECTORY_IMPORT_SOURCE,
@@ -68,7 +67,7 @@ def decode_json_objects(metric: dict) -> dict:
     return out
 
 
-def _metric_table_names(metric: dict) -> List[str]:
+def _metric_table_names(metric: dict) -> list[str]:
     """Table_registry view NAMEs this metric depends on — the single-table
     ``table_name`` or the relationship-JOIN ``tables`` list."""
     tables = metric.get("tables") or []
@@ -78,7 +77,7 @@ def _metric_table_names(metric: dict) -> List[str]:
     return [name] if name else []
 
 
-def _first_inaccessible_table(metric: dict, allowed: Optional[set]) -> Optional[str]:
+def _first_inaccessible_table(metric: dict, allowed: set | None) -> str | None:
     """Id of the first table (of ``metric``'s ``table_name``/``tables``) the
     caller can't access, or ``None`` if the caller can access all of them
     (or the metric references no table at all — nothing to gate).
@@ -122,36 +121,36 @@ class MetricCreate(BaseModel):
     display_name: str
     category: str
     sql: str
-    description: Optional[str] = None
+    description: str | None = None
     type: str = "sum"
-    unit: Optional[str] = None
+    unit: str | None = None
     grain: str = "monthly"
-    table_name: Optional[str] = None
-    tables: Optional[List[str]] = None
-    expression: Optional[str] = None
-    time_column: Optional[str] = None
-    dimensions: Optional[List[str]] = None
-    filters: Optional[List[str]] = None
-    synonyms: Optional[List[str]] = None
-    notes: Optional[List[str]] = None
-    sql_variants: Optional[dict] = None
-    validation: Optional[dict] = None
+    table_name: str | None = None
+    tables: list[str] | None = None
+    expression: str | None = None
+    time_column: str | None = None
+    dimensions: list[str] | None = None
+    filters: list[str] | None = None
+    synonyms: list[str] | None = None
+    notes: list[str] | None = None
+    sql_variants: dict | None = None
+    validation: dict | None = None
 
 
 @router.get("/api/metrics", response_model=MetricCatalog, response_model_exclude_unset=True)
 async def list_metrics(
     request: Request,
-    category: Optional[str] = None,
+    category: str | None = None,
     view: Literal["full", "summary"] = "full",
-    include: Optional[str] = None,
-    q: Optional[str] = None,
-    domain: Optional[List[str]] = Query(None),
-    source: Optional[List[str]] = Query(None),
-    model: Optional[List[str]] = Query(None),
+    include: str | None = None,
+    q: str | None = None,
+    domain: list[str] | None = Query(None),
+    source: list[str] | None = Query(None),
+    model: list[str] | None = Query(None),
     no_model: bool = False,
-    owner: Optional[Literal["mine", "unassigned", "all"]] = None,
-    state: Optional[Literal["approved", "lapsed", "none"]] = None,
-    preset: Optional[Literal["attention"]] = None,
+    owner: Literal["mine", "unassigned", "all"] | None = None,
+    state: Literal["approved", "lapsed", "none"] | None = None,
+    preset: Literal["attention"] | None = None,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -226,9 +225,8 @@ async def get_metric(
 
     if not get_metric_governance_enabled():
         return with_description_text(decode_json_objects(metric))
-    from app.api.metric_catalog import detail_extras
-
     from app.api.certified_queries import can_see_reference
+    from app.api.metric_catalog import detail_extras
 
     block = approval_block(metric, lambda cert: cert is not None and can_see_reference(user, cert))
     return {

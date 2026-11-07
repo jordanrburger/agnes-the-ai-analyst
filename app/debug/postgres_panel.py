@@ -103,7 +103,7 @@ def instrument_engine(engine: Any) -> None:
         return
 
     @event.listens_for(engine, "before_cursor_execute")
-    def _before(conn, cursor, statement, parameters, context, executemany):  # noqa: ANN001
+    def _before(conn, cursor, statement, parameters, context, executemany):
         # Time the statement whenever EITHER the panel store is active (toolbar
         # request) OR DEBUG logging is on — so async/XHR queries outside a
         # toolbar request are still timed for the comprehensive log.
@@ -111,7 +111,7 @@ def instrument_engine(engine: Any) -> None:
             context._agnes_pg_start = time.perf_counter()
 
     @event.listens_for(engine, "after_cursor_execute")
-    def _after(conn, cursor, statement, parameters, context, executemany):  # noqa: ANN001
+    def _after(conn, cursor, statement, parameters, context, executemany):
         started = getattr(context, "_agnes_pg_start", None)
         if started is None:
             return
@@ -130,7 +130,7 @@ def instrument_engine(engine: Any) -> None:
         record_query("postgres", statement, parameters, started, rows)
 
     @event.listens_for(engine, "handle_error")
-    def _error(exc_ctx):  # noqa: ANN001
+    def _error(exc_ctx):
         ec = exc_ctx.execution_context
         started = getattr(ec, "_agnes_pg_start", None) if ec is not None else None
         if started is None:
@@ -147,8 +147,8 @@ def instrument_engine(engine: Any) -> None:
 # The try/except keeps this module import-safe everywhere; the listeners above
 # do not depend on the toolbar.
 try:
-    from fastapi import Request, Response
     from debug_toolbar.panels import Panel
+    from fastapi import Request, Response
 
     class PostgresPanel(Panel):
         """fastapi-debug-toolbar panel rendering captured Postgres queries."""

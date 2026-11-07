@@ -14,8 +14,8 @@ from app.auth.dependencies import _get_db, get_current_user
 from app.file_response import DisconnectAwareFileResponse
 from app.utils import get_data_dir as _get_data_dir
 from src.audit_helpers import client_kind_from_user, identity_for_audit
-from src.identifier_validation import _SAFE_QUOTED_IDENTIFIER
 from src.distribution import CONTENT_MD5_HEADER
+from src.identifier_validation import _SAFE_QUOTED_IDENTIFIER
 from src.rbac import can_access_table
 from src.repositories import (
     audit_repo,

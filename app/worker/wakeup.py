@@ -63,7 +63,7 @@ async def idle_wait(poll_interval_s: float) -> None:
     event = _wake()
     try:
         await asyncio.wait_for(event.wait(), timeout=poll_interval_s)
-    except (TimeoutError, asyncio.TimeoutError):
+    except TimeoutError:
         pass
     finally:
         # Clear unconditionally: one signal releases whichever slot wins the
@@ -87,7 +87,7 @@ async def notify_listener() -> None:
     if not use_pg():
         return
     try:
-        import psycopg  # noqa: F401
+        import psycopg
 
         from src.db_pg import get_engine
 

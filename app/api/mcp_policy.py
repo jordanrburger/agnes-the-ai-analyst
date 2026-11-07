@@ -36,11 +36,12 @@ import re
 import threading
 import time
 from collections import deque
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from app.instance_config import get_public_url
@@ -62,10 +63,10 @@ class MutatingNotAllowed(Exception):
 
 
 def check_mutating(
-    tool: Dict[str, Any],
+    tool: dict[str, Any],
     *,
     is_admin: bool,
-    group_ids: Optional[List[str]] = None,
+    group_ids: list[str] | None = None,
 ) -> None:
     """Raise ``MutatingNotAllowed`` unless the caller may run a mutating tool.
 
@@ -137,30 +138,30 @@ class CallerAuthority:
     #: Whose group memberships authorize the call. For an ``AgentPrincipal``
     #: this is the OWNER — an agent's authority is a restriction of its
     #: owner's, so the owner's ``tool_grants`` are the ceiling.
-    user_id: Optional[str]
+    user_id: str | None
     #: NEVER true for a restricted principal, even when the resolved
     #: ``user_id`` belongs to an admin: an admin-owned agent must not inherit
     #: the tool-grant / mutating short-circuit.
     is_admin: bool = False
     #: Set only for an ``AgentPrincipal`` — triggers the connection-scope gate.
-    agent_id: Optional[str] = None
+    agent_id: str | None = None
     #: True for any ``Principal``; a restricted caller with no resolvable
     #: ``user_id`` (co-session: several owners, none authoritative) fails
     #: closed everywhere.
     restricted: bool = False
     driven_by_non_owner: bool = False
-    driver_user_id: Optional[str] = None
-    sign_in_modes: Optional[Tuple[Tuple[str, str], ...]] = ()
+    driver_user_id: str | None = None
+    sign_in_modes: tuple[tuple[str, str], ...] | None = ()
     action_mode: bool = False
-    session_id: Optional[str] = None
+    session_id: str | None = None
 
     @property
-    def rate_limit_user_id(self) -> Optional[str]:
+    def rate_limit_user_id(self) -> str | None:
         if self.driven_by_non_owner and self.driver_user_id:
             return self.driver_user_id
         return self.user_id
 
-    def sign_in_mode(self, source_id: Optional[str]) -> str:
+    def sign_in_mode(self, source_id: str | None) -> str:
         from src.repositories.agent_connection_sign_ins_pg import EACH_PERSON, OWNER_ONLY
 
         if self.sign_in_modes is None:
@@ -172,7 +173,7 @@ def caller_authority(caller: Any) -> CallerAuthority:
     """Normalize a caller (user id / user dict / ``Principal`` / ``None``)
     into a :class:`CallerAuthority`. See that class for the semantics."""
     from app.auth.access import is_user_admin
-    from app.auth.session_principal import AgentPrincipal, PRINCIPAL_TYPES
+    from app.auth.session_principal import PRINCIPAL_TYPES, AgentPrincipal
 
     if caller is None:
         return CallerAuthority(user_id=None)
@@ -198,12 +199,12 @@ def caller_authority(caller: Any) -> CallerAuthority:
 
 
 def agent_principal_authority(
-    agent_id: Optional[str],
-    owner_user_id: Optional[str],
-    caller_user_id: Optional[str],
+    agent_id: str | None,
+    owner_user_id: str | None,
+    caller_user_id: str | None,
     *,
     action_mode: bool = False,
-    session_id: Optional[str] = None,
+    session_id: str | None = None,
 ) -> CallerAuthority:
     driven_by_non_owner = not caller_user_id or caller_user_id != owner_user_id
     return CallerAuthority(
@@ -219,11 +220,10 @@ def agent_principal_authority(
     )
 
 
-def agent_sign_in_modes(agent_id: Optional[str]) -> Optional[dict[str, str]]:
+def agent_sign_in_modes(agent_id: str | None) -> dict[str, str] | None:
     if not agent_id:
         return {}
     from src.repositories import RequiresPostgresBackend, agent_connection_sign_ins_repo
-
     from src.request_memo import memoized
 
     try:
@@ -239,11 +239,11 @@ def agent_sign_in_modes(agent_id: Optional[str]) -> Optional[dict[str, str]]:
         return None
 
 
-def _frozen_modes(modes: Optional[dict[str, str]]) -> Optional[Tuple[Tuple[str, str], ...]]:
+def _frozen_modes(modes: dict[str, str] | None) -> tuple[tuple[str, str], ...] | None:
     return None if modes is None else tuple(sorted(modes.items()))
 
 
-def agent_call_authority(caller: Any, agent_id: Optional[str]) -> CallerAuthority:
+def agent_call_authority(caller: Any, agent_id: str | None) -> CallerAuthority:
     """The authority a passthrough call runs under once ``agent_id`` — the
     agent the call is made FOR (:func:`credential_agent_id`) — is known.
 
@@ -286,7 +286,7 @@ class AgentIdentityUnavailable(Exception):
     in fact an agent."""
 
 
-def credential_agent_id(caller: Any, *, chat_session_id: Optional[str] = None) -> Optional[str]:
+def credential_agent_id(caller: Any, *, chat_session_id: str | None = None) -> str | None:
     """The agent whose OWN credentials (``agent_credentials``) a forward made
     by ``caller`` should use, or ``None`` — the one helper every forward path
     (REST passthrough, the Streamable MCP transport behind ``/api/kai/mcp``)
@@ -311,7 +311,7 @@ def credential_agent_id(caller: Any, *, chat_session_id: Optional[str] = None) -
     :class:`AgentIdentityUnavailable` — fail closed, since the session may
     well be an agent's and ``None`` would restore the owner's authority.
     """
-    from app.auth.session_principal import AgentPrincipal, PRINCIPAL_TYPES
+    from app.auth.session_principal import PRINCIPAL_TYPES, AgentPrincipal
 
     if caller is None:
         return None
@@ -348,7 +348,7 @@ def credential_agent_id(caller: Any, *, chat_session_id: Optional[str] = None) -
         raise AgentIdentityUnavailable(chat_session_id) from exc
 
 
-def connection_scope_ids(authority: CallerAuthority) -> Optional[frozenset]:
+def connection_scope_ids(authority: CallerAuthority) -> frozenset | None:
     """The MCP source ids this caller may reach, or ``None`` for no filter.
 
     ``None`` for every non-agent caller and for an agent that leaves
@@ -374,10 +374,9 @@ def _mcp_source_ids_without_any_grant(source_ids: Iterable[str]) -> set:
     ids = set(source_ids)
     if not ids:
         return set()
+    from app.resource_types import ResourceType
     from src.repositories import resource_grants_repo
     from src.request_memo import memoized
-
-    from app.resource_types import ResourceType
 
     granted_anywhere = memoized(
         ("mcp_source_ids_with_any_grant",),
@@ -388,7 +387,7 @@ def _mcp_source_ids_without_any_grant(source_ids: Iterable[str]) -> set:
     return ids - granted_anywhere
 
 
-def visible_mcp_source_ids(user_id: Optional[str], source_ids: Iterable[str]) -> frozenset:
+def visible_mcp_source_ids(user_id: str | None, source_ids: Iterable[str]) -> frozenset:
     """Subset of ``source_ids`` visible to ``user_id`` under the
     ``ResourceType.MCP_SOURCE`` gate (TCRD-236): explicitly granted to one
     of the caller's groups, OR ungated (the source holds no ``mcp_source``
@@ -405,7 +404,6 @@ def visible_mcp_source_ids(user_id: Optional[str], source_ids: Iterable[str]) ->
         return frozenset()
     from app.auth.access import _allowed_ids_for_user
     from app.resource_types import ResourceType
-
     from src.wallet.access_classify import purchased_source_ids
 
     granted = _allowed_ids_for_user(user_id, ResourceType.MCP_SOURCE.value)
@@ -435,7 +433,7 @@ def refuse_purchased_access_source(source_id: str | None, *, user_id: str | None
         )
 
 
-def mcp_source_is_visible_to(user_id: Optional[str], source_id: Optional[str]) -> bool:
+def mcp_source_is_visible_to(user_id: str | None, source_id: str | None) -> bool:
     """Single-source convenience wrapper around :func:`visible_mcp_source_ids`
     for the call seam (``enforce_passthrough_access``)."""
     if not user_id or not source_id:
@@ -449,7 +447,7 @@ def mcp_source_is_visible_to(user_id: Optional[str], source_id: Optional[str]) -
 
 
 def enforce_passthrough_access(
-    tool: Dict[str, Any], caller: Any, before_rate_limit: Optional[Callable[[], None]] = None
+    tool: dict[str, Any], caller: Any, before_rate_limit: Callable[[], None] | None = None
 ) -> None:
     """Full authorization gate for a single passthrough invocation.
 
@@ -499,7 +497,7 @@ def enforce_passthrough_access(
     check_rate_limit(tool.get("tool_id"), authority.rate_limit_user_id or "", tool.get("rate_limit_pm"))
 
 
-def _enforce_access_gates(tool: Dict[str, Any], authority: CallerAuthority, *, include_mutating: bool = True) -> None:
+def _enforce_access_gates(tool: dict[str, Any], authority: CallerAuthority, *, include_mutating: bool = True) -> None:
     try:
         _run_access_gates(tool, authority, include_mutating=include_mutating)
     except (GrantDenied, MutatingNotAllowed) as exc:
@@ -508,12 +506,12 @@ def _enforce_access_gates(tool: Dict[str, Any], authority: CallerAuthority, *, i
         raise
 
 
-def _run_access_gates(tool: Dict[str, Any], authority: CallerAuthority, *, include_mutating: bool = True) -> None:
+def _run_access_gates(tool: dict[str, Any], authority: CallerAuthority, *, include_mutating: bool = True) -> None:
     from app.auth.access import _user_group_ids
     from src.repositories import tool_registry_repo
 
     tool_id = tool.get("tool_id")
-    group_ids: List[str] = []
+    group_ids: list[str] = []
     if not authority.is_admin:
         group_ids = list(_user_group_ids(authority.user_id)) if authority.user_id else []
         if not tool_registry_repo().is_granted_to_groups(tool_id, group_ids):
@@ -555,11 +553,10 @@ class ReaderSignInRequired(GrantDenied):
         super().__init__(f"{source_label} does not sign in with each person's own account, so an action cannot use it.")
 
 
-def agent_tool_policy(agent_id: Optional[str]) -> Optional[dict[str, dict[str, Any]]]:
+def agent_tool_policy(agent_id: str | None) -> dict[str, dict[str, Any]] | None:
     if not agent_id:
         return None
     from src.repositories import RequiresPostgresBackend, agent_action_policy_repo
-
     from src.request_memo import memoized
 
     try:
@@ -575,8 +572,8 @@ def agent_tool_policy(agent_id: Optional[str]) -> Optional[dict[str, dict[str, A
 
 
 def authority_policy(
-    authority: "CallerAuthority", fresh: bool = False
-) -> tuple[Optional[dict[str, dict[str, Any]]], Any]:
+    authority: CallerAuthority, fresh: bool = False
+) -> tuple[dict[str, dict[str, Any]] | None, Any]:
     if authority.action_mode and authority.session_id:
         from src.workflows.agent_claims import StepClaimRevoked, step_policy
 
@@ -604,20 +601,20 @@ def discovery_only() -> Iterator[None]:
         _record_denials.reset(token)
 
 
-def note_denial(authority: CallerAuthority, tool: Dict[str, Any], code: str) -> None:
+def note_denial(authority: CallerAuthority, tool: dict[str, Any], code: str) -> None:
     if _record_denials.get() and authority.action_mode and authority.session_id:
         from src.workflows.agent_claims import note_step_refusal
 
         note_step_refusal(authority.session_id, code, str(tool.get("tool_id") or "") or None)
 
 
-def _refused(authority: CallerAuthority, tool: Dict[str, Any], code: str, exc: GrantDenied) -> GrantDenied:
+def _refused(authority: CallerAuthority, tool: dict[str, Any], code: str, exc: GrantDenied) -> GrantDenied:
     note_denial(authority, tool, code)
     exc.step_recorded = True  # type: ignore[attr-defined]
     return exc
 
 
-def _refuse_step_write(tool: Dict[str, Any], step: Any, authority: CallerAuthority) -> None:
+def _refuse_step_write(tool: dict[str, Any], step: Any, authority: CallerAuthority) -> None:
     if step is not None and tool.get("mutating"):
         raise _refused(
             authority,
@@ -627,7 +624,7 @@ def _refuse_step_write(tool: Dict[str, Any], step: Any, authority: CallerAuthori
         )
 
 
-def enforce_agent_tool_policy(tool: Dict[str, Any], authority: CallerAuthority) -> None:
+def enforce_agent_tool_policy(tool: dict[str, Any], authority: CallerAuthority) -> None:
     if not authority.agent_id:
         return
     policy, step = authority_policy(authority)
@@ -650,7 +647,7 @@ def enforce_agent_tool_policy(tool: Dict[str, Any], authority: CallerAuthority) 
         )
 
 
-def filter_by_agent_tool_policy(rows: List[Dict[str, Any]], authority: CallerAuthority) -> List[Dict[str, Any]]:
+def filter_by_agent_tool_policy(rows: list[dict[str, Any]], authority: CallerAuthority) -> list[dict[str, Any]]:
     if not authority.agent_id:
         return rows
     try:
@@ -663,7 +660,7 @@ def filter_by_agent_tool_policy(rows: List[Dict[str, Any]], authority: CallerAut
     return [t for t in rows if t.get("tool_id") in policy]
 
 
-def enforce_agent_tool_arguments(tool: Dict[str, Any], authority: CallerAuthority, arguments: Dict[str, Any]) -> None:
+def enforce_agent_tool_arguments(tool: dict[str, Any], authority: CallerAuthority, arguments: dict[str, Any]) -> None:
     if not authority.agent_id:
         return
     from src.agent_action_policy import argument_violation
@@ -701,11 +698,11 @@ def enforce_agent_tool_arguments(tool: Dict[str, Any], authority: CallerAuthorit
                 )
 
 
-def forward_agent_id(authority: CallerAuthority, agent_id: Optional[str]) -> Optional[str]:
+def forward_agent_id(authority: CallerAuthority, agent_id: str | None) -> str | None:
     return None if authority.action_mode else agent_id
 
 
-def enforce_action_sign_in(tool: Dict[str, Any], source: Dict[str, Any], authority: CallerAuthority) -> str:
+def enforce_action_sign_in(tool: dict[str, Any], source: dict[str, Any], authority: CallerAuthority) -> str:
     label = source.get("name") or source["id"]
     reader = authority.driver_user_id or authority.user_id
     if not reader or not uses_personal_login(source):
@@ -769,13 +766,13 @@ class OwnerLoginNotLent(PerUserCredentialMissing):
         )
 
 
-def uses_personal_login(source: Dict[str, Any]) -> bool:
+def uses_personal_login(source: dict[str, Any]) -> bool:
     return (source.get("scope") or "shared").lower() == "per_user" or (
         source.get("auth_method") or ""
     ).lower() == "oauth"
 
 
-def lends_owner_login(source: Dict[str, Any], agent_id: Optional[str]) -> bool:
+def lends_owner_login(source: dict[str, Any], agent_id: str | None) -> bool:
     if not uses_personal_login(source):
         return False
     if not agent_id or (source.get("auth_method") or "").lower() == "oauth":
@@ -785,7 +782,7 @@ def lends_owner_login(source: Dict[str, Any], agent_id: Optional[str]) -> bool:
     return not agent_mcp_credential(agent_id, source.get("id"))
 
 
-def sign_in_plan(source: Dict[str, Any], authority: CallerAuthority) -> Tuple[Optional[str], bool]:
+def sign_in_plan(source: dict[str, Any], authority: CallerAuthority) -> tuple[str | None, bool]:
     from src.repositories.agent_connection_sign_ins_pg import OWNER, OWNER_ONLY
 
     if authority.action_mode:
@@ -804,14 +801,14 @@ def sign_in_plan(source: Dict[str, Any], authority: CallerAuthority) -> Tuple[Op
     return authority.driver_user_id, True
 
 
-def forwarding_user_id(authority: CallerAuthority, source: Dict[str, Any]) -> Optional[str]:
+def forwarding_user_id(authority: CallerAuthority, source: dict[str, Any]) -> str | None:
     user_id, _ = sign_in_plan(source, authority)
     if not user_id:
         raise OwnerLoginNotLent(source_label=source.get("name") or source["id"], source_id=source["id"])
     return user_id
 
 
-def user_may_use_tool(tool: Dict[str, Any], user_id: Optional[str]) -> bool:
+def user_may_use_tool(tool: dict[str, Any], user_id: str | None) -> bool:
     if not user_id:
         return False
     from app.auth.access import _user_group_ids
@@ -827,11 +824,11 @@ def user_may_use_tool(tool: Dict[str, Any], user_id: Optional[str]) -> bool:
     return tool_id in granted_ids and mcp_source_is_visible_to(user_id, tool.get("source_id"))
 
 
-def driver_may_use_tool(tool: Dict[str, Any], authority: CallerAuthority) -> bool:
+def driver_may_use_tool(tool: dict[str, Any], authority: CallerAuthority) -> bool:
     return not authority.driven_by_non_owner or user_may_use_tool(tool, authority.driver_user_id)
 
 
-def enforce_driver_grant(tool: Dict[str, Any], authority: CallerAuthority) -> None:
+def enforce_driver_grant(tool: dict[str, Any], authority: CallerAuthority) -> None:
     if not authority.driven_by_non_owner:
         return
     if not driver_may_use_tool(tool, authority):
@@ -853,7 +850,7 @@ def credential_read_refusal(source: dict[str, Any]) -> str:
     return f"Could not check how {label} signs in for you right now. Try again in a moment."
 
 
-def enforce_personal_sign_in(tool: Dict[str, Any], source: Dict[str, Any], authority: CallerAuthority) -> Optional[str]:
+def enforce_personal_sign_in(tool: dict[str, Any], source: dict[str, Any], authority: CallerAuthority) -> str | None:
     try:
         return _plan_personal_sign_in(tool, source, authority)
     except (OwnerLoginNotLent, ReaderSignInRequired, SignInUnavailable, GrantDenied, MutatingNotAllowed) as exc:
@@ -861,7 +858,7 @@ def enforce_personal_sign_in(tool: Dict[str, Any], source: Dict[str, Any], autho
         raise
 
 
-def _plan_personal_sign_in(tool: Dict[str, Any], source: Dict[str, Any], authority: CallerAuthority) -> Optional[str]:
+def _plan_personal_sign_in(tool: dict[str, Any], source: dict[str, Any], authority: CallerAuthority) -> str | None:
     from src.agent_credentials import AgentCredentialUnavailable
 
     if authority.action_mode:
@@ -912,8 +909,8 @@ def _oauth_credential_missing(source_id: str, caller_user_id: str) -> bool:
     if expires_at is None:
         return False  # non-expiring / unknown expiry — treat as present
     if expires_at.tzinfo is None:
-        expires_at = expires_at.replace(tzinfo=timezone.utc)
-    if expires_at > datetime.now(timezone.utc):
+        expires_at = expires_at.replace(tzinfo=UTC)
+    if expires_at > datetime.now(UTC):
         return False  # not expired yet
     if not row.get("refresh_token"):
         return True
@@ -937,9 +934,9 @@ def oauth_connection_usable(source_id: str, caller_user_id: str) -> bool:
 
 
 def enforce_per_user_credential(
-    source: Dict[str, Any],
-    caller_user_id: Optional[str],
-    agent_id: Optional[str] = None,
+    source: dict[str, Any],
+    caller_user_id: str | None,
+    agent_id: str | None = None,
     *,
     driven_by_non_owner: bool = False,
 ) -> None:
@@ -1025,7 +1022,7 @@ class SourceUrlRefused(Exception):
     string — FastMCP tool errors are plain text.
     """
 
-    def __init__(self, source: Dict[str, Any], reason: str):
+    def __init__(self, source: dict[str, Any], reason: str):
         self.source_id = source.get("id")
         self.source_name = source.get("name") or self.source_id
         self.reason = reason
@@ -1042,7 +1039,7 @@ class SourceUrlRefused(Exception):
         )
 
 
-def enforce_source_url_runtime_policy(source: Dict[str, Any]) -> None:
+def enforce_source_url_runtime_policy(source: dict[str, Any]) -> None:
     from app.instance_config import get_mcp_source_url_runtime_enforce
 
     if not get_mcp_source_url_runtime_enforce():
@@ -1073,8 +1070,8 @@ class Refusal:
 
 
 def passthrough_access_verdict(
-    tool: Dict[str, Any], authority: CallerAuthority, *, include_mutating: bool = True
-) -> Optional[Refusal]:
+    tool: dict[str, Any], authority: CallerAuthority, *, include_mutating: bool = True
+) -> Refusal | None:
     try:
         with discovery_only():
             _enforce_access_gates(tool, authority, include_mutating=include_mutating)
@@ -1089,7 +1086,7 @@ def passthrough_access_verdict(
     return None
 
 
-def _source_refusal_code(tool: Dict[str, Any]) -> str:
+def _source_refusal_code(tool: dict[str, Any]) -> str:
     from src.wallet.access_classify import SourceClassificationUnavailable, is_purchased_source
 
     try:
@@ -1099,11 +1096,11 @@ def _source_refusal_code(tool: Dict[str, Any]) -> str:
 
 
 def passthrough_forward_verdict(
-    tool: Dict[str, Any],
-    source: Optional[Dict[str, Any]],
+    tool: dict[str, Any],
+    source: dict[str, Any] | None,
     authority: CallerAuthority,
-    agent_id: Optional[str],
-) -> Optional[Refusal]:
+    agent_id: str | None,
+) -> Refusal | None:
     from connectors.mcp.client import PerUserCredentialUnavailable
     from src.agent_credentials import AgentCredentialUnavailable
 
@@ -1209,9 +1206,9 @@ def _redact_recursive(value: Any, keys: set) -> Any:
 def redact_response(
     *,
     text: str,
-    data: Optional[Any],
-    pii_fields: Optional[List[str]],
-) -> Tuple[str, Optional[Any]]:
+    data: Any | None,
+    pii_fields: list[str] | None,
+) -> tuple[str, Any | None]:
     """Apply PII redaction to both ``data`` and ``text`` consistently.
 
     When the upstream returned valid JSON, ``text`` is the serialized form
@@ -1295,7 +1292,7 @@ def connection_error_text(
         text += f" This is a problem with the {quoted} connection in Agnes, not with the service its tools work with."
         known, ok_at = last_ok
         if known:
-            text += f" Last successful call: {ok_at.astimezone(timezone.utc).isoformat() if ok_at else 'never'}."
+            text += f" Last successful call: {ok_at.astimezone(UTC).isoformat() if ok_at else 'never'}."
         text += " An admin can check it at /admin/mcp-sources."
     if not is_admin:
         text = _hide_source_address(text, source, label)
@@ -1360,7 +1357,7 @@ def _idna(host: str) -> str:
 # Per-(tool, user) rate limit — in-memory token bucket
 # ---------------------------------------------------------------------------
 
-_RATE_BUCKETS: Dict[Tuple[str, str], deque] = {}
+_RATE_BUCKETS: dict[tuple[str, str], deque] = {}
 _RATE_LOCK = threading.Lock()
 _WINDOW_SECONDS = 60.0
 
@@ -1380,9 +1377,9 @@ class RateLimited(Exception):
 def check_rate_limit(
     tool_id: str,
     user_id: str,
-    cap_per_minute: Optional[int],
+    cap_per_minute: int | None,
     *,
-    now: Optional[float] = None,
+    now: float | None = None,
 ) -> None:
     """Raise ``RateLimited`` if the caller has used ``cap_per_minute`` slots
     in the past 60 seconds. Records this call as a fresh slot on success.

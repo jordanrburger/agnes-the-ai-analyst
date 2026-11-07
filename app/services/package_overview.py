@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime, timedelta
-from typing import Literal, Optional
+from typing import Literal
 from urllib.parse import quote
 
 from pydantic import BaseModel
@@ -52,7 +52,7 @@ def named_package_tables(package_id: str) -> list[dict]:
 
 
 # ── Arrival context resolvers ───────────────────────────────────────────────
-def resolve_simulate_preview_ctx(user_id: Optional[str]) -> Optional[dict]:
+def resolve_simulate_preview_ctx(user_id: str | None) -> dict | None:
     """Who the admin came here to fix, when arriving from the person lens.
 
     Resolved to a name plus their groups so the banner can say
@@ -81,7 +81,7 @@ def resolve_simulate_preview_ctx(user_id: Optional[str]) -> Optional[dict]:
     }
 
 
-def resolve_access_group_ctx(group_id: Optional[str]) -> Optional[dict]:
+def resolve_access_group_ctx(group_id: str | None) -> dict | None:
     """Which group the admin was reading, when arriving from the group lens.
 
     Same contract as :func:`resolve_simulate_preview_ctx`: resolved to a name
@@ -111,12 +111,12 @@ class OverviewPackage(BaseModel):
     html`` reads off ``pkg.*`` (verified by grepping the template)."""
 
     id: str
-    slug: Optional[str] = None
+    slug: str | None = None
     name: str
-    description: Optional[str] = None
+    description: str | None = None
     status: str
-    category: Optional[str] = None
-    owner_name: Optional[str] = None
+    category: str | None = None
+    owner_name: str | None = None
 
 
 class OverviewTableMode(BaseModel):
@@ -128,12 +128,12 @@ class OverviewTable(BaseModel):
     id: str
     name: str
     display_name: str | None = None
-    bucket: Optional[str] = None
-    source_type: Optional[str] = None
+    bucket: str | None = None
+    source_type: str | None = None
     mode: OverviewTableMode
-    last_sync: Optional[str] = None
-    age_minutes: Optional[int] = None
-    status: Optional[str] = None
+    last_sync: str | None = None
+    age_minutes: int | None = None
+    status: str | None = None
     missing: bool
 
 
@@ -153,8 +153,8 @@ class OverviewDelivery(BaseModel):
     # A count, not a bool — `len(optional - auto)` in the handler.
     optional_only: int
     cutoff_days: int
-    withheld: Optional[Literal["hidden", "undeliverable"]] = None
-    withheld_status: Optional[str] = None
+    withheld: Literal["hidden", "undeliverable"] | None = None
+    withheld_status: str | None = None
     nothing_to_deliver: bool
 
 
@@ -183,19 +183,19 @@ class PackageOverview(BaseModel):
     source_types: list[str]
     sharing: list[OverviewShare]
     delivery: OverviewDelivery
-    preview: Optional[OverviewPreview] = None
-    group: Optional[OverviewGroup] = None
-    newest_sync: Optional[str] = None
-    newest_sync_age_minutes: Optional[int] = None
+    preview: OverviewPreview | None = None
+    group: OverviewGroup | None = None
+    newest_sync: str | None = None
+    newest_sync_age_minutes: int | None = None
 
 
 def build_package_overview(
     package_id: str,
     *,
-    came_from: Optional[str] = None,
-    preview_user: Optional[str] = None,
-    group_id: Optional[str] = None,
-) -> Optional[PackageOverview]:
+    came_from: str | None = None,
+    preview_user: str | None = None,
+    group_id: str | None = None,
+) -> PackageOverview | None:
     """ONE package, end to end — what is in it, who can use it, who has it.
 
     Everything here rides EXISTING repositories — this function adds no repo
@@ -391,8 +391,8 @@ def build_package_overview(
     delivery.nothing_to_deliver = bool(member_ids) and newest_sync is None
 
     # ── Arrival context (?from=simulate&user= / ?from=access&group=) ─────
-    preview: Optional[OverviewPreview] = None
-    group_ctx: Optional[OverviewGroup] = None
+    preview: OverviewPreview | None = None
+    group_ctx: OverviewGroup | None = None
     if came_from == "simulate":
         raw_preview = resolve_simulate_preview_ctx(preview_user)
         preview = OverviewPreview(**raw_preview) if raw_preview else None

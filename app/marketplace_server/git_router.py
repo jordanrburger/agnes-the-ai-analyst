@@ -36,9 +36,9 @@ import logging
 import os
 import shutil
 import subprocess
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import AsyncIterator, Optional
 
 from fastapi import APIRouter, Request, Response
 from fastapi.concurrency import run_in_threadpool
@@ -57,7 +57,7 @@ router = APIRouter()
 _GIT_HTTP_BACKEND = ("git", "http-backend")
 
 
-def token_from_basic_auth(auth_header: Optional[str]) -> Optional[str]:
+def token_from_basic_auth(auth_header: str | None) -> str | None:
     """Extract the password (= PAT in our scheme) from an HTTP Basic header.
 
     Username is discarded; git CLI typically sends `x`, `x-access-token`,
@@ -113,7 +113,7 @@ def _read_only(env: dict) -> dict:
     return {**env, "GIT_CONFIG_PARAMETERS": f"{inherited} 'http.receivepack'='false'".strip()}
 
 
-def _build_cgi_env(request: Request, path: str, repo_path: Path, remote_user: Optional[str], body_length: int) -> dict:
+def _build_cgi_env(request: Request, path: str, repo_path: Path, remote_user: str | None, body_length: int) -> dict:
     """Build the CGI/1.1 environment `git http-backend` expects.
 
     URL translation per `man git-http-backend`: the backend concatenates
@@ -334,7 +334,7 @@ async def _run_git_http_backend(env: dict, body: bytes) -> tuple[int, list[tuple
     return status_code, headers, body_stream()
 
 
-def _delivery_params(conn, user: dict, plugins: list[dict]) -> Optional[dict]:
+def _delivery_params(conn, user: dict, plugins: list[dict]) -> dict | None:
     served = {(p["marketplace_id"], p["original_name"]) for p in plugins}
     try:
         dropped = marketplace_filter.undelivered_subscriptions(conn, user["id"], served)

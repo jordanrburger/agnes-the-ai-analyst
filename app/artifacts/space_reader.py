@@ -17,8 +17,8 @@ def project_reader_index(
     offset: int,
     q: str = "",
 ) -> dict:
-    from src.artifacts.space_index import project_index, validate_memberships
     from src.artifacts.covers import cover_extension
+    from src.artifacts.space_index import project_index, validate_memberships
     from src.repositories import artifacts_repo
 
     artifacts = artifacts_repo()

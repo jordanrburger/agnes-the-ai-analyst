@@ -110,9 +110,8 @@ def memory_review_nav_enabled(user: dict | None) -> bool:
         return False
     try:
         from app.auth.access import is_admin_session
-        from src.corporate_memory.curation import memory_review_reachable
-
         from app.web.router import _curator_work_in_knowledge
+        from src.corporate_memory.curation import memory_review_reachable
 
         if is_admin_session(user) or _curator_work_in_knowledge(user):
             return False

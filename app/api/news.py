@@ -22,7 +22,6 @@ from src.repositories.news_template import (
 )
 from src.sanitize_news import sanitize
 
-
 router = APIRouter(prefix="/api/admin/news", tags=["news"])
 reader_router = APIRouter(prefix="/api/news", tags=["news"])
 

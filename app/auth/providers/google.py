@@ -9,8 +9,8 @@ is no longer a thing — CLI / PAT-driven users can re-sync without a browser
 sign-in.
 """
 
-import os
 import logging
+import os
 from urllib.parse import quote
 
 from authlib.integrations.starlette_client import OAuth
@@ -18,11 +18,10 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import RedirectResponse
 from starlette.concurrency import run_in_threadpool
 
-from app.auth.jwt import create_access_token, SESSION_COOKIE_MAX_AGE_SECONDS
 from app.auth._common import login_error_url, safe_next_path
+from app.auth.jwt import SESSION_COOKIE_MAX_AGE_SECONDS, create_access_token
 from app.auth.provider_registry import require_provider
 from app.instance_config import get_allowed_domains
-
 
 logger = logging.getLogger(__name__)
 
@@ -181,9 +180,9 @@ async def google_callback(request: Request):
 
         # Find or create user, sync Workspace group memberships into
         # user_group_members.
+        from app.auth.group_sync import apply_user_groups
         from src.db import get_system_db
         from src.repositories import use_pg
-        from app.auth.group_sync import apply_user_groups
 
         # On Postgres the system state lives in PG; opening the system DuckDB
         # here would create a stale ``state/system.duckdb`` (and is a hard error

@@ -21,7 +21,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
-from connectors.bigquery.access import get_bq_access, BqAccessError
+from connectors.bigquery.access import BqAccessError, get_bq_access
 
 logger = logging.getLogger(__name__)
 

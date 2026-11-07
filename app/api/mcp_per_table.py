@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import logging
 from decimal import Decimal
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException
@@ -34,9 +34,6 @@ from pydantic import BaseModel, Field
 
 from app.api.access_policy_http import assert_no_empty_policy_mapping
 from app.auth.dependencies import _get_db, get_current_user
-from src.audit_helpers import identity_for_audit, log_safe
-from src.db import get_analytics_db_readonly
-from src.rbac import can_access_table
 from src.access_policy import (
     PolicyError,
     PolicyIdentityUnresolvable,
@@ -45,6 +42,9 @@ from src.access_policy import (
     policied_relation,
     row_scope_payload,
 )
+from src.audit_helpers import identity_for_audit, log_safe
+from src.db import get_analytics_db_readonly
+from src.rbac import can_access_table
 from src.repositories import table_registry_repo
 from src.result_rows import fetch_records
 from src.source_access.refusals import refuse_materialized_bigquery, refuse_unsupported_bigquery_path
@@ -64,15 +64,15 @@ MAX_LIMIT = 1000
 
 
 class TableQueryRequest(BaseModel):
-    filter: Dict[str, Any] = Field(default_factory=dict)
+    filter: dict[str, Any] = Field(default_factory=dict)
     limit: int = 100
 
 
 class TableQueryResponse(BaseModel):
     table_id: str
-    rows: List[Dict[str, Any]]
+    rows: list[dict[str, Any]]
     row_count: int
-    columns: List[str]
+    columns: list[str]
     truncated: bool
     # N1 (RLS review, #1979): the same `row_scope` disclosure envelope
     # `POST /api/query` and `POST /api/v2/sample` already carry (table
@@ -83,7 +83,7 @@ class TableQueryResponse(BaseModel):
     row_scope: dict | None = None
 
 
-def _column_names(analytics_conn: duckdb.DuckDBPyConnection, table_view_name: str) -> List[str]:
+def _column_names(analytics_conn: duckdb.DuckDBPyConnection, table_view_name: str) -> list[str]:
     """Best-effort column lookup for the view backing ``table_view_name``.
 
     Uses ``DESCRIBE`` which works on DuckDB views the orchestrator
@@ -98,7 +98,7 @@ def _column_names(analytics_conn: duckdb.DuckDBPyConnection, table_view_name: st
         return []
 
 
-def _describe_columns(analytics_conn: duckdb.DuckDBPyConnection, from_sql: str, params: Dict[str, Any]) -> List[str]:
+def _describe_columns(analytics_conn: duckdb.DuckDBPyConnection, from_sql: str, params: dict[str, Any]) -> list[str]:
     """Effective columns for an ALREADY FROM-able SQL fragment (Task 8's
     ``policied_from_sql`` output) — unlike ``_column_names``, ``from_sql``
     here is a full parenthesized expression, not a bare identifier that
@@ -277,9 +277,9 @@ def query_table(
 
 def _build_select(
     from_sql: str,
-    filter_dict: Dict[str, Any],
+    filter_dict: dict[str, Any],
     limit: int,
-    base_params: Optional[Dict[str, Any]] = None,
+    base_params: dict[str, Any] | None = None,
 ) -> tuple[str, Any]:
     """Build a parameterized SELECT * FROM <from_sql> WHERE col = ... LIMIT N.
 
@@ -301,7 +301,7 @@ def _build_select(
     1.5.2 refuses to mix positional and named parameters in one statement
     (verified empirically).
     """
-    where_parts: List[str] = []
+    where_parts: list[str] = []
     params: Any
     if base_params is None:
         params = []
@@ -320,10 +320,10 @@ def _build_select(
     return sql, params
 
 
-def _coerce_records(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    out: List[Dict[str, Any]] = []
+def _coerce_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
     for rec in records:
-        row: Dict[str, Any] = {}
+        row: dict[str, Any] = {}
         for k, v in rec.items():
             if v is None:
                 row[k] = None

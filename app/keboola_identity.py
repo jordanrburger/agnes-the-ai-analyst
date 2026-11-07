@@ -5,10 +5,10 @@ so the int-vs-str coercion and the None-hole rejection live in exactly one
 place (both bit real deployments before: Devin Review on #1242).
 """
 
-from typing import Any, Dict, Optional
+from typing import Any
 
 
-def project_identity(payload: Optional[Dict[str, Any]]) -> tuple[Optional[Any], str]:
+def project_identity(payload: dict[str, Any] | None) -> tuple[Any | None, str]:
     """``(project_id, project_name)`` from a Storage API payload that carries
     an ``owner`` block — both ``GET /tokens/verify`` and ``GET /v2/storage``
     do, so one reader serves the token preflights and the /test probe.
@@ -24,7 +24,7 @@ def project_identity(payload: Optional[Dict[str, Any]]) -> tuple[Optional[Any], 
     return owner_id, owner.get("name") or ""
 
 
-def project_matches(expected: Any, payload: Optional[Dict[str, Any]]) -> bool:
+def project_matches(expected: Any, payload: dict[str, Any] | None) -> bool:
     """True iff the payload's owner id equals ``expected``.
 
     Compared as strings — the id round-trips through YAML/env config and JSON

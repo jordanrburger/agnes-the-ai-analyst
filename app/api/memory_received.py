@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from src.corporate_memory.scope import MemoryReader
-
 from dataclasses import replace
 from datetime import datetime
 from typing import Annotated, Any
@@ -13,6 +11,7 @@ from app.auth.dependencies import require_person_credential
 from src.audit_helpers import log_safe
 from src.corporate_memory.delivery import AUDIENCE_ALL, audience_for, delivery_enabled, select_items
 from src.corporate_memory.item_reports import NOTE_MAX_CHARS, ReportRefused, report_item
+from src.corporate_memory.scope import MemoryReader
 from src.repositories import RequiresPostgresBackend, memory_domains_repo, memory_items_repo, use_pg
 
 router = APIRouter(prefix="/api/memory/received", tags=["memory"])

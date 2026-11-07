@@ -40,7 +40,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException
@@ -98,7 +98,7 @@ class DatasetDraft(BaseModel):
     name: str = Field(default="")
     source: str = Field(default="")
     description: str = Field(default="")
-    fields: List[DatasetFieldDraft] = Field(default_factory=list)
+    fields: list[DatasetFieldDraft] = Field(default_factory=list)
 
 
 class MetricDraft(BaseModel):
@@ -117,29 +117,29 @@ class SemanticModelDraft(BaseModel):
 
     name: str = Field(default="", max_length=MAX_NAME_CHARS)
     description: str = Field(default="", max_length=4000)
-    datasets: List[DatasetDraft] = Field(default_factory=list)
-    metrics: List[MetricDraft] = Field(default_factory=list)
+    datasets: list[DatasetDraft] = Field(default_factory=list)
+    metrics: list[MetricDraft] = Field(default_factory=list)
 
 
 class SemanticModelTurnRequest(BaseModel):
     message: str = Field(max_length=MAX_MESSAGE_CHARS)
-    history: List[BuilderMessage] = Field(default_factory=list)
-    draft: Optional[SemanticModelDraft] = None
+    history: list[BuilderMessage] = Field(default_factory=list)
+    draft: SemanticModelDraft | None = None
 
 
 class SemanticModelPatch(BaseModel):
-    name: Optional[str] = None
-    description: Optional[str] = None
-    datasets: Optional[List[DatasetDraft]] = None
-    metrics: Optional[List[MetricDraft]] = None
+    name: str | None = None
+    description: str | None = None
+    datasets: list[DatasetDraft] | None = None
+    metrics: list[MetricDraft] | None = None
 
 
 class SemanticModelTurnResponse(BaseModel):
     reply: str
     patch: SemanticModelPatch
-    suggestions: List[str]
+    suggestions: list[str]
     engine: str
-    slots: List[BuilderSlotOut]
+    slots: list[BuilderSlotOut]
 
 
 SYSTEM = """You are the builder inside Agnes, a governed data platform, helping
@@ -175,12 +175,12 @@ Rules:
 """
 
 
-def _has(draft: Dict[str, Any], key: str, *, chars: int = 1) -> bool:
+def _has(draft: dict[str, Any], key: str, *, chars: int = 1) -> bool:
     value = draft.get(key)
     return isinstance(value, str) and len(value.strip()) >= chars
 
 
-def _named_datasets(draft: Dict[str, Any]) -> List[Dict[str, Any]]:
+def _named_datasets(draft: dict[str, Any]) -> list[dict[str, Any]]:
     return [d for d in (draft.get("datasets") or []) if isinstance(d, dict) and (d.get("name") or "").strip()]
 
 
@@ -220,7 +220,7 @@ _SLOTS: tuple = (
 # ---------------------------------------------------------------------------
 
 
-def _table_candidates(user: dict, conn: duckdb.DuckDBPyConnection) -> List[Dict[str, Any]]:
+def _table_candidates(user: dict, conn: duckdb.DuckDBPyConnection) -> list[dict[str, Any]]:
     """The registered tables THIS CALLER can read — never accepted from the
     caller (same reasoning as ``package_builder._candidates()``), and
     RBAC-filtered (unlike that admin-only sibling): a non-admin authoring a
@@ -232,7 +232,7 @@ def _table_candidates(user: dict, conn: duckdb.DuckDBPyConnection) -> List[Dict[
 
     accessible = get_accessible_tables(user, conn)  # None => admin/all
 
-    metrics_by_table: Dict[str, List[str]] = {}
+    metrics_by_table: dict[str, list[str]] = {}
     try:
         for m in metric_repo().list():
             metric_name = str(m.get("name") or "").strip()
@@ -246,7 +246,7 @@ def _table_candidates(user: dict, conn: duckdb.DuckDBPyConnection) -> List[Dict[
         # whose metric_definitions read fails must still get a turn.
         logger.debug("semantic model builder: metrics unavailable for grounding", exc_info=True)
 
-    out: List[Dict[str, Any]] = []
+    out: list[dict[str, Any]] = []
     for row in table_registry_repo().list_all():
         table_id = str(row.get("id") or "")
         if not table_id:
@@ -271,7 +271,7 @@ def _table_candidates(user: dict, conn: duckdb.DuckDBPyConnection) -> List[Dict[
 
 def _column_candidates(
     user: dict, conn: duckdb.DuckDBPyConnection, bq: BqAccess, table_id: str
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     """A table's real columns, RBAC-enforced by the same ``build_schema``
     ``agnes schema`` calls. Best-effort: a failure here costs grounding for
     that one dataset, never the turn."""
@@ -299,13 +299,13 @@ def _column_candidates(
 
 
 def _grounded_columns(
-    user: dict, conn: duckdb.DuckDBPyConnection, bq: BqAccess, draft: Dict[str, Any], candidate_ids: set
-) -> Dict[str, List[Dict[str, Any]]]:
+    user: dict, conn: duckdb.DuckDBPyConnection, bq: BqAccess, draft: dict[str, Any], candidate_ids: set
+) -> dict[str, list[dict[str, Any]]]:
     """Column candidates for every table the draft's datasets already name —
     a narrowing step over the shortlist, not part of the bulk table block
     (see ``package_builder._candidates()``'s own docstring for the same
     split)."""
-    out: Dict[str, List[Dict[str, Any]]] = {}
+    out: dict[str, list[dict[str, Any]]] = {}
     for ds in draft.get("datasets") or []:
         if not isinstance(ds, dict):
             continue
@@ -323,10 +323,10 @@ def _grounded_columns(
 def _prompt(
     *,
     message: str,
-    history: List[BuilderMessage],
-    draft: Dict[str, Any],
-    tables: List[Dict[str, Any]],
-    columns_by_table: Dict[str, List[Dict[str, Any]]],
+    history: list[BuilderMessage],
+    draft: dict[str, Any],
+    tables: list[dict[str, Any]],
+    columns_by_table: dict[str, list[dict[str, Any]]],
 ) -> str:
     lines = ["The panel currently reads:"]
     lines.append(f"- name: {(draft.get('name') or '').strip() or '(empty)'}")
@@ -385,8 +385,8 @@ def _prompt(
     return "\n".join(lines)
 
 
-def _schema(table_ids: List[str]) -> Dict[str, Any]:
-    source_prop: Dict[str, Any] = {"type": "string", "description": "a registered table id from the candidates"}
+def _schema(table_ids: list[str]) -> dict[str, Any]:
+    source_prop: dict[str, Any] = {"type": "string", "description": "a registered table id from the candidates"}
     if table_ids:
         source_prop["enum"] = table_ids
 
@@ -458,13 +458,13 @@ def _schema(table_ids: List[str]) -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def _sanitize_field(raw: Any) -> Optional[Dict[str, Any]]:
+def _sanitize_field(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
     name = raw.get("name")
     if not isinstance(name, str) or not name.strip():
         return None
-    out: Dict[str, Any] = {"name": name.strip()[:MAX_NAME_CHARS]}
+    out: dict[str, Any] = {"name": name.strip()[:MAX_NAME_CHARS]}
     if isinstance(raw.get("datatype"), str):
         out["datatype"] = raw["datatype"].strip()[:60]
     if isinstance(raw.get("description"), str):
@@ -476,13 +476,13 @@ def _sanitize_field(raw: Any) -> Optional[Dict[str, Any]]:
     return out
 
 
-def _sanitize_dataset(raw: Any, *, table_ids: set) -> Optional[Dict[str, Any]]:
+def _sanitize_dataset(raw: Any, *, table_ids: set) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
     name = raw.get("name")
     if not isinstance(name, str) or not name.strip():
         return None
-    out: Dict[str, Any] = {"name": name.strip()[:MAX_NAME_CHARS]}
+    out: dict[str, Any] = {"name": name.strip()[:MAX_NAME_CHARS]}
 
     source = raw.get("source")
     if isinstance(source, str) and source.strip():
@@ -506,13 +506,13 @@ def _sanitize_dataset(raw: Any, *, table_ids: set) -> Optional[Dict[str, Any]]:
     return out
 
 
-def _sanitize_metric(raw: Any) -> Optional[Dict[str, Any]]:
+def _sanitize_metric(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
     name = raw.get("name")
     if not isinstance(name, str) or not name.strip():
         return None
-    out: Dict[str, Any] = {"name": name.strip()[:MAX_NAME_CHARS]}
+    out: dict[str, Any] = {"name": name.strip()[:MAX_NAME_CHARS]}
     if isinstance(raw.get("expression"), str):
         out["expression"] = raw["expression"].strip()[:2000]
     if isinstance(raw.get("dialect"), str) and raw["dialect"].strip():
@@ -522,13 +522,13 @@ def _sanitize_metric(raw: Any) -> Optional[Dict[str, Any]]:
     return out
 
 
-def _sanitize_patch(raw: Any, *, table_ids: set) -> Dict[str, Any]:
+def _sanitize_patch(raw: Any, *, table_ids: set) -> dict[str, Any]:
     """Model output is untrusted input. Unknown keys are dropped; every
     dataset/metric entry is validated on its own, and a bad one is dropped
     whole rather than partially kept."""
     if not isinstance(raw, dict):
         return {}
-    out: Dict[str, Any] = {}
+    out: dict[str, Any] = {}
     if isinstance(raw.get("name"), str):
         out["name"] = raw["name"].strip()[:MAX_NAME_CHARS]
     if isinstance(raw.get("description"), str):
@@ -554,7 +554,7 @@ def _sanitize_patch(raw: Any, *, table_ids: set) -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def _keyed_upsert(existing: List[Dict[str, Any]], delta: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def _keyed_upsert(existing: list[dict[str, Any]], delta: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Merge ``delta`` entries into ``existing`` by ``name`` — the same
     algorithm the page performs on the patch it receives. Used here only to
     compute what the draft will look like AFTER this patch, so the ``slots``
@@ -571,7 +571,7 @@ def _keyed_upsert(existing: List[Dict[str, Any]], delta: List[Dict[str, Any]]) -
     return out
 
 
-def _merged_draft_for_progress(draft: Dict[str, Any], patch: Dict[str, Any]) -> Dict[str, Any]:
+def _merged_draft_for_progress(draft: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
     """Deliberately NOT ``builder_core.merged_draft`` — that does a flat
     ``dict.update``, which is right for a scalar field and wrong for a list
     the caller means to upsert into rather than replace wholesale."""
@@ -592,7 +592,7 @@ def _merged_draft_for_progress(draft: Dict[str, Any], patch: Dict[str, Any]) -> 
 # ---------------------------------------------------------------------------
 
 
-def _stub_turn(message: str, draft: Dict[str, Any], tables: List[Dict[str, Any]]) -> Dict[str, Any]:
+def _stub_turn(message: str, draft: dict[str, Any], tables: list[dict[str, Any]]) -> dict[str, Any]:
     if not message.strip():
         from app.api.builder_core import open_slots
 
@@ -608,7 +608,7 @@ def _stub_turn(message: str, draft: Dict[str, Any], tables: List[Dict[str, Any]]
             "suggestions": [],
         }
 
-    patch: Dict[str, Any] = {}
+    patch: dict[str, Any] = {}
     if not _named_datasets(draft):
         words = {w.lower() for w in message.split() if len(w) > 3}
         hit = next((t for t in tables if any(w in t["name"].lower() for w in words)), None)
@@ -640,8 +640,8 @@ def _build_extractor() -> Any:
 
 
 def _llm_turn(
-    prompt: str, schema: Dict[str, Any], *, user_id: str | None = None, subject_id: str | None = None
-) -> Dict[str, Any]:
+    prompt: str, schema: dict[str, Any], *, user_id: str | None = None, subject_id: str | None = None
+) -> dict[str, Any]:
     """One structured call. Raises ``ValueError`` when nothing is configured."""
     from src.observability.llm_context import llm_context
 
@@ -688,7 +688,7 @@ async def semantic_model_builder_turn(
 
     engine = ENGINE_STUB if stub_enabled() else ENGINE_MODEL
     if engine == ENGINE_STUB:
-        result: Dict[str, Any] = _stub_turn(message, draft, tables)
+        result: dict[str, Any] = _stub_turn(message, draft, tables)
     else:
         prompt = _prompt(
             message=message,

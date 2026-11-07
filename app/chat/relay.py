@@ -22,7 +22,6 @@ import contextlib
 import json
 import logging
 from collections.abc import AsyncIterator
-from typing import Optional
 
 import httpx
 
@@ -83,7 +82,7 @@ _ENVELOPE_PREFIXES = frozenset({"/agnes-api", "/agnes-mcp", "/data-apps"})
 _OUTBOUND_TIMEOUT = httpx.Timeout(connect=15.0, read=600.0, write=60.0, pool=15.0)
 
 
-async def _read_request_body(reader: "asyncio.StreamReader", headers: dict[str, str]) -> bytes:
+async def _read_request_body(reader: asyncio.StreamReader, headers: dict[str, str]) -> bytes:
     """The request body, whether it was sent sized or chunked.
 
     `Content-Length` alone is not enough now that git rides this relay: git
@@ -139,7 +138,7 @@ class _GitBodyTooLarge(Exception):
 
 
 async def _iter_request_body(
-    reader: "asyncio.StreamReader", headers: dict[str, str], *, limit: int = MAX_GIT_REQUEST_BYTES
+    reader: asyncio.StreamReader, headers: dict[str, str], *, limit: int = MAX_GIT_REQUEST_BYTES
 ) -> AsyncIterator[bytes]:
     """The request body as a stream — the ``/git`` leg's twin of
     ``_read_request_body`` (same sized/chunked framing, same trailer
@@ -155,7 +154,7 @@ async def _iter_request_body(
         yield chunk
 
 
-async def _iter_request_body_unbounded(reader: "asyncio.StreamReader", headers: dict[str, str]) -> AsyncIterator[bytes]:
+async def _iter_request_body_unbounded(reader: asyncio.StreamReader, headers: dict[str, str]) -> AsyncIterator[bytes]:
     if "chunked" in headers.get("transfer-encoding", "").lower():
         while True:
             size_line = await reader.readline()
@@ -201,15 +200,15 @@ class Relay:
     def __init__(self, server_url: str, *, trust_env: bool = True) -> None:
         self._trust_env = trust_env
         self._server_url = server_url.rstrip("/")
-        self._main_ticket: Optional[str] = None
+        self._main_ticket: str | None = None
         self._model_ticket: str | None = None
-        self._mcp_ticket: Optional[str] = None
-        self._data_apps_ticket: Optional[str] = None
-        self._git_ticket: Optional[str] = None
-        self._foundation_ticket: Optional[str] = None
+        self._mcp_ticket: str | None = None
+        self._data_apps_ticket: str | None = None
+        self._git_ticket: str | None = None
+        self._foundation_ticket: str | None = None
         self._armed = False
-        self._server: Optional[asyncio.base_events.Server] = None
-        self._client: Optional[httpx.AsyncClient] = None
+        self._server: asyncio.base_events.Server | None = None
+        self._client: httpx.AsyncClient | None = None
 
     def set_tickets(
         self,
@@ -245,7 +244,7 @@ class Relay:
         """
         self._armed = False
 
-    def _ticket_for_path(self, path: str) -> Optional[str]:
+    def _ticket_for_path(self, path: str) -> str | None:
         prefix = "/" + path.lstrip("/").split("/", 1)[0]
         scope = _SCOPE_FOR_PREFIX.get(prefix)
         if prefix == "/anthropic" and self._model_ticket is not None:
@@ -274,7 +273,7 @@ class Relay:
     def _transparent_request(
         self,
         path: str,
-        inbound_headers: Optional[dict[str, str]],
+        inbound_headers: dict[str, str] | None,
     ) -> tuple[str, dict[str, str]]:
         """URL + outbound headers for the transparent (``/anthropic``) leg.
 
@@ -296,7 +295,7 @@ class Relay:
         self,
         path: str,
         body: bytes,
-        inbound_headers: Optional[dict[str, str]] = None,
+        inbound_headers: dict[str, str] | None = None,
         method: str = "POST",
     ) -> httpx.Response:
         """Forward an inbound loopback request to the real broker route.

@@ -10,8 +10,8 @@ from urllib.parse import quote, urlencode
 from fastapi import Request
 
 from app.artifacts.reader_auth import ReaderContext, resolve_space_context, resolve_space_members
-from src.artifacts.space_map import MapAccess
 from src.artifacts.errors import InvalidContent
+from src.artifacts.space_map import MapAccess
 
 ENTRY = "src/islands/space-map/main.tsx"
 STATIC = Path(__file__).resolve().parents[1] / "web" / "static"

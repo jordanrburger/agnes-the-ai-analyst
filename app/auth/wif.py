@@ -30,7 +30,6 @@ from __future__ import annotations
 import os
 import threading
 import time
-from typing import Optional, Tuple
 
 import httpx
 
@@ -46,7 +45,7 @@ _CACHE_SAFETY_BUFFER_S = 60
 _FALLBACK_TTL_S = 30
 
 # (access_token, expiry_monotonic) or None.
-_cache: Optional[Tuple[str, float]] = None
+_cache: tuple[str, float] | None = None
 _lock = threading.Lock()
 
 
@@ -80,7 +79,7 @@ def _read_identity_token() -> str:
     raise WIFAuthError("no ANTHROPIC_IDENTITY_TOKEN or ANTHROPIC_IDENTITY_TOKEN_FILE set")
 
 
-def _exchange() -> Tuple[str, int]:
+def _exchange() -> tuple[str, int]:
     """Perform the token exchange. Returns ``(access_token, expires_in_seconds)``."""
     rule = os.environ.get("ANTHROPIC_FEDERATION_RULE_ID", "").strip()
     org = os.environ.get("ANTHROPIC_ORGANIZATION_ID", "").strip()

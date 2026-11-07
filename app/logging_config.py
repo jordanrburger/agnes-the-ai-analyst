@@ -18,7 +18,7 @@ import logging
 import os
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 _SHARED_FILE_LINK_PATH = re.compile(r"(/api/v1/files/shared/)[^/?#\s]+")
@@ -148,7 +148,7 @@ def setup_logging(service: str | None = None, level: str | None = None) -> None:
         from src.observability.otel import configure_otel
 
         configure_otel(role=os.environ.get("AGNES_ROLE") or slug)
-    except Exception:  # noqa: BLE001 - observability must never block startup
+    except Exception:
         logging.getLogger(__name__).debug("otel configure failed", exc_info=True)
     _CONFIGURED = True
 
@@ -253,7 +253,7 @@ class _JSONFormatter(logging.Formatter):
 
     def format(self, record: logging.LogRecord) -> str:
         payload: dict[str, object] = {
-            "time": datetime.fromtimestamp(record.created, tz=timezone.utc).isoformat(),
+            "time": datetime.fromtimestamp(record.created, tz=UTC).isoformat(),
             "severity": record.levelname,
             "logger": record.name,
             "service": self.service,

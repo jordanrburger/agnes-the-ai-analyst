@@ -3,9 +3,8 @@
 import hashlib
 import logging
 import uuid
-from datetime import datetime, timezone, timedelta
 from collections.abc import Callable
-from typing import Optional, List
+from datetime import UTC, datetime, timedelta
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -13,22 +12,21 @@ from pydantic import BaseModel, Field, field_validator
 
 from app.auth.access import require_admin
 from app.auth.dependencies import (
-    require_session_token,
-    require_person_credential,
+    _get_db,
     get_current_user,
     request_credential_lineage_claims,
-    _get_db,
+    require_person_credential,
+    require_session_token,
 )
 from app.auth.jwt import create_access_token
 from app.auth.pat_resolver import TELEMETRY_SCOPE
 from app.auth.super_admin import guard_protected_account
 from app.cursor import MAX_OFFSET
-
 from src.audit_helpers import log_safe
 from src.repositories import (
     access_token_repo,
-    client_sessions_repo,
     audit_repo,
+    client_sessions_repo,
 )
 
 logger = logging.getLogger(__name__)
@@ -43,14 +41,14 @@ admin_router = APIRouter(prefix="/auth/admin/tokens", tags=["tokens-admin"])
 
 class CreateTokenRequest(BaseModel):
     name: str
-    expires_in_days: Optional[int] = 90
+    expires_in_days: int | None = 90
     # Informational tag carried in the JWT (`scope` claim) and the audit log.
     # The special value "bootstrap-analyst" force-clamps the resolved TTL to
     # at most 1 hour regardless of the requested lifetime, so the bootstrap
     # PAT can't be repurposed as a long-lived credential.
     scope: str = "general"
     # If set, wins over expires_in_days. Same one-year cap.
-    ttl_seconds: Optional[int] = None
+    ttl_seconds: int | None = None
     # v106: credential data-read surface — 'all' (default here: self-service
     # PATs back CI/automation, so no silent narrowing on upgrade) or 'stack'
     # (catalog/query follow the owner's stack even for admins; the value is
@@ -76,7 +74,7 @@ class CreateTokenResponse(BaseModel):
     name: str
     prefix: str
     token: str  # raw token — returned exactly once
-    expires_at: Optional[str]
+    expires_at: str | None
     created_at: str
 
 
@@ -85,20 +83,20 @@ class TokenListItem(BaseModel):
     name: str
     prefix: str
     created_at: str
-    expires_at: Optional[str]
-    last_used_at: Optional[str]
-    revoked_at: Optional[str]
+    expires_at: str | None
+    last_used_at: str | None
+    revoked_at: str | None
     # v106: 'all' | 'stack' — lets owners/admins audit which tokens still
     # carry the full (god-mode-capable) read surface.
-    surface: Optional[str] = "all"
+    surface: str | None = "all"
 
 
 class AdminTokenItem(TokenListItem):
     """Admin list row: adds owner identity + last IP for incident response."""
 
     user_id: str
-    user_email: Optional[str] = None
-    last_used_ip: Optional[str] = None
+    user_email: str | None = None
+    last_used_ip: str | None = None
 
 
 def _audit(conn, actor: str, action: str, target: str, params=None):
@@ -192,7 +190,7 @@ def mint_pat(
     if payload.scope == "bootstrap-analyst":
         expires_delta = min(expires_delta, timedelta(hours=1))
 
-    expires_at = None if never_expires else datetime.now(timezone.utc) + expires_delta
+    expires_at = None if never_expires else datetime.now(UTC) + expires_delta
 
     repo = access_token_repo()
     token_id = str(uuid.uuid4())
@@ -228,7 +226,7 @@ def mint_pat(
         prefix=prefix,
         token=jwt_token,  # returned EXACTLY ONCE; never retrievable again
         expires_at=None if expires_at is None else str(expires_at),
-        created_at=str(datetime.now(timezone.utc)),
+        created_at=str(datetime.now(UTC)),
     )
 
 
@@ -301,7 +299,7 @@ def create_telemetry_token(
     return result
 
 
-@router.get("", response_model=List[TokenListItem])
+@router.get("", response_model=list[TokenListItem])
 async def list_tokens(
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -356,7 +354,7 @@ async def revoke_token(
 # Admin — list & revoke tokens across users (for incident response)
 
 
-@admin_router.get("", response_model=List[AdminTokenItem])
+@admin_router.get("", response_model=list[AdminTokenItem])
 async def admin_list_tokens(
     limit: int = Query(default=1000, ge=1, le=10000),
     offset: int = Query(default=0, ge=0, le=MAX_OFFSET),

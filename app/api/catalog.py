@@ -12,9 +12,8 @@ from app.api.table_docs import TableGotcha, normalize_gotchas, normalize_platfor
 from app.auth.access import _allowed_ids_for_user, is_unrestricted_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.utils import get_data_dir as _get_data_dir
-from src.registry_view_name import display_name_for_registry_row
 from src.rbac import can_access_table, get_accessible_ids, get_accessible_tables, switched_off_table
-from src.table_retirement import catalog_retirement_fields, retired_refusal, retirement_of
+from src.registry_view_name import display_name_for_registry_row
 from src.repositories import (
     data_packages_repo,
     profile_repo,
@@ -22,6 +21,7 @@ from src.repositories import (
     table_registry_repo,
 )
 from src.sync_state_key import fetch_sync_state_row_for_registry_row
+from src.table_retirement import catalog_retirement_fields, retired_refusal, retirement_of
 
 logger = logging.getLogger(__name__)
 

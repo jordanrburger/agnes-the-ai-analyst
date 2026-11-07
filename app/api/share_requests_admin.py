@@ -29,7 +29,7 @@ build order's admin surfaces.
 from __future__ import annotations
 
 import logging
-from typing import Annotated, Any, Dict, List, Optional
+from typing import Annotated, Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -68,7 +68,7 @@ _DECISION_TO_STATUS = {"approve": "approved", "reject": "rejected"}
 
 class ShareRequestDecisionRequest(BaseModel):
     decision: str
-    note: Optional[str] = Field(default=None, max_length=500)
+    note: str | None = Field(default=None, max_length=500)
 
 
 class ShareRequestItem(BaseModel):
@@ -81,33 +81,33 @@ class ShareRequestItem(BaseModel):
     resource_id: str
     resource_name: str
     resource_kind: str = Field(default="agent", description="agent | template (an agent template).")
-    resource_description: Optional[str] = None
+    resource_description: str | None = None
     requested_group_id: str
     requested_group_name: str
     is_everyone: bool = Field(default=False, description="The request is to share with everyone.")
-    member_count: Optional[int] = Field(
+    member_count: int | None = Field(
         default=None,
         description="People the approval would reach, without the person who asked. None when it could not be counted.",
     )
     requested_by: str
     requested_by_email: str
-    requested_by_name: Optional[str] = None
+    requested_by_name: str | None = None
     status: str
-    decided_by: Optional[str] = None
-    decided_by_email: Optional[str] = None
-    decided_at: Optional[str] = None
-    note: Optional[str] = None
-    created_at: Optional[str] = None
+    decided_by: str | None = None
+    decided_by_email: str | None = None
+    decided_at: str | None = None
+    note: str | None = None
+    created_at: str | None = None
 
 
 class ShareRequestsListResponse(BaseModel):
-    data: List[ShareRequestItem]
+    data: list[ShareRequestItem]
     total: int
     limit: int
     skip: int
 
 
-def _audit(actor_id: str, action: str, resource: str, params: Optional[dict] = None) -> None:
+def _audit(actor_id: str, action: str, resource: str, params: dict | None = None) -> None:
     try:
         audit_repo().log(user_id=actor_id, action=action, resource=resource, params=params)
     except Exception:
@@ -128,14 +128,14 @@ def _display_name(resource_type: str, resource_id: str) -> str:
     return resource_id
 
 
-def _kind_fields(row: Dict[str, Any]) -> Dict[str, Any]:
+def _kind_fields(row: dict[str, Any]) -> dict[str, Any]:
     if row["resource_type"] != "store_entity":
         return {"resource_kind": "agent", "resource_description": None}
     template = store_entities_repo().get(row["resource_id"]) or {}
     return {"resource_kind": "template", "resource_description": template.get("description") or None}
 
 
-def _serialize(row: Dict[str, Any]) -> Dict[str, Any]:
+def _serialize(row: dict[str, Any]) -> dict[str, Any]:
     group = user_groups_repo().get(row["requested_group_id"])
     requester = users_repo().get_by_id(row["requested_by"])
     decider = users_repo().get_by_id(row["decided_by"]) if row.get("decided_by") else None
@@ -162,9 +162,9 @@ def _serialize(row: Dict[str, Any]) -> Dict[str, Any]:
 
 @router.get("", response_model=ShareRequestsListResponse)
 async def list_share_requests(
-    status: Optional[str] = None,
-    resource_type: Optional[str] = None,
-    resource_id: Optional[str] = None,
+    status: str | None = None,
+    resource_type: str | None = None,
+    resource_id: str | None = None,
     limit: int = 100,
     skip: Annotated[int, Query(le=MAX_OFFSET)] = 0,
     user: dict = Depends(require_admin),
@@ -172,7 +172,7 @@ async def list_share_requests(
     """Comma-separated ``status`` (``pending``/``approved``/``rejected``/``withdrawn``),
     e.g. ``?status=pending``. Omitted returns every decision, newest first —
     the queue is also the audit trail of past approve/reject calls."""
-    statuses: Optional[List[str]] = None
+    statuses: list[str] | None = None
     if status:
         statuses = [s.strip() for s in status.split(",") if s.strip()]
         invalid = [s for s in statuses if s not in ("pending", "approved", "rejected", "withdrawn")]
@@ -192,10 +192,10 @@ async def list_share_requests(
     }
 
 
-def _with_member_counts(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def _with_member_counts(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     from app.services.admin_agents_inventory import _attach_member_counts
 
-    holders: Dict[str, List[Dict[str, Any]]] = {}
+    holders: dict[str, list[dict[str, Any]]] = {}
     for item in items:
         holders.setdefault(item["id"], []).append(
             {"group_id": item["requested_group_id"], "is_everyone": item["is_everyone"]}
@@ -204,7 +204,7 @@ def _with_member_counts(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return [{**item, "member_count": holders[item["id"]][0].get("member_count")} for item in items]
 
 
-def _stale_reason(req: Dict[str, Any]) -> Optional[str]:
+def _stale_reason(req: dict[str, Any]) -> str | None:
     """Why an approve can no longer land, or ``None`` when it still can.
 
     A request can sit in the queue for days; the world moves on. Plain
@@ -237,7 +237,7 @@ def _stale_reason(req: Dict[str, Any]) -> Optional[str]:
     return None
 
 
-def _template_stale_reason(req: Dict[str, Any]) -> Optional[str]:
+def _template_stale_reason(req: dict[str, Any]) -> str | None:
     template = agent_template(req["resource_id"])
     if template is None:
         return "This template has been deleted, so it can no longer be shared. Decline the request instead"
@@ -257,9 +257,9 @@ def _decide(
     *,
     decision: str,
     user: dict,
-    note: Optional[str] = None,
-    background_tasks: Optional[BackgroundTasks] = None,
-) -> Dict[str, Any]:
+    note: str | None = None,
+    background_tasks: BackgroundTasks | None = None,
+) -> dict[str, Any]:
     if decision == "approved":
         # Re-check BEFORE flipping the row, so a refusal leaves the request
         # pending (the admin can still decline it). Missing/already-decided

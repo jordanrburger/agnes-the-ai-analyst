@@ -214,7 +214,7 @@ def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any, p
     is_space = False
     has_pages = False
     if knowledge_spaces_enabled:
-        from src.repositories import artifact_spaces_repo, artifact_pages_repo
+        from src.repositories import artifact_pages_repo, artifact_spaces_repo
 
         is_space = artifact_spaces_repo().get(pub["id"]) is not None
         has_pages = bool(artifact_pages_repo().list(pub["id"]))

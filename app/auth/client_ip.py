@@ -22,7 +22,6 @@ the connection peer, which is authentic.
 from __future__ import annotations
 
 import os
-from typing import Optional
 
 from starlette.requests import Request
 
@@ -34,10 +33,10 @@ def _trusted_hops() -> int:
         n = int(raw)
     except (TypeError, ValueError):
         return 1
-    return n if n >= 1 else 1
+    return max(n, 1)
 
 
-def trusted_client_ip(request: Optional[Request]) -> Optional[str]:
+def trusted_client_ip(request: Request | None) -> str | None:
     """Return the request's client IP, trusting only ``AGNES_TRUSTED_PROXY_HOPS``
     rightmost X-Forwarded-For hops.
 
@@ -54,8 +53,7 @@ def trusted_client_ip(request: Optional[Request]) -> Optional[str]:
             hops = _trusted_hops()
             # The client the outermost trusted proxy saw is `hops` from the end.
             idx = len(parts) - hops
-            if idx < 0:
-                idx = 0
+            idx = max(idx, 0)
             return parts[idx] or None
     client = getattr(request, "client", None)
     return getattr(client, "host", None) if client else None

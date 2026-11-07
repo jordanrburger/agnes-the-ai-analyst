@@ -3,22 +3,26 @@ from __future__ import annotations
 
 import json
 import logging
+from urllib.parse import parse_qs
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 
-from urllib.parse import parse_qs
-
 from app.auth.dependencies import get_current_user
+
 # events' and commands' _run_logged/_schedule are INCOMPATIBLE variants:
 # events' _run_logged takes on_failure=(callback); commands' takes
 # response_url= and itself posts the recovery ephemeral. The commands pair
 # is aliased _cmd_* so the two can't be accidentally cross-used.
 from services.slack_bot.commands import (
     _help_body,
-    _run_logged as _cmd_run_logged,
-    _schedule as _cmd_schedule,
     dispatch_command,
+)
+from services.slack_bot.commands import (
+    _run_logged as _cmd_run_logged,
+)
+from services.slack_bot.commands import (
+    _schedule as _cmd_schedule,
 )
 from services.slack_bot.events import _run_logged, _schedule, dispatch_event
 from services.slack_bot.interactivity import dispatch_interaction, parse_interaction
@@ -102,7 +106,7 @@ class BindResult(BaseModel):
 
 @router.post("/bind", response_model=BindResult)
 async def bind_slack(body: BindBody, request: Request, user: dict = Depends(get_current_user)):
-    from services.slack_bot.binding import redeem_verification_code, BindingThrottled
+    from services.slack_bot.binding import BindingThrottled, redeem_verification_code
     from src.repositories.users import SlackIdentityConflictError
     repo = request.app.state.chat_repo
     try:

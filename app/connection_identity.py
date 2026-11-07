@@ -33,11 +33,11 @@ here — ``tests/test_admin_server_config_connection_guard.py`` fails otherwise.
 
 from __future__ import annotations
 
-from typing import Any, Dict, List
+from typing import Any
 
 # Per source: the leaves under ``data_source.<source>`` that identify the
 # upstream. Everything not listed is treated as tuning and saves unguarded.
-CONNECTION_IDENTITY_LEAVES: Dict[str, frozenset[str]] = {
+CONNECTION_IDENTITY_LEAVES: dict[str, frozenset[str]] = {
     "snowflake": frozenset(
         {
             "account",
@@ -84,7 +84,7 @@ CONNECTION_IDENTITY_LEAVES: Dict[str, frozenset[str]] = {
 # default — a phantom repoint on a no-op re-save, and (since `token_env` matches
 # the audit log's secret-key rule) one reported as `*** -> ***`, which explains
 # nothing to the operator it just blocked.
-CONNECTION_IDENTITY_DEFAULTS: Dict[str, Dict[str, Any]] = {
+CONNECTION_IDENTITY_DEFAULTS: dict[str, dict[str, Any]] = {
     "snowflake": {
         "auth_type": "password",
         "token_env": "SNOWFLAKE_PASSWORD",
@@ -96,7 +96,7 @@ CONNECTION_IDENTITY_DEFAULTS: Dict[str, Dict[str, Any]] = {
 }
 
 
-def _effective(source: str, field: str, block: Dict[str, Any]) -> Any:
+def _effective(source: str, field: str, block: dict[str, Any]) -> Any:
     """The value a reader would see for ``field`` — the configured one, or the
     default when it is missing or blank.
 
@@ -113,11 +113,11 @@ def _effective(source: str, field: str, block: Dict[str, Any]) -> Any:
 
 def identity_changes(
     source: str,
-    before: Dict[str, Any] | None,
-    after: Dict[str, Any] | None,
+    before: dict[str, Any] | None,
+    after: dict[str, Any] | None,
     *,
     replace_semantics: bool = False,
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     """Return the identity leaves whose value differs between two config blocks.
 
     Each entry is ``{"field", "before", "after"}``, ordered by field name so the
@@ -150,7 +150,7 @@ def identity_changes(
 
     before = before or {}
     after = after or {}
-    changes: List[Dict[str, Any]] = []
+    changes: list[dict[str, Any]] = []
     for field in sorted(leaves):
         if field not in after and not replace_semantics:
             # Absent from the patch-merged block means the operator did not

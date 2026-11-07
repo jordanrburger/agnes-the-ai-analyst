@@ -19,13 +19,13 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, field_validator
-from starlette.concurrency import run_in_threadpool
 from sqlalchemy.exc import IntegrityError
+from starlette.concurrency import run_in_threadpool
 
 # Six-digit hex colors only — the /catalog cards use the value directly as
 # a CSS background, so accepting anything else lets malformed input land in
@@ -34,7 +34,7 @@ from sqlalchemy.exc import IntegrityError
 _HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 
-def _validate_color(value: Optional[str]) -> Optional[str]:
+def _validate_color(value: str | None) -> str | None:
     if value is None:
         return None
     value = value.strip()
@@ -44,6 +44,8 @@ def _validate_color(value: Optional[str]) -> Optional[str]:
         raise ValueError("color must be a 6-digit hex like '#e0f2fe'")
     return value.lower()
 
+
+from datetime import UTC
 
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
@@ -74,7 +76,7 @@ router = APIRouter(prefix="/api/admin/data-packages", tags=["data-packages"])
 _PACKAGE_STATUSES = ("prod", "poc", "coming-soon", "draft")
 
 
-def _validate_status(value: Optional[str]) -> Optional[str]:
+def _validate_status(value: str | None) -> str | None:
     if value is None:
         return None
     v = value.strip().lower()
@@ -102,7 +104,7 @@ EXAMPLE_QUESTIONS_MAX_COUNT = 12
 EXAMPLE_QUESTION_MAX_CHARS = 200
 
 
-def _validate_tags(v: Optional[List[str]]) -> Optional[List[str]]:
+def _validate_tags(v: list[str] | None) -> list[str] | None:
     if v is None:
         return None
     if len(v) > _TAGS_MAX_COUNT:
@@ -115,7 +117,7 @@ def _validate_tags(v: Optional[List[str]]) -> Optional[List[str]]:
     return v
 
 
-def _validate_long_description(v: Optional[str]) -> Optional[str]:
+def _validate_long_description(v: str | None) -> str | None:
     if v is None:
         return None
     if len(v) > _LONG_DESCRIPTION_MAX:
@@ -123,7 +125,7 @@ def _validate_long_description(v: Optional[str]) -> Optional[str]:
     return v
 
 
-def _validate_bullet_list(v: Optional[List[str]], *, field: str) -> Optional[List[str]]:
+def _validate_bullet_list(v: list[str] | None, *, field: str) -> list[str] | None:
     if v is None:
         return None
     if len(v) > _BULLETS_MAX_COUNT:
@@ -136,7 +138,7 @@ def _validate_bullet_list(v: Optional[List[str]], *, field: str) -> Optional[Lis
     return v
 
 
-def _validate_example_questions(v: Optional[List[str]]) -> Optional[List[str]]:
+def _validate_example_questions(v: list[str] | None) -> list[str] | None:
     if v is None:
         return None
     if len(v) > EXAMPLE_QUESTIONS_MAX_COUNT:
@@ -152,30 +154,30 @@ def _validate_example_questions(v: Optional[List[str]]) -> Optional[List[str]]:
 class CreateDataPackageRequest(BaseModel):
     name: str
     slug: str
-    description: Optional[str] = None
-    icon: Optional[str] = None
-    color: Optional[str] = None
-    cover_image_url: Optional[str] = None
+    description: str | None = None
+    icon: str | None = None
+    color: str | None = None
+    cover_image_url: str | None = None
     # v51: lifecycle + classification surface for /catalog cards.
-    status: Optional[str] = None
-    category: Optional[str] = None
+    status: str | None = None
+    category: str | None = None
     # v56: extended-content fields for the /catalog/p/<slug> rewrite.
-    owner_name: Optional[str] = None
-    owner_team: Optional[str] = None
-    tags: Optional[List[str]] = None
-    long_description: Optional[str] = None
-    when_to_use: Optional[List[str]] = None
-    when_not_to_use: Optional[List[str]] = None
-    example_questions: Optional[List[str]] = None
+    owner_name: str | None = None
+    owner_team: str | None = None
+    tags: list[str] | None = None
+    long_description: str | None = None
+    when_to_use: list[str] | None = None
+    when_not_to_use: list[str] | None = None
+    example_questions: list[str] | None = None
 
     @field_validator("color")
     @classmethod
-    def _check_color(cls, v: Optional[str]) -> Optional[str]:
+    def _check_color(cls, v: str | None) -> str | None:
         return _validate_color(v)
 
     @field_validator("status")
     @classmethod
-    def _check_status(cls, v: Optional[str]) -> Optional[str]:
+    def _check_status(cls, v: str | None) -> str | None:
         return _validate_status(v)
 
     @field_validator("tags")
@@ -205,36 +207,36 @@ class CreateDataPackageRequest(BaseModel):
 
 
 class UpdateDataPackageRequest(BaseModel):
-    name: Optional[str] = None
-    description: Optional[str] = None
-    icon: Optional[str] = None
-    color: Optional[str] = None
+    name: str | None = None
+    description: str | None = None
+    icon: str | None = None
+    color: str | None = None
     # v50: cover image override. Sending `""` clears the cover (admin
     # pressed Remove); sending a non-empty string sets it; omitting the
     # field leaves it unchanged (Optional-is-no-op contract).
-    cover_image_url: Optional[str] = None
+    cover_image_url: str | None = None
     # v51: status follows the same enum allowlist; category accepts free
     # text. Sending `""` for category clears it; omitting leaves it.
-    status: Optional[str] = None
-    category: Optional[str] = None
+    status: str | None = None
+    category: str | None = None
     # v56: same fields as Create. JSON-list fields use Optional-is-no-op;
     # pass an empty list to actively clear (writes "[]" → decodes back to []).
-    owner_name: Optional[str] = None
-    owner_team: Optional[str] = None
-    tags: Optional[List[str]] = None
-    long_description: Optional[str] = None
-    when_to_use: Optional[List[str]] = None
-    when_not_to_use: Optional[List[str]] = None
-    example_questions: Optional[List[str]] = None
+    owner_name: str | None = None
+    owner_team: str | None = None
+    tags: list[str] | None = None
+    long_description: str | None = None
+    when_to_use: list[str] | None = None
+    when_not_to_use: list[str] | None = None
+    example_questions: list[str] | None = None
 
     @field_validator("color")
     @classmethod
-    def _check_color(cls, v: Optional[str]) -> Optional[str]:
+    def _check_color(cls, v: str | None) -> str | None:
         return _validate_color(v)
 
     @field_validator("status")
     @classmethod
-    def _check_status(cls, v: Optional[str]) -> Optional[str]:
+    def _check_status(cls, v: str | None) -> str | None:
         return _validate_status(v)
 
     @field_validator("tags")
@@ -281,8 +283,8 @@ def _audit(
     actor_id: str,
     action: str,
     resource: str,
-    params: Optional[Dict[str, Any]] = None,
-    params_before: Optional[Dict[str, Any]] = None,
+    params: dict[str, Any] | None = None,
+    params_before: dict[str, Any] | None = None,
 ) -> None:
     """Best-effort audit row. Mirrors the helper in ``app/api/access.py``."""
     try:
@@ -301,7 +303,7 @@ def _audit(
 _NEW_BADGE_DAYS = 30
 
 
-def _badges_for(pkg: Dict[str, Any], conn: Optional[duckdb.DuckDBPyConnection] = None) -> List[str]:
+def _badges_for(pkg: dict[str, Any], conn: duckdb.DuckDBPyConnection | None = None) -> list[str]:
     """Derive the virtual badge list shown on /catalog cards + the
     package-detail hero. ONE badge now, render-time-computed so backdating
     ``created_at`` picks up automatically:
@@ -321,17 +323,17 @@ def _badges_for(pkg: Dict[str, Any], conn: Optional[duckdb.DuckDBPyConnection] =
     deriving it is correct. That is the line — derive what follows from data on
     the row, store what somebody decided.
     """
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
-    badges: List[str] = []
+    badges: list[str] = []
 
     created_at = pkg.get("created_at")
     if created_at:
         try:
             ts = created_at if isinstance(created_at, datetime) else None
             if ts and ts.tzinfo is None:
-                ts = ts.replace(tzinfo=timezone.utc)
-            now = datetime.now(timezone.utc)
+                ts = ts.replace(tzinfo=UTC)
+            now = datetime.now(UTC)
             if ts and (now - ts) < timedelta(days=_NEW_BADGE_DAYS):
                 badges.append("new")
         except Exception:
@@ -340,7 +342,7 @@ def _badges_for(pkg: Dict[str, Any], conn: Optional[duckdb.DuckDBPyConnection] =
     return badges
 
 
-def _serialize(pkg: Dict[str, Any], conn: Optional[duckdb.DuckDBPyConnection] = None) -> Dict[str, Any]:
+def _serialize(pkg: dict[str, Any], conn: duckdb.DuckDBPyConnection | None = None) -> dict[str, Any]:
     """Project a repo row onto the API response shape.
 
     ``conn`` is optional only so legacy callers that don't need the
@@ -397,9 +399,9 @@ def _serialize(pkg: Dict[str, Any], conn: Optional[duckdb.DuckDBPyConnection] = 
 # ---------------------------------------------------------------------------
 
 
-@router.get("", response_model=List[Dict[str, Any]])
+@router.get("", response_model=list[dict[str, Any]])
 async def list_data_packages(
-    search: Optional[str] = None,
+    search: str | None = None,
     include_table_ids: bool = False,
     limit: int = Query(
         200,
@@ -499,9 +501,9 @@ def get_data_packages_overview(
 @router.get("/{pkg_id}/overview", response_model=PackageOverview)
 def get_data_package_overview(
     pkg_id: str,
-    from_: Optional[str] = Query(default=None, alias="from"),
-    user_: Optional[str] = Query(default=None, alias="user"),
-    group: Optional[str] = Query(default=None),
+    from_: str | None = Query(default=None, alias="from"),
+    user_: str | None = Query(default=None, alias="user"),
+    group: str | None = Query(default=None),
     user: dict = Depends(require_admin),
 ):
     """Typed read model for ONE package — the exact computation

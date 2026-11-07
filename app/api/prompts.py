@@ -44,7 +44,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any, Dict, Literal, Optional
+from typing import Any, Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -305,7 +305,7 @@ class BindGitRequest(BaseModel):
 
 class StatusResponse(BaseModel):
     status: str
-    reread_notice: Optional[Dict[str, Any]] = None
+    reread_notice: dict[str, Any] | None = None
 
 
 class SourceResponse(BaseModel):
@@ -748,8 +748,8 @@ def _agent_bindings():
 class AgentPromptBindingResponse(BaseModel):
     agent_id: str
     source_mode: str
-    git_path: Optional[str]
-    base_sha: Optional[str]
+    git_path: str | None
+    base_sha: str | None
     #: True when the bound file's CURRENT blob sha differs from the one
     #: recorded at bind time. What the prompt SERVES is never stale (a
     #: git-mode prompt re-reads the file live) — this answers the different
@@ -782,7 +782,7 @@ def _binding_response(agent_id: str, meta: dict) -> AgentPromptBindingResponse:
     )
 
 
-def _audit_prompt_binding(user: dict, action: str, agent_id: str, params: Optional[dict]) -> None:
+def _audit_prompt_binding(user: dict, action: str, agent_id: str, params: dict | None) -> None:
     from src.audit_helpers import log_safe
 
     # `user_id` is the account id everywhere else in the audit log
@@ -795,9 +795,9 @@ class AgentPromptBindingRow(BaseModel):
     agent_id: str
     name: str
     slug: str
-    owner_email: Optional[str]
+    owner_email: str | None
     source_mode: str
-    git_path: Optional[str]
+    git_path: str | None
     drifted: bool
     resolvable: bool
 

@@ -30,9 +30,9 @@ import os
 import platform
 import re
 import shutil
-from datetime import datetime, timedelta, timezone
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Callable, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +46,7 @@ logger = logging.getLogger(__name__)
 _URL_CREDENTIALS_RE = re.compile(r"(?i)\b([a-z][a-z0-9+.\-]*://[^:@/\s\"']+):[^@/\s\"']+@")
 
 
-def _redact_secrets(text: Optional[str]) -> Optional[str]:
+def _redact_secrets(text: str | None) -> str | None:
     if not text:
         return text
     return _URL_CREDENTIALS_RE.sub(r"\g<1>:<redacted>@", text)
@@ -96,7 +96,7 @@ def _iso(dt) -> str | None:
     if dt is None:
         return None
     if hasattr(dt, "tzinfo") and dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
+        dt = dt.replace(tzinfo=UTC)
     return dt.isoformat()
 
 
@@ -169,7 +169,7 @@ def _collect_sync() -> dict:
     from src.sync_state_key import sync_state_row_for_registry_row
 
     states = {s["table_id"]: s for s in sync_state_repo().get_all_states()}
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     sources: dict[str, dict] = {}
     for row in table_registry_repo().list_all():
@@ -211,7 +211,7 @@ def _collect_sync() -> dict:
 
         last_sync = state.get("last_sync")
         if last_sync is not None and getattr(last_sync, "tzinfo", None) is None:
-            last_sync = last_sync.replace(tzinfo=timezone.utc)
+            last_sync = last_sync.replace(tzinfo=UTC)
         if last_sync is None:
             agg["never_synced"] += 1
         else:
@@ -409,7 +409,7 @@ def _collect_kai_sandboxes() -> dict:
 def _isolated(name: str, fn: Callable[[], dict]) -> dict:
     try:
         return fn()
-    except Exception as e:  # noqa: BLE001 — containment is the point
+    except Exception as e:
         logger.exception("support doctor section %s crashed", name)
         # Scrubbed like any other foreign text: this is the single funnel every
         # collector's crash message passes through, including ones added later.
@@ -422,7 +422,7 @@ def _isolated(name: str, fn: Callable[[], dict]) -> dict:
 def build_support_bundle() -> dict:
     """Collect every section; blocking DB reads, call off the event loop."""
     return {
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
         "build": _isolated("build", _collect_build),
         "schema": _isolated("schema", _collect_schema),
         "retrieval": _isolated("retrieval", _collect_retrieval),

@@ -16,12 +16,12 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
 
-def resolve_prompt_user(user_email: str, conn: Optional[Any] = None) -> Optional[dict[str, Any]]:
+def resolve_prompt_user(user_email: str, conn: Any | None = None) -> dict[str, Any] | None:
     """The user record the prompt renderer needs, with authority RESOLVED.
 
     ``users_repo().get_by_email()`` returns a ``users`` row, and that table has
@@ -94,14 +94,14 @@ def sandbox_reader(user: dict[str, Any]) -> dict[str, Any]:
 def render_sandbox_workspace_prompt(
     user_email: str,
     *,
-    server_url: Optional[str] = None,
-    conn: Optional[Any] = None,
+    server_url: str | None = None,
+    conn: Any | None = None,
     has_cli: bool = True,
-    now: Optional[datetime] = None,
+    now: datetime | None = None,
     data_overview: bool = False,
     graph_enabled: bool = True,
     access_reader: Any = None,
-) -> Optional[str]:
+) -> str | None:
     """Render the analyst CLAUDE.md (admin Workspace Prompt override or shipped
     default), RBAC-filtered for this user — the same content ``agnes init``
     writes on a laptop via ``GET /api/welcome``.
