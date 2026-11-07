@@ -15,6 +15,9 @@ option. The number after the last option, or any letter, starts your own answer 
 **Enter** sends it and **Esc** takes you back to the options. **Esc** on the card skips the question
 and lets the agent choose.
 
+The agent asks only when your answer changes the result; otherwise it picks the likely reading and
+says what it assumed. It offers at most three options, the one it recommends first.
+
 **An approval or a plan.** Press **1** to allow it, **2** or **Esc** to deny it.
 
 The card does not take the keyboard while you are in the middle of writing a message. Click the
