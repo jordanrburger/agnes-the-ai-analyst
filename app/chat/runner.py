@@ -294,6 +294,8 @@ _FOUNDATION_MCP_SERVER_NAME = "agnes-foundation"
 _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
     {
         "agent_attention",
+        "connection_offer",
+        "connections_list",
         "agent_builder_propose",
         "agent_exchange_get",
         "agent_exchanges_list",
