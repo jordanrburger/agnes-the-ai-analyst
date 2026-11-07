@@ -146,7 +146,7 @@ import { landingApi } from './landingApi'
 import { useViewportRest } from './useViewportRest'
 import { AutoNoted } from './AutoNoted'
 import { flushDeletes } from './userNotes'
-import { FILE_ACTION_MESSAGE, statusLine } from '../agent-conversation/model'
+import { FILE_ACTION_MESSAGE, statusLine, waitingOnHandoff } from '../agent-conversation/model'
 import { isRecipient, rowStatus } from '../agents-list/model'
 import { StatusMark } from '../../patterns'
 import { ConversationHistory } from './ConversationHistory'
@@ -607,7 +607,10 @@ export const ChatPage = ({
   const panelToggleAgent = panelInParent ? (embeddedIdentity?.id ?? null) : paneAgent
   const pageLine =
     pageAgent && !isTopic ? statusLine(pageAgent, parentPanel.schedules, new Date(), false) : null
-  const pageLoud = pageAgent && !isRecipient(pageAgent) ? rowStatus(pageAgent) : null
+  const pageLoud =
+    pageAgent && !isRecipient(pageAgent) && !waitingOnHandoff(pageAgent, parentPanel.schedules)
+      ? rowStatus(pageAgent)
+      : null
   const pageStatus = pageLine ? (
     <>
       {pageLoud ? <StatusMark tone={pageLoud.tone} bare /> : null}

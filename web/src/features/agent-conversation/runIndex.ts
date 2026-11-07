@@ -9,6 +9,7 @@ import {
   type Facet,
   type RunReportKind,
 } from '../../patterns'
+import { TASK_WAITING_END } from '../../patterns/statusWords'
 
 export type ReportKind = RunReportKind
 export type IndexRun = AgentRun & { headline?: string | null; report_kind?: ReportKind | null }
@@ -64,6 +65,7 @@ export function runHeadline(run: IndexRun): string {
   if (runStuck(run)) return STATUS_WORDS.stuck
   if (run.status === 'cancelled') return 'Stopped'
   if (isFailed(run.status)) return failureReason(run)
+  if (run.status === 'succeeded' && run.end_reason === TASK_WAITING_END) return STATUS_WORDS.waiting
   if (run.headline) return run.headline
   if (run.status === 'needs_input' && run.attention_reason) return run.attention_reason
   if (run.summary) return firstSentence(run.summary)
