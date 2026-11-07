@@ -109,13 +109,14 @@ class AgentSettingsChangesPgRepository:
                         sa.text(
                             f"SELECT {_COLUMNS} FROM agent_settings_changes "
                             "WHERE agent_id = :a AND status = 'pending' AND session_id IS NOT DISTINCT FROM :s "
-                            "AND patch = CAST(:patch AS jsonb) AND expires_at > :now "
+                            "AND patch = CAST(:patch AS jsonb) AND before = CAST(:before AS jsonb) AND expires_at > :now "
                             "ORDER BY created_at DESC LIMIT 1"
                         ),
                         {
                             "a": agent_id,
                             "s": session_id,
                             "patch": json.dumps(patch, ensure_ascii=False, default=str),
+                            "before": json.dumps(before, ensure_ascii=False, default=str),
                             "now": now,
                         },
                     )
