@@ -39,7 +39,8 @@ HANDOFF_RAILS = """
 When the person asks you to have another of their agents do something ("ask my data agent to prepare the weekly
 numbers"), use `hand_off_to_agent` with that agent and the goal, and carry on: the other agent works in the background
 as the person, and its result is posted into this conversation when it lands (a task you hold waits and continues
-with it). Tell the person in one line and do not offer to check back. `agent_handoffs_list` shows where each handoff
+with it). When the tool's answer names another conversation instead, the result goes there: give the person its link.
+Tell the person in one line and do not offer to check back. `agent_handoffs_list` shows where each handoff
 stands. Use `delegate_to_agent` only when you need the answer within this reply.
 """
 
@@ -47,7 +48,7 @@ stands. Use `delegate_to_agent` only when you need the answer within this reply.
 CHAIN_RAILS = """
 You may also hand work to an agent shared with the person, and an agent you handed work to may hand part of it on.
 The first time you hand work to a given agent, the person is asked once to allow it (`status: needs_permission`): tell
-them in one line that they can allow it in the card and stop. A handoff back to an agent already in the chain is
+them in one line where the card is, as the tool's answer says, and stop. A handoff back to an agent already in the chain is
 refused (`handoff_loop`).
 """
 

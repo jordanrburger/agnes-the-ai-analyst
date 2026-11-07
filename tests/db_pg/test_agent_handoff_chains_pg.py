@@ -76,6 +76,9 @@ def test_the_person_allows_a_pair_of_agents_once_and_only_they_can(world):
     )
 
     assert first["status"] == "needs_permission"
+    assert first["session_id"] != world.session_id
+    assert "not this chat" in first["message"]
+    assert f"/chat?session={first['session_id']}" in first["message"]
     assert _task_state(first["handoff_id"]) is None
     with pytest.raises(TaskRefusal) as refused:
         service.decide_permission(first["handoff_id"], "sharer1", allow=True)
@@ -133,3 +136,13 @@ def test_stopping_a_chain_still_waiting_for_permission_reads_as_stopped(world):
     )
 
     assert service.stop_chain(pending["handoff_id"], PERSON)["status"] == "stopped"
+
+
+def test_the_default_assistant_is_named_by_the_brand_in_handoffs(world):
+    from app.instance_config import get_instance_brand_short
+    from src.agent_exchanges.service import agent_label as exchange_label
+    from src.agent_handoffs.service import agent_label
+
+    default = {"name": "Default", "slug": "default", "is_default": True}
+    assert agent_label(default) == exchange_label(default) == get_instance_brand_short()
+    assert agent_label({"name": "Pipeline Watch", "is_default": False}) == "Pipeline Watch"

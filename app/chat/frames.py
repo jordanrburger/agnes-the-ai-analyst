@@ -223,10 +223,15 @@ class AnswerCard(_Frame):
     headline: str | None = None
 
 
+class CantHelp(_Frame):
+    reason: str
+
+
 class AnswerSources(_Frame):
     declared: bool
     claims: list[SourceClaim]
     card: AnswerCard | None = None
+    cant_help: CantHelp | None = None
 
 
 class ConversationArtifact(_Frame):
@@ -467,6 +472,7 @@ class ApprovalDecisionFrame(_Frame):
     type: Literal["approval_decision"]
     request_id: str
     decision: ApprovalDecision
+    change: str | None = Field(default=None, max_length=4000)
 
 
 class QuestionAnswerFrame(_Frame):

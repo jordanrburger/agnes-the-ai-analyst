@@ -684,6 +684,26 @@ next chat session. It is separate from the model the chat answers with. An agent
 pinned to another model also needs this model listed in
 `chat.agent_api_utility_models`, or the call is refused.
 
+Chat can also run through an LLM gateway your organization runs, such as a
+LiteLLM proxy, so nothing goes to the AI company directly. Whoever runs the
+server first allows the gateway's address. Then, under **Chat → Advanced
+settings** in [Instance settings](/admin/server-config), turn on **Chat through
+your LLM gateway**, pick **Your LLM gateway** under **Where chat's model calls
+go**, enter the **LLM gateway address** and save (`agnes admin config apply`
+sets the same `chat.llm.provider` and `chat.llm.gateway.base_url`). A gateway
+your instance does not use yet receives
+customer data, so {{ brand }} asks you to confirm it as a new subprocessor
+before it saves. Then add the gateway's key on the **Chat key** card under
+**Connections** in the Chat area, which shows a row for it as soon as the
+gateway is saved, or with `agnes admin ai-key set --chat-gateway`; the key is
+never shown again. Chat moves to the gateway when {{ brand }} restarts, so add
+the key first; from then on chats, their titles and **Test chat** go there,
+with the gateway's own key. The card reads **Uses your LLM gateway** once
+the switch, the address and the key are in place, and says what to do for each
+one that is missing. The gateway must answer to the Claude model names chat
+uses. With the switch off, chat on a gateway stops working rather than going to
+the AI company.
+
 Each chat's agent works in its own chat sandbox. A sandbox the chat is not
 using is paused and kept, so the next message resumes it where it left off,
 but a paused sandbox still holds its memory. After **chat →

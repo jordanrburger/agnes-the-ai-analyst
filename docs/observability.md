@@ -941,14 +941,17 @@ was.
 ### Feedback
 
 `POST /api/chat/sessions/{chat_id}/feedback` (`{turn_id, verdict: "up"|
-"down", comment?}`, gated like the session's other routes — owner or a live
+"down", comment?, reasons?}`, where `reasons` is at most four of
+`wrong_number`, `wrong_data`, `misread_question`, `hard_to_read` and only with
+`down`, stored in `chat_message_feedback.reasons`, gated like the session's other routes — owner or a live
 participant — and only for a turn the session's own messages carry, so a
 caller cannot key feedback on another session's turn) writes one
 `chat_message_feedback` row per `(turn_id,
 user_id)` — a second submit updates it rather than piling up a second
-opinion. Audited as `chat.feedback` (session, turn, verdict — never the
-comment). The web chat renders thumbs on every completed assistant bubble
-(the frame carries `turn_id`) and a short optional comment on thumbs-down;
+opinion. Audited as `chat.feedback` (session, turn, verdict, reasons — never
+the comment). The web chat renders thumbs on every completed assistant bubble
+(the frame carries `turn_id`) and a short optional comment on thumbs-down, or,
+with the `quick_choices` switch on, a "What was wrong?" card with the reasons;
 read the queue with `agnes admin telemetry feedback` (never prints the comment
 text in its table — use `--json` for that). The queue also lists external
 outcomes reported for agent runs (`POST /api/v1/agents/{slug}/runs/{run_id}/outcome`),
@@ -1780,7 +1783,7 @@ One record per session:
 | `tool_calls_json` | `[{turn_id, tool_name, input, output, is_error, started_at}]` |
 | `first_user_message`, `last_message_role`, `final_assistant_message_complete` | derived |
 | `last_run_status`, `has_error`, `error_types` | the session's `llm_calls` statuses and error frames, plus the transcript's own last word (`interrupted` when the turn was lost, `cancelled` when a person stopped it — the second is not an error) — a call is `ok`, `error` (the upstream refused or was unreachable, or a streamed answer carried an in-band `event: error` frame, in which case `error_type` is the provider's own error type such as `overloaded_error`, `unknown` when it was not a short `[a-z_]` token, never the provider's message) or `incomplete` (a stream that returned HTTP 200 but never reached its stop reason, i.e. a half-delivered answer, whose `error_type` says who ended it: `stream_client_disconnect` when the client went away first, `stream_upstream_ended` when the upstream closed without finishing, `stream_incomplete` when that could not be told). Each cut stream also logs one content-free `broker: streamed completion cut` warning with the provider, model, bytes forwarded, that classification and the provider's error type, and `has_error` counts everything that is not `ok` |
-| `feedback_json` | `[{turn_id, user_id, verdict, comment, created_at, updated_at, source}]` — `source` is `user` (a person's thumb) or `external_outcome` (an agent run's reported outcome, `user_id="external:<run_id>:<kind>"`) |
+| `feedback_json` | `[{turn_id, user_id, verdict, comment, reasons, created_at, updated_at, source}]` — `reasons` is the "What was wrong?" card's ticked reasons (empty when none); `source` is `user` (a person's thumb) or `external_outcome` (an agent run's reported outcome, `user_id="external:<run_id>:<kind>"`) |
 | `memory_writes_json` | `[{memory_id, turn_id, status, content_length}]` — the memory's own content is never included, only its length |
 | `content_mode` | `full` or `pseudonymized` — what this record's text went through |
 | `exported_at` | |
