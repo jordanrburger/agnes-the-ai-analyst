@@ -255,6 +255,7 @@ export const BootstrapSchema = z.object({
       admin_apps_status_marks: z.boolean().optional(),
       watch_channel_edit: z.boolean().optional(),
       inline_agent_output: z.boolean().optional(),
+      agent_first_prompts: z.boolean().optional(),
     })
     .optional(),
   chat_pin_to_home: z.boolean().optional(),

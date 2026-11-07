@@ -60,6 +60,7 @@ from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_
 from app.instance_config import (
     feature_enabled_with_legacy,
     get_admin_apps_status_marks_enabled,
+    get_agent_first_prompts_enabled,
     get_agent_profiles_enabled,
     get_agents_inbox_next_enabled,
     get_agnes_features_enabled,
@@ -2112,6 +2113,7 @@ def build_bootstrap(
         "admin_apps_status_marks": get_admin_apps_status_marks_enabled(),
         "watch_channel_edit": get_watch_channel_edit_enabled(),
         "inline_agent_output": get_inline_agent_output_enabled(),
+        "agent_first_prompts": get_agent_first_prompts_enabled(),
     }
     if any(switches.values()):
         bootstrap["switches"] = switches
