@@ -14115,10 +14115,11 @@ def register_foundation_tools(
                              ``"contribute"``/``"commenter"`` |
                              ``"manage"``/``"editor"`` — applies to
                              ``group_id`` and every email in ``users``.
-            users:          Emails to grant direct access to, at ``level``.
-                             Each must resolve to an active human user;
-                             for a person named without an email, find
-                             it with ``colleagues_find`` first.
+            users:          Emails, or full names, to grant direct access
+                             to at ``level``. Each must resolve to one
+                             active human user; a name that fits several
+                             people is refused with the candidates, so ask
+                             which one and pass their email.
                              At least one of ``group_id``/``users`` is
                              required.
 
@@ -14136,6 +14137,7 @@ def register_foundation_tools(
         if not group_id and not users:
             raise ValueError("group_id or users is required")
         artifact_id = await _artifact_id(artifact_id)
+        users = [await _share_person_email(ref) for ref in users] if users else users
         resolved_group: str | None = None
         available: list[dict] = []
         if group_id:
@@ -16354,6 +16356,27 @@ def register_foundation_tools(
     # single source of truth for levels (owner / manage / admin) and the
     # route's own audit row is what records the change.
     # -----------------------------------------------------------------
+    async def _share_person_email(ref: str) -> str:
+        from app.chat.share_request import fits_name, words
+
+        if "@" in ref:
+            return ref
+        tried = [ref.strip(), *sorted((w for w in words(ref) if len(w) >= 3), key=len, reverse=True)]
+        found: dict[str, dict] = {}
+        for query in dict.fromkeys(q for q in tried if len(q) >= 2):
+            page = await _artifact_call("get", "/api/artifacts/people", params={"q": query[:64], "limit": 10})
+            for person in page.get("data") or []:
+                if person.get("email") and fits_name(ref, [str(person["email"]), str(person.get("name") or "")]):
+                    found[str(person["email"]).casefold()] = person
+            if found:
+                break
+        if len(found) == 1:
+            return str(next(iter(found.values()))["email"])
+        if not found:
+            raise ValueError(f"No active person matches {ref!r}. Ask for their email.")
+        names = ", ".join(f"{p.get('name') or p['email']} <{p['email']}>" for p in found.values())
+        raise ValueError(f"{ref!r} fits several people: {names}. Ask which one and pass their email.")
+
     async def _artifact_call(method: str, path: str, *, json: dict | None = None, params: dict | None = None) -> dict:
         """One REST call; a ``204`` (no body) answers ``{"ok": True}``."""
         async with _self_call_client() as c:
@@ -16580,7 +16603,8 @@ def register_foundation_tools(
         Args:
             artifact_id: The artifact's id, share id, or reader link.
             group_id:       A group id or name (case-insensitive), or ``"everyone"``.
-            users:          Emails whose direct grant should be removed.
+            users:          Emails, or full names, whose direct grant
+                             should be removed.
                              At least one of ``group_id``/``users`` is required.
 
         Returns the new sharing state. Mirrors ``PUT /api/sharing/artifact/{id}``
@@ -16589,6 +16613,7 @@ def register_foundation_tools(
         if not group_id and not users:
             raise ValueError("group_id or users is required")
         artifact_id = await _artifact_id(artifact_id)
+        users = [await _share_person_email(ref) for ref in users] if users else users
         state = await _artifact_call("get", f"/api/sharing/artifact/{_path_segment(artifact_id)}")
         resolved: str | None = None
         available: list[dict] = []

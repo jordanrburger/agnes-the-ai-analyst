@@ -55,6 +55,19 @@ def _fits(said_words: list[str], labels: list[str]) -> bool:
     return all(any(_same_word(s, n) for n in names) for s in said_words)
 
 
+def fits_name(ref: str, labels: list[str]) -> bool:
+    said = [w for w in words(ref) if len(w) >= MIN_TOKEN]
+    return bool(said) and _fits(said, labels)
+
+
+def resolve_person(ref: str, people: list[Principal]) -> str | None:
+    key = ref.strip().casefold()
+    if "@" in key:
+        return key if key in dict(people) else None
+    found = [k for k, labels in people if fits_name(ref, labels)]
+    return found[0] if len(found) == 1 else None
+
+
 def named_in(message: str, key: str, labels: list[str], population: list[Principal]) -> bool:
     if folded(key) in {t.rstrip(".!?") for t in _TOKEN.findall(folded(message))}:
         return True
@@ -101,8 +114,8 @@ def _group_named(ref: str, message: str) -> bool:
 def _people_named(emails: list[str], message: str) -> bool:
     people = _people()
     by_key = dict(people)
-    keys = [email.strip().casefold() for email in emails]
-    return all(key in by_key and named_in(message, key, by_key[key], people) for key in keys)
+    keys = [resolve_person(ref, people) for ref in emails]
+    return all(key is not None and named_in(message, key, by_key[key], people) for key in keys)
 
 
 def requested(arguments: dict, message: str) -> bool:
@@ -149,4 +162,15 @@ def grant(
     return GRANT_KEY if allowed else None
 
 
-__all__ = ["GRANT_KEY", "SWITCH", "TOOLS", "asks_for_role", "enabled", "grant", "named_in", "requested"]
+__all__ = [
+    "GRANT_KEY",
+    "SWITCH",
+    "TOOLS",
+    "asks_for_role",
+    "enabled",
+    "fits_name",
+    "grant",
+    "named_in",
+    "requested",
+    "resolve_person",
+]
