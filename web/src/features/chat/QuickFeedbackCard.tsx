@@ -12,9 +12,9 @@ import { cardArmed, focusCard } from './quickFocus'
 import { quickKey } from './quickKeys'
 import { useQuickCardFocus } from './useQuickCardFocus'
 
-const HINTS: KeyHint[] = [
+const hints = (canFix: boolean): KeyHint[] => [
   { keys: [`1–${TELL_ADMINS_DIGIT}`], label: 'tick' },
-  { keys: ['↵'], label: 'send and fix' },
+  { keys: ['↵'], label: canFix ? 'send and fix' : 'send' },
   { keys: ['Esc'], label: 'close' },
 ]
 
@@ -125,7 +125,7 @@ export const QuickFeedbackCard = ({
             </Checkbox>
             <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
               <div className="tw:flex-1">
-                <KeyHints align="start" hints={HINTS} />
+                <KeyHints align="start" hints={hints(canFix)} />
               </div>
               <Button variant="invisible" size="small" disabled={sending} onClick={onClose}>
                 Close
@@ -141,7 +141,9 @@ export const QuickFeedbackCard = ({
               <Button
                 size="small"
                 disabled={sending || !canFix}
-                disabledReason={canFix ? undefined : 'Agnes is still answering'}
+                disabledReason={
+                  canFix ? undefined : 'Only the latest answer can be fixed, once the agent is idle'
+                }
                 isLoading={sending}
                 onClick={() => send(true)}
               >

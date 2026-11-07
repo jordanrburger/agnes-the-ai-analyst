@@ -78,6 +78,7 @@ export const AssistantMessage = ({
   pinToHome,
   onRunDetails,
   onBadAnswer,
+  canFix = false,
 }: {
   message: ChatMessage
   identity: AssistantIdentity
@@ -99,6 +100,7 @@ export const AssistantMessage = ({
   pinToHome: PinToHome | undefined
   onRunDetails?: () => void
   onBadAnswer?: SendBadAnswer
+  canFix?: boolean
 }) => {
   const next = useLookNext()
   const live = message.streaming === true
@@ -164,7 +166,7 @@ export const AssistantMessage = ({
                 pinToHome && pinCandidate ? { candidate: pinCandidate, pin: pinToHome } : undefined
               }
               onBadAnswer={onBadAnswer}
-              canFix={latest}
+              canFix={canFix}
             />
           )
         }

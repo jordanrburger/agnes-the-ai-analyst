@@ -63,6 +63,7 @@ export interface TranscriptProps {
   runCards?: readonly RunCardView[]
   onRunDetails?: (runId: string) => void
   onBadAnswer?: SendBadAnswer
+  canFixAnswer?: boolean
 }
 
 const isAnswering = (state: TranscriptState) => {
@@ -128,6 +129,7 @@ export const Transcript = ({
   runCards = [],
   onRunDetails,
   onBadAnswer,
+  canFixAnswer = false,
 }: TranscriptProps) => {
   const standing = useMemo(
     () => standingByMessage(state.items, state.liveStanding),
@@ -297,6 +299,7 @@ export const Transcript = ({
           paneErrored={paneErrored}
           pinToHome={pinToHome}
           onBadAnswer={message.producerRunId ? undefined : onBadAnswer}
+          canFix={canFixAnswer && index === lastAnswer}
         />
       </div>
     )

@@ -1718,6 +1718,7 @@ export const ChatPage = ({
             onRunDetails={openRunFacts}
             pinToHome={pinToHome ? pinHome : undefined}
             onBadAnswer={quickChoices ? badAnswer : undefined}
+            canFixAnswer={!readOnly && !paused && !busy}
             artifactCards={{ artifacts: artifactsClient, origin: readerOrigin }}
             scheduleProposals={scheduleProposalsClient}
             settingsChanges={settingsChangesClient}
