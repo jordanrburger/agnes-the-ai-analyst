@@ -18,7 +18,7 @@ import {
   unavailableToolsText,
 } from './agentIdentity'
 import type { SendFeedback } from './AnswerFooter'
-import { adminReport, fixRequest, type SendBadAnswer } from './badAnswer'
+import { adminReport, fixRequest, reportedQuestion, type SendBadAnswer } from './badAnswer'
 import { AgentPane } from './AgentPane'
 import { AgentPanelButton } from './AgentPanelButton'
 import { resolvePanelAgent } from './panelAgent'
@@ -1126,7 +1126,8 @@ export const ChatPage = ({
     if (!chatId) throw new Error('No chat to send feedback to')
     try {
       await client.feedback(chatId, turnId, 'down', detail.comment || undefined, detail.reasons)
-      if (detail.tellAdmins) await client.reportWrongAnswer(question, adminReport(detail))
+      if (detail.tellAdmins)
+        await client.reportWrongAnswer(reportedQuestion(question), adminReport(detail))
     } catch (error: unknown) {
       toast.warning(
         errorStatus(error) === 501

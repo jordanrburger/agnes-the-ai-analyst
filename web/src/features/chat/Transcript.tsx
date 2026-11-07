@@ -298,8 +298,8 @@ export const Transcript = ({
           citations={citations ?? undefined}
           paneErrored={paneErrored}
           pinToHome={pinToHome}
-          onBadAnswer={message.producerRunId ? undefined : onBadAnswer}
-          canFix={canFixAnswer && index === lastAnswer}
+          onBadAnswer={onBadAnswer}
+          canFix={canFixAnswer && index === lastAnswer && !message.producerRunId}
         />
       </div>
     )

@@ -497,6 +497,7 @@ def _feedback_entry(row: Mapping[str, Any], scrub: Callable[[Any], Any]) -> dict
         "user_id": row.get("user_id"),
         "verdict": row.get("verdict"),
         "comment": scrub(row.get("comment")),
+        "reasons": list(row.get("reasons") or []),
         "created_at": _iso(row.get("created_at")),
         # `updated_at`, not just `created_at`: a verdict FLIP rewrites the
         # former and leaves the latter alone, so `created_at` cannot say

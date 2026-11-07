@@ -2321,19 +2321,22 @@ def submit_feedback(
     if not repo.has_turn(chat_id, body.turn_id):
         raise HTTPException(404, detail="turn not found in this session")
     comment = (body.comment or "").strip() or None
+    from app.switches import switch_value
+
+    reasons = body.reasons if switch_value("quick_choices") else []
     row = feedback_repo.upsert(
         session_id=chat_id,
         turn_id=body.turn_id,
         user_id=user["id"],
         verdict=body.verdict,
         comment=comment,
-        reasons=body.reasons,
+        reasons=reasons,
         message_id=None,
     )
     write_audit(
         user_email=user["email"],
         action="chat.feedback",
-        details={"session_id": chat_id, "turn_id": body.turn_id, "verdict": body.verdict, "reasons": body.reasons},
+        details={"session_id": chat_id, "turn_id": body.turn_id, "verdict": body.verdict, "reasons": reasons},
     )
     product_events.record(
         "chat.answer_rated",
@@ -2351,7 +2354,7 @@ def submit_feedback(
             "turn_id": body.turn_id,
             "verdict": body.verdict,
             "has_comment": comment is not None,
-            "reasons": body.reasons,
+            "reasons": reasons,
         },
     )
     # Parent the feedback span under the turn's own span context when the
@@ -2373,7 +2376,7 @@ def submit_feedback(
         "turn_id": body.turn_id,
         "verdict": body.verdict,
         "comment": comment,
-        "reasons": body.reasons,
+        "reasons": reasons,
         "updated_at": row.get("updated_at"),
     }
 

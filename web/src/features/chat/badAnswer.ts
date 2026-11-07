@@ -38,5 +38,8 @@ export const adminReport = (detail: Pick<BadAnswer, 'reasons' | 'comment'>) => {
   return wrong ? `Marked as a bad answer in chat: ${wrong}.` : 'Marked as a bad answer in chat.'
 }
 
+export const reportedQuestion = (question: string) =>
+  question.trim() || 'A question asked in chat without text, such as an attachment only'
+
 export const toggledReason = (reasons: readonly BadAnswerReason[], reason: BadAnswerReason) =>
   reasons.includes(reason) ? reasons.filter((other) => other !== reason) : [...reasons, reason]
