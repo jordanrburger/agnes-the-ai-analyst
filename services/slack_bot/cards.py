@@ -41,6 +41,9 @@ VIZ_MAX_POINTS = 20
 DATA_TABLE_PAGE_SIZE = 10
 DATA_TABLE_MAX_ROWS = 200
 DATA_TABLE_MAX_CHARS = 12000
+DATA_TABLE_MESSAGE_CHARS = 18000
+DATA_TABLE_MIN_CHARS = 400
+CAPTION_MAX_CHARS = 80
 TAG_MAX_CHARS = 16
 TAG_MAX_DISTINCT = 8
 TAG_COLOR = "indigo"
@@ -53,6 +56,9 @@ _SAFE_URL_RE = re.compile(r"^(https?://|mailto:)[^\s<>|]+$", re.IGNORECASE)
 _NUMBER_RE = re.compile(
     r"^(?P<sign>[+\-\u2212]?)\s*(?:[$\u20ac\u00a3\u00a5])?\s*(?P<num>\d[\d\s\u00a0\u202f,.]*?)\s*"
     r"(?P<unit>[KMBkmb]|%|pp|p\.b\.|K\u010d|CZK|USD|EUR)?$"
+)
+_DELTA_HEADER_RE = re.compile(
+    r"(?i)(\bchange\b|\bchg\b|\bdelta\b|\bdiff|\u0394|\bgrowth\b|\b[qmwy]o[qmwy]\b|\bvs\.?\b|zm\u011bna|rozd\u00edl|r\u016fst)"
 )
 _SIGNED_PCT_RE = re.compile(r"^(?P<sign>[+\-\u2212])\s?\d[\d\s,.]*\s?(%|pp|p\.b\.)$")
 _EMPTY_CELLS = frozenset({"", "-", "\u2013", "\u2014", "n/a", "N/A"})
@@ -338,14 +344,25 @@ def _tag_columns(table: Table, cols: int, numeric: list[str | None]) -> list[boo
     return out
 
 
-def _rich_cell(markdown: str, *, as_tag: bool = False) -> dict[str, Any] | None:
+def _delta_columns(table: Table, cols: int, numeric: list[str | None]) -> list[bool]:
+    out = []
+    for i in range(cols):
+        values = _column_values(table, i)
+        header = table.headers[i] if i < len(table.headers) else ""
+        signed = bool(values) and all(v[:1] in "+-\u2212" for v in values) and any(v.startswith("+") for v in values)
+        out.append(numeric[i] is not None and (signed or bool(_DELTA_HEADER_RE.search(header))))
+    return out
+
+
+def _rich_cell(markdown: str, *, as_tag: bool = False, as_delta: bool = False) -> dict[str, Any] | None:
     text = markdown.strip()
     if not text:
         return None
     pct = _SIGNED_PCT_RE.match(text)
+    sign = pct.group("sign") if pct else text[:1] if as_delta and text[:1] in "+-\u2212" else ""
     elements: list[dict[str, Any]] = []
-    if pct:
-        elements.append({"type": "tag", "text": text, "color": "green" if pct.group("sign") == "+" else "red"})
+    if sign:
+        elements.append({"type": "tag", "text": text, "color": "green" if sign == "+" else "red"})
     elif as_tag and not _CELL_TOKEN_RE.search(text):
         elements.append({"type": "tag", "text": text, "color": TAG_COLOR})
     elif _CELL_TOKEN_RE.search(text):
@@ -385,12 +402,14 @@ def _cell_chars(cell: dict[str, Any]) -> int:
     return len(cell.get("text", ""))
 
 
-def _native_table(table: Table, *, caption: str = "") -> list[dict[str, Any]]:
+def _native_table(table: Table, *, caption: str = "", budget: int = DATA_TABLE_MAX_CHARS) -> list[dict[str, Any]]:
     cols = min(len(table.headers), TABLE_MAX_COLUMNS)
     if not table.rows:
         return _preformatted(table_text(table))
     numeric = _numeric_columns(table, cols)
     tags = _tag_columns(table, cols, numeric)
+    deltas = _delta_columns(table, cols, numeric)
+    limit = min(DATA_TABLE_MAX_CHARS, budget)
     markdown_rows = table.markdown_rows or table.rows
     header = [_raw_cell(_plain(h, HEADER_MAX_CHARS)) for h in table.headers[:cols]]
     rows: list[list[dict[str, Any]]] = []
@@ -399,7 +418,7 @@ def _native_table(table: Table, *, caption: str = "") -> list[dict[str, Any]]:
         row = []
         for i in range(cols):
             plain = plain_row[i] if i < len(plain_row) else ""
-            rich = _rich_cell(md_row[i] if i < len(md_row) else "", as_tag=tags[i])
+            rich = _rich_cell(md_row[i] if i < len(md_row) else "", as_tag=tags[i], as_delta=deltas[i])
             mark = numeric[i]
             number = parse_number(plain, mark) if mark is not None else None
             if rich is not None:
@@ -409,15 +428,14 @@ def _native_table(table: Table, *, caption: str = "") -> list[dict[str, Any]]:
             else:
                 row.append(_raw_cell(plain))
         used += sum(_cell_chars(c) for c in row)
-        if used > DATA_TABLE_MAX_CHARS:
+        if used > limit:
             break
         rows.append(row)
     if not rows:
         return _preformatted(table_text(table))
-    title = _plain(caption, HEADER_MAX_CHARS) or " · ".join(_plain(h, 40) for h in table.headers[:3])
     block = {
         "type": "data_table",
-        "caption": title,
+        "caption": _plain(caption, HEADER_MAX_CHARS),
         "rows": [header] + rows,
         "page_size": min(len(rows), DATA_TABLE_PAGE_SIZE),
     }
@@ -476,7 +494,7 @@ def _fields_blocks(fields: Fields) -> list[dict[str, Any]]:
 def element_blocks(
     element: Element,
     *,
-    table_used: bool,
+    table_budget: int = DATA_TABLE_MESSAGE_CHARS,
     viz_used: int = 0,
     caption: str = "",
     image_file_id: str = "",
@@ -488,7 +506,9 @@ def element_blocks(
     if isinstance(element, Fields):
         return _fields_blocks(element)
     if isinstance(element, Table):
-        return _preformatted(table_text(element)) if table_used else _native_table(element, caption=caption)
+        if table_budget < DATA_TABLE_MIN_CHARS:
+            return _preformatted(table_text(element))
+        return _native_table(element, caption=caption, budget=table_budget)
     if isinstance(element, Chart) and image_file_id:
         return [image_block(element, image_file_id)]
     if isinstance(element, Chart):
@@ -520,7 +540,8 @@ def _caption_before(elements: tuple[Element, ...], index: int) -> str:
     if isinstance(prev, Text):
         last = prev.markdown.strip().splitlines()[-1].strip() if prev.markdown.strip() else ""
         if last.endswith(":"):
-            return re.sub(r"[*_`]", "", last[:-1]).strip()
+            lead = re.sub(r"\s*\(.*$", "", re.sub(r"[*_`]", "", last[:-1])).strip()
+            return _plain(lead, CAPTION_MAX_CHARS)
     return ""
 
 
@@ -552,18 +573,19 @@ def card_blocks(
     images: dict[int, str] | None = None,
 ) -> list[dict[str, Any]]:
     blocks: list[dict[str, Any]] = []
-    table_used = False
+    table_budget = DATA_TABLE_MESSAGE_CHARS
     viz_used = 0
     for index, element in enumerate(card.elements):
         rendered = element_blocks(
             element,
-            table_used=table_used,
+            table_budget=table_budget,
             viz_used=viz_used,
             caption=_caption_before(card.elements, index),
             image_file_id=(images or {}).get(index, ""),
         )
-        if isinstance(element, Table) and not table_used:
-            table_used = True
+        table_budget -= sum(
+            _cell_chars(cell) for b in rendered if b.get("type") == "data_table" for row in b["rows"] for cell in row
+        )
         viz_used += sum(1 for b in rendered if b.get("type") == "data_visualization")
         blocks.extend(rendered)
     actions = prompt_actions_block(card, chat_id=chat_id, owner=owner, is_dm=is_dm)
