@@ -16364,16 +16364,19 @@ def register_foundation_tools(
         if "@" in ref or not enabled():
             return ref
         found: dict[str, dict] = {}
+        exact: list[dict] = []
         saturated = False
-        for term in search_terms(ref):
+        for index, term in enumerate(search_terms(ref)):
             page = (await _artifact_call("get", "/api/artifacts/people", params={"q": term, "limit": 10})).get("data")
-            saturated = saturated or len(page or []) >= 10
-            for person in page or []:
+            people_page = page or []
+            saturated = saturated or len(people_page) >= 10
+            if index == 0 and len(people_page) < 10:
+                exact = [p for p in people_page if folded(ref) == folded(str(p.get("name") or ""))]
+            for person in people_page:
                 email, name = str(person.get("email") or ""), str(person.get("name") or "")
                 if email and fits_name(ref, email, name):
                     found[email.casefold()] = person
-        exact = [p for p in found.values() if folded(ref) == folded(str(p.get("name") or ""))]
-        if len(exact) == 1:
+        if len(exact) == 1 and exact[0].get("email"):
             return str(exact[0]["email"])
         if saturated:
             raise ValueError(f"Too many people match {ref!r}. Ask for their email.")
