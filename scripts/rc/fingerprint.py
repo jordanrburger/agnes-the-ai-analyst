@@ -23,7 +23,7 @@ VERSION_PATH = "/api/version"
 SETTINGS_PATH = "/api/admin/server-config/settings"
 UNCOMPARED_SETTING_KINDS = frozenset({"secret", "readonly"})
 IGNORED_KEYS = frozenset({"build_tag", "version"})
-NEVER_HASHED_LEAVES = frozenset({"project_id", "base_url"})
+NEVER_HASHED_LEAVES = frozenset({"project_id"})
 PER_INSTANCE_PATHS = (
     "data_apps.object_store.bucket",
     "data_apps.object_store.prefix",
@@ -34,11 +34,13 @@ PER_INSTANCE_PATHS = (
     "artifacts.object_store.region",
     "artifacts.usage_telemetry.endpoint",
     "chat.kai_agent_url",
+    "ai.base_url",
     "wallet.discovery_url",
     "mcp.oauth_redirect_uri_allowlist",
     "instance.privacy_policy_url",
     "instance.favicon",
 )
+PER_INSTANCE_PATTERN = re.compile(r"^ai\.providers\.[^.\[]+\.base_url$")
 CREDENTIAL_URL = re.compile(r"://[^/@\s]+@")
 
 
@@ -82,7 +84,7 @@ def config_leaves(profile: Any, snapshot: Any) -> dict[str, str]:
         effective = _flatten({section: _mapping(snapshot.merged.get(section))})
         effective.update(_flatten({section: _mapping(snapshot.overlay.get(section))}))
         for path, value in effective.items():
-            if path.rsplit(".", 1)[-1] in NEVER_HASHED_LEAVES or _under(path, PER_INSTANCE_PATHS):
+            if path.rsplit(".", 1)[-1] in NEVER_HASHED_LEAVES or _per_instance(path):
                 continue
             if _secret_shaped(path, value, snapshot.secret_patterns) or _holds_credential_url(value):
                 continue
@@ -134,20 +136,28 @@ def setting_values(
             continue
         if key.rsplit(".", 1)[-1] in NEVER_HASHED_LEAVES or _secret_shaped(key, row.get("value"), patterns):
             continue
-        if _under(key, PER_INSTANCE_PATHS) or any(_under(path, (key,)) for path in omitted):
+        if _per_instance(key) or any(_under(path, (key,)) for path in omitted):
             continue
         if _holds_credential_url(row.get("value")):
             continue
-        value = _without_never_hashed(row.get("value"))
+        value = _without_never_hashed(row.get("value"), key)
         values[key] = {"value": _digest(value), "configured": row.get("source") != "default"}
     return values
 
 
-def _without_never_hashed(value: Any) -> Any:
+def _per_instance(path: str) -> bool:
+    return _under(path, PER_INSTANCE_PATHS) or bool(PER_INSTANCE_PATTERN.match(path))
+
+
+def _without_never_hashed(value: Any, path: str) -> Any:
     if isinstance(value, dict):
-        return {k: _without_never_hashed(v) for k, v in value.items() if str(k) not in NEVER_HASHED_LEAVES}
+        return {
+            k: _without_never_hashed(v, f"{path}.{k}")
+            for k, v in value.items()
+            if str(k) not in NEVER_HASHED_LEAVES and not _per_instance(f"{path}.{k}")
+        }
     if isinstance(value, list):
-        return [_without_never_hashed(v) for v in value]
+        return [_without_never_hashed(v, f"{path}[{i}]") for i, v in enumerate(value)]
     return value
 
 

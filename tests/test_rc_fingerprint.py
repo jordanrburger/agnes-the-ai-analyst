@@ -200,7 +200,7 @@ def test_compare_sees_a_configured_setting_the_section_projection_leaves_out(tmp
         row("data_apps.object_store.bucket", "rc-qa-apps"),
         row("data_apps.callback", "https://user:one@hooks.example.com/x"),
         row("data_apps.project_id", "one"),
-        row("data_apps.targets", {"x": [{"project_id": "one", "base_url": "https://a", "size": 1}]}),
+        row("data_apps.targets", {"x": [{"project_id": "one", "size": 1}]}),
         row("data_apps.scripts", [{"html": "one"}]),
     )
     captured = json.loads(base.read_text())["settings"]
@@ -221,7 +221,7 @@ def test_compare_sees_a_configured_setting_the_section_projection_leaves_out(tmp
         row("data_apps.callback", "https://user:two@hooks.example.com/x"),
         row("data_apps.only_new", 1),
         row("data_apps.project_id", "two"),
-        row("data_apps.targets", {"x": [{"project_id": "two", "base_url": "https://b", "size": 1}]}),
+        row("data_apps.targets", {"x": [{"project_id": "two", "size": 1}]}),
         row("data_apps.scripts", [{"html": "two"}]),
     )
     assert fp.main(["compare", str(base), str(same)]) == fp.EXIT_EQUAL
@@ -232,3 +232,30 @@ def test_compare_sees_a_configured_setting_the_section_projection_leaves_out(tmp
     assert fp.main(["compare", str(base), str(capture("c", row(refresh, 7)))]) == fp.EXIT_DIFFERENT
     assert fp.main(["compare", str(base), str(capture("d", row(refresh, 14, "default")))]) == fp.EXIT_DIFFERENT
     assert "differs: setting.data_apps.credential_refresh_days" in capsys.readouterr().out
+
+
+def test_compare_skips_per_instance_endpoints_and_keeps_behavioural_base_urls(tmp_path, capsys):
+    def capture(name: str, gateway: str, kai: str, anonymizer: str) -> Path:
+        merged = {
+            **SYNCED,
+            "chat": {"llm": {"provider": "vertex"}, "kai_agent_url": kai},
+            "ai": {"base_url": gateway},
+            "extraction": {"anonymization": {"llm": {"base_url": anonymizer}}},
+        }
+        providers = {"own": {"base_url": gateway, "model": "m"}}
+        settings = [
+            {"key": "ai.providers", "section": "ai", "kind": "map", "value": providers, "source": "changed"},
+        ]
+        profile = tmp_path / "profile.yaml"
+        profile.write_text(PROFILE + "fingerprint_sections:\n  - ai\n  - extraction\n")
+        out = tmp_path / f"{name}.json"
+        transport = _transport(SYNCED, flags=("news", "future"), merged=merged, settings=settings)
+        assert fp.main(["--out", str(out), "--profile", str(profile)], environ=ENV, transport=transport) == 0
+        return out
+
+    base = capture("a", "https://gw-a", "http://kai-a", "")
+    leaves = json.loads(base.read_text())["leaves"]
+    assert "ai.base_url" not in leaves and "chat.kai_agent_url" not in leaves
+    assert fp.main(["compare", str(base), str(capture("b", "https://gw-b", "http://kai-b", ""))]) == fp.EXIT_EQUAL
+    assert fp.main(["compare", str(base), str(capture("c", "https://gw-a", "http://kai-a", "http://ner"))]) == 1
+    assert "differs: config.extraction.anonymization.llm.base_url" in capsys.readouterr().out
