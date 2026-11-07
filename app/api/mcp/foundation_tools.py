@@ -2439,6 +2439,24 @@ def _resolve_share_group_ids(names: list[str], available: list[dict]) -> list[st
     return resolve_share_group_ids(names, available)
 
 
+def _with_share_undo(
+    artifact_id: str,
+    before: dict,
+    after: dict,
+    group_id: str | None,
+    users: list[str] | None,
+    available: list[dict],
+) -> dict:
+    from app.artifacts.share_undo import share_undo
+    from app.chat.share_request import enabled
+
+    if not enabled() or not isinstance(after, dict):
+        return after
+    names = {str(g["id"]): str(g["name"]) for g in available if g.get("id") and g.get("name")}
+    groups = [group_id] if group_id and group_id != "everyone" else []
+    return {**after, "undo": share_undo(artifact_id, before, after, groups, users or [], names)}
+
+
 def _share_state_dict(state: dict, available: list[dict]) -> dict:
     names_by_id = {g["id"]: g["name"] for g in available}
     group_ids = state.get("group_ids") or []
@@ -14092,20 +14110,26 @@ def register_foundation_tools(
 
         Args:
             artifact_id: The artifact's id, share id, or reader link.
-            group_id:       A group id or name (case-insensitive) — see the
-                             groups a caller may share into via the web
-                             Share dialog, or an id you already have.
+            group_id:       A group id or name (case-insensitive) — the
+                             groups a caller may share into are the
+                             ``available_groups`` of ``artifact_share_get``.
             level:          ``"read"``/``"reader"`` (default) |
                              ``"contribute"``/``"commenter"`` |
                              ``"manage"``/``"editor"`` — applies to
                              ``group_id`` and every email in ``users``.
             users:          Emails to grant direct access to, at ``level``.
-                             Each must resolve to an active human user.
+                             Each must resolve to one active human user.
+                             Where sharing from chat is on, a full name
+                             works too; a name that fits several people is
+                             refused with the candidates, so ask which one
+                             and pass their email.
                              At least one of ``group_id``/``users`` is
                              required.
 
         Returns ``{"resource_type", "resource_id", "visibility",
-        "group_ids", "pending_group_ids", "levels", "users"}``. Mirrors
+        "group_ids", "pending_group_ids", "levels", "users"}``, plus
+        ``undo`` (each group and person this call changed, with its level
+        before and after) where the chat offers an Undo. Mirrors
         ``PUT /api/sharing/artifact/{id}`` and ``agnes artifact share``.
         """
         from app.artifacts.access import normalize_level
@@ -14116,7 +14140,9 @@ def register_foundation_tools(
         if not group_id and not users:
             raise ValueError("group_id or users is required")
         artifact_id = await _artifact_id(artifact_id)
+        users = [await _share_person_email(ref) for ref in users] if users else users
         resolved_group: str | None = None
+        available: list[dict] = []
         if group_id:
             available = await _fetch_share_groups()
             resolved_group = _resolve_share_group_ids([group_id], available)[0]
@@ -14154,7 +14180,8 @@ def register_foundation_tools(
                 timeout=30,
             )
             _raise_for_status_with_detail(r)
-            return r.json()
+            result = r.json()
+        return _with_share_undo(artifact_id, state, result, resolved_group, users, available)
 
     # -----------------------------------------------------------------
     # Live data, readership and webhooks (wave 2, spec 2026-09-22) — see
@@ -16332,6 +16359,37 @@ def register_foundation_tools(
     # single source of truth for levels (owner / manage / admin) and the
     # route's own audit row is what records the change.
     # -----------------------------------------------------------------
+    async def _share_person_email(ref: str) -> str:
+        from app.artifacts.share_people import fits_name, folded, search_terms
+        from app.chat.share_request import enabled
+
+        if "@" in ref or not enabled():
+            return ref
+        seen: dict[str, dict] = {}
+        found: dict[str, dict] = {}
+        saturated: list[bool] = []
+        for term in search_terms(ref):
+            page = (await _artifact_call("get", "/api/artifacts/people", params={"q": term, "limit": 10})).get("data")
+            saturated.append(len(page or []) >= 10)
+            for person in page or []:
+                email, name = str(person.get("email") or ""), str(person.get("name") or "")
+                if not email:
+                    continue
+                seen[email.casefold()] = person
+                if fits_name(ref, email, name):
+                    found[email.casefold()] = person
+        if any(saturated):
+            raise ValueError(f"Too many people match {ref!r}. Ask for their email.")
+        exact = [p for p in seen.values() if folded(ref) == folded(str(p.get("name") or ""))]
+        if len(exact) == 1:
+            return str(exact[0]["email"])
+        if len(found) == 1:
+            return str(next(iter(found.values()))["email"])
+        if not found:
+            raise ValueError(f"No active person matches {ref!r}. Ask for their email.")
+        names = ", ".join(f"{p.get('name') or p['email']} <{p['email']}>" for p in found.values())
+        raise ValueError(f"{ref!r} fits several people: {names}. Ask which one and pass their email.")
+
     async def _artifact_call(method: str, path: str, *, json: dict | None = None, params: dict | None = None) -> dict:
         """One REST call; a ``204`` (no body) answers ``{"ok": True}``."""
         async with _self_call_client() as c:
@@ -16558,7 +16616,8 @@ def register_foundation_tools(
         Args:
             artifact_id: The artifact's id, share id, or reader link.
             group_id:       A group id or name (case-insensitive), or ``"everyone"``.
-            users:          Emails whose direct grant should be removed.
+            users:          Emails whose direct grant should be removed
+                             (a full name where sharing from chat is on).
                              At least one of ``group_id``/``users`` is required.
 
         Returns the new sharing state. Mirrors ``PUT /api/sharing/artifact/{id}``
@@ -16567,8 +16626,10 @@ def register_foundation_tools(
         if not group_id and not users:
             raise ValueError("group_id or users is required")
         artifact_id = await _artifact_id(artifact_id)
+        users = [await _share_person_email(ref) for ref in users] if users else users
         state = await _artifact_call("get", f"/api/sharing/artifact/{_path_segment(artifact_id)}")
         resolved: str | None = None
+        available: list[dict] = []
         stored = {*(state.get("group_ids") or []), *(state.get("levels") or {})}
         if group_id is not None and group_id != "everyone":
             if group_id in stored:
@@ -16592,7 +16653,15 @@ def register_foundation_tools(
                 for u in (state.get("users") or [])
                 if u.get("email") and u["email"].lower() not in remove_set
             ]
-        return await _artifact_call("put", f"/api/sharing/artifact/{_path_segment(artifact_id)}", json=body)
+        from app.chat.share_request import enabled as share_undo_enabled
+
+        if resolved and resolved != "everyone" and not available and share_undo_enabled():
+            try:
+                available = await _fetch_share_groups()
+            except Exception:  # noqa: BLE001
+                logger.warning("artifact_unshare: group names for the Undo could not be read", exc_info=True)
+        result = await _artifact_call("put", f"/api/sharing/artifact/{_path_segment(artifact_id)}", json=body)
+        return _with_share_undo(artifact_id, state, result, resolved, users, available)
 
     @tool(read_only=False, idempotent=True, title="Set Artifact Password")
     async def artifact_password(artifact_id: str, password: str | None = None, clear: bool = False) -> dict:

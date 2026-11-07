@@ -346,6 +346,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="chat_artifact_sharing",
+        purpose="rollout",
+        issue=6789,
+        introduced="2026-11-07",
+        config_keys=("features", "chat_artifact_sharing"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            'A person shares an artifact from the chat ("share this report with Pavel", "give the Sales group '
+            'edit access"). In their own live chat (web, Slack or Teams), sharing with people or groups, changing '
+            "their role or removing them happens at once without an approval card, and the web chat shows what "
+            "changed with an Undo. A person can be named by full name when it fits exactly one person. Sharing "
+            "with everyone or publicly, scheduled, triggered and delegated runs, and an artifact's own chat still "
+            "ask. Off: every share asks as before, people are named by email and there is no Undo."
+        ),
+    ),
+    Switch(
         name="plain_approval_cards",
         purpose="rollout",
         issue=6777,
