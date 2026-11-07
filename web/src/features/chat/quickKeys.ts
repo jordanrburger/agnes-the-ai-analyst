@@ -1,4 +1,5 @@
 import { digitFromKeyCode } from '@keboola/design'
+import type { ApprovalChoice } from './model'
 
 export type QuickKey =
   | { kind: 'digit'; digit: number }
@@ -18,8 +19,6 @@ export type QuickKeyEvent = Pick<
   | 'target'
 >
 
-export type ApprovalChoice = 'allow' | 'deny'
-
 const isField = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
   (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
@@ -34,13 +33,17 @@ export const quickKey = (event: QuickKeyEvent): QuickKey | null => {
   return digit === null ? null : { kind: 'digit', digit }
 }
 
-export const approvalChoice = (key: QuickKey | null): ApprovalChoice | null => {
+export const approvalChoice = (
+  key: QuickKey | null,
+  sessionAllowed = false,
+): ApprovalChoice | null => {
   if (key === null) return null
   if (key.kind === 'escape') return 'deny'
   if (key.kind !== 'digit') return null
-  if (key.digit === 1) return 'allow'
-  if (key.digit === 2) return 'deny'
-  return null
+  const choices: readonly ApprovalChoice[] = sessionAllowed
+    ? ['allow', 'allow_session', 'deny']
+    : ['allow', 'deny']
+  return choices[key.digit - 1] ?? null
 }
 
 export type PlanChoice = 'start' | 'change' | 'cancel'

@@ -54862,6 +54862,20 @@
             ],
             "title": "Comment"
           },
+          "reasons": {
+            "items": {
+              "enum": [
+                "wrong_number",
+                "wrong_data",
+                "misread_question",
+                "hard_to_read"
+              ],
+              "type": "string"
+            },
+            "maxItems": 4,
+            "title": "Reasons",
+            "type": "array"
+          },
           "turn_id": {
             "maxLength": 64,
             "minLength": 1,
@@ -55014,6 +55028,20 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "reasons": {
+            "default": [],
+            "items": {
+              "enum": [
+                "wrong_number",
+                "wrong_data",
+                "misread_question",
+                "hard_to_read"
+              ],
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
           },
           "turn_id": {
             "title": "Turn Id",

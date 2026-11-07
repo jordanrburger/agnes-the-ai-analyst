@@ -462,6 +462,7 @@ class TestFeedbackAndMemoryJoins:
                 "user_id": "user_123",
                 "verdict": "down",
                 "comment": "wrong number",
+                "reasons": [],
                 "created_at": "2026-01-01T10:05:00+00:00",
                 "updated_at": "2026-01-01T10:06:00+00:00",
                 # A row read before migration 0149 carries no `source`: a thumb.

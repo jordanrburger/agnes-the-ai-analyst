@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import type { ChatApi } from './api'
 import { ApprovalDecisionView } from './ApprovalDecisionView'
-import type { DecisionCard } from './model'
+import type { ApprovalChoice, DecisionCard } from './model'
 import { QuestionDecisionView } from './QuestionDecisionView'
 import { handFocusOn } from './quickFocus'
 
@@ -11,7 +11,7 @@ export interface DecisionHandlers {
   memory: boolean
   quickChoices?: boolean
   focusComposer?: () => void
-  onApproval: (requestId: string, decision: 'allow' | 'deny', change?: string) => void
+  onApproval: (requestId: string, decision: ApprovalChoice, change?: string) => void
   onAnswer: (requestId: string, answers: Record<string, string>) => void
   onDismiss: (requestId: string) => void
 }

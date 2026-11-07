@@ -38,6 +38,7 @@ import { landingApi } from './landingApi'
 import type { Journeys } from './journeys'
 import {
   emptyTranscript,
+  type ApprovalChoice,
   type HistoryMessage,
   type ChatNotice,
   type CreatedSession,
@@ -144,7 +145,7 @@ export interface ChatSession {
   prewarm: () => void
   invalidatePreparation: () => void
   preparationPending: boolean
-  decide: (requestId: string, decision: 'allow' | 'deny', change?: string) => void
+  decide: (requestId: string, decision: ApprovalChoice, change?: string) => void
   answer: (requestId: string, answers: Record<string, string>) => void
   dismissQuestion: (requestId: string) => void
 }
@@ -1425,15 +1426,14 @@ export const useChatSession = ({
         type: 'decisionSending',
         requestId,
         sending: true,
-        submitted:
-          frame.type === 'approval_decision' && frame.decision === 'deny' ? 'deny' : 'allow',
+        submitted: frame.type === 'approval_decision' ? frame.decision : 'allow',
       })
     },
     [stream],
   )
 
   const decide = useCallback(
-    (requestId: string, decision: 'allow' | 'deny', change?: string) =>
+    (requestId: string, decision: ApprovalChoice, change?: string) =>
       sendDecisionFrame(
         requestId,
         {

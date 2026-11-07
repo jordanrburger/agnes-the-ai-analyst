@@ -403,13 +403,17 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "A chat question or approval card that needs the person takes the keyboard while it is open: number "
-            "keys choose an option or decide (1 allow, 2 deny), Enter continues, Esc is the safe answer (skip the "
-            "question, deny the action), and after the last choice focus goes to the next open card or back to the "
-            "message box. The card does not take focus from a message box that already holds text. The workspace "
-            "prompt gets a section on when to ask (only when the reading changes the result), offering at most 3 "
-            "described options with the best first, and plans of at most 5 steps with a time estimate. When the agent "
-            "can't help it says why as `cant_help:` in its sources block, and the web chat shows a Can't help card "
-            "with its two next steps on keys 1 and 2. Off: the cards and the prompt behave as before."
+            "keys choose an option or decide (1 allow, 2 deny; where an approval offers Allow for this chat, 2 "
+            "allows this exact action again in this chat and 3 denies; never while approval levels decide), Enter "
+            "continues, Esc is the safe answer (skip the question, deny the action), and after the last choice focus "
+            "goes to the next open card or back to the message box. The card does not take focus from a message box "
+            "that already holds text. A thumbs-down opens a What was wrong? card: reasons ticked by number, a "
+            "comment, an option to report the answer to the admins, and Send and fix the answer, which asks the "
+            "agent to redo it. The workspace prompt gets a section on when to ask (only when the reading changes the "
+            "result), offering at most 3 described options with the best first, and plans of at most 5 steps with a "
+            "time estimate. When the agent can't help it says why as `cant_help:` in its sources block, and the web "
+            "chat shows a Can't help card with its two next steps on keys 1 and 2. Off: the cards and the prompt "
+            "behave as before."
         ),
     ),
     Switch(

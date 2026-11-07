@@ -10991,6 +10991,7 @@ class ChatManager:
         request_id = str(frame.get("request_id") or "")
         if not request_id or not approval_level.enabled():
             return
+        frame["allow_session"] = False
         arguments = approval_level.frame_arguments(frame)
         try:
             critical = await asyncio.to_thread(
@@ -11006,6 +11007,8 @@ class ChatManager:
     async def _deliver_person_decision(
         self, live: LiveSession, request_id: str, decision: str, *, by_person: bool, change: str = ""
     ) -> bool:
+        if decision == "allow_session" and approval_level.enabled():
+            decision = "allow"
         if request_id not in live.critical_approvals:
             return await self._deliver_local_approval(live, request_id, decision, change=change)
         decision = "allow" if decision == "allow_session" else decision

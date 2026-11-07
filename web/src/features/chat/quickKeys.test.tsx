@@ -32,6 +32,14 @@ describe('quick choice keys', () => {
     expect(approvalChoice(quickKey(press('1', 'Digit1', { repeat: true })))).toBeNull()
   })
 
+  it('offers 2 for this chat and moves deny to 3 when the card allows it', () => {
+    expect(approvalChoice(quickKey(press('1', 'Digit1')), true)).toBe('allow')
+    expect(approvalChoice(quickKey(press('2', 'Digit2')), true)).toBe('allow_session')
+    expect(approvalChoice(quickKey(press('3', 'Digit3')), true)).toBe('deny')
+    expect(approvalChoice(quickKey(press('Escape', 'Escape')), true)).toBe('deny')
+    expect(approvalChoice(quickKey(press('4', 'Digit4')), true)).toBeNull()
+  })
+
   it('leaves digits and Enter typed into a field alone but still reads Esc there', () => {
     const field = document.createElement('input')
     expect(quickKey(press('1', 'Digit1', { target: field }))).toBeNull()
