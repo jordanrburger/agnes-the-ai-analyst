@@ -108,7 +108,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from connectors.sharepoint import fork_guard, graph_client
+from connectors.sharepoint import fork_guard, graph_client, process_tree
 from connectors.sharepoint.acl_sync import active_zone_rows
 from connectors.sharepoint.drive_paths import (
     ITEM_REL_PATH_SELECT,
@@ -3932,30 +3932,11 @@ def _own_vsize_bytes() -> int:
 
 
 def _child_rss_bytes(pid: Optional[int]) -> Optional[int]:
-    """``pid``'s current resident-set size (``VmRSS``), in bytes, read from
-    ``/proc/<pid>/status`` — the PARENT-side counterpart to
-    :func:`_peak_rss_bytes` (which only ever reads its OWN
-    ``/proc/self/status``, from inside the process being measured). Used
-    by :meth:`_ConvertProcessPool._await_reply` to watch a CHILD's live RSS
-    while a conversion is in flight — see :data:`_DEFAULT_CONVERT_CHILD_MAX_RSS_MB`.
-
-    Returns ``None`` — never raises — on any failure: an absent/vanished
-    ``pid``, no ``/proc`` at all (notably macOS, where this repo's own
-    tests run), or a malformed line. A platform without ``/proc``, or a
-    child that exited between the pool's own liveness check and this read,
-    can therefore only turn one poll of the RSS watchdog into a no-op,
-    never a broken crawl.
-    """
-    if not pid:
-        return None
-    try:
-        with open(f"/proc/{pid}/status") as f:
-            for line in f:
-                if line.startswith("VmRSS:"):
-                    return int(line.split()[1]) * 1024  # kB -> bytes
-    except (OSError, ValueError, IndexError):
-        return None
-    return None
+    """RSS, in bytes, of ``pid`` together with every process it spawned
+    (``soffice`` included) — what :meth:`_ConvertProcessPool._await_reply`
+    watches, see :data:`_DEFAULT_CONVERT_CHILD_MAX_RSS_MB`. ``None``, never
+    a raise, when ``pid`` cannot be read (no ``/proc``, child gone)."""
+    return process_tree.tree_rss_bytes(pid) if pid else None
 
 
 def _effective_memory_limit_bytes(limit_bytes: int) -> int:
@@ -4616,7 +4597,9 @@ class _ConvertProcessPool:
         second trigger, but the reclaim itself is IDENTICAL for both: only
         the caller's exception type differs.
 
-        SIGKILL, never :meth:`Process.terminate`'s SIGTERM: a worker stuck
+        SIGKILL — to the worker and every process it spawned (a ``soffice``
+        it left behind keeps converting, and holding memory, otherwise) —
+        never :meth:`Process.terminate`'s SIGTERM: a worker stuck
         inside native conversion code — the same class of failure crash
         isolation already guards against, just hanging (or growing)
         instead of aborting — can freely ignore a termination request, and
@@ -4628,8 +4611,7 @@ class _ConvertProcessPool:
         """
         proc = self._procs[slot]
         if proc is not None and proc.is_alive():
-            proc.kill()
-            proc.join(timeout=5)
+            process_tree.kill_tree(proc)
         self._swap_in_spare(slot)
 
     def _swap_in_spare(self, slot: int) -> bool:

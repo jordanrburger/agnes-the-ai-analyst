@@ -3549,6 +3549,38 @@ class TestConvertChildMemoryLimit:
         finally:
             pool.shutdown()
 
+    @pytest.mark.skipif(sys.platform != "linux", reason="/proc is Linux-only")
+    def test_a_runaway_conversion_subprocess_is_caught_and_killed_on_linux(self, tmp_path, monkeypatch):
+        pid_file = tmp_path / "subprocess.pid"
+
+        def _convert(path, mime, **_kw):
+            import subprocess
+
+            hog = subprocess.Popen(
+                [sys.executable, "-c", "import time; b = bytearray(200 * 1024 * 1024); time.sleep(60)"]
+            )
+            pid_file.write_text(str(hog.pid))
+            hog.wait()
+            return ConvertResult("# never reached")
+
+        def _gone(pid: int) -> bool:
+            try:
+                stat = Path(f"/proc/{pid}/stat").read_text()
+            except OSError:
+                return True
+            return stat[stat.rindex(")") + 2] in "ZX"
+
+        monkeypatch.setattr(crawler, "convert_to_markdown", _convert)
+        pool = crawler._ConvertProcessPool(1, max_rss_bytes=50 * 1024 * 1024, memory_limit_bytes=0)
+        pool.start()
+        try:
+            f = self._write(tmp_path, "doc.txt", b"x")
+            with pytest.raises(crawler._ConvertMemoryGuard):
+                pool.convert(0, f, "application/octet-stream")
+            assert wait_until(lambda: _gone(int(pid_file.read_text())))
+        finally:
+            pool.shutdown()
+
 
 class TestConvertedOutputSizeCap:
     """The cap on what a conversion CHILD is allowed to send back across the
