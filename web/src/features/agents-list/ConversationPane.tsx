@@ -8,6 +8,7 @@ import type { TopicItem } from '../agent-conversation/model'
 import type { AgentIndexRow } from './model'
 import {
   AGENT_CONTEXT_MESSAGE,
+  AGENT_CREATED_MESSAGE,
   DELETE_MESSAGE,
   DUPLICATE_MESSAGE,
   HEADER_SHOWN_MESSAGE,
@@ -63,6 +64,7 @@ export function ConversationPane({
   onDuplicate,
   onDelete,
   onSchedulesChanged,
+  onAgentCreated,
 }: {
   agentId: string
   agentName: string
@@ -89,6 +91,7 @@ export function ConversationPane({
   onDuplicate?: () => void
   onDelete?: () => void
   onSchedulesChanged?: () => void
+  onAgentCreated?: () => void
 }) {
   const [unavailable, setUnavailable] = useState(false)
   const [frame, setFrame] = useState(() => ({
@@ -246,6 +249,8 @@ export function ConversationPane({
         if (message.agentId === agentId) onDelete?.()
       } else if (message.type === SCHEDULES_CHANGED_MESSAGE) {
         if (message.agentId === agentId) onSchedulesChanged?.()
+      } else if (message.type === AGENT_CREATED_MESSAGE) {
+        onAgentCreated?.()
       } else if (message.type === PANEL_MESSAGE) {
         const open = message.open
         if (open === 'toggle' || typeof open === 'boolean') onPanel(open)
@@ -257,6 +262,7 @@ export function ConversationPane({
       onDuplicate,
       onPanel,
       onSchedulesChanged,
+      onAgentCreated,
       onRunDetails,
       onSaveTemplate,
       onChangeLook,
