@@ -302,11 +302,11 @@ def test_public_detail_hides_turn_identity_and_sequence():
     "task_state, expected",
     [
         ({"task_still_waiting": True}, "task_waiting"),
-        ({"task_still_waiting": False}, "task_waited"),
+        ({"task_still_waiting": False}, None),
         ({}, "task_waiting"),
     ],
 )
-def test_a_schedule_line_reports_a_wait_yielded_run_as_waiting_until_its_task_resumes(task_state, expected):
+def test_a_schedule_line_reports_a_wait_yielded_run_as_waiting_only_until_its_task_resumes(task_state, expected):
     from app.services.agent_activity import _run
 
     run = {"id": "r1", "status": "succeeded", "outcome_json": {"_agnes_yield": "wait"}, **task_state}

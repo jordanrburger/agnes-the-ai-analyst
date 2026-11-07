@@ -54,6 +54,8 @@ from src.repositories import (
 from src.request_memo import memoized
 from src.scheduler import describe_schedule, next_due_at
 
+TASK_WAITING = "task_waiting"
+
 logger = logging.getLogger(__name__)
 
 
@@ -550,7 +552,7 @@ def _run(run: dict[str, Any] | None) -> dict[str, Any] | None:
     out["needs_attention"] = needs_attention(run)
     out["asks_owner"] = asks_owner(run)
     out["fix"] = run_fix(run)
-    out["end_reason"] = end_reason(run) if yielded_to_wait(run) else None
+    out["end_reason"] = TASK_WAITING if end_reason(run) == TASK_WAITING else None
     return out
 
 
