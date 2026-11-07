@@ -41519,6 +41519,8 @@ export interface components {
             template_name?: string | null;
             /** Timezone */
             timezone?: string | null;
+            /** Token Budget Monthly */
+            token_budget_monthly?: number | null;
             /** Tone */
             tone?: string | null;
             /** Triggers */

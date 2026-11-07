@@ -31,6 +31,7 @@ APPROVAL_WORDS = {
     "everything": "acts without asking",
 }
 SPENDING_KEYS = ("amount_usd", "period", "task", "per_purchase_cap_usd", "expires_at")
+TOKEN_CAP_MAX = 2**63 - 1
 
 
 class NotAvailable(Exception):
@@ -478,7 +479,9 @@ def _approval_apply(agent: dict[str, Any], value: str | None, ctx: Ctx) -> None:
 def _approval_widens(new: Any, old: Any) -> bool:
     if new is None:
         return old is not None
-    return old is None or APPROVAL_LEVELS.index(new) > APPROVAL_LEVELS.index(old)
+    if old is None:
+        return new != APPROVAL_LEVELS[0]
+    return APPROVAL_LEVELS.index(new) > APPROVAL_LEVELS.index(old)
 
 
 def _standing_mandate(agent: dict[str, Any]) -> dict[str, Any] | None:
@@ -557,6 +560,32 @@ def _spending_show(value: Any) -> str:
     period = "a month" if value.get("period") == "monthly" else "once"
     cap = f", at most ${value['per_purchase_cap_usd']} a purchase" if value.get("per_purchase_cap_usd") else ""
     return f"${value['amount_usd']} {period}{cap}, until {str(value['expires_at'])[:10]}: {value['task']}"
+
+
+def _token_cap_plan(requested: Any, current: Any, agent: dict[str, Any]) -> int | None:
+    try:
+        cap = int(requested)
+    except (TypeError, ValueError):
+        raise _refused("invalid_token_cap", "the monthly token cap is a whole number of tokens, 0 for no cap") from None
+    if cap < 0 or cap > TOKEN_CAP_MAX:
+        raise _refused("invalid_token_cap", "the monthly token cap is a whole number of tokens, 0 for no cap")
+    return cap or None
+
+
+def _token_cap_apply(agent: dict[str, Any], value: int | None, ctx: Ctx) -> None:
+    from app.api.agents_admin import UpdateAgentRequest, update_agent
+
+    asyncio.run(update_agent(str(agent["id"]), UpdateAgentRequest(token_budget_monthly=value), ctx.owner, ctx.conn))
+
+
+def _token_cap_raised(new: Any, old: Any) -> bool:
+    if old is None:
+        return False
+    return new is None or new > old
+
+
+def _token_cap_show(value: Any) -> str:
+    return f"{int(value):,} tokens a month" if value else "no cap"
 
 
 def _no_read(agent: dict[str, Any]) -> None:
@@ -679,6 +708,14 @@ SETTINGS: dict[str, Setting] = {
         apply=_triggers_apply,
         widens=lambda new, old: (new or {}) != (old or {}),
         available=_triggers_enabled,
+    ),
+    "token_budget_monthly": Setting(
+        label="Monthly token cap",
+        read=lambda agent: agent.get("token_budget_monthly") or None,
+        plan=_token_cap_plan,
+        apply=_token_cap_apply,
+        widens=_token_cap_raised,
+        show=_token_cap_show,
     ),
     "my_approval_level": Setting(
         label="Your approvals for this agent",
