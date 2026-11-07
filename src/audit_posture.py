@@ -2389,6 +2389,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/share-requests": "exempt:ui_support",
     "GET /api/v1/chat-connections": "exempt:self",
     "GET /api/v1/chat-connections/card": "exempt:self",
+    "GET /api/v1/agent-settings-changes/current": "exempt:self",
+    "GET /api/v1/agent-settings-changes/secret-card": "agent.settings_change.read",
     # -- app.api.sharing --
     "GET /api/sharing/groups": "exempt:ui_support",
     "GET /api/sharing/{resource_type}/{resource_id}": "exempt:ui_support",
@@ -3629,6 +3631,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "create_agent_from_conversation": "agent.create",
     "agent_settings_update": "agent.settings_change.apply",
     "agent_settings_undo": "agent.settings_change.undo",
+    "agent_settings_get": "exempt:self",
+    "agent_secret_offer": "exempt:self",
     "connections_list": "exempt:self",
     "connection_offer": "exempt:self",
     "agent_schedule_list": "exempt:self",

@@ -17,7 +17,56 @@ export function settingsChangesApi(api: ApiClient) {
       unwrap(api.POST('/api/v1/agent-settings-changes/{change_id}/confirm', path(id))),
     decline: (id: string): Promise<SettingsChange> =>
       unwrap(api.POST('/api/v1/agent-settings-changes/{change_id}/decline', path(id))),
+    setCredential: (card: SecretCard, value: string, allowedRepos: string[]): Promise<unknown> =>
+      unwrap(
+        api.PUT('/api/v1/agents/{agent_id}/credentials/{kind}/{ref}', {
+          params: { path: { agent_id: card.agent_id, kind: card.binding ?? '', ref: card.ref } },
+          body: { value, config: card.kind === 'git' ? { allowed_repos: allowedRepos } : null },
+        }),
+      ),
+    removeCredential: (card: SecretCard): Promise<unknown> =>
+      unwrap(
+        api.DELETE('/api/v1/agents/{agent_id}/credentials/{kind}/{ref}', {
+          params: { path: { agent_id: card.agent_id, kind: card.binding ?? '', ref: card.ref } },
+        }),
+      ),
+    createToken: async (card: SecretCard, name: string, days: number): Promise<string> =>
+      tokenOf(
+        await unwrap(
+          api.POST('/api/v1/agents/{agent_id}/tokens', {
+            params: { path: { agent_id: card.agent_id } },
+            body: { name, expires_in_days: days },
+          }),
+        ),
+      ),
+    rotateTriggerSecret: async (card: SecretCard): Promise<string> =>
+      (
+        await unwrap(
+          api.POST('/api/v1/agents/{slug}/triggers/{trigger_id}/rotate-secret', {
+            params: { path: { slug: card.agent_slug, trigger_id: card.trigger_id ?? '' } },
+            body: {},
+          }),
+        )
+      ).secret,
   }
+}
+
+export type SecretCard = {
+  kind: 'connection' | 'git' | 'agent_token' | 'trigger_secret'
+  agent_id: string
+  agent_slug: string
+  agent_name: string | null
+  ref: string
+  label: string
+  binding: string | null
+  trigger_id: string | null
+  stored: boolean
+}
+
+const tokenOf = (issued: unknown): string => {
+  const token =
+    typeof issued === 'object' && issued !== null && 'token' in issued ? issued.token : null
+  return typeof token === 'string' ? token : ''
 }
 
 export type SettingsChangesClient = ReturnType<typeof settingsChangesApi>

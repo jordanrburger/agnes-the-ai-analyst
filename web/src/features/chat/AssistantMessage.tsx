@@ -30,6 +30,8 @@ import type { ScheduleProposalsClient } from '../schedule-proposals/api'
 import { SettingsChangeCard } from '../settings-changes/SettingsChangeCard'
 import type { SettingsChangesClient } from '../settings-changes/api'
 import { settingsChangeIdsOf, settingsChangeOf } from './settingsChangeResult'
+import { SecretOfferCard } from '../settings-changes/SecretOfferCard'
+import { secretCardOf } from '../settings-changes/secretCardResult'
 import { SetupChoices } from './SetupChoices'
 import { setupChoicesOf } from './setupAnswers'
 import type { ChatConnectionsClient } from '../chat-connections/api'
@@ -292,6 +294,13 @@ export const AssistantMessage = ({
                       confirmUrl={proposal.confirmUrl}
                     />,
                   ]
+                : []
+            })}
+          {settingsChanges &&
+            steps.flatMap((part) => {
+              const card = secretCardOf(part)
+              return card
+                ? [<SecretOfferCard key={part.tool_use_id} card={card} client={settingsChanges} />]
                 : []
             })}
           {settingsChanges &&

@@ -343,7 +343,11 @@ SWITCHES: tuple[Switch, ...] = (
             "and a person changes any agent they own from chat with `agent_settings_update` "
             "(`POST /api/v1/agent-settings-changes`): applied at once with an Undo in their own live turn, a proposal "
             "they confirm on a card otherwise and for a critical change; `my_settings_update` and `my_schedule_set` "
-            "outside the owner's turn also become proposals."
+            "outside the owner's turn also become proposals. Every setting the agent builder edits has this chat path "
+            "(status, artifact instructions, team channels, run limits, runtime and review, triggers, unattended tools, "
+            "sharing, spending, voice calls, approval level, pause, copy, template, delete; `agent_settings_get` reads "
+            "them), and `agent_secret_offer` shows a card whose secure form takes the agent's tokens and secrets "
+            "outside the chat."
         ),
     ),
     Switch(

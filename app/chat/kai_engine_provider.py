@@ -278,6 +278,8 @@ _POSTING_TOOLS = frozenset(
         "create_agent_from_conversation",
         "agent_settings_update",
         "agent_settings_undo",
+        "agent_settings_get",
+        "agent_secret_offer",
         "hand_off_to_agent",
     )
 )

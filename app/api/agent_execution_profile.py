@@ -175,12 +175,13 @@ def put_execution_profile(
 ) -> dict[str, Any]:
     deny_non_human(user, request, what="The execution profile")
     _load_agent(agent_id, user, conn, require_owner=True)
-    # Resolved BEFORE validation: on the DuckDB backend the feature does not
-    # exist, and a 422 about a ceiling there would describe a bound nobody
-    # can use.
+    return _response(agent_id, save_execution_profile(agent_id, payload.model_dump(), str(user["id"])))
+
+
+def save_execution_profile(agent_id: str, payload: dict[str, Any], actor_id: str) -> dict[str, Any] | None:
     repo = agent_execution_profiles_repo()
     try:
-        profile = validate_profile(payload.model_dump(), get_execution_policy())
+        profile = validate_profile(payload, get_execution_policy())
     except ProfileValidationError as exc:
         raise _err(422, exc.code, exc.message) from None
 
@@ -189,17 +190,13 @@ def put_execution_profile(
         repo.delete(agent_id)
         row = None
     else:
-        row = repo.upsert(agent_id, **profile, updated_by=user["id"])
+        row = repo.upsert(agent_id, **profile, updated_by=actor_id)
 
-    # Written here rather than left to the fallback middleware: the diff is
-    # what makes the row useful ("who raised this agent's budget to $40?"),
-    # and the middleware cannot derive it. Values are configuration — names,
-    # hostnames, numbers — never content or secrets.
     log_safe(
-        user_id=user["id"],
+        user_id=actor_id,
         action=_AUDIT_ACTION,
         resource=f"agent:{agent_id}",
         params={**profile, "cleared": row is None},
         params_before={k: before.get(k) for k in PROFILE_FIELDS} if before else None,
     )
-    return _response(agent_id, row)
+    return row
