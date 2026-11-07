@@ -956,6 +956,12 @@ CATALOG: dict[str, AuditEvent] = {
         "A user chose how much their agents may do without asking: always ask, everything except critical or "
         "everything.",
     ),
+    "critical_action.refused": AuditEvent(
+        "critical_action.refused",
+        "mutation",
+        "An agent or sandbox credential tried to share with everyone or make an artifact public without the "
+        "person's OK on an approval card; the server refused it.",
+    ),
     "user.approval_level.agent_update": AuditEvent(
         "user.approval_level.agent_update",
         "mutation",

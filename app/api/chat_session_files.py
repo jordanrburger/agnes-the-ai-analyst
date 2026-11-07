@@ -2099,6 +2099,11 @@ async def publish_session_file(
 
     if not user.get("id"):
         raise HTTPException(status_code=403, detail="Publishing requires a personal user account.")
+    from app.auth.critical_actions import require_person_ok_to_publish
+
+    await asyncio.to_thread(
+        require_person_ok_to_publish, request, user, body.visibility, resource=f"chat_file:{chat_id}"
+    )
 
     text = data.decode("utf-8", errors="replace")
     content = {"html": text} if ext in ("html", "htm") else {"markdown": text}
