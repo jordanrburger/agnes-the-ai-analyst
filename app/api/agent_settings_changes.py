@@ -752,6 +752,7 @@ def change_agent_settings(
     except HTTPException as exc:
         if not human or not _beyond_reach(exc):
             raise
+        _owner_may_add(owner, conn, values, current)
         values["_beyond_reach"] = True
     ctx = Ctx(owner=owner, conn=conn, request=request)
     row = record_change(
@@ -764,6 +765,17 @@ def change_agent_settings(
         ctx=ctx,
     )
     return change_view(row, agent, ignored, _not_secret(ctx.reveals))
+
+
+def _owner_may_add(owner: dict[str, Any], conn: Any, values: dict[str, Any], current: dict[str, Any]) -> None:
+    from app.api.agents_admin import _refuse_beyond_creator
+    from app.api.agents_builder_shared import _validated_connections
+
+    added = {field: [v for v in values.get(field) or [] if v not in current[field]] for field in LIST_FIELDS}
+    if added["knowledge"] or added["plugins"]:
+        _refuse_beyond_creator(owner, conn, added["knowledge"], added["plugins"])
+    if added["connections"]:
+        _validated_connections(added["connections"], str(owner["id"]), set(current["connections"]))
 
 
 def _beyond_reach(exc: HTTPException) -> bool:
@@ -851,7 +863,7 @@ def _undo_locked(row: dict[str, Any], user_id: str, ctx: Ctx, reach: Any) -> dic
     return change_view(done, agent, revealed=ctx.reveals)
 
 
-def _choices_for(agent: dict[str, Any], owner_id: str, request: Request) -> dict[str, Any]:
+def _choices_for(agent: dict[str, Any], owner_id: str, request: Request, human: bool) -> dict[str, Any]:
     from app.agent_execution_policy import get_execution_policy
     from app.api.agent_settings_fields import APPROVAL_LEVELS, _share_targets
     from app.api.agent_tool_approvals import _available, _instance_uses_engine
@@ -866,10 +878,10 @@ def _choices_for(agent: dict[str, Any], owner_id: str, request: Request) -> dict
             {"key": item["key"], "label": item["label"], "source": item["source"]}
             for item in _available(agent, _instance_uses_engine(request, agent))
         ],
-        "sharing": [{"id": target_id, "name": name} for target_id, name in _share_targets(owner_id).items()],
+        "sharing": [{"id": t, "name": name} for t, name in (_share_targets(owner_id).items() if human else [])],
         "knowledge": [
             {"id": str(item["id"]), "name": item["name"], "kind": item["kind"]}
-            for item in knowledge_sources_for(users_repo().get_by_id(owner_id) or {"id": owner_id})
+            for item in (knowledge_sources_for(users_repo().get_by_id(owner_id) or {"id": owner_id}) if human else [])
         ],
         "execution_profile": {key: value for key, value in policy.items() if key != "egress_warnings"},
         "my_approval_level": [*APPROVAL_LEVELS, "default"],
@@ -883,7 +895,7 @@ def current_agent_settings(
     agent_id: str = "",
     principal: tuple[str, str, str] = Depends(require_posting_session),
 ) -> dict:
-    """Every setting `POST /api/v1/agent-settings-changes` can change, as the agent the person owns has it now (`settings`), and the values each one accepts (`choices`): the grant keys for `unattended_tools`, the groups for `sharing`, the bounds for `execution_profile`. Settings switched off on this instance are left out. `agent_id` defaults to the agent of the calling session. `404 agent_not_found`."""
+    """Every setting `POST /api/v1/agent-settings-changes` can change, as the agent the person owns has it now (`settings`), and the values each one accepts (`choices`): the grant keys for `unattended_tools`, the groups for `sharing`, the bounds for `execution_profile`. The person's own knowledge and groups (`choices.knowledge`, `choices.sharing`) are listed only in their live turn. Settings switched off on this instance are left out. `agent_id` defaults to the agent of the calling session. `404 agent_not_found`."""
     session_id, owner_id, _email = principal
     session = chat_session_repo().get_session(session_id)
     agent = _target_agent(agent_id or str(getattr(session, "agent_id", None) or ""), owner_id)
@@ -893,7 +905,7 @@ def current_agent_settings(
         "agent_id": str(agent["id"]),
         "agent_name": agent.get("name"),
         "settings": settings,
-        "choices": _choices_for(agent, owner_id, request),
+        "choices": _choices_for(agent, owner_id, request, _human_turn(session_id, _owner(owner_id))),
     }
 
 
