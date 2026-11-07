@@ -34,3 +34,7 @@ test_content_chat.py::test_n07_mcp_offers_chat_attach_and_save:
   issue: TEAG-781
   note: no MCP tool for chat upload attach or session-file save
   match: 'N07: MCP must offer chat upload attach and session-file save'
+test_content_collections.py::test_near_limit_file_is_processed[png]:
+  issue: keboola/agnes-the-ai-analyst#6835
+  note: a near-limit image is sent to the vision model whole and refused for exceeding the provider request size
+  match: 'vision call failed, image not transcribed: .*request size \(\d+ bytes\) exceeds'

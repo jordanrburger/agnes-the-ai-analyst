@@ -210,8 +210,9 @@ export interface paths {
          *     The ``anthropic_api_key`` slot probes whatever the LLM provider/auth mode
          *     actually uses: the static key in ``api_key`` mode, the workload-identity
          *     federation (mint a token + confirm the API accepts it) in
-         *     ``workload_identity`` mode, or Google ADC + a Vertex completion when
-         *     ``chat.llm.provider`` is ``vertex`` — so the admin "test connection"
+         *     ``workload_identity`` mode, Google ADC + a Vertex completion when
+         *     ``chat.llm.provider`` is ``vertex``, or a completion through the chat LLM
+         *     gateway with its vault key when it is ``gateway`` — so the admin "test connection"
          *     surface works in every mode. The slot name stays ``anthropic_api_key``
          *     for UI compatibility; the detail string identifies which probe ran.
          *
@@ -1130,6 +1131,37 @@ export interface paths {
          */
         post: operations["admin_transfer_agent_api_admin_agents__agent_id__transfer_ownership_post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/ai/chat-gateway/key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Chat Gateway Key Status
+         * @description Whether chat's LLM gateway (`chat.llm.provider: gateway`) has its key saved, and whether the configuration
+         *     uses the gateway. Only while the chat_llm_gateway switch is on.
+         */
+        get: operations["chat_gateway_key_status_api_admin_ai_chat_gateway_key_get"];
+        /**
+         * Set Chat Gateway Key
+         * @description Store the key chat sends to its LLM gateway. Chat uses it on its next call, and no other AI provider ever
+         *     does. Only while the chat_llm_gateway switch is on.
+         */
+        put: operations["set_chat_gateway_key_api_admin_ai_chat_gateway_key_put"];
+        post?: never;
+        /**
+         * Remove Chat Gateway Key
+         * @description Remove the chat gateway's key. Chat on the gateway fails until a key is set again; it never falls back to
+         *     another key. Only while the chat_llm_gateway switch is on.
+         */
+        delete: operations["remove_chat_gateway_key_api_admin_ai_chat_gateway_key_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -30305,9 +30337,49 @@ export interface paths {
         put?: never;
         /**
          * Change Agent Settings
-         * @description Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`) and `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`). `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action). Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`.
+         * @description Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `""` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field) and `paused`. A setting switched off on this instance is returned in `ignored`. `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit or another sandbox) and pausing the agent of the calling session. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`.
          */
         post: operations["change_agent_settings_api_v1_agent_settings_changes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-settings-changes/current": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Current Agent Settings
+         * @description Every setting `POST /api/v1/agent-settings-changes` can change, as the agent the person owns has it now (`settings`), and the values each one accepts (`choices`): the grant keys for `unattended_tools`, the tools and their arguments for `action_policy`, the groups for `sharing`, the bounds for `execution_profile`. The person's own knowledge and groups (`choices.knowledge`, `choices.sharing`) are listed only in their live turn. Settings switched off on this instance are left out. `agent_id` defaults to the agent of the calling session. `404 agent_not_found`.
+         */
+        get: operations["current_agent_settings_api_v1_agent_settings_changes_current_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-settings-changes/secret-card": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Secret Card
+         * @description A card for the person's chat that opens a secure form for one of the agent's secrets, so the secret never passes through the chat: `connection` (the agent's own token for the MCP source `ref`), `git` (a Git token for host `ref`, default `github.com`), `agent_token` (a new agent token, shown once) or `trigger_secret` (a new secret for the trigger named `ref`, shown once). The person types or reads the secret in the form in their browser. `agent_id` defaults to the agent of the calling session. `404 agent_not_found`, `404 mcp_source_not_found`, `404 trigger_not_found`, `422 unknown_secret_kind`, `422 unknown_git_host`.
+         */
+        get: operations["secret_card_api_v1_agent_settings_changes_secret_card_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -30345,7 +30417,7 @@ export interface paths {
         put?: never;
         /**
          * Confirm Settings Change
-         * @description Apply a proposed settings change, from the owner's own browser session. `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired.
+         * @description Apply a proposed settings change, from the owner's own browser session. `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy.
          */
         post: operations["confirm_settings_change_api_v1_agent_settings_changes__change_id__confirm_post"];
         delete?: never;
@@ -30385,7 +30457,7 @@ export interface paths {
         put?: never;
         /**
          * Undo Settings Change
-         * @description Undo an applied settings change from the owner's browser: the changed fields return to their values before it. `409 changed_since` when one of them was changed again afterwards, `409 change_not_applied` for a change that is pending, declined or already undone.
+         * @description Undo an applied settings change from the owner's browser: the changed fields return to their values before it. `409 changed_since` when one of them was changed again afterwards, `409 change_not_applied` for a change that is pending, declined or already undone, `409 change_not_undoable` for a copy, a template or a delete.
          */
         post: operations["undo_settings_change_api_v1_agent_settings_changes__change_id__undo_post"];
         delete?: never;
@@ -30405,7 +30477,7 @@ export interface paths {
         put?: never;
         /**
          * Undo Settings Change In Chat
-         * @description Undo an applied settings change from the owner's live chat, when the person asks for it in this turn: the changed fields return to their values before it. `403 human_turn_required` from a scheduled, triggered or delegated run; `409 changed_since`, `409 change_not_applied`.
+         * @description Undo an applied settings change from the owner's live chat, when the person asks for it in this turn: the changed fields return to their values before it. `403 human_turn_required` from a scheduled, triggered or delegated run; `409 changed_since`, `409 change_not_applied`, `409 change_not_undoable`; `409 undo_on_card` when going back would widen what the agent may do (the person undoes it on the change's card).
          */
         post: operations["undo_settings_change_in_chat_api_v1_agent_settings_changes__change_id__undo_in_chat_post"];
         delete?: never;
@@ -41366,8 +41438,20 @@ export interface components {
             ignored: string[];
             /** Origin */
             origin: string;
+            /** Reason */
+            reason?: string | null;
+            /**
+             * Revealed
+             * @default []
+             */
+            revealed: components["schemas"]["RevealedItem"][];
             /** Status */
             status: string;
+            /**
+             * Undoable
+             * @default true
+             */
+            undoable: boolean;
         };
         /** AgentSettingsChangeRequest */
         AgentSettingsChangeRequest: {
@@ -41383,36 +41467,67 @@ export interface components {
                     [key: string]: unknown;
                 } | null;
             } | null;
+            /** Channels Allowed */
+            channels_allowed?: boolean | null;
             /** Check Before */
             check_before?: ("writes" | "outside" | "deletes" | "every_step") | null;
             /** Connections */
             connections?: string[] | null;
+            execution_profile?: components["schemas"]["ExecutionProfilePatch"] | null;
             /** Greeting */
             greeting?: string | null;
             /** Instructions */
             instructions?: string | null;
+            /** Instructions Artifact */
+            instructions_artifact?: string | null;
             /** Knowledge */
             knowledge?: string[] | null;
+            /** Lifecycle */
+            lifecycle?: ("duplicate" | "save_as_template" | "delete") | null;
+            /** My Approval Level */
+            my_approval_level?: string | null;
             /** Name */
             name?: string | null;
+            /** Paused */
+            paused?: boolean | null;
             /** Plugins */
             plugins?: string[] | null;
             /** Role */
             role?: string | null;
+            /** Run Review */
+            run_review?: string | null;
+            /** Runtime */
+            runtime?: string | null;
             /** Schedules */
             schedules?: components["schemas"]["AgentSettingsScheduleItem"][] | null;
+            /** Sharing */
+            sharing?: string[] | null;
             /** Sign In Modes */
             sign_in_modes?: {
                 [key: string]: string;
             } | null;
+            spending?: components["schemas"]["SpendingPatch"] | null;
+            /** Status */
+            status?: ("draft" | "ready") | null;
             /** Surfaces */
             surfaces?: {
                 [key: string]: boolean;
             } | null;
+            /** Template Description */
+            template_description?: string | null;
+            /** Template Name */
+            template_name?: string | null;
             /** Timezone */
             timezone?: string | null;
             /** Tone */
             tone?: string | null;
+            /** Triggers */
+            triggers?: {
+                [key: string]: components["schemas"]["TriggerPatch"] | null;
+            } | null;
+            /** Unattended Tools */
+            unattended_tools?: string[] | null;
+            voice?: components["schemas"]["VoicePatch"] | null;
         };
         /** AgentSettingsScheduleItem */
         AgentSettingsScheduleItem: {
@@ -41851,8 +41966,12 @@ export interface components {
             change?: string | null;
             /** Compare */
             compare?: string | null;
+            /** Data As Of */
+            data_as_of?: string | null;
             /** Filters */
             filters: components["schemas"]["CardFilter"][];
+            /** Headline */
+            headline?: string | null;
             /** Label */
             label: string;
             /** Period */
@@ -46350,6 +46469,11 @@ export interface components {
             /** What */
             what: string;
         };
+        /** CantHelp */
+        CantHelp: {
+            /** Reason */
+            reason: string;
+        };
         /** CaptureBody */
         CaptureBody: {
             /** Message Id */
@@ -47970,6 +48094,17 @@ export interface components {
             label: string;
             /** N */
             n: number;
+        };
+        /**
+         * ChatGatewayKeyStatus
+         * @description Whether chat's LLM gateway has its key saved, and whether `chat.llm.provider` is `gateway`. Never the key
+         *     itself.
+         */
+        ChatGatewayKeyStatus: {
+            /** Configured */
+            configured: boolean;
+            /** Set */
+            set: boolean;
         };
         /** ChatGenerationOut */
         ChatGenerationOut: {
@@ -51411,6 +51546,21 @@ export interface components {
             plugin_name: string;
             /** Version */
             version?: string | null;
+        };
+        /** CurrentAgentSettingsOut */
+        CurrentAgentSettingsOut: {
+            /** Agent Id */
+            agent_id: string;
+            /** Agent Name */
+            agent_name?: string | null;
+            /** Choices */
+            choices: {
+                [key: string]: unknown;
+            };
+            /** Settings */
+            settings: {
+                [key: string]: unknown;
+            };
         };
         /**
          * CurrentCallResponse
@@ -55245,6 +55395,21 @@ export interface components {
              */
             tool_timeout_s?: number | null;
         };
+        /** ExecutionProfilePatch */
+        ExecutionProfilePatch: {
+            /** Egress Allow */
+            egress_allow?: string[] | null;
+            /** Max Run Minutes */
+            max_run_minutes?: number | null;
+            /** Max Turns */
+            max_turns?: number | null;
+            /** Run Budget Usd */
+            run_budget_usd?: number | null;
+            /** Sandbox Template */
+            sandbox_template?: string | null;
+            /** Tool Timeout S */
+            tool_timeout_s?: number | null;
+        };
         /** ExecutionProfileResponse */
         ExecutionProfileResponse: {
             /** Agent Id */
@@ -56375,6 +56540,8 @@ export interface components {
         FeedbackBody: {
             /** Comment */
             comment?: string | null;
+            /** Reasons */
+            reasons?: ("wrong_number" | "wrong_data" | "misread_question" | "hard_to_read")[];
             /** Turn Id */
             turn_id: string;
             /**
@@ -56423,6 +56590,11 @@ export interface components {
             comment?: string | null;
             /** Id */
             id: string;
+            /**
+             * Reasons
+             * @default []
+             */
+            reasons: ("wrong_number" | "wrong_data" | "misread_question" | "hard_to_read")[];
             /** Turn Id */
             turn_id: string;
             /** Updated At */
@@ -65441,6 +65613,7 @@ export interface components {
         };
         /** MessageSources */
         MessageSources: {
+            cant_help?: components["schemas"]["CantHelp"] | null;
             card?: components["schemas"]["AnswerCard"] | null;
             /** Claims */
             claims: components["schemas"]["SourceClaim"][];
@@ -71749,6 +71922,15 @@ export interface components {
             /** Wallet Id */
             wallet_id?: string | null;
         };
+        /** RevealedItem */
+        RevealedItem: {
+            /** Label */
+            label: string;
+            /** Secret */
+            secret?: string | null;
+            /** Url */
+            url?: string | null;
+        };
         /**
          * RevisionDetail
          * @description One version of an agent's instructions, with its full text.
@@ -72897,6 +73079,8 @@ export interface components {
             cost_usd?: number | null;
             /** Duration Ms */
             duration_ms?: number | null;
+            /** End Reason */
+            end_reason?: ("not_started" | "waiting_for_input" | "cancelled" | "timed_out" | "budget_exhausted" | "max_turns" | "context_exhausted" | "error" | "output_truncated" | "refused" | "interrupted" | "background_wait" | "task_waiting" | "task_waited" | "completed" | "unknown") | null;
             /** Error Code */
             error_code?: string | null;
             /** Error Message */
@@ -73164,6 +73348,34 @@ export interface components {
             reason: string;
             /** Title */
             title: string;
+        };
+        /** SecretCardOut */
+        SecretCardOut: {
+            /** Agent Id */
+            agent_id: string;
+            /** Agent Name */
+            agent_name?: string | null;
+            /** Agent Slug */
+            agent_slug: string;
+            /** Binding */
+            binding?: string | null;
+            /** Kind */
+            kind: string;
+            /** Label */
+            label: string;
+            /** Ref */
+            ref: string;
+            /**
+             * Stored
+             * @default false
+             */
+            stored: boolean;
+            /** Trigger Id */
+            trigger_id?: string | null;
+        };
+        /** SecretCardResponse */
+        SecretCardResponse: {
+            secret_card: components["schemas"]["SecretCardOut"];
         };
         /** SecretValueBody */
         SecretValueBody: {
@@ -74703,7 +74915,7 @@ export interface components {
         ServerConfigUpdateRequest: {
             /**
              * Acknowledge Subprocessor
-             * @description Must be true to save named providers (ai.providers) whose company or host this instance does not use yet, each a new subprocessor for customer data (see 409 ai_provider_needs_acknowledgement)
+             * @description Must be true to save named providers (ai.providers) or a chat LLM gateway (chat.llm.gateway.base_url) whose company or host this instance does not use yet, each a new subprocessor for customer data (see 409 ai_provider_needs_acknowledgement)
              * @default false
              */
             acknowledge_subprocessor: boolean;
@@ -77720,6 +77932,24 @@ export interface components {
              * @enum {string}
              */
             type: "user" | "group";
+        };
+        /** SpendingPatch */
+        SpendingPatch: {
+            /** Amount Usd */
+            amount_usd?: string | null;
+            /** Expires In Days */
+            expires_in_days?: number | null;
+            /** Per Purchase Cap Usd */
+            per_purchase_cap_usd?: string | null;
+            /** Period */
+            period?: ("none" | "monthly") | null;
+            /**
+             * Revoke
+             * @default false
+             */
+            revoke: boolean;
+            /** Task */
+            task?: string | null;
         };
         /**
          * SplitApplyBody
@@ -80907,6 +81137,23 @@ export interface components {
             /** Verifier */
             verifier: string;
         };
+        /** TriggerPatch */
+        TriggerPatch: {
+            /** Enabled */
+            enabled?: boolean | null;
+            /** Event Filter */
+            event_filter?: string[] | null;
+            /** Payload Filter */
+            payload_filter?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Prompt Template */
+            prompt_template?: string | null;
+            /** Rate Limit Per Hour */
+            rate_limit_per_hour?: number | null;
+            /** Verifier */
+            verifier?: string | null;
+        };
         /**
          * TriggerSyncResponse
          * @description ``POST /api/sync/trigger``'s success shape (a new job was enqueued).
@@ -82277,6 +82524,19 @@ export interface components {
             max_concurrent_calls: number;
             /** Monthly Minutes */
             monthly_minutes: number;
+        };
+        /** VoicePatch */
+        VoicePatch: {
+            /** Enabled */
+            enabled?: boolean | null;
+            /** Language Hint */
+            language_hint?: string | null;
+            /** Require Pin */
+            require_pin?: boolean | null;
+            /** Twilio Number */
+            twilio_number?: string | null;
+            /** Voice Name */
+            voice_name?: string | null;
         };
         /** VoiceSecretBody */
         VoiceSecretBody: {
@@ -86486,6 +86746,141 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AdminAgentTransferred"];
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    chat_gateway_key_status_api_admin_ai_chat_gateway_key_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatGatewayKeyStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_chat_gateway_key_api_admin_ai_chat_gateway_key_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiKeyBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_chat_gateway_key_api_admin_ai_chat_gateway_key_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {
@@ -148412,6 +148807,102 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentSettingsChangeOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    current_agent_settings_api_v1_agent_settings_changes_current_get: {
+        parameters: {
+            query?: {
+                agent_id?: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CurrentAgentSettingsOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    secret_card_api_v1_agent_settings_changes_secret_card_get: {
+        parameters: {
+            query: {
+                kind: string;
+                ref?: string;
+                agent_id?: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecretCardResponse"];
                 };
             };
             /** @description Not authenticated */

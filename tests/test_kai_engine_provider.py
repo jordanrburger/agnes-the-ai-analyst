@@ -4067,6 +4067,49 @@ def test_a_plan_exit_card_carries_the_plan_and_is_never_remembered():
     asyncio.run(_run())
 
 
+@pytest.mark.parametrize(
+    ("tool", "expected_reason"),
+    [("ExitPlanMode", True), ("mcp__agnes__send_email", False)],
+)
+def test_a_change_rides_a_denied_plan_and_nothing_else(tool, expected_reason):
+    async def _run():
+        engine = FakeEngine()
+        gate = asyncio.Event()
+        engine.turns = [
+            {
+                "pre": [
+                    {
+                        "type": "tool-input-available",
+                        "toolCallId": "call-1",
+                        "toolName": tool,
+                        "input": {"plan": "1. Do it"},
+                    },
+                    {"type": "tool-approval-request", "toolCallId": "call-1"},
+                ],
+                "gate": gate,
+                "post": [{"type": "finish"}],
+            }
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        while json.loads(await handle.stdout.readline()).get("type") != "approval_request":
+            pass
+        await _send(
+            handle,
+            {"type": "approval_decision", "request_id": "call-1", "decision": "deny", "change": "skip step 3"},
+        )
+        await _until(lambda: engine.approvals)
+        gate.set()
+        await _drain_until_done(handle)
+        await handle.kill()
+        body = engine.approvals[0]
+        assert body["approved"] is False
+        assert ("skip step 3" in body.get("reason", "")) is expected_reason
+
+    asyncio.run(_run())
+
+
 def test_an_over_long_plan_is_refused_upstream_and_never_shown_truncated():
     """The engine holds the WHOLE plan the moment it asks, so a card showing
     the part that fit would have the user approve steps they never saw,

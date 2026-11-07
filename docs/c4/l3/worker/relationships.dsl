@@ -52,6 +52,7 @@ wkProductJobs -> gwAgentRuns "Agent job turns, the agent-job sweep and bounded h
 wkProductJobs -> slack "Direct message with a conversation title and link for an unattended agent post" "HTTPS"
 
 wkPersonalAgent -> anthropic "Wake tool loop on Claude with SDK retries off" "HTTPS"
+wkPersonalAgent -> llmGateway "Wake tool loop when chat runs on a gateway" "HTTPS"
 wkPersonalAgent -> vertex "Wake tool loop on Claude on Vertex with application default credentials" "HTTPS"
 wkPersonalAgent -> apiLlmObservability "One trace per wake model call" "in-process"
 wkPersonalAgent -> apiArtifactsService "Reads the event feed and artifact text, diffs, comments and versions as the owner without admin rights" "in-process"

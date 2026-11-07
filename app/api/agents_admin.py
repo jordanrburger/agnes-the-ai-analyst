@@ -2049,18 +2049,7 @@ class ActionToolsResponse(BaseModel):
     tools: list[ActionToolOut]
 
 
-@router.get("/{agent_id}/action-tools", response_model=ActionToolsResponse)
-def list_agent_action_tools(
-    agent_id: str,
-    user: Annotated[dict, Depends(require_session_or_user_pat())],
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """MCP tools this agent can reach, with their input schemas, for building
-    its action policy. Whoever may edit the agent; the list is the agent's own
-    reach (its owner's grants narrowed to its connections), never wider."""
-    if not use_pg():
-        raise RequiresPostgresBackend("agent action policies")
-    agent = _load_agent(agent_id, user, conn, require_owner=True)
+def action_tools_of(agent: dict[str, Any]) -> list[dict[str, Any]]:
     from app.api.agent_tool_approvals import _reachable_passthrough_tools
     from app.api.mcp_policy import uses_personal_login
     from src.wallet.access_classify import without_purchased
@@ -2086,7 +2075,22 @@ def list_agent_action_tools(
             }
         )
     tools.sort(key=lambda t: (t["source_name"], t["name"]))
-    return {"tools": tools}
+    return tools
+
+
+@router.get("/{agent_id}/action-tools", response_model=ActionToolsResponse)
+def list_agent_action_tools(
+    agent_id: str,
+    user: Annotated[dict, Depends(require_session_or_user_pat())],
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """MCP tools this agent can reach, with their input schemas, for building
+    its action policy. Whoever may edit the agent; the list is the agent's own
+    reach (its owner's grants narrowed to its connections), never wider."""
+    if not use_pg():
+        raise RequiresPostgresBackend("agent action policies")
+    agent = _load_agent(agent_id, user, conn, require_owner=True)
+    return {"tools": action_tools_of(agent)}
 
 
 @router.put("/{agent_id}")

@@ -349,6 +349,42 @@ FIELDS: dict[str, _Field] = {
         "help": "Skills people added from the Store show up in chat's / menu.",
         "control": "toggle",
     },
+    "chat.llm.provider": {
+        "label": "Where chat's model calls go",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "The AI platform chat sends its model calls to. A gateway is one your organization runs, such as a "
+        "LiteLLM proxy; nothing then goes to the AI company directly. Choosing a gateway your instance does not use "
+        "yet asks you to confirm it as a new subprocessor. Applies after a restart.",
+        "control": "radio",
+        "option_labels": {
+            "anthropic": ["Anthropic", "The Anthropic API, with the chat key"],
+            "vertex": ["Google Vertex AI", "Claude in your Google Cloud project, set up on the server"],
+            "gateway": ["Your LLM gateway", "The gateway address below, with the gateway's own key"],
+        },
+    },
+    "chat.llm.gateway.base_url": {
+        "label": "LLM gateway address",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "The address chat sends its model calls to when they go to your LLM gateway, the part before "
+        "/v1/messages, for example https://llm-gateway.example.com. Whoever runs the server must allow its host. "
+        "Add the gateway's key on the Chat key card.",
+        "control": "text",
+    },
+    "features.chat_llm_gateway_enabled": {
+        "label": "Chat through your LLM gateway",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Lets chat send its model calls to an LLM gateway your organization runs, such as a LiteLLM proxy, "
+        "instead of the AI company: set chat.llm.provider to gateway and chat.llm.gateway.base_url, and store the "
+        "gateway's key with agnes admin ai-key set --chat-gateway. Whoever runs the server must allow the gateway's "
+        "address. Off by default.",
+        "control": "toggle",
+    },
     "chat.vertex_background_model": {
         "label": "Model for chat background work on Vertex AI",
         "area": "chat",
@@ -3233,6 +3269,16 @@ FIELDS: dict[str, _Field] = {
         "without Agents use it in the Library. Off, an Optional grant to Everyone waits for each person to add it.",
         "control": "toggle",
     },
+    "features.slack_rich_replies": {
+        "label": "Rich replies in Slack",
+        "area": "integrations",
+        "group": "Slack",
+        "tier": "advanced",
+        "help": "Agnes answers in Slack as native cards with fields, a searchable data table, charts as images and "
+        "the suggested next steps as buttons, and updates the reply while the agent writes it. Chart images need "
+        "the files:write scope; without it charts stay Slack's own. Off, each reply is posted once as plain text.",
+        "control": "toggle",
+    },
     "features.activity_skills": {
         "label": "Show skills on the leaderboard",
         "area": "privacy",
@@ -3994,7 +4040,9 @@ FIELDS: dict[str, _Field] = {
         "group": "Chat",
         "tier": "advanced",
         "help": "A question or approval card in chat takes the keyboard while it is open: number keys choose, Enter "
-        "continues and Esc skips the question or denies the action. Off by default.",
+        "continues and Esc skips the question or denies the action. The agent also asks only when the answer "
+        "changes the result, offers at most three described options, and keeps plans to five steps with a time "
+        "estimate. A saved workspace prompt is unaffected. Off by default.",
         "control": "toggle",
     },
     "features.plain_approval_cards": {
@@ -6352,6 +6400,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     ),
     (("chat.pdf_conversion.",), {"key": "features.chat_pdf_conversion", "values": [True]}),
     (("ai.fallbacks", "ai.prices", "ai.providers"), {"key": "features.llm_model_routing_enabled", "values": [True]}),
+    (("chat.llm.",), {"key": "features.chat_llm_gateway_enabled", "values": [True]}),
     (("chat.tool_search_always_load",), {"key": "features.chat_tool_search", "values": [True]}),
     (
         ("agents.agent_run_cancel_lock_timeout_ms", "agents.agent_run_cancel_teardown_deadline_seconds"),

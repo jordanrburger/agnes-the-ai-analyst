@@ -1,6 +1,6 @@
 import { AnswerSummary, QuestionBlock, type QuestionAnswers } from '@keboola/design'
 import type { QuestionCard, QuestionDecision } from './model'
-import { QuickQuestionBlock } from './QuickQuestionBlock'
+import { QuickClarifyCard } from './QuickClarifyCard'
 import {
   answersFrom,
   QUESTION_RECORD,
@@ -63,22 +63,25 @@ export const QuestionDecisionView = ({
   const dismiss = () => {
     if (!card.sending) onDismiss()
   }
+  if (quick) {
+    return (
+      <section aria-label={`${title}: ${first.question}`} className="tailwindcss-preflight">
+        <QuickClarifyCard
+          title={title}
+          steps={[first, ...rest]}
+          sending={card.sending}
+          onSubmit={submit}
+        />
+      </section>
+    )
+  }
   return (
     <section
       aria-label={`${title}: ${first.question}`}
       className="tailwindcss-preflight tw:flex tw:flex-col tw:gap-1"
     >
       <p className="tw:m-0 tw:text-sm tw:font-medium">{title}</p>
-      {quick ? (
-        <QuickQuestionBlock
-          steps={[first, ...rest]}
-          sending={card.sending}
-          onSubmit={submit}
-          onSkipAll={dismiss}
-        />
-      ) : (
-        <QuestionBlock steps={[first, ...rest]} showSkip onSubmit={submit} onClose={dismiss} />
-      )}
+      <QuestionBlock steps={[first, ...rest]} showSkip onSubmit={submit} onClose={dismiss} />
     </section>
   )
 }

@@ -417,6 +417,10 @@ backoff, not a fixed delay.
 
 ## What an answer shows you
 
+### An answer with one number
+
+Where your administrator has turned on the answer card, an answer whose result is one number shows it as a card: the answer in one sentence, the number as a tile with its period and how it changed against the comparison, the bullets that explain it, and **Based on**: the period, the comparison, each filter and when the data was last refreshed. A filter the agent chose on its own judgment, rather than one your question asked for, gets its own chip ("{{ brand }} chose: …"), so you can see what to correct. Where it came from stays in the **Sources** row, and a bullet that rests on one source ends in a link to it; select it to read that source beside the conversation. A table, a breakdown, a trend or an answer without a figure stays ordinary text.
+
 ### What the answer rests on
 
 When an answer used data, a **Sources** row under it lists what it rested on: a chip for every table it queried, every metric definition it read and every document its searches found, together with the sources the answer names itself. A chip that nothing in the turn actually touched is marked unverified. Select a chip to read what it is beside the conversation.
@@ -724,6 +728,29 @@ questions there too:
    the answer. When a channel is connected to an agent, the agent answers,
    using your own access; each person who mentions it in a thread gets their
    own conversation with it.
+
+### Answers as cards in Slack
+
+Where your admin turned on rich replies in Slack, an answer arrives as a
+card instead of plain text, and it fills in while {{ brand }} writes it:
+
+- Headings, bold text and links look the way they do on the web.
+- A list of values, such as "**Total:** 1.2M", shows as labelled fields.
+- The first table of an answer is a Slack data table you can search, page
+  through and open full size. Links in it stay clickable, a signed change
+  such as "+12 %" shows as a green or red chip, and a short repeated value
+  such as a region shows as a tag. Further tables appear as aligned text, and
+  a table over 200 rows or 20 columns says how much more is in the web chat.
+- A chart shows as a picture: bars for a ranking, a line or area for a trend,
+  a ring for shares, with the chart's title above it. While the answer is
+  still being written you see Slack's own chart in its place. Where the
+  Slack app cannot upload images, the chart stays Slack's own chart. Open the
+  conversation on the web for the interactive chart.
+- Only the final answer is shown in the card. What {{ brand }} wrote while it
+  was still looking things up is in the web chat.
+- The suggested next steps are buttons. Clicking one sends that step as your
+  next message, in the same conversation. Only the person whose conversation
+  it is can use them.
 
 Slack conversations appear in [Chats](/chats), labelled **Slack DM** or
 **Slack thread**. Some things — approving an action, for example — need the

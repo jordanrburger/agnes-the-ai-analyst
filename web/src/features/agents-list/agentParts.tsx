@@ -115,8 +115,8 @@ export function scheduleOutcome(schedule: ScheduleRow): {
     }
   }
   return {
-    main: <b>{runLabel(last.status)}</b>,
-    tone: runStatus(last.status).tone,
+    main: <b>{runLabel(last.status, null, last.end_reason)}</b>,
+    tone: runStatus(last.status, null, last.end_reason).tone,
     detail: last.started_at ? relativeAgo(last.started_at) : undefined,
   }
 }

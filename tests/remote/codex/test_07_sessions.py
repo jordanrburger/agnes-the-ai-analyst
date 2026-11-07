@@ -17,6 +17,7 @@ from tests.remote.codex._sessions import (
     calls_since,
     clean_uploads_after,
     column,
+    command_of,
     global_enable,
     ledger_counts,
     ledger_rows,
@@ -37,6 +38,21 @@ from tests.remote.codex._sessions import (
 )
 
 pytestmark = [pytest.mark.remote, pytest.mark.codex, pytest.mark.codex_area(7)]
+
+
+def _hook_started_update(driver, start: int) -> bool:
+    calls = driver.invocations()[start:]
+    hook_at = next(
+        (i for i, c in enumerate(calls) if command_of(c.get("args") or [])[:2] == ["hook", "session-start"]), None
+    )
+    if hook_at is None:
+        return False
+    return any(
+        command_of(c.get("args") or [])[:1] == ["update"]
+        and ("hook" in (c.get("parent") or "") or (c.get("args") or [])[:1] == ["--profile"])
+        for c in calls[hook_at + 1 :]
+    )
+
 
 PERSONA = "analyst_a"
 
@@ -84,7 +100,7 @@ def test_update_session_start_and_enable_upload_nothing(session_ws, client, remo
     enable = global_enable(driver)
     hook = driver.agnes("hook", "session-start", "--client", "codex", cwd=ws, timeout=120)
     hook_update = wait_for(
-        lambda: any("hook" in (c.get("parent") or "") for c in calls_since(driver, start, "update")),
+        lambda: _hook_started_update(driver, start),
         120,
         remote_config.poll_interval_s,
     )

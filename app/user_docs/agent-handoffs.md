@@ -1,6 +1,6 @@
 ---
 title: When your agent hands work to another of your agents
-summary: Your agent can give a job to another of your agents and carry on; the result comes back into the same conversation.
+summary: Your agent can give a job to another of your agents and carry on; the result comes back into the conversation, or from an ordinary chat into your conversation with that agent.
 section: Building with Agnes
 order: 16
 requires: agent_handoffs
@@ -8,13 +8,14 @@ requires: agent_handoffs
 
 ## What it is
 
-You can ask one of your agents to have another of your agents do something, for example "ask my data agent to prepare the weekly numbers". Your agent hands the job over and carries on with you. The other agent works on it in the background, with your access, as if you had asked it yourself. When it is done, its result appears in the conversation where you asked, introduced as "Data agent finished what I handed it". You do not need to remind anyone or check back.
+You can ask one of your agents to have another of your agents do something, for example "ask my data agent to prepare the weekly numbers". Your agent hands the job over and carries on with you. The other agent works on it in the background, with your access, as if you had asked it yourself. When it is done, its result appears in the conversation where you asked, introduced as "Data agent finished what I handed it". If you asked in an ordinary chat, it appears in your conversation with the agent that handed it on, and your agent links you there. You do not need to remind anyone or check back.
 
 Without agent chains this works only between your own agents; with them, also with agents someone shared with you (see below). A question to another person's agent goes through an Agent Channel instead; see [When your agent asks someone else's agent](/documentation/agent-exchanges).
 
 ## Where you see it
 
 - **In your conversation:** right after the handoff your agent says which agent got the job. When it is done, the result is posted there. If it could not be done, you see that too.
+- **From an ordinary chat:** the result, and the card that asks you to allow a new pair of agents, go to your conversation with the agent that handed the work on. Your agent tells you so in the chat, with a link to that conversation.
 - **When your agent works on its own** (a routine or a task): the task waits for the other agent and continues by itself once the result is in. Meanwhile its run shows **Waiting** on the Agents page.
 - **From a team channel:** only you can ask your agent to hand work to your other agents. If someone else in the channel asks, your agent says it cannot, and the result of a handoff you started there goes to your private conversation with your agent, not to the channel.
 
