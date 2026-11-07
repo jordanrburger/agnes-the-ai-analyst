@@ -595,6 +595,10 @@ POSTURE: dict[str, str] = {
     "POST /api/v1/agents/{agent_id}/memories/{memory_id}/promotion-draft": "agent.memory.promotion_draft",
     "POST /api/v1/agents": "agent.create",
     "POST /api/v1/conversational-agents": "agent.create",
+    "PUT /api/v1/chat-connections/{source_id}/agent": "agent.update",
+    "DELETE /api/v1/chat-connections/{source_id}/agent": "agent.update",
+    "POST /api/v1/connection-access-requests": "connection.access_request.create",
+    "PATCH /api/admin/connection-access-requests/{request_id}": "connection.access_request.decide",
     "POST /api/v1/agents/{agent_id}/duplicate": "agent.duplicate",
     "POST /api/v1/agents/{agent_id}/template": "agent.save_template",
     "PATCH /api/v1/agent-templates/{template_id}": "agent_template.edit",
@@ -2374,6 +2378,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/settings": "exempt:self",
     # -- app.api.share_requests_admin --
     "GET /api/admin/share-requests": "exempt:ui_support",
+    "GET /api/v1/chat-connections": "exempt:self",
+    "GET /api/v1/chat-connections/card": "exempt:self",
     # -- app.api.sharing --
     "GET /api/sharing/groups": "exempt:ui_support",
     "GET /api/sharing/{resource_type}/{resource_id}": "exempt:ui_support",
@@ -3612,6 +3618,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "agent_schedules": "exempt:self",
     "agent_schedule_propose": "agent_schedule_proposals.create",
     "create_agent_from_conversation": "agent.create",
+    "connections_list": "exempt:self",
+    "connection_offer": "exempt:self",
     "agent_schedule_list": "exempt:self",
     "data_apps_list": "exempt:ui_support",
     "data_app_get": "exempt:ui_support",

@@ -265,9 +265,10 @@ def decide_connection_access_request(
         raise _err("connection_access_request_not_found", 404)
     log_safe(
         user_id=str(user["id"]),
-        action=f"connection.access_request.{'approve' if status == 'approved' else 'decline'}",
+        action="connection.access_request.decide",
         resource=request_id,
         params={
+            "decision": status,
             "source_id": pending["source_id"],
             "requested_by": pending["requested_by"],
             "group_id": decided.get("granted_group_id"),

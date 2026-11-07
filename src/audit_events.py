@@ -2615,6 +2615,16 @@ CATALOG: dict[str, AuditEvent] = {
     "settings.dataset_update": AuditEvent(
         "settings.dataset_update", "mutation", "A caller's default dataset preference was updated."
     ),
+    "connection.access_request.create": AuditEvent(
+        "connection.access_request.create",
+        "mutation",
+        "A person asked the admins for access to a registered connection.",
+    ),
+    "connection.access_request.decide": AuditEvent(
+        "connection.access_request.decide",
+        "mutation",
+        "An admin approved or declined a request for access to a connection.",
+    ),
     "share_request.decide": AuditEvent(
         "share_request.decide", "mutation", "An admin approved or denied a pending share request."
     ),

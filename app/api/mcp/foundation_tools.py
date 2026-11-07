@@ -976,6 +976,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "my_schedule_delete",
     "my_task_start",
     "create_agent_from_conversation",
+    "connections_list",
+    "connection_offer",
     "my_settings_get",
     "my_settings_update",
     "my_settings_undo",
@@ -2295,7 +2297,7 @@ def feature_hidden_tool_names() -> frozenset[str]:
     from src.agent_chat_setup.switch import available as agent_chat_setup_available
 
     if not agent_chat_setup_available():
-        hidden.add("create_agent_from_conversation")
+        hidden.update(("create_agent_from_conversation", "connections_list", "connection_offer"))
     try:
         from src.agent_exchanges.settings import enabled as agent_exchanges_enabled
 
@@ -4771,6 +4773,50 @@ def register_foundation_tools(
         detail = data.get("detail") if isinstance(data, dict) else None
         reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
         return {"status": "denied", "reason": reason or f"http_{status}", "detail": detail}
+
+    @tool(read_only=True)
+    async def connections_list() -> dict:
+        """List the connections (Gmail, Slack, a database and other services an admin registered in Agnes) the person
+        in this chat could use, with each one's `state` for them and whether this agent already uses it (`attached`).
+
+        `state`: `connected` (works now), `sign_in_needed` (they may use it but have not signed in), `no_access`
+        (registered, but an admin limited it to other groups) or `requested` (their request waits for an admin).
+        A service missing from the list is not registered in Agnes; only an admin can add it (`can_register`).
+        Call it when a task needs a service and you are not sure it is connected; then offer the right next step
+        with `connection_offer`. Free and read-only.
+
+        Mirrors ``GET /api/v1/chat-connections``.
+        """
+        status, data = await _wallet_call("GET", "/api/v1/chat-connections")
+        if status == 200:
+            return data
+        detail = data.get("detail") if isinstance(data, dict) else None
+        reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
+        return {"status": "denied", "reason": reason or f"http_{status}"}
+
+    @tool(read_only=True)
+    async def connection_offer(source_id: str = "", service: str = "") -> dict:
+        """Show the person a card in this chat that gets them a connection the task needs, in one click.
+
+        Pass `source_id` from `connections_list`, or the service's name as `service` (for example "Gmail") when it
+        may not be registered. The card fits the case: "Connect X" signs them in and brings them back to this chat,
+        and this agent then uses it at once; "Use X in this agent" when they are signed in already; "Ask an admin
+        for access to X" when an admin limited it to other groups (one click files the request, the admin approves
+        it in their Inbox); and for a service nobody registered, a note that only an admin can add it, with a link
+        for an admin. Call it instead of telling the person to go to a settings page. In your reply, say in one
+        short sentence what the card does; never repeat its link.
+
+        Mirrors ``GET /api/v1/chat-connections/card``.
+        """
+        if not source_id.strip() and not service.strip():
+            return {"status": "denied", "reason": "source_or_service_required"}
+        params = {"source_id": source_id.strip(), "service": service.strip()}
+        status, data = await _wallet_call("GET", "/api/v1/chat-connections/card", params=params)
+        if status == 200:
+            return {"status": "shown", "connection_card": data}
+        detail = data.get("detail") if isinstance(data, dict) else None
+        reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
+        return {"status": "denied", "reason": reason or f"http_{status}"}
 
     @tool(read_only=True)
     async def my_settings_get() -> dict:
