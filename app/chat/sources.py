@@ -297,8 +297,8 @@ def normalize_origin(raw: str | None) -> str | None:
     return _ORIGIN_ALIASES.get(key)
 
 
-def is_assumption_line(text: str) -> bool:
-    return any(claim.kind == "assumption" for claim in parse_claims(text.replace("`", "")))
+def is_claim_source(text: str) -> bool:
+    return bool(parse_claims(text.replace("`", "")))
 
 
 def _split_assumption(ref: str) -> tuple[str, str | None, str | None]:
@@ -690,8 +690,13 @@ def verdict(
     tool_results: Iterable[Any] | None = None,
     *,
     chat_id: Any = None,
+    checked: bool = True,
 ) -> SourcesVerdict:
     """The whole pass: parse the block, check what can be checked.
+
+    ``checked=False`` leaves every claim unverified-by-design (``verified``
+    None): a message another run posted carries none of that run's tool calls,
+    so there is nothing to check its claims against.
 
     An answer with no block yields `declared=False` and no claims — which the
     UI renders only when the turn looks like it reported something (see
@@ -701,4 +706,7 @@ def verdict(
     body = extract_block(content)
     if body is None:
         return SourcesVerdict(declared=False)
-    return SourcesVerdict(declared=True, claims=verify(parse_claims(body), tool_calls, tool_results, chat_id=chat_id))
+    claims = parse_claims(body)
+    if not checked:
+        return SourcesVerdict(declared=True, claims=claims)
+    return SourcesVerdict(declared=True, claims=verify(claims, tool_calls, tool_results, chat_id=chat_id))
