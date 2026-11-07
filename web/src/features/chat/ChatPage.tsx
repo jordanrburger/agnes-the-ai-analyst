@@ -1655,8 +1655,10 @@ export const ChatPage = ({
               intro={firstPromptsAgent.greeting?.trim() || firstPromptsAgent.role?.trim() || null}
               row={landing.view.starters}
               loading={landing.view.loading}
+              failure={landing.view.failed ? "Couldn't load the suggested questions." : null}
               disabled={readOnly || paused}
               onPick={pickStarter}
+              onRetry={landing.retry}
             />
           </div>
         ) : (

@@ -9,15 +9,19 @@ export const AgentFirstPrompts = ({
   intro,
   row,
   loading,
+  failure,
   disabled,
   onPick,
+  onRetry,
 }: {
   agentId: string
   intro: string | null
   row: StarterRow | null
   loading: boolean
+  failure: string | null
   disabled: boolean
   onPick: (starter: Starter) => void
+  onRetry: () => void
 }) => (
   <section
     aria-label="Start with this agent"
@@ -29,10 +33,10 @@ export const AgentFirstPrompts = ({
     <StarterList
       row={row && { ...row, starters: row.starters.slice(0, FIRST_PROMPT_LIMIT), note: null }}
       loading={loading}
-      failure={null}
+      failure={failure}
       disabled={disabled}
       onPick={onPick}
-      onRetry={null}
+      onRetry={onRetry}
     />
   </section>
 )
