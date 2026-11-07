@@ -8330,7 +8330,7 @@ class ChatManager:
                 live.turn_buffer.append(frame)
             elif ftype == "approval_resolved":
                 retired_request = live.pending_approvals.pop(frame.get("request_id"), None)
-                await self._note_critical_decision(live, frame)
+                live.critical_approvals.discard(frame.get("request_id"))
                 if is_action_mode_session(live) and frame.get("request_id"):
                     await asyncio.to_thread(
                         action_dispatch.note_runner_resolution,
@@ -10171,7 +10171,7 @@ class ChatManager:
                 # B5c: an AFFIRMATIVE continuation of a companion turn is
                 # gated like the turn itself; a deny always lands.
                 return Delivery(DeliveryOutcome.FAILED, "companion_access_revoked")
-            ok = await self._deliver_local_approval(live, request_id, decision)
+            ok = await self._deliver_person_decision(live, request_id, decision)
             return Delivery(DeliveryOutcome.ACCEPTED_LOCAL if ok else DeliveryOutcome.FAILED)
         # No local runner. Forward over the inbound control stream ONLY if
         # another gateway positively owns the session (mirror the kill/cancel
@@ -10954,13 +10954,14 @@ class ChatManager:
         if critical:
             live.critical_approvals.add(request_id)
 
-    async def _note_critical_decision(self, live: LiveSession, frame: dict) -> None:
-        request_id = frame.get("request_id")
-        if request_id not in live.critical_approvals:
-            return
-        live.critical_approvals.discard(request_id)
-        if frame.get("decision") in ("allow", "allow_session"):
+    async def _deliver_person_decision(self, live: LiveSession, request_id: str, decision: str) -> bool:
+        consents = request_id in live.critical_approvals and decision in ("allow", "allow_session")
+        if consents:
             await asyncio.to_thread(critical_actions.grant_person_ok, live.chat_id)
+        delivered = await self._deliver_local_approval(live, request_id, decision)
+        if consents and not delivered:
+            await asyncio.to_thread(critical_actions.revoke_person_ok, live.chat_id)
+        return delivered
 
     def _level_actor(self, live: LiveSession) -> str | None:
         return self._turn_actor_email(live, live.turn_sender_email)
@@ -11921,7 +11922,7 @@ class ChatManager:
                                     if fwd_decision == "deny" or await self._companion_continuation_allowed(
                                         live, str(entry.get("sender") or "") or None
                                     ):
-                                        await self._deliver_local_approval(
+                                        await self._deliver_person_decision(
                                             live, str(entry.get("request_id", "")), fwd_decision
                                         )
                                 except Exception:
