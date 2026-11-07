@@ -22,6 +22,7 @@ from scripts.bench_memory.cbb_agnes import Driver
 from scripts.bench_memory.cost import GenerationLedger
 from scripts.eval.a3r import evidence_block
 from scripts.eval.arms import AnthropicArm, ArmExecutionError, AskTimeLimit, ChatSurface
+from scripts.eval.card_format import CardAnswer, card_format, card_line
 from scripts.eval.company_build import BuildRefused, load_fixture, require_built_graph, require_graph_on
 from scripts.eval.extraction_score import score_extraction, score_markdown
 from scripts.eval.length import answer_length, length_line
@@ -207,6 +208,7 @@ class Case:
     audience: tuple[str, ...] = ()
     template: str | None = None
     source_docs: tuple[str, ...] = ()
+    figure: str | None = None
 
 
 @dataclass(frozen=True)
@@ -259,6 +261,7 @@ class CheckResult:
     graph_tool_use: dict[str, Any] | None = None
     extraction_score: dict[str, Any] | None = None
     answer_length: dict[str, Any] | None = None
+    card_format: dict[str, Any] | None = None
 
     def to_json(self) -> dict[str, Any]:
         return asdict(self)
@@ -377,6 +380,7 @@ def _case(row: Mapping[str, Any], path: Path) -> Case:
         audience=_audience(row.get("audience"), case_id),
         template=str(row["template"]) if row.get("template") else None,
         source_docs=_strings(row.get("source_docs"), "source_docs", case_id),
+        figure=str(row["figure"]) if row.get("figure") is not None else None,
     )
 
 
@@ -1449,6 +1453,7 @@ def summary_markdown(result: CheckResult) -> str:
         *([standing_line(result.test)] if result.test else []),
         *([graph_use_line(result.graph_tool_use)] if result.graph_tool_use else []),
         *([length_line(result.answer_length)] if result.answer_length else []),
+        *([card_line(result.card_format)] if result.card_format else []),
         f"- **Grounded:** {result.grounded}",
         (
             f"- **Answers:** {result.candidate_asked} candidate, {result.baseline_asked} baseline asked, "
@@ -1464,6 +1469,22 @@ def summary_markdown(result: CheckResult) -> str:
     if result.extraction_score:
         text += "\n" + score_markdown(result.extraction_score)
     return text
+
+
+def _card_answers(cases: Mapping[str, Case], answers: Iterable[Answer]) -> list[CardAnswer]:
+    return [
+        CardAnswer(cases[a.case_id].figure, a.answer, a.graded.passed if a.graded else None)
+        for a in answers
+        if not a.error and a.case_id in cases
+    ]
+
+
+def _card_block(
+    cases: Mapping[str, Case], baseline: Sequence[Answer], candidate: Sequence[Answer], *, drop_bar: float
+) -> dict[str, Any] | None:
+    if not any(c.figure for c in cases.values()):
+        return None
+    return card_format(_card_answers(cases, baseline), _card_answers(cases, candidate), drop_bar=drop_bar)
 
 
 def write_outputs(out: Path, result: CheckResult, answers: Sequence[Answer]) -> None:
@@ -1888,6 +1909,7 @@ def _run_check(
         answer_length=answer_length(
             (a.answer for a in baseline if not a.error), (a.answer for a in candidate if not a.error)
         ),
+        card_format=_card_block(cases, baseline, candidate, drop_bar=settings.drop_bar),
     )
     if request.out is not None:
         write_outputs(request.out, result, answers)
