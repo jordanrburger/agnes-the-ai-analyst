@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import functools
 import logging
 import math
 from pathlib import Path
 from xml.sax.saxutils import escape
+
+from PIL import ImageFont
 
 from app.chat.reply_cards import Chart
 
@@ -33,14 +36,12 @@ HBAR_MAX_ROWS = 20
 LINE_MAX_SERIES = len(SERIES)
 LINE_MAX_POINTS = 120
 SMOOTH_MAX_POINTS = 12
-AXIS_WIDTH = 1.1
-AXIS_BOLD_WIDTH = 1.2
 AXIS_LABEL_GAP = 16
 PIE_MAX_SLICES = len(SLICES)
 LABEL_MAX_CHARS = 26
 TITLE_MAX_CHARS = 60
 SUBTITLE_MAX_CHARS = 40
-CHAR_WIDTH = 0.52
+CHAR_WIDTH = 0.6
 
 
 def _clip(text: str, limit: int) -> str:
@@ -48,8 +49,20 @@ def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
-def _text_width(text: str, size: float) -> float:
-    return len(text) * size * CHAR_WIDTH
+@functools.lru_cache(maxsize=16)
+def _font(size: float, bold: bool) -> ImageFont.FreeTypeFont | None:
+    try:
+        return ImageFont.truetype(str(FONT_FILES[1 if bold else 0]), size)
+    except OSError:
+        logger.warning("chart font not loadable; estimating text widths", exc_info=True)
+        return None
+
+
+def _text_width(text: str, size: float, *, bold: bool = False) -> float:
+    font = _font(size, bold)
+    if font is None:
+        return len(text) * size * CHAR_WIDTH
+    return float(font.getlength(text))
 
 
 def compact_number(value: float, precision: int = 3) -> str:
@@ -151,7 +164,7 @@ def _smooth_path(xs: list[float], ys: list[float]) -> str:
 def _axis_label_boxes(xs: list[float], labels: list[str], recent_from: int) -> list[tuple[float | None, float, float]]:
     boxes: list[tuple[float, float]] = []
     for i, (x, label) in enumerate(zip(xs, labels)):
-        width = _text_width(label, 16) * (AXIS_BOLD_WIDTH if i >= recent_from else AXIS_WIDTH)
+        width = _text_width(label, 16, bold=i >= recent_from)
         start = min(max(x - width / 2, PAD), WIDTH - PAD - width)
         boxes.append((start, start + width))
     last = len(boxes) - 1
@@ -223,7 +236,7 @@ def _line_svg(chart: Chart) -> str | None:
         f'<circle cx="{xs[-1]:.1f}" cy="{end_y:.1f}" r="6" fill="{SERIES[0]}" stroke="{CARD}" stroke-width="3"/>'
     )
     callout = f"{_clip(chart.categories[-1], 16)} · {compact_number(lead.values[-1])}"
-    callout_width = _text_width(callout, 16) + 28
+    callout_width = _text_width(callout, 16, bold=True) + 28
     above = end_y - 52 >= top - 24
     bx = max(left, xs[-1] - callout_width - (14 if above else 20))
     by = end_y - 52 if above else end_y - 17
