@@ -23,6 +23,7 @@ from app.api.agent_settings_fields import (
     TriggerPatch,
     VoicePatch,
 )
+from app.api.agent_settings_policy import action_tool_choices, grant_key_name, policy_row
 from app.api.agent_topics import require_posting_session
 from app.auth.access import require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, get_current_user, require_human_credential, require_session_token
@@ -386,6 +387,9 @@ def _change_rows(values: dict[str, Any], before: dict[str, Any], names: dict[str
         elif field in SETTINGS:
             rows.extend(_setting_rows(field, old, new))
             continue
+        elif field == "action_policy":
+            rows.append(policy_row(LABELS[field], old, new))
+            continue
         elif field == "surfaces":
             row["before"], row["after"] = _surfaces_shown(old), _surfaces_shown(new)
         elif field == "sign_in_modes":
@@ -426,7 +430,7 @@ def _setting_rows(field: str, old: Any, new: Any) -> list[dict[str, Any]]:
     if field == "triggers":
         return _trigger_rows(old or {}, new or {})
     if setting.listed:
-        name = _group_name if field == "sharing" else str
+        name = {"sharing": _group_name, "unattended_tools": grant_key_name}.get(field, str)
         return [
             {
                 "field": field,
@@ -878,6 +882,7 @@ def _choices_for(agent: dict[str, Any], owner_id: str, request: Request, human: 
             {"key": item["key"], "label": item["label"], "source": item["source"]}
             for item in _available(agent, _instance_uses_engine(request, agent))
         ],
+        "action_policy": action_tool_choices(agent),
         "sharing": [{"id": t, "name": name} for t, name in (_share_targets(owner_id).items() if human else [])],
         "knowledge": [
             {"id": str(item["id"]), "name": item["name"], "kind": item["kind"]}
@@ -895,7 +900,7 @@ def current_agent_settings(
     agent_id: str = "",
     principal: tuple[str, str, str] = Depends(require_posting_session),
 ) -> dict:
-    """Every setting `POST /api/v1/agent-settings-changes` can change, as the agent the person owns has it now (`settings`), and the values each one accepts (`choices`): the grant keys for `unattended_tools`, the groups for `sharing`, the bounds for `execution_profile`. The person's own knowledge and groups (`choices.knowledge`, `choices.sharing`) are listed only in their live turn. Settings switched off on this instance are left out. `agent_id` defaults to the agent of the calling session. `404 agent_not_found`."""
+    """Every setting `POST /api/v1/agent-settings-changes` can change, as the agent the person owns has it now (`settings`), and the values each one accepts (`choices`): the grant keys for `unattended_tools`, the tools and their arguments for `action_policy`, the groups for `sharing`, the bounds for `execution_profile`. The person's own knowledge and groups (`choices.knowledge`, `choices.sharing`) are listed only in their live turn. Settings switched off on this instance are left out. `agent_id` defaults to the agent of the calling session. `404 agent_not_found`."""
     session_id, owner_id, _email = principal
     session = chat_session_repo().get_session(session_id)
     agent = _target_agent(agent_id or str(getattr(session, "agent_id", None) or ""), owner_id)

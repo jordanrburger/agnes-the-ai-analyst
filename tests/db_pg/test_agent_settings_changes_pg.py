@@ -192,3 +192,47 @@ def test_unattended_tools_change_only_in_the_owners_live_turn(settings_world):
     world = settings_world
     refused = _chat(world, _scheduled(world), "post", PATH, json={"patch": {"unattended_tools": ["agnes:query"]}})
     assert refused.status_code == 403 and refused.json()["detail"]["code"] == "human_turn_required"
+
+
+def _grant_tools(*tools):
+    from src.repositories import mcp_sources_repo, tool_registry_repo, user_groups_repo
+    from src.repositories.tool_registry import PASSTHROUGH
+
+    everyone = next(g for g in user_groups_repo().list_all() if g["name"] == "Everyone")
+    mcp_sources_repo().upsert(
+        id="src_deals", name="Deals", transport="http", url="https://deals.example.com/mcp", scope="per_user"
+    )
+    ids = []
+    for name, granted in tools:
+        tool_id = f"src_deals.{name}"
+        tool_registry_repo().upsert(
+            tool_id=tool_id,
+            source_id="src_deals",
+            original_name=name,
+            exposed_name=name,
+            mode=PASSTHROUGH,
+            description=name,
+            mutating=False,
+            read_only_hint=True,
+        )
+        if granted:
+            tool_registry_repo().add_grant(tool_id, everyone["id"])
+        ids.append(tool_id)
+    return ids
+
+
+def test_allowed_actions_come_from_the_tools_the_agent_reaches_and_wait_for_the_owner(settings_world):
+    from src.repositories import agent_action_policy_repo
+
+    world = settings_world
+    reachable, ungranted = _grant_tools(("list_deals", True), ("list_secrets", False))
+    session = _live_turn(world)
+    current = _chat(world, session, "get", f"{PATH}/current")
+    assert current.status_code == 200, current.text
+    offered = {tool["tool_id"]: tool["name"] for tool in current.json()["choices"]["action_policy"]}
+    assert offered.get(reachable) == "list_deals" and ungranted not in offered
+    asked = _chat(world, session, "post", PATH, json={"patch": {"action_policy": {reachable: {}}}})
+    assert asked.status_code == 201, asked.text
+    body = asked.json()
+    assert body["status"] == "pending" and body["changes"][0]["added"] == ["list_deals"]
+    assert not agent_action_policy_repo().policy_for_agent(world.agent_id)
