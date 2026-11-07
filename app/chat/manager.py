@@ -10988,7 +10988,12 @@ class ChatManager:
             return await self._deliver_local_approval(live, request_id, decision)
         decision = "allow" if decision == "allow_session" else decision
         async with live.critical_lock:
-            consents = by_person and decision == "allow" and request_id not in live.critical_consents
+            consents = (
+                by_person
+                and decision == "allow"
+                and request_id in live.critical_approvals
+                and request_id not in live.critical_consents
+            )
             if consents:
                 live.critical_consents.add(request_id)
                 await asyncio.to_thread(critical_actions.grant_person_ok, live.chat_id, str(_executing_turn_id(live)))
