@@ -145,19 +145,31 @@ admin_graph_app.add_typer(organisations_app, name="organisations")
 @organisations_app.command("review")
 def organisations_review(
     limit: int = typer.Option(200, "--limit", help="Show at most this many entries per list."),
+    plan_out: Optional[Path] = typer.Option(
+        None, "--plan-out", dir_okay=False, help="Write the proposed merges as a plan for `agnes admin graph merge`."
+    ),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ) -> None:
     """Show what the Entity List could not settle, and write nothing.
 
     A name that matches two or more rows links to neither: correct the rows, and the next sweep re-derives the
     links. An Organisation from other evidence whose name matches no row is a name seen but not on the list. One
-    that matches exactly one row is listed as a merge entry for `agnes admin graph merges apply`.
+    that matches exactly one row is proposed as a merge; `--plan-out` writes those as a plan to review and pass to
+    `agnes admin graph merge --plan`.
     """
     resp = api_get("/api/admin/graph/organisations/review", params={"limit": limit}, timeout=600.0)
     if resp.status_code != 200:
         typer.echo(render_error(resp.status_code, resp.json()), err=True)
         raise typer.Exit(1)
     data = resp.json()
+    if plan_out is not None:
+        plan = {
+            "merges": [
+                {"canonical_id": entry["canonical_id"], "merged": [{"id": entry["merged_id"], "allow_disjoint": True}]}
+                for entry in data["proposed_merges"]
+            ]
+        }
+        plan_out.write_text(json_lib.dumps(plan, indent=2) + "\n", encoding="utf-8")
     if as_json:
         typer.echo(json_lib.dumps(data, indent=2))
         return
