@@ -87,9 +87,10 @@ def _arguments(schema: Any) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for name, spec in (properties or {}).items():
         spec = spec if isinstance(spec, dict) else {}
-        values = _accepted_values(spec["enum"]) if isinstance(spec.get("enum"), list) else []
-        if values:
-            out[name] = values
+        if isinstance(spec.get("enum"), list):
+            values = _accepted_values(spec["enum"])
+            if values:
+                out[name] = values
         elif spec.get("type") in SCALAR_TYPES:
             out[name] = spec["type"]
     return out
