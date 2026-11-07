@@ -7153,6 +7153,22 @@
             ],
             "title": "Attention Reason"
           },
+          "awaits": {
+            "anyOf": [
+              {
+                "enum": [
+                  "answer",
+                  "approval"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What a running run waits for from the person in its conversation: an answer to its question or an OK for a tool. Null otherwise.",
+            "title": "Awaits"
+          },
           "can_cancel": {
             "default": false,
             "title": "Can Cancel",
@@ -7761,6 +7777,22 @@
               }
             ],
             "title": "Attention Reason"
+          },
+          "awaits": {
+            "anyOf": [
+              {
+                "enum": [
+                  "answer",
+                  "approval"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What a running run waits for from the person in its conversation: an answer to its question or an OK for a tool. Null otherwise.",
+            "title": "Awaits"
           },
           "can_cancel": {
             "default": false,
@@ -100475,6 +100507,22 @@
               }
             ],
             "title": "Attention Reason"
+          },
+          "awaits": {
+            "anyOf": [
+              {
+                "enum": [
+                  "answer",
+                  "approval"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What a running run waits for from the person in its conversation: an answer to its question or an OK for a tool. Null otherwise.",
+            "title": "Awaits"
           },
           "can_cancel": {
             "default": false,
