@@ -41851,6 +41851,8 @@ export interface components {
             change?: string | null;
             /** Compare */
             compare?: string | null;
+            /** Data As Of */
+            data_as_of?: string | null;
             /** Filters */
             filters: components["schemas"]["CardFilter"][];
             /** Label */

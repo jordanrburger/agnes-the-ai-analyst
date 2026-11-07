@@ -44,7 +44,11 @@ export const changesOf = (card: AnswerCardData): string[] =>
 export const deltaOf = (change: string | undefined): DeltaChipProps | undefined =>
   change ? { movement: movementOf(change), text: change } : undefined
 
-export const basedOnTags = (card: AnswerCardData, claims: readonly SourceClaim[]): CardTag[] => [
+export const basedOnTags = (
+  card: AnswerCardData,
+  claims: readonly SourceClaim[],
+  chooser: string,
+): CardTag[] => [
   ...claims
     .filter((claim) => claim.kind === 'metric')
     .map((claim) => ({ text: `Metric: ${claim.ref}`, chosen: false })),
@@ -52,7 +56,7 @@ export const basedOnTags = (card: AnswerCardData, claims: readonly SourceClaim[]
   ...(card.compare ? [{ text: `Compared with ${card.compare}`, chosen: false }] : []),
   ...card.filters.map((filter) =>
     filter.origin === 'judgment'
-      ? { text: `Agnes chose: ${filter.text}`, chosen: true }
+      ? { text: `${chooser} chose: ${filter.text}`, chosen: true }
       : { text: filter.text, chosen: false },
   ),
 ]

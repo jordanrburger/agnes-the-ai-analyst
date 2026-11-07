@@ -68,6 +68,11 @@ export interface components {
              * @default null
              */
             compare?: string | null;
+            /**
+             * Data As Of
+             * @default null
+             */
+            data_as_of?: string | null;
             /** Filters */
             filters: components["schemas"]["CardFilter"][];
             /** Label */

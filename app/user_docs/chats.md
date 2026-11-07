@@ -417,6 +417,10 @@ backoff, not a fixed delay.
 
 ## What an answer shows you
 
+### An answer with one number
+
+Where your administrator has turned on the answer card, an answer whose result is one number shows it as a card: the answer in one sentence, the number as a tile with its period and how it changed against the comparison, the bullets that explain it, and **Based on**: the metric, the period, the comparison, each filter and when the data was last refreshed. A filter {{ brand }} chose rather than you is highlighted as **Agnes chose**, so you can see what to correct. A table, a breakdown, a trend or an answer without a figure stays ordinary text.
+
 ### What the answer rests on
 
 When an answer used data, a **Sources** row under it lists what it rested on: a chip for every table it queried, every metric definition it read and every document its searches found, together with the sources the answer names itself. A chip that nothing in the turn actually touched is marked unverified. Select a chip to read what it is beside the conversation.

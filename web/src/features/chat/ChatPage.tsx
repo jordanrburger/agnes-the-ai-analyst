@@ -1673,6 +1673,7 @@ export const ChatPage = ({
             identity={{
               seed: agent.seed,
               isDefault: agent.isDefault,
+              name: agent.label,
             }}
             viewer={viewer}
             topNotice={session.topNotice}

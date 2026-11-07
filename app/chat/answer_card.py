@@ -106,5 +106,5 @@ def attach_card(sources: dict[str, Any], content: str) -> None:
     card = parse_card(content)
     if card is None:
         return
-    tables = [c["ref"] for c in sources.get("claims", []) if c.get("kind") == "table"]
+    tables = [c["ref"] for c in sources.get("claims", []) if c.get("kind") == "table" and c.get("verified") is True]
     sources["card"] = {**card_to_dict(card), "data_as_of": data_as_of(tables) if tables else None}

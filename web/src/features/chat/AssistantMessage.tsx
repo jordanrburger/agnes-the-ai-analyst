@@ -13,6 +13,8 @@ import type { Citations } from './citation'
 import { DataAppNotes } from './DataAppNotes'
 import { linkArtifactIds } from './sources'
 import { AnswerMarkdown } from './AnswerMarkdown'
+import { AnswerCardBody } from './AnswerCardBody'
+import { cardOf } from './answerCard'
 import { ArtifactCard } from './ArtifactCard'
 import { chipFilesOf, FileChips, type FileChipsContext } from './FileChips'
 import { artifactResultOf } from './artifactResult'
@@ -44,6 +46,7 @@ const COLLAPSE_AFTER_PX = 2500
 export interface AssistantIdentity {
   seed: string
   isDefault: boolean
+  name: string
 }
 
 export interface ArtifactCards {
@@ -59,6 +62,7 @@ export interface Suggest {
 
 export const AssistantMessage = ({
   message,
+  identity,
   latest = false,
   failed = false,
   onFeedback,
@@ -113,6 +117,10 @@ export const AssistantMessage = ({
   const chipFiles =
     fileChips && !live ? chipFilesOf(message.files, fileChips.delivered[message.id]) : []
   const claims = live ? [] : (message.sources?.claims ?? [])
+  const card = cardOf(message)
+  const cardSegment = card
+    ? segments.reduce((last, segment, index) => (segment.kind === 'text' ? index : last), -1)
+    : -1
   const pinCandidate =
     pinToHome && !live
       ? lastPinCandidate(
@@ -178,6 +186,17 @@ export const AssistantMessage = ({
               ) : null
             }
             if (segment.kind === 'steps') return null
+            if (card && index === cardSegment) {
+              return (
+                <AnswerCardBody
+                  key={segment.key}
+                  card={card}
+                  text={linkArtifactIds(segment.text, claims)}
+                  claims={claims}
+                  chooser={identity.name}
+                />
+              )
+            }
             return (
               <div key={segment.key} data-answer-text>
                 <AnswerMarkdown

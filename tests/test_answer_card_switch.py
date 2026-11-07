@@ -39,5 +39,6 @@ def test_the_sources_carry_the_parsed_card_only_while_the_switch_is_on(monkeypat
         "period": "Q3 2026",
         "compare": "Q2 2026",
         "filters": [{"text": "without intercompany", "origin": "judgment"}],
+        "data_as_of": None,
     }
     assert "card" not in plain

@@ -200,7 +200,7 @@ describe('scheduled result actions', () => {
                 },
               ],
             }}
-            identity={{ seed: 'agent-1', isDefault: false }}
+            identity={{ seed: 'agent-1', isDefault: false, name: 'Agnes' }}
             viewer={{ name: 'Person', email: 'person@example.test' }}
             topNotice={null}
             revalidating={false}
