@@ -43,6 +43,8 @@ BELL_COUNT_CAP = 99
 _REASONS: dict[str, str] = {
     "artifact_access_request": "You own this artifact",
     "artifact_access_request_declined": "You asked for access to an artifact",
+    "connection_access_request": "You are an admin on this instance",
+    "connection_access_decision": "You asked for access to a connection",
     "artifact_share": "Someone shared an artifact with you",
     "artifact_mention": "You were mentioned",
     "channel_mention": "You were mentioned in a team channel",
@@ -108,6 +110,7 @@ NEEDS_YOU_KINDS: frozenset[str] = frozenset(
         "collaborative_session_question",
         "collaborative_session_invitation",
         "artifact_access_request",
+        "connection_access_request",
         "agent_schedule_attention",
         "agent_task_failed",
         "agent_question",

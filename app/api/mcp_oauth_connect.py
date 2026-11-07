@@ -132,10 +132,20 @@ def _get_source_or_404(source_id: str) -> dict[str, Any]:
 
 
 def _err_redirect(
-    code: str, retry_source_id: str | None = None, *, origin: str = "connections", source_id: str | None = None
+    code: str,
+    retry_source_id: str | None = None,
+    *,
+    origin: str = "connections",
+    source_id: str | None = None,
+    session_id: str = "",
 ) -> RedirectResponse:
     if code not in CONNECT_ERROR_MESSAGES:
         code = "connect_failed"  # renders CONNECT_ERROR_FALLBACK on the page
+    if origin == "chat" and session_id:
+        url = f"{_chat_path(session_id)}&connect_error={quote(code)}"
+        if source_id:
+            url += f"&connect_source={quote(source_id, safe='')}"
+        return RedirectResponse(url=url, status_code=303)
     if origin == "admin" and source_id:
         return RedirectResponse(
             url=f"/admin/mcp-sources/{quote(source_id)}?connect_error={quote(code)}", status_code=303
@@ -155,6 +165,7 @@ def _err_redirect(
 async def authorize_oauth_connect(
     source_id: str,
     origin: str = "connections",
+    session: str = "",
     user: dict | None = Depends(get_optional_user),
 ):
     """Kick off the browser authorization-code + PKCE flow for ``source_id``."""
@@ -175,18 +186,24 @@ async def authorize_oauth_connect(
         next_url = f"/api/mcp/sources/{source_id}/oauth/authorize"
         if origin != "connections":
             next_url += f"?origin={quote(origin)}"
+            if origin == "chat" and session:
+                next_url += f"&session={quote(session, safe='')}"
         return RedirectResponse(url=f"/login?next={quote(next_url)}", status_code=303)
     deny_principal(user)
     if origin == "admin" and not is_admin_session(user):
         origin = "connections"
+    if origin == "chat" and not _chat_return_allowed(session, user):
+        origin, session = "connections", ""
+    if origin != "chat":
+        session = ""
     # This GET is a browser navigation (the Connect button / the CLI-opened
     src = mcp_sources_repo().get(source_id)
     if src is None:
-        return _err_redirect("source_missing", origin=origin, source_id=source_id)
+        return _err_redirect("source_missing", origin=origin, source_id=source_id, session_id=session)
     try:
         _require_oauth_source(src)
     except HTTPException:
-        return _err_redirect("source_not_oauth", origin=origin, source_id=source_id)
+        return _err_redirect("source_not_oauth", origin=origin, source_id=source_id, session_id=session)
     # Deliberate deviation from the sync-map's `Depends(require_resource_access)`
     # idiom (verify_syncmap WARNs here): per-source MCP access is governed by
     # tool_registry grants, not the generic ResourceType framework, and this
@@ -196,16 +213,22 @@ async def authorize_oauth_connect(
     try:
         _require_source_grant(source_id, user)
     except HTTPException:
-        return _err_redirect("not_granted", origin=origin, source_id=source_id)
+        return _err_redirect("not_granted", origin=origin, source_id=source_id, session_id=session)
     try:
         check_rate_limit(f"oauth-authorize:{source_id}", user["id"], _AUTHORIZE_RATE_LIMIT_PM)
     except RateLimited:
-        return _err_redirect("rate_limited", retry_source_id=source_id, origin=origin, source_id=source_id)
+        return _err_redirect(
+            "rate_limited", retry_source_id=source_id, origin=origin, source_id=source_id, session_id=session
+        )
 
     client_row = mcp_source_oauth_clients_repo().get(source_id)
     if client_row is None:
         return _err_redirect(
-            "client_registration_missing", retry_source_id=source_id, origin=origin, source_id=source_id
+            "client_registration_missing",
+            retry_source_id=source_id,
+            origin=origin,
+            source_id=source_id,
+            session_id=session,
         )
 
     flows_repo = mcp_oauth_flows_repo()
@@ -216,16 +239,24 @@ async def authorize_oauth_connect(
     try:
         flows_repo.create(nonce, source_id, user["id"], verifier)
     except VaultKeyNotConfiguredError:
-        return _err_redirect("vault_key_not_configured", retry_source_id=source_id, origin=origin, source_id=source_id)
+        return _err_redirect(
+            "vault_key_not_configured",
+            retry_source_id=source_id,
+            origin=origin,
+            source_id=source_id,
+            session_id=session,
+        )
 
     try:
         redirect_uri = _oauth_redirect_uri()
     except HTTPException:
         # public_url unset raises HTTPException(409) — same friendly landing
         # as the callback's sibling branch.
-        return _err_redirect("public_url_unset", retry_source_id=source_id, origin=origin, source_id=source_id)
+        return _err_redirect(
+            "public_url_unset", retry_source_id=source_id, origin=origin, source_id=source_id, session_id=session
+        )
 
-    state = sign_connect_state(source_id, user["id"], nonce, origin=origin)
+    state = sign_connect_state(source_id, user["id"], nonce, origin=origin, session_id=session)
     params: dict[str, str] = {
         "client_id": client_row["client_id"],
         "redirect_uri": redirect_uri,
@@ -273,11 +304,12 @@ async def oauth_connect_callback(
         return RedirectResponse(url=f"/login?next={quote(_login_return_path(state), safe='/')}", status_code=303)
     deny_principal(user)
 
-    early_origin, early_source_id = "connections", None
+    early_origin, early_source_id, early_session = "connections", None, ""
     if state:
         try:
             _peek = verify_connect_state(state)
             early_origin, early_source_id = _return_origin(_peek["origin"], user), _peek["source_id"]
+            early_session = _peek["session_id"]
         except ConnectStateInvalid:
             pass
 
@@ -296,17 +328,22 @@ async def oauth_connect_callback(
             "temporarily_unavailable": "as_unavailable",
         }
         logger.warning("mcp oauth callback error param: %s", (error or "")[:100])
-        return _err_redirect(_AS_CODES.get(error, "as_error"), origin=early_origin, source_id=early_source_id)
+        return _err_redirect(
+            _AS_CODES.get(error, "as_error"), origin=early_origin, source_id=early_source_id, session_id=early_session
+        )
     if not code or not state:
-        return _err_redirect("missing_code_or_state", origin=early_origin, source_id=early_source_id)
+        return _err_redirect(
+            "missing_code_or_state", origin=early_origin, source_id=early_source_id, session_id=early_session
+        )
 
     try:
         state_data = verify_connect_state(state)
     except ConnectStateInvalid as exc:
         logger.info("mcp oauth callback state invalid: %s", exc)
-        return _err_redirect("state_invalid", origin=early_origin, source_id=early_source_id)
+        return _err_redirect("state_invalid", origin=early_origin, source_id=early_source_id, session_id=early_session)
 
     origin = _return_origin(state_data["origin"], user)
+    chat_session = state_data["session_id"]
 
     # Single-use: a second callback for the same nonce (replay, or a user
     # who double-clicks "authorize") gets None and a generic error.
@@ -317,6 +354,7 @@ async def oauth_connect_callback(
             retry_source_id=state_data["source_id"],
             origin=origin,
             source_id=state_data["source_id"],
+            session_id=chat_session,
         )
 
     # Login-CSRF + mix-up guard: the signed state, the DB-backed flow row,
@@ -327,27 +365,33 @@ async def oauth_connect_callback(
             state_data.get("source_id"),
             flow.get("source_id"),
         )
-        return _err_redirect("session_mismatch", origin=origin, source_id=state_data["source_id"])
+        return _err_redirect(
+            "session_mismatch", origin=origin, source_id=state_data["source_id"], session_id=chat_session
+        )
 
     source_id = state_data["source_id"]
     src = mcp_sources_repo().get(source_id)
     if src is None:
-        return _err_redirect("source_missing", origin=origin, source_id=source_id)
+        return _err_redirect("source_missing", origin=origin, source_id=source_id, session_id=chat_session)
     try:
         _require_oauth_source(src)
     except HTTPException:
-        return _err_redirect("source_not_oauth", origin=origin, source_id=source_id)
+        return _err_redirect("source_not_oauth", origin=origin, source_id=source_id, session_id=chat_session)
     try:
         # Re-check the grant: it may have been revoked while the user was
         # away at the AS (spec §3).
         _require_source_grant(source_id, user)
     except HTTPException:
-        return _err_redirect("not_granted", origin=origin, source_id=source_id)
+        return _err_redirect("not_granted", origin=origin, source_id=source_id, session_id=chat_session)
 
     client_row = mcp_source_oauth_clients_repo().get(source_id)
     if client_row is None:
         return _err_redirect(
-            "client_registration_missing", retry_source_id=source_id, origin=origin, source_id=source_id
+            "client_registration_missing",
+            retry_source_id=source_id,
+            origin=origin,
+            source_id=source_id,
+            session_id=chat_session,
         )
 
     from app.api.admin_mcp import _oauth_redirect_uri
@@ -356,7 +400,9 @@ async def oauth_connect_callback(
         redirect_uri = _oauth_redirect_uri()
     except HTTPException:
         # public_url unset raises HTTPException(409) — on the browser-facing
-        return _err_redirect("public_url_unset", retry_source_id=source_id, origin=origin, source_id=source_id)
+        return _err_redirect(
+            "public_url_unset", retry_source_id=source_id, origin=origin, source_id=source_id, session_id=chat_session
+        )
 
     try:
         async with build_oauth_http_client() as http_client:
@@ -374,7 +420,9 @@ async def oauth_connect_callback(
         # httpx transport failures into this subclass, so catching bare
         # httpx.HTTPError here would be dead code (Devin Review on #1130).
         logger.warning("mcp oauth token exchange transport error for source=%s: %s", source_id, _exc_summary(exc))
-        return _err_redirect("as_unreachable", retry_source_id=source_id, origin=origin, source_id=source_id)
+        return _err_redirect(
+            "as_unreachable", retry_source_id=source_id, origin=origin, source_id=source_id, session_id=chat_session
+        )
     except OAuthTokenError as exc:
         # Operator-facing detail goes to the server log ONLY. The browser
         # redirect gets a fixed message: the exception text can carry the
@@ -382,13 +430,25 @@ async def oauth_connect_callback(
         # externally controlled content that must not be replayed into a
         # user-facing query string (RBAC review on PR 2).
         logger.warning("mcp oauth token exchange failed for source=%s: %s", source_id, _exc_summary(exc))
-        return _err_redirect("token_exchange_failed", retry_source_id=source_id, origin=origin, source_id=source_id)
+        return _err_redirect(
+            "token_exchange_failed",
+            retry_source_id=source_id,
+            origin=origin,
+            source_id=source_id,
+            session_id=chat_session,
+        )
     except SSRFRejected as exc:
         # The token endpoint resolved to a blocked address (DNS changed since
         # registration, or a misconfigured manual entry) — still a friendly
         # landing, not a raw 500 (Devin Review on #1130).
         logger.warning("mcp oauth token exchange SSRF-rejected for source=%s: %s", source_id, _exc_summary(exc))
-        return _err_redirect("as_address_rejected", retry_source_id=source_id, origin=origin, source_id=source_id)
+        return _err_redirect(
+            "as_address_rejected",
+            retry_source_id=source_id,
+            origin=origin,
+            source_id=source_id,
+            session_id=chat_session,
+        )
 
     expires_at = None
     if token_set.expires_in:
@@ -403,12 +463,23 @@ async def oauth_connect_callback(
             scopes=token_set.scopes,
         )
     except VaultKeyNotConfiguredError:
-        return _err_redirect("vault_key_not_configured", retry_source_id=source_id, origin=origin, source_id=source_id)
+        return _err_redirect(
+            "vault_key_not_configured",
+            retry_source_id=source_id,
+            origin=origin,
+            source_id=source_id,
+            session_id=chat_session,
+        )
 
     _audit(user["id"], "mcp_oauth.connect", f"mcp_source:{source_id}")
     from app.services.mcp_member_access import discover_after_connect
 
     await discover_after_connect(source_id, user["id"])
+    if origin == "chat" and chat_session:
+        _attach_to_chat_agent(chat_session, user, source_id)
+        return RedirectResponse(
+            url=f"{_chat_path(chat_session)}&connected={quote(source_id, safe='')}", status_code=303
+        )
     if origin == "admin":
         return RedirectResponse(url=f"/admin/mcp-sources/{quote(source_id)}?connected=1", status_code=303)
     if origin == "library":
@@ -418,12 +489,42 @@ async def oauth_connect_callback(
     return RedirectResponse(url=f"/settings/connections?connected={quote(source_id)}", status_code=303)
 
 
+def _chat_path(session_id: str) -> str:
+    return f"/chat?session={quote(session_id, safe='')}"
+
+
+def _chat_return_allowed(session_id: str, user: dict) -> bool:
+    if not session_id:
+        return False
+    from app.services.chat_connections import chat_context
+    from src.agent_chat_setup.switch import available
+
+    return available() and chat_context(session_id, user) is not None
+
+
+def _attach_to_chat_agent(session_id: str, user: dict, source_id: str) -> None:
+    from app.services.chat_connections import attach, chat_context
+    from src.agent_chat_setup.switch import available
+
+    if not available():
+        return
+    context = chat_context(session_id, user)
+    if context is None:
+        return
+    try:
+        attach(context, source_id)
+    except HTTPException:
+        logger.info("chat connect: %s not attached to the agent of %s", source_id, session_id)
+
+
 def _login_return_path(state: str | None) -> str:
     if state:
         try:
             peek = verify_connect_state(state)
         except ConnectStateInvalid:
             return "/settings/connections"
+        if peek["origin"] == "chat" and peek["session_id"]:
+            return _chat_path(peek["session_id"])
         if peek["origin"] == "admin" and peek["source_id"]:
             return f"/admin/mcp-sources/{quote(peek['source_id'], safe='')}"
         if peek["origin"] == "library" and peek["source_id"]:
