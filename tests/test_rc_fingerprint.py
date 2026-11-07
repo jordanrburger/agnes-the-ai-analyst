@@ -199,6 +199,8 @@ def test_compare_sees_a_configured_setting_the_section_projection_leaves_out(tmp
         row("data_apps.home", False, "default"),
         row("data_apps.query_cache_seconds", 2),
         row("data_apps.only_new", 1),
+        row("data_apps.project_id", "two"),
+        row("data_apps.targets", {"x": {"project_id": "two", "size": 1}}),
     )
     assert fp.main(["compare", str(base), str(same)]) == fp.EXIT_EQUAL
     assert fp.main(["compare", str(base), str(capture("c", row(refresh, 7)))]) == fp.EXIT_DIFFERENT

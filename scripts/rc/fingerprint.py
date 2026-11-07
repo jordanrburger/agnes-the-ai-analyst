@@ -97,10 +97,19 @@ def setting_values(client: httpx.Client, sections: set[str], patterns: Sequence[
         key = str(row.get("key", ""))
         if not key or row.get("kind") in UNCOMPARED_SETTING_KINDS or row.get("secret_set") is not None:
             continue
-        if _secret_shaped(key, row.get("value"), patterns):
+        if key.rsplit(".", 1)[-1] in NEVER_HASHED_LEAVES or _secret_shaped(key, row.get("value"), patterns):
             continue
-        values[key] = {"value": _digest(row.get("value")), "configured": row.get("source") != "default"}
+        value = _without_never_hashed(row.get("value"))
+        values[key] = {"value": _digest(value), "configured": row.get("source") != "default"}
     return values
+
+
+def _without_never_hashed(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {k: _without_never_hashed(v) for k, v in value.items() if str(k) not in NEVER_HASHED_LEAVES}
+    if isinstance(value, list):
+        return [_without_never_hashed(v) for v in value]
+    return value
 
 
 def _merged_value(snapshot: Any, dotted_path: str) -> str:
