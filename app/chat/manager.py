@@ -8326,7 +8326,7 @@ class ChatManager:
                 _apply_unpaired_approval(live.unpaired_approvals, frame)
             if ftype == "done":
                 frame["completion"] = self._done_completion(frame, live)
-                await asyncio.to_thread(critical_actions.revoke_person_ok, live.chat_id, str(live.turn_id))
+                await asyncio.to_thread(critical_actions.revoke_person_ok, live.chat_id, str(_executing_turn_id(live)))
             self._observe_turn_start_latency(live, frame, arrived)
             await self._broadcast(live, frame)
             # Accumulate in-flight turn frames for mid-turn replay and partial
@@ -8348,7 +8348,9 @@ class ChatManager:
                 if frame.get("request_id") in live.critical_approvals:
                     live.critical_approvals.discard(frame.get("request_id"))
                     if frame.get("decision") not in ("allow", "allow_session"):
-                        await asyncio.to_thread(critical_actions.revoke_person_ok, live.chat_id, str(live.turn_id))
+                        await asyncio.to_thread(
+                            critical_actions.revoke_person_ok, live.chat_id, str(_executing_turn_id(live))
+                        )
                 if is_action_mode_session(live) and frame.get("request_id"):
                     await asyncio.to_thread(
                         action_dispatch.note_runner_resolution,
@@ -10989,11 +10991,11 @@ class ChatManager:
             consents = by_person and decision == "allow" and request_id not in live.critical_consents
             if consents:
                 live.critical_consents.add(request_id)
-                await asyncio.to_thread(critical_actions.grant_person_ok, live.chat_id, str(live.turn_id))
+                await asyncio.to_thread(critical_actions.grant_person_ok, live.chat_id, str(_executing_turn_id(live)))
             delivered = await self._deliver_local_approval(live, request_id, decision)
             if consents and not delivered:
                 live.critical_consents.discard(request_id)
-                await asyncio.to_thread(critical_actions.take_person_ok, live.chat_id, str(live.turn_id))
+                await asyncio.to_thread(critical_actions.take_person_ok, live.chat_id, str(_executing_turn_id(live)))
             return delivered
 
     def _level_actor(self, live: LiveSession) -> str | None:
