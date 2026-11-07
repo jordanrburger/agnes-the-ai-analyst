@@ -82,3 +82,9 @@ def terminate_group(proc: Any) -> None:
 def kill_group(proc: Any) -> None:
     _signal_group(proc, signal.SIGKILL)
     proc.kill()
+
+
+def kill_group_if_it_has_helpers(proc: Any) -> None:
+    pid = getattr(proc, "pid", None)
+    if pid and _members(pid) and proc.is_alive():
+        kill_group(proc)

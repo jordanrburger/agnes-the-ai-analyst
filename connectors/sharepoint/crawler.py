@@ -4099,6 +4099,7 @@ def _retire_process(proc: Any, *, grace_s: float = 5.0) -> None:
     """
     if proc is None or not proc.is_alive():
         return
+    process_tree.kill_group_if_it_has_helpers(proc)
     process_tree.terminate_group(proc)
     proc.join(timeout=grace_s)
     if proc.is_alive():
@@ -4693,6 +4694,8 @@ class _ConvertProcessPool:
         exit, then reap them all. Safe to call more than once and safe to
         call on a pool that never started."""
         all_spare_conns = [conn for conns in self._spare_conns for conn in conns]
+        for proc in (*self._procs, *(spare for spares in self._spare_procs for spare in spares)):
+            process_tree.kill_group_if_it_has_helpers(proc)
         for conn in (*self._conns, *all_spare_conns):
             if conn is not None:
                 try:
