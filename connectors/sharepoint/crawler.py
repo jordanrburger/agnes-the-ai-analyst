@@ -4097,14 +4097,15 @@ def _retire_process(proc: Any, *, grace_s: float = 5.0) -> None:
     join again. Never returns with a live process it was asked to retire,
     and never leaves a zombie: both joins reap.
     """
-    if proc is None or not proc.is_alive():
+    if proc is None:
         return
-    process_tree.kill_group_if_it_has_helpers(proc)
-    process_tree.terminate_group(proc)
-    proc.join(timeout=grace_s)
+    if proc.is_alive():
+        process_tree.terminate_group(proc)
+        proc.join(timeout=grace_s)
     if proc.is_alive():
         process_tree.kill_group(proc)
         proc.join(timeout=grace_s)
+    process_tree.kill_leftover_group(proc)
 
 
 def _convert_worker_main(conn: Connection, memory_limit_bytes: int = 0, max_output_bytes: int = 0) -> None:
@@ -4552,7 +4553,9 @@ class _ConvertProcessPool:
                 # tell the caller this was a TIMEOUT, not a crash.
                 self._reclaim_timed_out_slot(slot)
                 raise _ConvertTimedOut(timeout_s)
-            if self._max_rss_bytes > 0 and baseline is not None:
+            if self._max_rss_bytes > 0 and baseline is None:
+                baseline = _child_rss_bytes(getattr(proc, "pid", None))
+            elif self._max_rss_bytes > 0:
                 rss_bytes = _child_rss_bytes(getattr(proc, "pid", None))
                 growth = rss_bytes - baseline if rss_bytes is not None else None
                 if growth is not None and growth >= self._max_rss_bytes:
@@ -4694,8 +4697,6 @@ class _ConvertProcessPool:
         exit, then reap them all. Safe to call more than once and safe to
         call on a pool that never started."""
         all_spare_conns = [conn for conns in self._spare_conns for conn in conns]
-        for proc in (*self._procs, *(spare for spares in self._spare_procs for spare in spares)):
-            process_tree.kill_group_if_it_has_helpers(proc)
         for conn in (*self._conns, *all_spare_conns):
             if conn is not None:
                 try:

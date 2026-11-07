@@ -84,7 +84,10 @@ def kill_group(proc: Any) -> None:
     proc.kill()
 
 
-def kill_group_if_it_has_helpers(proc: Any) -> None:
+def kill_leftover_group(proc: Any) -> None:
     pid = getattr(proc, "pid", None)
-    if pid and _members(pid) and proc.is_alive():
-        kill_group(proc)
+    if pid and any(pgrp == pid for _pid, _ppid, pgrp in _process_table()):
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
