@@ -209,10 +209,13 @@ class SlackSinkBridge:
                 if not await update_message(self._channel, live_ts, text, body + extras):
                     body = plain_blocks(visible_reply(raw))
                     if not await update_message(self._channel, live_ts, text, body + extras):
-                        ts = await post_thread_reply_with_blocks(self._channel, self._thread_ts, text, body + extras)
-                        if ts is None:
+                        if await post_thread_reply_with_blocks(self._channel, self._thread_ts, text, body) is None:
                             return False
-                        self._stop_msg_ts = ts
+                        self._stop_msg_text = _ANSWER_BELOW_NOTE
+                        self._stop_msg_blocks = [
+                            {"type": "context", "elements": [{"type": "mrkdwn", "text": _ANSWER_BELOW_NOTE}]}
+                        ]
+                        return True
             else:
                 ts = await post_thread_reply_with_blocks(self._channel, self._thread_ts, text, body + extras)
                 if ts is None:
@@ -667,6 +670,7 @@ _SLACK_FACTS_MAX = 8
 _LIVE_FIRST_POST_SECONDS = 1.0
 _LIVE_UPDATE_SECONDS = 2.0
 _WRITING_NOTE = "_Writing…_"
+_ANSWER_BELOW_NOTE = "_The full answer is in the next message._"
 _ZWSP = "\u200b"
 
 
