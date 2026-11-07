@@ -23,12 +23,50 @@ const sharedShare = (parts: readonly DiffLine[]): number => {
   return words.length === 0 ? 0 : same / words.length
 }
 
+const isSpace = (part: DiffLine) => part.text.trim() === ''
+
+export const groupedWords = (parts: readonly DiffLine[]): DiffLine[] => {
+  const out: DiffLine[] = []
+  const run = { removed: '', added: '', removedGap: '', addedGap: '', tail: '' }
+  const flush = () => {
+    if (run.removed) out.push({ kind: 'removed', text: run.removed })
+    if (run.removed && run.added) out.push({ kind: 'same', text: ' ' })
+    if (run.added) out.push({ kind: 'added', text: run.added })
+    if (run.tail) out.push({ kind: 'same', text: run.tail })
+    Object.assign(run, { removed: '', added: '', removedGap: '', addedGap: '', tail: '' })
+  }
+  for (const part of parts) {
+    const open = run.removed !== '' || run.added !== ''
+    if (isSpace(part) && open) {
+      run.removedGap += part.text
+      run.addedGap += part.text
+      run.tail += part.text
+    } else if (isSpace(part)) {
+      out.push({ kind: 'same', text: part.text })
+    } else if (part.kind === 'same') {
+      flush()
+      out.push(part)
+    } else if (part.kind === 'removed') {
+      run.removed += run.removed ? run.removedGap + part.text : part.text
+      run.removedGap = ''
+      run.tail = ''
+    } else {
+      run.added += run.added ? run.addedGap + part.text : part.text
+      run.addedGap = ''
+      run.tail = ''
+    }
+  }
+  flush()
+  return out
+}
+
 const pairUp = (removed: string[], added: string[]): TextPiece[] => {
   const out: TextPiece[] = []
   const paired = Math.min(removed.length, added.length)
   for (let n = 0; n < paired; n++) {
     const parts = wordDiff(removed[n]!, added[n]!)
-    if (parts && sharedShare(parts) >= MIN_SHARED_WORDS) out.push({ kind: 'edited', parts })
+    if (parts && sharedShare(parts) >= MIN_SHARED_WORDS)
+      out.push({ kind: 'edited', parts: groupedWords(parts) })
     else out.push({ kind: 'removed', text: removed[n]! }, { kind: 'added', text: added[n]! })
   }
   for (const text of removed.slice(paired)) out.push({ kind: 'removed', text })

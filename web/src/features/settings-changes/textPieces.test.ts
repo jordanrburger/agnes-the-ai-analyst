@@ -15,19 +15,36 @@ describe('textChanges', () => {
     ])
   })
 
-  it('marks only the changed words of an edited paragraph', () => {
+  it('marks a changed phrase as one struck run followed by its replacement', () => {
+    const rule = 'Lead with the number, then one or two lines of context.'
     const pieces = textChanges(
-      `${RULES}\n\n${CHECK}`,
-      `${RULES}\n\n${CHECK.replace('write', 'payment')}`,
+      `${RULES}\n\n${rule}`,
+      `${RULES}\n\n${rule.replace('one or two lines', 'exactly one line')}`,
     )
-    expect(pieces?.[0]).toEqual({ kind: 'gap' })
-    const edited = pieces?.[1]
-    expect(edited?.kind).toBe('edited')
-    const changed =
-      edited?.kind === 'edited' ? edited.parts.filter((part) => part.kind !== 'same') : []
-    expect(changed).toEqual([
-      { kind: 'removed', text: 'write,' },
-      { kind: 'added', text: 'payment,' },
+    expect(pieces).toEqual([
+      { kind: 'gap' },
+      {
+        kind: 'edited',
+        parts: [
+          { kind: 'same', text: 'Lead' },
+          { kind: 'same', text: ' ' },
+          { kind: 'same', text: 'with' },
+          { kind: 'same', text: ' ' },
+          { kind: 'same', text: 'the' },
+          { kind: 'same', text: ' ' },
+          { kind: 'same', text: 'number,' },
+          { kind: 'same', text: ' ' },
+          { kind: 'same', text: 'then' },
+          { kind: 'same', text: ' ' },
+          { kind: 'removed', text: 'one or two lines' },
+          { kind: 'same', text: ' ' },
+          { kind: 'added', text: 'exactly one line' },
+          { kind: 'same', text: ' ' },
+          { kind: 'same', text: 'of' },
+          { kind: 'same', text: ' ' },
+          { kind: 'same', text: 'context.' },
+        ],
+      },
     ])
   })
 })
