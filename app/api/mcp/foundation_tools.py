@@ -4588,7 +4588,7 @@ def register_foundation_tools(
             topic_id: A topic of the person, as `post_to_conversation` or the topic list names it.
             new_topic_title: Title of a new topic to open for a new matter.
             key: Optional retry key.
-            sources: Where the facts in the message come from, one short reference or link per entry (at most 20); shown as a Sources list under the text.
+            sources: Where the facts in the message come from, one per entry (at most 20), written like a line of a `sources` block (`table: orders`, `metric: revenue`, `document: board-pack.pdf`) or as a link; shown as the Sources row under the text. Do not also list them in the text.
             final: Deliver the result of the task this run holds; it needs at least one source.
 
         Mirrors ``POST /api/v1/agent-posts``.

@@ -377,7 +377,9 @@ REPORT_KINDS = ("none", "findings", "question", "problem")
 HEADLINE_MAX_CHARS = 140
 
 RUN_REPORT_DIRECTIVE = (
-    "Nobody is watching this run, so close it with a report of what it found, as a fenced block "
+    "Nobody is watching this run. Everything you write in it is shown to the person afterwards as its result, so "
+    "write only the result: no notes to yourself about what you will do next or how you will word something. "
+    "Close the run with a report of what it found, as a fenced block "
     "labelled run_report holding ONE JSON object: ```run_report\n"
     '{"kind": "none|findings|question|problem", "headline": "<one plain sentence, at most 140 characters>"}\n'
     "```\n"
