@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 
-from connectors.sharepoint.facts_quotes import fact_identity
+from connectors.sharepoint.facts_quotes import fact_identity, merged_fact
 
 
 def failed_identities(failures: Sequence[tuple[dict, str]]) -> list[str]:
@@ -18,7 +18,16 @@ def merge_retry_facts(
     passes_gate: Callable[[dict], bool],
     listed: Sequence[dict] = (),
 ) -> tuple[list[dict], list[dict], int]:
-    kept = {fact_identity(fact) for fact in [*nodes, *edges]}
+    kept: dict[str, tuple[list[dict], int]] = {}
+    for facts in (nodes, edges):
+        for index, fact in enumerate(facts):
+            kept.setdefault(fact_identity(fact), (facts, index))
+
+    def add(fact: dict) -> None:
+        facts = edges if "src" in fact and "dst" in fact else nodes
+        kept[fact_identity(fact)] = (facts, len(facts))
+        facts.append(fact)
+
     wanted = set(failed)
     recovered: set[str] = set()
     for fact in retry_facts:
@@ -28,14 +37,14 @@ def merge_retry_facts(
         if identity in wanted:
             recovered.add(identity)
         if identity in kept:
+            facts, index = kept[identity]
+            facts[index] = merged_fact(facts[index], fact)
             continue
-        kept.add(identity)
-        (edges if "src" in fact and "dst" in fact else nodes).append(fact)
+        add(fact)
     for fact in listed:
         identity = fact_identity(fact)
         if identity in kept or not passes_gate(fact):
             continue
-        kept.add(identity)
         recovered.add(identity)
-        (edges if "src" in fact and "dst" in fact else nodes).append(fact)
+        add(fact)
     return nodes, edges, len(wanted - recovered)

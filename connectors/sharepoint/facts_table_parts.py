@@ -6,7 +6,7 @@ import re
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-from connectors.sharepoint.facts_quotes import fact_identity
+from connectors.sharepoint.facts_quotes import fact_identity, merged_fact
 from connectors.sharepoint.facts_retry import failed_identities
 
 if TYPE_CHECKING:
@@ -168,27 +168,11 @@ def with_table_parts(work: _Work, *, text: str, metadata: dict[str, Any], limits
     return work
 
 
-def _merged(first: dict, other: dict) -> dict:
-    evidence = first.get("evidence")
-    extra = other.get("evidence")
-    attrs = first.get("attrs")
-    other_attrs = other.get("attrs")
-    combined = dict(first)
-    if isinstance(evidence, list) and isinstance(extra, list):
-        quotes = {entry.get("quote") for entry in evidence if isinstance(entry, dict)}
-        combined["evidence"] = evidence + [
-            entry for entry in extra if not (isinstance(entry, dict) and entry.get("quote") in quotes)
-        ]
-    if isinstance(attrs, dict) and isinstance(other_attrs, dict):
-        combined["attrs"] = {**other_attrs, **attrs}
-    return combined
-
-
 def dedupe_facts(facts: Sequence[dict]) -> list[dict]:
     kept: dict[str, dict] = {}
     for fact in facts:
         key = fact_identity(fact)
-        kept[key] = _merged(kept[key], fact) if key in kept else fact
+        kept[key] = merged_fact(kept[key], fact) if key in kept else fact
     return list(kept.values())
 
 

@@ -973,13 +973,15 @@ def test_a_sync_retry_that_returns_only_unrelated_facts_drops_every_failed_fact(
         "evidence": [{"doc_id": "doc1", "quote": "invented sentence"}],
     }
     unrelated = _node("Fabrikam signed in May", node_id="client:fabrikam")
-    extractor = StubExtractor([_stream(ok, bad_client, bad_edge), _stream(ok, unrelated)])
+    ok_again = _node("Northwind rollout")
+    extractor = StubExtractor([_stream(ok, bad_client, bad_edge), _stream(ok_again, unrelated)])
 
     result = extract_one(extractor, _work(text), retry_mode="on_gate_fail")
 
     assert result.retried is True
     assert result.dropped == 2
     assert [n["id"] for n in result.nodes] == ["engagement:northwind-rollout", "client:fabrikam"]
+    assert [e["quote"] for e in result.nodes[0]["evidence"]] == ["rollout began in March", "Northwind rollout"]
     assert result.edges == []
 
 

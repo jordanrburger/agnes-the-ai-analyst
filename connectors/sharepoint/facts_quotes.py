@@ -26,6 +26,22 @@ def fact_identity(fact: dict) -> str:
     return node_key(fact)
 
 
+def merged_fact(first: dict, other: dict) -> dict:
+    evidence = first.get("evidence")
+    extra = other.get("evidence")
+    attrs = first.get("attrs")
+    other_attrs = other.get("attrs")
+    combined = dict(first)
+    if isinstance(evidence, list) and isinstance(extra, list):
+        quotes = {entry.get("quote") for entry in evidence if isinstance(entry, dict)}
+        combined["evidence"] = evidence + [
+            entry for entry in extra if not (isinstance(entry, dict) and entry.get("quote") in quotes)
+        ]
+    if isinstance(attrs, dict) and isinstance(other_attrs, dict):
+        combined["attrs"] = {**other_attrs, **attrs}
+    return combined
+
+
 def trim_quote_markup(quote: str) -> str:
     return _LEADING_TABLE_HEADING_BLOCKQUOTE_MARKS.sub("", quote)
 

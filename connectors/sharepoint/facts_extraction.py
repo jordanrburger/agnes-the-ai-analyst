@@ -4097,26 +4097,22 @@ def _merge_retry_reply(
     retry_reply_text: str,
     parse_errors: int,
 ) -> Tuple[List[dict], List[dict], int, int]:
-    """Merge a corrective-retry's reply into the facts that already passed
-    the gate (``kept_nodes``/``kept_edges`` — the ORIGINAL reply already
-    filtered of its failures via :func:`_filter_kept`). Returns ``(nodes, edges, dropped,
-    parse_errors)``, applying the SAME final safety net `extract_one` does:
-    whatever is STILL not verbatim after the merge is dropped and counted,
-    never shipped for the server to reject.
-    """
     retry_nodes, retry_edges, retry_parse_errors = parse_streams(retry_reply_text)
     parse_errors += retry_parse_errors
     kwargs = {"chunk_texts": work.chunk_texts, "filename": work.filename, "path": work.path}
+
+    def passes_gate(fact: dict) -> bool:
+        return not verbatim_failures([fact], **kwargs)
+
     nodes, edges, dropped = merge_retry_facts(
         list(kept_nodes),
         list(kept_edges),
         [*retry_nodes, *retry_edges],
         failed_identities or [],
-        passes_gate=lambda fact: not verbatim_failures([fact], **kwargs),
+        passes_gate=passes_gate,
     )
     if failed_identities is None:
-        appended = len(nodes) + len(edges) - len(kept_nodes) - len(kept_edges)
-        dropped = max(0, failed_count - appended)
+        dropped = max(0, failed_count - sum(map(passes_gate, [*retry_nodes, *retry_edges])))
 
     still_bad = verbatim_failures([*nodes, *edges], **kwargs)
     dropped_keys = {_node_key(fact) for fact, _ in still_bad}
