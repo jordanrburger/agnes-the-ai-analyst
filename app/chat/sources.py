@@ -694,10 +694,6 @@ def verdict(
 ) -> SourcesVerdict:
     """The whole pass: parse the block, check what can be checked.
 
-    ``checked=False`` leaves every claim unverified-by-design (``verified``
-    None): a message another run posted carries none of that run's tool calls,
-    so there is nothing to check its claims against.
-
     An answer with no block yields `declared=False` and no claims — which the
     UI renders only when the turn looks like it reported something (see
     `chat.js`), because "no source declared" under "hello" would be noise.
