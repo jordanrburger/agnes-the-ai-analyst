@@ -45,6 +45,10 @@ import { AgentPanel } from '../../features/agent-conversation/AgentPanel'
 import type { PanelConversation, PanelFileAction } from '../../features/agent-conversation/model'
 import { useAgentPanel } from '../../features/agent-conversation/useAgentPanel'
 import { AgentsList } from '../../features/agents-list/AgentsList'
+import { SimpleAgentsList } from '../../features/agents-list/SimpleAgentsList'
+import { NewAgentDialog } from '../../features/agents-list/NewAgentDialog'
+import { simpleListOrder } from '../../features/agents-list/activity'
+import { useAgentActivity } from '../../features/agents-list/useAgentActivity'
 import { TopicTree } from '../../features/agents-list/TopicTree'
 import { conversationApi } from '../../features/agent-conversation/api'
 import type { TopicItem } from '../../features/agent-conversation/model'
@@ -253,8 +257,13 @@ function AgentsRoute() {
     [search.status, search.owner],
   )
   const nextLook = useMotionEnv().look
+  const simpleList = bootstrap.switches?.simple_agents_list ?? false
+  const agnesHere = simpleList && Boolean(bootstrap.agent_conversations)
+  const galleryTemplates = nextLook || simpleList
   const linkedView = toAgentView(search.view)
-  const view: AgentView = (linkedView === 'templates' && nextLook ? null : linkedView) ?? 'all'
+  const view: AgentView = simpleList
+    ? 'all'
+    : ((linkedView === 'templates' && nextLook ? null : linkedView) ?? 'all')
   const strayView = search.view !== undefined && search.view !== (view === 'all' ? undefined : view)
   useEffect(() => {
     if (!strayView) return
@@ -356,6 +365,15 @@ function AgentsRoute() {
     [index.data, pendingAcks, schedulesByAgent],
   )
   const rows = useMemo(() => orderAgents(agents ?? [], ordering, brand), [agents, ordering, brand])
+  const activity = useAgentActivity(api, simpleList && paintGate)
+  const simpleRows = useMemo(
+    () => (simpleList ? simpleListOrder(defaultAgent, agents ?? [], activity, brand) : []),
+    [simpleList, defaultAgent, agents, activity, brand],
+  )
+  const openable = useMemo(
+    () => (agnesHere && defaultAgent && agents ? [defaultAgent, ...agents] : agents),
+    [agnesHere, defaultAgent, agents],
+  )
 
   useEffect(() => {
     if (!search.open || !search.section) return
@@ -366,14 +384,18 @@ function AgentsRoute() {
   }, [search.open, search.section, search.schedule, search.focus])
 
   useEffect(() => {
-    if (!agents) return
+    if (!openable) return
     if (!search.open || search.section) return
-    if (defaultAgent && (search.open === defaultAgent.id || search.open === defaultAgent.slug)) {
+    if (
+      !agnesHere &&
+      defaultAgent &&
+      (search.open === defaultAgent.id || search.open === defaultAgent.slug)
+    ) {
       window.location.replace('/chat')
       return
     }
     const target =
-      agents.find((a) => a.id === search.open) ?? agents.find((a) => a.slug === search.open)
+      openable.find((a) => a.id === search.open) ?? openable.find((a) => a.slug === search.open)
     if (target && target.id !== search.open) {
       if (paintGate) void navigate({ search: (s) => ({ ...s, open: target.id }), replace: true })
     } else if (target && search.share && target.mine && target.ownership.kind === 'mine') {
@@ -394,7 +416,8 @@ function AgentsRoute() {
       void navigate({ search: (s) => ({ ...s, open: undefined, share: undefined }), replace: true })
     }
   }, [
-    agents,
+    openable,
+    agnesHere,
     defaultAgent,
     index.data?.is_admin,
     paintGate,
@@ -412,7 +435,7 @@ function AgentsRoute() {
   }, [search.from_template, navigate])
 
   const [linkedPick, setLinkedPick] = useState<string | null>(null)
-  const linkedPickDetail = useTemplateDetail(client, nextLook ? linkedPick : null)
+  const linkedPickDetail = useTemplateDetail(client, galleryTemplates ? linkedPick : null)
   useEffect(() => {
     if (!(linkedPickDetail.error instanceof ApiError) || linkedPickDetail.error.status !== 404)
       return
@@ -422,7 +445,7 @@ function AgentsRoute() {
   }, [linkedPickDetail.error])
 
   useEffect(() => {
-    if (!nextLook || linkedView !== 'templates') return
+    if (!galleryTemplates || linkedView !== 'templates') return
     setPicked(search.tpl ?? null)
     setLinkedPick(search.tpl ?? null)
     setPicking(true)
@@ -430,7 +453,7 @@ function AgentsRoute() {
       search: (s) => ({ ...s, view: undefined, tpl: undefined, category: undefined, q: undefined }),
       replace: true,
     })
-  }, [nextLook, linkedView, search.tpl, navigate])
+  }, [galleryTemplates, linkedView, search.tpl, navigate])
 
   const linkedTemplate = useTemplateDetail(
     client,
@@ -546,7 +569,55 @@ function AgentsRoute() {
     onError: (e: Error) => toast('Could not duplicate the agent: ' + humanError(e), 'error'),
   })
 
-  const startNew = () => openGallery()
+  const [naming, setNaming] = useState(false)
+  const [renamingId, setRenamingId] = useState<string | null>(null)
+  const startNew = () => (simpleList ? setNaming(true) : openGallery())
+  const openAgentById = (id: string) => {
+    landingHeld.current = false
+    setBadLink(false)
+    void navigate({
+      search: (s) => ({
+        ...s,
+        open: id,
+        session: undefined,
+        run: undefined,
+        schedule: undefined,
+        drawer: undefined,
+      }),
+    })
+  }
+  const create = useMutation({
+    mutationFn: (name: string) => client.create(name),
+    onSuccess: async (created) => {
+      setNaming(false)
+      await queryClient.invalidateQueries({ queryKey: QUERY_KEY })
+      openAgentById(created.id)
+    },
+  })
+  const rename = useMutation({
+    mutationFn: ({ agent, name }: { agent: AgentIndexRow; name: string }) =>
+      client.rename(agent.id, name),
+    onMutate: ({ agent, name }) => {
+      queryClient.setQueryData(QUERY_KEY, (old: typeof index.data) =>
+        old
+          ? { ...old, agents: old.agents.map((a) => (a.id === agent.id ? { ...a, name } : a)) }
+          : old,
+      )
+    },
+    onError: (e: Error) => {
+      toast('Could not rename the agent: ' + humanError(e), 'error')
+    },
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: QUERY_KEY }),
+  })
+  const simpleMenuFor = (agent: AgentIndexRow): OverflowMenuItem[] => {
+    if (!agent.mine || agent.ownership.kind !== 'mine') return []
+    return [
+      ...(agent.editable ? [{ label: 'Rename', onSelect: () => setRenamingId(agent.id) }] : []),
+      ...(agent.deletable
+        ? [{ label: 'Delete…', danger: true, onSelect: () => openDelete(agent) }]
+        : []),
+    ]
+  }
 
   const templateHref = (template: AgentTemplate) => hrefForTemplate(template)
 
@@ -563,7 +634,7 @@ function AgentsRoute() {
       setTemplating(null)
       await queryClient.invalidateQueries({ queryKey: ['agent-templates'] })
       toast('Saved as a template. Only you can use it until you share it.', 'success')
-      if (nextLook) {
+      if (galleryTemplates) {
         openGallery(template.id)
         return
       }
@@ -648,10 +719,11 @@ function AgentsRoute() {
   const openId = search.open ?? scheduleAgent
   const shownIds = useMemo(() => new Set(visible.map((a) => a.id)), [visible])
   const openAgent =
-    (agents ?? []).find(
+    (openable ?? []).find(
       (a) =>
         (a.id === openId || a.slug === openId) &&
         (shownIds.has(a.id) ||
+          a.is_default ||
           search.open === a.id ||
           search.open === a.slug ||
           scheduleAgent === a.id),
@@ -852,20 +924,24 @@ function AgentsRoute() {
     : ownerSchedules.isError
       ? 'failed'
       : 'ready'
-  const listEmpty =
-    listState !== 'ready' ||
-    (view === 'scheduled'
-      ? schedulesState !== 'ready' || nextRuns.active.length + nextRuns.paused.length === 0
-      : arranged.length === 0)
   const listOrder = useMemo(
     () =>
-      view === 'scheduled'
-        ? [...nextRuns.active.map((item) => item.agent), ...nextRuns.paused]
-        : groups
-          ? groups.flatMap((g) => g.rows)
-          : arranged,
-    [view, nextRuns, groups, arranged],
+      simpleList
+        ? simpleRows.filter((a) => agnesHere || !a.is_default)
+        : view === 'scheduled'
+          ? [...nextRuns.active.map((item) => item.agent), ...nextRuns.paused]
+          : groups
+            ? groups.flatMap((g) => g.rows)
+            : arranged,
+    [simpleList, simpleRows, agnesHere, view, nextRuns, groups, arranged],
   )
+  const listEmpty =
+    listState !== 'ready' ||
+    (simpleList
+      ? listOrder.length === 0
+      : view === 'scheduled'
+        ? schedulesState !== 'ready' || nextRuns.active.length + nextRuns.paused.length === 0
+        : arranged.length === 0)
   const landingOn =
     !narrow &&
     view !== 'templates' &&
@@ -945,7 +1021,7 @@ function AgentsRoute() {
       variant={variant}
       templateHref={templateHref}
       onAllTemplates={() =>
-        variant === 'page' && !nextLook ? setView('templates') : openGallery()
+        variant === 'page' && !galleryTemplates ? setView('templates') : openGallery()
       }
     />
   )
@@ -1070,7 +1146,29 @@ function AgentsRoute() {
     />
   ) : null
 
-  const list = (
+  const list = simpleList ? (
+    <SimpleAgentsList
+      brand={brand}
+      agnes={defaultAgent}
+      agents={simpleRows.filter((a) => !a.is_default)}
+      openId={openAgent?.id ?? openId}
+      state={listState}
+      notices={notices}
+      menuFor={simpleMenuFor}
+      onRetry={() => void index.refetch()}
+      onNew={startNew}
+      onOpen={(agent) => {
+        if (agent.is_default && !agnesHere) {
+          window.location.assign('/chat')
+          return
+        }
+        openAgentById(agent.id)
+      }}
+      onRename={(agent, name) => rename.mutate({ agent, name })}
+      renamingId={renamingId}
+      onRenameDone={() => setRenamingId(null)}
+    />
+  ) : (
     <AgentsList
       brand={brand}
       rows={rows}
@@ -1334,7 +1432,7 @@ function AgentsRoute() {
 
   return (
     <>
-      {noAgents && !templatesView ? (
+      {noAgents && !templatesView && !simpleList ? (
         <div className="agents-welcome-page">
           {notices ? <div className="agents-welcome-page__notices">{notices}</div> : null}
           {welcome('page')}
@@ -1464,6 +1562,23 @@ function AgentsRoute() {
         }}
         onConfirm={() => deleting && remove.mutate(deleting)}
       />
+      <NewAgentDialog
+        open={naming}
+        busy={create.isPending}
+        problem={
+          create.error ? 'The agent could not be created: ' + humanError(create.error) : null
+        }
+        onCancel={() => {
+          setNaming(false)
+          create.reset()
+        }}
+        onCreate={(name) => create.mutate(name)}
+        onTemplates={() => {
+          setNaming(false)
+          create.reset()
+          openGallery()
+        }}
+      />
       <NewAgentGallery
         open={picking}
         brand={brand}
@@ -1490,11 +1605,11 @@ function AgentsRoute() {
           })
         }}
         narrow={narrow}
-        all={nextLook}
+        all={galleryTemplates}
         linked={linkedPick && picked === linkedPick ? linkedPickDetail.data : undefined}
         categoryOrder={categoryOrder}
         owner={
-          nextLook
+          galleryTemplates
             ? {
                 onShare: (t) => {
                   rememberFocus()

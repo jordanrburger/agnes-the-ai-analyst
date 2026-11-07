@@ -1,0 +1,76 @@
+import { describe, expect, it } from 'vitest'
+import { activityByAgent, needsYouMark, simpleListOrder } from './activity'
+import type { AgentIndexRow } from './model'
+
+const agent = (id: string, over: Partial<AgentIndexRow> = {}): AgentIndexRow => ({
+  id,
+  name: id,
+  status: 'ready',
+  asking: 0,
+  attention: 0,
+  counts: { knowledge: 0, tools: 0, schedules: 0 },
+  deletable: true,
+  editable: true,
+  failed: false,
+  ingredients: [],
+  is_default: false,
+  mine: true,
+  ownership: { kind: 'mine', owner_active: true, via_everyone: false, via_groups: [] },
+  personal_agent: false,
+  running: false,
+  stuck: false,
+  tools_unavailable: 0,
+  voice_enabled: false,
+  ...over,
+})
+
+const ids = (rows: AgentIndexRow[]) => rows.map((a) => a.id)
+
+describe('simpleListOrder', () => {
+  const agnes = agent('agnes', { is_default: true, updated_at: '2026-01-01T00:00:00Z' })
+  const old = agent('old', { updated_at: '2026-11-01T00:00:00Z' })
+  const quiet = agent('quiet', { updated_at: '2026-11-03T00:00:00Z' })
+  const talked = agent('talked', { updated_at: '2026-10-01T00:00:00Z' })
+
+  it('puts Agnes first, then the most recently active agent', () => {
+    const activity = activityByAgent([
+      { agent_id: 'talked', last_message_at: '2026-11-05T00:00:00Z' },
+    ])
+    expect(ids(simpleListOrder(agnes, [old, quiet, talked], activity, 'Agnes'))).toEqual([
+      'agnes',
+      'talked',
+      'quiet',
+      'old',
+    ])
+  })
+
+  it('moves an agent that just received work up under Agnes', () => {
+    const before = activityByAgent([
+      { agent_id: 'quiet', last_message_at: '2026-11-06T00:00:00Z' },
+      { agent_id: 'old', last_message_at: null },
+    ])
+    const after = activityByAgent([
+      { agent_id: 'quiet', last_message_at: '2026-11-06T00:00:00Z' },
+      { agent_id: 'old', last_message_at: '2026-11-07T09:00:00Z' },
+    ])
+    expect(ids(simpleListOrder(agnes, [old, quiet], before, 'Agnes'))).toEqual([
+      'agnes',
+      'quiet',
+      'old',
+    ])
+    expect(ids(simpleListOrder(agnes, [old, quiet], after, 'Agnes'))).toEqual([
+      'agnes',
+      'old',
+      'quiet',
+    ])
+  })
+})
+
+describe('needsYouMark', () => {
+  it('marks only a question or a problem, never a quiet agent or a plain run', () => {
+    expect(needsYouMark(agent('a', { asking: 1 }))?.tone).toBe('needs-you')
+    expect(needsYouMark(agent('b', { failed: true }))?.tone).toBe('failed')
+    expect(needsYouMark(agent('c', { running: true }))).toBeNull()
+    expect(needsYouMark(agent('d', { status: 'draft' }))).toBeNull()
+  })
+})

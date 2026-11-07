@@ -567,6 +567,20 @@ the tools their own groups may use. From the command line:
 `agnes agent sign-ins <agent> --mine <connection>`, `--only-me <connection>`
 or `--each-person <connection>`.
 
+## The simple agents list
+
+Where your administrator has switched on the simple agents list, the list on
+[Agents](/agents) starts with Agnes. Opening her shows your one lasting
+conversation with her in the middle of the page; it stays there and never
+shows among **Chats**. Below her are your other agents in one list, the most
+recently active first: an agent that just received work, such as a handoff,
+moves up under Agnes. Each row shows the agent's picture and name, and a mark
+only when it needs you: a question, a failed run or one running too long.
+**Rename** and **Delete** are in the **⋯** menu on each of your own agents.
+**+** asks for a name, and Enter creates the agent and opens its chat; with
+no name it gets one. **Start from a template** there opens the templates. A
+search box appears once you have more than six agents.
+
 ## One lasting conversation
 
 Where your administrator has turned it on, you keep one lasting conversation

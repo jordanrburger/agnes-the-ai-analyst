@@ -3921,6 +3921,15 @@ FIELDS: dict[str, _Field] = {
         "stays on the agent's schedules and in admin. Off by default.",
         "control": "toggle",
     },
+    "features.simple_agents_list": {
+        "label": "Simple agents list",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "The Agents page lists Agnes first with her own conversation, then your agents by recent activity, "
+        "with a mark only when one needs you. Rename and delete are in each row's menu. Off by default.",
+        "control": "toggle",
+    },
     "features.agent_first_prompts": {
         "label": "First prompts for a new agent chat",
         "area": "chat",

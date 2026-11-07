@@ -279,6 +279,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="simple_agents_list",
+        purpose="rollout",
+        issue=0,
+        introduced="2026-11-07",
+        config_keys=("features", "simple_agents_list"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The Agents page list becomes one flat list: Agnes on top with her own ongoing conversation, then your "
+            "agents by recent activity, each with its picture, its name and a mark only when it needs you. Rename "
+            "and delete sit in a row menu, New agent asks for a name, and templates open from there. Off: the "
+            "grouped list with its views, filters and Templates tab. Read on every page load."
+        ),
+    ),
+    Switch(
         name="short_answers",
         purpose="rollout",
         issue=6725,

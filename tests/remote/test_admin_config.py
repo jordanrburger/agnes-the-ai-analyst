@@ -466,6 +466,7 @@ SWEEP: dict[str, SweptFlag] = {
     "short_answers": SweptFlag(("features", "short_answers")),
     "inline_agent_output": SweptFlag(("features", "inline_agent_output")),
     "agent_first_prompts": SweptFlag(("features", "agent_first_prompts")),
+    "simple_agents_list": SweptFlag(("features", "simple_agents_list")),
     "quiet_telemetry": SweptFlag(
         ("features", "quiet_telemetry"),
         (
