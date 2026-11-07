@@ -1093,14 +1093,14 @@ async def answer_session_approval(
     if decision not in APPROVAL_DECISIONS:
         raise HTTPException(status_code=400, detail={"code": "invalid_decision"})
     try:
-        from app.auth.critical_actions import is_agent_credential
+        from app.auth.critical_actions import is_person_credential
 
         result = await manager.deliver_approval_decision(
             session_id,
             request_id,
             decision,
             sender_email=principal.user["email"],
-            by_person=agent_id_from_request(request) is None and not is_agent_credential(request, principal.user),
+            by_person=is_person_credential(request, principal.user),
         )
     except SessionNotFound:
         # Defensive only — neither `deliver_approval_decision` nor

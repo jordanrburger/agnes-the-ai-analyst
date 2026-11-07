@@ -63,6 +63,16 @@ def is_agent_credential(request: Request, user: Any) -> bool:
     )
 
 
+def is_person_credential(request: Request, user: Any) -> bool:
+    from app.auth.dependencies import is_mcp_connector_credential, non_interactive_credential_kind
+
+    return not (
+        is_agent_credential(request, user)
+        or is_mcp_connector_credential(request)
+        or non_interactive_credential_kind(request) is not None
+    )
+
+
 def _refusal(what: str, hint: str) -> HTTPException:
     return HTTPException(
         status_code=403,
@@ -109,6 +119,7 @@ __all__ = [
     "SHARE_WITH_EVERYONE",
     "grant_person_ok",
     "is_agent_credential",
+    "is_person_credential",
     "require_person_ok",
     "require_person_ok_to_publish",
     "revoke_person_ok",

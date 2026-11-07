@@ -44,7 +44,7 @@ from app.api.chat_models import (
 )
 from app.api.chat_uploads import attach_uploads_to_new_chat, uploads_for_new_chat
 from app.auth.access import require_chat_access
-from app.auth.critical_actions import is_agent_credential
+from app.auth.critical_actions import is_person_credential
 from app.auth.dependencies import _get_db, refuse_driving_another_session
 from app.chat import agent_run_cancel, early_admission, inbound
 from app.chat.agent_conversations import (
@@ -645,7 +645,7 @@ async def create_session(
     except InstructionsUnavailable as exc:
         raise HTTPException(status_code=503, detail={"kind": exc.code, "hint": exc.message}) from exc
     attached = attach_uploads_to_new_chat(user["email"], carried, s.id) if carried else []
-    ticket = _issue_ticket(s.id, user["email"], by_person=not is_agent_credential(request, user))
+    ticket = _issue_ticket(s.id, user["email"], by_person=is_person_credential(request, user))
     audit_params: dict[str, Any] = {"surface": body.surface}
     if action_run is not None:
         audit_params.update(
@@ -3137,7 +3137,7 @@ async def reissue_ticket(
             await revoked_mgr.evict_main_conversation_sinks(chat_id)
         raise HTTPException(404)
     ticket = await asyncio.to_thread(
-        _issue_session_ticket, chat_id, user["email"], user["id"], not is_agent_credential(request, user)
+        _issue_session_ticket, chat_id, user["email"], user["id"], is_person_credential(request, user)
     )
     status, turns = await asyncio.to_thread(_ticket_turn_state, request, chat_id, turn_ids)
     ws_path = "join" if role == "participant" else "stream"

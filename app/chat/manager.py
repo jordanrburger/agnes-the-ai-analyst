@@ -1060,6 +1060,7 @@ class LiveSession:
     pending_approvals: dict = field(default_factory=dict)
     prompt_free_approvals: set = field(default_factory=set)
     critical_approvals: set = field(default_factory=set)
+    critical_consents: set = field(default_factory=set)
     artifact_states_told: dict = field(default_factory=dict)
     standing_instructions_version: str | None = None
     own_settings_version: str | None = None
@@ -8343,6 +8344,7 @@ class ChatManager:
                 live.turn_buffer.append(frame)
             elif ftype == "approval_resolved":
                 retired_request = live.pending_approvals.pop(frame.get("request_id"), None)
+                live.critical_consents.discard(frame.get("request_id"))
                 if frame.get("request_id") in live.critical_approvals:
                     live.critical_approvals.discard(frame.get("request_id"))
                     if frame.get("decision") not in ("allow", "allow_session"):
@@ -10983,7 +10985,8 @@ class ChatManager:
         critical = request_id in live.critical_approvals
         if critical and decision == "allow_session":
             decision = "allow"
-        if critical and by_person and decision == "allow":
+        if critical and by_person and decision == "allow" and request_id not in live.critical_consents:
+            live.critical_consents.add(request_id)
             await asyncio.to_thread(critical_actions.grant_person_ok, live.chat_id)
         return await self._deliver_local_approval(live, request_id, decision)
 

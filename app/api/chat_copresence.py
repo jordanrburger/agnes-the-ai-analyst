@@ -266,9 +266,9 @@ def join_ticket(
     session_audience.refuse_if_private(session_id, user["id"])
     from app.api.chat import _issue_ticket
 
-    from app.auth.critical_actions import is_agent_credential
+    from app.auth.critical_actions import is_person_credential
 
-    ticket = _issue_ticket(session_id, user["email"], by_person=not is_agent_credential(request, user))
+    ticket = _issue_ticket(session_id, user["email"], by_person=is_person_credential(request, user))
     from app.chat.audit import write_audit
 
     write_audit(
