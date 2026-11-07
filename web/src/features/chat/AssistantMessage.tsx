@@ -23,6 +23,11 @@ import { ShareChangeCard } from './ShareChangeCard'
 import { shareChangeOf } from './shareChangeResult'
 import { ScheduleProposalCard } from '../schedule-proposals/ScheduleProposalCard'
 import type { ScheduleProposalsClient } from '../schedule-proposals/api'
+import { SettingsChangeCard } from '../settings-changes/SettingsChangeCard'
+import type { SettingsChangesClient } from '../settings-changes/api'
+import { settingsChangeIdsOf, settingsChangeOf } from './settingsChangeResult'
+import { SetupChoices } from './SetupChoices'
+import { setupChoicesOf } from './setupAnswers'
 import type { ChatConnectionsClient } from '../chat-connections/api'
 import { ConnectionOfferCard } from '../chat-connections/ConnectionOfferCard'
 import { connectionCardOf } from '../chat-connections/connectionCardResult'
@@ -49,6 +54,7 @@ export interface ArtifactCards {
 export interface Suggest {
   disabled: boolean
   onPick: (text: string, turnId: string | null) => void
+  onSend?: (text: string) => void
 }
 
 export const AssistantMessage = ({
@@ -63,6 +69,7 @@ export const AssistantMessage = ({
   suggest,
   artifactCards,
   scheduleProposals,
+  settingsChanges,
   chatConnections,
   fileChips,
   citations,
@@ -82,6 +89,7 @@ export const AssistantMessage = ({
   suggest: Suggest | undefined
   artifactCards: ArtifactCards | undefined
   scheduleProposals?: ScheduleProposalsClient
+  settingsChanges?: SettingsChangesClient
   chatConnections?: ChatConnectionsClient
   fileChips: FileChipsContext | undefined
   citations: Citations | undefined
@@ -113,8 +121,17 @@ export const AssistantMessage = ({
         )
       : null
   const copyText = live ? '' : stripTrailerFences(messageText(message.parts)).trim()
+  const setup = suggest && latest && !live ? setupChoicesOf(messageText(message.parts)) : []
   const suggestions =
-    suggest && actions.length > 0 ? (
+    suggest && setup.length > 0 ? (
+      <SetupChoices
+        choices={setup}
+        disabled={suggest.disabled}
+        onPick={(text) =>
+          suggest.onSend ? suggest.onSend(text) : suggest.onPick(text, message.turnId ?? null)
+        }
+      />
+    ) : suggest && actions.length > 0 ? (
       <ChatSuggestions
         items={actions}
         disabled={suggest.disabled || live}
@@ -225,6 +242,24 @@ export const AssistantMessage = ({
                       client={scheduleProposals}
                       proposalId={proposal.id}
                       confirmUrl={proposal.confirmUrl}
+                    />,
+                  ]
+                : []
+            })}
+          {settingsChanges &&
+            !live &&
+            settingsChangeIdsOf(messageText(message.parts)).map((changeId) => (
+              <SettingsChangeCard key={changeId} client={settingsChanges} changeId={changeId} />
+            ))}
+          {settingsChanges &&
+            steps.flatMap((part) => {
+              const changeId = settingsChangeOf(part)
+              return changeId
+                ? [
+                    <SettingsChangeCard
+                      key={part.tool_use_id}
+                      client={settingsChanges}
+                      changeId={changeId}
                     />,
                   ]
                 : []

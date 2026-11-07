@@ -27,6 +27,7 @@ import { useProgressive } from './useProgressive'
 import { useStickToBottom } from './useStickToBottom'
 import { waitingOn } from './waitingOn'
 import type { ScheduleProposalsClient } from '../schedule-proposals/api'
+import type { SettingsChangesClient } from '../settings-changes/api'
 import type { ChatConnectionsClient } from '../chat-connections/api'
 import { UserMessage, type Viewer } from './UserMessage'
 
@@ -52,6 +53,7 @@ export interface TranscriptProps {
   suggest: Suggest | null
   artifactCards: ArtifactCards | null
   scheduleProposals?: ScheduleProposalsClient
+  settingsChanges?: SettingsChangesClient
   chatConnections?: ChatConnectionsClient
   fileChips: FileChipsContext | null
   citations: Citations | null
@@ -115,6 +117,7 @@ export const Transcript = ({
   suggest,
   artifactCards,
   scheduleProposals,
+  settingsChanges,
   chatConnections,
   fileChips,
   citations,
@@ -284,6 +287,7 @@ export const Transcript = ({
           suggest={index === lastAnswer && index > lastUser && suggest ? suggest : undefined}
           artifactCards={artifactCards ?? undefined}
           scheduleProposals={scheduleProposals}
+          settingsChanges={settingsChanges}
           chatConnections={chatConnections}
           fileChips={fileChips ?? undefined}
           citations={citations ?? undefined}

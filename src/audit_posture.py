@@ -471,6 +471,11 @@ POSTURE: dict[str, str] = {
     "POST /api/v1/own-schedules/{name}/runs": "agent_schedules.self_run",
     "PATCH /api/v1/own-settings": "agent.self_setup.update",
     "POST /api/v1/own-settings/undo": "agent.self_setup.undo",
+    "POST /api/v1/agent-settings-changes": "agent.settings_change.apply",
+    "POST /api/v1/agent-settings-changes/{change_id}/undo": "agent.settings_change.undo",
+    "POST /api/v1/agent-settings-changes/{change_id}/undo-in-chat": "agent.settings_change.undo",
+    "POST /api/v1/agent-settings-changes/{change_id}/confirm": "agent.settings_change.confirm",
+    "POST /api/v1/agent-settings-changes/{change_id}/decline": "agent.settings_change.decline",
     # -- app.api.agent_triggers ------------------------------------------------
     # The handlers write their own log_safe rows (with the agent id the
     # middleware cannot derive); the declared action is what those rows use.
@@ -1873,6 +1878,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/schedule-proposals/{proposal_id}": "exempt:self",
     "GET /api/v1/own-schedules": "exempt:self",
     "GET /api/v1/own-settings": "exempt:self",
+    "GET /api/v1/agent-settings-changes/{change_id}": "agent.settings_change.read",
     # -- app.api.agent_triggers --
     # The owner's own trigger config (never the secret) and its delivery
     # history (ids + statuses, never payloads).
@@ -3618,6 +3624,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "agent_schedules": "exempt:self",
     "agent_schedule_propose": "agent_schedule_proposals.create",
     "create_agent_from_conversation": "agent.create",
+    "agent_settings_update": "agent.settings_change.apply",
+    "agent_settings_undo": "agent.settings_change.undo",
     "connections_list": "exempt:self",
     "connection_offer": "exempt:self",
     "agent_schedule_list": "exempt:self",

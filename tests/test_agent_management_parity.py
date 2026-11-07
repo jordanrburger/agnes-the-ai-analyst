@@ -79,3 +79,38 @@ def test_every_agent_field_reaches_mcp_and_the_cli(model, tool, command):
     assert rest - mcp - set(NOT_ON_MCP) == set(), "a REST field has no MCP parameter and no recorded reason"
     assert rest - cli - set(NOT_ON_CLI) == set(), "a REST field has no CLI option and no recorded reason"
     assert mcp & CONTROL_FIELDS == set(), "MCP offers a field its connector token can never set"
+
+
+CHAT_ONLY = {
+    "schedules": "routines live beside the agent row; the web and CLI manage them with `agnes agent schedule`",
+    "timezone": "reads the clock times of `schedules`",
+    "check_before": "the setup answer, saved as a line of the instructions",
+}
+
+NOT_IN_CHAT = {
+    "slug": "never changes after creation",
+    "description": "the role line is what chat sets",
+    "system_prompt": "the same column as instructions, which chat takes",
+    "status": "a chat-made agent is ready; drafts belong to the web builder",
+    "model": "spend control: web app or a full-surface token",
+    "token_budget_monthly": "spend control: web app or a full-surface token",
+    "run_review": "review policy: web app or a full-surface token",
+    "graph_mode": "an execution setting, not part of setting up an agent in chat",
+    "runtime": "an execution setting, not part of setting up an agent in chat",
+    "plugins_mode": "scope modes are derived from the lists chat sets",
+    "connections_mode": "scope modes are derived from the lists chat sets",
+    "tables_mode": "scope modes are derived from the lists chat sets",
+    "memory_mode": "scope modes are derived from the lists chat sets",
+    "memory_write_mode": "a memory policy, not part of setting up an agent in chat",
+}
+
+
+def test_chat_settings_take_the_same_fields_as_the_agent_update():
+    from app.api.agent_settings_changes import AGENT_FIELDS, AgentSettingsPatch
+
+    chat = set(AgentSettingsPatch.model_fields)
+    rest = set(UpdateAgentRequest.model_fields)
+    assert chat - rest - set(CHAT_ONLY) == set(), "chat sends a field the agent update does not accept"
+    assert rest - chat - set(NOT_IN_CHAT) == set(), "an agent field has no chat parameter and no recorded reason"
+    assert set(AGENT_FIELDS) == chat & rest, "chat applies a field outside the agent update path"
+    assert _mcp_fields("agent_settings_update") == chat, "the MCP tool and the REST patch drifted"

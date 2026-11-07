@@ -637,6 +637,8 @@ _POSTING_TOOLS = frozenset(
         "channel_thread_wait",
         "agent_schedule_list",
         "create_agent_from_conversation",
+        "agent_settings_update",
+        "agent_settings_undo",
         "hand_off_to_agent",
     )
 )

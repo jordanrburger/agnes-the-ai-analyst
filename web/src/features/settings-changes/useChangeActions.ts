@@ -1,0 +1,51 @@
+import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect } from 'react'
+import { SCHEDULES_CHANGED_MESSAGE, tellParent } from '../agent-conversation/model'
+import { reloadRail } from '../chat/railBridge'
+import { toast } from '../../patterns/toast'
+import { changeErrorText, type SettingsChange, type SettingsChangesClient } from './api'
+
+type Action = 'undo' | 'confirm' | 'decline'
+
+const DONE: Record<Action, string> = {
+  undo: 'Change undone.',
+  confirm: 'Change applied.',
+  decline: 'Change declined. Nothing was changed.',
+}
+
+const refreshAgent = (queryClient: QueryClient, agentId: string) => {
+  void queryClient.invalidateQueries({ queryKey: ['agents-index'] })
+  void queryClient.invalidateQueries({ queryKey: ['chat', 'agents'] })
+  void queryClient.invalidateQueries({ queryKey: ['chat', 'sessions'] })
+  void queryClient.invalidateQueries({ queryKey: ['chat', 'rail'] })
+  void queryClient.invalidateQueries({ queryKey: ['agent-instructions', agentId] })
+  void queryClient.invalidateQueries({ queryKey: ['agent-reach', agentId] })
+  reloadRail()
+  tellParent({ type: SCHEDULES_CHANGED_MESSAGE, agentId })
+}
+
+export function useSettingsChange(client: SettingsChangesClient, id: string) {
+  const queryClient = useQueryClient()
+  const query = useQuery({
+    queryKey: ['settings-changes', id],
+    queryFn: () => client.detail(id),
+    retry: false,
+  })
+  const appliedAgent = query.data?.status === 'applied' ? query.data.agent_id : null
+  useEffect(() => {
+    if (appliedAgent) refreshAgent(queryClient, appliedAgent)
+  }, [appliedAgent, queryClient])
+  const act = useMutation({
+    mutationFn: (action: Action) => client[action](id),
+    onSuccess: (row: SettingsChange, action) => {
+      queryClient.setQueryData(['settings-changes', id], row)
+      toast.success(DONE[action])
+    },
+    onError: (error: unknown) => toast.error(changeErrorText(error)),
+    onSettled: (row) => {
+      void queryClient.invalidateQueries({ queryKey: ['settings-changes', id] })
+      if (row) refreshAgent(queryClient, row.agent_id)
+    },
+  })
+  return { query, act }
+}

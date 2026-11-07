@@ -25,6 +25,7 @@ from uuid import uuid4
 # `runner` is imported for the stdin-protocol constants it defines (the
 # UNATTENDED approval decision) — it is stdlib-only at import time and does
 # not import back into this module.
+from app.auth import critical_actions
 from app.chat import (
     agent_job_turns,
     agent_profile,
@@ -1060,6 +1061,8 @@ class LiveSession:
     pending_approvals: dict = field(default_factory=dict)
     prompt_free_approvals: set = field(default_factory=set)
     critical_approvals: set = field(default_factory=set)
+    critical_consents: set = field(default_factory=set)
+    critical_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     artifact_states_told: dict = field(default_factory=dict)
     standing_instructions_version: str | None = None
     own_settings_version: str | None = None
@@ -8324,6 +8327,7 @@ class ChatManager:
                 _apply_unpaired_approval(live.unpaired_approvals, frame)
             if ftype == "done":
                 frame["completion"] = self._done_completion(frame, live)
+                await asyncio.to_thread(critical_actions.revoke_person_ok, live.chat_id, str(_executing_turn_id(live)))
             self._observe_turn_start_latency(live, frame, arrived)
             await self._broadcast(live, frame)
             # Accumulate in-flight turn frames for mid-turn replay and partial
@@ -8341,7 +8345,13 @@ class ChatManager:
                 live.turn_buffer.append(frame)
             elif ftype == "approval_resolved":
                 retired_request = live.pending_approvals.pop(frame.get("request_id"), None)
-                live.critical_approvals.discard(frame.get("request_id"))
+                live.critical_consents.discard(frame.get("request_id"))
+                if frame.get("request_id") in live.critical_approvals:
+                    live.critical_approvals.discard(frame.get("request_id"))
+                    if frame.get("decision") not in ("allow", "allow_session"):
+                        await asyncio.to_thread(
+                            critical_actions.revoke_person_ok, live.chat_id, str(_executing_turn_id(live))
+                        )
                 if is_action_mode_session(live) and frame.get("request_id"):
                     await asyncio.to_thread(
                         action_dispatch.note_runner_resolution,
@@ -9880,6 +9890,9 @@ class ChatManager:
                 setup_version, setup_note = await self._own_settings_turn(live)
                 if setup_note:
                     wire_text = f"{setup_note}\n{wire_text}"
+                opening_note = await self._agent_setup_turn(live)
+                if opening_note:
+                    wire_text = f"{opening_note}\n{wire_text}"
                 mark_delivery("notes_complete")
                 frame: dict[str, Any] = {
                     "type": "user_msg",
@@ -10124,6 +10137,7 @@ class ChatManager:
         *,
         sender_email: str | None = None,
         action_run: bool = False,
+        by_person: bool = False,
     ) -> Delivery:
         """Route a user's approval decision to ``chat_id``'s runner.
 
@@ -10182,7 +10196,7 @@ class ChatManager:
                 # B5c: an AFFIRMATIVE continuation of a companion turn is
                 # gated like the turn itself; a deny always lands.
                 return Delivery(DeliveryOutcome.FAILED, "companion_access_revoked")
-            ok = await self._deliver_local_approval(live, request_id, decision)
+            ok = await self._deliver_person_decision(live, request_id, decision, by_person=by_person)
             return Delivery(DeliveryOutcome.ACCEPTED_LOCAL if ok else DeliveryOutcome.FAILED)
         # No local runner. Forward over the inbound control stream ONLY if
         # another gateway positively owns the session (mirror the kill/cancel
@@ -10200,7 +10214,12 @@ class ChatManager:
                 await inbound.publish_control(
                     chat_id,
                     "approval",
-                    extra={"request_id": request_id, "decision": decision, "sender": sender_email or ""},
+                    extra={
+                        "request_id": request_id,
+                        "decision": decision,
+                        "sender": sender_email or "",
+                        "by_person": by_person,
+                    },
                 )
             except inbound.InboundPublishFailed:
                 # Same posture as the cross-gateway kill path below: a
@@ -10744,6 +10763,17 @@ class ChatManager:
             logger.warning("own settings version unavailable for agent %s", agent_row.get("id"), exc_info=True)
             return None
 
+    async def _agent_setup_turn(self, live: LiveSession) -> str:
+        if getattr(live, "channel_seat", False) or not live.agent_id:
+            return ""
+        from src.agent_chat_setup.opening import setup_turn_note
+
+        try:
+            return await asyncio.to_thread(setup_turn_note, str(live.agent_id), live.chat_id)
+        except Exception:
+            logger.warning("agent setup note could not be prepared for %s", live.chat_id, exc_info=True)
+            return ""
+
     async def _own_settings_turn(self, live: LiveSession) -> tuple[str | None, str]:
         if getattr(live, "channel_seat", False) or not live.agent_id:
             return None, ""
@@ -10964,6 +10994,29 @@ class ChatManager:
             critical = True
         if critical:
             live.critical_approvals.add(request_id)
+            frame["allow_session"] = False
+
+    async def _deliver_person_decision(
+        self, live: LiveSession, request_id: str, decision: str, *, by_person: bool
+    ) -> bool:
+        if request_id not in live.critical_approvals:
+            return await self._deliver_local_approval(live, request_id, decision)
+        decision = "allow" if decision == "allow_session" else decision
+        async with live.critical_lock:
+            consents = (
+                by_person
+                and decision == "allow"
+                and request_id in live.critical_approvals
+                and request_id not in live.critical_consents
+            )
+            if consents:
+                live.critical_consents.add(request_id)
+                await asyncio.to_thread(critical_actions.grant_person_ok, live.chat_id, str(_executing_turn_id(live)))
+            delivered = await self._deliver_local_approval(live, request_id, decision)
+            if consents and not delivered:
+                live.critical_consents.discard(request_id)
+                await asyncio.to_thread(critical_actions.take_person_ok, live.chat_id, str(_executing_turn_id(live)))
+            return delivered
 
     def _level_actor(self, live: LiveSession) -> str | None:
         return self._turn_actor_email(live, live.turn_sender_email)
@@ -11939,8 +11992,11 @@ class ChatManager:
                                     if fwd_decision == "deny" or await self._companion_continuation_allowed(
                                         live, str(entry.get("sender") or "") or None
                                     ):
-                                        await self._deliver_local_approval(
-                                            live, str(entry.get("request_id", "")), fwd_decision
+                                        await self._deliver_person_decision(
+                                            live,
+                                            str(entry.get("request_id", "")),
+                                            fwd_decision,
+                                            by_person=entry.get("by_person") is True,
                                         )
                                 except Exception:
                                     logger.exception("inbound consumer: approval delivery failed for %s", chat_id)
