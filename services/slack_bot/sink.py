@@ -22,6 +22,7 @@ from app.chat import session_file_delivery
 from app.chat.reply_cards import ReplyCard, build_reply_card, parse_elements, streaming_safe, visible_reply
 from app.chat.sources import strip_block, strip_next_actions_block, strip_run_report_block
 from services.slack_bot.blocks import (
+    ACTION_STOP,
     _slack_text,
     continue_on_web_block,
     file_link_blocks,
@@ -209,7 +210,11 @@ class SlackSinkBridge:
                 if not await update_message(self._channel, live_ts, text, body + extras):
                     body = plain_blocks(visible_reply(raw))
                     if not await update_message(self._channel, live_ts, text, body + extras):
-                        if await post_thread_reply_with_blocks(self._channel, self._thread_ts, text, body) is None:
+                        navigation = [b for b in extras if b.get("elements", [{}])[0].get("action_id") != ACTION_STOP]
+                        if (
+                            await post_thread_reply_with_blocks(self._channel, self._thread_ts, text, body + navigation)
+                            is None
+                        ):
                             return False
                         self._stop_msg_text = _ANSWER_BELOW_NOTE
                         self._stop_msg_blocks = [
