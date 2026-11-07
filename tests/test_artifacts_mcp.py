@@ -256,6 +256,24 @@ class TestArtifactShareTool:
             with pytest.raises(ValueError, match="fits several people"):
                 _run(mod.artifact_share("pub1", users=["Pavel"]))
 
+            crowd = {
+                "data": [
+                    *people["data"],
+                    *({"id": f"p{i}", "email": f"pavel{i}@x.com", "name": "Pavel"} for i in range(8)),
+                ]
+            }
+            client.get = AsyncMock(
+                side_effect=[
+                    _mock_resp({}, status=404),
+                    _mock_resp(people),
+                    _mock_resp(people),
+                    _mock_resp(crowd),
+                    _mock_resp(state),
+                ]
+            )
+            _run(mod.artifact_share("pub1", users=["Pavel Doležal"]))
+            assert client.put.call_args[1]["json"] == {"users": [{"email": "pavel.d@x.com", "level": "read"}]}
+
 
 # ── design_system_list / design_system_get ──────────────────────────────────
 

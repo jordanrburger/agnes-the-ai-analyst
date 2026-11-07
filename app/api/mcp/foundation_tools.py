@@ -16358,20 +16358,25 @@ def register_foundation_tools(
     # route's own audit row is what records the change.
     # -----------------------------------------------------------------
     async def _share_person_email(ref: str) -> str:
-        from app.artifacts.share_people import fits_name, search_terms
+        from app.artifacts.share_people import fits_name, folded, search_terms
         from app.chat.share_request import enabled
 
         if "@" in ref or not enabled():
             return ref
         found: dict[str, dict] = {}
+        saturated = False
         for term in search_terms(ref):
             page = (await _artifact_call("get", "/api/artifacts/people", params={"q": term, "limit": 10})).get("data")
-            if len(page or []) >= 10:
-                raise ValueError(f"Too many people match {ref!r}. Ask for their email.")
+            saturated = saturated or len(page or []) >= 10
             for person in page or []:
                 email, name = str(person.get("email") or ""), str(person.get("name") or "")
                 if email and fits_name(ref, email, name):
                     found[email.casefold()] = person
+        exact = [p for p in found.values() if folded(ref) == folded(str(p.get("name") or ""))]
+        if len(exact) == 1:
+            return str(exact[0]["email"])
+        if saturated:
+            raise ValueError(f"Too many people match {ref!r}. Ask for their email.")
         if len(found) == 1:
             return str(next(iter(found.values()))["email"])
         if not found:
