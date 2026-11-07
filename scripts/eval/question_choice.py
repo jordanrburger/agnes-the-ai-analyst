@@ -84,7 +84,7 @@ def arm_choices(answers: Iterable[ChoiceAnswer]) -> dict[str, Any]:
     done = [a for a in answers if not a.failed]
     asked = [a for a in done if a.questions]
     shapes = [[_well_formed(q) for q in a.questions] for a in asked]
-    with_expected = [a for a in asked if a.expected]
+    with_expected = [a for a in done if a.expected]
     return {
         "runs": {tag: sum(1 for a in done if a.tag == tag) for tag in ASK_TAGS},
         "ask_rate": {
@@ -117,9 +117,9 @@ def choices_line(block: Mapping[str, Any]) -> str:
         for tag in ASK_TAGS
     )
     return (
-        f"- **Questions:** ask rate {rates}; of {on['asked']} candidate runs that asked, ≤{MAX_OPTIONS} options "
+        f"- **Questions:** ask rate {rates}; expected reading offered {_pct(off['expected_offered'])} → "
+        f"{_pct(on['expected_offered'])}; of {on['asked']} candidate runs that asked, ≤{MAX_OPTIONS} options "
         f"{_pct(off['max_three'])} → {_pct(on['max_three'])}, every option described {_pct(off['described'])} → "
-        f"{_pct(on['described'])}, expected reading offered {_pct(off['expected_offered'])} → "
-        f"{_pct(on['expected_offered'])}; pass rate {_pct(off['pass_rate'])} → {_pct(on['pass_rate'])}; "
+        f"{_pct(on['described'])}; pass rate {_pct(off['pass_rate'])} → {_pct(on['pass_rate'])}; "
         f"{on['failed']} failed candidate runs"
     )

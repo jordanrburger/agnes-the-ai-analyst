@@ -44,6 +44,6 @@ def test_ask_rate_per_tag_and_option_format_of_the_runs_that_asked():
     assert block["asked"] == 3
     assert block["max_three"] == 0.6667
     assert block["described"] == 0.6667
-    assert block["expected_offered"] == 0.5
+    assert block["expected_offered"] == 0.3333
     assert block["failed"] == 1
     assert block["pass_rate"] is None

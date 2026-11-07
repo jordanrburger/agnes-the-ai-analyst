@@ -496,22 +496,26 @@ class InteractiveChatSurface(ChatSurface):
             with client.stream("POST", path, json={"input": prompt_text, "interactive": True}) as resp:
                 if resp.status_code != 200:
                     raise ArmExecutionError(f"POST {path} -> {resp.status_code}: {resp.read()[:500]!r}")
+                finished = False
                 for event in sse_events(resp.iter_lines()):
                     kind = event.get("type")
                     if kind == "TEXT_MESSAGE_END":
                         answer = str(event.get("content") or answer)
-                    elif kind == "QUESTION_REQUEST":
-                        raw["questions"].append(event)
-                        raw["replies"].append(self._reply(client, session_id, event))
-                    elif kind == "RUN_ERROR":
-                        raise ArmExecutionError(f"session {session_id} run failed: {event.get('message')}")
-                    elif kind == "RUN_FINISHED":
-                        break
                     if time.monotonic() >= deadline:
                         raise AskTimeLimit(
                             f"session {session_id} did not finish in {timeout_s:.0f}s",
                             {"answer": answer, "raw": raw},
                         )
+                    if kind == "QUESTION_REQUEST":
+                        raw["questions"].append(event)
+                        raw["replies"].append(self._reply(client, session_id, event))
+                    elif kind == "RUN_ERROR":
+                        raise ArmExecutionError(f"session {session_id} run failed: {event.get('message')}")
+                    elif kind == "RUN_FINISHED":
+                        finished = True
+                        break
+                if not finished:
+                    raise ArmExecutionError(f"session {session_id} stream ended before RUN_FINISHED")
         return {"answer": answer, "raw": raw}
 
     def _reply(self, client: httpx.Client, session_id: str, event: dict[str, Any]) -> dict[str, Any]:
