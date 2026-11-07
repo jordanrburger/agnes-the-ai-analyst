@@ -20,12 +20,16 @@ const SENTENCE_END = /[.!?…]["')\]”’]*$/
 const EMPHASIS = /[*_~`]/
 const TRAILING = /["')\]”’.!?…*_~`]/
 
-const withoutEmphasis = (text: string): { plain: string; origin: number[] } =>
-  [...text].reduce(
-    (acc, char, index) =>
-      EMPHASIS.test(char) ? acc : { plain: acc.plain + char, origin: [...acc.origin, index] },
-    { plain: '', origin: [] as number[] },
-  )
+const withoutEmphasis = (text: string): { plain: string; origin: number[] } => {
+  const kept: string[] = []
+  const origin: number[] = []
+  ;[...text].forEach((char, index) => {
+    if (EMPHASIS.test(char)) return
+    kept.push(char)
+    origin.push(index)
+  })
+  return { plain: kept.join(''), origin }
+}
 
 const stripTrailing = (text: string): string => {
   let end = text.length
