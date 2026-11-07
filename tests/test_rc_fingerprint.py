@@ -193,17 +193,27 @@ def test_compare_sees_a_configured_setting_the_section_projection_leaves_out(tmp
         "a",
         row(refresh, 30),
         row("data_apps.home", True, "default"),
-        row("data_apps.query_cache_seconds", 1),
+        row("data_apps.query_cache_seconds", 60),
+        row("data_apps.object_store.bucket", "rc-qa-apps"),
+        row("data_apps.callback", "https://user:one@hooks.example.com/x"),
         row("data_apps.project_id", "one"),
         row("data_apps.targets", {"x": [{"project_id": "one", "size": 1}]}),
     )
     captured = json.loads(base.read_text())["settings"]
-    assert "data_apps.signing_key" not in captured and "data_apps.project_id" not in captured
+    for hidden in (
+        "data_apps.signing_key",
+        "data_apps.project_id",
+        "data_apps.object_store.bucket",
+        "data_apps.callback",
+    ):
+        assert hidden not in captured
     same = capture(
         "b",
         row(refresh, 30),
         row("data_apps.home", False, "default"),
-        row("data_apps.query_cache_seconds", 2),
+        row("data_apps.query_cache_seconds", 60),
+        row("data_apps.object_store.bucket", "qa-baseline-apps"),
+        row("data_apps.callback", "https://user:two@hooks.example.com/x"),
         row("data_apps.only_new", 1),
         row("data_apps.project_id", "two"),
         row("data_apps.targets", {"x": [{"project_id": "two", "size": 1}]}),
@@ -211,6 +221,8 @@ def test_compare_sees_a_configured_setting_the_section_projection_leaves_out(tmp
     assert fp.main(["compare", str(base), str(same)]) == fp.EXIT_EQUAL
     resized = capture("e", row(refresh, 30), row("data_apps.targets", {"x": [{"project_id": "one", "size": 2}]}))
     assert fp.main(["compare", str(base), str(resized)]) == fp.EXIT_DIFFERENT
+    overridden = capture("f", row(refresh, 30), row("data_apps.query_cache_seconds", 0, "env"))
+    assert fp.main(["compare", str(base), str(overridden)]) == fp.EXIT_DIFFERENT
     assert fp.main(["compare", str(base), str(capture("c", row(refresh, 7)))]) == fp.EXIT_DIFFERENT
     assert fp.main(["compare", str(base), str(capture("d", row(refresh, 14, "default")))]) == fp.EXIT_DIFFERENT
     assert "differs: setting.data_apps.credential_refresh_days" in capsys.readouterr().out

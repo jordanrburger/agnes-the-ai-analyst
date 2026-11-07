@@ -6,6 +6,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -23,6 +24,22 @@ SETTINGS_PATH = "/api/admin/server-config/settings"
 UNCOMPARED_SETTING_KINDS = frozenset({"secret", "readonly"})
 IGNORED_KEYS = frozenset({"build_tag", "version"})
 NEVER_HASHED_LEAVES = frozenset({"project_id"})
+PER_INSTANCE_PATHS = (
+    "data_apps.object_store.bucket",
+    "data_apps.object_store.prefix",
+    "data_apps.object_store.root",
+    "data_apps.object_store.endpoint_url",
+    "data_apps.object_store.region",
+    "artifacts.object_store.endpoint_url",
+    "artifacts.object_store.region",
+    "artifacts.usage_telemetry.endpoint",
+    "ai.base_url",
+    "wallet.discovery_url",
+    "mcp.oauth_redirect_uri_allowlist",
+    "instance.privacy_policy_url",
+    "instance.favicon",
+)
+CREDENTIAL_URL = re.compile(r"://[^/@\s]+@")
 
 
 def _load_apply_profile() -> ModuleType:
@@ -65,7 +82,7 @@ def config_leaves(profile: Any, snapshot: Any) -> dict[str, str]:
         effective = _flatten({section: _mapping(snapshot.merged.get(section))})
         effective.update(_flatten({section: _mapping(snapshot.overlay.get(section))}))
         for path, value in effective.items():
-            if path.rsplit(".", 1)[-1] in NEVER_HASHED_LEAVES:
+            if path.rsplit(".", 1)[-1] in NEVER_HASHED_LEAVES or _under(path, PER_INSTANCE_PATHS):
                 continue
             if _secret_shaped(path, value, snapshot.secret_patterns) or path in snapshot.omitted:
                 continue
@@ -81,7 +98,23 @@ def touched_sections(profile: Any) -> set[str]:
     )
 
 
-def setting_values(client: httpx.Client, sections: set[str], patterns: Sequence[str]) -> dict[str, dict[str, Any]]:
+def _under(path: str, prefixes: Sequence[str]) -> bool:
+    return any(path == prefix or path.startswith(prefix + ".") for prefix in prefixes)
+
+
+def _holds_credential_url(value: Any) -> bool:
+    if isinstance(value, str):
+        return bool(CREDENTIAL_URL.search(value))
+    if isinstance(value, dict):
+        return any(_holds_credential_url(v) for v in value.values())
+    if isinstance(value, list):
+        return any(_holds_credential_url(v) for v in value)
+    return False
+
+
+def setting_values(
+    client: httpx.Client, sections: set[str], patterns: Sequence[str], omitted: frozenset[str]
+) -> dict[str, dict[str, Any]]:
     try:
         response = client.get(SETTINGS_PATH)
         body = response.json() if response.status_code == 200 else None
@@ -98,6 +131,10 @@ def setting_values(client: httpx.Client, sections: set[str], patterns: Sequence[
         if not key or row.get("kind") in UNCOMPARED_SETTING_KINDS or row.get("secret_set") is not None:
             continue
         if key.rsplit(".", 1)[-1] in NEVER_HASHED_LEAVES or _secret_shaped(key, row.get("value"), patterns):
+            continue
+        if _under(key, PER_INSTANCE_PATHS) or any(_under(path, (key,)) for path in omitted):
+            continue
+        if _holds_credential_url(row.get("value")):
             continue
         value = _without_never_hashed(row.get("value"))
         values[key] = {"value": _digest(value), "configured": row.get("source") != "default"}
@@ -140,7 +177,7 @@ def build_fingerprint(profile: Any, client: httpx.Client) -> dict[str, Any]:
         "engine": _merged_value(snapshot, "chat.llm.provider"),
         "leaves": leaves,
         "switches": switch_states(snapshot),
-        "settings": setting_values(client, touched_sections(profile), snapshot.secret_patterns),
+        "settings": setting_values(client, touched_sections(profile), snapshot.secret_patterns, snapshot.omitted),
     }
 
 
@@ -195,7 +232,7 @@ def differing_keys(a: Mapping[str, Any], b: Mapping[str, Any]) -> list[str]:
     settings_b = _mapping(b.get("settings"))
     leaves_a = _mapping(a.get("leaves"))
     leaves_b = _mapping(b.get("leaves"))
-    for key in sorted((set(settings_a) & set(settings_b)) - set(leaves_a) - set(leaves_b)):
+    for key in sorted(set(settings_a) & set(settings_b)):
         state_a, state_b = _mapping(settings_a[key]), _mapping(settings_b[key])
         if _excluded(key, unknown) or not (state_a.get("configured") or state_b.get("configured")):
             continue
