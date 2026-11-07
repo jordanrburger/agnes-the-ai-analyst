@@ -57,6 +57,7 @@ export interface ComposerProps {
   dialog: UploadAction | null
   onDialogChange: (action: UploadAction | null) => void
   sendWhileAnswering?: boolean
+  sendHeld?: boolean
 }
 
 const placeholderFor = (
@@ -108,6 +109,7 @@ export const Composer = ({
   dialog,
   onDialogChange,
   sendWhileAnswering = false,
+  sendHeld = false,
 }: ComposerProps) => {
   const next = useLookNext()
   const [focused, setFocused] = useState(false)
@@ -142,7 +144,7 @@ export const Composer = ({
           value={value}
           onValueChange={onValueChange}
           onSend={(text) => {
-            if ((!text.trim() && attachments.count === 0) || paused || overCap) return
+            if ((!text.trim() && attachments.count === 0) || paused || overCap || sendHeld) return
             onSend(text)
             onValueChange('')
           }}
@@ -165,14 +167,14 @@ export const Composer = ({
           mentionInsert={(item) => `${item.value} `}
           mentionsGroupHeading={mentionGroupHeading}
           mentionsEmptyText={mentions.loading ? 'Loading…' : 'Nothing you can see matches'}
-          disableSubmit={overCap}
-          onPasteFiles={attachments.addFiles}
+          disableSubmit={overCap || sendHeld}
+          onPasteFiles={sendHeld ? undefined : attachments.addFiles}
           prefix={
             <div className="tw:flex tw:items-center tw:gap-1">
               <PlusMenu
                 brand={brand}
                 artifacts={canArtifacts}
-                disabled={locked}
+                disabled={locked || sendHeld}
                 mediaHint={mediaUpload?.hint}
                 onChoose={(action) => {
                   if (action !== 'artifact' && attachments.refuseIfCoDrive()) return
