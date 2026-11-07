@@ -86,9 +86,11 @@ Run `agnes admin graph organisations review` to see what the list couldn't settl
 - names that match several rows, with the skills and memory items that mention them
 - organisations from documents whose name isn't on the list
 - organisations from documents that match exactly one row, as proposed merges. `--plan-out plan.json`
-  writes them as a plan: review it, then apply it with `agnes admin graph merge --plan plan.json`. Each entry
-  allows evidence from different collections, because a list row's evidence always sits apart from a
-  document's; who can read each claim and name doesn't change. The sweep never merges these itself.
+  writes them as a plan to review and apply with `agnes admin graph merge --plan plan.json`. Each entry is
+  marked `"disjoint": true`, because a list row's evidence always sits apart from a document's, and carries
+  `"allow_disjoint": false`. As for any merge across collections, set `allow_disjoint` to `true` on each
+  merge only after you've checked that the document really is about that organisation; until then the merge
+  is refused. The sweep never merges these itself.
 
 **Who sees them.** Someone sees the list's organisations only if they may read the list table, and then
 they see all of them. Someone who may read a memory item that mentions an organisation, but not the list,

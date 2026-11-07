@@ -165,7 +165,10 @@ def organisations_review(
     if plan_out is not None:
         plan = {
             "merges": [
-                {"canonical_id": entry["canonical_id"], "merged": [{"id": entry["merged_id"], "allow_disjoint": True}]}
+                {
+                    "canonical_id": entry["canonical_id"],
+                    "merged": [{"id": entry["merged_id"], "disjoint": True, "allow_disjoint": False}],
+                }
                 for entry in data["proposed_merges"]
             ]
         }

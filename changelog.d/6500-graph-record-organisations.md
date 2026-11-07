@@ -7,7 +7,7 @@
   them at once, and the next sweep removes them. To fix a link, correct the row: the next sweep re-derives it.
 - **`agnes admin graph organisations review` (`GET /api/admin/graph/organisations/review`) shows what the Entity List could not settle.**
   It lists names that match several rows, Organisations from other evidence whose name is not on the list, and those that match exactly
-  one row as proposed merges; `--plan-out` writes them as a plan for `agnes admin graph merge --plan`. It writes nothing in
-  the graph.
+  one row as proposed merges; `--plan-out` writes them as a plan for `agnes admin graph merge --plan`, each marked disjoint
+  with `allow_disjoint` off for the admin to turn on after review. It writes nothing in the graph.
 - **`scripts/leak_matrix.py` takes `organisation` as a `fact_subjects[].source`,** reading the list table as the persona and counting a
   policied answer as unreadable.

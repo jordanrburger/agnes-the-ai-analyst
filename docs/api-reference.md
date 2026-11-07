@@ -8096,7 +8096,8 @@ mention it as `mentioned_by`), and organisations from other evidence matching se
 `proposed_merges` matches exactly one row and is ready for `POST /api/admin/graph/merges/apply`. Query:
 `limit` (1–1000, default 200). `409 organisation_list_unreadable` when the list table can't be read, `501`
 on DuckDB. CLI: `agnes admin graph organisations review [--limit N] [--plan-out FILE] [--json]`, where
-`--plan-out` writes `proposed_merges` as a plan for `agnes admin graph merge --plan`; deliberately not
+`--plan-out` writes `proposed_merges` as a plan for `agnes admin graph merge --plan`, each entry marked
+`"disjoint": true` with `"allow_disjoint": false` for the admin to set after review; deliberately not
 MCP-exposed.
 
 - /api/admin/graph/organisations/review
