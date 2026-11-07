@@ -1,8 +1,13 @@
 import { UsageBar } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
+import { ApiError } from '../../api/errors'
 import type { CompactPanelApi } from './api'
+import { CardFailed } from './CardFailed'
 import { budgetFigures } from './model'
 import { PanelCard } from './PanelCard'
+
+const walletAbsent = (error: unknown) =>
+  error instanceof ApiError && [403, 404, 501].includes(error.status)
 
 export function BudgetCard({ api, agentId }: { api: CompactPanelApi; agentId: string }) {
   const budgets = useQuery({
@@ -11,6 +16,15 @@ export function BudgetCard({ api, agentId }: { api: CompactPanelApi; agentId: st
     retry: false,
   })
   const shown = budgets.data ?? []
+  if (budgets.isError && !walletAbsent(budgets.error))
+    return (
+      <PanelCard card="budget" title="Spending">
+        <CardFailed
+          message="Spending could not be loaded."
+          onRetry={() => void budgets.refetch()}
+        />
+      </PanelCard>
+    )
   if (shown.length === 0) return null
   return (
     <PanelCard card="budget" title="Spending">

@@ -4,6 +4,7 @@ import { Button } from '@keboola/design'
 import { AppLink, ReadMore } from '../../patterns'
 import { builderHref, isRecipient, type AgentIndexRow } from '../agents-list/model'
 import type { CompactPanelApi } from './api'
+import { CardFailed } from './CardFailed'
 import { InstructionsField } from './InstructionsField'
 import { PanelCard } from './PanelCard'
 import { TokenCapField } from './TokenCapField'
@@ -19,6 +20,15 @@ export function SettingsCard({ agent, api }: { agent: AgentIndexRow; api: Compac
   })
   const save = useSettingsSave(api, agent.id, () => setRevision((n) => n + 1))
   const current = settings.data
+  if (settings.isError)
+    return (
+      <PanelCard card="settings" title="Settings">
+        <CardFailed
+          message="The agent's settings could not be loaded."
+          onRetry={() => void settings.refetch()}
+        />
+      </PanelCard>
+    )
   if (!current || (!canEdit && !current.instructions)) return null
   return (
     <PanelCard card="settings" title="Settings">

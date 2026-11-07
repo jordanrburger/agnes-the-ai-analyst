@@ -3,7 +3,12 @@ import { SidePanel, StateView } from '../../patterns'
 import type { HandoffsApi } from '../agent-handoffs/api'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentsListApi } from '../agents-list/api'
-import { agentDisplayName, isRecipient, type AgentIndexRow } from '../agents-list/model'
+import {
+  agentDisplayName,
+  builderHref,
+  isRecipient,
+  type AgentIndexRow,
+} from '../agents-list/model'
 import type { PanelConversation, PanelFileAction } from '../agent-conversation/model'
 import { RunDetail } from '../agent-conversation/RunDetail'
 import { ActivityCard } from './ActivityCard'
@@ -29,7 +34,6 @@ export function CompactAgentPanel({
   onClose,
   detailRunId,
   onDetailRun,
-  onManageSchedules,
 }: {
   agent: AgentIndexRow
   brand: string
@@ -44,7 +48,6 @@ export function CompactAgentPanel({
   onClose: () => void
   detailRunId: string | null
   onDetailRun: (id: string | null) => void
-  onManageSchedules?: () => void
 }) {
   const slug = agent.slug ?? ''
   const owner = agent.ownership.owner_name || 'its owner'
@@ -97,7 +100,7 @@ export function CompactAgentPanel({
           {recipient ? null : (
             <ScheduleCard
               schedules={schedules}
-              onManage={canManage ? onManageSchedules : undefined}
+              manageHref={canManage ? `${builderHref(agent)}&section=schedules` : undefined}
             />
           )}
           <BudgetCard api={panelApi} agentId={agent.id} />

@@ -1429,12 +1429,6 @@ function AgentsRoute() {
         onClose={() => agentPanel.set(false)}
         detailRunId={detail?.agentId === openAgent.id ? detail.runId : null}
         onDetailRun={(id) => setDetail(id ? { agentId: openAgent.id, runId: id } : null)}
-        onManageSchedules={() =>
-          void navigate({
-            to: '/agents/build',
-            search: { open: openAgent.id, section: 'schedules' },
-          })
-        }
       />
     ) : openAgent && paintGate ? (
       <AgentPanel
