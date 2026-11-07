@@ -297,8 +297,8 @@ def normalize_origin(raw: str | None) -> str | None:
     return _ORIGIN_ALIASES.get(key)
 
 
-def is_claim_line(text: str) -> bool:
-    return _CLAIM_HEAD_RE.match(text) is not None
+def is_assumption_line(text: str) -> bool:
+    return any(claim.kind == "assumption" for claim in parse_claims(text.replace("`", "")))
 
 
 def _split_assumption(ref: str) -> tuple[str, str | None, str | None]:

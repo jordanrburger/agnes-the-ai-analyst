@@ -75,6 +75,9 @@ describe('run index', () => {
       '2 high-priority tickets, see snake_case',
     )
     expect(runHeadline(run('a', { headline: '**2 high-priority…' }))).toBe('2 high-priority…')
+    expect(runHeadline(run('a', { headline: 'Check sales__daily and my_table, __now__' }))).toBe(
+      'Check sales__daily and my_table, now',
+    )
     expect(
       runHeadline(
         run('a', {

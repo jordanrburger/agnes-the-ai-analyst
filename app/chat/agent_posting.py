@@ -19,7 +19,7 @@ from app.chat.agent_conversations import (
     normalize_topic_title,
     topics_enabled,
 )
-from app.chat.sources import is_claim_line
+from app.chat.sources import is_assumption_line
 from src.repositories.agent_conversations_pg import (
     OperationKeyConflict,
     OwnThread,
@@ -100,8 +100,8 @@ def render_with_sources(text: str, sources: list[str] | None) -> str:
         return content
     if any(len(item) > SOURCE_MAX_CHARS for item in entries):
         raise _error(422, "post_sources_invalid")
-    claims = [item.replace("`", "") for item in entries if is_claim_line(item)]
-    others = [item for item in entries if not is_claim_line(item)]
+    claims = [item.replace("`", "") for item in entries if is_assumption_line(item)]
+    others = [item for item in entries if not is_assumption_line(item)]
     parts = [content]
     if others:
         parts.append(f"{SOURCES_HEADING}\n" + "\n".join(f"- {_plain_source(item)}" for item in others))

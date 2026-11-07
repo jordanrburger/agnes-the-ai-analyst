@@ -1,8 +1,8 @@
 const BLOCK_MARKER = /^\s{0,3}(?:#{1,6}|>|[-*+]|\d+[.)])\s+/gm
 const IMAGE = /!\[([^\]]*)\]\([^)]*\)/g
 const LINK = /\[([^\]]*)\]\([^)]*\)/g
-const FENCED_EMPHASIS = /(^|[\s(])([*_])(?=\S)(.+?)\2(?=$|[\s).,;:!?])/g
-const PAIRED_MARKS = /\*\*|__|~~|`/g
+const FENCED_EMPHASIS = /(^|[\s(])(__|[*_])(?=\S)(.+?)\2(?=$|[\s).,;:!?])/g
+const PAIRED_MARKS = /\*\*|~~|`/g
 
 export const plainPreview = (markdown: string): string =>
   markdown

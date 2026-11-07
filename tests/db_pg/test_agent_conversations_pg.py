@@ -1183,23 +1183,18 @@ def test_a_source_cannot_turn_into_a_link_or_markup(world, autonomous_on):
         assert needle in rendered
 
 
-def test_claim_sources_go_into_the_sources_block_the_chat_reads(world, autonomous_on):
+def test_assumption_sources_go_into_the_sources_block_the_chat_reads(world, autonomous_on):
     from app.chat.sources import extract_block, parse_claims
 
-    claims = [
-        "table: orders",
-        "assumption: active customers only | origin: judgment | why: the ask named no period",
-    ]
-    posted = _unattended_post(_producer_session(world.agent_id), sources=[*claims, "CRM account 42"])
+    assumption = "assumption: active customers only | origin: judgment | why: the ask named no period"
+    sources = [assumption, "table: orders", "assumption:", "CRM account 42"]
+    posted = _unattended_post(_producer_session(world.agent_id), sources=sources)
 
     body = _thread_texts(posted.session_id)[0]
     parsed = parse_claims(extract_block(body) or "")
-    assert [(c.kind, c.ref, c.origin) for c in parsed] == [
-        ("table", "orders", None),
-        ("assumption", "active customers only", "judgment"),
-    ]
-    assert "**Sources**\n- CRM account 42" in body
-    assert "assumption" not in body.split("```sources", 1)[0]
+    assert [(c.kind, c.ref, c.origin) for c in parsed] == [("assumption", "active customers only", "judgment")]
+    for kept in ("table: orders", "assumption:", "CRM account 42"):
+        assert kept in body
 
 
 def test_no_slack_notification_while_the_switch_is_off(world, topics_on):
