@@ -207,7 +207,10 @@ def test_slack_sink_rich_reply_streams_then_settles_into_a_card(monkeypatch):
         await bridge.send_json({"type": "token", "text": narration})
         await bridge._settle_live()
         await bridge.send_json({"type": "tool_call", "name": "query"})
-        await bridge.send_json({"type": "token", "text": answer[: answer.index("```flint") + 10]})
+        cut = answer.index("```flint") + 10
+        await bridge.send_json({"type": "token", "text": answer[:cut]})
+        await bridge._settle_live()
+        await bridge.send_json({"type": "token", "text": answer[cut:]})
         await bridge.send_json({"type": "assistant_message", "content": narration + answer})
         await bridge.send_json({"type": "done"})
         await bridge.close()
