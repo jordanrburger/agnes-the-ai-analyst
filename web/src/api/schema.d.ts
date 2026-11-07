@@ -30355,7 +30355,7 @@ export interface paths {
         };
         /**
          * Current Agent Settings
-         * @description Every setting `POST /api/v1/agent-settings-changes` can change, as the agent the person owns has it now (`settings`), and the values each one accepts (`choices`): the grant keys for `unattended_tools`, the groups for `sharing`, the bounds for `execution_profile`. Settings switched off on this instance are left out. `agent_id` defaults to the agent of the calling session. `404 agent_not_found`.
+         * @description Every setting `POST /api/v1/agent-settings-changes` can change, as the agent the person owns has it now (`settings`), and the values each one accepts (`choices`): the grant keys for `unattended_tools`, the groups for `sharing`, the bounds for `execution_profile`. The person's own knowledge and groups (`choices.knowledge`, `choices.sharing`) are listed only in their live turn. Settings switched off on this instance are left out. `agent_id` defaults to the agent of the calling session. `404 agent_not_found`.
          */
         get: operations["current_agent_settings_api_v1_agent_settings_changes_current_get"];
         put?: never;

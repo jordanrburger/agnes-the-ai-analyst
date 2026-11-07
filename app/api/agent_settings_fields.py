@@ -158,14 +158,14 @@ def _artifact_read(agent: dict[str, Any]) -> str | None:
 
 def _artifact_plan(requested: Any, current: Any, agent: dict[str, Any]) -> str | None:
     from app.artifacts.access import at_least, effective_level
-    from app.auth.access import is_user_admin
+    from app.auth.elevation import admin_reach
     from src.repositories import artifacts_repo, users_repo
 
     artifact_id = str(requested).strip()
     if not artifact_id:
         return None
     owner = users_repo().get_by_id(str(agent["owner_user_id"])) or {"id": str(agent["owner_user_id"])}
-    viewer = {**owner, "is_admin": bool(is_user_admin(str(owner["id"])))}
+    viewer = {**owner, "is_admin": admin_reach(owner)}
     artifact = artifacts_repo().get(artifact_id)
     if (
         artifact is None
@@ -337,10 +337,10 @@ def _share_read(agent: dict[str, Any]) -> list[str]:
 
 
 def _share_targets(owner_id: str) -> dict[str, str]:
-    from app.auth.access import is_user_admin
+    from app.auth.elevation import admin_reach
     from app.services.library_sharing import share_targets
 
-    return {t.id: t.name for t in share_targets(owner_id, is_admin=bool(is_user_admin(owner_id)))}
+    return {t.id: t.name for t in share_targets(owner_id, is_admin=admin_reach(owner_id))}
 
 
 def _share_plan(requested: Any, current: Any, agent: dict[str, Any]) -> list[str]:
