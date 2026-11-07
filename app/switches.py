@@ -330,7 +330,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="chat_artifact_sharing",
         purpose="rollout",
-        issue=0,
+        issue=6789,
         introduced="2026-11-07",
         config_keys=("features", "chat_artifact_sharing"),
         env_var="",
