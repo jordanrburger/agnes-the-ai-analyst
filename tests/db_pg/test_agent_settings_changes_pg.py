@@ -156,6 +156,7 @@ def test_new_agent_conversation_opens_with_the_setup_questions(settings_world):
 
 def test_new_agent_opens_in_its_owners_language(settings_world):
     from app.api.broker import _mint_identity_jwt
+    from src.agent_chat_setup.opening import opening_text
     from src.repositories import chat_message_repo, user_preferences_repo
 
     world = settings_world
@@ -168,8 +169,8 @@ def test_new_agent_opens_in_its_owners_language(settings_world):
     )
     assert created.status_code == 201, created.text
     opening = chat_message_repo().list_recent_messages(created.json()["conversation_id"], limit=10)[0].content
-    assert "Ahoj, jsem **Týdenní reporty**." in opening
-    assert "- outside: Před čímkoli, co opouští Agnes" in opening
+    assert opening == opening_text("Týdenní reporty", ask_job=True, language="cs")
+    assert opening != opening_text("Týdenní reporty", ask_job=True, language="en")
 
 
 def test_a_failed_apply_restores_what_it_already_changed(settings_world, monkeypatch):

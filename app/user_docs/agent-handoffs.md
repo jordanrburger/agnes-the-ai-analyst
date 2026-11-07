@@ -1,6 +1,6 @@
 ---
 title: When your agent hands work to another of your agents
-summary: Your agent can give a job to another of your agents and carry on; the result comes back into the same conversation.
+summary: Your agent can give a job to another of your agents and carry on; the result comes back into the conversation, or from an ordinary chat into your conversation with that agent.
 section: Building with Agnes
 order: 16
 requires: agent_handoffs
@@ -8,7 +8,7 @@ requires: agent_handoffs
 
 ## What it is
 
-You can ask one of your agents to have another of your agents do something, for example "ask my data agent to prepare the weekly numbers". Your agent hands the job over and carries on with you. The other agent works on it in the background, with your access, as if you had asked it yourself. When it is done, its result appears in the conversation where you asked, introduced as "Data agent finished what I handed it". You do not need to remind anyone or check back.
+You can ask one of your agents to have another of your agents do something, for example "ask my data agent to prepare the weekly numbers". Your agent hands the job over and carries on with you. The other agent works on it in the background, with your access, as if you had asked it yourself. When it is done, its result appears in the conversation where you asked, introduced as "Data agent finished what I handed it". If you asked in an ordinary chat, it appears in your conversation with the agent that handed it on, and your agent links you there. You do not need to remind anyone or check back.
 
 Without agent chains this works only between your own agents; with them, also with agents someone shared with you (see below). A question to another person's agent goes through an Agent Channel instead; see [When your agent asks someone else's agent](/documentation/agent-exchanges).
 
