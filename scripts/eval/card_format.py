@@ -13,9 +13,10 @@ _TRAILER = re.compile(r"```(?:next_actions|sources)\b.*?(?:```|\Z)", re.DOTALL |
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=\S)")
 _HEADING = re.compile(r"^\s*#{1,6}\s")
 _MARKDOWN = re.compile(r"[*_`>]")
+_LINK = re.compile(r"\[([^\]\n]*)\]\([^)\n]*\)")
 _LIST_MARKER = re.compile(r"^\s*(?:\d+[.)]|[-*+•])\s+")
 _QUANTITY = re.compile(
-    r"(?<![\w.,])([-+−]?)(\d[\d,]*(?:\.\d+)?)\s?(thousand|million|billion|bn|k|m|b)?\b", re.IGNORECASE
+    r"(?<![\w.,])([-+−]?)[$€£¥]?(\d[\d,]*(?:\.\d+)?)\s?(thousand|million|billion|bn|k|m|b)?\b", re.IGNORECASE
 )
 _SCALE = {"thousand": 1e3, "k": 1e3, "million": 1e6, "m": 1e6, "billion": 1e9, "bn": 1e9, "b": 1e9}
 
@@ -41,7 +42,7 @@ def first_sentence(answer: str) -> str:
                 break
             continue
         paragraph.append(_LIST_MARKER.sub("", line).strip())
-    prose = _MARKDOWN.sub("", " ".join(paragraph))
+    prose = _MARKDOWN.sub("", _LINK.sub(r"\1", " ".join(paragraph)))
     return _SENTENCE_END.split(prose, maxsplit=1)[0]
 
 
