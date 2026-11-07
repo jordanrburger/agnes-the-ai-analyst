@@ -319,6 +319,12 @@ class AgentRuntimePrincipal:
         self.agent = agent
 
 
+OWNER_CREDENTIAL_REQUIRED = {
+    "code": "agent_runtime_requires_owner_credential",
+    "message": "This works only with your own sign-in, not from inside an agent's run or chat.",
+}
+
+
 def require_agent_runtime_principal(
     slug: str,
     request: Request,
@@ -344,7 +350,7 @@ def require_agent_runtime_principal(
     never leaked.
     """
     if isinstance(user, PRINCIPAL_TYPES):
-        raise HTTPException(status_code=403, detail={"code": "agent_runtime_requires_owner_credential"})
+        raise HTTPException(status_code=403, detail=OWNER_CREDENTIAL_REQUIRED)
 
     agent = agents_repo().get_runnable_by_slug(user["id"], slug)
     if agent is None or agent.get("deleted_at") is not None:
@@ -418,7 +424,7 @@ def require_agent_usage_principal(
     plain runnable grantee still sees only the agent-level totals).
     """
     if isinstance(user, PRINCIPAL_TYPES):
-        raise HTTPException(status_code=403, detail={"code": "agent_runtime_requires_owner_credential"})
+        raise HTTPException(status_code=403, detail=OWNER_CREDENTIAL_REQUIRED)
 
     agent = agents_repo().get_runnable_by_slug(user["id"], slug)
     if agent is None and is_user_admin(user["id"], conn):

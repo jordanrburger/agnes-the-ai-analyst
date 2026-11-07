@@ -1224,7 +1224,7 @@ export const ChatPage = ({
       : menuItems
 
   const decisionHandlers: DecisionHandlers = {
-    brand,
+    brand: agent.label,
     client,
     memory: userMemory?.on === true,
     quickChoices,

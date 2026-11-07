@@ -69,4 +69,22 @@ describe('run index', () => {
     expect(runHeadline(run('a', { headline: 'Short' }))).toBe('Short')
     expect(runHeadline(run('a'))).toBe('Revenue is up.')
   })
+
+  it('shows the preview as plain text, not markdown', () => {
+    expect(runHeadline(run('a', { headline: '**2 high-priority tickets**, see snake_case' }))).toBe(
+      '2 high-priority tickets, see snake_case',
+    )
+    expect(runHeadline(run('a', { headline: '**2 high-priority…' }))).toBe('2 high-priority…')
+    expect(runHeadline(run('a', { headline: 'Check sales__daily and my_table, __now__' }))).toBe(
+      'Check sales__daily and my_table, now',
+    )
+    expect(
+      runHeadline(
+        run('a', {
+          headline: null,
+          summary: 'I created [Helpdesk Digest](https://x.test/a) for you. More.',
+        }),
+      ),
+    ).toBe('I created Helpdesk Digest for you.')
+  })
 })

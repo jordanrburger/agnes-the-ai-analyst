@@ -9,6 +9,7 @@ import {
   type Facet,
   type RunReportKind,
 } from '../../patterns'
+import { plainPreview } from './plainPreview'
 import { TASK_WAITING_END } from '../../patterns/statusWords'
 
 export type ReportKind = RunReportKind
@@ -52,7 +53,7 @@ export function runFacets(
 export const RUN_FACETS: Facet<IndexRun>[] = runFacets([], () => undefined)
 
 const firstSentence = (text: string) => {
-  const flat = text.replace(/\s+/g, ' ').trim()
+  const flat = plainPreview(text)
   const end = flat.search(/[.!?](\s|$)/)
   return end === -1 ? flat : flat.slice(0, end + 1)
 }
@@ -66,8 +67,9 @@ export function runHeadline(run: IndexRun): string {
   if (run.status === 'cancelled') return 'Stopped'
   if (isFailed(run.status)) return failureReason(run)
   if (run.status === 'succeeded' && run.end_reason === TASK_WAITING_END) return STATUS_WORDS.waiting
-  if (run.headline) return run.headline
-  if (run.status === 'needs_input' && run.attention_reason) return run.attention_reason
+  if (run.headline) return plainPreview(run.headline)
+  if (run.status === 'needs_input' && run.attention_reason)
+    return plainPreview(run.attention_reason)
   if (run.summary) return firstSentence(run.summary)
   if (run.status === 'running' || run.status === 'queued') return 'Working on it'
   if (run.report_kind === 'none') return 'Nothing new'

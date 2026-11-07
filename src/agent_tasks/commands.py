@@ -305,11 +305,8 @@ def _wait_response(receipt: dict[str, Any], *, replayed: bool) -> dict[str, Any]
     return {**receipt, "state": "queued", "replayed": replayed, "message": message}
 
 
-def _wait_mirror_text(until_local: str, note: str) -> str:
-    from app.chat.agent_posting import _plain_source
-
-    head = f"I continue this at {until_local} at the latest."
-    return f"{head} Note to myself: {_plain_source(note)}" if note else head
+def _wait_mirror_text(until_local: str) -> str:
+    return f"I continue this at {until_local} at the latest."
 
 
 def wait_task(
@@ -384,7 +381,7 @@ def wait_task(
             conversations.append_agent_post(
                 conn,
                 session_id=task["topic_session_id"],
-                content=_wait_mirror_text(until_local, note_text),
+                content=_wait_mirror_text(until_local),
                 client_msg_id=f"{AGENT_POST_KEY_PREFIX}{WAIT_NOTE_KEY}:{task['id']}:{link['generation']}",
             )
             return _wait_response(receipt, replayed=False)

@@ -116,6 +116,23 @@ def test_critical_change_waits_for_the_owner_even_in_their_turn(settings_world):
     assert declined.status_code == 200 and declined.json()["status"] == "declined"
 
 
+def test_token_cap_lowers_at_once_and_a_raise_waits_for_the_owner(settings_world):
+    from src.repositories import agents_repo
+
+    world = settings_world
+    agents_repo().update(world.agent_id, token_budget_monthly=500_000)
+    lowered = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"token_budget_monthly": 200_000}})
+    assert lowered.status_code == 201, lowered.text
+    assert lowered.json()["status"] == "applied"
+    assert _agent(world)["token_budget_monthly"] == 200_000
+    for cap in (900_000, 0):
+        raised = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"token_budget_monthly": cap}})
+        assert raised.json()["status"] == "pending" and raised.json()["critical"] is True
+    confirmed = world.client.post(f"{PATH}/{raised.json()['id']}/confirm", headers=_auth(world.owner))
+    assert confirmed.status_code == 200, confirmed.text
+    assert _agent(world)["token_budget_monthly"] is None
+
+
 def test_own_setup_from_an_unattended_run_becomes_a_proposal(settings_world):
     world = settings_world
     session = _scheduled(world)

@@ -9144,6 +9144,18 @@
             ],
             "title": "Timezone"
           },
+          "token_budget_monthly": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Budget Monthly"
+          },
           "tone": {
             "anyOf": [
               {

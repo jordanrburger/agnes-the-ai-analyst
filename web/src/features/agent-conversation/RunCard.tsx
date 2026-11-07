@@ -6,6 +6,7 @@ import { FINISHED_WORD, STATUS_WORDS, runStatus, type StatusTone } from '../../p
 import { runReadingOn } from '../../patterns/runReading'
 import type { ApiClient } from '../../api/client'
 import { useCardFix, type CardFix } from '../agent-fixes/useCardFix'
+import { plainPreview } from './plainPreview'
 import { stopOffText } from '../agents-list/runStop'
 import { elapsed } from '../agents-list/when'
 import {
@@ -123,7 +124,7 @@ function Findings({
 }) {
   const item = card.items[0]!
   const text = (item.body || item.summary || '').trim()
-  const headline = item.headline || item.schedule_name || 'Run finished'
+  const headline = plainPreview(item.headline || item.schedule_name || 'Run finished')
   const shown = text && text !== (item.headline || '').trim()
   const body = useRef<HTMLDivElement>(null)
   const [height, setHeight] = useState(0)
@@ -235,7 +236,7 @@ function Question({
           <Meta word={STATUS_WORDS['needs-you']} rest={sourceText(item, card.now)} />
         )}
         <h3 className="run-card__title">
-          {item.headline || item.schedule_name || 'A run needs you'}
+          {plainPreview(item.headline || item.schedule_name || 'A run needs you')}
         </h3>
         {asked && asked !== item.headline ? <p className="run-card__text">{asked}</p> : null}
         <FixNote oneClick={oneClick} />
@@ -280,7 +281,8 @@ function Failed({
   const oneClick = useCardFix(api, last)
   const multiple = card.items.length > 1
   const name = last.schedule_name || (last.schedule_id ? 'Scheduled run' : 'Run')
-  const reason = (last.error && last.error.text) || last.headline || last.summary || ''
+  const reason =
+    (last.error && last.error.text) || plainPreview(last.headline || last.summary || '')
   const fix = last.error?.fix
   return (
     <Note
