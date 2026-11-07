@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
@@ -130,9 +130,13 @@ describe('Knowledge', () => {
   it('runs a digits-only search typed into the address on a tab page', async () => {
     mount('/knowledge/definitions?q=2025')
     expect(await screen.findByRole('searchbox', { name: 'Search definitions' })).toHaveValue('2025')
-    const clear = await screen.findByRole('button', { name: /Clear search/ })
+    const nothing = await waitFor(() => {
+      const state = document.querySelector('[data-state-kind]:not([data-state-kind="loading"])')
+      expect(state).not.toBeNull()
+      return state as HTMLElement
+    })
     expect(screen.queryByText('Annual Recurring Revenue')).not.toBeInTheDocument()
-    fireEvent.click(clear)
+    fireEvent.click(within(nothing).getByRole('button', { name: 'Clear search' }))
     expect(await screen.findByText('Annual Recurring Revenue')).toBeInTheDocument()
   })
 
