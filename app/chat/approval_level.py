@@ -1,0 +1,268 @@
+from __future__ import annotations
+
+import json
+import logging
+import re
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+SWITCH = "approval_levels"
+ASK = "ask"
+EXCEPT_CRITICAL = "except_critical"
+EVERYTHING = "everything"
+LEVELS = (ASK, EXCEPT_CRITICAL, EVERYTHING)
+EVERYONE_GROUP = "Everyone"
+COMMAND_DISPLAY_LIMIT = 1990
+FILE_SCAN_LIMIT = 256_000
+FIRST_PARTY_SERVERS = frozenset({"agnes", "agnes-foundation", "host"})
+
+_CRITICAL_TOOLS = frozenset({"agent_delete", "delete_agent", "agents_delete", "ExitPlanMode"})
+_FILE_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
+_SENSITIVE_TEXT = re.compile(
+    r"share|sharing|visibility|everyone|\bpublic\b|--group|--audience|--access"
+    r"|-X\s*DELETE|--request[=\s]+DELETE|/api/(v1/)?agents/",
+    re.IGNORECASE,
+)
+_INDIRECTION = re.compile(
+    r"\$|`|\beval\b|\b(ba|z|da)?sh\s+-c\b|\bbase64\b|\bxxd\b|\b(python3?|perl|node|ruby)\s+-[ce]\b",
+    re.IGNORECASE,
+)
+_SEGMENT_BREAK = re.compile(r"[\n|;&]")
+_AGNES_WORD = re.compile(r"\bagnes\b", re.IGNORECASE)
+_AGENT_WORD = re.compile(r"\bagents?\b", re.IGNORECASE)
+_DELETE_WORD = re.compile(r"\b(delete|rm|remove)\b", re.IGNORECASE)
+_QUOTING = re.compile(r"[\\'\"]")
+_REACHES_AGNES = re.compile(r"\bagnes\b|\bcurl\b|\bwget\b|https?://", re.IGNORECASE)
+_SHARE_TOOL = re.compile(r"share|visibility|audience", re.IGNORECASE)
+_AUDIENCE_KEY = re.compile(r"group|audience|sharing|share|everyone|access|recipient", re.IGNORECASE)
+_NARROW_SHARE_TOOLS = frozenset(
+    {
+        "artifact_share",
+        "artifact_unshare",
+        "artifact_share_get",
+        "data_app_share",
+        "data_app_share_get",
+    }
+)
+
+
+def enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value(SWITCH))
+
+
+def bare_name(tool: Any) -> str:
+    if not isinstance(tool, str):
+        return ""
+    name = tool.split("__", 2)[2] if tool.startswith("mcp__") and tool.count("__") >= 2 else tool
+    return name.rsplit(".", 1)[-1]
+
+
+def _first_party_name(tool: Any) -> str | None:
+    if not isinstance(tool, str) or not tool.startswith("mcp__"):
+        return None
+    parts = tool.split("__", 2)
+    if len(parts) != 3 or parts[1] not in FIRST_PARTY_SERVERS or "." in parts[2] or not parts[2]:
+        return None
+    from app.api.mcp.tools_generator import passthrough_catalog
+
+    return None if parts[2] in passthrough_catalog().serveable else parts[2]
+
+
+def _everyone_names() -> set[str]:
+    from src.grant_scopes import EVERYONE_TARGET_LABEL
+    from src.repositories import user_groups_repo
+
+    names = {EVERYONE_GROUP.casefold(), EVERYONE_TARGET_LABEL.casefold(), "everyone"}
+    group = user_groups_repo().get_by_name(EVERYONE_GROUP)
+    if group and group.get("id"):
+        names.add(str(group["id"]).casefold())
+    return names
+
+
+def _truthy(value: Any) -> bool:
+    if isinstance(value, str):
+        return value.strip().casefold() in ("true", "1", "yes", "on")
+    return value is True or (isinstance(value, int) and not isinstance(value, bool) and value != 0)
+
+
+def _strings(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, list | tuple | set):
+        return [item for v in value for item in _strings(v)]
+    if isinstance(value, dict):
+        return [item for v in value.values() for item in _strings(v)]
+    return []
+
+
+def _reaches_everyone(name: str, args: dict, everyone: set[str]) -> bool:
+    if any(_truthy(v) for k, v in args.items() if str(k).casefold() == "everyone"):
+        return True
+    visibility = args.get("visibility")
+    if isinstance(visibility, str) and visibility.strip().casefold() == "public":
+        return True
+    if name == "artifact_create" and visibility is None and _default_visibility() == "public":
+        return True
+    audience = [v for k, v in args.items() if _AUDIENCE_KEY.search(str(k)) for v in _strings(v)]
+    return any(v.strip().casefold() in everyone for v in audience)
+
+
+def _default_visibility() -> str:
+    from app.instance_config import artifacts_config
+
+    return str(artifacts_config()["default_visibility"])
+
+
+def _normalized(text: str) -> str:
+    return _QUOTING.sub("", text)
+
+
+def _deletes_agent(text: str) -> bool:
+    return any(
+        _AGNES_WORD.search(part) and _AGENT_WORD.search(part) and _DELETE_WORD.search(part)
+        for part in _SEGMENT_BREAK.split(text)
+    )
+
+
+def _mentions_critical(text: str) -> bool:
+    flat = _normalized(text)
+    if _SENSITIVE_TEXT.search(text) or _SENSITIVE_TEXT.search(flat) or _deletes_agent(flat):
+        return True
+    return bool(_INDIRECTION.search(text) and _REACHES_AGNES.search(flat))
+
+
+def _text_is_critical(text: str) -> bool:
+    return len(text) >= COMMAND_DISPLAY_LIMIT or _mentions_critical(text)
+
+
+def _file_text(args: dict) -> str:
+    keys = ("content", "new_string", "new_source", "edits")
+    return "\n".join(v for key in keys for v in _strings(args.get(key)))
+
+
+def is_critical(tool: Any, arguments: dict | None, command: Any = None) -> bool:
+    name = bare_name(tool)
+    args = arguments if isinstance(arguments, dict) else None
+    if name in _CRITICAL_TOOLS:
+        return True
+    if tool == "Bash":
+        text = args.get("command") if args and isinstance(args.get("command"), str) else command
+        return not isinstance(text, str) or _text_is_critical(text)
+    if tool in _FILE_TOOLS:
+        text = _file_text(args) if args is not None else None
+        return text is None or len(text) > FILE_SCAN_LIMIT or _mentions_critical(text)
+    sharing = bool(_SHARE_TOOL.search(name))
+    if args is None:
+        return sharing
+    try:
+        return _reaches_everyone(name, args, _everyone_names()) or (
+            sharing and _first_party_name(tool) not in _NARROW_SHARE_TOOLS
+        )
+    except Exception:
+        logger.debug("approval level: classification lookup failed; treating the call as critical", exc_info=True)
+        return True
+
+
+_CALL_SHAPE = re.compile(r"\A[\w.\-]+\((?P<args>\{.*\})\)\Z", re.DOTALL)
+
+
+def frame_arguments(frame: dict) -> dict | None:
+    from app.chat.approval_preview import arguments_of
+
+    arguments = arguments_of(frame)
+    if arguments is not None:
+        return arguments
+    command = frame.get("command")
+    match = _CALL_SHAPE.match(command.strip()) if isinstance(command, str) else None
+    if match is None:
+        return None
+    try:
+        parsed = json.loads(match.group("args"))
+    except ValueError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _user_id(user_email: str | None) -> str | None:
+    if not user_email:
+        return None
+    from src.repositories import users_repo
+
+    row = users_repo().get_by_email(user_email)
+    return str(row["id"]) if row else None
+
+
+def effective_level(user_email: str | None, agent_id: str | None) -> str:
+    try:
+        user_id = _user_id(user_email)
+        if user_id is None:
+            return ASK
+        from src.repositories import user_preferences_repo
+
+        level = user_preferences_repo().effective_approval_level(user_id, agent_id)
+    except Exception as exc:
+        from src.repositories import RequiresPostgresBackend
+
+        if not isinstance(exc, RequiresPostgresBackend):
+            logger.warning("approval level lookup failed for %s; asking", user_email, exc_info=True)
+        return ASK
+    return level if level in LEVELS else ASK
+
+
+def is_human_turn(user_email: str | None, session_id: str, agent_id: str | None) -> bool:
+    from src.human_turn import HUMAN_CHAT_SURFACES, HumanTurnRefused, verified_human_turn
+    from src.repositories import users_repo
+
+    try:
+        user = users_repo().get_by_email(user_email) if user_email else None
+        if user is None:
+            return False
+        verified_human_turn(dict(user), session_id, agent_id or "", HUMAN_CHAT_SURFACES)
+    except HumanTurnRefused:
+        return False
+    except Exception:
+        logger.debug("approval level: human turn check failed", exc_info=True)
+        return False
+    return True
+
+
+def owns_agent(user_email: str | None, agent_id: str | None) -> bool:
+    if not agent_id:
+        return False
+    try:
+        user_id = _user_id(user_email)
+        from src.repositories import agents_repo
+
+        row = agents_repo().get_by_id(agent_id)
+    except Exception:
+        logger.debug("approval level: agent owner lookup failed", exc_info=True)
+        return False
+    return bool(row and user_id and row.get("owner_user_id") == user_id)
+
+
+def skips_card(level: str, *, human_turn: bool) -> bool:
+    return level == EVERYTHING or (level == EXCEPT_CRITICAL and human_turn)
+
+
+__all__ = [
+    "ASK",
+    "COMMAND_DISPLAY_LIMIT",
+    "EVERYONE_GROUP",
+    "EVERYTHING",
+    "EXCEPT_CRITICAL",
+    "FILE_SCAN_LIMIT",
+    "FIRST_PARTY_SERVERS",
+    "LEVELS",
+    "SWITCH",
+    "bare_name",
+    "effective_level",
+    "enabled",
+    "frame_arguments",
+    "is_critical",
+    "is_human_turn",
+    "owns_agent",
+    "skips_card",
+]

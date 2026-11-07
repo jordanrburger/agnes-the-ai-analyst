@@ -2,7 +2,6 @@ import { Button } from '@keboola/design'
 import { ChevronLeftIcon } from '@keboola/design/icons'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { StateView } from '../../patterns'
-import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { useLookNext } from '../../patterns/look'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { TopicItem } from '../agent-conversation/model'
@@ -272,8 +271,7 @@ export function ConversationPane({
   )
 
   const lookNext = useLookNext()
-  const coverAgent = context?.agent
-  const cover = !headerShown && coverAgent && !coverAgent.is_default ? coverAgent : null
+  const covered = !headerShown && context?.agent !== undefined && !context.agent.is_default
 
   return (
     <div ref={root} className="agent-detail agents-conversation" data-pane="conversation">
@@ -308,24 +306,7 @@ export function ConversationPane({
             onUnavailable={() => setUnavailable(true)}
             onMessage={onMessage}
           />
-          {cover ? (
-            <div className="agents-conversation__cover" aria-hidden>
-              <div className="agents-conversation__cover-head">
-                <AgentAvatar
-                  seed={cover.id}
-                  kind="named"
-                  size={40}
-                  look={cover.avatar}
-                  flat={cover.status === 'draft'}
-                  outline={cover.status === 'draft'}
-                />
-                <p className="agents-conversation__cover-name">{agentName}</p>
-              </div>
-              <div className="agents-conversation__cover-body">
-                <StateView state="loading" message="Opening the conversation" />
-              </div>
-            </div>
-          ) : null}
+          {covered ? <div className="agents-conversation__cover" aria-hidden /> : null}
         </div>
       )}
     </div>

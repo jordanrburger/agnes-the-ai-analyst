@@ -314,6 +314,26 @@ class TestArtifactCommentEmailsSmoke:
         assert (read.status_code, write.status_code) == (409, 409)
 
 
+class TestApprovalLevelSmoke:
+    def test_round_trip_behind_the_switch(self, seeded_app_both, monkeypatch):
+        from app import switches
+
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        assert c.get("/api/me/preferences/approval-level", headers=h).status_code == 404
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: name == "approval_levels" or real(name))
+        read = c.get("/api/me/preferences/approval-level", headers=h)
+        if seeded_app_both["backend"] == "duckdb":
+            assert read.status_code == 501
+            return
+        assert read.json() == {"level": "ask"}
+        write = c.put("/api/me/preferences/approval-level", json={"level": "except_critical"}, headers=h)
+        assert write.json() == {"level": "except_critical"}
+        assert c.put("/api/me/preferences/approval-level", json={"level": "yolo"}, headers=h).status_code == 422
+        missing = c.put("/api/me/preferences/approval-level/agents/nope", json={"level": "everything"}, headers=h)
+        assert missing.status_code == 404
+
+
 class TestPhonePinSmoke:
     def test_round_trip(self, seeded_app_both):
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)

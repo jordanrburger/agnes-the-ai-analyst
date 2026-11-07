@@ -3941,6 +3941,16 @@ FIELDS: dict[str, _Field] = {
         "more access than the person has. Off by default.",
         "control": "toggle",
     },
+    "features.approval_levels": {
+        "label": "Choose how much agents may do without asking",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "Each person picks in their settings, with an override per agent: always ask, everything except "
+        "critical, or everything. Deleting an agent, sharing with everyone and plans always ask; spending over a "
+        "wallet budget is refused by the wallet. Off by default.",
+        "control": "toggle",
+    },
     "features.plain_approval_cards": {
         "label": "Plain-language approval cards",
         "area": "chat",

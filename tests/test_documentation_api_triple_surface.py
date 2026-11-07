@@ -2764,6 +2764,14 @@ _EXEMPT: dict[str, str] = {
         "caller's own choice of which artifact comments email them - profile "
         "page only; a personal notification setting, never an agent's choice"
     ),
+    "/api/me/preferences/approval-level": (
+        "caller's own choice of how much their agents may do without asking - "
+        "profile page only; raising it is session-only and never an agent's action"
+    ),
+    "/api/me/preferences/approval-level/agents/{agent_id}": (
+        "caller's own approval level for one agent - agent page only; raising it "
+        "is session-only and never an agent's action"
+    ),
     "/api/me/phone-pin": (
         "caller's own personal phone PIN (status, set or change, remove) - profile "
         "page only; the PIN is the second factor the phone channel asks for on a "

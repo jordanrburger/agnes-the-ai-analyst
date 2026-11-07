@@ -1,4 +1,5 @@
 import type { ApiClient } from '../../api/client'
+import type { components } from '../../api/schema'
 import { irreversible, unwrap } from '../../api/errors'
 import {
   parseAgentFacts,
@@ -21,6 +22,8 @@ import {
 } from './autonomyModel'
 
 export const RUNS_PAGE = 20
+
+export type AgentApprovalLevel = components['schemas']['AgentApprovalLevel']
 
 export function autonomyApi(api: ApiClient) {
   const slugPath = (slug: string) => ({ params: { path: { slug } } })
@@ -60,6 +63,18 @@ export function autonomyApi(api: ApiClient) {
           }),
         )
       ).data,
+    myApprovalLevel: (agentId: string): Promise<AgentApprovalLevel> =>
+      unwrap(api.GET('/api/me/preferences/approval-level/agents/{agent_id}', idPath(agentId))),
+    setMyApprovalLevel: (
+      agentId: string,
+      level: AgentApprovalLevel['level'],
+    ): Promise<AgentApprovalLevel> =>
+      unwrap(
+        api.PUT('/api/me/preferences/approval-level/agents/{agent_id}', {
+          ...idPath(agentId),
+          body: { level },
+        }),
+      ),
     approvals: (agentId: string): Promise<Approvals> =>
       unwrap(api.GET('/api/v1/agents/{agent_id}/tool-approvals', idPath(agentId))),
     saveApprovals: (agentId: string, approvals: string[]): Promise<Approvals> =>

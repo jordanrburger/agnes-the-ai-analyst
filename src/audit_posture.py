@@ -398,6 +398,8 @@ POSTURE: dict[str, str] = {
     "POST /api/me/phone-calls/{call_id}/report": "phone.call.report",
     "PUT /api/me/preferences/language": "user.language.update",
     "PUT /api/me/preferences/artifact-comment-emails": "user.artifact_comment_emails.update",
+    "PUT /api/me/preferences/approval-level": "user.approval_level.update",
+    "PUT /api/me/preferences/approval-level/agents/{agent_id}": "user.approval_level.agent_update",
     "POST /api/me/memory/notes": "agent.memory.write",
     "DELETE /api/me/memory/notes/{memory_id}": "agent.memory.archive",
     "PUT /api/me/phone-pin": "phone.pin.set",
@@ -1765,6 +1767,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/me/phone-calls": "exempt:self",
     "GET /api/me/preferences/language": "exempt:self",
     "GET /api/me/preferences/artifact-comment-emails": "exempt:self",
+    "GET /api/me/preferences/approval-level": "exempt:self",
+    "GET /api/me/preferences/approval-level/agents/{agent_id}": "exempt:self",
     "GET /api/me/memory/notes": "agent.memory.list",
     "GET /api/me/conversations/search": "chat.past_conversations.search",
     # -- app.api.admin_source_connections --

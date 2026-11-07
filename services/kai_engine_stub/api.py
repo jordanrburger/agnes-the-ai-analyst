@@ -738,7 +738,9 @@ SCENARIOS: dict[str, list[dict]] = {
         _text('<?xml version="1.0" encoding="utf-8" standalone="no"?>\n'),
         _text('<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">\n'),
         _text("<!-- Created with matplotlib (https://matplotlib.org/) -->\n"),
-        _text('<svg viewBox="0 0 960 300" width="960" height="300" xmlns="http://www.w3.org/2000/svg" version="1.1">\n'),
+        _text(
+            '<svg viewBox="0 0 960 300" width="960" height="300" xmlns="http://www.w3.org/2000/svg" version="1.1">\n'
+        ),
         _text('<text x="20" y="24" font-family="sans-serif" font-size="17" font-weight="bold">'),
         _text("Revenue per open day (thousand CZK)</text>\n"),
         _text('<line x1="60" y1="240" x2="920" y2="240" stroke="#999"/>\n'),
@@ -925,6 +927,14 @@ SCENARIOS: dict[str, list[dict]] = {
         _text("\n\nPosted."),
         {"type": "finish"},
     ],
+    "criticalcard": [
+        _text("Deleting the agent needs your OK.\n\n"),
+        _tool_call("call_del", "Bash", {"command": "agnes agent delete pipeline-watch"}),
+        {"type": "tool-approval-request", "toolCallId": "call_del"},
+        _tool_output("call_del", "deleted"),
+        _text("\n\nDeleted."),
+        {"type": "finish"},
+    ],
     "default": [
         _text("You said something I have no script for, so here is the default turn. "),
         _tool_call("call_d", "server_info", {}),
@@ -932,7 +942,7 @@ SCENARIOS: dict[str, list[dict]] = {
         _text(
             "\n\nTry `interleaved`, `wall`, `table`, `fail`, `approval`, `askuser`, `error`, `markdown`, "
             "`tabular`, `onenumber`, `nextactions`, `builder`, `propose`, `preview`, `deliverable`, `longanswer`, `manysteps`, "
-            "`remember`, `remember-replace`, `remember-observed`, `slackcard`, `describedbash`, `agnesdelete`, `connectedjob` or `pong`."
+            "`remember`, `remember-replace`, `remember-observed`, `criticalcard`, `slackcard`, `describedbash`, `agnesdelete`, `connectedjob` or `pong`."
         ),
         {"type": "finish"},
     ],

@@ -9587,6 +9587,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "OFF by default. Takes effect on the next request."
             ),
         },
+        "approval_levels": {
+            "kind": "bool",
+            "default": _flag_default("features", "approval_levels", False),
+            "hint": (
+                "Approval levels: each person chooses how much their agents may do without asking. "
+                "OFF by default. Takes effect on the next approval card."
+            ),
+        },
         "plain_approval_cards": {
             "kind": "bool",
             "default": _flag_default("features", "plain_approval_cards", False),
