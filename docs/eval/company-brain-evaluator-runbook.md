@@ -39,7 +39,7 @@ for tests and model-free runs: ten documents, fifteen facts, a split and a saved
 `run_eval check` does not start the stack. There are two:
 
 - **The paid stack**, `scripts/bench_memory/stack.sh up`, runs the real engine and needs an Anthropic key. It uses the
-  machine-wide `agnes-bench-*` containers and ports, and `stack.sh reset` drops a database shared across worktrees, so
+  `agnes-bench-*` containers and default ports unless `BENCH_PREFIX` and the `BENCH_*_PORT` variables move it, and `stack.sh reset` drops a database shared across worktrees, so
   run `docker ps --filter name=agnes-bench` first and check nothing else is using it.
 - **The free stack**, `scripts/bench_memory/stub_stack.sh up`, runs on its own ports (8775, 5445, 3015) and in its own
   `.bench-runs/stub/` directory, with Postgres from the virtualenv and `scripts/eval/stub_engine.py` as the engine. That
