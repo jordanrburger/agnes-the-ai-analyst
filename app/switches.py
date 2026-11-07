@@ -279,6 +279,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="compact_agent_panel",
+        purpose="rollout",
+        issue=0,
+        introduced="2026-11-07",
+        config_keys=("features", "compact_agent_panel"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The agent's side panel on the Agents page becomes a narrow column of small cards you can collapse, "
+            "each shown only once it has something in it: what the agent works with, its activity, work in "
+            "progress, outputs, schedule, budget and settings. Settings save as you leave the field, with Undo. "
+            "Off: the wider tabbed panel. Read on every page load."
+        ),
+    ),
+    Switch(
         name="simple_agents_list",
         purpose="rollout",
         issue=6791,

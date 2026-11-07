@@ -65,10 +65,10 @@ from app.instance_config import (
     get_agents_inbox_next_enabled,
     get_agnes_features_enabled,
     get_artifacts_apps_merged_enabled,
+    get_compact_agent_panel_enabled,
     get_contribute_skill_enabled,
     get_data_app_discuss_chat_enabled,
     get_inline_agent_output_enabled,
-    get_simple_agents_list_enabled,
     get_instance_brand,
     get_instance_brand_short,
     get_instance_logo_svg,
@@ -84,6 +84,7 @@ from app.instance_config import (
     get_news_enabled,
     get_plugins_destination_enabled,
     get_privacy_policy_url,
+    get_simple_agents_list_enabled,
     get_store_moderation_enabled,
     get_studio_enabled,
     get_unsaved_changes_guard_enabled,
@@ -2116,6 +2117,7 @@ def build_bootstrap(
         "inline_agent_output": get_inline_agent_output_enabled(),
         "agent_first_prompts": get_agent_first_prompts_enabled(),
         "simple_agents_list": get_simple_agents_list_enabled(),
+        "compact_agent_panel": get_compact_agent_panel_enabled(),
     }
     if any(switches.values()):
         bootstrap["switches"] = switches

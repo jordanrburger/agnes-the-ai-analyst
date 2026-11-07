@@ -257,6 +257,7 @@ export const BootstrapSchema = z.object({
       inline_agent_output: z.boolean().optional(),
       agent_first_prompts: z.boolean().optional(),
       simple_agents_list: z.boolean().optional(),
+      compact_agent_panel: z.boolean().optional(),
     })
     .optional(),
   chat_pin_to_home: z.boolean().optional(),

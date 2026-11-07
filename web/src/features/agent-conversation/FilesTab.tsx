@@ -73,6 +73,41 @@ const retry = (onRetry: () => void) => (
   </Button>
 )
 
+export function useConversationFiles(agent: AgentIndexRow, sessionId: string | null) {
+  const recipient = isRecipient(agent)
+  const live = useQuery({
+    queryKey: ['agent-panel-live-session', agent.id],
+    queryFn: () => conversationApi.list(agent.id),
+    enabled: !sessionId,
+    retry: false,
+  })
+  const session = sessionId ?? live.data?.live_session_id ?? null
+  const files = useQuery({
+    queryKey: ['agent-panel-files', session],
+    queryFn: () => conversationApi.files(session!),
+    enabled: Boolean(session),
+    retry: false,
+  })
+  const runs = useQuery({
+    queryKey: ['agent-panel-run-files', agent.id, session],
+    queryFn: async () => {
+      try {
+        return (await conversationApi.conversationRuns(agent.id, session!)).items
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404) return []
+        throw e
+      }
+    },
+    enabled: Boolean(session) && !recipient,
+    retry: false,
+  })
+  return { recipient, live, session, files, runs }
+}
+
+export const outputCount = (outputs: ReturnType<typeof useConversationFiles>): number =>
+  (outputs.files.data ? conversationFiles(outputs.files.data.files).length : 0) +
+  (outputs.runs.data ? runsWithFiles(outputs.runs.data).length : 0)
+
 export function FilesTab({
   agent,
   sessionId,
@@ -118,33 +153,7 @@ export function FilesTab({
     ) : (
       rest
     )
-  const recipient = isRecipient(agent)
-  const live = useQuery({
-    queryKey: ['agent-panel-live-session', agent.id],
-    queryFn: () => conversationApi.list(agent.id),
-    enabled: !sessionId,
-    retry: false,
-  })
-  const session = sessionId ?? live.data?.live_session_id ?? null
-  const files = useQuery({
-    queryKey: ['agent-panel-files', session],
-    queryFn: () => conversationApi.files(session!),
-    enabled: Boolean(session),
-    retry: false,
-  })
-  const runs = useQuery({
-    queryKey: ['agent-panel-run-files', agent.id, session],
-    queryFn: async () => {
-      try {
-        return (await conversationApi.conversationRuns(agent.id, session!)).items
-      } catch (e) {
-        if (e instanceof ApiError && e.status === 404) return []
-        throw e
-      }
-    },
-    enabled: Boolean(session) && !recipient,
-    retry: false,
-  })
+  const { recipient, live, session, files, runs } = useConversationFiles(agent, sessionId)
 
   if (!sessionId && live.isPending)
     return withArtifacts(<StateView state="loading" message="Loading files…" />)

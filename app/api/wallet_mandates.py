@@ -144,6 +144,14 @@ class MandateView(BaseModel):
     spenders: list[SpenderView] | None = Field(
         None, description="Allowed spenders; present only for the funding person and the Agent Wallet manager."
     )
+    settled_usd: str | None = Field(
+        None,
+        description="Paid from this mandate in its usage window (the current UTC month for a monthly one); with `usage=true`.",
+    )
+    pending_usd: str | None = Field(None, description="On its way to being paid from this mandate; with `usage=true`.")
+    remaining_usd: str | None = Field(
+        None, description="The mandate's own headroom while it is active, `null` otherwise; with `usage=true`."
+    )
     authorization_ceiling_seconds: int | None = Field(
         None,
         description=(
@@ -585,9 +593,10 @@ def list_mandates(
     status: str | None = None,
     mandate_id: str | None = Query(None, description="Only this mandate"),
     limit: int = Query(50, ge=1, le=500),
+    usage: bool = Query(False, description="Add `settled_usd`, `pending_usd` and `remaining_usd` to your own mandates"),
     user: dict = Depends(require_human_credential),
 ):
-    """The caller's Spending Mandates, newest first. `mandate_id` narrows to one mandate."""
+    """The caller's Spending Mandates, newest first. `mandate_id` narrows to one mandate. `usage=true` adds what each of your own mandates has paid in its usage window, what is pending, and its remaining headroom."""
     repo = wallet_repo()
     filters: dict[str, str] = {}
     if all:
@@ -601,7 +610,29 @@ def list_mandates(
         filters["status"] = status
     if mandate_id:
         filters["id"] = mandate_id
-    return with_spenders([mandate_view(r) for r in repo.list_mandates(**filters)[:limit]])
+    views = with_spenders([mandate_view(r) for r in repo.list_mandates(**filters)[:limit]])
+    return _with_usage(views, user["id"], agent_id) if usage else views
+
+
+def _with_usage(views: list[dict], user_id: str, agent_id: str | None) -> list[dict]:
+    own = [v for v in views if v["funding_user_id"] == user_id]
+    if not own:
+        return views
+    page = wallet_finance_repo().mandate_page(
+        MandateFilter(user_id=user_id, agent_id=agent_id), now=datetime.now(UTC), after=None, limit=200
+    )
+    usage = {r["id"]: r for r in page.rows}
+    return [
+        {
+            **v,
+            "settled_usd": atomic_to_usd(usage[v["id"]]["settled_atomic"]),
+            "pending_usd": atomic_to_usd(usage[v["id"]]["pending_atomic"]),
+            "remaining_usd": _usd(usage[v["id"]].get("remaining_atomic")),
+        }
+        if v["id"] in usage and v["funding_user_id"] == user_id
+        else v
+        for v in views
+    ]
 
 
 @router.delete("/mandates/{mandate_id}", status_code=204)

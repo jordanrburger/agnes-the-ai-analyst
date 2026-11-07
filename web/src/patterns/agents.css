@@ -1327,6 +1327,31 @@
   --split-view-aside-width: 440px;
 }
 
+.split-view:has(.agents-pane__aside--compact) {
+  --split-view-aside-width: 320px;
+}
+
+.agent-panel-compact {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 16px;
+}
+
+.agent-panel-compact__list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agent-panel-compact__fields {
+  display: grid;
+  gap: 12px;
+}
+
 .agents-pane__aside {
   display: flex;
   flex: 1 1 auto;

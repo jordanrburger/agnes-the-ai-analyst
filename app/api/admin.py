@@ -9570,6 +9570,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Runs tab. OFF by default. Takes effect on the next page load."
             ),
         },
+        "compact_agent_panel": {
+            "kind": "bool",
+            "default": _flag_default("features", "compact_agent_panel", False),
+            "hint": (
+                "Compact agent panel: a narrow, hideable column of small collapsible cards beside the agent's chat; "
+                "settings save as you leave the field, with Undo. OFF by default. Takes effect on the next page load."
+            ),
+        },
         "simple_agents_list": {
             "kind": "bool",
             "default": _flag_default("features", "simple_agents_list", False),

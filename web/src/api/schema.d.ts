@@ -34813,7 +34813,7 @@ export interface paths {
         };
         /**
          * List Mandates
-         * @description The caller's Spending Mandates, newest first. `mandate_id` narrows to one mandate.
+         * @description The caller's Spending Mandates, newest first. `mandate_id` narrows to one mandate. `usage=true` adds what each of your own mandates has paid in its usage window, what is pending, and its remaining headroom.
          */
         get: operations["list_mandates_api_v1_wallet_mandates_get"];
         put?: never;
@@ -62473,16 +62473,31 @@ export interface components {
             funding_user_id: string;
             /** Id */
             id: string;
+            /**
+             * Pending Usd
+             * @description On its way to being paid from this mandate; with `usage=true`.
+             */
+            pending_usd?: string | null;
             /** Per Purchase Cap Usd */
             per_purchase_cap_usd: string | null;
             /** Period */
             period: string;
+            /**
+             * Remaining Usd
+             * @description The mandate's own headroom while it is active, `null` otherwise; with `usage=true`.
+             */
+            remaining_usd?: string | null;
             /** Revision */
             revision: number;
             /** Revoked By */
             revoked_by: string | null;
             /** Session Id */
             session_id: string | null;
+            /**
+             * Settled Usd
+             * @description Paid from this mandate in its usage window (the current UTC month for a monthly one); with `usage=true`.
+             */
+            settled_usd?: string | null;
             /**
              * Spenders
              * @description Allowed spenders; present only for the funding person and the Agent Wallet manager.
@@ -160180,6 +160195,8 @@ export interface operations {
                 /** @description Only this mandate */
                 mandate_id?: string | null;
                 limit?: number;
+                /** @description Add `settled_usd`, `pending_usd` and `remaining_usd` to your own mandates */
+                usage?: boolean;
             };
             header?: {
                 authorization?: string | null;

@@ -1,0 +1,69 @@
+import { ResourceChip } from '../../patterns/ResourceChip'
+import { pluralize } from '../../patterns/pluralize'
+import { hiddenKind, reachChip, type reachGroups } from '../agents-list/AgentDetail'
+import { itemTrouble } from './reachTrouble'
+
+const CHIPS = 8
+
+export function ReachChips({
+  groups,
+  missing,
+  recipient,
+  owner,
+}: {
+  groups: ReturnType<typeof reachGroups>
+  missing: number
+  recipient: boolean
+  owner: string
+}) {
+  const actsAs = recipient ? owner : null
+  return (
+    <div className="agent-panel-about__stack">
+      {groups.length > 0 ? (
+        <ul className="agent-detail__chips">
+          {groups.flatMap((g) => [
+            ...g.items.slice(0, CHIPS).map((item) => {
+              const trouble = itemTrouble(item, actsAs)
+              return (
+                <li
+                  key={`${item.type}:${item.id ?? item.name}`}
+                  className="agent-panel-about__line"
+                >
+                  <ResourceChip size="sm" neutral {...reachChip(item, actsAs)} />
+                  {trouble ? <span className="agent-panel-about__trouble">· {trouble}</span> : null}
+                </li>
+              )
+            }),
+            ...g.hidden.map((h) => (
+              <li key={`hidden:${g.key}:${h.type}`}>
+                <ResourceChip
+                  size="sm"
+                  kind={hiddenKind(h.type, g.key)}
+                  name={h.label}
+                  state="pending"
+                  stateLabel={
+                    recipient
+                      ? `Shared with ${owner}, not with you. Ask ${owner} or an admin for access.`
+                      : 'Not shared with you. Ask an admin for access.'
+                  }
+                />
+              </li>
+            )),
+          ])}
+        </ul>
+      ) : null}
+      {missing > 0 ? (
+        <span
+          className="agent-panel-about__state"
+          title={
+            recipient
+              ? 'They were deleted, so the agent can’t use them.'
+              : 'They were deleted. Choose other data in Edit agent.'
+          }
+        >
+          {`${pluralize(missing, 'attached item')} no longer available`}
+        </span>
+      ) : null}
+    </div>
+  )
+}
