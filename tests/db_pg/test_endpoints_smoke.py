@@ -266,13 +266,12 @@ class TestTeamsSecretsSmoke:
     def test_round_trip_behind_the_switch(self, seeded_app_both, monkeypatch):
         from cryptography.fernet import Fernet
 
-        from app import switches
         from app.secrets_vault import _reset_ephemeral_key_for_tests
 
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
         assert c.get("/api/admin/teams-secrets", headers=h).status_code == 404
-        real = switches.switch_value
-        monkeypatch.setattr(switches, "switch_value", lambda name: name == "teams_bot" or real(name))
+        switch_on = {"sections": {"teams": {"enabled": True}}}
+        assert c.post("/api/admin/server-config", json=switch_on, headers=h).status_code == 200
         monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
         _reset_ephemeral_key_for_tests()
         try:

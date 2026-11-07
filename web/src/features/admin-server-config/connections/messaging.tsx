@@ -39,8 +39,7 @@ interface ServiceSpec {
   intro: ReactNode
   envName: (name: string) => string
   envLocks: boolean
-  settingSection?: string
-  settingLabels?: Record<string, string>
+  settingFields?: { section: string; labels: Record<string, string> }
   load: () => Promise<ServiceState>
   put: (name: string, value: string) => Promise<string>
   remove: (name: string) => Promise<void>
@@ -106,7 +105,7 @@ function serviceStatus(
   return { tone: 'off', text: 'Key saved, not tested' }
 }
 
-function CopyManifest({ label, text }: { label: string; text: string }) {
+function CopyButton({ label, text }: { label: string; text: string }) {
   const [copied, setCopied] = useState<boolean | null>(null)
   return (
     <Button
@@ -140,10 +139,9 @@ function ServiceCards({ service }: { service: ServiceSpec }) {
       />
     )
   const { secrets, minLength, settings, manifests, endpoint } = state.data
-  const section = service.settingSection ?? 'jira'
-  const labels = service.settingLabels ?? JIRA_FIELD
+  const fields = service.settingFields
   const settingLabel = (name: string) =>
-    labels[name] ?? `${service.title} ${name.replace(/_/g, ' ')}`
+    fields?.labels[name] ?? `${service.title} ${name.replace(/_/g, ' ')}`
   const refresh = () => queryClient.invalidateQueries({ queryKey })
   const rowOf = (spec: SecretSpec): SecretRow =>
     secrets.find((r) => r.name === spec.name) ?? {
@@ -155,14 +153,14 @@ function ServiceCards({ service }: { service: ServiceSpec }) {
   if (manifests)
     notes.push(
       <span className="tw:flex tw:flex-wrap tw:gap-2">
-        <CopyManifest label="Copy manifest (public address)" text={manifests.http} />
-        <CopyManifest label="Copy manifest (Socket Mode)" text={manifests.socket} />
+        <CopyButton label="Copy manifest (public address)" text={manifests.http} />
+        <CopyButton label="Copy manifest (Socket Mode)" text={manifests.socket} />
       </span>,
     )
   if (endpoint)
     notes.push(
       <span className="tw:flex tw:flex-wrap tw:gap-2">
-        <CopyManifest label="Copy messaging endpoint" text={endpoint} />
+        <CopyButton label="Copy messaging endpoint" text={endpoint} />
       </span>,
     )
   if (!service.envLocks && service.secrets.some((s) => rowOf(s).source === 'env'))
@@ -181,14 +179,14 @@ function ServiceCards({ service }: { service: ServiceSpec }) {
         <p key={i}>{n}</p>
       ))}
       facts={
-        settings?.length
+        fields && settings?.length
           ? settings.map((s) => ({
               label: settingLabel(s.name),
               value: (
                 <>
                   {SOURCE_WORDS[s.source] ?? s.source} ·{' '}
                   <AppLink
-                    href={`/admin/server-config/integrations#${settingAnchor(`${section}.${s.name}`)}`}
+                    href={`/admin/server-config/integrations#${settingAnchor(`${fields.section}.${s.name}`)}`}
                     aria-label={`Change ${settingLabel(s.name)}`}
                   >
                     Change
@@ -306,6 +304,7 @@ function jiraService(api: ApiClient): ServiceSpec {
     what: 'Jira settings',
     envLocks: false,
     envName: (name) => names[name] ?? name,
+    settingFields: { section: 'jira', labels: JIRA_FIELD },
     intro:
       'A key saved here wins over the older server settings, which are only read while nothing is saved here. The list below shows where each Jira setting comes from.',
     secrets: [
@@ -345,15 +344,14 @@ function teamsService(api: ApiClient): ServiceSpec {
   return {
     cardId: 'teams-secrets-section',
     title: 'Microsoft Teams bot',
-    about: 'Lets people chat with Agnes in a 1:1 Teams conversation.',
+    about: 'Connects your Microsoft Teams bot to Agnes. The bot does not answer in Teams yet.',
     queryKey: 'teams-secrets',
     what: 'Teams settings',
     envLocks: false,
     envName: (name) => name,
-    settingSection: 'teams',
-    settingLabels: TEAMS_FIELD,
+    settingFields: { section: 'teams', labels: TEAMS_FIELD },
     intro:
-      "Create an Azure Bot with its own Entra app registration in your Microsoft tenant, give it this server's messaging endpoint, then save the registration's client secret here as the app password. The app ID, tenant ID and app type are settings below.",
+      "In the Azure portal, create an Azure Bot in your Microsoft tenant and set its messaging endpoint to this server's address below. Save the bot's client secret here as the app password, and fill in the app ID, tenant ID and app type in the settings.",
     secrets: [
       {
         name: 'app_password',

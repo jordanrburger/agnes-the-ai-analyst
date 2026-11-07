@@ -2576,10 +2576,10 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Microsoft Teams bot: people chat with Agnes in a 1:1 Teams conversation after linking their Teams "
-            "account to their Agnes account. Needs the Teams app ID, tenant ID and app type below and the app "
-            "password in the Teams secrets. Off: the Teams endpoints answer 404 and the Teams card is hidden. "
-            "Read on every request."
+            "Microsoft Teams bot (being built): the Teams card in the integrations settings, where an admin "
+            "stores the bot's app password and copies its messaging endpoint, and the Teams app ID, tenant ID "
+            "and app type settings. The bot does not answer in Teams yet. Off: the Teams endpoints answer 404 "
+            "and the Teams card is hidden. Read on every request."
         ),
     ),
     Switch(

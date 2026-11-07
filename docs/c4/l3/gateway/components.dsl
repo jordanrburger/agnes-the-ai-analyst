@@ -27,6 +27,6 @@ group "Agent runs and answers" {
 }
 
 group "Surfaces" {
-    gwSlackBot = component "Slack bot" "The Slack surface, running inside the gateway process: signature-verified HTTP events, slash commands and interactivity, or one Socket Mode connection held under the slack-socket-mode lease. Binds Slack users to Agnes users with a six-digit code and streams turns into threaded replies. services/teams_bot holds a Bot Framework verifier no runtime code imports." "Python, Slack Bolt"
+    gwSlackBot = component "Slack bot" "The Slack surface, running inside the gateway process: signature-verified HTTP events, slash commands and interactivity, or one Socket Mode connection held under the slack-socket-mode lease. Binds Slack users to Agnes users with a six-digit code and streams turns into threaded replies. services/teams_bot holds the Microsoft Teams bot being built behind the teams_bot switch: its settings and vault-held app password, read by the admin API, and a Bot Framework verifier no route uses yet." "Python, Slack Bolt"
     gwVoice = component "Voice call endpoints" "The browser voice WebSocket (/api/v1/agents/{slug}/voice, ticket-authenticated) and Twilio phone-call webhooks and media stream. Twilio signatures are validated on every webhook and stream; sockets close on a process without the gateway role." "FastAPI, WebSocket"
 }

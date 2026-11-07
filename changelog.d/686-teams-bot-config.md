@@ -6,4 +6,4 @@
   `teams.tenant_id` and `teams.app_type` settings (single or multi tenant).
   The same is available through `/api/admin/teams-secrets` and
   `agnes admin teams-secret status|set|clear`. The bot does not answer in
-  Teams yet; chatting with Agnes in Teams follows in the next releases.
+  Teams yet.

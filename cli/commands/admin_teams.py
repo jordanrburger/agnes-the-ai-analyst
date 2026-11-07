@@ -52,6 +52,9 @@ def set_secret(
     value_stdin: bool = typer.Option(False, "--value-stdin", help="Read the value from stdin instead of a prompt"),
 ):
     """Store or rotate the Teams app password (hidden prompt or stdin, never on argv)."""
+    ready = api_get(_API)
+    if ready.status_code != 200:
+        _fail(ready)
     value = sys.stdin.readline().strip() if value_stdin else typer.prompt(name, hide_input=True)
     if not value:
         typer.echo("Error: empty value", err=True)

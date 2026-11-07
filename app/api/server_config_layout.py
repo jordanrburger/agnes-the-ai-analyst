@@ -5239,8 +5239,8 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Microsoft Teams",
         "tier": "advanced",
-        "help": "Lets people chat with Agnes in a 1:1 Teams conversation after they link their Teams account. "
-        "It needs the app ID, tenant ID and app type below and the Teams app password.",
+        "help": "Shows the Microsoft Teams card, where you store the bot's app password and copy its messaging "
+        "endpoint. The bot does not answer in Teams yet.",
     },
     "teams.app_id": {
         "label": "Teams app ID",

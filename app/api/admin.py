@@ -8239,7 +8239,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "enabled": {
             "kind": "bool",
             "default": False,
-            "hint": "Microsoft Teams bot: people chat with Agnes in a 1:1 Teams conversation. Needs the settings below and the Teams app password.",
+            "hint": "Microsoft Teams bot (being built): shows the Teams card for the app password and messaging endpoint. The bot does not answer in Teams yet.",
         },
         "app_id": {
             "kind": "string",
