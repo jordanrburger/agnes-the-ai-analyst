@@ -38,7 +38,12 @@ export const AnswerCardBody = ({
           citations.onOpen(claim, `${anchor}:${href}`)
         }
         return (
-          <AppLink href={href} external={/^https?:\/\//.test(href)} onClick={open}>
+          <AppLink
+            href={href}
+            external={/^https?:\/\//.test(href)}
+            externalMark={false}
+            onClick={open}
+          >
             {children}
           </AppLink>
         )
