@@ -53,6 +53,8 @@ def test_card_format_scores_compliance_figure_match_wrong_cards_and_kept_correct
 def test_only_the_headline_quantity_counts_and_a_failed_answer_makes_correctness_unknown():
     assert not figure_matches("5 stores in Q2 2026", "2")
     assert not figure_matches("-15%", "15")
+    assert not figure_matches("4.48 out of 5", "4.5")
+    assert value_leads("3 products", "1. Cedar Junction stocks 3 products.")
     assert not value_leads("4.2M EUR", "Revenue was 4.2 EUR.")
     assert value_leads("4.2M EUR", "### Revenue\nNet revenue was\n4.2 million EUR in Q3. More.")
 
