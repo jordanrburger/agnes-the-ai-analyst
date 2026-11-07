@@ -27,3 +27,9 @@ def test_card_stays_quiet_when_limits_only_tighten():
 def test_arguments_offer_only_values_the_validator_accepts():
     schema = {"properties": {"mode": {"enum": ["fast", None, {"a": 1}, 3]}, "bad": {"enum": [None], "type": "string"}}}
     assert policy._arguments(schema) == {"mode": ["fast", 3], "bad": "string"}
+
+
+def test_swapping_a_limit_for_a_lookalike_value_counts_as_loosened():
+    old = {"send": {"flag": {"allowed": [1]}}}
+    new = {"send": {"flag": {"allowed": [True]}}}
+    assert policy.policy_row("Allowed actions", old, new)["removed"] == ["send: limit flag one of 1 loosened"]
