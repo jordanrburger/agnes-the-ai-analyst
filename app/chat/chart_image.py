@@ -33,6 +33,9 @@ HBAR_MAX_ROWS = 20
 LINE_MAX_SERIES = len(SERIES)
 LINE_MAX_POINTS = 120
 SMOOTH_MAX_POINTS = 12
+AXIS_WIDTH = 1.1
+AXIS_BOLD_WIDTH = 1.2
+AXIS_LABEL_GAP = 16
 PIE_MAX_SLICES = len(SLICES)
 LABEL_MAX_CHARS = 26
 TITLE_MAX_CHARS = 60
@@ -145,6 +148,22 @@ def _smooth_path(xs: list[float], ys: list[float]) -> str:
     return " ".join(parts)
 
 
+def _axis_label_boxes(xs: list[float], labels: list[str], recent_from: int) -> list[tuple[float | None, float, float]]:
+    boxes: list[tuple[float, float]] = []
+    for i, (x, label) in enumerate(zip(xs, labels)):
+        width = _text_width(label, 16) * (AXIS_BOLD_WIDTH if i >= recent_from else AXIS_WIDTH)
+        start = min(max(x - width / 2, PAD), WIDTH - PAD - width)
+        boxes.append((start, start + width))
+    last = len(boxes) - 1
+    chosen = [last]
+    for i in range(last):
+        start, end = boxes[i]
+        if all(end + AXIS_LABEL_GAP <= boxes[j][0] or boxes[j][1] + AXIS_LABEL_GAP <= start for j in chosen):
+            chosen.append(i)
+    keep = set(chosen)
+    return [(xs[i] if i in keep else None, boxes[i][0], boxes[i][1]) for i in range(len(boxes))]
+
+
 def _line_svg(chart: Chart) -> str | None:
     points = len(chart.categories)
     if not chart.series or len(chart.series) > LINE_MAX_SERIES or points < 2 or points > LINE_MAX_POINTS:
@@ -162,6 +181,8 @@ def _line_svg(chart: Chart) -> str | None:
     high += span * 0.15
     if not filled:
         low -= span * 0.15
+        if min(every) >= 0:
+            low = max(low, 0.0)
     ticks = [high - k * (high - low) / 3 for k in range(4)]
     tick_text = tick_labels(ticks)
     left = PAD + max(_text_width(t, 13) for t in tick_text) + 14
@@ -211,28 +232,12 @@ def _line_svg(chart: Chart) -> str | None:
     )
     body.append(_text(bx + callout_width / 2, by + 23, callout, size=16, bold=True, anchor="middle"))
     labels = [_clip(c, 12) for c in chart.categories]
-    slot = max(_text_width(lb, 16) for lb in labels) + 18
-    fits = max(2, int((right - left) / slot) + 1)
-    step = max(1, math.ceil((points - 1) / (fits - 1)))
-    shown = list(range(0, points, step))
-    if shown[-1] != points - 1:
-        if (points - 1 - shown[-1]) * (right - left) / (points - 1) < slot:
-            shown.pop()
-        shown.append(points - 1)
-    for i in shown:
-        anchor = "start" if i == 0 else "end" if i == points - 1 else "middle"
-        recent = i >= points - max(1, points // 4)
-        body.append(
-            _text(
-                xs[i],
-                bottom + 34,
-                labels[i],
-                size=16,
-                fill=TEXT if recent else MUTED,
-                bold=recent,
-                anchor=anchor,
-            )
-        )
+    recent_from = points - max(1, points // 4)
+    for i, (placed, start, _end) in enumerate(_axis_label_boxes(xs, labels, recent_from)):
+        if placed is None:
+            continue
+        recent = i >= recent_from
+        body.append(_text(start, bottom + 34, labels[i], size=16, fill=TEXT if recent else MUTED, bold=recent))
     return _card(bottom + 60, chart, "".join(body))
 
 
