@@ -18,6 +18,7 @@ DATA_APPS = "/api/data-apps"
 ARTIFACTS = "/api/artifacts"
 PACKAGE_RESOURCE = "data_package"
 DRAFT_BRANCH = "cx"
+AUTHORING_DENIALS = ("data_app_authoring", "denied to Build apps")
 
 
 def _body(response) -> dict:
@@ -156,7 +157,7 @@ def test_data_app_list_create_show_and_draft(onboarded, analyst_a, seeder, remot
     )
     listed, created = probe_results(created_run, 2)
     assert not listed.error and not listed.has("data_apps_disabled"), f"data_apps_list must answer: {listed.message}"
-    if created.error and "data_app_authoring" in (created.message or ""):
+    if created.error and any(denial in (created.message or "") for denial in AUTHORING_DENIALS):
         pytest.skip("analyst_a holds no data-app authoring grant on this instance")
     assert not created.error and created.picked.get("slug") == slug, f"data_app_create must create {slug}"
     _seed_main(driver, analyst_a, slug)

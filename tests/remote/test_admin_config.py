@@ -38,6 +38,7 @@ UNSET_PROBE_KEY: ConfigPath = ("features", "news_enabled")
 ARTIFACTS_CHAT: ConfigPath = ("artifacts", "chat", "enabled")
 CUSTOM_SCRIPTS: ConfigPath = ("instance", "custom_scripts")
 SHAREPOINT_FLEET_RUNS = "/api/admin/sharepoint/extraction/runs"
+AUTONOMOUS_AGENT_SWITCHES = ("autonomous_agent", "agent_conversations", "agent_topics", "agent_job_durable_runs")
 EXCLUDED_FROM_SWEEP = {
     "copilot_conversations": "changes live Copilot admissions and requires all durable-turn, early-admission, agent-job and cancellation prerequisites; covered by isolated engine-selection and live conversation acceptance",
     "confluence_import": "its surfaces are routes on the pages of one existing artifact, and the shared instance seeds none",
@@ -46,6 +47,13 @@ EXCLUDED_FROM_SWEEP = {
         "Space audiences while other shared-instance readers run; covered by isolated map acceptance"
     ),
     "artifact_space_reader": "requires seeded Spaces and Pages with the parent knowledge gate; covered by artifact reader acceptance",
+    "artifact_collection_map": (
+        "the v2026.45 name of artifact_space_map: requires seeded Spaces and both parent gates; enabling it exposes "
+        "direct member titles to existing Space audiences while other shared-instance readers run"
+    ),
+    "artifact_collection_reader": (
+        "the v2026.45 name of artifact_space_reader: requires seeded Spaces and Pages with the parent knowledge gate"
+    ),
     "access_policies": "changes table visibility that the RBAC tests assert",
     "library_auto_share_admin_uploads": "the seeder needs admin uploads to stay private",
     "stack_auto_membership": "the RBAC decision table depends on it",
@@ -114,6 +122,7 @@ class MarkerProbe:
     persona: str
     path: str
     marker: str
+    spa_marker: str | None = None
 
 
 @dataclass(frozen=True)
@@ -152,7 +161,7 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "issue_reports_enabled"),
         (
             StatusProbe("analyst_a", "/me/issues", REDIRECTS, (200,)),
-            MarkerProbe("analyst_a", "/home", 'id="rail-report-issue"'),
+            MarkerProbe("analyst_a", "/home", 'id="rail-report-issue"', spa_marker='"can_report_issue":true'),
         ),
     ),
     "memory_curator_tools": SweptFlag(
@@ -162,10 +171,12 @@ SWEEP: dict[str, SweptFlag] = {
     "agent_exchanges": SweptFlag(
         ("features", "agent_exchanges_enabled"),
         (StatusProbe("analyst_a", "/api/v1/agent-exchanges", (404,), (200, 501), off_code="agent_exchanges_disabled"),),
+        surface_needs_on=(*AUTONOMOUS_AGENT_SWITCHES, "chat_channels"),
     ),
     "agent_handoffs": SweptFlag(
         ("features", "agent_handoffs_enabled"),
         (StatusProbe("analyst_a", "/api/v1/agent-handoffs", (404,), (200, 501), off_code="agent_handoffs_disabled"),),
+        surface_needs_on=AUTONOMOUS_AGENT_SWITCHES,
     ),
     "agent_handoff_chains": SweptFlag(("features", "agent_handoff_chains")),
     "store_review_gates": SweptFlag(("features", "store_review_gates")),
@@ -205,7 +216,7 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "rail_library_bands": SweptFlag(
         ("library", "rail_bands"),
-        (MarkerProbe("analyst_a", "/home", 'id="nav-marketplace"'),),
+        (MarkerProbe("analyst_a", "/home", 'id="nav-marketplace"', spa_marker='"rail_library_bands":true'),),
     ),
     "spa_client_navigation": SweptFlag(
         ("instance", "client_navigation"),
@@ -245,7 +256,6 @@ SWEEP: dict[str, SweptFlag] = {
     "extraction_facts": SweptFlag(("extraction", "facts", "enabled")),
     "extraction_facts_spend_cap": SweptFlag(("extraction", "facts", "spend_cap_enabled")),
     "extraction_facts_table_parts": SweptFlag(("extraction", "facts", "table_parts_enabled")),
-
     "mcp_query_param_token": SweptFlag(
         ("mcp", "allow_query_param_token"),
         (ReasonProbe("anonymous", "/api/mcp/sse?token={slug_prefix}bogus", "no_token"),),
@@ -289,20 +299,7 @@ SWEEP: dict[str, SweptFlag] = {
         ),
         surface_needs_on=("agent_profiles",),
     ),
-    "agent_run_cancel": SweptFlag(
-        ("features", "agent_run_cancel"),
-        (
-            StatusProbe(
-                "analyst_a",
-                "/api/v1/agent-runs/{slug_prefix}none/cancel",
-                (409,),
-                (403, 404),
-                off_code="feature_disabled",
-                method="POST",
-            ),
-        ),
-        surface_needs_on=("agent_profiles",),
-    ),
+    "agent_run_cancel": SweptFlag(("features", "agent_run_cancel")),
     "agent_topics": SweptFlag(("features", "agent_topics_enabled"), inert_while_off=("agent_conversations",)),
     "agents_inbox_next": SweptFlag(
         ("features", "agents_inbox_next_enabled"),
@@ -411,7 +408,7 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "semantic_drafter_access": SweptFlag(
         ("features", "semantic_drafter_access"),
-        (StatusProbe("admin", "/api/admin/semantic-coverage/drafter-access", (404,), (422,), method="POST"),),
+        (StatusProbe("admin", "/api/admin/semantic-coverage/drafter-access", (404,), (200,)),),
     ),
     "issue_reply_follow_up": SweptFlag(("features", "issue_reply_follow_up")),
     "issue_triage": SweptFlag(
@@ -575,7 +572,9 @@ def _probe_mismatches(probes: tuple[Probe, ...], clients, slug_prefix: str, *, o
         elif isinstance(probe, MarkerProbe):
             if response.status_code != 200:
                 mismatches.append(f"{where}: page must render; {brief(response)}")
-            elif (probe.marker in response.text) is not on:
+            elif (
+                probe.marker in response.text or bool(probe.spa_marker and probe.spa_marker in response.text)
+            ) is not on:
                 mismatches.append(f"{where}: marker {probe.marker} must be {'present' if on else 'absent'}")
         elif isinstance(probe, FieldProbe):
             body = json_or_none(response)

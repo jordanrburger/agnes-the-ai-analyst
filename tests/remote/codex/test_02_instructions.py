@@ -10,6 +10,8 @@ pytestmark = [pytest.mark.remote, pytest.mark.codex, pytest.mark.codex_area(2)]
 RAILS_BEGIN = "<!-- agnes:begin -->"
 DEFAULT_LIMIT = 32768
 RAISED_LIMIT = 65536
+FILLED_AGENTS_MD_BYTES = (DEFAULT_LIMIT + RAISED_LIMIT) // 2
+FILLER_LINE = "filler line for size\n"
 
 
 def ok(done) -> None:
@@ -39,9 +41,13 @@ def served_skills(home: Path) -> list[str]:
 def test_long_agents_md_is_read_whole(onboarded, evidence):
     driver, ws = onboarded
     agents = ws / "AGENTS.md"
-    agents.write_text(agents.read_text() + "\n" + ("filler line for size\n" * 1500) + "TAIL-SENTINEL-2-1\n")
+    onboarded_text = agents.read_text()
+    filler_lines = max(0, (FILLED_AGENTS_MD_BYTES - len(onboarded_text.encode())) // len(FILLER_LINE))
+    agents.write_text(onboarded_text + "\n" + FILLER_LINE * filler_lines + "TAIL-SENTINEL-2-1\n")
     size = len(agents.read_bytes())
-    assert DEFAULT_LIMIT < size < RAISED_LIMIT
+    assert DEFAULT_LIMIT < size < RAISED_LIMIT, (
+        f"the onboarded AGENTS.md is {len(onboarded_text.encode())} bytes; no filler puts it between the limits"
+    )
 
     ok(driver.agnes("init", "--workspace", str(ws), "--client", "codex", cwd=ws, timeout=600))
     project = tomllib.loads((ws / ".codex" / "config.toml").read_text())
