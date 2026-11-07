@@ -871,6 +871,41 @@ SCENARIOS: dict[str, list[dict]] = {
         _text('{"kind": "none", "headline": "Replied PONG as requested."}\n```'),
         {"type": "finish"},
     ],
+    "describedbash": [
+        _text("Cleaning up old exports.\n\n"),
+        _tool_call(
+            "call_find",
+            "Bash",
+            {
+                "command": "find /data/exports -name '*.csv' -mtime +30 -delete",
+                "description": "Delete exported CSV files older than 30 days from /data/exports",
+            },
+        ),
+        {"type": "tool-approval-request", "toolCallId": "call_find"},
+        _tool_output("call_find", "ok"),
+        _text("\n\nDone."),
+        {"type": "finish"},
+    ],
+    "agnesdelete": [
+        _text("Removing the agent.\n\n"),
+        _tool_call("call_del", "mcp__agnes-foundation__agent_delete", {"name": "Pipeline Watch", "agent_id": "ag_42"}),
+        {"type": "tool-approval-request", "toolCallId": "call_del"},
+        _tool_output("call_del", _mcp_envelope({"ok": True})),
+        _text("\n\nDeleted."),
+        {"type": "finish"},
+    ],
+    "connectedjob": [
+        _text("Starting the load.\n\n"),
+        _tool_call(
+            "call_job",
+            "mcp__agnes__keboola.run_job",
+            {"config_id": "123", "name": "Nightly load", "component": "keboola.ex-db-snowflake"},
+        ),
+        {"type": "tool-approval-request", "toolCallId": "call_job"},
+        _tool_output("call_job", _mcp_envelope({"ok": True})),
+        _text("\n\nStarted."),
+        {"type": "finish"},
+    ],
     "slackcard": [
         _text("I'll post the summary to the channel.\n\n"),
         _tool_call(
@@ -897,7 +932,7 @@ SCENARIOS: dict[str, list[dict]] = {
         _text(
             "\n\nTry `interleaved`, `wall`, `table`, `fail`, `approval`, `askuser`, `error`, `markdown`, "
             "`tabular`, `onenumber`, `nextactions`, `builder`, `propose`, `preview`, `deliverable`, `longanswer`, `manysteps`, "
-            "`remember`, `remember-replace`, `remember-observed`, `slackcard` or `pong`."
+            "`remember`, `remember-replace`, `remember-observed`, `slackcard`, `describedbash`, `agnesdelete`, `connectedjob` or `pong`."
         ),
         {"type": "finish"},
     ],

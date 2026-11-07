@@ -42,6 +42,7 @@ _MAIN_ARGUMENT_ORDER = (
 )
 _LINE_BREAK = re.compile(r"\r\n|\r|\n")
 FIRST_PARTY_SERVERS = frozenset({"agnes", "agnes-foundation", "host"})
+_MESSAGING_SERVICES = frozenset({"slack", "telegram", "teams", "discord"})
 _MESSAGE_TOOLS = frozenset({"send_message", "post_message", "chat_post_message"})
 
 
@@ -401,6 +402,9 @@ def _describer(origin: str, source: str | None, name: str) -> Describer | None:
 
 def build_plain_preview(tool: str | None, arguments: dict | None) -> dict:
     origin, source, name = split_tool(tool)
+    if source is None and origin != "builtin":
+        prefix = name.partition("_")[0]
+        source = prefix if prefix in _MESSAGING_SERVICES else None
     args = arguments if isinstance(arguments, dict) else {}
     describe = _describer(origin, source, name)
     headline, sentence = describe(args, source) if describe else _generic(_strip_source(name, source), source, args)
