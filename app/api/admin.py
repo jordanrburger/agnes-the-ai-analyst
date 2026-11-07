@@ -9587,6 +9587,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "on the next page load."
             ),
         },
+        "answer_card": {
+            "kind": "bool",
+            "default": _flag_default("features", "answer_card", False),
+            "hint": (
+                "Answer card: a chat answer with one headline number declares it, with its period, comparison and "
+                "filters, so the chat can show it as a card. OFF by default. Takes effect on the next chat session."
+            ),
+        },
         "short_answers": {
             "kind": "bool",
             "default": _flag_default("features", "short_answers", False),
@@ -9604,12 +9612,36 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "OFF by default. Takes effect on the next request."
             ),
         },
+        "chat_artifact_sharing": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_artifact_sharing", False),
+            "hint": (
+                "Share artifacts from chat: in a person's own live chat, sharing with people and groups happens at "
+                "once, with an Undo. OFF by default. Takes effect on the next approval card."
+            ),
+        },
         "approval_levels": {
             "kind": "bool",
             "default": _flag_default("features", "approval_levels", False),
             "hint": (
                 "Approval levels: each person chooses how much their agents may do without asking. "
                 "OFF by default. Takes effect on the next approval card."
+            ),
+        },
+        "quick_choices": {
+            "kind": "bool",
+            "default": _flag_default("features", "quick_choices", False),
+            "hint": (
+                "Quick choices: chat question and approval cards take the keyboard while open (number keys choose, "
+                "Enter continues, Esc skips or denies). OFF by default. Takes effect on the next page load."
+            ),
+        },
+        "plain_approval_cards": {
+            "kind": "bool",
+            "default": _flag_default("features", "plain_approval_cards", False),
+            "hint": (
+                "Plain-language approval cards: every approval card says in one sentence what the agent wants to do, "
+                "for every tool. OFF by default. Takes effect on the next approval card."
             ),
         },
         "semantic_drafter_access": {

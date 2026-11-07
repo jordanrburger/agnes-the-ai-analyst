@@ -418,9 +418,24 @@ class SourceClaim(BaseModel):
     refreshed_at: str | None = None
 
 
+class CardFilter(BaseModel):
+    text: str
+    origin: str | None = None
+
+
+class AnswerCard(BaseModel):
+    label: str
+    value: str
+    change: str | None = None
+    period: str
+    compare: str | None = None
+    filters: list[CardFilter]
+
+
 class MessageSources(BaseModel):
     declared: bool
     claims: list[SourceClaim]
+    card: AnswerCard | None = None
 
 
 class MessageFile(BaseModel):

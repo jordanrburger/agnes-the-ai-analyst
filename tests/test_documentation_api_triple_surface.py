@@ -854,6 +854,12 @@ _BASELINE_PATH = Path(__file__).resolve().parent / "api_triple_surface_grandfath
 
 # Endpoints consciously REST-only (admin mutations, internal, webhooks). Reason
 # required. New endpoints go here OR in _COHORT — never silently.
+_CHAT_CONNECTION_REASON = (
+    "a card in a person's chat: the agent reads and shows it through the `connections_list` and "
+    "`connection_offer` MCP tools, and the person's own click in the browser connects, attaches or asks an "
+    "admin; a terminal holds no chat to return to, so there is no CLI verb (`agnes mcp connect` already signs "
+    "a person in from the CLI)"
+)
 _ADOPTION_REASON = (
     "admin-only Adoption dashboard — web UI only, no CLI/MCP analogue "
     "(read-only aggregates rendered as cards/charts in the browser)"
@@ -1196,6 +1202,13 @@ _AGENT_SCHEDULES_REASON = (
     "proposal (_AGENT_SCHEDULE_PROPOSALS_REASON); the schedule exists once "
     "the owner presses Create in a browser."
 )
+_AGENT_SETTINGS_CHANGES_REASON = (
+    "changes an agent's settings from a chat session: the change needs that session's credential and, to apply at "
+    "once, the owner's verified live turn, which a terminal never holds; the same call is the `agent_settings_update` "
+    "and `agent_settings_undo` MCP tools, the owner's browser decides a proposal or undoes a change on the chat card, "
+    "and a person changes an agent from the CLI with `agnes agent update` (`PUT /api/v1/agents/{agent_id}`)"
+)
+
 _AGENT_SCHEDULE_PROPOSALS_REASON = (
     "schedule proposals (ADR docs/adr/0014-agent-proposed-schedules.md) — "
     "an agent proposes a recurring run from the owner's live web chat "
@@ -3421,6 +3434,14 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agents/{agent_id}/contacts": _AGENT_QUESTION_OWNER_REASON,
     "/api/v1/agents/{agent_id}/contacts/{email}": _AGENT_QUESTION_OWNER_REASON,
     "/api/v1/agent-tasks": _AGENT_TASK_SESSION_REASON,
+    "/api/v1/chat-connections": _CHAT_CONNECTION_REASON,
+    "/api/v1/chat-connections/card": _CHAT_CONNECTION_REASON,
+    "/api/v1/chat-connections/{source_id}/agent": _CHAT_CONNECTION_REASON,
+    "/api/v1/connection-access-requests": _CHAT_CONNECTION_REASON,
+    "/api/admin/connection-access-requests/{request_id}": (
+        "an admin decides a connection access request inline in the Inbox; the decision adds the person to a "
+        "group, which `agnes admin` already does directly, and an agent never decides access for a person"
+    ),
     "/api/v1/agents/{agent_id}/topics": _AGENT_TOPIC_REASON,
     "/api/v1/agent-threads/{session_id}": _AGENT_TOPIC_REASON,
     "/api/v1/agent-threads/{session_id}/read": _AGENT_TOPIC_REASON,
@@ -3502,6 +3523,12 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agent-schedule-proposals": _AGENT_SCHEDULE_PROPOSALS_REASON,
     "/api/v1/agent-schedule-proposals/schedules": _AGENT_SCHEDULE_PROPOSALS_REASON,
     "/api/v1/schedule-proposals/{proposal_id}": _AGENT_SCHEDULE_PROPOSALS_REASON,
+    "/api/v1/agent-settings-changes": _AGENT_SETTINGS_CHANGES_REASON,
+    "/api/v1/agent-settings-changes/{change_id}": _AGENT_SETTINGS_CHANGES_REASON,
+    "/api/v1/agent-settings-changes/{change_id}/undo": _AGENT_SETTINGS_CHANGES_REASON,
+    "/api/v1/agent-settings-changes/{change_id}/undo-in-chat": _AGENT_SETTINGS_CHANGES_REASON,
+    "/api/v1/agent-settings-changes/{change_id}/confirm": _AGENT_SETTINGS_CHANGES_REASON,
+    "/api/v1/agent-settings-changes/{change_id}/decline": _AGENT_SETTINGS_CHANGES_REASON,
     "/api/v1/schedule-proposals/{proposal_id}/confirm": _AGENT_SCHEDULE_PROPOSALS_REASON,
     "/api/v1/schedule-proposals/{proposal_id}/decline": _AGENT_SCHEDULE_PROPOSALS_REASON,
     "/api/v1/agents/{slug}/triggers": _AGENT_TRIGGERS_REASON,

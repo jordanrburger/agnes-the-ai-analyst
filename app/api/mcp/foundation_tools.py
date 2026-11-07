@@ -976,6 +976,10 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "my_schedule_delete",
     "my_task_start",
     "create_agent_from_conversation",
+    "agent_settings_update",
+    "agent_settings_undo",
+    "connections_list",
+    "connection_offer",
     "my_settings_get",
     "my_settings_update",
     "my_settings_undo",
@@ -1777,6 +1781,8 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
         # Same router gate: `/api/agents/*` carries require_agent_profiles_enabled.
         "agent_builder_propose",
         "agent_schedule_propose",
+        "agent_settings_update",
+        "agent_settings_undo",
         "agent_exchanges_list",
         "agent_exchange_get",
         "agent_exchange_answer",
@@ -2295,7 +2301,15 @@ def feature_hidden_tool_names() -> frozenset[str]:
     from src.agent_chat_setup.switch import available as agent_chat_setup_available
 
     if not agent_chat_setup_available():
-        hidden.add("create_agent_from_conversation")
+        hidden.update(
+            (
+                "create_agent_from_conversation",
+                "agent_settings_update",
+                "agent_settings_undo",
+                "connections_list",
+                "connection_offer",
+            )
+        )
     try:
         from src.agent_exchanges.settings import enabled as agent_exchanges_enabled
 
@@ -2437,6 +2451,24 @@ def feature_tool_fingerprint() -> str:
 
 def _resolve_share_group_ids(names: list[str], available: list[dict]) -> list[str]:
     return resolve_share_group_ids(names, available)
+
+
+def _with_share_undo(
+    artifact_id: str,
+    before: dict,
+    after: dict,
+    group_id: str | None,
+    users: list[str] | None,
+    available: list[dict],
+) -> dict:
+    from app.artifacts.share_undo import share_undo
+    from app.chat.share_request import enabled
+
+    if not enabled() or not isinstance(after, dict):
+        return after
+    names = {str(g["id"]): str(g["name"]) for g in available if g.get("id") and g.get("name")}
+    groups = [group_id] if group_id and group_id != "everyone" else []
+    return {**after, "undo": share_undo(artifact_id, before, after, groups, users or [], names)}
 
 
 def _share_state_dict(state: dict, available: list[dict]) -> dict:
@@ -4622,7 +4654,7 @@ def register_foundation_tools(
 
     @tool(read_only=False, idempotent=True)
     async def my_schedule_set(name: str, schedule: str, prompt: str, enabled: bool = True, timezone: str = "") -> dict:
-        """Create or replace one schedule of the agent you are running as, by name: a routine it runs on its own ("Morning brief", "Check the diet answers"). `schedule` is `daily HH:MM[,HH:MM]`, `every Nm` / `every Nh` or `cron <5 fields>`, with clock times in the person's own time zone (or in `timezone`). `prompt` is what the agent does on each run; write it for a run where no one is typing. Use it when the person asks for a routine or changes one, and for your own follow-ups that are not a task. An agent keeps at most 20 schedules. Works only inside a live session of the agent's owner. Runs without a prompt.
+        """Create or replace one schedule of the agent you are running as, by name: a routine it runs on its own ("Morning brief", "Check the diet answers"). `schedule` is `daily HH:MM[,HH:MM]`, `every Nm` / `every Nh` or `cron <5 fields>`, with clock times in the person's own time zone (or in `timezone`). `prompt` is what the agent does on each run; write it for a run where no one is typing. Use it when the person asks for a routine or changes one, and for your own follow-ups that are not a task. An agent keeps at most 20 schedules. Works only inside a live session of the agent's owner; outside the owner's own turn (a scheduled, triggered or delegated run) it may instead return `status: pending`, a proposal the owner confirms on a card, so do not claim it is done. Runs without a prompt.
 
         Args:
             name: The schedule's name, as the person calls it (up to 64 characters); an existing one is replaced.
@@ -4637,7 +4669,7 @@ def register_foundation_tools(
         if timezone.strip():
             payload["timezone"] = timezone.strip()
         status, data = await _wallet_call("PUT", f"/api/v1/own-schedules/{_path_segment(name)}", json_body=payload)
-        if status == 200:
+        if status in (200, 202):
             return data
         detail = data.get("detail") if isinstance(data, dict) else None
         reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
@@ -4754,6 +4786,124 @@ def register_foundation_tools(
         reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
         return {"status": "denied", "reason": reason or f"http_{status}", "detail": detail}
 
+    @tool(read_only=False, idempotent=True)
+    async def agent_settings_update(
+        agent_id: str = "",
+        name: str | None = None,
+        role: str | None = None,
+        instructions: str | None = None,
+        tone: str | None = None,
+        greeting: str | None = None,
+        knowledge: list[str] | None = None,
+        plugins: list[str] | None = None,
+        connections: list[str] | None = None,
+        surfaces: dict[str, bool] | None = None,
+        sign_in_modes: dict[str, str] | None = None,
+        action_policy: dict[str, Any] | None = None,
+        schedules: list[dict] | None = None,
+        timezone: str = "",
+        check_before: str = "",
+    ) -> dict:
+        """Change the settings of an agent the person owns, in one call: this agent (`agent_id` empty) or another of theirs by id. Use it whenever the person asks in this chat to rename, re-word, re-tone or re-scope an agent, give it data, plugins or connections, change where it answers, its sign-in modes, its allowed actions or its routines, and to save their answers to your setup questions: what you should do goes to `instructions`, what you check with them before acting to `check_before` (`writes`: before any write, send or delete, the default when they skip; `outside`: before anything that leaves Agnes; `deletes`: before deleting or spending; `every_step`: show the plan before every step).
+
+        Pass only what changes. `instructions` replaces the whole text; `knowledge`, `plugins` and `connections` replace the whole list (ids from `library_list`); `surfaces`, `sign_in_modes` and `action_policy` are merged into what the agent has (`null` removes an entry); `schedules` is the full list of routines `[{"name", "schedule_local", "prompt", "enabled"}]`, clock times in the person's time zone or `timezone`. `tone` is one of `concise`, `friendly`, `formal`, `playful`.
+
+        In the person's own live turn the change is applied at once (`status: applied`) and the chat shows it with an Undo; tell them in one line what changed. In a scheduled, triggered or delegated run, or for a critical change (a connection signed in with the owner's account, a new allowed action), it becomes a proposal the person confirms on a card (`status: pending`); say so and do not claim it is done. `ignored` lists values that were not accepted. Nothing the person cannot use is ever added (`scope_item_not_accessible`). Runs without a prompt.
+
+        Mirrors ``POST /api/v1/agent-settings-changes``.
+        """
+        raw: dict[str, Any] = {
+            "name": name,
+            "role": role,
+            "instructions": instructions,
+            "tone": tone,
+            "greeting": greeting,
+            "knowledge": knowledge,
+            "plugins": plugins,
+            "connections": connections,
+            "surfaces": surfaces,
+            "sign_in_modes": sign_in_modes,
+            "action_policy": action_policy,
+            "schedules": [dict(item) for item in schedules] if schedules is not None else None,
+            "timezone": timezone.strip() or None,
+            "check_before": check_before.strip() or None,
+        }
+        payload: dict[str, Any] = {"patch": {key: value for key, value in raw.items() if value is not None}}
+        if agent_id.strip():
+            payload["agent_id"] = agent_id.strip()
+        status, data = await _wallet_call("POST", "/api/v1/agent-settings-changes", json_body=payload)
+        if status in (200, 201):
+            return data
+        detail = data.get("detail") if isinstance(data, dict) else None
+        reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
+        return {"status": "denied", "reason": reason or f"http_{status}", "detail": detail}
+
+    @tool(read_only=False, idempotent=True)
+    async def agent_settings_undo(change_id: str) -> dict:
+        """Undo a settings change applied in this chat (the `id` that `agent_settings_update` returned), when the person asks to take it back: the changed fields return to their earlier values. `changed_since` means a field was changed again afterwards; tell the person instead of retrying. Works only in the person's own live turn. Runs without a prompt.
+
+        Mirrors ``POST /api/v1/agent-settings-changes/{change_id}/undo-in-chat``.
+        """
+        status, data = await _wallet_call(
+            "POST", f"/api/v1/agent-settings-changes/{_path_segment(change_id)}/undo-in-chat", json_body={}
+        )
+        if status == 200:
+            return data
+        detail = data.get("detail") if isinstance(data, dict) else None
+        reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
+        return {"status": "denied", "reason": reason or f"http_{status}", "detail": detail}
+
+    @tool(read_only=True)
+    async def connections_list() -> dict:
+        """List the connections (Gmail, Slack, a database and other services an admin registered in Agnes) the person
+        in this chat could use, with each one's `state` for them and whether this agent already uses it (`attached`).
+
+        `state`: `connected` (works now), `sign_in_needed` (they may use it but have not signed in), `no_access`
+        (registered, but an admin limited it to other groups) or `requested` (their request waits for an admin).
+        A service missing from the list is not registered in Agnes; only an admin can add it (`can_register`).
+        Call it when a task needs a service and you are not sure it is connected. For every service the task
+        needs that is not both `connected` and `attached`, call `connection_offer` in the same turn, whatever its
+        state: the card signs the person in, lets this agent use it, or asks an admin for access with one click.
+        Never tell the person to contact an admin or open a settings page themselves, and never show these state
+        names. Free and read-only.
+
+        Mirrors ``GET /api/v1/chat-connections``.
+        """
+        status, data = await _wallet_call("GET", "/api/v1/chat-connections")
+        if status == 200:
+            return {
+                **data,
+                "next_step": "Call connection_offer for each service the task needs that is not connected and "
+                "attached, including no_access ones: its card asks an admin in one click.",
+            }
+        detail = data.get("detail") if isinstance(data, dict) else None
+        reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
+        return {"status": "denied", "reason": reason or f"http_{status}"}
+
+    @tool(read_only=True)
+    async def connection_offer(source_id: str = "", service: str = "") -> dict:
+        """Show the person a card in this chat that gets them a connection the task needs, in one click.
+
+        Pass `source_id` from `connections_list`, or the service's name as `service` (for example "Gmail") when it
+        may not be registered. The card fits the case: "Connect X" signs them in and brings them back to this chat,
+        and this agent then uses it at once; "Use X in this agent" when they are signed in already; "Ask an admin
+        for access to X" when an admin limited it to other groups (one click files the request, the admin approves
+        it in their Inbox); and for a service nobody registered, a note that only an admin can add it, with a link
+        for an admin. Call it instead of telling the person to go to a settings page. In your reply, say in one
+        short sentence what the card does; never repeat its link.
+
+        Mirrors ``GET /api/v1/chat-connections/card``.
+        """
+        if not source_id.strip() and not service.strip():
+            return {"status": "denied", "reason": "source_or_service_required"}
+        params = {"source_id": source_id.strip(), "service": service.strip()}
+        status, data = await _wallet_call("GET", "/api/v1/chat-connections/card", params=params)
+        if status == 200:
+            return {"status": "shown", "connection_card": data}
+        detail = data.get("detail") if isinstance(data, dict) else None
+        reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
+        return {"status": "denied", "reason": reason or f"http_{status}"}
+
     @tool(read_only=True)
     async def my_settings_get() -> dict:
         """Read the setup of the agent you are running as: its instructions, tone, priorities, schedules (in the person's time zone and in UTC), the connections it uses and whose account each runs with, the owner's standing instructions, and whether a previous version exists for `my_settings_undo`. Free and read-only. Works only inside a live session of the agent's owner.
@@ -4775,7 +4925,7 @@ def register_foundation_tools(
         schedules: list[dict] | None = None,
         clear: list[str] | None = None,
     ) -> dict:
-        """Change your own setup when the person who owns you asks for it ("be shorter", "Asana matters more than GitHub", "send the brief at 7:30", "I have no priorities now"), all in one call and applied at once. Pass only what changes: `instructions` replaces your whole instructions text, `tone` the tone line ("concise", "warm and brief"), `priorities` a short text block of what matters most, in order; an empty string leaves that field as it is. To empty a field, name it in `clear` (`clear=["priorities"]` for "drop my priorities"; `tone` cleared falls back to the default tone): never write a placeholder such as "None set." into it. `schedules` is the FULL list of your routines as `[{"name": ..., "schedule_local": "daily 07:30", "prompt": ..., "enabled": true}]`, clock times in the person's time zone; a routine left out of the list is deleted, so start from `my_settings_get`. A routine's time lives only in its schedule: a request such as "send the brief at 7:30" or "back to 08:00" changes the routine's `schedule_local` (here or with `my_schedule_set`) and nothing else, never a standing instruction. The previous version is kept for `my_settings_undo`. Works only inside a live session of the agent's owner. Runs without a prompt.
+        """Change your own setup when the person who owns you asks for it ("be shorter", "Asana matters more than GitHub", "send the brief at 7:30", "I have no priorities now"), all in one call and applied at once. Pass only what changes: `instructions` replaces your whole instructions text, `tone` the tone line ("concise", "warm and brief"), `priorities` a short text block of what matters most, in order; an empty string leaves that field as it is. To empty a field, name it in `clear` (`clear=["priorities"]` for "drop my priorities"; `tone` cleared falls back to the default tone): never write a placeholder such as "None set." into it. `schedules` is the FULL list of your routines as `[{"name": ..., "schedule_local": "daily 07:30", "prompt": ..., "enabled": true}]`, clock times in the person's time zone; a routine left out of the list is deleted, so start from `my_settings_get`. A routine's time lives only in its schedule: a request such as "send the brief at 7:30" or "back to 08:00" changes the routine's `schedule_local` (here or with `my_schedule_set`) and nothing else, never a standing instruction. The previous version is kept for `my_settings_undo`. Works only inside a live session of the agent's owner; outside the owner's own turn (a scheduled, triggered or delegated run) it may instead return `status: pending`, a proposal the owner confirms on a card, so do not claim it is done. Runs without a prompt.
 
         Args:
             instructions: New instructions text, or empty to keep the current one.
@@ -4808,7 +4958,7 @@ def register_foundation_tools(
         if schedules is not None:
             payload["schedules"] = [dict(item) for item in schedules]
         status, data = await _wallet_call("PATCH", "/api/v1/own-settings", json_body=payload)
-        if status == 200:
+        if status in (200, 202):
             return data
         detail = data.get("detail") if isinstance(data, dict) else None
         reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
@@ -14092,20 +14242,26 @@ def register_foundation_tools(
 
         Args:
             artifact_id: The artifact's id, share id, or reader link.
-            group_id:       A group id or name (case-insensitive) — see the
-                             groups a caller may share into via the web
-                             Share dialog, or an id you already have.
+            group_id:       A group id or name (case-insensitive) — the
+                             groups a caller may share into are the
+                             ``available_groups`` of ``artifact_share_get``.
             level:          ``"read"``/``"reader"`` (default) |
                              ``"contribute"``/``"commenter"`` |
                              ``"manage"``/``"editor"`` — applies to
                              ``group_id`` and every email in ``users``.
             users:          Emails to grant direct access to, at ``level``.
-                             Each must resolve to an active human user.
+                             Each must resolve to one active human user.
+                             Where sharing from chat is on, a full name
+                             works too; a name that fits several people is
+                             refused with the candidates, so ask which one
+                             and pass their email.
                              At least one of ``group_id``/``users`` is
                              required.
 
         Returns ``{"resource_type", "resource_id", "visibility",
-        "group_ids", "pending_group_ids", "levels", "users"}``. Mirrors
+        "group_ids", "pending_group_ids", "levels", "users"}``, plus
+        ``undo`` (each group and person this call changed, with its level
+        before and after) where the chat offers an Undo. Mirrors
         ``PUT /api/sharing/artifact/{id}`` and ``agnes artifact share``.
         """
         from app.artifacts.access import normalize_level
@@ -14116,7 +14272,9 @@ def register_foundation_tools(
         if not group_id and not users:
             raise ValueError("group_id or users is required")
         artifact_id = await _artifact_id(artifact_id)
+        users = [await _share_person_email(ref) for ref in users] if users else users
         resolved_group: str | None = None
+        available: list[dict] = []
         if group_id:
             available = await _fetch_share_groups()
             resolved_group = _resolve_share_group_ids([group_id], available)[0]
@@ -14154,7 +14312,8 @@ def register_foundation_tools(
                 timeout=30,
             )
             _raise_for_status_with_detail(r)
-            return r.json()
+            result = r.json()
+        return _with_share_undo(artifact_id, state, result, resolved_group, users, available)
 
     # -----------------------------------------------------------------
     # Live data, readership and webhooks (wave 2, spec 2026-09-22) — see
@@ -16332,6 +16491,37 @@ def register_foundation_tools(
     # single source of truth for levels (owner / manage / admin) and the
     # route's own audit row is what records the change.
     # -----------------------------------------------------------------
+    async def _share_person_email(ref: str) -> str:
+        from app.artifacts.share_people import fits_name, folded, search_terms
+        from app.chat.share_request import enabled
+
+        if "@" in ref or not enabled():
+            return ref
+        seen: dict[str, dict] = {}
+        found: dict[str, dict] = {}
+        saturated: list[bool] = []
+        for term in search_terms(ref):
+            page = (await _artifact_call("get", "/api/artifacts/people", params={"q": term, "limit": 10})).get("data")
+            saturated.append(len(page or []) >= 10)
+            for person in page or []:
+                email, name = str(person.get("email") or ""), str(person.get("name") or "")
+                if not email:
+                    continue
+                seen[email.casefold()] = person
+                if fits_name(ref, email, name):
+                    found[email.casefold()] = person
+        if any(saturated):
+            raise ValueError(f"Too many people match {ref!r}. Ask for their email.")
+        exact = [p for p in seen.values() if folded(ref) == folded(str(p.get("name") or ""))]
+        if len(exact) == 1:
+            return str(exact[0]["email"])
+        if len(found) == 1:
+            return str(next(iter(found.values()))["email"])
+        if not found:
+            raise ValueError(f"No active person matches {ref!r}. Ask for their email.")
+        names = ", ".join(f"{p.get('name') or p['email']} <{p['email']}>" for p in found.values())
+        raise ValueError(f"{ref!r} fits several people: {names}. Ask which one and pass their email.")
+
     async def _artifact_call(method: str, path: str, *, json: dict | None = None, params: dict | None = None) -> dict:
         """One REST call; a ``204`` (no body) answers ``{"ok": True}``."""
         async with _self_call_client() as c:
@@ -16558,7 +16748,8 @@ def register_foundation_tools(
         Args:
             artifact_id: The artifact's id, share id, or reader link.
             group_id:       A group id or name (case-insensitive), or ``"everyone"``.
-            users:          Emails whose direct grant should be removed.
+            users:          Emails whose direct grant should be removed
+                             (a full name where sharing from chat is on).
                              At least one of ``group_id``/``users`` is required.
 
         Returns the new sharing state. Mirrors ``PUT /api/sharing/artifact/{id}``
@@ -16567,8 +16758,10 @@ def register_foundation_tools(
         if not group_id and not users:
             raise ValueError("group_id or users is required")
         artifact_id = await _artifact_id(artifact_id)
+        users = [await _share_person_email(ref) for ref in users] if users else users
         state = await _artifact_call("get", f"/api/sharing/artifact/{_path_segment(artifact_id)}")
         resolved: str | None = None
+        available: list[dict] = []
         stored = {*(state.get("group_ids") or []), *(state.get("levels") or {})}
         if group_id is not None and group_id != "everyone":
             if group_id in stored:
@@ -16592,7 +16785,15 @@ def register_foundation_tools(
                 for u in (state.get("users") or [])
                 if u.get("email") and u["email"].lower() not in remove_set
             ]
-        return await _artifact_call("put", f"/api/sharing/artifact/{_path_segment(artifact_id)}", json=body)
+        from app.chat.share_request import enabled as share_undo_enabled
+
+        if resolved and resolved != "everyone" and not available and share_undo_enabled():
+            try:
+                available = await _fetch_share_groups()
+            except Exception:  # noqa: BLE001
+                logger.warning("artifact_unshare: group names for the Undo could not be read", exc_info=True)
+        result = await _artifact_call("put", f"/api/sharing/artifact/{_path_segment(artifact_id)}", json=body)
+        return _with_share_undo(artifact_id, state, result, resolved, users, available)
 
     @tool(read_only=False, idempotent=True, title="Set Artifact Password")
     async def artifact_password(artifact_id: str, password: str | None = None, clear: bool = False) -> dict:

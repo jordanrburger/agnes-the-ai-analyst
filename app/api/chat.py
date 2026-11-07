@@ -44,6 +44,7 @@ from app.api.chat_models import (
 )
 from app.api.chat_uploads import attach_uploads_to_new_chat, uploads_for_new_chat
 from app.auth.access import require_chat_access
+from app.auth.critical_actions import is_person_credential
 from app.auth.dependencies import _get_db, refuse_driving_another_session
 from app.chat import agent_run_cancel, early_admission, inbound
 from app.chat.agent_conversations import (
@@ -60,6 +61,7 @@ from app.chat.agent_display import (
     unattended_session_ids,
 )
 from app.chat.agent_job_turns import JOB_SESSION_BUSY_MESSAGE, JobSessionBusy, TakeoverDeferred
+from app.chat.answer_card import attach_card
 from app.chat.artifact_companion import CompanionRefused
 from app.chat.artifact_sources import (
     ARTIFACTS_WINDOW,
@@ -258,22 +260,27 @@ _TICKET_TTL_SEC = 60
 _TICKET_KEY_PREFIX = "ws-ticket:"
 
 
-def _issue_ticket(chat_id: str, user_email: str) -> str:
+def _issue_ticket(chat_id: str, user_email: str, *, by_person: bool = False) -> str:
     ticket = secrets.token_urlsafe(32)
-    payload = json.dumps({"chat_id": chat_id, "user_email": user_email})
+    payload = json.dumps({"chat_id": chat_id, "user_email": user_email, "by_person": by_person})
     coordination().kv_set(f"{_TICKET_KEY_PREFIX}{ticket}", payload, ttl_s=_TICKET_TTL_SEC)
     return ticket
 
 
-def _consume_ticket(ticket: str) -> tuple[str, str] | None:
+def _consume_session_ticket(ticket: str) -> tuple[str, str, bool] | None:
     raw = coordination().kv_delete(f"{_TICKET_KEY_PREFIX}{ticket}")
     if raw is None:
         return None
     try:
         rec = json.loads(raw)
-        return rec["chat_id"], rec["user_email"]
+        return rec["chat_id"], rec["user_email"], rec.get("by_person") is True
     except (ValueError, KeyError, TypeError):
         return None
+
+
+def _consume_ticket(ticket: str) -> tuple[str, str] | None:
+    consumed = _consume_session_ticket(ticket)
+    return None if consumed is None else (consumed[0], consumed[1])
 
 
 # The per-USER status stream's tickets. Same TTL and same one-shot consume
@@ -639,7 +646,7 @@ async def create_session(
     except InstructionsUnavailable as exc:
         raise HTTPException(status_code=503, detail={"kind": exc.code, "hint": exc.message}) from exc
     attached = attach_uploads_to_new_chat(user["email"], carried, s.id) if carried else []
-    ticket = _issue_ticket(s.id, user["email"])
+    ticket = _issue_ticket(s.id, user["email"], by_person=is_person_credential(request, user))
     audit_params: dict[str, Any] = {"surface": body.surface}
     if action_run is not None:
         audit_params.update(
@@ -3076,8 +3083,8 @@ def _ticket_role(request: Request, chat_id: str, user: dict) -> Literal["owner",
     return "participant" if is_participant else "owner"
 
 
-def _issue_session_ticket(chat_id: str, user_email: str, user_id: str) -> str:
-    ticket = _issue_ticket(chat_id, user_email)
+def _issue_session_ticket(chat_id: str, user_email: str, user_id: str, by_person: bool) -> str:
+    ticket = _issue_ticket(chat_id, user_email, by_person=by_person)
     log_safe(user_id=user_id, action="chat.session.ticket", resource=f"session:{chat_id}")
     return ticket
 
@@ -3130,7 +3137,9 @@ async def reissue_ticket(
         if revoked_mgr is not None:
             await revoked_mgr.evict_main_conversation_sinks(chat_id)
         raise HTTPException(404)
-    ticket = await asyncio.to_thread(_issue_session_ticket, chat_id, user["email"], user["id"])
+    ticket = await asyncio.to_thread(
+        _issue_session_ticket, chat_id, user["email"], user["id"], is_person_credential(request, user)
+    )
     status, turns = await asyncio.to_thread(_ticket_turn_state, request, chat_id, turn_ids)
     ws_path = "join" if role == "participant" else "stream"
     return {
@@ -3499,6 +3508,7 @@ def _message_sources(
         (prior_tool_results or []) + (parts_to_tool_results(m.parts) or []),
         chat_id=getattr(m, "session_id", None),
     ).to_dict()
+    attach_card(sources, m.content or "")
     if any(c.get("kind") == "document" for c in sources.get("claims", [])):
         attach_document_urls(sources, user, read_scope_for_request(user))
     attach_record_sources(
@@ -5173,14 +5183,14 @@ async def _admit_on_socket(
 @router.websocket("/sessions/{chat_id}/stream")
 async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0):
     try:
-        consumed = _consume_ticket(ticket)
+        consumed = _consume_session_ticket(ticket)
     except CoordinationUnavailable:
         await ws.close(code=4503, reason="coordination_unavailable")
         return
     if consumed is None or consumed[0] != chat_id:
         await ws.close(code=4401, reason="invalid_or_expired_ticket")
         return
-    chat_id_v, user_email = consumed
+    chat_id_v, user_email, by_person = consumed
 
     await ws.accept()
     mgr: ChatManager = ws.app.state.chat_manager
@@ -5284,7 +5294,9 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                     dec = frame.get("decision")
                     if isinstance(rid, str) and rid and dec in APPROVAL_DECISIONS:
                         try:
-                            await mgr.deliver_approval_decision(chat_id_v, rid, dec, sender_email=user_email)
+                            await mgr.deliver_approval_decision(
+                                chat_id_v, rid, dec, sender_email=user_email, by_person=by_person
+                            )
                         except SessionNotFound:
                             pass
                 elif kind == "question_answer":
@@ -5397,14 +5409,14 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
     The primary owner always connects via ws_stream (which calls attach).
     """
     try:
-        consumed = _consume_ticket(ticket)
+        consumed = _consume_session_ticket(ticket)
     except CoordinationUnavailable:
         await ws.close(code=4503, reason="coordination_unavailable")
         return
     if consumed is None or consumed[0] != session_id:
         await ws.close(code=4401, reason="invalid_or_expired_ticket")
         return
-    _session_id_v, participant_email = consumed
+    _session_id_v, participant_email, participant_is_person = consumed
 
     mgr: ChatManager = ws.app.state.chat_manager
     repo = ws.app.state.chat_repo
@@ -5530,7 +5542,9 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
                     dec = frame.get("decision")
                     if isinstance(rid, str) and rid and dec in APPROVAL_DECISIONS:
                         try:
-                            await mgr.deliver_approval_decision(session_id, rid, dec, sender_email=participant_email)
+                            await mgr.deliver_approval_decision(
+                                session_id, rid, dec, sender_email=participant_email, by_person=participant_is_person
+                            )
                         except SessionNotFound:
                             pass
                 elif kind == "question_answer":

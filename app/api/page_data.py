@@ -85,6 +85,7 @@ class ChatPageData(BaseModel):
     voice: VoiceState
     stream_block_sealing: bool
     merge_follow_ups: bool
+    quick_choices: bool
 
 
 class PersonalAgentPageData(BaseModel):
@@ -190,6 +191,7 @@ def chat_page_data(request: Request, user: dict = Depends(get_current_user)):
         "voice": voice_page_state() if voice_enabled() else {"available": False, "ready": False},
         "stream_block_sealing": bool(switch_value("chat_stream_block_sealing")),
         "merge_follow_ups": bool(switch_value("chat_merge_follow_ups")),
+        "quick_choices": bool(switch_value("quick_choices")),
     }
 
 

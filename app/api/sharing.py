@@ -46,12 +46,13 @@ from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.engine import Connection
 from starlette.concurrency import run_in_threadpool
 
 from app.auth.access import is_user_admin
+from app.auth.critical_actions import SHARE_WITH_EVERYONE, require_person_ok
 from app.auth.dependencies import get_current_user
 from app.auth.super_admin import user_reaches_private_content
 from app.services.journey import mark_journey
@@ -359,6 +360,10 @@ class ShareStateResponse(BaseModel):
     # Artifacts only: the direct (per-person) grants, spec §1 API. Declared
     # here so the response model does not drop it.
     users: list[ShareUserOut] | None = None
+    share_generation: int | None = Field(
+        default=None,
+        description="Artifacts only: moves on every sharing change; pass it back as expected_share_generation",
+    )
     declined: list[DeclinedShareOut] | None = None
     # Agents only: groups that already hold the agent but that the caller
     # cannot pick (an admin added them and the caller is not a member), with
@@ -399,6 +404,14 @@ class SetSharesRequest(BaseModel):
             'grant). Collections: group_id -> "read"|"edit", or "reader"|"editor"; a named group is '
             "shared with, a granted group left out is set to read, and everyone can only be read. "
             "Ignored for every other resource type."
+        ),
+    )
+    expected_share_generation: int | None = Field(
+        default=None,
+        description=(
+            "Artifacts only: the share_generation this change was computed from. When it no longer "
+            "matches, nothing is written and the request answers 409 share_changed_since. Omitted: "
+            "no check. Ignored for every other resource type."
         ),
     )
     remove_group_ids: list[str] | None = Field(
@@ -576,6 +589,12 @@ def _locked_groups(
     return out
 
 
+def _share_generation(resource_id: str) -> int:
+    from src.repositories import artifacts_repo
+
+    return int((artifacts_repo().get(resource_id) or {}).get("share_generation") or 0)
+
+
 @router.get("/{resource_type}/{resource_id}", response_model=ShareStateResponse)
 async def get_share_state(
     resource_type: str,
@@ -594,6 +613,7 @@ async def get_share_state(
         "pending_group_ids": sorted(pending_share_group_ids(resource_type, resource_id)),
         "levels": _share_levels(resource_type, resource_id),
         "users": _share_users(resource_id) if resource_type == "artifact" else None,
+        "share_generation": _share_generation(resource_id) if resource_type == "artifact" else None,
         "declined": unseen_declines(resource_type, resource_id) if approval_gated(resource_type, resource_id) else None,
         "locked_groups": _locked_groups(resource_type, resource_id, granted, user),
     }
@@ -1006,6 +1026,9 @@ def _validate_and_write_artifact_shares(
         # part narrows — an owner who wants to prune grants can restore
         # first, edit, and trash again.
         raise HTTPException(status_code=409, detail="artifact_trashed")
+    expected = payload.expected_share_generation
+    if expected is not None and int(artifact.get("share_generation") or 0) != expected:
+        raise HTTPException(status_code=409, detail="share_changed_since")
 
     user_grants = (
         _resolve_share_users(
@@ -1301,6 +1324,15 @@ def _locked_validate_and_write_shares(
         )
 
 
+def _widens_to_everyone(resource_type: str, resource_id: str, payload: SetSharesRequest) -> bool:
+    from src.grant_scopes import carrier_group_id
+
+    wanted = {*(payload.group_ids or []), *(payload.levels or {})}
+    if not wanted & ({EVERYONE_TARGET_ID, carrier_group_id()} - {None}):
+        return False
+    return EVERYONE_TARGET_ID not in current_share_group_ids(resource_type, resource_id)
+
+
 @router.put("/{resource_type}/{resource_id}", response_model=ShareStateResponse)
 async def put_share_state(
     resource_type: str,
@@ -1308,6 +1340,7 @@ async def put_share_state(
     payload: SetSharesRequest,
     response: Response,
     background: BackgroundTasks,
+    request: Request,
     user: dict = Depends(get_current_user),
 ):
     """Set which groups a Library item is shared with (idempotent).
@@ -1325,6 +1358,10 @@ async def put_share_state(
     ``confirm_broad_share: true`` first — see ``_guard_data_app_broad_share``.
     """
     _require_owned(resource_type, resource_id, user)
+    if await run_in_threadpool(_widens_to_everyone, resource_type, resource_id, payload):
+        await run_in_threadpool(
+            require_person_ok, request, user, what=SHARE_WITH_EVERYONE, resource=f"{resource_type}:{resource_id}"
+        )
     if resource_type != "artifact" and payload.users:
         raise HTTPException(status_code=422, detail="users_not_supported_for_resource_type")
     admin = is_user_admin(user["id"])

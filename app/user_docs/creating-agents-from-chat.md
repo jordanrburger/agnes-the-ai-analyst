@@ -17,6 +17,34 @@ name, such as "Report Ranger". You can rename it later. The answer names the new
 with a link to its conversation, and the card below the answer opens the agent's page. A scheduled run, a delegated
 request or a shared conversation cannot create an agent.
 
+## The new agent sets itself up
+
+A new agent's conversation opens with its own questions: what it should do,
+unless you already said, and what it should check with you before acting.
+Answer the second with a click or the keys 1 to 4; S skips it and keeps the
+default, "before any write, send or delete". The agent saves your answers to its
+settings and asks about data or a schedule only when the job needs them.
+
+## Changing an agent in chat
+
+Ask in chat to change an agent you own: "call yourself Deal Desk", "be more
+formal", "also use the Sales data", "send me the brief at 7:30". In your own
+turn the change is made at once, and the chat shows what changed with an
+**Undo** button. When a scheduled run or another agent asks for a change, or a
+change would let the agent do more (a connection signed in with your account,
+a new allowed action), nothing changes until you press **Apply change** on the
+card; **Decline** drops it.
+
+## Connecting a service from the chat
+
+When a job needs a service such as Gmail or a CRM, your agent can offer it in the
+chat. "Connect Gmail" signs you in with your own account and brings you back to the
+conversation, and the agent uses it right away; Undo on the card takes it back. If
+you are already signed in, the card offers "Use in" the agent instead. If an admin
+limited the service to other groups, "Ask an admin for access" sends your request to
+the admins' Inbox; you get a notice when they decide, and can connect it then. A
+service nobody has added to Agnes yet can only be added by an admin, in MCP sources.
+
 ## From Claude and the command line
 
 You can also create and change agents from Claude through your Agnes connector:
