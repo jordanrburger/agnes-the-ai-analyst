@@ -1,5 +1,7 @@
-import type { MouseEvent } from 'react'
+import { useMemo, type MouseEvent } from 'react'
+import { AppLink } from '../../patterns'
 import { AnswerMarkdown } from './AnswerMarkdown'
+import type { BlockComponents } from './SealedBlock'
 import { AnswerBasedOn } from './AnswerBasedOn'
 import { AnswerCardTile } from './AnswerCardTile'
 import { CITE_PREFIX, linkBulletSources, splitHeadline, type AnswerCardData } from './answerCard'
@@ -24,20 +26,31 @@ export const AnswerCardBody = ({
   const { markdown: linked, cited } = linkBulletSources(text, claims)
   const split = splitHeadline(linked, card.headline)
   const body = split ? split.rest : linked
-  const openSource = (event: MouseEvent<HTMLDivElement>) => {
-    const link = event.target instanceof Element ? event.target.closest('a') : null
-    const href = link?.getAttribute('href') ?? ''
-    if (!citations || !href.startsWith(CITE_PREFIX)) return
-    const claim = cited[Number(href.slice(CITE_PREFIX.length))]
-    if (!claim) return
-    event.preventDefault()
-    citations.onOpen(claim, `${anchor}:${href}`)
-  }
+  const components = useMemo<BlockComponents>(
+    () => ({
+      a: ({ href = '', children }) => {
+        const claim = href.startsWith(CITE_PREFIX)
+          ? cited[Number(href.slice(CITE_PREFIX.length))]
+          : undefined
+        const open = (event: MouseEvent<HTMLAnchorElement>) => {
+          if (!citations || !claim) return
+          event.preventDefault()
+          citations.onOpen(claim, `${anchor}:${href}`)
+        }
+        return (
+          <AppLink href={href} external={/^https?:\/\//.test(href)} onClick={open}>
+            {children}
+          </AppLink>
+        )
+      },
+    }),
+    [cited, citations, anchor],
+  )
   return (
-    <div className="tw:flex tw:flex-col tw:gap-3" data-answer-text onClick={openSource}>
-      {split && <AnswerMarkdown text={split.headline} streaming={false} />}
+    <div className="tw:flex tw:flex-col tw:gap-3" data-answer-text>
+      {split && <AnswerMarkdown text={split.headline} streaming={false} components={components} />}
       <AnswerCardTile card={card} />
-      {body && <AnswerMarkdown text={body} streaming={false} rawSvg />}
+      {body && <AnswerMarkdown text={body} streaming={false} rawSvg components={components} />}
       <AnswerBasedOn card={card} chooser={chooser} />
     </div>
   )
