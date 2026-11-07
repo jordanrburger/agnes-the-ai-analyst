@@ -16365,6 +16365,8 @@ def register_foundation_tools(
         found: dict[str, dict] = {}
         for query in dict.fromkeys(q for q in tried if len(q) >= 2):
             page = await _artifact_call("get", "/api/artifacts/people", params={"q": query[:64], "limit": 10})
+            if len(page.get("data") or []) >= 10:
+                raise ValueError(f"Too many people match {ref!r}. Ask for their email.")
             for person in page.get("data") or []:
                 if person.get("email") and fits_name(ref, [str(person["email"]), str(person.get("name") or "")]):
                     found[str(person["email"]).casefold()] = person
