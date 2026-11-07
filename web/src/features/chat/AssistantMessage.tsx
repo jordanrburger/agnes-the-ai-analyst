@@ -56,6 +56,7 @@ export interface Suggest {
   disabled: boolean
   onPick: (text: string, turnId: string | null) => void
   onSend?: (text: string) => void
+  onSendAction?: (text: string, turnId: string | null) => void
 }
 
 export const AssistantMessage = ({
@@ -131,7 +132,9 @@ export const AssistantMessage = ({
         actions={actions}
         disabled={suggest.disabled}
         onPick={(text) =>
-          suggest.onSend ? suggest.onSend(text) : suggest.onPick(text, message.turnId ?? null)
+          suggest.onSendAction
+            ? suggest.onSendAction(text, message.turnId ?? null)
+            : suggest.onPick(text, message.turnId ?? null)
         }
       />
     ) : suggest && setup.length > 0 ? (

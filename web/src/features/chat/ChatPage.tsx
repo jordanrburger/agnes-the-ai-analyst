@@ -822,6 +822,10 @@ export const ChatPage = ({
       textareaRef.current?.focus()
     },
     onSend: (text: string) => submit(text),
+    onSendAction: (text: string, turnId: string | null) => {
+      seedRef.current = { text, turnId }
+      submit(text)
+    },
   }
 
   const recordAccept = (sent: string) => {
