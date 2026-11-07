@@ -7,6 +7,7 @@ import { activityByAgent, type ActivityByAgent, type ConversationActivity } from
 const ACTIVITY_KEY = ['agents-activity'] as const
 const REFRESH_MS = 30_000
 const NONE: ConversationActivity[] = []
+const CONVERSATIONS_OFF: ReadonlySet<number> = new Set([409, 501])
 
 export interface AgentActivity {
   activity: ActivityByAgent
@@ -35,7 +36,9 @@ export function useAgentActivity(api: ApiClient, enabled: boolean): AgentActivit
     enabled,
     queryFn: async (): Promise<ActivityRead> => {
       const { data, response } = await api.GET('/api/v1/agent-conversations')
-      return { ok: response.ok, rows: response.ok && Array.isArray(data) ? data : NONE }
+      if (CONVERSATIONS_OFF.has(response.status)) return { ok: false, rows: NONE }
+      if (!response.ok) throw new Error(`agent conversations: ${response.status}`)
+      return { ok: true, rows: Array.isArray(data) ? data : NONE }
     },
     refetchInterval: REFRESH_MS,
     meta: { errorShownInline: true },
@@ -52,6 +55,6 @@ export function useAgentActivity(api: ApiClient, enabled: boolean): AgentActivit
   }, [enabled, queryClient])
   const rows = query.data?.rows ?? NONE
   const activity = useMemo(() => activityByAgent(rows), [rows])
-  const conversations = query.isError ? false : query.data?.ok
+  const conversations = query.data?.ok ?? (query.isError ? true : undefined)
   return { activity, conversations }
 }

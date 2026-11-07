@@ -47,7 +47,7 @@ export function SimpleAgentsList({
   onRenameDone,
 }: SimpleAgentsListProps) {
   const phone = useNarrow(PHONE_QUERY)
-  const searchable = agents.length > QUICK_FILTER_THRESHOLD
+  const searchable = agents.length > QUICK_FILTER_THRESHOLD || term.trim() !== ''
   const shown = searchable
     ? agents.filter((a) => matchesAllTerms(searchText(a, brand), term))
     : agents

@@ -79,6 +79,7 @@ import {
   matchesAgent,
   needsYou,
   orderAgents,
+  searchText,
   toAgentView,
   type AgentGrouping,
   type AgentIndexRow,
@@ -106,6 +107,7 @@ import {
   type OverflowMenuItem,
 } from '../../patterns'
 import { applyFacets } from '../../patterns/facets'
+import { matchesAllTerms } from '../../patterns/quickFilter'
 import { humanError } from '../../api/errorMessages'
 
 type AgentsSearch = {
@@ -373,7 +375,11 @@ function AgentsRoute() {
     () =>
       latestActivity(
         ...[...schedulesByAgent].flatMap(([agentId, rows]) =>
-          rows.flatMap((row) => (row.last_run_at ? [new Map([[agentId, row.last_run_at]])] : [])),
+          rows.flatMap((row) =>
+            [row.last_run_at, row.last_run?.started_at, row.last_run?.finished_at].flatMap((at) =>
+              at ? [new Map([[agentId, at]])] : [],
+            ),
+          ),
         ),
       ),
     [schedulesByAgent],
@@ -945,13 +951,17 @@ function AgentsRoute() {
   const listOrder = useMemo(
     () =>
       simpleList
-        ? simpleRows.filter((a) => agnesHere || !a.is_default)
+        ? simpleRows.filter(
+            (a) =>
+              (agnesHere || !a.is_default) &&
+              (a.is_default || matchesAllTerms(searchText(a, brand), search.q ?? '')),
+          )
         : view === 'scheduled'
           ? [...nextRuns.active.map((item) => item.agent), ...nextRuns.paused]
           : groups
             ? groups.flatMap((g) => g.rows)
             : arranged,
-    [simpleList, simpleRows, agnesHere, view, nextRuns, groups, arranged],
+    [simpleList, simpleRows, agnesHere, brand, search.q, view, nextRuns, groups, arranged],
   )
   const listEmpty =
     listState !== 'ready' ||
