@@ -2329,7 +2329,7 @@ Seams the secret broker and auto-title rely on: keyless upstream credentials (An
 
 *Component · Python, Slack Bolt*
 
-The Slack surface, running inside the gateway process: signature-verified HTTP events, slash commands and interactivity, or one Socket Mode connection held under the slack-socket-mode lease. Binds Slack users to Agnes users with a six-digit code and streams turns into threaded replies. services/teams_bot holds a Bot Framework verifier no runtime code imports.
+The Slack surface, running inside the gateway process: signature-verified HTTP events, slash commands and interactivity, or one Socket Mode connection held under the slack-socket-mode lease. Binds Slack users to Agnes users with a six-digit code and streams turns into threaded replies. services/teams_bot holds the Microsoft Teams bot being built behind the teams_bot switch: its settings and vault-held app password, read by the admin API, and a Bot Framework verifier no route uses yet.
 
 - Uses:
   - → `gwChatManager` ChatManager — Runs a direct message or mention as a chat turn [in-process]

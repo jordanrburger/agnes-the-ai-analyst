@@ -394,6 +394,8 @@ POSTURE: dict[str, str] = {
     "PUT /api/admin/search/api-key": "search.api_key.set",
     "DELETE /api/admin/search/api-key": "search.api_key.clear",
     "PUT /api/admin/voice-secrets/{name}": "voice.secret.set",
+    "DELETE /api/admin/teams-secrets/{name}": "teams.secret.clear",
+    "PUT /api/admin/teams-secrets/{name}": "teams.secret.set",
     "POST /api/me/phone-numbers": "phone.enrolment.start",
     "POST /api/me/phone-numbers/{challenge_id}/verify": "phone.enrolment.verify",
     "DELETE /api/me/phone-numbers/{number_id}": "phone.number.delete",
@@ -1771,6 +1773,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.admin_support_secrets --
     "GET /api/admin/support-secrets": "support.secret.read",
     "GET /api/admin/voice-secrets": "voice.secret.read",
+    "GET /api/admin/teams-secrets": "teams.secret.read",
     "GET /api/admin/search/api-key": "search.api_key.read",
     "GET /api/admin/push-secrets": "push.secret.read",
     "GET /api/v1/me/push-devices": "exempt:self",

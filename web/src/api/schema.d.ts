@@ -12486,6 +12486,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/teams-secrets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Teams Secrets
+         * @description Presence of the Teams app password, which Teams settings are filled, and the messaging endpoint to give the Azure Bot. Never a value.
+         */
+        get: operations["list_teams_secrets_api_admin_teams_secrets_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/teams-secrets/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Teams Secret
+         * @description Store or rotate the Teams app password in the vault. Write-only; the next request uses it.
+         */
+        put: operations["set_teams_secret_api_admin_teams_secrets__name__put"];
+        post?: never;
+        /**
+         * Delete Teams Secret
+         * @description Clear the Teams app password from the vault. The bot stops answering until a new one is stored.
+         */
+        delete: operations["delete_teams_secret_api_admin_teams_secrets__name__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/telemetry/ask": {
         parameters: {
             query?: never;
@@ -79790,6 +79834,49 @@ export interface components {
              */
             until: string;
         };
+        /** TeamsSecretBody */
+        TeamsSecretBody: {
+            /** Value */
+            value: string;
+        };
+        /**
+         * TeamsSecretStatus
+         * @description One Teams secret's presence. Never its value.
+         */
+        TeamsSecretStatus: {
+            /** Has Value */
+            has_value: boolean;
+            /** Name */
+            name: string;
+            /** Source */
+            source: string;
+            /** Usable */
+            usable: boolean;
+        };
+        /**
+         * TeamsSecretsStatus
+         * @description What `GET /api/admin/teams-secrets` answers.
+         */
+        TeamsSecretsStatus: {
+            /** App Type */
+            app_type: string;
+            /** Messaging Endpoint */
+            messaging_endpoint: string;
+            /** Secrets */
+            secrets: components["schemas"]["TeamsSecretStatus"][];
+            /** Settings */
+            settings: components["schemas"]["TeamsSettingStatus"][];
+        };
+        /**
+         * TeamsSettingStatus
+         * @description Whether one Teams setting is filled in `instance.yaml`.
+         */
+        TeamsSettingStatus: {
+            /** Name */
+            name: string;
+            /** Source */
+            source: string;
+        };
         /** TelegramStatusResponse */
         TelegramStatusResponse: {
             /** Chat Id */
@@ -109855,6 +109942,147 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AdminTablesOverview"];
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_teams_secrets_api_admin_teams_secrets_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamsSecretsStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_teams_secret_api_admin_teams_secrets__name__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TeamsSecretBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamsSecretStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_teams_secret_api_admin_teams_secrets__name__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {

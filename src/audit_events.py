@@ -900,6 +900,15 @@ CATALOG: dict[str, AuditEvent] = {
         "A voice-call secret (Gemini API key or Twilio credential) was cleared from the vault.",
     ),
     "voice.secret.read": AuditEvent("voice.secret.read", "read", "The voice-call secrets' presence status was read."),
+    "teams.secret.set": AuditEvent(
+        "teams.secret.set", "mutation", "The Microsoft Teams app password was set/rotated in the vault."
+    ),
+    "teams.secret.clear": AuditEvent(
+        "teams.secret.clear", "mutation", "The Microsoft Teams app password was cleared from the vault."
+    ),
+    "teams.secret.read": AuditEvent(
+        "teams.secret.read", "read", "The Microsoft Teams bot secrets' presence and settings status was read."
+    ),
     "search.api_key.set": AuditEvent(
         "search.api_key.set", "mutation", "The API key sent to the search models was set/rotated in the vault."
     ),

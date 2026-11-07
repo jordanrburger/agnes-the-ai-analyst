@@ -262,6 +262,33 @@ class TestVoiceSecretsSmoke:
             _reset_ephemeral_key_for_tests()
 
 
+class TestTeamsSecretsSmoke:
+    def test_round_trip_behind_the_switch(self, seeded_app_both, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        assert c.get("/api/admin/teams-secrets", headers=h).status_code == 404
+        switch_on = {"sections": {"teams": {"enabled": True}}}
+        assert c.post("/api/admin/server-config", json=switch_on, headers=h).status_code == 200
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            path = "/api/admin/teams-secrets/app_password"
+            assert c.put(path, json={"value": "p" * 40}, headers=h).status_code == 200
+            r = c.get("/api/admin/teams-secrets", headers=h)
+            assert r.status_code == 200, r.text
+            body = r.json()
+            assert body["secrets"] == [{"name": "app_password", "source": "vault", "has_value": True, "usable": True}]
+            assert body["messaging_endpoint"].endswith("/api/teams/messages")
+            assert "p" * 40 not in r.text
+            assert c.delete(path, headers=h).status_code == 204
+            assert c.put("/api/admin/teams-secrets/other", json={"value": "x"}, headers=h).status_code == 400
+        finally:
+            _reset_ephemeral_key_for_tests()
+
+
 class TestPhoneNumbersSmoke:
     def test_status_shapes(self, seeded_app_both):
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)

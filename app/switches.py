@@ -2564,6 +2564,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="teams_bot",
+        purpose="rollout",
+        issue=686,
+        introduced="2026-11-08",
+        config_keys=("teams", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Microsoft Teams bot (being built): the Teams card in the integrations settings, where an admin "
+            "stores the bot's app password and copies its messaging endpoint, and the Teams app ID, tenant ID "
+            "and app type settings. The bot does not answer in Teams yet. Off: the Teams endpoints answer 404 "
+            "and the Teams card is hidden. Read on every request."
+        ),
+    ),
+    Switch(
         name="voice_calls",
         purpose="rollout",
         introduced="2026-10-08",

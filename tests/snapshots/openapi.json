@@ -121911,6 +121911,102 @@
         "title": "TaxonomyTrendPoint",
         "type": "object"
       },
+      "TeamsSecretBody": {
+        "properties": {
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "TeamsSecretBody",
+        "type": "object"
+      },
+      "TeamsSecretStatus": {
+        "description": "One Teams secret's presence. Never its value.",
+        "properties": {
+          "has_value": {
+            "title": "Has Value",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "usable": {
+            "title": "Usable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "source",
+          "has_value",
+          "usable"
+        ],
+        "title": "TeamsSecretStatus",
+        "type": "object"
+      },
+      "TeamsSecretsStatus": {
+        "description": "What `GET /api/admin/teams-secrets` answers.",
+        "properties": {
+          "app_type": {
+            "title": "App Type",
+            "type": "string"
+          },
+          "messaging_endpoint": {
+            "title": "Messaging Endpoint",
+            "type": "string"
+          },
+          "secrets": {
+            "items": {
+              "$ref": "#/components/schemas/TeamsSecretStatus"
+            },
+            "title": "Secrets",
+            "type": "array"
+          },
+          "settings": {
+            "items": {
+              "$ref": "#/components/schemas/TeamsSettingStatus"
+            },
+            "title": "Settings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "secrets",
+          "settings",
+          "app_type",
+          "messaging_endpoint"
+        ],
+        "title": "TeamsSecretsStatus",
+        "type": "object"
+      },
+      "TeamsSettingStatus": {
+        "description": "Whether one Teams setting is filled in `instance.yaml`.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "source"
+        ],
+        "title": "TeamsSettingStatus",
+        "type": "object"
+      },
       "TelegramStatusResponse": {
         "properties": {
           "chat_id": {
@@ -174212,6 +174308,193 @@
         "summary": "Get Admin Tables Overview",
         "tags": [
           "admin"
+        ]
+      }
+    },
+    "/api/admin/teams-secrets": {
+      "get": {
+        "description": "Presence of the Teams app password, which Teams settings are filled, and the messaging endpoint to give the Azure Bot. Never a value.",
+        "operationId": "list_teams_secrets_api_admin_teams_secrets_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamsSecretsStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Teams Secrets",
+        "tags": [
+          "admin-teams-secrets"
+        ]
+      }
+    },
+    "/api/admin/teams-secrets/{name}": {
+      "delete": {
+        "description": "Clear the Teams app password from the vault. The bot stops answering until a new one is stored.",
+        "operationId": "delete_teams_secret_api_admin_teams_secrets__name__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Teams Secret",
+        "tags": [
+          "admin-teams-secrets"
+        ]
+      },
+      "put": {
+        "description": "Store or rotate the Teams app password in the vault. Write-only; the next request uses it.",
+        "operationId": "set_teams_secret_api_admin_teams_secrets__name__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamsSecretBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamsSecretStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Teams Secret",
+        "tags": [
+          "admin-teams-secrets"
         ]
       }
     },

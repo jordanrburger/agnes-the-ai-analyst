@@ -5234,6 +5234,43 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The most times one person's iPhone app can register for push notifications in an hour.",
     },
+    "teams.enabled": {
+        "label": "Microsoft Teams bot",
+        "area": "integrations",
+        "group": "Microsoft Teams",
+        "tier": "advanced",
+        "help": "Shows the Microsoft Teams card, where you store the bot's app password and copy its messaging "
+        "endpoint. The bot does not answer in Teams yet.",
+    },
+    "teams.app_id": {
+        "label": "Teams app ID",
+        "area": "integrations",
+        "group": "Microsoft Teams",
+        "tier": "advanced",
+        "help": "The Microsoft App ID of your Azure Bot: the Application (client) ID of its Entra app registration.",
+        "control": "text",
+    },
+    "teams.tenant_id": {
+        "label": "Teams tenant ID",
+        "area": "integrations",
+        "group": "Microsoft Teams",
+        "tier": "advanced",
+        "help": "The Directory (tenant) ID of the Entra tenant your app registration lives in.",
+        "control": "text",
+    },
+    "teams.app_type": {
+        "label": "Teams app type",
+        "area": "integrations",
+        "group": "Microsoft Teams",
+        "tier": "advanced",
+        "help": "Single tenant when the app registration accepts sign-ins from its own tenant only, "
+        "multi tenant when it accepts any tenant. It must match the app registration.",
+        "control": "radio",
+        "option_labels": {
+            "SingleTenant": ["Single tenant", "Only accounts in your own Microsoft tenant"],
+            "MultiTenant": ["Multi tenant", "Accounts in any Microsoft tenant"],
+        },
+    },
     "voice.enabled": {
         "label": "Voice calls",
         "area": "ai",
