@@ -3,7 +3,7 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { AnswerCardBody } from './AnswerCardBody'
-import type { AnswerCardData } from './answerCard'
+import { splitHeadline, type AnswerCardData } from './answerCard'
 
 const card: AnswerCardData = {
   label: 'Net revenue',
@@ -45,5 +45,18 @@ describe('AnswerCardBody', () => {
       { kind: 'table', ref: 'crm_opportunities', verified: true },
       'm1:#answer-source-0',
     )
+  })
+})
+
+describe('splitHeadline', () => {
+  it('takes the first sentence, never inside emphasis, and stops before a list', () => {
+    expect(splitHeadline('Revenue reached €4.82M. Wholesale fell.\n\n- Retail grew')).toEqual({
+      headline: 'Revenue reached €4.82M.',
+      rest: 'Wholesale fell.\n\n- Retail grew',
+    })
+    expect(splitHeadline('**Revenue rose. Growth came from retail.**')?.headline).toBe(
+      '**Revenue rose. Growth came from retail.**',
+    )
+    expect(splitHeadline('Revenue was €4.82M.\n- Retail grew')?.rest).toBe('- Retail grew')
   })
 })

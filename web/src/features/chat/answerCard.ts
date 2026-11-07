@@ -15,17 +15,35 @@ export interface HeadlineSplit {
   rest: string
 }
 
-const NOT_PROSE = /^\s*(?:[-*+#>|]|\d+[.)]\s|```)/
+const NOT_PROSE = /^\s*(?:[-*+]\s|[#>|]|\d+[.)]\s|```)/
 
 export const cardOf = (message: ChatMessage): AnswerCardData | null =>
   message.streaming === true ? null : (message.sources?.card ?? null)
 
+const SENTENCE_END = /[.!?](?=\s)/g
+const LIST_LINE = /^\s*(?:[-*+]\s|\d+[.)]\s|#)/
+
+const balanced = (text: string) =>
+  (text.match(/\*\*/g) ?? []).length % 2 === 0 &&
+  (text.match(/`/g) ?? []).length % 2 === 0 &&
+  (text.match(/\[/g) ?? []).length === (text.match(/\]/g) ?? []).length
+
+const firstSentenceEnd = (paragraph: string): number => {
+  for (const match of paragraph.matchAll(SENTENCE_END)) {
+    const cut = match.index + 1
+    if (balanced(paragraph.slice(0, cut))) return cut
+  }
+  return paragraph.length
+}
+
 export const splitHeadline = (text: string): HeadlineSplit | null => {
   const trimmed = text.trimStart()
-  const paragraphEnd = trimmed.search(/\n\s*\n/)
-  const headline = paragraphEnd === -1 ? trimmed : trimmed.slice(0, paragraphEnd)
-  if (!headline.trim() || NOT_PROSE.test(headline)) return null
-  return { headline: headline.trim(), rest: trimmed.slice(headline.length).trim() }
+  if (!trimmed.trim() || NOT_PROSE.test(trimmed)) return null
+  const lines = trimmed.split('\n')
+  const stop = lines.findIndex((line, index) => index > 0 && (!line.trim() || LIST_LINE.test(line)))
+  const paragraph = (stop === -1 ? lines : lines.slice(0, stop)).join('\n')
+  const cut = firstSentenceEnd(paragraph)
+  return { headline: paragraph.slice(0, cut).trim(), rest: trimmed.slice(cut).trim() }
 }
 
 const movementOf = (change: string): DeltaMovement => {
