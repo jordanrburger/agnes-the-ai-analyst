@@ -5,7 +5,7 @@ from app.chat.answer_card import attach_card
 
 ANSWER = (
     "Net revenue was 4.2M EUR in Q3 2026.\n\n"
-    "```sources\ntable: finance_revenue\nkpi: Net revenue | 4.2M EUR | ↑ 6% vs Q2 2026\nperiod: Q3 2026\n"
+    "```sources\ntable: finance_revenue\nheadline: Net revenue was 4.2M EUR in Q3 2026.\nkpi: Net revenue | 4.2M EUR | ↑ 6% vs Q2 2026\nperiod: Q3 2026\n"
     "compare: Q2 2026\nfilter: without intercompany | origin: judgment\n```"
 )
 
@@ -31,23 +31,41 @@ def test_the_sources_carry_the_parsed_card_only_while_the_switch_is_on(monkeypat
         "compare": "Q2 2026",
         "filters": [{"text": "without intercompany", "origin": "judgment"}],
         "data_as_of": None,
+        "headline": "Net revenue was 4.2M EUR in Q3 2026.",
     }
     assert "card" not in plain
 
 
-def test_data_as_of_is_the_oldest_sync_and_unknown_when_a_table_is_unsynced_or_newer_than_the_answer(monkeypatch):
+def test_data_as_of_reads_the_sync_row_of_the_registered_table_and_is_unknown_when_unsynced_or_newer_than_the_answer(
+    monkeypatch,
+):
     from datetime import UTC, datetime
 
     from app.chat.answer_card import data_as_of
     from src import repositories
 
-    synced = {"orders": datetime(2026, 11, 5, 6, tzinfo=UTC), "customers": datetime(2026, 11, 4, 6, tzinfo=UTC)}
+    registry = {
+        "orders": {"id": "orders", "name": "orders"},
+        "web_sessions": {"id": "web_sessions", "name": "Web Sessions"},
+    }
+    synced = {
+        "orders": {"last_sync": datetime(2026, 11, 5, 6, tzinfo=UTC), "key_kind": "id"},
+        "web_sessions": {"last_sync": datetime(2026, 11, 4, 6, tzinfo=UTC), "key_kind": "id"},
+    }
 
-    class Repo:
-        def get_last_sync(self, table_id):
+    class Registry:
+        def get(self, table_id):
+            return registry.get(table_id)
+
+        def get_by_name(self, name):
+            return next((row for row in registry.values() if row["name"] == name), None)
+
+    class SyncState:
+        def get_table_state(self, table_id):
             return synced.get(table_id)
 
-    monkeypatch.setattr(repositories, "sync_state_repo", Repo)
-    assert data_as_of(["orders", "customers"], "2026-11-06T09:00:00+00:00") == "2026-11-04T06:00:00+00:00"
+    monkeypatch.setattr(repositories, "table_registry_repo", Registry)
+    monkeypatch.setattr(repositories, "sync_state_repo", SyncState)
+    assert data_as_of(["orders", "Web Sessions"], "2026-11-06T09:00:00+00:00") == "2026-11-04T06:00:00+00:00"
     assert data_as_of(["orders", "fx_rates"]) is None
     assert data_as_of(["orders"], datetime(2026, 11, 5, 5, tzinfo=UTC)) is None

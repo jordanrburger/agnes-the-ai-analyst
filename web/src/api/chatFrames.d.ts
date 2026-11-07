@@ -75,6 +75,11 @@ export interface components {
             data_as_of?: string | null;
             /** Filters */
             filters: components["schemas"]["CardFilter"][];
+            /**
+             * Headline
+             * @default null
+             */
+            headline?: string | null;
             /** Label */
             label: string;
             /** Period */
