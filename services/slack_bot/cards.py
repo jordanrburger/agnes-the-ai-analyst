@@ -51,7 +51,7 @@ _LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
 _AUTOLINK_RE = re.compile(r"<(https?://[^\s<>|]+)>")
 _SAFE_URL_RE = re.compile(r"^(https?://|mailto:)[^\s<>|]+$", re.IGNORECASE)
 _NUMBER_RE = re.compile(
-    r"^(?P<sign>[+\-\u2212]?)\s*(?:[$\u20ac\u00a3\u00a5])?\s*(?P<num>\d[\d\s\u00a0\u202f,.]*?)\s*"
+    r"^(?P<sign>[+\-\u2212]?)\s*(?P<currency>[$\u20ac\u00a3\u00a5])?\s*(?P<num>\d[\d\s\u00a0\u202f,.]*?)\s*"
     r"(?P<unit>[KMBkmb]|%|pp|p\.b\.|K\u010d|CZK|USD|EUR)?$"
 )
 _SIGNED_PCT_RE = re.compile(r"^(?P<sign>[+\-\u2212])\s?\d[\d\s,.]*\s?(%|pp|p\.b\.)$")
@@ -277,7 +277,10 @@ def parse_number(text: str) -> float | None:
     elif "," in digits:
         digits = digits.replace(",", "") if re.fullmatch(r"\d{1,3}(,\d{3})+", digits) else digits.replace(",", ".")
     elif digits.count(".") > 1:
-        return None
+        qualified = m.group("currency") or m.group("unit") not in (None, "%", "pp", "p.b.")
+        if not qualified or not re.fullmatch(r"\d{1,3}(\.\d{3})+", digits):
+            return None
+        digits = digits.replace(".", "")
     try:
         value = float(digits)
     except ValueError:
