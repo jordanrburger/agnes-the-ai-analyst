@@ -110,6 +110,7 @@ class SlackSinkBridge:
         self._live_closed = False
         self._live_flushed_at = 0.0
         self._live_task: asyncio.Task | None = None
+        self._live_waiting = False
         self._post_lock = asyncio.Lock()
 
     def _turn_blocks(self, content: str) -> list[dict]:
@@ -147,11 +148,16 @@ class SlackSinkBridge:
         if self._live_task is not None and not self._live_task.done():
             return
         interval = _LIVE_FIRST_POST_SECONDS if self._stop_msg_ts is None else _LIVE_UPDATE_SECONDS
-        if time.monotonic() - self._live_flushed_at < interval:
-            return
-        self._live_task = asyncio.get_running_loop().create_task(self._flush_live())
+        delay = max(0.0, interval - (time.monotonic() - self._live_flushed_at))
+        self._live_waiting = delay > 0
+        self._live_task = asyncio.get_running_loop().create_task(self._flush_live(delay))
 
-    async def _flush_live(self) -> None:
+    async def _flush_live(self, delay: float = 0.0) -> None:
+        try:
+            if delay > 0:
+                await asyncio.sleep(delay)
+        finally:
+            self._live_waiting = False
         async with self._post_lock:
             if self._live_closed:
                 return
@@ -180,8 +186,11 @@ class SlackSinkBridge:
     async def _settle_live(self) -> None:
         task = self._live_task
         self._live_task = None
-        if task is not None and not task.done():
-            await asyncio.gather(task, return_exceptions=True)
+        if task is None or task.done():
+            return
+        if self._live_waiting:
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
     async def _post_rich_answer(self, raw: str) -> bool:
         await self._settle_live()
@@ -199,7 +208,11 @@ class SlackSinkBridge:
             if live_ts is not None:
                 if not await update_message(self._channel, live_ts, text, body + extras):
                     body = plain_blocks(visible_reply(raw))
-                    await update_message(self._channel, live_ts, text, body + extras)
+                    if not await update_message(self._channel, live_ts, text, body + extras):
+                        ts = await post_thread_reply_with_blocks(self._channel, self._thread_ts, text, body + extras)
+                        if ts is None:
+                            return False
+                        self._stop_msg_ts = ts
             else:
                 ts = await post_thread_reply_with_blocks(self._channel, self._thread_ts, text, body + extras)
                 if ts is None:

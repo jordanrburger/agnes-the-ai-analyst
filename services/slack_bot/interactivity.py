@@ -194,6 +194,18 @@ async def _on_new_session(app, it: Interaction) -> None:
     await sender.send_ephemeral(it.response_url, "Started a fresh session — your next message begins anew.")
 
 
+def _prompt_session_is_active(app, it: Interaction, owner: str, thread_ts: str) -> bool:
+    chat_id = str(it.value.get("chat_id") or "")
+    if not chat_id:
+        return False
+    repo = app.state.chat_repo
+    if it.value.get("dm"):
+        session = repo.get_slack_dm_session(it.channel_id)
+    else:
+        session = repo.get_slack_thread_session(it.channel_id, thread_ts, owner) if thread_ts else None
+    return session is not None and session.id == chat_id
+
+
 async def _on_prompt(app, it: Interaction) -> None:
     clicker_email = lookup_user_email(app.state.chat_repo, it.slack_user_id)
     owner = str(it.value.get("owner") or "")
@@ -209,6 +221,13 @@ async def _on_prompt(app, it: Interaction) -> None:
         return
     if not text or not it.channel_id:
         return
+    thread_ts = it.thread_ts or it.message_ts
+    if not _prompt_session_is_active(app, it, owner, thread_ts):
+        await sender.send_ephemeral(
+            it.response_url,
+            "That suggestion belongs to a conversation that has ended. Send your question as a new message.",
+        )
+        return
     if it.message_ts and it.message_blocks:
         kept = [b for b in it.message_blocks if b.get("block_id") != blocks.PROMPTS_BLOCK_ID]
         kept.append(
@@ -218,7 +237,6 @@ async def _on_prompt(app, it: Interaction) -> None:
             }
         )
         await sender.update_message(it.channel_id, it.message_ts, it.message_text or text, kept)
-    thread_ts = it.thread_ts or it.message_ts
     message_ts = it.action_ts or f"{_time.time():.6f}"
     from services.slack_bot.events import dispatch_event
 

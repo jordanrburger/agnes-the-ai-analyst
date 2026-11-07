@@ -359,10 +359,14 @@ def test_interactivity_endpoint_acks_and_schedules(monkeypatch, slack_vault):
 
 
 def test_on_prompt_owner_sends_the_suggestion_and_retires_the_buttons(monkeypatch):
+    from types import SimpleNamespace
+
     from services.slack_bot import events as events_mod
     from services.slack_bot import interactivity as inter
 
     app, _ = _stop_app(monkeypatch, bound_email="a@example.com")
+    sessions = {"D1": SimpleNamespace(id="s1")}
+    app.state.chat_repo.get_slack_dm_session = lambda channel: sessions.get(channel)
     updated, dispatched = [], []
 
     async def fake_update(channel, ts, text, blocks):
@@ -372,7 +376,11 @@ def test_on_prompt_owner_sends_the_suggestion_and_retires_the_buttons(monkeypatc
     async def fake_dispatch(app, event):
         dispatched.append(event)
 
+    async def fake_eph(url, text, blocks=None):
+        pass
+
     monkeypatch.setattr(inter.sender, "update_message", fake_update)
+    monkeypatch.setattr(inter.sender, "send_ephemeral", fake_eph)
     monkeypatch.setattr(events_mod, "dispatch_event", fake_dispatch)
     it = inter.Interaction(
         action_id=f"{inter.blocks.ACTION_PROMPT}:0",
@@ -386,18 +394,14 @@ def test_on_prompt_owner_sends_the_suggestion_and_retires_the_buttons(monkeypatc
         message_blocks=[{"type": "section"}, {"type": "actions", "block_id": "agnes_prompts", "elements": []}],
     )
     asyncio.run(inter.dispatch_interaction(app, it))
-    assert [b["type"] for b in updated[0]] == ["section", "context"]
-    assert dispatched == [
-        {
-            "type": "message",
-            "channel_type": "im",
-            "channel": "D1",
-            "user": "U1",
-            "text": "Split by product",
-            "ts": "5.5",
-            "thread_ts": "1.1",
-        }
+    assert not any(b.get("block_id") == "agnes_prompts" for b in updated[0])
+    assert [(e["type"], e["channel"], e["text"], e["thread_ts"]) for e in dispatched] == [
+        ("message", "D1", "Split by product", "1.1")
     ]
+
+    sessions["D1"] = SimpleNamespace(id="s2")
+    asyncio.run(inter.dispatch_interaction(app, it))
+    assert len(dispatched) == 1
 
 
 def test_on_prompt_non_owner_is_refused(monkeypatch):

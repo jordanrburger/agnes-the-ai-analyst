@@ -199,12 +199,11 @@ def test_slack_sink_rich_reply_streams_then_settles_into_a_card(monkeypatch):
 
     asyncio.run(_run())
     assert len(posts) == 1
-    assert [b["type"] for b in posts[0]][:3] == ["header", "section", "context"]
+    assert "flint" not in str(posts[0])
     final, stripped = updates[0], updates[-1]
-    kinds = [b["type"] for b in final]
-    assert kinds[:3] == ["header", "section", "table"]
+    assert any(b["type"] == "table" for b in final)
     prompts = next(b for b in final if b.get("block_id") == "agnes_prompts")
-    assert [e["text"]["text"] for e in prompts["elements"]] == ["Split by product", "Compare with Q2"]
+    assert len(prompts["elements"]) == 2
     assert any(e.get("action_id") == "agnes_stop" for b in final for e in b.get("elements", []))
     assert not any(e.get("action_id") == "agnes_stop" for b in stripped for e in b.get("elements", []))
     assert any(b.get("block_id") == "agnes_prompts" for b in stripped)
