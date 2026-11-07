@@ -5019,10 +5019,11 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Agnes answers in Slack as native cards: headings, label and value fields, a native table, charts drawn "
-            "in text and the suggested next steps as buttons that send the step as the next message. The reply "
-            "appears as the agent writes it and is updated in place. Off: a reply is posted once, as plain text. "
-            "Read on every reply."
+            "Agnes answers in Slack as native cards: headings, label and value fields, a searchable data table, "
+            "charts as images (Slack's own charts while the reply is written or without the files:write scope) and "
+            "the suggested next steps as buttons that send the step as the next message. The reply appears as the "
+            "agent writes it and is updated in place, and the card keeps only the final answer. Off: a reply is "
+            "posted once, as plain text. Read on every reply."
         ),
     ),
 )

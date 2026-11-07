@@ -271,9 +271,13 @@ def parse_number(text: str) -> float | None:
         return None
     digits = re.sub(r"[\s\u00a0\u202f]", "", m.group("num"))
     if "," in digits and "." in digits:
-        digits = digits.replace(",", "")
+        decimal = "," if digits.rfind(",") > digits.rfind(".") else "."
+        thousands = "." if decimal == "," else ","
+        digits = digits.replace(thousands, "").replace(decimal, ".")
     elif "," in digits:
         digits = digits.replace(",", "") if re.fullmatch(r"\d{1,3}(,\d{3})+", digits) else digits.replace(",", ".")
+    elif digits.count(".") > 1:
+        digits = digits.replace(".", "")
     try:
         value = float(digits)
     except ValueError:

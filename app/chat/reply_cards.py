@@ -113,11 +113,14 @@ def streaming_safe(content: str) -> str:
 
 
 def answer_after_tools(content: str, final_segment: str) -> str:
-    probe = (final_segment or "").strip()[:200]
-    if not probe:
+    segment = (final_segment or "").strip()
+    body = (content or "").rstrip()
+    if not segment or len(segment) >= len(body):
         return content
-    at = (content or "").rfind(probe)
-    return content[at:] if at > 0 else content
+    if body.endswith(segment):
+        return body[len(body) - len(segment) :]
+    at = body.find(segment)
+    return body[at:] if at > 0 else content
 
 
 def build_reply_card(content: str, *, with_prompts: bool = True) -> ReplyCard:

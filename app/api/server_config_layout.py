@@ -3274,9 +3274,9 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Slack",
         "tier": "advanced",
-        "help": "Agnes answers in Slack as native cards with fields, a table, charts drawn in text and the suggested "
-        "next steps as buttons, and updates the reply while the agent writes it. Off, each reply is posted once as "
-        "plain text.",
+        "help": "Agnes answers in Slack as native cards with fields, a searchable data table, charts as images and "
+        "the suggested next steps as buttons, and updates the reply while the agent writes it. Chart images need "
+        "the files:write scope; without it charts stay Slack's own. Off, each reply is posted once as plain text.",
         "control": "toggle",
     },
     "features.activity_skills": {
