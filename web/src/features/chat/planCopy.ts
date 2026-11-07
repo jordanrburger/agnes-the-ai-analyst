@@ -1,6 +1,6 @@
 import type { KeyHint } from '../../patterns'
 
-const STEP_LINE = /^(\s*)(?:\d+[.)]|[-*•])\s+\S/gm
+const STEP_LINE = /^([^\S\r\n]*)(?:\d+[.)]|[-*•])\s+\S/gm
 
 export const planStepCount = (plan: string) => {
   const indents = Array.from(plan.matchAll(STEP_LINE), (match) => (match[1] ?? '').length)
