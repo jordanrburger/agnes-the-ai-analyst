@@ -222,9 +222,17 @@ def _voice_read(agent: dict[str, Any]) -> dict[str, Any]:
 
 
 def _voice_plan(requested: Any, current: Any, agent: dict[str, Any]) -> dict[str, Any]:
+    from pydantic import ValidationError
+
     from app.api.agent_voice import VoiceSettingsBody
 
-    return VoiceSettingsBody(**{**(current or {}), **requested}).model_dump()
+    kept = {
+        key: value for key, value in requested.items() if value is not None or key in ("voice_name", "twilio_number")
+    }
+    try:
+        return VoiceSettingsBody(**{**(current or {}), **kept}).model_dump()
+    except ValidationError as exc:
+        raise _refused("invalid_voice_settings", str(exc.errors()[0].get("msg"))) from None
 
 
 def _voice_apply(agent: dict[str, Any], value: dict[str, Any], ctx: Ctx) -> None:
@@ -604,7 +612,7 @@ SETTINGS: dict[str, Setting] = {
         read=_tools_read,
         plan=_tools_plan,
         apply=_tools_apply,
-        widens=lambda new, old: bool(set(new or []) - set(old or [])),
+        widens=lambda new, old: set(new or []) != set(old or []),
         listed=True,
     ),
     "sharing": Setting(
