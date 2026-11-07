@@ -2774,20 +2774,6 @@ studio:
 #   export_timeout_seconds: 120
 
 # ---------------------------------------------------------------------------
-# Microsoft Teams bot (switch `teams_bot`). The instance's own Azure Bot and
-# Entra app registration: its Application (client) ID, the Directory (tenant)
-# ID, and whether the registration is SingleTenant or MultiTenant. The app
-# password is never set here: an admin stores it in the vault
-# (`agnes admin teams-secret set app_password`). Every key below is editable
-# in /admin/server-config and read on every request.
-#
-# teams:
-#   enabled: false
-#   app_id: ""
-#   tenant_id: ""
-#   app_type: SingleTenant
-
-# ---------------------------------------------------------------------------
 # Voice calls to agents, from the /agents page and by phone. The Gemini API key
 # and the Twilio credentials are never set here: an admin stores them in the
 # vault (`agnes admin voice-secret set`). Every key below is editable in

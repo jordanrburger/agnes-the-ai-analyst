@@ -8,7 +8,7 @@ import typer
 from cli.client import api_delete, api_get, api_put, error_detail
 
 admin_teams_secret_app = typer.Typer(
-    help="Admin: Microsoft Teams bot secret - the app password (write-only, vault-backed)",
+    help="Manage the Microsoft Teams bot app password.",
     no_args_is_help=True,
 )
 
@@ -26,7 +26,8 @@ def status(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
     """Show whether the Teams bot is set up, and its messaging endpoint.
 
     Lists whether the app password is stored (never its value), which Teams settings are filled, the app type,
-    and the address to give the Azure Bot as its messaging endpoint.
+    and the address to give the Azure Bot as its messaging endpoint. Server-only: the password and settings
+    live on the server and are never pulled locally.
     """
     resp = api_get(_API)
     if resp.status_code != 200:
@@ -44,6 +45,7 @@ def status(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
         typer.echo(f"teams.{row['name']}: {'set' if row.get('source') != 'unset' else 'unset'}")
     typer.echo(f"teams.app_type: {body.get('app_type', '')}")
     typer.echo(f"messaging endpoint: {body.get('messaging_endpoint', '')}")
+    typer.echo("source: server")
 
 
 @admin_teams_secret_app.command("set")

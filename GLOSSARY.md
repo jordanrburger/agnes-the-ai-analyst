@@ -1603,6 +1603,14 @@ _Avoid_: Task, ticket, assignment, action item
 A message one session's agent sends into another session of the same Collaborative Session (a Member Session into the Main Session, or into another member's Member Session). It carries which session sent it and on whose behalf; the receiving session's agent answers it once.
 _Avoid_: Mention, notification, hand-off, delegation
 
+**Teams bot**:
+The instance's own bot in Microsoft Teams, through which a person chats with Agnes in a 1:1 Teams conversation. Each instance registers it in its own Microsoft tenant (an Azure Bot with an Entra app registration) and gives Agnes the registration's app ID, tenant ID, app type and app password; Microsoft sends messages to the instance's messaging endpoint, `/api/teams/messages`. Exists only where the `teams_bot` switch is on.
+_Avoid_: Teams app (the package installed in Teams), Teams integration, Copilot, MS bot
+
+**Teams app password**:
+The client secret of the Teams bot's Entra app registration, which Agnes uses to sign in to Microsoft before it sends a message. It is kept only in the vault and is never shown again once saved.
+_Avoid_: Client secret (Microsoft's name, used only when pointing to the Azure portal), Teams token, bot secret
+
 ## Voice
 
 Spoken conversations with an agent, from the browser or by phone.
