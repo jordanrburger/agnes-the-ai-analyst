@@ -420,3 +420,29 @@ def test_question_four_answers_across_sources_and_keeps_a_customer_apart_from_a_
     cited = [c.get("source_record") for c in repo.claims(scope, customer)["claims"] if c.get("source_record")]
     assert cited == [{"kind": "organisation", "id": LIST, "url": f"/catalog/t/{LIST}", "label": "record"}]
     assert [e["mentioned_by"] for e in organisation_review()["ambiguous"] if e.get("name")] == [["memory:mem_both"]]
+
+
+def test_a_mention_swept_before_its_row_has_a_record_creates_no_node_and_links_on_the_next_sweep(repo, stranger):
+    _on()
+    _list()
+    _item("mem_corundum", statement="Corundum Foods signed the pilot.", title="Pilot")
+    _sweep(kinds=("memory",))
+
+    assert _node("organisation", "acct-0003") is None
+    _sweep()
+    assert (_node("memory", "mem_corundum"), _node("organisation", "acct-0003")) in _org_edges(repo, OTHER)
+
+
+def test_a_bare_node_never_shows_its_row_id_as_a_name(repo):
+    _seed(repo)
+    corpus_id, file_id = _document_collection()
+    anchor_tests._grant_collection(corpus_id, READER)
+    named = repo.create_node(type="organisation", natural_key="organisation:globex", corpus_id=corpus_id)
+    bare = repo.create_node(type="organisation", natural_key="organisation:id:acct-0009")
+    edge = repo.create_edge(src=named, type="mentions", dst=bare)
+    for claim in ({"fact_id": named}, {"edge_id": edge}):
+        repo.add_claim(**claim, corpus_file_id=file_id, corpus_id=corpus_id, file_sha256="doc-sha", quote="Globex")
+
+    summary = repo.file_graph_summary(_scope(READER), file_id, corpus_id=corpus_id)
+    assert bare in str(summary)
+    assert "acct-0009" not in str(summary)

@@ -192,14 +192,19 @@ def _collect_organisations() -> Collected:
         return Collected(purge=True)
     collected = Collected()
     for row_id, name in list_rows(config):
+        if not row_id or row_id.startswith("graph:"):
+            collected.below_floor += 1
+            continue
         collected.add(SourceRecord(row_id, name))
     return collected
 
 
 def _mention_index() -> MentionIndex:
-    from src.repositories import metric_repo
+    from src.repositories import metric_repo, source_anchors_repo
 
-    index = MentionIndex(organisations=load_index())
+    organisations = load_index()
+    linkable = frozenset(source_anchors_repo().anchor_hashes("organisation")) if organisations else frozenset()
+    index = MentionIndex(organisations=organisations, linkable_organisations=linkable)
     for row in _anchorable_tables():
         index.add_table(row["name"], row["id"])
     for metric in metric_repo().list():
@@ -452,7 +457,9 @@ def organisation_review(*, limit: int = REVIEW_LIMIT) -> dict[str, Any]:
     index = OrganisationIndex.from_rows(list_rows(config))
     report["rows"] = sum(len(ids) for ids in index.rows.values()) + index.too_short
     report["names_too_short"] = index.too_short
-    mentions = MentionIndex(organisations=index)
+    mentions = MentionIndex(
+        organisations=index, linkable_organisations=frozenset(source_anchors_repo().anchor_hashes("organisation"))
+    )
     if skills_and_memory_enabled():
         _collect_plugin_skills(Collected(), mentions)
         _collect_store_skills(Collected(), mentions)

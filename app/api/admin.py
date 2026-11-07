@@ -1812,10 +1812,10 @@ def _validate_organisation_list(graph: dict[str, Any]) -> None:
     from src.organisation_list import list_table_refusal
     from src.repositories import table_registry_repo
 
-    table = graph.get("organisation_list_table")
-    if not isinstance(table, str) or not table.strip():
+    table = str(graph.get("organisation_list_table") or "").strip()
+    if not table:
         return
-    refusal = list_table_refusal(table.strip(), table_registry_repo().get(table.strip()))
+    refusal = list_table_refusal(table, table_registry_repo().get(table))
     if refusal is not None:
         raise HTTPException(
             status_code=422,

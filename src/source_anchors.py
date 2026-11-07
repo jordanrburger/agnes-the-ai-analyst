@@ -47,6 +47,7 @@ _SOURCE_PAGES = {
     "memory": "/memory/items#",
     "organisation": "/catalog/t/",
 }
+SOURCE_NODE_KEY_PATTERN = "^(" + "|".join(sorted(_SOURCE_PAGES)) + "):id:"
 _SAFE_IN_PAGE = {"skill": "/"}
 _CITATION_LABELS = {"memory": "memory"}
 DOCUMENT_MODE_REFUSAL = (

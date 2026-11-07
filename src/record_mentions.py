@@ -32,6 +32,7 @@ class MentionIndex:
     tables: dict[str, set[str]] = field(default_factory=dict)
     metrics: dict[str, set[str]] = field(default_factory=dict)
     organisations: OrganisationIndex | None = None
+    linkable_organisations: frozenset[str] = frozenset()
     ambiguous: dict[tuple[str, ...], set[str]] = field(default_factory=dict)
     _patterns: dict[tuple[str, str], re.Pattern[str]] = field(default_factory=dict)
 
@@ -56,7 +57,9 @@ class MentionIndex:
         linked, ambiguous = found
         for core in ambiguous:
             self.ambiguous.setdefault(core, set()).add(source)
-        return {RecordEdge(MENTIONS, ORGANISATION, row_id) for row_id in linked}
+        return {
+            RecordEdge(MENTIONS, ORGANISATION, row_id) for row_id in linked if row_id in self.linkable_organisations
+        }
 
     def in_text(self, text: str, source: str = "") -> set[RecordEdge]:
         edges = {
