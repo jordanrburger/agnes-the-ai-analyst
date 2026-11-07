@@ -403,8 +403,10 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "A chat question or approval card that needs the person takes the keyboard while it is open: number "
-            "keys choose an option or decide (1 allow, 2 deny), Enter continues, Esc is the safe answer (skip the "
-            "question, deny the action), and after the last choice focus goes to the next open card or back to the "
+            "keys choose an option or decide (1 allow, 2 deny; where an approval offers Allow for this chat, 2 "
+            "allows this exact action again in this chat and 3 denies; never while approval levels decide), Enter "
+            "continues, Esc is the safe answer (skip the question, deny the action), and after the last choice focus "
+            "goes to the next open card or back to the "
             "message box. The card does not take focus from a message box that already holds text. Off: the "
             "cards behave as before."
         ),
