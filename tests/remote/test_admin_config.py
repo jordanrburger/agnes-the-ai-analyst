@@ -142,6 +142,7 @@ class SweptFlag:
     probes: tuple[Probe, ...] = ()
     inert_while_off: tuple[str, ...] = ()
     surface_needs_on: tuple[str, ...] = ()
+    surface_needs_off: tuple[str, ...] = ()
 
 
 SWEEP: dict[str, SweptFlag] = {
@@ -210,6 +211,7 @@ SWEEP: dict[str, SweptFlag] = {
     "rail_library_bands": SweptFlag(
         ("library", "rail_bands"),
         (MarkerProbe("analyst_a", "/home", 'id="nav-marketplace"', spa_marker='"rail_library_bands":true'),),
+        surface_needs_off=("named_browse_destinations",),
     ),
     "spa_client_navigation": SweptFlag(
         ("instance", "client_navigation"),
@@ -618,6 +620,9 @@ def test_flag_sweep(admin, probe_clients, remote_config, flag):
     off_parents = [name for name in swept.surface_needs_on if (flags.get(name) or {}).get("effective") is not True]
     if off_parents:
         pytest.skip(f"{flag}'s probed surface needs {off_parents} on, which is off here")
+    on_blockers = [name for name in swept.surface_needs_off if (flags.get(name) or {}).get("effective") is not False]
+    if on_blockers:
+        pytest.skip(f"{flag}'s probed surface needs {on_blockers} off, which is on here")
     slug_prefix = remote_config.slug_prefix
     off_before = _probe_mismatches(swept.probes, probe_clients, slug_prefix, on=False)
     assert not off_before, f"{flag}: surface is visible while the flag is off: {off_before}"
