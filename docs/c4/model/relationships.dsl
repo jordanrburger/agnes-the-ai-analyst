@@ -29,6 +29,7 @@ agnes -> searchModels "Embeds artifact sections and search queries; re-ranks sea
 agnes -> geminiApi "Sends prompts with the AI key"
 agnes -> openaiApi "Sends prompts with the AI key"
 agnes -> llmDispatcher "Optionally forwards model calls"
+agnes -> llmGateway "Sends chat's model calls with the gateway's own key"
 agnes -> geminiLive "Realtime voice sessions"
 agnes -> huggingFaceHub "Downloads model weights not baked into the image"
 agnes -> objectStore "Mirrors parquet behind signed URLs; stores artifact blobs"

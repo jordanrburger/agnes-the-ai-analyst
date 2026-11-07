@@ -29689,6 +29689,25 @@
         "title": "ChatFacetOption",
         "type": "object"
       },
+      "ChatGatewayKeyStatus": {
+        "description": "Whether chat's LLM gateway has its key saved, and whether `chat.llm.provider` is `gateway`. Never the key\nitself.",
+        "properties": {
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "set": {
+            "title": "Set",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "set",
+          "configured"
+        ],
+        "title": "ChatGatewayKeyStatus",
+        "type": "object"
+      },
       "ChatGenerationOut": {
         "properties": {
           "generation": {
@@ -106743,7 +106762,7 @@
         "properties": {
           "acknowledge_subprocessor": {
             "default": false,
-            "description": "Must be true to save named providers (ai.providers) whose company or host this instance does not use yet, each a new subprocessor for customer data (see 409 ai_provider_needs_acknowledgement)",
+            "description": "Must be true to save named providers (ai.providers) or a chat LLM gateway (chat.llm.gateway.base_url) whose company or host this instance does not use yet, each a new subprocessor for customer data (see 409 ai_provider_needs_acknowledgement)",
             "title": "Acknowledge Subprocessor",
             "type": "boolean"
           },
@@ -137189,7 +137208,7 @@
     },
     "/admin/chat/secrets/test": {
       "post": {
-        "description": "Live-probe the currently-configured credentials. Per-key ``{ok, detail}``.\n\nThe ``anthropic_api_key`` slot probes whatever the LLM provider/auth mode\nactually uses: the static key in ``api_key`` mode, the workload-identity\nfederation (mint a token + confirm the API accepts it) in\n``workload_identity`` mode, or Google ADC + a Vertex completion when\n``chat.llm.provider`` is ``vertex`` \u2014 so the admin \"test connection\"\nsurface works in every mode. The slot name stays ``anthropic_api_key``\nfor UI compatibility; the detail string identifies which probe ran.\n\nThe sandbox slot is provider-aware: ``docker_sandbox`` (sidecar + daemon +\nimage, via the apps-runner probe) on a docker deployment; a kai-agent\ndeployment gets only the anthropic probe \u2014 the engine owns its own sandbox\nbacking, and a red row for a credential the instance will never use is\nnoise, not a signal.",
+        "description": "Live-probe the currently-configured credentials. Per-key ``{ok, detail}``.\n\nThe ``anthropic_api_key`` slot probes whatever the LLM provider/auth mode\nactually uses: the static key in ``api_key`` mode, the workload-identity\nfederation (mint a token + confirm the API accepts it) in\n``workload_identity`` mode, Google ADC + a Vertex completion when\n``chat.llm.provider`` is ``vertex``, or a completion through the chat LLM\ngateway with its vault key when it is ``gateway`` \u2014 so the admin \"test connection\"\nsurface works in every mode. The slot name stays ``anthropic_api_key``\nfor UI compatibility; the detail string identifies which probe ran.\n\nThe sandbox slot is provider-aware: ``docker_sandbox`` (sidecar + daemon +\nimage, via the apps-runner probe) on a docker deployment; a kai-agent\ndeployment gets only the anthropic probe \u2014 the engine owns its own sandbox\nbacking, and a red row for a credential the instance will never use is\nnoise, not a signal.",
         "operationId": "test_chat_secrets_admin_chat_secrets_test_post",
         "parameters": [
           {
@@ -139814,6 +139833,166 @@
         "summary": "Admin Transfer Agent",
         "tags": [
           "admin-agents"
+        ]
+      }
+    },
+    "/api/admin/ai/chat-gateway/key": {
+      "delete": {
+        "description": "Remove the chat gateway's key. Chat on the gateway fails until a key is set again; it never falls back to\nanother key. Only while the chat_llm_gateway switch is on.",
+        "operationId": "remove_chat_gateway_key_api_admin_ai_chat_gateway_key_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Chat Gateway Key",
+        "tags": [
+          "admin"
+        ]
+      },
+      "get": {
+        "description": "Whether chat's LLM gateway (`chat.llm.provider: gateway`) has its key saved, and whether the configuration\nuses the gateway. Only while the chat_llm_gateway switch is on.",
+        "operationId": "chat_gateway_key_status_api_admin_ai_chat_gateway_key_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatGatewayKeyStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Chat Gateway Key Status",
+        "tags": [
+          "admin"
+        ]
+      },
+      "put": {
+        "description": "Store the key chat sends to its LLM gateway. Chat uses it on its next call, and no other AI provider ever\ndoes. Only while the chat_llm_gateway switch is on.",
+        "operationId": "set_chat_gateway_key_api_admin_ai_chat_gateway_key_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiKeyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Chat Gateway Key",
+        "tags": [
+          "admin"
         ]
       }
     },
