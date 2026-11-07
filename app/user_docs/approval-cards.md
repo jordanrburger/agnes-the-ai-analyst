@@ -11,15 +11,18 @@ needs one: some, such as creating an agent you asked for, run at once. The card 
 one plain sentence that says what will happen, for example:
 
 - "Send a Slack message to #sales: “Q3 numbers are in…”"
-- "Run a command in your workspace: “List the files in the reports folder”"
-- "Create an agent named “Pipeline Watch”"
+- "Delete the folder /data/scratch and everything in it"
+- "List the files in the reports folder" (for a command, the agent's own description of it)
+- "Create the agent “Pipeline Watch”"
 
 Every tool gets a sentence, including tools from services your organization connected. A tool
-without its own wording is described by its name and its main details. Long values are cut
-short on the card, line breaks in a command show as ↵, and arguments named like passwords,
-tokens or keys are not quoted in the sentence.
+without its own wording is described by what it does and to what, for example "Run the job
+“Nightly load” in Keboola", with its other main details in a note below. For a command, the
+card shows the agent's description of it; without one, a plain summary of a simple command, or
+"Run a shell script in your workspace" for anything more complex. Long values are cut short on
+the card, and arguments named like passwords, tokens or keys are not quoted.
 
-The call the agent wants to make is folded under **Details** on the card. Credential headers are
+The exact command or call the agent wants to make is folded under **Details** on the card. Credential headers are
 hidden there; other values are shown as the agent sent them, and a very long call is shortened.
 
 Choose **Allow** to let the agent go ahead, or **Deny** to stop it. Nothing happens until you

@@ -15,7 +15,8 @@ MAX_MAIN_ARGUMENTS = 3
 DESCRIPTION_MAX_CHARS = 200
 
 _SECRET_NAME = re.compile(
-    r"(password|passwd|secret|token|api[-_]?key|authorization|cookie|credential|signature|header)", re.IGNORECASE
+    r"(password|passwd|secret|token|authorization|cookie|credential|signature|header|(^|[-_])key($|[-_])|key$)",
+    re.IGNORECASE,
 )
 _MAIN_ARGUMENT_ORDER = (
     "name",
@@ -250,13 +251,26 @@ def _agent_change(args: dict, _source: str | None) -> Described:
 
 
 def _schedule(args: dict, _source: str | None) -> Described:
-    when = _arg(args, "cron", "schedule", "every", "when")
-    task = _arg(args, "prompt", "task", "name", "title")
-    s = _Sentence().strong("Schedule")
-    s.text(" ").quoted(task) if task else s.text(" a recurring task")
-    if when:
-        s.text(" to run ").text(_bounded(when, 60))
-    return "Schedule a task", s
+    action = (_arg(args, "action") or "create").lower()
+    when = _arg(args, "cadence", "cron", "schedule", "every", "when")
+    task = _arg(args, "name", "prompt", "task", "title")
+    existing = _arg(args, "schedule_id")
+    verbs = {
+        "create": "Schedule",
+        "update": "Change the schedule",
+        "pause": "Pause the schedule",
+        "resume": "Resume the schedule",
+        "delete": "Delete the schedule",
+    }
+    verb = verbs.get(action, "Change the schedule")
+    s = _Sentence().strong(verb)
+    if action == "create":
+        s.text(" ").quoted(task) if task else s.text(" a recurring task")
+    elif task or existing:
+        s.text(" ").quoted(task or existing or "")
+    if when and action in {"create", "update"}:
+        s.text(" to run " if action == "create" else ": runs ").text(_bounded(when, 60))
+    return verb if action != "create" else "Schedule a task", s
 
 
 def _ask_agent(args: dict, _source: str | None) -> Described:

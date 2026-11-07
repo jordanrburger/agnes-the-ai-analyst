@@ -2105,6 +2105,14 @@ def test_a_tool_without_its_own_wording_is_named_with_its_main_arguments():
     assert said("Bash", {"command": "rm -rf /data/scratch"}) == "Delete the folder /data/scratch and everything in it."
     assert said("Bash", {"command": "rm -rf /x", "description": "Clean up scratch"}) == "Clean up scratch."
     assert said("Bash", {"command": "cat a | wc -l"}) == "Run a shell script in your workspace."
+    assert said("mcp__agnes-foundation__agent_schedule_propose", {"action": "delete", "schedule_id": "sch_42"}) == (
+        "Delete the schedule “sch_42”."
+    )
+    assert said("mcp__agnes-foundation__agent_schedule_propose", {"name": "Digest", "cadence": "daily 09:00"}) == (
+        "Schedule “Digest” to run daily 09:00."
+    )
+    keyed = plain("mcp__agnes__keboola.run_job", {"name": "Load", "private_key": "PEM", "ssh_key": "K", "key": "k"})
+    assert "PEM" not in str(keyed) and "“K”" not in str(keyed)
     spoofed = build_plain_preview("mcp__other__Bash", {"command": "ls"})
     assert "".join(part["text"] for part in spoofed["sentence"]) == "Bash in Other."
 
