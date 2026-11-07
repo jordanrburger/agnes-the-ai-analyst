@@ -204,7 +204,7 @@ def test_every_non_blocking_scenario_completes_a_turn(stub_env, monkeypatch):
     decision arrives, which the test above supplies."""
     monkeypatch.setattr(stub_env, "_APPROVAL_TIMEOUT_SECONDS", 0.0)
     for keyword in sorted(stub_env.SCENARIOS):
-        if keyword in ("approval", "slackcard"):
+        if keyword in ("approval", "slackcard", "describedbash", "agnesdelete", "connectedjob"):
             continue
         probe = "something with no script" if keyword == "default" else keyword
         frames = asyncio.run(_turn(stub_env, probe))
