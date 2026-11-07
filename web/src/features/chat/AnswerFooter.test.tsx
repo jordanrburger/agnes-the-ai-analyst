@@ -136,12 +136,12 @@ describe('What was wrong card', () => {
     const card = await screen.findByRole('group', { name: 'What was wrong with this answer?' })
     card.focus()
     card.closest<HTMLElement>('[data-quick-card]')!.dataset.quickArmsAt = '0'
-    await user.keyboard('13{Enter}')
+    await user.keyboard('135{Enter}')
     await waitFor(() =>
       expect(onBadAnswer).toHaveBeenCalledWith('t1', 'how much?', {
         reasons: ['wrong_number', 'misread_question'],
         comment: '',
-        tellAdmins: false,
+        tellAdmins: true,
         fix: true,
       }),
     )
