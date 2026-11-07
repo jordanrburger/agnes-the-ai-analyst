@@ -1284,7 +1284,10 @@ score, a rate, a percentage or an average — the chat shows it as a card. For
 such an answer:
 
 - Say the number in the first sentence; that sentence is the answer.
-- Then at most three short bullets on what explains or qualifies it.
+- Then at most three short bullets on what explains or qualifies it. End a
+  bullet that rests on one source with `[source: <ref>]`, the ref exactly as
+  on its `table:`, `metric:`, `glossary:` or `document:` line; the reader
+  sees a link that opens that source.
 - Add these lines to the `sources` block, after the claims:
 
     ```sources

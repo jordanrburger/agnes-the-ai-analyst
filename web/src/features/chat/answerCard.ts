@@ -1,5 +1,7 @@
 import type { DeltaChipProps, DeltaMovement } from '../../patterns/DeltaChip'
-import type { ChatMessage } from './model'
+import { claimRefOf, type ClaimRef } from './citation'
+import type { ChatMessage, SourceClaim } from './model'
+import { claimName, escapeLinkText } from './sources'
 
 export type AnswerCardData = NonNullable<NonNullable<ChatMessage['sources']>['card']>
 
@@ -53,3 +55,27 @@ export const basedOnTags = (card: AnswerCardData, chooser: string): CardTag[] =>
       : { text: filter.text, chosen: false },
   ),
 ]
+
+export const CITE_PREFIX = '#answer-source-'
+const SOURCE_MARKER = /[ \t]*\[source:\s*([^\]\n]+)\]/gi
+
+export interface LinkedSources {
+  markdown: string
+  cited: ClaimRef[]
+}
+
+export const linkBulletSources = (
+  markdown: string,
+  claims: readonly SourceClaim[],
+): LinkedSources => {
+  const cited: ClaimRef[] = []
+  const linked = markdown.replace(SOURCE_MARKER, (_whole, raw: string) => {
+    const wanted = raw.trim().replace(/^`|`$/g, '')
+    const claim = claims.find((c) => c.ref === wanted)
+    const ref = claim ? claimRefOf(claim) : null
+    if (!claim || !ref) return ''
+    cited.push(ref)
+    return ` [${escapeLinkText(claimName(claim))}](${CITE_PREFIX}${cited.length - 1})`
+  })
+  return { markdown: linked, cited }
+}
