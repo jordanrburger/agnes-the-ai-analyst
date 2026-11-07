@@ -28,6 +28,7 @@ export const AnswerFooter = ({
   onRunDetails,
   onBadAnswer,
   canFix = false,
+  focusComposer,
 }: {
   createdAt?: string
   copyText: string
@@ -40,6 +41,7 @@ export const AnswerFooter = ({
   onRunDetails?: () => void
   onBadAnswer?: SendBadAnswer
   canFix?: boolean
+  focusComposer?: () => void
 }) => {
   const next = useLookNext()
   const [vote, setVote] = useState<AnswerVote | null>(null)
@@ -85,6 +87,7 @@ export const AnswerFooter = ({
       () => {
         setSendingWhy(false)
         setAskingWhy(false)
+        focusComposer?.()
       },
       () => setSendingWhy(false),
     )
@@ -164,7 +167,10 @@ export const AnswerFooter = ({
         sending={sendingWhy}
         canFix={canFix}
         onSend={sendWhy}
-        onClose={() => setAskingWhy(false)}
+        onClose={() => {
+          setAskingWhy(false)
+          focusComposer?.()
+        }}
       />
     </div>
   )

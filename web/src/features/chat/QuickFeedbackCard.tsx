@@ -3,6 +3,7 @@ import { useRef, useState, type KeyboardEvent } from 'react'
 import { KeyHints, type KeyHint } from '../../patterns'
 import {
   BAD_ANSWER_REASONS,
+  COMMENT_MAX,
   TELL_ADMINS_DIGIT,
   toggledReason,
   type BadAnswer,
@@ -104,6 +105,7 @@ export const QuickFeedbackCard = ({
               value={comment}
               onValueChange={setComment}
               placeholder="Anything else? (optional)"
+              maxLength={COMMENT_MAX}
               aria-label="What else was wrong"
               disabled={sending}
               testId="bad-answer-comment"
