@@ -997,121 +997,37 @@ def _validate_ai_providers(before: dict, prospective: dict) -> None:
                 )
 
 
-def _chat_llm_block(config: dict) -> dict:
-    chat = config.get("chat")
-    llm = chat.get("llm") if isinstance(chat, dict) else None
-    return llm if isinstance(llm, dict) else {}
-
-
-def _chat_llm_provider(llm: dict) -> str:
-    return str(llm.get("provider") or "anthropic").strip().lower()
-
-
-def _validate_chat_gateway(before: dict, prospective: dict) -> None:
-    from app.chat.llm_gateway import (
-        BASE_URL_FIELD,
-        PROVIDER,
-        SET_KEY_COMMAND,
-        SWITCH,
-        base_url_problem,
-        configured_base_url,
-        gateway_enabled,
-        host_allowed,
-    )
-    from app.instance_config import coerce_flag_value
-    from connectors.llm.providers import SECRET_KEYS
-
-    before_llm, after_llm = _chat_llm_block(before), _chat_llm_block(prospective)
-    if before_llm == after_llm:
-        return
-    gateway = after_llm.get("gateway")
-    if gateway is not None and not isinstance(gateway, dict):
-        raise _ai_routing_refusal(
-            "chat_llm_gateway_invalid", "chat.llm.gateway", "chat.llm.gateway maps base_url to the gateway's address"
-        )
-    for key in sorted(str(key) for key in (gateway or {}) if key != "base_url"):
-        if key in SECRET_KEYS:
-            raise _ai_routing_refusal(
-                "chat_llm_gateway_key_in_config",
-                f"chat.llm.gateway.{key}",
-                f"the gateway's key lives in the vault, never in the configuration; set it with `{SET_KEY_COMMAND}`",
-            )
-        raise _ai_routing_refusal(
-            "chat_llm_gateway_invalid", f"chat.llm.gateway.{key}", "chat.llm.gateway takes base_url only"
-        )
-    uses_gateway = _chat_llm_provider(after_llm) == PROVIDER
-    base_url = configured_base_url(after_llm)
-    if uses_gateway or base_url != configured_base_url(before_llm):
-        problem = base_url_problem(base_url) if uses_gateway or base_url else None
-        if problem:
-            raise _ai_routing_refusal("chat_llm_gateway_invalid", BASE_URL_FIELD, problem)
-        if base_url and not host_allowed(base_url):
-            raise _provider_host_refusal(BASE_URL_FIELD)
-    if not uses_gateway:
-        return
-    raw_features = prospective.get("features")
-    features = raw_features if isinstance(raw_features, dict) else {}
-    switch_key = "chat_llm_gateway_enabled"
-    switch_on = coerce_flag_value(features[switch_key], False) if switch_key in features else gateway_enabled()
-    if not switch_on:
-        raise _ai_routing_refusal(
-            "chat_llm_gateway_disabled",
-            "chat.llm.provider",
-            f"chat.llm.provider: {PROVIDER} needs the {SWITCH} switch on; turn it on first",
-        )
-    if str(after_llm.get("auth") or "api_key").strip().lower() == "workload_identity":
-        raise _ai_routing_refusal(
-            "chat_llm_gateway_conflict",
-            "chat.llm.auth",
-            "chat.llm.auth: workload_identity signs in to Anthropic itself and cannot be used with a gateway",
-        )
-
-
 def _gate_new_subprocessors(before: dict, prospective: dict, *, acknowledged: bool) -> list[dict[str, str]]:
-    from app.chat.llm_gateway import PROVIDER, configured_base_url
     from connectors.llm.providers import named_providers, provider_identity, subprocessor_label
 
     before_ai = _ai_block(before)
-    llm = _chat_llm_block(before)
+    chat = before.get("chat") if isinstance(before.get("chat"), dict) else {}
+    llm = chat.get("llm") if isinstance(chat.get("llm"), dict) else {}
     in_use = {
         provider_identity(str(before_ai.get("provider") or "anthropic").strip().lower(), before_ai.get("base_url")),
-        provider_identity(_chat_llm_provider(llm), configured_base_url(llm)),
+        provider_identity(str(llm.get("provider") or "anthropic").strip().lower()),
     }
     in_use.update(provider.identity for provider in named_providers(before_ai).values())
-    known = {subprocessor_label(identity) for identity in in_use}
     new = [
         {"name": provider.name, "identity": provider.identity}
         for provider in sorted(named_providers(_ai_block(prospective)).values(), key=lambda p: p.name)
-        if subprocessor_label(provider.identity) not in known
+        if provider.identity not in in_use
     ]
-    after_llm = _chat_llm_block(prospective)
-    gateway_identity = provider_identity(PROVIDER, configured_base_url(after_llm))
-    new_gateway = _chat_llm_provider(after_llm) == PROVIDER and subprocessor_label(gateway_identity) not in known
-    acknowledged_entries = new + ([{"name": "chat.llm.gateway", "identity": gateway_identity}] if new_gateway else [])
-    if not acknowledged_entries or acknowledged:
-        return acknowledged_entries
-    sentences = []
-    if new:
-        listed = ", ".join(f"{entry['name']} ({subprocessor_label(entry['identity'])})" for entry in new)
-        sentences.append(
-            f"This save adds named providers this instance does not use yet: {listed}. Calls routed to them "
-            "send customer data there, so each is a new subprocessor."
-        )
-    if new_gateway:
-        sentences.append(
-            f"This save points chat at an LLM gateway this instance does not use yet: "
-            f"{subprocessor_label(gateway_identity)}. Every chat message goes there, so it is a new subprocessor."
-        )
+    if not new or acknowledged:
+        return new
+    listed = ", ".join(f"{entry['name']} ({subprocessor_label(entry['identity'])})" for entry in new)
     raise HTTPException(
         status_code=409,
         detail={
             "error": "ai_provider_needs_acknowledgement",
-            "field": "ai.providers" if new else "chat.llm.gateway.base_url",
+            "field": "ai.providers",
             "providers": [
-                {"name": entry["name"], "subprocessor": subprocessor_label(entry["identity"])}
-                for entry in acknowledged_entries
+                {"name": entry["name"], "subprocessor": subprocessor_label(entry["identity"])} for entry in new
             ],
-            "message": " ".join([*sentences, "Confirm to save them." if new else "Confirm to save it."]),
+            "message": (
+                f"This save adds named providers this instance does not use yet: {listed}. Calls routed to them "
+                "send customer data there, so each is a new subprocessor. Confirm to save them."
+            ),
         },
     )
 
@@ -4697,7 +4613,6 @@ _KEY_EFFECT: dict[tuple[str, ...], str] = {
     ("chat", "sidecar_progress_ttl_hours"): "live",
     ("chat", "replay_stream_ttl_hours"): "live",
     ("chat", "tool_search_always_load"): "live",
-    ("chat", "llm", "gateway", "base_url"): "live",
     ("auth", "sso", "group_sync_enabled"): "live",
     ("auth", "max_rescope_ancestors"): "live",
 }
@@ -5034,38 +4949,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
     # and what keeps them out of the secret redactor via
     # `_declared_boolean_fields()`.
     "chat": {
-        "llm": {
-            "kind": "object",
-            "hint": "Where chat's model calls go.",
-            "fields": {
-                "provider": {
-                    "kind": "select",
-                    "options": ["anthropic", "vertex", "gateway"],
-                    "default": "anthropic",
-                    "hint": (
-                        "anthropic (default): the Anthropic API with the chat key. vertex: Claude on Google Vertex AI, "
-                        "with chat.llm.vertex.project_id and region set in instance.yaml. gateway: an "
-                        "Anthropic-compatible LLM gateway the instance's owner runs, at chat.llm.gateway.base_url, with "
-                        "the gateway's own key; needs the chat_llm_gateway switch on. Read when Agnes starts, so a "
-                        "change applies after a restart."
-                    ),
-                },
-                "gateway": {
-                    "kind": "object",
-                    "hint": "The LLM gateway chat uses when chat.llm.provider is gateway.",
-                    "fields": {
-                        "base_url": {
-                            "kind": "string",
-                            "default": "",
-                            "hint": (
-                                "The gateway's Anthropic-compatible address, the part before /v1/messages. Its host "
-                                "must be on AGNES_LLM_BASE_URL_HOST_ALLOWLIST. Read on every call."
-                            ),
-                        },
-                    },
-                },
-            },
-        },
         "vertex_background_model": {
             "kind": "string",
             "default": "",
@@ -8912,18 +8795,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "release that carries it."
             ),
         },
-        "chat_llm_gateway_enabled": {
-            "kind": "bool",
-            "default": _flag_default("features", "chat_llm_gateway_enabled", False),
-            "hint": (
-                "Chat through an LLM gateway the instance's owner runs: with chat.llm.provider: gateway, every chat "
-                "completion and token count goes to chat.llm.gateway.base_url, whose host must be on "
-                "AGNES_LLM_BASE_URL_HOST_ALLOWLIST, with the gateway's own key (agnes admin ai-key set "
-                "--chat-gateway), and nothing goes to Anthropic directly. Off: chat.llm.provider: gateway cannot be "
-                "saved, and a gateway already set is refused on every call. Read on every call; changing "
-                "chat.llm.provider itself needs a restart."
-            ),
-        },
         "otlp_store_first": {
             "kind": "bool",
             "default": _flag_default("features", "otlp_store_first", False),
@@ -9699,23 +9570,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Runs tab. OFF by default. Takes effect on the next page load."
             ),
         },
-        "agent_first_prompts": {
-            "kind": "bool",
-            "default": _flag_default("features", "agent_first_prompts", False),
-            "hint": (
-                "First prompts for a new agent chat: an agent with no conversation yet shows its greeting (or one "
-                "line on what it does) and suggested prompts instead of an empty page. OFF by default. Takes effect "
-                "on the next page load."
-            ),
-        },
-        "answer_card": {
-            "kind": "bool",
-            "default": _flag_default("features", "answer_card", False),
-            "hint": (
-                "Answer card: a chat answer with one headline number declares it, with its period, comparison and "
-                "filters, so the chat can show it as a card. OFF by default. Takes effect on the next chat session."
-            ),
-        },
         "short_answers": {
             "kind": "bool",
             "default": _flag_default("features", "short_answers", False),
@@ -9731,38 +9585,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "A person asks an agent in a live chat to create a new agent for them, and it is created at once. "
                 "OFF by default. Takes effect on the next request."
-            ),
-        },
-        "chat_artifact_sharing": {
-            "kind": "bool",
-            "default": _flag_default("features", "chat_artifact_sharing", False),
-            "hint": (
-                "Share artifacts from chat: in a person's own live chat, sharing with people and groups happens at "
-                "once, with an Undo. OFF by default. Takes effect on the next approval card."
-            ),
-        },
-        "approval_levels": {
-            "kind": "bool",
-            "default": _flag_default("features", "approval_levels", False),
-            "hint": (
-                "Approval levels: each person chooses how much their agents may do without asking. "
-                "OFF by default. Takes effect on the next approval card."
-            ),
-        },
-        "quick_choices": {
-            "kind": "bool",
-            "default": _flag_default("features", "quick_choices", False),
-            "hint": (
-                "Quick choices: chat question and approval cards take the keyboard while open (number keys choose, "
-                "Enter continues, Esc skips or denies). OFF by default. Takes effect on the next page load."
-            ),
-        },
-        "plain_approval_cards": {
-            "kind": "bool",
-            "default": _flag_default("features", "plain_approval_cards", False),
-            "hint": (
-                "Plain-language approval cards: every approval card says in one sentence what the agent wants to do, "
-                "for every tool. OFF by default. Takes effect on the next approval card."
             ),
         },
         "semantic_drafter_access": {
@@ -11949,9 +11771,8 @@ class ServerConfigUpdateRequest(BaseModel):
     acknowledge_subprocessor: bool = Field(
         default=False,
         description=(
-            "Must be true to save named providers (ai.providers) or a chat LLM gateway (chat.llm.gateway.base_url) "
-            "whose company or host this instance does not use yet, each a new subprocessor for customer data "
-            "(see 409 ai_provider_needs_acknowledgement)"
+            "Must be true to save named providers (ai.providers) whose company or host this instance does not use "
+            "yet, each a new subprocessor for customer data (see 409 ai_provider_needs_acknowledgement)"
         ),
     )
 
@@ -12958,7 +12779,6 @@ def update_server_config(
             before, prospective, leased=leased, confirm_widen=request.confirm_widen
         )
         _validate_ai_providers(before, prospective)
-        _validate_chat_gateway(before, prospective)
         subprocessors_acknowledged = _gate_new_subprocessors(
             before, prospective, acknowledged=request.acknowledge_subprocessor
         )
