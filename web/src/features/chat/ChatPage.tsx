@@ -18,6 +18,7 @@ import {
   unavailableToolsText,
 } from './agentIdentity'
 import type { SendFeedback } from './AnswerFooter'
+import { adminReport, fixRequest, reportedQuestion, type SendBadAnswer } from './badAnswer'
 import { AgentPane } from './AgentPane'
 import { AgentPanelButton } from './AgentPanelButton'
 import { resolvePanelAgent } from './panelAgent'
@@ -822,6 +823,10 @@ export const ChatPage = ({
       textareaRef.current?.focus()
     },
     onSend: (text: string) => submit(text),
+    onSendAction: (text: string, turnId: string | null) => {
+      seedRef.current = { text, turnId }
+      submit(text)
+    },
   }
 
   const recordAccept = (sent: string) => {
@@ -1120,6 +1125,29 @@ export const ChatPage = ({
     },
     seedIn: (sessionId, question) => seedComposerDraft(viewer.email ?? '', sessionId, question),
   })
+
+  const badAnswer: SendBadAnswer = async (turnId, question, detail) => {
+    if (!chatId) throw new Error('No chat to send feedback to')
+    try {
+      await client.feedback(chatId, turnId, 'down', detail.comment || undefined, detail.reasons)
+      if (detail.tellAdmins)
+        await client.reportWrongAnswer(
+          reportedQuestion(question),
+          adminReport(detail, { chatId, turnId }),
+        )
+    } catch (error: unknown) {
+      toast.warning(
+        errorStatus(error) === 501
+          ? 'Feedback needs the Postgres app-state backend.'
+          : "Couldn't send feedback.",
+      )
+      throw error
+    }
+    toast.success(
+      detail.tellAdmins ? 'Thanks. The admins got your report.' : 'Thanks for the feedback.',
+    )
+    if (detail.fix && !readOnly && !paused && !busy) session.send(fixRequest(detail))
+  }
 
   const lastQuestion = history[history.length - 1]
   const askAgain = lastQuestion && !readOnly ? () => session.send(lastQuestion) : null
@@ -1697,6 +1725,8 @@ export const ChatPage = ({
             runCards={runCards.views}
             onRunDetails={openRunFacts}
             pinToHome={pinToHome ? pinHome : undefined}
+            onBadAnswer={quickChoices ? badAnswer : undefined}
+            canFixAnswer={!readOnly && !paused && !busy}
             artifactCards={{ artifacts: artifactsClient, origin: readerOrigin }}
             scheduleProposals={scheduleProposalsClient}
             settingsChanges={settingsChangesClient}

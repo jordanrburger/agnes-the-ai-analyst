@@ -81,6 +81,7 @@ from app.chat.artifact_sources import (
     strip_prior_parts,
 )
 from app.chat.audit import hash_args, write_audit
+from app.chat.cant_help import attach_cant_help
 from app.chat.channel_seat import ChannelBufferSink, ChannelSeatRefused
 from app.chat.config import (
     ChatConfig,
@@ -8219,6 +8220,7 @@ class ChatManager:
                     chat_id=live.chat_id,
                 ).to_dict()
                 attach_card(frame["sources"], frame.get("content", "") or "")
+                attach_cant_help(frame["sources"], frame.get("content", "") or "")
                 # A `document:` claim's ref is a filename, not a stable id
                 # (see app/chat/document_links.py) — resolving it to a real
                 # `/library/{slug}/f/{file_id}` link needs a DB lookup scoped
@@ -10987,6 +10989,8 @@ class ChatManager:
 
     async def _mark_critical(self, live: LiveSession, frame: dict) -> None:
         request_id = str(frame.get("request_id") or "")
+        if frame.get("tool") == "Bash":
+            frame["allow_session"] = False
         if not request_id or not approval_level.enabled():
             return
         frame["allow_session"] = False
@@ -11005,7 +11009,8 @@ class ChatManager:
     async def _deliver_person_decision(
         self, live: LiveSession, request_id: str, decision: str, *, by_person: bool, change: str = ""
     ) -> bool:
-        if decision == "allow_session" and approval_level.enabled():
+        offered = (live.pending_approvals.get(request_id) or {}).get("allow_session") is not False
+        if decision == "allow_session" and (approval_level.enabled() or not offered):
             decision = "allow"
         if request_id not in live.critical_approvals:
             return await self._deliver_local_approval(live, request_id, decision, change=change)

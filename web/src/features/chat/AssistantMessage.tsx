@@ -6,6 +6,8 @@ import { AgentQuestionCard } from './AgentQuestionCard'
 import { notesOf } from './userNotes'
 import { UserNoteLine } from './UserNoteLine'
 import { AnswerFooter, type SendFeedback } from './AnswerFooter'
+import { CantHelpCard } from './CantHelpCard'
+import type { SendBadAnswer } from './badAnswer'
 import { lastPinCandidate, type PinToHome } from './pinHome'
 import { AnswerProvenance } from './AnswerProvenance'
 import { answerShows } from './answerShows'
@@ -55,6 +57,7 @@ export interface Suggest {
   disabled: boolean
   onPick: (text: string, turnId: string | null) => void
   onSend?: (text: string) => void
+  onSendAction?: (text: string, turnId: string | null) => void
 }
 
 export const AssistantMessage = ({
@@ -76,6 +79,8 @@ export const AssistantMessage = ({
   paneErrored,
   pinToHome,
   onRunDetails,
+  onBadAnswer,
+  canFix = false,
 }: {
   message: ChatMessage
   identity: AssistantIdentity
@@ -96,6 +101,8 @@ export const AssistantMessage = ({
   paneErrored: ReadonlySet<string>
   pinToHome: PinToHome | undefined
   onRunDetails?: () => void
+  onBadAnswer?: SendBadAnswer
+  canFix?: boolean
 }) => {
   const next = useLookNext()
   const live = message.streaming === true
@@ -122,8 +129,20 @@ export const AssistantMessage = ({
       : null
   const copyText = live ? '' : stripTrailerFences(messageText(message.parts)).trim()
   const setup = suggest && latest && !live ? setupChoicesOf(messageText(message.parts)) : []
+  const cantHelp = decisionHandlers.quickChoices && !live ? message.sources?.cant_help : undefined
   const suggestions =
-    suggest && setup.length > 0 ? (
+    suggest && cantHelp && actions.length > 0 ? (
+      <CantHelpCard
+        reason={cantHelp.reason}
+        actions={actions}
+        disabled={suggest.disabled}
+        onPick={(text) =>
+          suggest.onSendAction
+            ? suggest.onSendAction(text, message.turnId ?? null)
+            : suggest.onPick(text, message.turnId ?? null)
+        }
+      />
+    ) : suggest && setup.length > 0 ? (
       <SetupChoices
         choices={setup}
         disabled={suggest.disabled}
@@ -160,6 +179,9 @@ export const AssistantMessage = ({
               pinToHome={
                 pinToHome && pinCandidate ? { candidate: pinCandidate, pin: pinToHome } : undefined
               }
+              onBadAnswer={onBadAnswer}
+              canFix={canFix}
+              focusComposer={decisionHandlers.focusComposer}
             />
           )
         }

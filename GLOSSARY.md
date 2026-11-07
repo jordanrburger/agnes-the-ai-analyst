@@ -736,6 +736,10 @@ _Avoid_: Data gap, documentation bug, knowledge gap, Data Request (the data is n
 What an agent files when it cannot answer because something is missing: the question, what is missing and where it looked, never an answer. Each one goes to the queue for what is missing, such as a Data Request, and only its reporter and the admins see it.
 _Avoid_: IDK tool, gap report
 
+**Can't-help card**:
+The card the web chat shows under an answer the agent could not give: one sentence on why, and at most two next steps the person can send with a key, such as asking for access. It is part of the answer and files nothing; when the agent also filed a Can't-Answer Report, the answer says so.
+_Avoid_: Can't-Answer Report (that is the filed report), refusal card
+
 **Data Request**:
 A request, gathered from Can't-Answer Reports, for data that is not in Agnes at all. There is one open request per missing thing, and reporting it again adds the reporter to it without telling them that anyone else asked. An admin resolves it as added, a duplicate of another request or declined, and the people who reported it are told when it is added or declined.
 _Avoid_: Source Gap (the data is there), data ticket

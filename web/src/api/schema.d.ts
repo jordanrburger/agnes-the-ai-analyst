@@ -46382,6 +46382,11 @@ export interface components {
             /** What */
             what: string;
         };
+        /** CantHelp */
+        CantHelp: {
+            /** Reason */
+            reason: string;
+        };
         /** CaptureBody */
         CaptureBody: {
             /** Message Id */
@@ -56418,6 +56423,8 @@ export interface components {
         FeedbackBody: {
             /** Comment */
             comment?: string | null;
+            /** Reasons */
+            reasons?: ("wrong_number" | "wrong_data" | "misread_question" | "hard_to_read")[];
             /** Turn Id */
             turn_id: string;
             /**
@@ -56466,6 +56473,11 @@ export interface components {
             comment?: string | null;
             /** Id */
             id: string;
+            /**
+             * Reasons
+             * @default []
+             */
+            reasons: ("wrong_number" | "wrong_data" | "misread_question" | "hard_to_read")[];
             /** Turn Id */
             turn_id: string;
             /** Updated At */
@@ -65484,6 +65496,7 @@ export interface components {
         };
         /** MessageSources */
         MessageSources: {
+            cant_help?: components["schemas"]["CantHelp"] | null;
             card?: components["schemas"]["AnswerCard"] | null;
             /** Claims */
             claims: components["schemas"]["SourceClaim"][];
