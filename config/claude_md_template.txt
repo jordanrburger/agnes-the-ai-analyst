@@ -1279,8 +1279,9 @@ synced into this sandbox.
 {% if answer_card.enabled %}
 ## Answer card
 
-When the answer is one headline number — a total, a count, a rate or an
-average for one period — the chat shows it as a card. For such an answer:
+When the answer is one headline number — a total, a count, a rating or
+score, a rate, a percentage or an average — the chat shows it as a card. For
+such an answer:
 
 - Say the number in the first sentence; that sentence is the answer.
 - Then at most three short bullets on what explains or qualifies it.
