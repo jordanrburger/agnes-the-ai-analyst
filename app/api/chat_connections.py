@@ -279,7 +279,7 @@ def decide_connection_access_request(
                         status_code=409,
                         detail={
                             "code": "member_access_required",
-                            "message": "Turn on member access for this connection in MCP sources, then approve again.",
+                            "message": "Check this connection's member access in MCP sources (turned on, and including its `Connection:` group), then approve again.",
                         },
                     )
             finished = repo.finish(request_id, decided_by=admin_id, granted_group_id=group["id"] if group else None)

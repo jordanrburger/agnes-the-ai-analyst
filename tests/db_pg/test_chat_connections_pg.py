@@ -219,3 +219,15 @@ def test_an_access_request_reaches_the_admins_and_approval_lets_the_person_conne
         ).status_code
         == 409
     )
+
+    from app.services.mcp_member_access import set_member_access
+
+    set_member_access(OTHER_TEAM, group_ids=[world.payroll_group], allow_writes=False, actor_id="admin1")
+    grantee = _auth(world.grantee)
+    second = world.client.post("/api/v1/connection-access-requests", json={"source_id": OTHER_TEAM}, headers=grantee)
+    assert second.status_code == 201, second.text
+    refused = world.client.patch(
+        f"/api/admin/connection-access-requests/{second.json()['id']}", json={"decision": "approve"}, headers=admin
+    )
+    assert refused.status_code == 409
+    assert not grants_access(OTHER_TEAM, users_repo().get_by_id("grantee1"))

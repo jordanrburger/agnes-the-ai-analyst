@@ -267,6 +267,8 @@ def _dedicated(group: dict[str, Any], source: dict[str, Any]) -> bool:
 
 
 def _connection_group(source: dict[str, Any], actor_id: str) -> dict[str, Any] | None:
+    import sqlalchemy as sa
+
     from src.repositories import connection_access_requests_repo, user_groups_repo
 
     groups = user_groups_repo()
@@ -274,32 +276,48 @@ def _connection_group(source: dict[str, Any], actor_id: str) -> dict[str, Any] |
         group = groups.get(group_id)
         if group is not None and _dedicated(group, source):
             return group
-    if groups.get_by_name(connection_group_name(source)) is not None:
-        return None
-    return groups.create(
-        name=connection_group_name(source),
-        description=f"People an admin let use {display_name(source)} through a connection access request.",
-        created_by=actor_id,
+    name = connection_group_name(source)
+    existing = groups.get_by_name(name)
+    if existing is None:
+        try:
+            existing = groups.create(
+                name=name,
+                description=f"People an admin let use {display_name(source)} through a connection access request.",
+                created_by=actor_id,
+            )
+        except sa.exc.IntegrityError:
+            existing = groups.get_by_name(name)
+    return existing if existing is not None and _dedicated(existing, source) else None
+
+
+def _ready_group(source: dict[str, Any], group: dict[str, Any], allow_writes: bool, actor_id: str) -> bool:
+    from app.resource_types import ResourceType
+    from app.services.mcp_member_access import GRANT_SOURCE, member_access_group_ids, sync_tool_grants
+    from src.repositories import resource_grants_repo, user_group_members_repo
+
+    if group["id"] in member_access_group_ids(source["id"]):
+        return True
+    if user_group_members_repo().count_members(group["id"]) > 0:
+        return False
+    resource_grants_repo().ensure_grant(
+        group["id"], ResourceType.MCP_SOURCE.value, source["id"], assigned_by=actor_id, source=GRANT_SOURCE
     )
+    sync_tool_grants(source["id"], group_ids=[group["id"]], allow_writes=allow_writes)
+    return True
 
 
 def grant_through_member_access(
     source: dict[str, Any], requester: dict[str, Any], actor_id: str
 ) -> dict[str, Any] | None:
-    from app.resource_types import ResourceType
-    from app.services.mcp_member_access import GRANT_SOURCE, get_member_access, sync_tool_grants
-    from src.repositories import resource_grants_repo, user_group_members_repo
+    from app.services.mcp_member_access import get_member_access
+    from src.repositories import user_group_members_repo
 
     access = get_member_access(source["id"])
     if access is None or not approvable(source["id"]):
         return None
     group = _connection_group(source, actor_id)
-    if group is None:
+    if group is None or not _ready_group(source, group, bool(access["allow_writes"]), actor_id):
         return None
-    resource_grants_repo().ensure_grant(
-        group["id"], ResourceType.MCP_SOURCE.value, source["id"], assigned_by=actor_id, source=GRANT_SOURCE
-    )
-    sync_tool_grants(source["id"], group_ids=[group["id"]], allow_writes=bool(access["allow_writes"]))
     members = user_group_members_repo()
     requester_id = str(requester["id"])
     members.add_member(requester_id, group["id"], source=REQUEST_SOURCE, added_by=actor_id)
