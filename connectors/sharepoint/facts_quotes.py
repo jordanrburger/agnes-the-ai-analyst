@@ -26,6 +26,12 @@ def fact_identity(fact: dict) -> str:
     return node_key(fact)
 
 
+def _attrs_conflict(attrs: object, other_attrs: object) -> bool:
+    if not isinstance(attrs, dict) or not isinstance(other_attrs, dict):
+        return False
+    return any(key in attrs and attrs[key] != value for key, value in other_attrs.items())
+
+
 def merged_fact(first: dict, other: dict) -> dict:
     evidence = first.get("evidence")
     extra = other.get("evidence")
@@ -34,9 +40,13 @@ def merged_fact(first: dict, other: dict) -> dict:
     combined = dict(first)
     if isinstance(evidence, list) and isinstance(extra, list):
         quotes = {entry.get("quote") for entry in evidence if isinstance(entry, dict)}
-        combined["evidence"] = evidence + [
-            entry for entry in extra if not (isinstance(entry, dict) and entry.get("quote") in quotes)
-        ]
+        added = [entry for entry in extra if not (isinstance(entry, dict) and entry.get("quote") in quotes)]
+        if _attrs_conflict(attrs, other_attrs):
+            added = [
+                {**entry, "attrs": other_attrs} if isinstance(entry, dict) and "attrs" not in entry else entry
+                for entry in added
+            ]
+        combined["evidence"] = evidence + added
     if isinstance(attrs, dict) and isinstance(other_attrs, dict):
         combined["attrs"] = {**other_attrs, **attrs}
     return combined

@@ -985,6 +985,20 @@ def test_a_sync_retry_that_returns_only_unrelated_facts_drops_every_failed_fact(
     assert result.edges == []
 
 
+def test_a_retry_quote_for_a_kept_fact_keeps_its_own_attributes():
+    text = "The Northwind rollout was approved in March and was pending in May."
+    first = dict(_node("approved in March"), attrs={"status": "approved"})
+    bad = _node("never appeared", node_id="client:contoso")
+    again = dict(_node("pending in May"), attrs={"status": "pending"})
+    extractor = StubExtractor([_stream(first, bad), _stream(again)])
+
+    result = extract_one(extractor, _work(text), retry_mode="on_gate_fail")
+
+    assert result.dropped == 1
+    assert result.nodes[0]["attrs"] == {"status": "approved"}
+    assert [e.get("attrs") for e in result.nodes[0]["evidence"]] == [None, {"status": "pending"}]
+
+
 def test_an_always_retry_that_omits_a_repaired_fact_keeps_it():
     text = "The client’s rollout began in March. Fabrikam signed in May."
     repairable = _node("client's rollout")
