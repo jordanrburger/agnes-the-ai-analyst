@@ -277,7 +277,7 @@ def parse_number(text: str) -> float | None:
     elif "," in digits:
         digits = digits.replace(",", "") if re.fullmatch(r"\d{1,3}(,\d{3})+", digits) else digits.replace(",", ".")
     elif digits.count(".") > 1:
-        digits = digits.replace(".", "")
+        return None
     try:
         value = float(digits)
     except ValueError:

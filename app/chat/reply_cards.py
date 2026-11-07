@@ -119,8 +119,7 @@ def answer_after_tools(content: str, final_segment: str) -> str:
         return content
     if body.endswith(segment):
         return body[len(body) - len(segment) :]
-    at = body.find(segment)
-    return body[at:] if at > 0 else content
+    return content
 
 
 def build_reply_card(content: str, *, with_prompts: bool = True) -> ReplyCard:
