@@ -253,14 +253,29 @@ def approvable(source_id: str) -> bool:
     return any(tool.get("mode") == PASSTHROUGH and tool.get("enabled", True) for tool in tools)
 
 
+def _dedicated(group: dict[str, Any], source: dict[str, Any]) -> bool:
+    from app.resource_types import ResourceType
+    from src.repositories import resource_grants_repo, tool_registry_repo
+
+    if group.get("name") != connection_group_name(source):
+        return False
+    for row in resource_grants_repo().list_all():
+        if row["group_id"] != group["id"]:
+            continue
+        if row["resource_type"] != ResourceType.MCP_SOURCE.value or row["resource_id"] != source["id"]:
+            return False
+    own_tools = {tool["tool_id"] for tool in tool_registry_repo().list_for_source(source["id"])}
+    return tool_registry_repo().granted_tool_ids_for_groups([group["id"]]) <= own_tools
+
+
 def _connection_group(source: dict[str, Any], actor_id: str) -> dict[str, Any] | None:
     from src.repositories import connection_access_requests_repo, user_groups_repo
 
     groups = user_groups_repo()
-    owned = connection_access_requests_repo().granted_group_ids(source["id"])
-    group = next((g for g in (groups.get(gid) for gid in owned) if g is not None), None)
-    if group is not None:
-        return group
+    for group_id in connection_access_requests_repo().granted_group_ids(source["id"]):
+        group = groups.get(group_id)
+        if group is not None:
+            return group if _dedicated(group, source) else None
     if groups.get_by_name(connection_group_name(source)) is not None:
         return None
     return groups.create(
@@ -273,8 +288,9 @@ def _connection_group(source: dict[str, Any], actor_id: str) -> dict[str, Any] |
 def grant_through_member_access(
     source: dict[str, Any], requester: dict[str, Any], actor_id: str
 ) -> dict[str, Any] | None:
-    from app.services.mcp_member_access import get_member_access, member_access_group_ids, set_member_access
-    from src.repositories import user_group_members_repo
+    from app.resource_types import ResourceType
+    from app.services.mcp_member_access import GRANT_SOURCE, get_member_access, sync_tool_grants
+    from src.repositories import resource_grants_repo, user_group_members_repo
 
     access = get_member_access(source["id"])
     if access is None or not approvable(source["id"]):
@@ -282,14 +298,10 @@ def grant_through_member_access(
     group = _connection_group(source, actor_id)
     if group is None:
         return None
-    current = member_access_group_ids(source["id"])
-    if group["id"] not in current:
-        set_member_access(
-            source["id"],
-            group_ids=[*current, group["id"]],
-            allow_writes=bool(access["allow_writes"]),
-            actor_id=actor_id,
-        )
+    resource_grants_repo().ensure_grant(
+        group["id"], ResourceType.MCP_SOURCE.value, source["id"], assigned_by=actor_id, source=GRANT_SOURCE
+    )
+    sync_tool_grants(source["id"], group_ids=[group["id"]], allow_writes=bool(access["allow_writes"]))
     members = user_group_members_repo()
     requester_id = str(requester["id"])
     members.add_member(requester_id, group["id"], source=REQUEST_SOURCE, added_by=actor_id)
