@@ -737,7 +737,7 @@ jobs:
     needs: [align, suite, suite-exclusive]
     if: ${{ !cancelled() && needs.align.outputs.aligned == 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 270
     permissions:
       contents: read
     strategy:
@@ -823,8 +823,8 @@ jobs:
           npm install --prefix "${RUNNER_TEMP}/codex" "@openai/codex@${RC_CODEX_VERSION}"
           echo "${RUNNER_TEMP}/codex/node_modules/.bin" >> "${GITHUB_PATH}"
 
-      - name: Run the failures twice
-        id: pytest
+      - name: Run the failures, first pass
+        id: pass1
         if: steps.failed.outputs.count != '0'
         continue-on-error: true
         timeout-minutes: ${{ fromJSON(env.RC_TEST_TIMEOUT_MINUTES) }}
@@ -837,20 +837,45 @@ jobs:
         run: |
           set -uo pipefail
           mapfile -t ids < "${GITHUB_WORKSPACE}/failed-nodes.txt"
-          mkdir -p "${GITHUB_WORKSPACE}/${RESULT_DIR}" "${GITHUB_WORKSPACE}/passes"
-          finished=1
-          for pass in 1 2; do
-            code=0
-            pytest "${ids[@]}" -m "" -p no:cacheprovider \
-              --junitxml="${GITHUB_WORKSPACE}/passes/pass-${pass}.xml" || code=$?
-            if [ "${code}" != "0" ] && [ "${code}" != "1" ]; then
-              finished=0
-            fi
-          done
-          if [ "${finished}" = "1" ]; then
-            python3 "${GITHUB_WORKSPACE}/scripts/rc/junit_tools.py" merge \
-              --out "${GITHUB_WORKSPACE}/${RESULT_DIR}/junit.xml" \
-              "${GITHUB_WORKSPACE}/passes/pass-1.xml" "${GITHUB_WORKSPACE}/passes/pass-2.xml"
+          mkdir -p "${GITHUB_WORKSPACE}/passes"
+          code=0
+          pytest "${ids[@]}" -m "" -p no:cacheprovider \
+            --junitxml="${GITHUB_WORKSPACE}/passes/pass-1.xml" || code=$?
+          echo "exit=${code}" >> "${GITHUB_OUTPUT}"
+
+      - name: Run the failures, second pass
+        id: pass2
+        if: steps.pass1.outputs.exit == '0' || steps.pass1.outputs.exit == '1'
+        continue-on-error: true
+        timeout-minutes: ${{ fromJSON(env.RC_TEST_TIMEOUT_MINUTES) }}
+        working-directory: candidate
+        env:
+          AGNES_RC_TOKEN: ${{ matrix.instance == 'candidate' && secrets.RC_QA_ADMIN_PAT || secrets.RC_BASELINE_ADMIN_PAT }}
+          AGNES_RC_LLM: ${{ env.RC_LLM }}
+          AGNES_RC_VOLUME: ${{ env.RC_VOLUME }}
+          AGNES_RC_UI_BROWSERS: ${{ env.RC_UI_BROWSERS }}
+        run: |
+          set -uo pipefail
+          mapfile -t ids < "${GITHUB_WORKSPACE}/failed-nodes.txt"
+          mkdir -p "${GITHUB_WORKSPACE}/passes"
+          code=0
+          pytest "${ids[@]}" -m "" -p no:cacheprovider \
+            --junitxml="${GITHUB_WORKSPACE}/passes/pass-2.xml" || code=$?
+          echo "exit=${code}" >> "${GITHUB_OUTPUT}"
+
+      - name: Merge the two passes
+        id: pytest
+        if: always() && steps.failed.outputs.count != '0'
+        env:
+          PASS1: ${{ steps.pass1.outputs.exit }}
+          PASS2: ${{ steps.pass2.outputs.exit }}
+        run: |
+          set -euo pipefail
+          finished=0
+          if [[ "${PASS1}" =~ ^[01]$ && "${PASS2}" =~ ^[01]$ ]]; then
+            finished=1
+            mkdir -p "${RESULT_DIR}"
+            python3 scripts/rc/junit_tools.py merge --out "${RESULT_DIR}/junit.xml" passes/pass-1.xml passes/pass-2.xml
           fi
           echo "finished=${finished}" >> "${GITHUB_OUTPUT}"
 
