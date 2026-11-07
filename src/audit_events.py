@@ -1298,6 +1298,32 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An agent changed its own setup (instructions, tone, priorities or schedules) from its owner's conversation.",
     ),
+    "agent.settings_change.apply": AuditEvent(
+        "agent.settings_change.apply",
+        "mutation",
+        "A person changed an agent's settings in a live chat; the change was applied at once and can be undone.",
+    ),
+    "agent.settings_change.propose": AuditEvent(
+        "agent.settings_change.propose",
+        "mutation",
+        "An agent proposed a change to an agent's settings outside its owner's live turn; nothing changed yet.",
+    ),
+    "agent.settings_change.confirm": AuditEvent(
+        "agent.settings_change.confirm", "mutation", "An agent's owner applied a proposed settings change."
+    ),
+    "agent.settings_change.decline": AuditEvent(
+        "agent.settings_change.decline", "mutation", "An agent's owner declined a proposed settings change."
+    ),
+    "agent.settings_change.read": AuditEvent(
+        "agent.settings_change.read",
+        "read",
+        "An agent's owner read a settings change made in chat, with the values before and after it.",
+    ),
+    "agent.settings_change.undo": AuditEvent(
+        "agent.settings_change.undo",
+        "mutation",
+        "An agent's owner undid a settings change made in chat; the changed fields returned to their earlier values.",
+    ),
     "agent.self_setup.undo": AuditEvent(
         "agent.self_setup.undo",
         "mutation",

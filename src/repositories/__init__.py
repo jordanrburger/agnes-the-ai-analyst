@@ -370,6 +370,7 @@ __all__ = [
     "agent_questions_repo",
     "agent_tasks_repo",
     "agent_settings_versions_repo",
+    "agent_settings_changes_repo",
     # Credentials an agent holds in its own right (0148_agent_credentials) — Postgres-only
     "agent_credentials_repo",
     "agent_exchanges_repo",
@@ -1477,6 +1478,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "agent_tasks": {
         PG: ("src.repositories.agent_tasks_pg", "AgentTasksPgRepository"),
+    },
+    "agent_settings_changes": {
+        PG: ("src.repositories.agent_settings_changes_pg", "AgentSettingsChangesPgRepository"),
     },
     "agent_settings_versions": {
         PG: ("src.repositories.agent_settings_versions_pg", "AgentSettingsVersionsPgRepository"),
@@ -2695,6 +2699,10 @@ def agent_tasks_repo() -> Any:
 
 def agent_settings_versions_repo() -> Any:
     return _build("agent_settings_versions")
+
+
+def agent_settings_changes_repo() -> Any:
+    return _build("agent_settings_changes")
 
 
 def agent_questions_repo() -> Any:

@@ -9890,6 +9890,9 @@ class ChatManager:
                 setup_version, setup_note = await self._own_settings_turn(live)
                 if setup_note:
                     wire_text = f"{setup_note}\n{wire_text}"
+                opening_note = await self._agent_setup_turn(live)
+                if opening_note:
+                    wire_text = f"{opening_note}\n{wire_text}"
                 mark_delivery("notes_complete")
                 frame: dict[str, Any] = {
                     "type": "user_msg",
@@ -10759,6 +10762,17 @@ class ChatManager:
         except Exception:
             logger.warning("own settings version unavailable for agent %s", agent_row.get("id"), exc_info=True)
             return None
+
+    async def _agent_setup_turn(self, live: LiveSession) -> str:
+        if getattr(live, "channel_seat", False) or not live.agent_id:
+            return ""
+        from src.agent_chat_setup.opening import setup_turn_note
+
+        try:
+            return await asyncio.to_thread(setup_turn_note, str(live.agent_id), live.chat_id)
+        except Exception:
+            logger.warning("agent setup note could not be prepared for %s", live.chat_id, exc_info=True)
+            return ""
 
     async def _own_settings_turn(self, live: LiveSession) -> tuple[str | None, str]:
         if getattr(live, "channel_seat", False) or not live.agent_id:
