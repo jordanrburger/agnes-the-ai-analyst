@@ -738,7 +738,9 @@ SCENARIOS: dict[str, list[dict]] = {
         _text('<?xml version="1.0" encoding="utf-8" standalone="no"?>\n'),
         _text('<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">\n'),
         _text("<!-- Created with matplotlib (https://matplotlib.org/) -->\n"),
-        _text('<svg viewBox="0 0 960 300" width="960" height="300" xmlns="http://www.w3.org/2000/svg" version="1.1">\n'),
+        _text(
+            '<svg viewBox="0 0 960 300" width="960" height="300" xmlns="http://www.w3.org/2000/svg" version="1.1">\n'
+        ),
         _text('<text x="20" y="24" font-family="sans-serif" font-size="17" font-weight="bold">'),
         _text("Revenue per open day (thousand CZK)</text>\n"),
         _text('<line x1="60" y1="240" x2="920" y2="240" stroke="#999"/>\n'),
@@ -871,6 +873,60 @@ SCENARIOS: dict[str, list[dict]] = {
         _text('{"kind": "none", "headline": "Replied PONG as requested."}\n```'),
         {"type": "finish"},
     ],
+    "describedbash": [
+        _text("Cleaning up old exports.\n\n"),
+        _tool_call(
+            "call_find",
+            "Bash",
+            {
+                "command": "find /data/exports -name '*.csv' -mtime +30 -delete",
+                "description": "Delete exported CSV files older than 30 days from /data/exports",
+            },
+        ),
+        {"type": "tool-approval-request", "toolCallId": "call_find"},
+        _tool_output("call_find", "ok"),
+        _text("\n\nDone."),
+        {"type": "finish"},
+    ],
+    "agnesdelete": [
+        _text("Removing the agent.\n\n"),
+        _tool_call("call_del", "mcp__agnes-foundation__agent_delete", {"name": "Pipeline Watch", "agent_id": "ag_42"}),
+        {"type": "tool-approval-request", "toolCallId": "call_del"},
+        _tool_output("call_del", _mcp_envelope({"ok": True})),
+        _text("\n\nDeleted."),
+        {"type": "finish"},
+    ],
+    "connectedjob": [
+        _text("Starting the load.\n\n"),
+        _tool_call(
+            "call_job",
+            "mcp__agnes__keboola.run_job",
+            {"config_id": "123", "name": "Nightly load", "component": "keboola.ex-db-snowflake"},
+        ),
+        {"type": "tool-approval-request", "toolCallId": "call_job"},
+        _tool_output("call_job", _mcp_envelope({"ok": True})),
+        _text("\n\nStarted."),
+        {"type": "finish"},
+    ],
+    "slackcard": [
+        _text("I'll post the summary to the channel.\n\n"),
+        _tool_call(
+            "call_slack",
+            "mcp__host__slack_send_message",
+            {
+                "channel": "#sales-pipeline-weekly-review-and-forecasting",
+                "text": "Q3 numbers are in: revenue grew 14% quarter over quarter, driven by the enterprise segment. "
+                * 6
+                + "https://example.com/reports/q3/"
+                + "a" * 180,
+                "thread_ts": "1793911539.588739",
+            },
+        ),
+        {"type": "tool-approval-request", "toolCallId": "call_slack"},
+        _tool_output("call_slack", _mcp_envelope({"ok": True})),
+        _text("\n\nPosted."),
+        {"type": "finish"},
+    ],
     "criticalcard": [
         _text("Deleting the agent needs your OK.\n\n"),
         _tool_call("call_del", "Bash", {"command": "agnes agent delete pipeline-watch"}),
@@ -886,7 +942,7 @@ SCENARIOS: dict[str, list[dict]] = {
         _text(
             "\n\nTry `interleaved`, `wall`, `table`, `fail`, `approval`, `askuser`, `error`, `markdown`, "
             "`tabular`, `onenumber`, `nextactions`, `builder`, `propose`, `preview`, `deliverable`, `longanswer`, `manysteps`, "
-            "`remember`, `remember-replace`, `remember-observed`, `criticalcard` or `pong`."
+            "`remember`, `remember-replace`, `remember-observed`, `criticalcard`, `slackcard`, `describedbash`, `agnesdelete`, `connectedjob` or `pong`."
         ),
         {"type": "finish"},
     ],

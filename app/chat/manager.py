@@ -31,6 +31,7 @@ from app.chat import (
     agent_run_cancel,
     approval_actions,
     approval_level,
+    approval_plain,
     approval_policy,
     approval_preview,
     artifact_state_notes,
@@ -8077,6 +8078,7 @@ class ChatManager:
                     continue
             if frame.get("type") == "approval_request":
                 engine = self._is_kai_session(live) is True
+                plain_arguments = approval_plain.arguments_for_sentence(frame)
                 if not approval_preview.previewable_name(frame.get("tool"), engine=engine):
                     # Not a previewed write: no identity lookups at all (two
                     # thread hops before the card is even registered — pure
@@ -8096,6 +8098,16 @@ class ChatManager:
                     except Exception:
                         logger.warning("approval preview failed for session %s", live.chat_id, exc_info=True)
                         frame.pop("arguments", None)
+                if approval_plain.enabled():
+                    try:
+                        if str(frame.get("tool") or "").startswith("mcp__"):
+                            await asyncio.to_thread(
+                                approval_plain.attach_plain_preview, frame, plain_arguments, engine=engine
+                            )
+                        else:
+                            approval_plain.attach_plain_preview(frame, plain_arguments, engine=engine)
+                    except Exception:
+                        logger.warning("plain approval sentence failed for session %s", live.chat_id, exc_info=True)
             if frame.get("type") == "confirmation_required":
                 # Same "is a human actually watching" question as the
                 # approval/question gate above: the runner's tool-budget note
