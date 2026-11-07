@@ -72,8 +72,10 @@ export const ApprovalDecisionView = ({
       />
     )
   }
-  const sessionLabel =
-    quick && card.sessionAllowed ? `${view.allowLabel} and don't ask again in this chat` : undefined
+  const sessionOffered = quick && card.sessionAllowed === true && !view.danger
+  const sessionLabel = sessionOffered
+    ? `${view.allowLabel} and don't ask again in this chat`
+    : undefined
   const pending = (
     <ToolCallApproval
       status="pending"
@@ -87,7 +89,9 @@ export const ApprovalDecisionView = ({
       approveVariant={view.danger ? 'danger' : 'primary'}
       pendingAction={card.sending ? PENDING[card.submitted ?? 'allow'] : null}
       extraAction={
-        sessionLabel ? { label: sessionLabel, onClick: () => onDecide('allow_session') } : undefined
+        sessionOffered
+          ? { label: 'Allow for this chat', onClick: () => onDecide('allow_session') }
+          : undefined
       }
       onApprove={() => onDecide('allow')}
       onReject={() => onDecide('deny')}
