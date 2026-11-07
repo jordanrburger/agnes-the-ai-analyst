@@ -24,6 +24,7 @@ import hashlib
 import json
 import os
 import time
+from collections.abc import Callable, Iterable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -448,6 +449,80 @@ class ChatSurface(AgentSurface):
         if time.monotonic() >= deadline:
             raise AskTimeLimit(f"job {job_id} finished after {timeout_s:.0f}s", answer)
         return answer
+
+
+Responder = Callable[[list[dict[str, Any]]], dict[str, str] | None]
+
+
+def sse_events(lines: Iterable[str]) -> Iterator[dict[str, Any]]:
+    data: list[str] = []
+    for line in lines:
+        if line.startswith("data:"):
+            data.append(line[5:].strip())
+        elif not line.strip() and data:
+            yield json.loads("\n".join(data))
+            data = []
+    if data:
+        yield json.loads("\n".join(data))
+
+
+class InteractiveChatSurface(ChatSurface):
+    def __init__(
+        self,
+        base_url: str,
+        agent_slug: str,
+        *,
+        responder: Responder,
+        transport: httpx.BaseTransport | None = None,
+    ) -> None:
+        super().__init__(base_url, agent_slug, transport=transport)
+        self.responder = responder
+
+    def ask(self, prompt_text: str, *, token: str, timeout_s: float) -> dict[str, Any]:
+        deadline = time.monotonic() + timeout_s
+        with httpx.Client(
+            base_url=self.base_url,
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=timeout_s + 10.0,
+            transport=self._transport,
+        ) as client:
+            created = client.post(f"/api/v1/agents/{self.agent_slug}/sessions", json={})
+            if created.status_code != 201:
+                raise ArmExecutionError(f"POST /sessions -> {created.status_code}: {created.text[:500]}")
+            session_id = str(created.json()["session_id"])
+            raw: dict[str, Any] = {"session_id": session_id, "questions": [], "replies": []}
+            answer = ""
+            path = f"/api/v1/sessions/{session_id}/messages"
+            with client.stream("POST", path, json={"input": prompt_text, "interactive": True}) as resp:
+                if resp.status_code != 200:
+                    raise ArmExecutionError(f"POST {path} -> {resp.status_code}: {resp.read()[:500]!r}")
+                for event in sse_events(resp.iter_lines()):
+                    kind = event.get("type")
+                    if kind == "TEXT_MESSAGE_END":
+                        answer = str(event.get("content") or answer)
+                    elif kind == "QUESTION_REQUEST":
+                        raw["questions"].append(event)
+                        raw["replies"].append(self._reply(client, session_id, event))
+                    elif kind == "RUN_ERROR":
+                        raise ArmExecutionError(f"session {session_id} run failed: {event.get('message')}")
+                    elif kind == "RUN_FINISHED":
+                        break
+                    if time.monotonic() >= deadline:
+                        raise AskTimeLimit(
+                            f"session {session_id} did not finish in {timeout_s:.0f}s",
+                            {"answer": answer, "raw": raw},
+                        )
+        return {"answer": answer, "raw": raw}
+
+    def _reply(self, client: httpx.Client, session_id: str, event: dict[str, Any]) -> dict[str, Any]:
+        questions = [q for q in event.get("questions") or [] if isinstance(q, dict)]
+        answers = self.responder(questions)
+        body: dict[str, Any] = {"answers": answers} if answers else {"dismissed": True}
+        path = f"/api/v1/sessions/{session_id}/questions/{event.get('request_id')}"
+        resp = client.post(path, json=body)
+        if resp.status_code != 202:
+            raise ArmExecutionError(f"POST {path} -> {resp.status_code}: {resp.text[:500]}")
+        return {"request_id": event.get("request_id"), **body, "outcome": resp.json().get("outcome")}
 
 
 class SlackSurface(AgentSurface):
