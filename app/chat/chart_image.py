@@ -49,16 +49,24 @@ def _text_width(text: str, size: float) -> float:
     return len(text) * size * CHAR_WIDTH
 
 
-def compact_number(value: float) -> str:
+def compact_number(value: float, precision: int = 3) -> str:
     magnitude = abs(value)
     for divisor, suffix in ((1e12, "T"), (1e9, "B"), (1e6, "M"), (1e3, "K")):
         if magnitude >= divisor:
             scaled = value / divisor
-            digits = f"{scaled:.3g}" if abs(scaled) < 100 else f"{scaled:.0f}"
+            digits = f"{scaled:.{precision}g}" if abs(scaled) < 10 ** precision else f"{scaled:.0f}"
             return f"{digits}{suffix}"
     if float(value).is_integer():
         return f"{value:,.0f}"
-    return f"{value:.3g}"
+    return f"{value:.{precision}g}"
+
+
+def tick_labels(ticks: list[float]) -> list[str]:
+    for precision in range(3, 10):
+        labels = [compact_number(t, precision) for t in ticks]
+        if len(set(labels)) == len(labels):
+            return labels
+    return [f"{t:,.6g}" for t in ticks]
 
 
 def _text(
@@ -155,7 +163,8 @@ def _line_svg(chart: Chart) -> str | None:
     if not filled:
         low -= span * 0.15
     ticks = [high - k * (high - low) / 3 for k in range(4)]
-    left = PAD + max(_text_width(compact_number(t), 13) for t in ticks) + 14
+    tick_text = tick_labels(ticks)
+    left = PAD + max(_text_width(t, 13) for t in tick_text) + 14
     xs = [left + i * (right - left) / (points - 1) for i in range(points)]
 
     def y_of(value: float) -> float:
@@ -165,7 +174,7 @@ def _line_svg(chart: Chart) -> str | None:
     for k in range(4):
         y = top + k * (bottom - top) / 3
         body.append(f'<line x1="{left}" x2="{right}" y1="{y:.1f}" y2="{y:.1f}" stroke="{GRID}"/>')
-        body.append(_text(PAD, y + 5, compact_number(ticks[k]), size=13, fill=MUTED))
+        body.append(_text(PAD, y + 5, tick_text[k], size=13, fill=MUTED))
     if multi:
         x = float(PAD)
         for i, s in enumerate(chart.series):
