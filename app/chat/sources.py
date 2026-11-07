@@ -297,6 +297,10 @@ def normalize_origin(raw: str | None) -> str | None:
     return _ORIGIN_ALIASES.get(key)
 
 
+def is_claim_line(text: str) -> bool:
+    return _CLAIM_HEAD_RE.match(text) is not None
+
+
 def _split_assumption(ref: str) -> tuple[str, str | None, str | None]:
     """``(statement, origin, why)`` out of one assumption line's body.
 
