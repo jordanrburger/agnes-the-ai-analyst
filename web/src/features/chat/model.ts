@@ -61,6 +61,8 @@ export type ApprovalDecision =
   | 'cancelled'
   | 'unattended'
 
+export type ApprovalChoice = 'allow' | 'allow_session' | 'deny'
+
 export type QuestionDecision = 'answered' | 'dismissed' | 'timeout' | 'unattended' | 'cancelled'
 
 export interface QuestionChoice {
@@ -86,7 +88,8 @@ export interface ApprovalCard {
   toolUseId?: string
   decision: ApprovalDecision | null
   sending: boolean
-  submitted?: 'allow' | 'deny'
+  submitted?: ApprovalChoice
+  sessionAllowed?: boolean
 }
 
 export interface QuestionCard {

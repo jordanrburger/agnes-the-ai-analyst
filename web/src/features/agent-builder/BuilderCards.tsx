@@ -37,7 +37,13 @@ export function BuilderCards({ question, approval, brand, onAnswer, onDecide }: 
           />
         </div>
       )}
-      {approval && <ApprovalDecisionView card={approval} brand={brand} onDecide={onDecide} />}
+      {approval && (
+        <ApprovalDecisionView
+          card={approval}
+          brand={brand}
+          onDecide={(decision) => onDecide(decision === 'deny' ? 'deny' : 'allow')}
+        />
+      )}
     </>
   )
 }
