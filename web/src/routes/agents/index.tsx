@@ -228,10 +228,12 @@ function AgentsRoute() {
   const paintGate = usePaintGate()
   const index = useQuery({ queryKey: QUERY_KEY, queryFn: client.index })
   const scheduleClient = useMemo(() => agentSchedulesApi(api), [api])
+  const simpleListPolling = bootstrap.switches?.simple_agents_list ? 30_000 : false
   const ownerSchedules = useQuery({
     queryKey: SCHEDULES_KEY,
     queryFn: scheduleClient.list,
     enabled: paintGate,
+    refetchInterval: simpleListPolling,
   })
   const templateQuery = useQuery({
     queryKey: ['agent-templates'],
@@ -369,9 +371,9 @@ function AgentsRoute() {
   const agnesPending = simpleList && conversations === undefined
   const runActivity = useMemo(
     () =>
-      new Map(
-        [...schedulesByAgent].flatMap(([agentId, rows]) =>
-          rows.flatMap((row) => (row.last_run_at ? [[agentId, row.last_run_at] as const] : [])),
+      latestActivity(
+        ...[...schedulesByAgent].flatMap(([agentId, rows]) =>
+          rows.flatMap((row) => (row.last_run_at ? [new Map([[agentId, row.last_run_at]])] : [])),
         ),
       ),
     [schedulesByAgent],
