@@ -2333,6 +2333,7 @@ class ScheduleRunOut(BaseModel):
     needs_attention: bool
     asks_owner: bool = False
     fix: RunFixOut | None = None
+    end_reason: EndReasonName | None = None
 
 
 class ConnectionIssueOut(BaseModel):
