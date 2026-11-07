@@ -1141,6 +1141,8 @@ def summarize_docstring(doc: str | None) -> tuple[str, bool]:
 # Shared by both MCP surfaces (HTTP foundation + CLI stdio) so a tool cannot be
 # titled two different ways depending on how you connected.
 TITLE_OVERRIDES: dict[str, str] = {
+    "connection_offer": "Show A Connection Card In Chat",
+    "connections_list": "List Connections For This Chat",
     "artifact_space_curate": "Update Space Organization",
     "artifact_space_map": "Read Space Map",
     "artifact_page_convert_media": "Update Inline Media Of An Artifact Page",

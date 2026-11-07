@@ -17,6 +17,16 @@ name, such as "Report Ranger". You can rename it later. The answer names the new
 with a link to its conversation, and the card below the answer opens the agent's page. A scheduled run, a delegated
 request or a shared conversation cannot create an agent.
 
+## Connecting a service from the chat
+
+When a job needs a service such as Gmail or a CRM, your agent can offer it in the
+chat. "Connect Gmail" signs you in with your own account and brings you back to the
+conversation, and the agent uses it right away; Undo on the card takes it back. If
+you are already signed in, the card offers "Use in" the agent instead. If an admin
+limited the service to other groups, "Ask an admin for access" sends your request to
+the admins' Inbox; you get a notice when they decide, and can connect it then. A
+service nobody has added to Agnes yet can only be added by an admin, in MCP sources.
+
 ## From Claude and the command line
 
 You can also create and change agents from Claude through your Agnes connector:

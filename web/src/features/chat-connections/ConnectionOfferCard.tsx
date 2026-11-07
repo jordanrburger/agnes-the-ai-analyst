@@ -55,7 +55,12 @@ export const ConnectionOfferCard = ({
   }
 
   const attach = () => run(() => client.attach(sourceId, card.session_id), () => setUndoable(true))
-  const undo = () => run(() => client.detach(sourceId, card.session_id), () => setUndoable(false))
+  const undo = () =>
+    run(async () => {
+      await client.detach(sourceId, card.session_id)
+      setUndoable(false)
+      return null
+    })
   const ask = () =>
     run(async () => {
       await client.requestAccess(sourceId, card.session_id)

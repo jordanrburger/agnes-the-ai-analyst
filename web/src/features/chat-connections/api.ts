@@ -20,8 +20,10 @@ export function chatConnectionsApi(api: ApiClient) {
       ),
     attach: (sourceId: string, sessionId: string): Promise<ConnectionCard> =>
       unwrap(api.PUT('/api/v1/chat-connections/{source_id}/agent', target(sourceId, sessionId))),
-    detach: (sourceId: string, sessionId: string): Promise<ConnectionCard> =>
-      unwrap(api.DELETE('/api/v1/chat-connections/{source_id}/agent', target(sourceId, sessionId))),
+    detach: async (sourceId: string, sessionId: string): Promise<null> => {
+      await unwrap(api.DELETE('/api/v1/chat-connections/{source_id}/agent', target(sourceId, sessionId)))
+      return null
+    },
     requestAccess: (sourceId: string, sessionId: string) =>
       unwrap(
         api.POST('/api/v1/connection-access-requests', {

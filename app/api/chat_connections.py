@@ -21,7 +21,7 @@ def _require_available() -> None:
         raise HTTPException(status_code=404, detail={"code": DISABLED_CODE})
 
 
-router = APIRouter(tags=["agents"], dependencies=[Depends(_require_available)])
+router = APIRouter(tags=["agents"])
 
 
 def _err(code: str, status: int) -> HTTPException:
@@ -94,6 +94,7 @@ def list_chat_connections(
     `attached` is true when the chat's agent already uses it. Called by the `connections_list` tool with the chat
     session's credential, or from the browser with `?session=<conversation id>`. Behind the `agent_chat_setup`
     switch (`404 agent_chat_setup_disabled`)."""
+    _require_available()
     context = _caller_context(request, session, user)
     is_admin = offers.is_admin(context.user)
     return {
@@ -118,6 +119,7 @@ def chat_connection_card(
     use it yet), `ready`, `request_access` (ask an admin), `requested`, or `not_registered` (no such service;
     `admin` says whether the person can add it at `href`). Called by the `connection_offer` tool and by the
     card itself in the browser with `?session=`."""
+    _require_available()
     if not source_id.strip() and not service.strip():
         raise _err("source_or_service_required", 422)
     context = _caller_context(request, session, user)
@@ -141,6 +143,7 @@ def attach_chat_connection(
     """Let the chat's agent use a connection the person can use, at once. The person's click on the card in their
     own browser; only the agent's owner (`403 not_agent_owner`), only a connection they may use (`403 not_granted`).
     Undo with DELETE on the same path."""
+    _require_available()
     context = _browser_context(session, user)
     if not context.owns_agent:
         raise _err("not_agent_owner", 403)
@@ -152,20 +155,20 @@ def attach_chat_connection(
     return offers.card(refreshed, _reachable_offer(refreshed, source_id), "")
 
 
-@router.delete("/api/v1/chat-connections/{source_id}/agent", response_model=ConnectionCard)
+@router.delete("/api/v1/chat-connections/{source_id}/agent", status_code=204)
 def detach_chat_connection(
     source_id: str,
     session: str,
     user: dict = Depends(require_session_token),
-) -> dict[str, Any]:
+) -> Response:
     """Undo of the PUT: the chat's agent stops using the connection. Owner only (`403 not_agent_owner`)."""
+    _require_available()
     context = _browser_context(session, user)
     if not context.owns_agent:
         raise _err("not_agent_owner", 403)
     _reachable_offer(context, source_id)
     offers.detach(context, source_id)
-    refreshed = offers.chat_context(session, context.user) or context
-    return offers.card(refreshed, _reachable_offer(refreshed, source_id), "")
+    return Response(status_code=204)
 
 
 class AccessRequestBody(BaseModel):
@@ -191,6 +194,7 @@ def create_connection_access_request(
     """Ask the admins for access to a registered connection the person may not use yet. Every admin gets an Inbox
     item to approve or decline; a repeat while one is pending returns it (`200`, `created: false`).
     `409 already_granted` when the person can already use it."""
+    _require_available()
     person = _person(str(user["id"]), str(user.get("email") or ""))
     session_id = body.session_id
     if session_id and offers.chat_context(session_id, person) is None:
@@ -245,6 +249,7 @@ def decide_connection_access_request(
     """Approve or decline a connection access request. Approve adds the person to the smallest group that gives
     them the connection (`409 no_group_grants_access` when no group does; give a group access in MCP sources
     first). The person gets an Inbox notice that links back to their chat. `404` when missing or already decided."""
+    _require_available()
     repo = connection_access_requests_repo()
     pending = repo.get(request_id)
     if pending is None or pending["status"] != "pending":

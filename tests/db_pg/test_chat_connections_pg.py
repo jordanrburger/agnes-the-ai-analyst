@@ -150,7 +150,8 @@ def test_signing_in_from_the_card_returns_to_the_chat_and_the_agent_uses_it(worl
     undo = world.client.delete(
         f"/api/v1/chat-connections/{SIGNED_IN}/agent", params={"session": session.id}, headers=owner
     )
-    assert undo.status_code == 200 and undo.json()["kind"] == "attach"
+    assert undo.status_code == 204
+    assert _card(world, session, source_id=SIGNED_IN)["kind"] == "attach"
     grantee = world.client.put(
         f"/api/v1/chat-connections/{SIGNED_IN}/agent", params={"session": session.id}, headers=_auth(world.grantee)
     )
