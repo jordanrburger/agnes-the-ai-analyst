@@ -19,17 +19,43 @@ export const cardOf = (message: ChatMessage): AnswerCardData | null =>
   message.streaming === true ? null : (message.sources?.card ?? null)
 
 const SENTENCE_END = /[.!?…]["')\]”’]*$/
+const EMPHASIS = /[*_~`]/
+const TRAILING = /["')\]”’.!?…*_~`]/
+
+const withoutEmphasis = (text: string): { plain: string; origin: number[] } =>
+  [...text].reduce(
+    (acc, char, index) =>
+      EMPHASIS.test(char)
+        ? acc
+        : { plain: acc.plain + char, origin: [...acc.origin, index] },
+    { plain: '', origin: [] as number[] },
+  )
+
+const stripTrailing = (text: string): string => {
+  let end = text.length
+  while (end > 0 && TRAILING.test(text[end - 1] ?? '')) end -= 1
+  return text.slice(0, end)
+}
 
 export const splitHeadline = (
   text: string,
   headline: string | null | undefined,
 ): HeadlineSplit | null => {
   const trimmed = text.trimStart()
-  const mark = headline?.trim()
-  if (!mark || !SENTENCE_END.test(mark) || !trimmed.startsWith(mark)) return null
-  const rest = trimmed.slice(mark.length)
-  if (rest !== '' && !/^\s/.test(rest)) return null
-  return { headline: mark, rest: rest.trim() }
+  const wanted = stripTrailing(withoutEmphasis(headline?.trim() ?? '').plain).trim()
+  if (!wanted) return null
+  const { plain, origin } = withoutEmphasis(trimmed)
+  if (!plain.startsWith(wanted)) return null
+  let end = (origin[wanted.length - 1] ?? -1) + 1
+  while (end < trimmed.length && TRAILING.test(trimmed[end] ?? '')) end += 1
+  const rest = trimmed.slice(end)
+  const atBoundary = rest === '' || /^\s/.test(rest)
+  const closesSentence =
+    rest === '' ||
+    /^[ \t]*\n/.test(rest) ||
+    SENTENCE_END.test(trimmed.slice(0, end).replace(/[*_~`]+$/, ''))
+  if (!atBoundary || !closesSentence) return null
+  return { headline: trimmed.slice(0, end), rest: rest.trim() }
 }
 
 const movementOf = (change: string): DeltaMovement => {

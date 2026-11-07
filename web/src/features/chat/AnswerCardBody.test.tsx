@@ -65,12 +65,24 @@ describe('AnswerCardBody', () => {
   it.each([
     null,
     'A sentence the answer does not start with.',
-    'Revenue was €4.82M in Q3 2026, up 6% on Q2',
+    'Revenue was €4.82M',
   ])('shows the whole answer once when the headline is %s', (headline) => {
     renderBody(ANSWER, headline)
 
     expect(screen.getAllByText(/Revenue was €4.82M in Q3 2026/)).toHaveLength(1)
     expect(screen.getByText('Wholesale fell')).toBeInTheDocument()
+  })
+
+  it.each([
+    ['Revenue was €4.82M in Q3 2026, up 6% on Q2', ANSWER],
+    ['There were **3 orders.**', 'There were **3 orders.**\n\n- Two were returned'],
+    ['There were 3 orders', 'There were 3 orders\n\n- Two were returned'],
+  ])('puts the tile after the headline %s', (headline, text) => {
+    renderBody(text, headline)
+
+    const tile = within(screen.getByRole('article')).getByText('€4.82M')
+    const first = screen.getByText(/^(Revenue was|There were)/)
+    expect(first.compareDocumentPosition(tile) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 })
 
