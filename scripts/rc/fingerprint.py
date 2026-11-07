@@ -23,7 +23,7 @@ VERSION_PATH = "/api/version"
 SETTINGS_PATH = "/api/admin/server-config/settings"
 UNCOMPARED_SETTING_KINDS = frozenset({"secret", "readonly"})
 IGNORED_KEYS = frozenset({"build_tag", "version"})
-NEVER_HASHED_LEAVES = frozenset({"project_id"})
+NEVER_HASHED_LEAVES = frozenset({"project_id", "base_url"})
 PER_INSTANCE_PATHS = (
     "data_apps.object_store.bucket",
     "data_apps.object_store.prefix",
@@ -33,7 +33,7 @@ PER_INSTANCE_PATHS = (
     "artifacts.object_store.endpoint_url",
     "artifacts.object_store.region",
     "artifacts.usage_telemetry.endpoint",
-    "ai.base_url",
+    "chat.kai_agent_url",
     "wallet.discovery_url",
     "mcp.oauth_redirect_uri_allowlist",
     "instance.privacy_policy_url",
@@ -84,7 +84,9 @@ def config_leaves(profile: Any, snapshot: Any) -> dict[str, str]:
         for path, value in effective.items():
             if path.rsplit(".", 1)[-1] in NEVER_HASHED_LEAVES or _under(path, PER_INSTANCE_PATHS):
                 continue
-            if _secret_shaped(path, value, snapshot.secret_patterns) or path in snapshot.omitted:
+            if _secret_shaped(path, value, snapshot.secret_patterns) or _holds_credential_url(value):
+                continue
+            if any(_under(omitted, (path,)) for omitted in snapshot.omitted):
                 continue
             leaves[path] = _digest(value)
     return leaves
@@ -99,7 +101,7 @@ def touched_sections(profile: Any) -> set[str]:
 
 
 def _under(path: str, prefixes: Sequence[str]) -> bool:
-    return any(path == prefix or path.startswith(prefix + ".") for prefix in prefixes)
+    return any(path == prefix or path.startswith((prefix + ".", prefix + "[")) for prefix in prefixes)
 
 
 def _holds_credential_url(value: Any) -> bool:

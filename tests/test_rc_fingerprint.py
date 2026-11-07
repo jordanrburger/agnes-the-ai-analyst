@@ -41,6 +41,7 @@ def _transport(
     flags: tuple[str, ...] = ("news",),
     merged: dict | None = None,
     settings: list[dict] | None = None,
+    omitted: tuple[str, ...] = (),
 ) -> httpx.MockTransport:
     def handler(request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -66,7 +67,7 @@ def _transport(
                 },
             )
         if path == "/api/admin/server-config/overlay":
-            return httpx.Response(200, json={"sections": overlay, "omitted_keys": []})
+            return httpx.Response(200, json={"sections": overlay, "omitted_keys": list(omitted)})
         if path == "/api/admin/groups":
             return httpx.Response(200, json=[])
         if path == "/api/admin/server-config/settings":
@@ -184,7 +185,9 @@ def test_compare_sees_a_configured_setting_the_section_projection_leaves_out(tmp
         out = tmp_path / f"{name}.json"
         merged = {**SYNCED, "data_apps": {"query_cache_seconds": 60}}
         settings = [refresh, row("data_apps.signing_key", None, kind="secret", secret_set=True), *rows]
-        transport = _transport(SYNCED, flags=("news", "future"), merged=merged, settings=settings)
+        transport = _transport(
+            SYNCED, flags=("news", "future"), merged=merged, settings=settings, omitted=("data_apps.scripts[0].html",)
+        )
         assert fp.main(["--out", str(out), "--profile", str(profile)], environ=ENV, transport=transport) == 0
         return out
 
@@ -197,7 +200,8 @@ def test_compare_sees_a_configured_setting_the_section_projection_leaves_out(tmp
         row("data_apps.object_store.bucket", "rc-qa-apps"),
         row("data_apps.callback", "https://user:one@hooks.example.com/x"),
         row("data_apps.project_id", "one"),
-        row("data_apps.targets", {"x": [{"project_id": "one", "size": 1}]}),
+        row("data_apps.targets", {"x": [{"project_id": "one", "base_url": "https://a", "size": 1}]}),
+        row("data_apps.scripts", [{"html": "one"}]),
     )
     captured = json.loads(base.read_text())["settings"]
     for hidden in (
@@ -205,6 +209,7 @@ def test_compare_sees_a_configured_setting_the_section_projection_leaves_out(tmp
         "data_apps.project_id",
         "data_apps.object_store.bucket",
         "data_apps.callback",
+        "data_apps.scripts",
     ):
         assert hidden not in captured
     same = capture(
@@ -216,7 +221,8 @@ def test_compare_sees_a_configured_setting_the_section_projection_leaves_out(tmp
         row("data_apps.callback", "https://user:two@hooks.example.com/x"),
         row("data_apps.only_new", 1),
         row("data_apps.project_id", "two"),
-        row("data_apps.targets", {"x": [{"project_id": "two", "size": 1}]}),
+        row("data_apps.targets", {"x": [{"project_id": "two", "base_url": "https://b", "size": 1}]}),
+        row("data_apps.scripts", [{"html": "two"}]),
     )
     assert fp.main(["compare", str(base), str(same)]) == fp.EXIT_EQUAL
     resized = capture("e", row(refresh, 30), row("data_apps.targets", {"x": [{"project_id": "one", "size": 2}]}))
