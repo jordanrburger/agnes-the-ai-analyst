@@ -676,7 +676,11 @@ async def _prepare_seat(manager: Any, turn: dict) -> str:
     renew = False
     if current is not None:
         previous = await asyncio.to_thread(repo.previous_turn_status, turn["thread_id"], before_turn_id=turn["id"])
-        if previous is not None and previous != "done" or int(thread["seat_epoch"]) != int(turn["context_epoch"]) or await _seat_over_token_budget(manager, current):
+        if previous is not None and previous != "done":
+            renew = True
+        elif int(thread["seat_epoch"]) != int(turn["context_epoch"]):
+            renew = True
+        elif await _seat_over_token_budget(manager, current):
             renew = True
         if renew:
             await manager.kill(current, reason="channel_seat_renewed")

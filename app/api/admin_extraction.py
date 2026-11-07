@@ -98,8 +98,8 @@ import re
 import threading
 import time
 from collections import deque
-from datetime import UTC, date, datetime, timedelta
-from typing import Any
+from datetime import date, datetime, timedelta, timezone
+from typing import Any, Deque, Dict, List, Optional, Tuple, Union
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
@@ -122,7 +122,7 @@ router = APIRouter(prefix="/api/admin/sharepoint", tags=["admin"])
 #: answers a different question (crash-recovery lease budget) that happens
 #: to share today's two kinds; a future addition there for lease-budget
 #: reasons alone must not silently start (or stop) appearing here too.
-_EXTRACTION_JOB_KINDS: tuple[str, ...] = ("corpus-extraction", "sharepoint-facts-extraction")
+_EXTRACTION_JOB_KINDS: Tuple[str, ...] = ("corpus-extraction", "sharepoint-facts-extraction")
 
 #: How far back the fleet endpoint's own in-memory rate sampler looks when
 #: deriving files/min. NOT read from stored history — ``extraction_runs``
@@ -144,7 +144,7 @@ _RATE_SAMPLES_CAP = 400
 #: a new run for the same connection starts its own series rather than
 #: inheriting the previous run's rate.
 _rate_samples_lock = threading.Lock()
-_rate_samples: dict[str, deque[tuple[float, int]]] = {}
+_rate_samples: Dict[str, "Deque[Tuple[float, int]]"] = {}
 
 
 #: Default for :func:`_stall_after_s` — how stale a ``running`` run's last
@@ -224,7 +224,7 @@ OUTCOME_PRECEDENCE = ("failed", "stalled", "interrupted", "done", "running")
 RESUMABLE_STOP_REASONS = frozenset({"timeout", "throttled", "stopped", "abandoned", "cancelled"})
 
 
-def _sharepoint_connection_or_404(connection_id: str) -> dict[str, Any]:
+def _sharepoint_connection_or_404(connection_id: str) -> Dict[str, Any]:
     """The connection row, or a 404 — resolved BEFORE any PG-only repo, so
     an unknown id is a 404 on every backend rather than a 501."""
     from src.repositories import source_connections_repo
@@ -235,27 +235,27 @@ def _sharepoint_connection_or_404(connection_id: str) -> dict[str, Any]:
     return row
 
 
-def _parse_ts(value: Any) -> datetime | None:
+def _parse_ts(value: Any) -> Optional[datetime]:
     if not value:
         return None
     if isinstance(value, datetime):
-        return value if value.tzinfo else value.replace(tzinfo=UTC)
+        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
     try:
         parsed = datetime.fromisoformat(str(value))
     except (TypeError, ValueError):
         return None
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
-def _age_s(value: Any, *, now: datetime | None = None) -> float | None:
+def _age_s(value: Any, *, now: Optional[datetime] = None) -> Optional[float]:
     parsed = _parse_ts(value)
     if parsed is None:
         return None
-    now = now or datetime.now(UTC)
+    now = now or datetime.now(timezone.utc)
     return round(max((now - parsed).total_seconds(), 0.0), 1)
 
 
-def _job_status(job_id: str | None) -> str | None:
+def _job_status(job_id: Optional[str]) -> Optional[str]:
     """This run's job status, when the run knows its job id.
 
     Best-effort by construction: a run triggered outside the worker (a test,
@@ -278,7 +278,7 @@ def _job_status(job_id: str | None) -> str | None:
     return str(job.get("status")) if job else None
 
 
-def _derived_outcome(run: dict[str, Any], *, now: datetime | None = None) -> dict[str, Any]:
+def _derived_outcome(run: Dict[str, Any], *, now: Optional[datetime] = None) -> Dict[str, Any]:
     """``{outcome, stored_status, stale_s, evidence}`` for one run row.
 
     The stored status is never overwritten in the database — a worker that
@@ -313,7 +313,7 @@ def _derived_outcome(run: dict[str, Any], *, now: datetime | None = None) -> dic
     return {"outcome": "running", "stored_status": stored, "stale_s": stale_s, "evidence": None}
 
 
-def _is_resumable(run: dict[str, Any], report: dict[str, Any]) -> bool:
+def _is_resumable(run: Dict[str, Any], report: Dict[str, Any]) -> bool:
     """Whether the next run demonstrably picks up where this one stopped.
 
     Derived here rather than in the template for the same reason liveness is:
@@ -332,7 +332,7 @@ def _is_resumable(run: dict[str, Any], report: dict[str, Any]) -> bool:
     return reason in RESUMABLE_STOP_REASONS
 
 
-def _crawl_backlog_counts(connection_id: str) -> dict[str, int]:
+def _crawl_backlog_counts(connection_id: str) -> Dict[str, int]:
     """``{"failed_items_count", "empty_items_count"}`` for this
     connection's ``crawl`` state — summed across BOTH the legacy blob
     (``SharepointStatePgRepository.backlog_counts``, still correct for a
@@ -359,7 +359,7 @@ def _crawl_backlog_counts(connection_id: str) -> dict[str, int]:
     }
 
 
-def _shard_expected_by_key(connection_id: str) -> dict[str, int]:
+def _shard_expected_by_key(connection_id: str) -> Dict[str, int]:
     """Every persisted shard's own ``expected`` (plan) document count, keyed
     by the SAME ``shard_key`` a child's own ``extraction_runs.shard_key``
     column carries (``connectors.sharepoint.crawler._run_shard_crawl_async``:
@@ -383,7 +383,7 @@ def _shard_expected_by_key(connection_id: str) -> dict[str, int]:
         logger.debug("shard rollup: could not read shard_plan state for %s: %s", connection_id, exc)
         return {}
     plan = state.get("shard_plan") or {}
-    out: dict[str, int] = {}
+    out: Dict[str, int] = {}
     for shard in plan.get("shards") or []:
         targets = shard.get("targets") or []
         key = ",".join(str(t.get("state_key")) for t in targets if t.get("state_key"))
@@ -393,12 +393,12 @@ def _shard_expected_by_key(connection_id: str) -> dict[str, int]:
 
 
 def _rollup_children(
-    parent: dict[str, Any],
-    children: list[dict[str, Any]],
+    parent: Dict[str, Any],
+    children: List[Dict[str, Any]],
     *,
-    expected_by_key: dict[str, int] | None = None,
-    now: datetime | None = None,
-) -> dict[str, Any]:
+    expected_by_key: Optional[Dict[str, int]] = None,
+    now: Optional[datetime] = None,
+) -> Dict[str, Any]:
     """The shard-aware additive keys a PARENT (planner) run's own
     projection gains once its CHILD rows are known (2026-09-03 auto-
     parallel-crawl design §4.7, plan Task 8): ``expected_documents``,
@@ -432,7 +432,7 @@ def _rollup_children(
     looking fresh.
     """
     expected_by_key = expected_by_key or {}
-    shards_out: list[dict[str, Any]] = []
+    shards_out: List[Dict[str, Any]] = []
     seen_documents = 0
     for index, child in enumerate(children, start=1):
         child_out = _run_out(child, now=now)
@@ -456,7 +456,7 @@ def _rollup_children(
             }
         )
 
-    expected_documents: int | None = None
+    expected_documents: Optional[int] = None
     if shards_out:
         knowns = [s["expected"] for s in shards_out]
         if all(v is not None for v in knowns):
@@ -474,68 +474,68 @@ class ExtractionRunOut(BaseModel):
 
     id: Any = None
     job_id: Any = None
-    phase: str | None = None
-    outcome: str | None = None
-    stored_status: str | None = None
-    stale_s: float | None = None
-    liveness_note: str | None = None
+    phase: Optional[str] = None
+    outcome: Optional[str] = None
+    stored_status: Optional[str] = None
+    stale_s: Optional[float] = None
+    liveness_note: Optional[str] = None
     started_at: Any = None
     finished_at: Any = None
     checkpoint_at: Any = None
-    duration_s: int | float | None = None
-    elapsed_s: int | float | None = None
+    duration_s: Optional[Union[int, float]] = None
+    elapsed_s: Optional[Union[int, float]] = None
     files_done: int = 0
     files_seen: int = 0
     enumeration_done: bool = False
-    new: int | float | None = None
-    changed: int | float | None = None
-    unchanged: int | float | None = None
-    renamed: int | float | None = None
-    deleted: int | float | None = None
-    bytes_downloaded: int | float | None = None
-    bytes_downloaded_human: str | None = None
-    http_429: int | float | None = None
-    throttle_wait_s: int | float | None = None
-    errors: int | float | None = None
-    skipped_unsupported: int | float | None = None
-    skipped_doomed: int | float | None = None
-    filtered_by_age: int | float | None = None
-    age_unknown: int | float | None = None
-    skips_total: int | float | None = None
-    skips_listed: int | float | None = None
-    oversize_files: int | float | None = None
-    error: str | None = None
-    interrupted_reason: str | None = None
-    resumable: bool | None = None
-    usage: dict[str, Any] = {}
-    activity: dict[str, Any] | None = None
-    facts_progress: dict[str, Any] | None = None
-    scan_ocr: dict[str, Any] | None = None
-    planning_progress: dict[str, Any] | None = None
+    new: Optional[Union[int, float]] = None
+    changed: Optional[Union[int, float]] = None
+    unchanged: Optional[Union[int, float]] = None
+    renamed: Optional[Union[int, float]] = None
+    deleted: Optional[Union[int, float]] = None
+    bytes_downloaded: Optional[Union[int, float]] = None
+    bytes_downloaded_human: Optional[str] = None
+    http_429: Optional[Union[int, float]] = None
+    throttle_wait_s: Optional[Union[int, float]] = None
+    errors: Optional[Union[int, float]] = None
+    skipped_unsupported: Optional[Union[int, float]] = None
+    skipped_doomed: Optional[Union[int, float]] = None
+    filtered_by_age: Optional[Union[int, float]] = None
+    age_unknown: Optional[Union[int, float]] = None
+    skips_total: Optional[Union[int, float]] = None
+    skips_listed: Optional[Union[int, float]] = None
+    oversize_files: Optional[Union[int, float]] = None
+    error: Optional[str] = None
+    interrupted_reason: Optional[str] = None
+    resumable: Optional[bool] = None
+    usage: Dict[str, Any] = {}
+    activity: Optional[Dict[str, Any]] = None
+    facts_progress: Optional[Dict[str, Any]] = None
+    scan_ocr: Optional[Dict[str, Any]] = None
+    planning_progress: Optional[Dict[str, Any]] = None
     mode: str
-    shards_total: int | None = None
-    shards_done: int | None = None
-    expected_documents: int | float | None = None
-    seen_documents: int | float | None = None
-    shards: list[dict[str, Any]] | None = None
+    shards_total: Optional[int] = None
+    shards_done: Optional[int] = None
+    expected_documents: Optional[Union[int, float]] = None
+    seen_documents: Optional[Union[int, float]] = None
+    shards: Optional[List[Dict[str, Any]]] = None
 
 
 class ExtractionRunDetailOut(ExtractionRunOut):
-    report: dict[str, Any] = {}
-    progress: dict[str, Any] = {}
-    skips: dict[str, Any] = {}
+    report: Dict[str, Any] = {}
+    progress: Dict[str, Any] = {}
+    skips: Dict[str, Any] = {}
 
 
 class ExtractionRunsResponse(BaseModel):
     connection_id: str
-    runs: list[ExtractionRunOut]
+    runs: List[ExtractionRunOut]
     total: int
     as_of: str
 
 
 class FleetExtractionRunsResponse(BaseModel):
-    connections: list[dict[str, Any]]
-    totals: dict[str, Any]
+    connections: List[Dict[str, Any]]
+    totals: Dict[str, Any]
     llm_usage_totals: Any = None
     jobs: Any = None
     as_of: str
@@ -544,19 +544,19 @@ class FleetExtractionRunsResponse(BaseModel):
 
 class ExtractionBreakdownResponse(BaseModel):
     connection_id: str
-    window: dict[str, str | None]
-    runs: dict[str, Any]
-    scalars: dict[str, Any]
-    failures: dict[str, Any]
-    skips: dict[str, Any]
-    by_extension: list[dict[str, Any]]
-    reconciliation: dict[str, Any]
+    window: Dict[str, Optional[str]]
+    runs: Dict[str, Any]
+    scalars: Dict[str, Any]
+    failures: Dict[str, Any]
+    skips: Dict[str, Any]
+    by_extension: List[Dict[str, Any]]
+    reconciliation: Dict[str, Any]
     as_of: str
 
 
 def _run_out(
-    run: dict[str, Any], *, now: datetime | None = None, children: list[dict[str, Any]] | None = None
-) -> dict[str, Any]:
+    run: Dict[str, Any], *, now: Optional[datetime] = None, children: Optional[List[Dict[str, Any]]] = None
+) -> Dict[str, Any]:
     """One run, in the shape both the history drawer and the status endpoint
     render. Absolute counters only — no fraction, no percentage, no ETA.
 
@@ -713,7 +713,7 @@ def _run_out(
 # ---------------------------------------------------------------------------
 
 
-def _files_per_min(run: dict[str, Any]) -> float | None:
+def _files_per_min(run: Dict[str, Any]) -> Optional[float]:
     """Files/min over :data:`_RATE_WINDOW_S`, derived from consecutive
     checkpoints THIS PROCESS has observed for this run.
 
@@ -760,7 +760,7 @@ def _files_per_min(run: dict[str, Any]) -> float | None:
     return round(files_done / elapsed_min, 2)
 
 
-def _run_total_cost_usd(run: dict[str, Any] | None) -> float:
+def _run_total_cost_usd(run: Optional[Dict[str, Any]]) -> float:
     """Every stage's own priced cost, summed, for the CRAWL RUN's own
     inline ``usage`` block only. ``usage`` is keyed by stage (``ner`` /
     ``ocr`` / ``facts``), each carrying its OWN ``estimated_cost_usd`` (see
@@ -801,7 +801,7 @@ def _run_total_cost_usd(run: dict[str, Any] | None) -> float:
 #: .llm_usage_rollup_by_corpus_ids`'s own return shape, which this mirrors)
 #: — a connection with no attributable ``graph_ingest_runs`` spend at all.
 #: Never mutated in place; each use makes its own copy.
-_NO_FACTS_INGEST_USAGE: dict[str, Any] = {
+_NO_FACTS_INGEST_USAGE: Dict[str, Any] = {
     "runs_with_usage": 0,
     "input_tokens": 0,
     "output_tokens": 0,
@@ -838,7 +838,7 @@ _NO_FACTS_INGEST_USAGE: dict[str, Any] = {
 _PUBLIC_FACTS_INGEST_USAGE_FIELDS = tuple(k for k in _NO_FACTS_INGEST_USAGE if k != "runs")
 
 
-def _public_facts_ingest_usage(usage: dict[str, Any] | None) -> dict[str, Any]:
+def _public_facts_ingest_usage(usage: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """The CLIENT-facing projection of a per-connection facts-ingest-ledger
     entry — every aggregate field, never the internal ``runs`` id/cost
     list (see :data:`_PUBLIC_FACTS_INGEST_USAGE_FIELDS`'s own docstring for
@@ -854,7 +854,7 @@ def _public_facts_ingest_usage(usage: dict[str, Any] | None) -> dict[str, Any]:
 #: facts phase (or has no run at all) renders every field ``None``, never
 #: ``0``: "0 documents done" and "the facts phase hasn't started" are
 #: different claims, and this surface never blurs them.
-_EMPTY_FLEET_FACTS: dict[str, Any] = {
+_EMPTY_FLEET_FACTS: Dict[str, Any] = {
     "phase_active": False,
     "docs_done": None,
     "docs_total": None,
@@ -913,7 +913,7 @@ _EMPTY_FLEET_FACTS: dict[str, Any] = {
 }
 
 
-def _active_provider_limit_conditions() -> list[dict[str, Any]]:
+def _active_provider_limit_conditions() -> List[Dict[str, Any]]:
     try:
         from connectors.sharepoint.facts_extraction import (
             active_provider_limit_conditions,
@@ -925,7 +925,7 @@ def _active_provider_limit_conditions() -> list[dict[str, Any]]:
         return []
 
 
-def _matching_provider_limit_condition(connection: dict[str, Any]) -> dict[str, Any] | None:
+def _matching_provider_limit_condition(connection: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """The active ``provider_limit`` condition (if any) matching
     ``connection``'s own RESOLVED facts provider — the per-connection
     counterpart of ``_active_provider_limit_conditions``' fleet-wide list,
@@ -945,13 +945,13 @@ def _matching_provider_limit_condition(connection: dict[str, Any]) -> dict[str, 
 
 
 def _fleet_facts(
-    run: dict[str, Any] | None,
+    run: Optional[Dict[str, Any]],
     connection_id: str,
     *,
-    connection: dict[str, Any] | None = None,
-    provider_limit: dict[str, Any] | None = None,
-    facts_ingest_usage: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+    connection: Optional[Dict[str, Any]] = None,
+    provider_limit: Optional[Dict[str, Any]] = None,
+    facts_ingest_usage: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
     """The facts stage's own numbers for one connection's latest run — read
     off the SAME row the crawl side already reads, never a second
     per-connection query or a re-read of the per-document idempotency state
@@ -1059,7 +1059,7 @@ def _fleet_facts(
     return out
 
 
-def _crawl_run_models(run: dict[str, Any] | None) -> list[str]:
+def _crawl_run_models(run: Optional[Dict[str, Any]]) -> List[str]:
     """Model name(s) the crawl run's own inline ``usage`` stages actually
     ran on — each stage dict names its own model
     (``connectors.sharepoint.facts_extraction._Report.render``'s
@@ -1073,7 +1073,7 @@ def _crawl_run_models(run: dict[str, Any] | None) -> list[str]:
     return sorted(names)
 
 
-def _fleet_row_cost(run: dict[str, Any] | None, facts_ingest_usage: dict[str, Any]) -> dict[str, Any]:
+def _fleet_row_cost(run: Optional[Dict[str, Any]], facts_ingest_usage: Dict[str, Any]) -> Dict[str, Any]:
     """Combine the crawl run's own inline cost (:func:`_run_total_cost_usd`)
     with this connection's attributable slice of ``graph_ingest_runs``
     (``facts_ingest_usage`` — one entry of :meth:`~src.repositories.
@@ -1371,8 +1371,8 @@ def fleet_extraction_runs(
     # scope. The page TOTAL below is scoped separately (only run ids a
     # RENDERED row actually carries), since `totals` is documented as
     # "this page's own per-page aggregate".
-    run_owner_connections: dict[str, list[str]] = {}
-    unique_facts_run_cost_by_id: dict[str, float | None] = {}
+    run_owner_connections: Dict[str, List[str]] = {}
+    unique_facts_run_cost_by_id: Dict[str, Optional[float]] = {}
     for _cid, _usage in facts_usage_by_connection.items():
         for _run_entry in _usage.get("runs") or []:
             _run_id = str(_run_entry.get("id"))
@@ -1386,14 +1386,14 @@ def fleet_extraction_runs(
     # shows, matching `crawl_cost_total`'s own scoping.
     rendered_facts_run_ids: set = set()
 
-    now = datetime.now(UTC)
-    rows: list[dict[str, Any]] = []
+    now = datetime.now(timezone.utc)
+    rows: List[Dict[str, Any]] = []
     # Every row's own crawl-run cost, accumulated as the page total's OTHER
     # half — never shared between connections (one `extraction_runs` row
     # belongs to exactly one connection), so a plain per-row sum is
     # correct for this half, unlike the ledger half above.
     crawl_cost_total = 0.0
-    totals: dict[str, Any] = {
+    totals: Dict[str, Any] = {
         "connections": 0,
         "active": 0,
         "stuck": 0,
@@ -1462,7 +1462,7 @@ def fleet_extraction_runs(
         rendered_facts_run_ids |= row_run_ids
         row_shared_run_ids = row_run_ids & shared_facts_run_ids
         cost_shared = row_cost["cost_status"] == "priced" and bool(row_shared_run_ids)
-        cost_shared_with: list[str] = []
+        cost_shared_with: List[str] = []
         if cost_shared:
             other_connection_ids: set = set()
             for shared_run_id in row_shared_run_ids:
@@ -1737,7 +1737,7 @@ def cancel_extraction_run(
     # Any top-level run: a planner still enqueueing has no `shards_total`
     # yet but may already have children (its own enqueue loop also fences
     # on this row's status and sweeps what it created after the cancel).
-    shard_counts: dict[str, int] = {"jobs_cancelled": 0, "jobs_failed": 0, "child_runs_closed": 0}
+    shard_counts: Dict[str, int] = {"jobs_cancelled": 0, "jobs_failed": 0, "child_runs_closed": 0}
     if connection_id and not run.get("parent_run_id"):
         from connectors.sharepoint.crawler import cancel_shard_children
 
@@ -1802,7 +1802,7 @@ _CRAWL_JOB_KIND = "corpus-extraction"
 _CRAWL_JOB_LIVE_STATUSES = ("running", "queued")
 
 
-def _iso_or_none(value: Any) -> str | None:
+def _iso_or_none(value: Any) -> Optional[str]:
     if value is None:
         return None
     if hasattr(value, "isoformat"):
@@ -1810,7 +1810,7 @@ def _iso_or_none(value: Any) -> str | None:
     return str(value)
 
 
-def _facts_job_in_flight(connection_id: str) -> dict[str, Any] | None:
+def _facts_job_in_flight(connection_id: str) -> Optional[Dict[str, Any]]:
     """The queued-or-running ``sharepoint-facts-extraction`` job for this
     connection, projected to ``{id, status, created_at, started_at}`` — or
     ``None`` when there is none.
@@ -1852,7 +1852,7 @@ def _facts_job_in_flight(connection_id: str) -> dict[str, Any] | None:
     return None
 
 
-def _crawl_job_in_flight(connection_id: str) -> dict[str, Any] | None:
+def _crawl_job_in_flight(connection_id: str) -> Optional[Dict[str, Any]]:
     """The queued-or-running ``corpus-extraction`` job for this connection,
     projected to ``{id, status, created_at, started_at}`` — or ``None`` when
     there is none. Mirrors :func:`_facts_job_in_flight` exactly, for the
@@ -1899,8 +1899,8 @@ def _crawl_job_in_flight(connection_id: str) -> dict[str, Any] | None:
 #: live while collapsing the redundant polls that made this a hot path.
 _FACTS_PENDING_CACHE_TTL_S = 30
 _facts_pending_cache_lock = threading.Lock()
-_facts_pending_cache: dict[str, tuple[float, int]] = {}
-_facts_older_version_cache: dict[str, tuple[float, int]] = {}
+_facts_pending_cache: Dict[str, Tuple[float, int]] = {}
+_facts_older_version_cache: Dict[str, Tuple[float, int]] = {}
 
 
 def _facts_pending_documents(connection_id: str) -> int:
@@ -1950,7 +1950,7 @@ def _facts_older_version_documents(connection_id: str) -> int:
     return value
 
 
-def _facts_stop(connection_id: str, pending: int) -> dict[str, Any] | None:
+def _facts_stop(connection_id: str, pending: int) -> Optional[Dict[str, Any]]:
     from connectors.sharepoint.facts_extraction import load_state
 
     stop = load_state(connection_id).get("facts_last_stop")
@@ -1959,7 +1959,7 @@ def _facts_stop(connection_id: str, pending: int) -> dict[str, Any] | None:
     return {"reason": stop["reason"], "limit": stop.get("limit"), "at": stop.get("at"), "documents_left": pending}
 
 
-def _facts_pass_skipped(connection_id: str, pending: int) -> dict[str, Any] | None:
+def _facts_pass_skipped(connection_id: str, pending: int) -> Optional[Dict[str, Any]]:
     from connectors.sharepoint.facts_pass_limits import FACTS_PASS_SKIPPED_KEY
     from src.repositories import source_connections_repo
 
@@ -1970,13 +1970,13 @@ def _facts_pass_skipped(connection_id: str, pending: int) -> dict[str, Any] | No
     return skipped if isinstance(skipped, dict) else None
 
 
-def _facts_spend_cap() -> dict[str, Any]:
+def _facts_spend_cap() -> Dict[str, Any]:
     from connectors.sharepoint.facts_pass_limits import facts_spend_cap_state
 
     return facts_spend_cap_state()
 
 
-def _facts_jobs_in_flight(connection_id: str) -> list[dict[str, Any]]:
+def _facts_jobs_in_flight(connection_id: str) -> List[Dict[str, Any]]:
     """Every queued/running ``sharepoint-facts-extraction`` job for this
     connection — ANY partition of a fanned-out pass (TCRD-296 gap #67), or
     the single legacy job — each projected like :func:`_facts_job_in_flight`
@@ -1996,7 +1996,7 @@ def _facts_jobs_in_flight(connection_id: str) -> list[dict[str, Any]]:
     from src.repositories import jobs_repo
 
     repo = jobs_repo()
-    out: list[dict[str, Any]] = []
+    out: List[Dict[str, Any]] = []
     for status in _FACTS_JOB_LIVE_STATUSES:
         for job in repo.list(status=status, kind=_FACTS_JOB_KIND, limit=200):
             payload = job.get("payload_json") or {}
@@ -2026,7 +2026,7 @@ def _facts_jobs_in_flight(connection_id: str) -> list[dict[str, Any]]:
 _FACTS_THROUGHPUT_WINDOW_MINUTES = 10
 
 
-def _facts_throughput_and_eta(connection: dict[str, Any], *, pending: int) -> dict[str, float | None]:
+def _facts_throughput_and_eta(connection: Dict[str, Any], *, pending: int) -> Dict[str, Optional[float]]:
     """``{"facts_docs_per_hour", "facts_eta_seconds"}`` — the fleet view's
     "3/4 passes running, 1,400 docs/h, ETA" line (TCRD-296 gap #67).
 
@@ -2057,7 +2057,7 @@ def _facts_throughput_and_eta(connection: dict[str, Any], *, pending: int) -> di
         corpus_ids = collection_ids_for(connection)
         if not corpus_ids:
             return {"facts_docs_per_hour": None, "facts_eta_seconds": None}
-        since = datetime.now(UTC) - timedelta(minutes=_FACTS_THROUGHPUT_WINDOW_MINUTES)
+        since = datetime.now(timezone.utc) - timedelta(minutes=_FACTS_THROUGHPUT_WINDOW_MINUTES)
         documents = graph_ingest_runs_repo().documents_done_since(corpus_ids, since)
     except Exception:  # noqa: BLE001 — observability, never load-bearing
         return {"facts_docs_per_hour": None, "facts_eta_seconds": None}
@@ -2068,7 +2068,7 @@ def _facts_throughput_and_eta(connection: dict[str, Any], *, pending: int) -> di
     return {"facts_docs_per_hour": round(docs_per_hour, 1), "facts_eta_seconds": eta_seconds}
 
 
-def _indexed_documents(connection: dict[str, Any]) -> int | None:
+def _indexed_documents(connection: Dict[str, Any]) -> Optional[int]:
     try:
         raw_scopes = (connection.get("config") or {}).get("scopes") or []
         if not isinstance(raw_scopes, list):
@@ -2085,7 +2085,7 @@ def _indexed_documents(connection: dict[str, Any]) -> int | None:
     return sum(by_status.get("indexed", 0) for by_status in counts.values())
 
 
-def _run_trigger(job: dict[str, Any] | None) -> str | None:
+def _run_trigger(job: Optional[Dict[str, Any]]) -> Optional[str]:
     if not job:
         return None
     payload = job.get("payload_json")
@@ -2104,8 +2104,8 @@ def _run_trigger(job: dict[str, Any] | None) -> str | None:
     return "crawl"
 
 
-def _run_triggers_by_job_id(job_ids: list[str]) -> dict[str, str | None]:
-    out: dict[str, str | None] = {}
+def _run_triggers_by_job_id(job_ids: List[str]) -> Dict[str, Optional[str]]:
+    out: Dict[str, Optional[str]] = {}
     try:
         from src.repositories import jobs_repo
 
@@ -2198,7 +2198,7 @@ def extraction_status(
     from src.repositories import extraction_runs_repo
 
     repo = extraction_runs_repo()
-    now = datetime.now(UTC)
+    now = datetime.now(timezone.utc)
     running = repo.get_running(connection_id)
     last_completed = repo.last_completed(connection_id)
     last_failed = None if running else repo.last_failed(connection_id)
@@ -2217,7 +2217,7 @@ def extraction_status(
     ]
     children_by_parent = repo.children_for(shard_parent_ids) if shard_parent_ids else {}
 
-    def _out(run: dict[str, Any] | None) -> dict[str, Any] | None:
+    def _out(run: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
         if run is None:
             return None
         children = children_by_parent.get(str(run["id"])) if run.get("shards_total") is not None else None
@@ -2301,7 +2301,7 @@ def extraction_status(
     }
 
 
-def _crawl_trigger_job_id_for_stop(connection_id: str) -> str | None:
+def _crawl_trigger_job_id_for_stop(connection_id: str) -> Optional[str]:
     """The id of this connection's in-flight (``queued`` or ``running``)
     ``corpus-extraction`` job, or ``None`` when there is none.
 
@@ -2382,7 +2382,7 @@ def request_extraction_stop(
     # own start-up clear — see `_crawl_trigger_job_id_for_stop`.
     stop_requested_at = request_stop(connection_id, job_id=_crawl_trigger_job_id_for_stop(connection_id))
 
-    note: str | None = None
+    note: Optional[str] = None
     try:
         from src.repositories import extraction_runs_repo
 
@@ -2417,34 +2417,34 @@ class FactsConfigPatch(BaseModel):
     #: body that omits the field entirely and one that sends `null` do the
     #: same thing (fall back to the instance-level default), which is the
     #: least surprising reading of "unset this".
-    retry_mode: str | None = None
+    retry_mode: Optional[str] = None
     #: `transport` is different: it is only touched when the field is PRESENT
     #: in the body (``model_fields_set``) — `"sync"`/`"batch"` sets the
     #: override, an explicit `null` clears it, and omitting it leaves it
     #: alone — so a caller setting only `retry_mode` cannot silently move a
     #: connection off the Batches API.
-    transport: str | None = None
+    transport: Optional[str] = None
     #: `provider` follows `transport`'s own PRESENT-in-body convention (never
     #: `retry_mode`'s always-touched one), for the same reason: a caller
     #: setting only `retry_mode` must not silently move a connection off (or
     #: onto) Vertex. `"inherit"`/`"anthropic"`/`"vertex"` sets the override,
     #: an explicit `null` clears it, omitting it leaves it alone.
-    provider: str | None = None
+    provider: Optional[str] = None
     #: `vertex_region` follows `transport`/`provider`'s own PRESENT-in-body
     #: convention: a lowercase-letters/digits/dash Vertex region (`"global"`
     #: allowed) sets the override, an explicit `null` clears it, omitting it
     #: leaves it alone. Only meaningful when the pass's resolved provider is
     #: `vertex` — harmless (accepted, stored, resolved, simply unused) on a
     #: connection pinned to (or inheriting) `anthropic`.
-    vertex_region: str | None = None
+    vertex_region: Optional[str] = None
     #: `cache_user_turn` follows the same PRESENT-in-body convention as
     #: `transport`/`provider`/`vertex_region`: `true`/`false` sets the
     #: override, an explicit `null` clears it, omitting it leaves it alone.
     #: Per-connection because its break-even is — the 1.25x cache write is
     #: paid per document and the 0.1x read only on a retried one, so it
     #: pays exactly on a connection whose own retry rate clears 27.8%.
-    cache_user_turn: bool | None = None
-    exclude_paths: list[str] | None = None
+    cache_user_turn: Optional[bool] = None
+    exclude_paths: Optional[List[str]] = None
 
 
 @router.patch("/connections/{connection_id}/extraction/facts-config")
@@ -2502,10 +2502,10 @@ def patch_extraction_facts_config(
         _VALID_RETRY_MODES,
         _VALID_TRANSPORTS,
         _region_looks_valid,
-        _resolve_run_transport,
         resolve_effective_provider,
         resolve_provider,
         resolve_retry_mode,
+        _resolve_run_transport,
         resolve_transport,
         resolve_user_turn_cache,
         resolve_vertex_region,
@@ -2570,7 +2570,7 @@ def patch_extraction_facts_config(
             )
 
     exclude_paths_given = "exclude_paths" in body.model_fields_set
-    exclude_paths_value: list[str] | None = None
+    exclude_paths_value: Optional[List[str]] = None
     if exclude_paths_given:
         from connectors.sharepoint.facts_exclusions import exclude_paths_enabled, normalize_exclude_paths
 
@@ -2680,7 +2680,7 @@ def patch_extraction_facts_config(
         },
     )
 
-    response: dict[str, Any] = {
+    response: Dict[str, Any] = {
         "connection_id": connection_id,
         "retry_mode": {"value": mode, "source": source},
         "transport": {"value": transport_value, "source": transport_source},
@@ -2721,22 +2721,22 @@ class FactsPruneExcludedResult(BaseModel):
     the ``done`` call, count excluded files left in place because a kept
     byte-identical copy relies on their claims."""
 
-    connection_id: str | None = None
+    connection_id: Optional[str] = None
     dry_run: bool
     patterns: int
     shared_collections_skipped: int = 0
-    files_excluded: int | None = None
-    files_with_claims: int | None = None
-    claims: int | None = None
-    files_kept_for_copy: int | None = None
-    claims_kept_for_copy: int | None = None
-    files_pruned: int | None = None
-    claims_deleted: int | None = None
-    more_files: bool | None = None
-    edges_swept: int | None = None
-    nodes_swept: int | None = None
-    sweep_skipped: bool | None = None
-    done: bool | None = None
+    files_excluded: Optional[int] = None
+    files_with_claims: Optional[int] = None
+    claims: Optional[int] = None
+    files_kept_for_copy: Optional[int] = None
+    claims_kept_for_copy: Optional[int] = None
+    files_pruned: Optional[int] = None
+    claims_deleted: Optional[int] = None
+    more_files: Optional[bool] = None
+    edges_swept: Optional[int] = None
+    nodes_swept: Optional[int] = None
+    sweep_skipped: Optional[bool] = None
+    done: Optional[bool] = None
 
 
 @router.post(
@@ -2747,7 +2747,7 @@ class FactsPruneExcludedResult(BaseModel):
 )
 def prune_excluded_facts(
     connection_id: str,
-    body: FactsPruneExcludedRequest | None = None,
+    body: Optional[FactsPruneExcludedRequest] = None,
     user: dict = Depends(require_admin),
 ):
     """Remove the fact-graph evidence of documents this connection's
@@ -2833,7 +2833,7 @@ class CrawlConfigPatch(BaseModel):
     #: `None` means BOTH "not provided" and "clear the override" — same
     #: reading as `FactsConfigPatch.retry_mode` above. An ISO `YYYY-MM-DD`
     #: string, validated below; anything else is a 400.
-    min_modified: str | None = None
+    min_modified: Optional[str] = None
     #: D.16 — this connection's own crawl cadence. UNLIKE `min_modified`
     #: above, "not provided" and "clear" are DIFFERENT here (checked via
     #: `model_fields_set`, the same discipline `FactsConfigPatch.transport`
@@ -2842,10 +2842,10 @@ class CrawlConfigPatch(BaseModel):
     #: versa — see the handler's own docstring. `None` (given explicitly)
     #: clears the override back to `CRAWL_SCHEDULE_INSTANCE`; omitted
     #: leaves it untouched.
-    schedule: str | None = None
+    schedule: Optional[str] = None
 
 
-def _crawl_schedule_next_run_at(connection: dict[str, Any], *, now: datetime) -> str | None:
+def _crawl_schedule_next_run_at(connection: Dict[str, Any], *, now: datetime) -> Optional[str]:
     from connectors.sharepoint.access.gates import all_drives_content_managed
     from connectors.sharepoint.crawler import CRAWL_SCHEDULE_INSTANCE, CRAWL_SCHEDULE_OFF, resolve_crawl_schedule
     from src.scheduler import next_due_at
@@ -2949,7 +2949,7 @@ def patch_extraction_crawl_config(
 
     cutoff, mm_source = resolve_min_modified(updated)
     schedule_value, schedule_source = resolve_crawl_schedule(updated)
-    next_run_at = _crawl_schedule_next_run_at(updated, now=datetime.now(UTC))
+    next_run_at = _crawl_schedule_next_run_at(updated, now=datetime.now(timezone.utc))
 
     # More than the fallback middleware can say (it never sees the body) —
     # same reasoning as the facts-config endpoint's own log_safe above.
@@ -2992,7 +2992,7 @@ def extraction_runs(
     from src.repositories import extraction_runs_repo
 
     repo = extraction_runs_repo()
-    now = datetime.now(UTC)
+    now = datetime.now(timezone.utc)
     rows = repo.list_for_connection(connection_id, limit=limit)
     parent_ids = [str(r["id"]) for r in rows if r.get("shards_total") is not None]
     children_by_parent = repo.children_for(parent_ids) if parent_ids else {}
@@ -3084,11 +3084,11 @@ def _config_row(
     label: str,
     config_keys: tuple,
     *,
-    env_var: str | None = None,
+    env_var: Optional[str] = None,
     default: Any = None,
     value: Any = _MISSING,
-    note: str | None = None,
-) -> dict[str, Any]:
+    note: Optional[str] = None,
+) -> Dict[str, Any]:
     """One row of the configuration read-out: its effective value, where
     that value came from, and whether an admin can change it here.
 
@@ -3169,7 +3169,7 @@ def _config_row(
     }
 
 
-def _ner_model_row() -> dict[str, Any]:
+def _ner_model_row() -> Dict[str, Any]:
     from app.instance_config import get_value
     from src.anonymization_ner import FALLBACK_MODEL
 
@@ -3197,7 +3197,7 @@ _DETECTOR_NOTES = {
 }
 
 
-def _detector_row() -> dict[str, Any]:
+def _detector_row() -> Dict[str, Any]:
     """The NER detector row, annotated for the value actually in force.
 
     Matching lowercases and strips, because the RUNTIME does
@@ -3228,7 +3228,7 @@ def _detector_row() -> dict[str, Any]:
     return row
 
 
-def _deterministic_tier_rows() -> list[dict[str, Any]]:
+def _deterministic_tier_rows() -> List[Dict[str, Any]]:
     """The deterministic identifier tiers and the operator's custom terms.
 
     These belong next to the detector row rather than in a page of their
@@ -3297,7 +3297,7 @@ def _deterministic_tier_rows() -> list[dict[str, Any]]:
     return [*rows, row]
 
 
-def _facts_provider_row(connection: dict[str, Any] | None) -> dict[str, Any]:
+def _facts_provider_row(connection: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """The facts-extraction provider row — the RESOLVED value
     (``connectors.sharepoint.facts_extraction.resolve_effective_provider``),
     not just the raw ``extraction.facts.provider`` setting: ``"inherit"``
@@ -3323,7 +3323,7 @@ def _facts_provider_row(connection: dict[str, Any] | None) -> dict[str, Any]:
     )
 
 
-def _facts_transport_row(connection: dict[str, Any] | None) -> dict[str, Any]:
+def _facts_transport_row(connection: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """The facts-extraction transport row — the RESOLVED value
     (``connectors.sharepoint.facts_extraction.resolve_transport``). Does NOT
     account for the provider-vertex-forces-sync fallback a live PASS applies
@@ -3346,7 +3346,7 @@ def _facts_transport_row(connection: dict[str, Any] | None) -> dict[str, Any]:
     )
 
 
-def _facts_vertex_region_row(connection: dict[str, Any] | None) -> dict[str, Any]:
+def _facts_vertex_region_row(connection: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """The facts-extraction Vertex region row — the RESOLVED value
     (``connectors.sharepoint.facts_extraction.resolve_vertex_region``), one
     level deeper than ``resolve_provider``/``resolve_transport``: a
@@ -3373,7 +3373,7 @@ def _facts_vertex_region_row(connection: dict[str, Any] | None) -> dict[str, Any
     )
 
 
-def _extraction_config_rows(connection: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+def _extraction_config_rows(connection: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
     """The effective ``extraction`` block, one row per leaf (design §6.2).
 
     ``extraction.producer.*`` is deliberately absent: the built-in pipeline
@@ -3482,9 +3482,9 @@ def extraction_config(
 
     cutoff, min_modified_source = resolve_min_modified(connection)
     schedule_value, schedule_source = resolve_crawl_schedule(connection)
-    now = datetime.now(UTC)
+    now = datetime.now(timezone.utc)
 
-    scopes: list[dict[str, Any]] = []
+    scopes: List[Dict[str, Any]] = []
     try:
         # Imported, never re-implemented: the wizard's step-3 preview and the
         # source card render this exact projection, so a fourth copy cannot
@@ -3545,10 +3545,10 @@ def extraction_config(
 #: a correctness issue. ``refresh=true`` bypasses AND repopulates the entry.
 _COMPLETENESS_CACHE_TTL_S = 600
 _completeness_cache_lock = threading.Lock()
-_completeness_cache: dict[tuple[str, str | None], tuple[float, dict[str, Any]]] = {}
+_completeness_cache: Dict[Tuple[str, Optional[str]], Tuple[float, Dict[str, Any]]] = {}
 
 
-def _completeness_cache_get(key: tuple[str, str | None]) -> dict[str, Any] | None:
+def _completeness_cache_get(key: Tuple[str, Optional[str]]) -> Optional[Dict[str, Any]]:
     with _completeness_cache_lock:
         entry = _completeness_cache.get(key)
     if entry is None:
@@ -3559,7 +3559,7 @@ def _completeness_cache_get(key: tuple[str, str | None]) -> dict[str, Any] | Non
     return payload
 
 
-def _completeness_cache_put(key: tuple[str, str | None], payload: dict[str, Any]) -> None:
+def _completeness_cache_put(key: Tuple[str, Optional[str]], payload: Dict[str, Any]) -> None:
     with _completeness_cache_lock:
         _completeness_cache[key] = (time.monotonic(), payload)
 
@@ -3586,7 +3586,7 @@ def _completeness_crawl_running(connection_id: str) -> bool:
 @router.get("/connections/{connection_id}/extraction/completeness")
 async def extraction_completeness(
     connection_id: str,
-    min_modified: str | None = None,
+    min_modified: Optional[str] = None,
     refresh: bool = False,
     _user: dict = Depends(require_admin),
 ):
@@ -3624,7 +3624,7 @@ async def extraction_completeness(
 
     _validate_min_modified(min_modified)
     if min_modified:
-        resolved_min_modified: str | None = min_modified
+        resolved_min_modified: Optional[str] = min_modified
         min_modified_source = "query"
     else:
         cutoff, min_modified_source = resolve_min_modified(connection)
@@ -3650,7 +3650,7 @@ async def extraction_completeness(
         "min_modified": {"value": resolved_min_modified, "source": min_modified_source},
         "cached": was_cached,
         "provisional": _completeness_crawl_running(connection_id),
-        "as_of": datetime.now(UTC).isoformat(),
+        "as_of": datetime.now(timezone.utc).isoformat(),
     }
 
 
@@ -3669,7 +3669,7 @@ async def extraction_completeness(
 #: report or progress`` (present in BOTH a finished run's report and a
 #: live/abandoned run's progress checkpoint) — reused here rather than
 #: re-deriving the same report-or-progress pick a second time.
-_BREAKDOWN_LIVE_FIELDS: tuple[str, ...] = (
+_BREAKDOWN_LIVE_FIELDS: Tuple[str, ...] = (
     "new",
     "changed",
     "unchanged",
@@ -3693,7 +3693,7 @@ _BREAKDOWN_LIVE_FIELDS: tuple[str, ...] = (
 #: own docstring on the interrupted-run trap) contributes NOTHING to these,
 #: never a lowball number silently averaged in. Read straight off
 #: ``report`` (not through ``_run_out``, which does not expose them).
-_BREAKDOWN_REPORT_ONLY_FIELDS: tuple[str, ...] = (
+_BREAKDOWN_REPORT_ONLY_FIELDS: Tuple[str, ...] = (
     "permission_skips",
     "excluded_subtree_skips",
     "requests",
@@ -3749,7 +3749,7 @@ def _extension_of_suffix(suffix: Any) -> str:
     return str(suffix or "").lower().lstrip(".")
 
 
-def _parse_window_bound(value: str | None, *, param: str) -> datetime | None:
+def _parse_window_bound(value: Optional[str], *, param: str) -> Optional[datetime]:
     """A ``since``/``until`` query param — ``None`` when absent, else a
     tz-aware ``datetime``. ``400 invalid_{param}`` on anything
     ``datetime.fromisoformat`` rejects (accepts both a bare ``YYYY-MM-DD``
@@ -3763,10 +3763,10 @@ def _parse_window_bound(value: str | None, *, param: str) -> datetime | None:
         parsed = datetime.fromisoformat(value)
     except ValueError:
         raise HTTPException(status_code=400, detail={"error": f"invalid_{param}"}) from None
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
-def _breakdown_scalars(runs: list[dict[str, Any]], *, now: datetime) -> dict[str, Any]:
+def _breakdown_scalars(runs: List[Dict[str, Any]], *, now: datetime) -> Dict[str, Any]:
     """The run-level reconciliation scalars, summed across every run in the
     window — the raw material for "seen reconciles to indexed with nothing
     unexplained in between".
@@ -3786,8 +3786,8 @@ def _breakdown_scalars(runs: list[dict[str, Any]], *, now: datetime) -> dict[str
     than one built from all 96, and this is what lets a caller tell them
     apart instead of reading one indistinguishable number.
     """
-    totals: dict[str, float] = {}
-    contributed: dict[str, int] = {}
+    totals: Dict[str, float] = {}
+    contributed: Dict[str, int] = {}
     runs_with_report = 0
     runs_progress_only = 0
 
@@ -3826,7 +3826,7 @@ def _breakdown_scalars(runs: list[dict[str, Any]], *, now: datetime) -> dict[str
     }
 
 
-def _breakdown_failures(runs: list[dict[str, Any]]) -> dict[str, Any]:
+def _breakdown_failures(runs: List[Dict[str, Any]]) -> Dict[str, Any]:
     """``report.failed_items`` across every run in the window, split into
     the "converted fine, produced no text" cohort
     (:data:`_EMPTY_TEXT_REASON_TYPE`) and everything else, the latter
@@ -3847,9 +3847,9 @@ def _breakdown_failures(runs: list[dict[str, Any]]) -> dict[str, Any]:
     undercount every other report-only figure.
     """
     empty_text_count = 0
-    empty_text_by_ext: dict[str, int] = {}
-    failed_by_ext: dict[str, int] = {}
-    reasons: dict[tuple[str, str], dict[str, Any]] = {}
+    empty_text_by_ext: Dict[str, int] = {}
+    failed_by_ext: Dict[str, int] = {}
+    reasons: Dict[Tuple[str, str], Dict[str, Any]] = {}
     listed = 0
     truncated = False
 
@@ -3898,11 +3898,11 @@ def _breakdown_failures(runs: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def _breakdown_by_extension(
-    corpus_counts: dict[str, dict[str, dict[str, int]]],
+    corpus_counts: Dict[str, Dict[str, Dict[str, int]]],
     *,
-    failed_by_ext: dict[str, int],
-    empty_text_by_ext: dict[str, int],
-) -> list[dict[str, Any]]:
+    failed_by_ext: Dict[str, int],
+    empty_text_by_ext: Dict[str, int],
+) -> List[Dict[str, Any]]:
     """One row per file extension — ``corpus_files.path``-derived (via
     :meth:`CorpusFilesRepository.extension_status_counts`, NEVER
     ``filename``/``file_type`` — see that method's own docstring for the
@@ -3924,7 +3924,7 @@ def _breakdown_by_extension(
     """
     _EMPTY_STATUS = {"count": 0, "bytes": 0}
     extensions = set(corpus_counts) | set(failed_by_ext) | set(empty_text_by_ext)
-    rows: list[dict[str, Any]] = []
+    rows: List[Dict[str, Any]] = []
     for ext in extensions:
         statuses = corpus_counts.get(ext, {})
         rows.append(
@@ -3958,8 +3958,8 @@ def _breakdown_by_extension(
 @router.get("/connections/{connection_id}/extraction/breakdown", response_model=ExtractionBreakdownResponse)
 def extraction_breakdown(
     connection_id: str,
-    since: str | None = Query(None, description="Only runs started on/after this ISO date/datetime"),
-    until: str | None = Query(None, description="Only runs started before this ISO date/datetime"),
+    since: Optional[str] = Query(None, description="Only runs started on/after this ISO date/datetime"),
+    until: Optional[str] = Query(None, description="Only runs started before this ISO date/datetime"),
     _user: dict = Depends(require_admin),
 ):
     """ "How many documents did we get, how many did we not, broken down by
@@ -4001,7 +4001,7 @@ def extraction_breakdown(
     from connectors.sharepoint.facts_extraction import collection_ids_for
     from src.repositories import corpus_files_repo, extraction_runs_repo
 
-    now = datetime.now(UTC)
+    now = datetime.now(timezone.utc)
     runs = extraction_runs_repo().list_full_for_connection(connection_id, since=since_dt, until=until_dt)
 
     scalars = _breakdown_scalars(runs, now=now)
@@ -4123,7 +4123,7 @@ class AnonymizationPreviewRequest(BaseModel):
     """
 
     text: str
-    detector: str | None = None
+    detector: Optional[str] = None
 
 
 def _preview_key() -> bytes:
@@ -4203,7 +4203,7 @@ def preview_anonymization(
     from src.anonymization import CustomTermError, anonymize_markdown
 
     detector: Any = None
-    usage: dict[str, Any] = {}
+    usage: Dict[str, Any] = {}
     llm: Any = None
     # An empty tuple in an `except` clause matches nothing, which is exactly
     # the semantics wanted on the regex path: the LLM module is not imported
@@ -4283,5 +4283,5 @@ def preview_anonymization(
         # `{}` for the regex tier means NO tokens were spent — a different
         # claim from "$0.00", the same distinction the run card draws.
         "usage": usage,
-        "as_of": datetime.now(UTC).isoformat(),
+        "as_of": datetime.now(timezone.utc).isoformat(),
     }

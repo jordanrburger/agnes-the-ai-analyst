@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
+from typing import Optional
 
 CHAT_SESSION_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 
@@ -42,31 +43,31 @@ class ChatSession:
     id: str
     user_email: str
     surface: Surface
-    slack_channel_id: str | None
-    slack_thread_ts: str | None
-    title: str | None
+    slack_channel_id: Optional[str]
+    slack_thread_ts: Optional[str]
+    title: Optional[str]
     started_at: datetime
-    last_message_at: datetime | None
+    last_message_at: Optional[datetime]
     message_count: int
     archived: bool
     is_co_session: bool = False
     ephemeral: bool = False
     # Sandbox lifecycle refs (pause/resume). Nullable; cleared on real kill.
     # NOTE: never index these columns — DuckDB 1.5.3 FK+index bug (src/db.py).
-    sandbox_id: str | None = None
-    runner_pid: int | None = None
-    sandbox_paused_at: datetime | None = None
+    sandbox_id: Optional[str] = None
+    runner_pid: Optional[int] = None
+    sandbox_paused_at: Optional[datetime] = None
     # Owning agent profile (v96 `agents` table). Nullable — pre-v96 rows and
     # any session created outside the default-agent attribution path (e.g.
     # co-session forks) have no agent_id. NOTE: never index this column —
     # same DuckDB 1.5.3 FK+index bug as the sandbox fields above.
-    agent_id: str | None = None
-    relay_protocol_version: int | None = None
+    agent_id: Optional[str] = None
+    relay_protocol_version: Optional[int] = None
     # When the user pinned this conversation in the history panel; None = not
     # pinned. A timestamp rather than a bool so pins order most-recent-first.
     # NOTE: never index this column — same DuckDB 1.5.3 FK+index bug as above,
     # and this one is UPDATEd on every pin/unpin (i.e. after messages exist).
-    pinned_at: datetime | None = None
+    pinned_at: Optional[datetime] = None
     #: The authoring profile this session was created with (`app.chat.profiles`)
     #: and what it is authoring — today the `agents.id` the agent builder is
     #: editing. A builder conversation belongs to the thing it builds, not to
@@ -74,16 +75,16 @@ class ChatSession:
     #: own again by (owner, profile, subject). Postgres-only under the A3
     #: ratchet — both read back None on the frozen DuckDB app-state backend,
     #: which degrades to the pre-0145 behaviour rather than failing.
-    profile: str | None = None
-    profile_subject_id: str | None = None
+    profile: Optional[str] = None
+    profile_subject_id: Optional[str] = None
     #: Track C7 delegation depth: 0 for an ordinary session, 1 for a session
     #: created as a delegate target (which may not delegate further). None
     #: means unknown — every row on the frozen DuckDB app-state backend (A3,
     #: no column) and a Postgres row that predates the column and could be a
     #: delegate child. ``ChatManager._delegation_depth_of`` treats unknown as
     #: "may not delegate" for an agent-API session, and as 0 otherwise.
-    delegation_depth: int | None = None
-    memory_off: bool | None = None
+    delegation_depth: Optional[int] = None
+    memory_off: Optional[bool] = None
     #: The server-owned binding of an `artifact-companion` conversation
     #: (0171): `{"artifact_id": <ref as given>, "version": int, "agent_id":
     #: <pin or None>}` — what every turn, spawn and resume of that session is
@@ -91,8 +92,8 @@ class ChatSession:
     #: every other session. Postgres-only under the A3 ratchet: the frozen
     #: DuckDB app-state backend refuses to create a session carrying one and
     #: reads None back for every row.
-    profile_context: dict | None = None
-    origin: str | None = None
+    profile_context: Optional[dict] = None
+    origin: Optional[str] = None
     private_since: datetime | None = None
     knowledge_repository_touched_at: datetime | None = None
     delegated_from: str | None = None
@@ -112,18 +113,18 @@ class ChatMessage:
     session_id: str
     role: str
     content: str
-    tool_calls: list[dict] | None
-    tokens_in: int | None
-    tokens_out: int | None
-    model: str | None
+    tool_calls: Optional[list[dict]]
+    tokens_in: Optional[int]
+    tokens_out: Optional[int]
+    model: Optional[str]
     created_at: datetime
-    sender_email: str | None = None
+    sender_email: Optional[str] = None
     #: The turn's ordered [{type:'text'|'tool', …}] shape — what keeps prose
     #: and tool calls interleaved across a reload, and what lets a replayed
     #: tool card show its real outcome (app/chat/message_parts.py). None on a
     #: row written before schema v123; `tool_calls` is its positionless
     #: projection and remains the fallback for those.
-    parts: list[dict] | None = None
+    parts: Optional[list[dict]] = None
     #: Prompt-cache halves of the turn's usage, recorded so a session's real
     #: cost can be MEASURED rather than modelled (src/llm_pricing.py prices
     #: all four token kinds). `tokens_in` counts UNCACHED input only, so
@@ -131,30 +132,30 @@ class ChatMessage:
     #: the fact. Postgres app-state only — the frozen DuckDB backend has no
     #: column for them (A3) and leaves them None, which the cost readout
     #: reports as unavailable rather than as zero.
-    cache_read_tokens: int | None = None
-    cache_creation_tokens: int | None = None
+    cache_read_tokens: Optional[int] = None
+    cache_creation_tokens: Optional[int] = None
     #: The chat turn that produced this row — the same id `usage_turns.
     #: turn_uuid` and `llm_calls.turn_id` carry (design 2026-09-08 §3.2,
     #: migration 0117). Postgres app-state only, same reasoning as the
     #: cache columns above: NULL on the frozen DuckDB backend, which drops
     #: the value on write.
-    turn_id: str | None = None
+    turn_id: Optional[str] = None
     #: The web client's own id for the submit this user row came from
     #: (``user_msg.client_msg_id``, migration 0133): what lets a tab that
     #: lost its socket mid-submit tell ITS row from another tab's identical
     #: prompt when it asks what landed (TEAG-126). Postgres app-state only,
     #: same reasoning as ``turn_id``; None for every row from a surface that
     #: has no such id (Slack, the agent API) and on the frozen DuckDB backend.
-    client_msg_id: str | None = None
+    client_msg_id: Optional[str] = None
 
     #: The turn's LLM latency, summed over its completions by the secret
     #: broker (app/chat/turn_usage.py): how many completions the turn made,
     #: their total wall time and their total time-to-first-byte. Postgres
     #: app-state only (migration 0117), same NULL-means-unrecorded rule as
     #: the prompt-cache columns above.
-    llm_calls: int | None = None
-    llm_duration_ms: int | None = None
-    llm_ttfb_ms: int | None = None
+    llm_calls: Optional[int] = None
+    llm_duration_ms: Optional[int] = None
+    llm_ttfb_ms: Optional[int] = None
 
 
 @dataclass
@@ -171,17 +172,17 @@ class SessionParticipant:
     user_email: str
     user_id: str
     role: str  # 'owner' | 'collaborator'
-    joined_at: datetime | None
-    left_at: datetime | None  # None = active
+    joined_at: Optional[datetime]
+    left_at: Optional[datetime]  # None = active
 
 
 @dataclass
 class UserWorkdir:
     user_email: str
-    last_init_at: datetime | None
-    marketplace_sha: str | None
-    initial_workspace_sha: str | None
-    agnes_version_at_init: str | None
+    last_init_at: Optional[datetime]
+    marketplace_sha: Optional[str]
+    initial_workspace_sha: Optional[str]
+    agnes_version_at_init: Optional[str]
 
 
 class DuplicateClientMessage(Exception):

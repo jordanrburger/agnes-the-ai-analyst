@@ -14,8 +14,8 @@ needs that didn't exist yet:
 from __future__ import annotations
 
 from collections import Counter
-from datetime import UTC, datetime, timedelta
-from typing import Any
+from datetime import datetime, timezone, timedelta
+from typing import Any, Optional
 
 import duckdb
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
@@ -25,6 +25,7 @@ from app.api.activity import _audit_read
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
 from app.auth.super_admin import audit_viewer_id, require_audit_log_access
+
 from src.repositories import (
     audit_repo,
     observability_views_repo,
@@ -35,7 +36,7 @@ router = APIRouter(prefix="/api/admin/observability", tags=["observability"])
 
 
 class FacetValueCount(BaseModel):
-    value: str | None = None
+    value: Optional[str] = None
     count: int
 
 
@@ -62,7 +63,7 @@ class ObservabilityKpisResponse(BaseModel):
     active_users: int
     errors: int
     error_rate: float
-    p95_duration_ms: int | None = None
+    p95_duration_ms: Optional[int] = None
     duration_coverage: float
 
 
@@ -82,7 +83,7 @@ class ObservabilityViewsResponse(BaseModel):
 
 
 def _window_since(since_minutes: int) -> datetime:
-    return datetime.now(UTC) - timedelta(minutes=since_minutes)
+    return datetime.now(timezone.utc) - timedelta(minutes=since_minutes)
 
 
 def _user_labels(user_ids: list[str]) -> dict[str, str]:
@@ -98,14 +99,14 @@ def _user_labels(user_ids: list[str]) -> dict[str, str]:
 @router.get("/facets", response_model=ObservabilityFacetsResponse)
 def facets(
     since_minutes: int = Query(default=1440, ge=1, le=43200),
-    user_id: str | None = None,
-    action_prefix: str | None = None,
-    resource_prefix: str | None = None,
-    result_pattern: str | None = None,
-    result_class: str | None = None,
-    q: str | None = None,
-    source: str | None = None,
-    trail: str | None = Query(
+    user_id: Optional[str] = None,
+    action_prefix: Optional[str] = None,
+    resource_prefix: Optional[str] = None,
+    result_pattern: Optional[str] = None,
+    result_class: Optional[str] = None,
+    q: Optional[str] = None,
+    source: Optional[str] = None,
+    trail: Optional[str] = Query(
         default=None,
         description="Narrow to one physical trail: audit | sync | llm | agent_scope. "
         "Unset covers the unified timeline across all four — same filter the timeline accepts.",
@@ -194,14 +195,14 @@ def facets(
 @router.get("/kpis", response_model=ObservabilityKpisResponse)
 def kpis(
     since_minutes: int = Query(default=1440, ge=1, le=43200),
-    user_id: str | None = None,
-    action_prefix: str | None = None,
-    resource_prefix: str | None = None,
-    result_pattern: str | None = None,
-    result_class: str | None = None,
-    q: str | None = None,
-    source: str | None = None,
-    trail: str | None = Query(
+    user_id: Optional[str] = None,
+    action_prefix: Optional[str] = None,
+    resource_prefix: Optional[str] = None,
+    result_pattern: Optional[str] = None,
+    result_class: Optional[str] = None,
+    q: Optional[str] = None,
+    source: Optional[str] = None,
+    trail: Optional[str] = Query(
         default=None,
         description="Narrow to one physical trail: audit | sync | llm | agent_scope. "
         "Unset covers the unified timeline across all four — same filter the timeline accepts.",

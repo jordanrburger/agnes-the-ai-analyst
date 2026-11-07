@@ -363,6 +363,6 @@ async def discover_tools(source_id: str, *, caller_user_id: str | None, actor_id
 async def discover_after_connect(source_id: str, user_id: str) -> Discovery:
     try:
         return await discover_tools(source_id, caller_user_id=user_id, actor_id=user_id)
-    except Exception:
+    except Exception:  # noqa: BLE001
         logger.exception("mcp member access discovery after connect failed for source=%s", source_id)
         return Discovery(attempted=True, error="discovery_failed")

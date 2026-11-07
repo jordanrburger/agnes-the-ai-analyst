@@ -6,6 +6,7 @@ import os
 import secrets
 import threading
 from pathlib import Path
+from typing import Optional
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +63,7 @@ def _overlay_vault_key(env_name: str) -> str:
     return f"{_OVERLAY_VAULT_PREFIX}{env_name}"
 
 
-def persist_overlay_token(env_name: str, value: str | None) -> None:
+def persist_overlay_token(env_name: str, value: Optional[str]) -> None:
     """Persist a secret env var so it survives restarts, and update ``os.environ``.
 
     Single shared helper for every code path that writes a secret this way
@@ -145,7 +146,7 @@ def remember_server_env() -> None:
         _SERVER_ENV.update(os.environ)
 
 
-def server_env_value(env_name: str) -> str | None:
+def server_env_value(env_name: str) -> Optional[str]:
     value = _SERVER_ENV.get(env_name, "")
     return value if value.strip() else None
 
@@ -196,7 +197,7 @@ def _write_overlay_file(overlay_path: Path, entries: dict[str, str]) -> None:
         pass
 
 
-def _persist_overlay_token_file(env_name: str, value: str | None) -> None:
+def _persist_overlay_token_file(env_name: str, value: Optional[str]) -> None:
     """Legacy file-backed path — see ``persist_overlay_token``."""
     overlay_path = _state_dir() / ".env_overlay"
 
@@ -222,7 +223,7 @@ def _drop_from_overlay_file(env_name: str) -> None:
         _write_overlay_file(overlay_path, existing)
 
 
-def _persist_overlay_token_vault(env_name: str, value: str | None) -> None:
+def _persist_overlay_token_vault(env_name: str, value: Optional[str]) -> None:
     """Vault-backed path — see ``persist_overlay_token``."""
     from src.repositories import system_secrets_repo
 
@@ -381,7 +382,6 @@ def _client_secret_fernet():
         if _fernet_cached is None:
             import base64
             import hashlib
-
             from cryptography.fernet import Fernet
 
             key_material = _load_or_generate("AGNES_OAUTH_ENC_KEY", ".oauth_enc_key")
@@ -390,7 +390,7 @@ def _client_secret_fernet():
     return _fernet_cached
 
 
-def encrypt_client_secret(raw: str | None) -> str | None:
+def encrypt_client_secret(raw: Optional[str]) -> Optional[str]:
     """Encrypt an OAuth client_secret for storage. Idempotent and total:
     returns ``None``/empty unchanged, and returns an already-encrypted value
     (``enc:v1:`` prefix) untouched so re-persisting a decrypted-then-stored
@@ -401,7 +401,7 @@ def encrypt_client_secret(raw: str | None) -> str | None:
     return _CLIENT_SECRET_ENC_PREFIX + token
 
 
-def decrypt_client_secret(stored: str | None) -> str | None:
+def decrypt_client_secret(stored: Optional[str]) -> Optional[str]:
     """Decrypt a stored client_secret back to the raw value.
 
     Legacy rows written before encryption (no ``enc:v1:`` prefix) are returned

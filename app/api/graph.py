@@ -51,7 +51,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
@@ -63,12 +63,12 @@ from src.audit_helpers import identity_for_audit, log_safe
 from src.graph_read_bounds import LibraryReadTimeoutMisconfigured, type_map_counts
 from src.repositories import audit_repo, corpus_file_sources_repo, graph_ingest_runs_repo, graph_repo
 from src.repositories.graph_pg import (
+    SubjectNotFound,
     GraphQueryTimeout,
     IngestBatchTooLarge,
     IngestDocumentExceedsClaimCap,
     IngestReservedStableId,
     IngestUnresolvedDocIds,
-    SubjectNotFound,
 )
 from src.sharepoint_access import graph_aggregate, turn_marks
 from src.sharepoint_access.admin_surface import (
@@ -100,9 +100,9 @@ class GraphTypeCount(BaseModel):
 
 
 class GraphTypeMapOut(BaseModel):
-    types: list[GraphTypeCount]
+    types: List[GraphTypeCount]
     total: int
-    edge_types: list[GraphTypeCount]
+    edge_types: List[GraphTypeCount]
 
 
 class GraphSearchRequest(BaseModel):
@@ -114,9 +114,9 @@ class GraphSearchRequest(BaseModel):
     # must 422, never be swallowed into a convincing wrong answer.
     model_config = ConfigDict(extra="forbid")
 
-    type: str | None = None
-    filters: dict[str, Any] | None = None
-    q: str | None = Field(default=None, max_length=200)
+    type: Optional[str] = None
+    filters: Optional[Dict[str, Any]] = None
+    q: Optional[str] = Field(default=None, max_length=200)
     limit: int = Field(default=20, ge=1, le=100)
     # TCRD-295: k newest readable claims inline per subject (0 = none).
     include_claims: int = Field(default=0, ge=0, le=3)
@@ -126,7 +126,7 @@ class GraphNeighborsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     subject_id: str
-    edge_types: list[str] | None = None
+    edge_types: Optional[List[str]] = None
     depth: int = Field(default=1, ge=1, le=2)
     fanout: int = Field(default=100, ge=1, le=100)
     limit: int = Field(default=500, ge=1, le=500)
@@ -144,12 +144,12 @@ class GraphEdgesRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     edge_type: str = Field(min_length=1, max_length=200)
-    src_type: str | None = Field(default=None, max_length=200)
-    dst_type: str | None = Field(default=None, max_length=200)
-    src_id: str | None = Field(default=None, max_length=200)
-    dst_id: str | None = Field(default=None, max_length=200)
+    src_type: Optional[str] = Field(default=None, max_length=200)
+    dst_type: Optional[str] = Field(default=None, max_length=200)
+    src_id: Optional[str] = Field(default=None, max_length=200)
+    dst_id: Optional[str] = Field(default=None, max_length=200)
     limit: int = Field(default=100, ge=1, le=100)
-    extend_edge_type: str | None = Field(default=None, max_length=200)
+    extend_edge_type: Optional[str] = Field(default=None, max_length=200)
     extend_from: str = Field(default="dst", pattern="^(src|dst)$")
     include_claims: int = Field(default=0, ge=0, le=3)
 
@@ -165,54 +165,54 @@ class GraphAggregateFilter(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     attribute: str = Field(min_length=1, max_length=200)
-    on: str | None = Field(default=None, pattern="^(node|src|dst|edge)$")
+    on: Optional[str] = Field(default=None, pattern="^(node|src|dst|edge)$")
     op: str = Field(pattern="^(eq|gt|gte|lt|lte)$")
     value: Any
-    period: GraphAggregatePeriod | None = None
+    period: Optional[GraphAggregatePeriod] = None
 
 
 class GraphAggregateGroupBy(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    attribute: str | None = Field(default=None, min_length=1, max_length=200)
-    on: str | None = Field(default=None, pattern="^(node|src|dst|edge)$")
-    period: GraphAggregatePeriod | None = None
-    node: str | None = Field(default=None, pattern="^(src|dst)$")
+    attribute: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    on: Optional[str] = Field(default=None, pattern="^(node|src|dst|edge)$")
+    period: Optional[GraphAggregatePeriod] = None
+    node: Optional[str] = Field(default=None, pattern="^(src|dst)$")
 
 
 class GraphAggregateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     metric: str = Field(pattern="^(count|sum|avg|median|min|max)$")
-    type: str | None = Field(default=None, max_length=200)
-    edge_type: str | None = Field(default=None, max_length=200)
-    src_type: str | None = Field(default=None, max_length=200)
-    dst_type: str | None = Field(default=None, max_length=200)
-    src_id: str | None = Field(default=None, max_length=200)
-    dst_id: str | None = Field(default=None, max_length=200)
-    of: str | None = Field(default=None, pattern="^(node|src|dst|edge)$")
-    attribute: str | None = Field(default=None, min_length=1, max_length=200)
-    divided_by: str | None = Field(default=None, min_length=1, max_length=200)
-    period: GraphAggregatePeriod | None = None
-    filters: list[GraphAggregateFilter] = Field(default_factory=list, max_length=graph_aggregate.MAX_FILTERS)
-    group_by: GraphAggregateGroupBy | None = None
+    type: Optional[str] = Field(default=None, max_length=200)
+    edge_type: Optional[str] = Field(default=None, max_length=200)
+    src_type: Optional[str] = Field(default=None, max_length=200)
+    dst_type: Optional[str] = Field(default=None, max_length=200)
+    src_id: Optional[str] = Field(default=None, max_length=200)
+    dst_id: Optional[str] = Field(default=None, max_length=200)
+    of: Optional[str] = Field(default=None, pattern="^(node|src|dst|edge)$")
+    attribute: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    divided_by: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    period: Optional[GraphAggregatePeriod] = None
+    filters: List[GraphAggregateFilter] = Field(default_factory=list, max_length=graph_aggregate.MAX_FILTERS)
+    group_by: Optional[GraphAggregateGroupBy] = None
     limit: int = Field(default=graph_aggregate.DEFAULT_PAGE, ge=1, le=graph_aggregate.MAX_PAGE)
-    rows_after: str | None = Field(default=None, max_length=2000)
-    groups_after: str | None = Field(default=None, max_length=2000)
+    rows_after: Optional[str] = Field(default=None, max_length=2000)
+    groups_after: Optional[str] = Field(default=None, max_length=2000)
 
 
 class GraphAggregateRow(BaseModel):
     id: str
-    value: int | float | str | None = None
-    group: str | None = None
-    src: str | None = None
-    dst: str | None = None
-    aliases: list[str] | None = None
+    value: Optional[int | float | str] = None
+    group: Optional[str] = None
+    src: Optional[str] = None
+    dst: Optional[str] = None
+    aliases: Optional[List[str]] = None
 
 
 class GraphAggregateGroup(BaseModel):
-    group: str | None = None
-    value: int | float | str | None = None
+    group: Optional[str] = None
+    value: Optional[int | float | str] = None
     counted: int
     conflicted: int
     unparsed: int
@@ -221,20 +221,20 @@ class GraphAggregateGroup(BaseModel):
 
 class GraphAggregateOut(BaseModel):
     metric: str
-    value: int | float | str | None = None
+    value: Optional[int | float | str] = None
     counted: int
     conflicted: int
     unparsed: int
     no_value: int
     exact_over: str
     scope_note: str
-    rows: list[GraphAggregateRow]
+    rows: List[GraphAggregateRow]
     rows_truncated: bool
-    next_rows_after: str | None = None
-    group_count: int | None = None
-    groups: list[GraphAggregateGroup] | None = None
-    groups_truncated: bool | None = None
-    next_groups_after: str | None = None
+    next_rows_after: Optional[str] = None
+    group_count: Optional[int] = None
+    groups: Optional[List[GraphAggregateGroup]] = None
+    groups_truncated: Optional[bool] = None
+    next_groups_after: Optional[str] = None
 
 
 DEFAULT_FACET_TYPES = ("client", "industry", "service_offering", "doc_type")
@@ -242,14 +242,14 @@ DEFAULT_FACET_TYPES = ("client", "industry", "service_offering", "doc_type")
 
 @router.get("/facets")
 def facts_facets(
-    types: str | None = Query(
+    types: Optional[str] = Query(
         default=None,
         description="Comma-separated fact types to facet on. Defaults to the Library's four.",
         max_length=200,
     ),
     limit_per_type: int = Query(default=50, ge=1, le=200),
     scope: ReadScope = Depends(get_read_scope),
-) -> dict[str, Any]:
+) -> Dict[str, Any]:
     """Filterable entity values per type, with a document count each — what
     the Library's filter menu offers instead of hand-entered tags.
 
@@ -280,7 +280,7 @@ def facts_facets(
 
 
 @router.get("/type-map", response_model=GraphTypeMapOut)
-def facts_type_map(scope: ReadScope = Depends(get_read_scope)) -> dict[str, Any]:
+def facts_type_map(scope: ReadScope = Depends(get_read_scope)) -> Dict[str, Any]:
     """Live counts per node type AND per edge (relationship) type over
     everything the caller can see — the head of the Library's Knowledge
     tab, where each node type is a way in, and the cheap primer to read
@@ -316,7 +316,7 @@ def facts_type_map(scope: ReadScope = Depends(get_read_scope)) -> dict[str, Any]
 @router.post("/search")
 def facts_search(
     body: GraphSearchRequest, user=Depends(get_current_user), scope: ReadScope = Depends(get_read_scope)
-) -> dict[str, Any]:
+) -> Dict[str, Any]:
     """Search typed subjects (facts) by ``type`` and attribute ``filters``.
 
     Visibility (spec §4/§5) is enforced entirely in the repository: a
@@ -373,7 +373,7 @@ def facts_search(
 @router.post("/neighbors")
 def facts_neighbors(
     body: GraphNeighborsRequest, user=Depends(get_current_user), scope: ReadScope = Depends(get_read_scope)
-) -> dict[str, Any]:
+) -> Dict[str, Any]:
     """Bounded graph traversal from one subject.
 
     An edge appears in the response only if it has its own readable claim
@@ -414,7 +414,7 @@ def facts_neighbors(
 @router.post("/edges")
 def facts_edges(
     body: GraphEdgesRequest, user=Depends(get_current_user), scope: ReadScope = Depends(get_read_scope)
-) -> dict[str, Any]:
+) -> Dict[str, Any]:
     """Up to ``limit`` (at most 100) visible edges of ONE type, with both
     endpoints as full subjects (TCRD-295); no paging and no total. The read
     the five primitives lacked: "which X relate to
@@ -469,7 +469,7 @@ def facts_edges(
 @router.post("/aggregate", response_model=GraphAggregateOut, response_model_exclude_unset=True)
 def facts_aggregate(
     body: GraphAggregateRequest, user=Depends(get_current_user), scope: ReadScope = Depends(get_read_scope)
-) -> dict[str, Any]:
+) -> Dict[str, Any]:
     """An exact number over what the caller can read, with the counts of what
     was left out and a page of the rows behind it. Same posture as
     :func:`facts_edges`: any authenticated caller, all of the gate in SQL
@@ -520,7 +520,7 @@ def facts_claims(
     ),
     user=Depends(get_current_user),
     scope: ReadScope = Depends(get_read_scope),
-) -> dict[str, Any]:
+) -> Dict[str, Any]:
     """The caller's readable evidence for one subject (fact or edge).
 
     Each entry carries the evidencing document's identity (``corpus_id``,
@@ -586,7 +586,7 @@ class GraphIngestAnonymizationReport(BaseModel):
     """
 
     declared: bool = False
-    scopes: dict[str, GraphIngestAnonymizationScope] = Field(default_factory=dict)
+    scopes: Dict[str, GraphIngestAnonymizationScope] = Field(default_factory=dict)
 
 
 class GraphIngestLlmUsage(BaseModel):
@@ -606,13 +606,13 @@ class GraphIngestLlmUsage(BaseModel):
     that produced a batch, not part of what makes two batches "the same".
     """
 
-    input_tokens: int | None = Field(default=None, ge=0)
-    output_tokens: int | None = Field(default=None, ge=0)
-    cache_read_input_tokens: int | None = Field(default=None, ge=0)
-    cache_creation_input_tokens: int | None = Field(default=None, ge=0)
-    models: list[str] | None = None
-    documents: int | None = Field(default=None, ge=0)
-    wall_seconds: float | None = Field(default=None, ge=0)
+    input_tokens: Optional[int] = Field(default=None, ge=0)
+    output_tokens: Optional[int] = Field(default=None, ge=0)
+    cache_read_input_tokens: Optional[int] = Field(default=None, ge=0)
+    cache_creation_input_tokens: Optional[int] = Field(default=None, ge=0)
+    models: Optional[List[str]] = None
+    documents: Optional[int] = Field(default=None, ge=0)
+    wall_seconds: Optional[float] = Field(default=None, ge=0)
 
 
 def _anonymize_marked_corpus_ids() -> set:
@@ -640,7 +640,7 @@ def _anonymize_marked_corpus_ids() -> set:
     return out
 
 
-def _refuse_undeclared_anonymize_marked_corpora(body: GraphIngestRequest) -> None:
+def _refuse_undeclared_anonymize_marked_corpora(body: "GraphIngestRequest") -> None:
     """Fail-closed gate (anonymize-fail-closed hardening): refuse a batch
     that carries a document for a corpus whose SharePoint scope is
     anonymize-marked unless THIS batch's own ``anonymization`` block
@@ -667,7 +667,7 @@ def _refuse_undeclared_anonymize_marked_corpora(body: GraphIngestRequest) -> Non
         return
     try:
         anonymize_marked = _anonymize_marked_corpus_ids()
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — fail closed, not open
         logger.exception(
             "facts.ingest: anonymize-mark lookup failed; refusing rather than risking a silent un-anonymized accept"
         )
@@ -699,7 +699,7 @@ def _refuse_undeclared_anonymize_marked_corpora(body: GraphIngestRequest) -> Non
         )
 
 
-def _batch_references_a_doc_id(body: GraphIngestRequest) -> bool:
+def _batch_references_a_doc_id(body: "GraphIngestRequest") -> bool:
     """True if anything in this batch would make ``ingest_batch`` resolve a
     ``doc_id`` — a ``full_documents`` entry (replace mode: it DELETES that
     document's existing claims) or any node/edge evidence naming one.
@@ -726,7 +726,7 @@ def _batch_references_a_doc_id(body: GraphIngestRequest) -> bool:
     return False
 
 
-def _refuse_source_acl_excluded_documents(body: GraphIngestRequest) -> None:
+def _refuse_source_acl_excluded_documents(body: "GraphIngestRequest") -> None:
     """MUST NOT enforcement (2026-08-31 plan, Task 5): a document under an
     excluded SharePoint subtree/file, or under another collection's active
     permission zone, is refused even when the producer's claims batch is
@@ -743,8 +743,8 @@ def _refuse_source_acl_excluded_documents(body: GraphIngestRequest) -> None:
     """
     from connectors.sharepoint.ingest_gate import source_acl_index_for_collection, source_acl_refusal
 
-    index_by_corpus: dict[str, Any] = {}
-    offenders: list[dict[str, Any]] = []
+    index_by_corpus: Dict[str, Any] = {}
+    offenders: List[Dict[str, Any]] = []
     for doc in body.documents or []:
         corpus_id = doc.get("corpus_id")
         if not corpus_id:
@@ -790,22 +790,22 @@ class GraphIngestRequest(BaseModel):
     ``_AUDIENCE_PATTERN`` by :func:`_validate_evidence_audience` before
     this batch ever reaches :meth:`GraphPgRepository.ingest_batch`."""
 
-    documents: list[dict[str, Any]] = Field(default_factory=list)
-    full_documents: list[str] = Field(default_factory=list)
-    nodes: list[dict[str, Any]] = Field(default_factory=list)
-    edges: list[dict[str, Any]] = Field(default_factory=list)
-    anonymization: GraphIngestAnonymizationReport | None = None
+    documents: List[Dict[str, Any]] = Field(default_factory=list)
+    full_documents: List[str] = Field(default_factory=list)
+    nodes: List[Dict[str, Any]] = Field(default_factory=list)
+    edges: List[Dict[str, Any]] = Field(default_factory=list)
+    anonymization: Optional[GraphIngestAnonymizationReport] = None
     #: OPTIONAL per-run LLM cost/usage tally (see GraphIngestLlmUsage) — rides
     #: into the persisted run report only (GET /api/graph/ingest-runs), never
     #: into the fingerprint/idempotency logic and never echoed on the direct
     #: ingest response, same treatment `anonymization` gets above.
-    llm_usage: GraphIngestLlmUsage | None = None
+    llm_usage: Optional[GraphIngestLlmUsage] = None
 
 
 _AUDIENCE_PATTERN = re.compile(r"^[a-z0-9_-]{1,64}$")
 
 
-def _validate_evidence_audience(body: GraphIngestRequest) -> None:
+def _validate_evidence_audience(body: "GraphIngestRequest") -> None:
     """Refuse the WHOLE batch (422, nothing written) if any ``nodes``/
     ``edges`` evidence item's ``audience`` fails ``_AUDIENCE_PATTERN``
     (Task 10, 2026-08-30 sharepoint-acl-mirroring plan; spec §4.2) — a
@@ -813,7 +813,7 @@ def _validate_evidence_audience(body: GraphIngestRequest) -> None:
     checked BEFORE any DB lookup so a producer typo never partially writes.
     An absent/``None`` ``audience`` is untagged (today's behavior) and never
     itemized here."""
-    invalid: list[dict[str, Any]] = []
+    invalid: List[Dict[str, Any]] = []
     for kind, rows in (("nodes", body.nodes), ("edges", body.edges)):
         for row_idx, row in enumerate(rows):
             for ev_idx, ev in enumerate(row.get("evidence") or []):
@@ -824,7 +824,7 @@ def _validate_evidence_audience(body: GraphIngestRequest) -> None:
         raise HTTPException(status_code=422, detail={"reason": "invalid_audience", "items": invalid})
 
 
-def _validate_evidence_audience_tiers(body: GraphIngestRequest) -> None:
+def _validate_evidence_audience_tiers(body: "GraphIngestRequest") -> None:
     from src.audience_classes import audience_class_map
 
     tagged = [
@@ -837,7 +837,7 @@ def _validate_evidence_audience_tiers(body: GraphIngestRequest) -> None:
     if not tagged:
         return
 
-    declared_corpus: dict[str, str] = {}
+    declared_corpus: Dict[str, str] = {}
     batch_corpora: set[str] = set()
     for doc in body.documents:
         doc_id, corpus_id = doc.get("doc_id"), doc.get("corpus_id")
@@ -857,7 +857,7 @@ def _validate_evidence_audience_tiers(body: GraphIngestRequest) -> None:
     tiers_by_corpus = {
         corpus_id: [name for name, _group_ids in classes] for corpus_id, classes in audience_class_map().items()
     }
-    invalid: list[dict[str, Any]] = []
+    invalid: List[Dict[str, Any]] = []
     for kind, row_idx, ev_idx, ev in tagged:
         audience = ev["audience"]
         corpus_id = corpus_by_doc.get(str(ev.get("doc_id")))
@@ -878,7 +878,7 @@ def _validate_evidence_audience_tiers(body: GraphIngestRequest) -> None:
 
 
 @admin_router.post("/ingest")
-def facts_ingest(body: GraphIngestRequest, user=Depends(require_admin)) -> dict[str, Any]:
+def facts_ingest(body: GraphIngestRequest, user=Depends(require_admin)) -> Dict[str, Any]:
     """Ingest one facts batch (spec §7.2) — scheduler token or admin PAT.
 
     Thin wrapper over :func:`_facts_ingest_core`, kept separate so this
@@ -1002,7 +1002,7 @@ def facts_ingest(body: GraphIngestRequest, user=Depends(require_admin)) -> dict[
     return _facts_ingest_core(body, user)
 
 
-def _facts_ingest_core(body: GraphIngestRequest, user, *, run_orphan_sweep: bool = True) -> dict[str, Any]:
+def _facts_ingest_core(body: GraphIngestRequest, user, *, run_orphan_sweep: bool = True) -> Dict[str, Any]:
     """The implementation :func:`facts_ingest` (the HTTP route) wraps —
     see ITS docstring for the full producer contract (batch caps, gates,
     response shape). The ONLY behavior this adds is ``run_orphan_sweep``
@@ -1063,7 +1063,7 @@ def _facts_ingest_core(body: GraphIngestRequest, user, *, run_orphan_sweep: bool
             llm_usage=body.llm_usage.model_dump(exclude_none=True) if body.llm_usage else None,
             edges_skipped_missing_endpoint=report.get("edges_skipped_missing_endpoint", 0),
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 — never let a report-write failure look like an ingest failure
         logger.warning("facts.ingest: failed to persist the run report (ingest itself succeeded)", exc_info=True)
 
     return report
@@ -1083,7 +1083,7 @@ def upsert_correction(
     body: GraphCorrectionRequest,
     user: dict = Depends(require_admin),
     scope: ReadScope = Depends(get_read_scope),
-) -> dict[str, Any]:
+) -> Dict[str, Any]:
     """Record (or replace) an admin correction on one fact or edge (spec
     §4): ``wrong`` (withheld everywhere, exported to the producer so
     re-extraction does not resurrect it — §7.4), ``restricted`` (withheld
@@ -1145,7 +1145,7 @@ def delete_correction(
 
 
 @admin_router.get("/corrections")
-def list_corrections(user=Depends(require_admin), scope: ReadScope = Depends(get_read_scope)) -> dict[str, Any]:
+def list_corrections(user=Depends(require_admin), scope: ReadScope = Depends(get_read_scope)) -> Dict[str, Any]:
     """The corrections export (spec §7.4): every ``wrong`` subject with its
     ``natural_keys`` snapshot, so a re-extraction pass can prune them
     before re-asserting claims. Server-side, corrections are ALSO enforced
@@ -1170,8 +1170,8 @@ def list_corrections(user=Depends(require_admin), scope: ReadScope = Depends(get
 
 
 class GraphIngestRunsResponse(BaseModel):
-    runs: list[dict[str, Any]]
-    llm_usage_totals: dict[str, Any]
+    runs: List[Dict[str, Any]]
+    llm_usage_totals: Dict[str, Any]
 
 
 @admin_router.get("/ingest-runs", response_model=GraphIngestRunsResponse)

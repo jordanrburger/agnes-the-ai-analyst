@@ -6,20 +6,22 @@ import subprocess
 import sys
 import tempfile
 import uuid
-
-import duckdb
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, field_validator
+from typing import Optional
+
+import duckdb
 
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
 from app.auth.super_admin import require_super_admin
 from src.audit_helpers import log_safe
+from src.scheduler import is_valid_schedule, is_table_due
+
 from src.repositories import (
     audit_repo,
     notifications_script_repo,
 )
-from src.scheduler import is_table_due, is_valid_schedule
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +34,7 @@ SCRIPT_MAX_OUTPUT = int(os.environ.get("SCRIPT_MAX_OUTPUT", "65536"))  # 64KB
 class DeployScriptRequest(BaseModel):
     name: str
     source: str
-    schedule: str | None = None
+    schedule: Optional[str] = None
 
     @field_validator("schedule", mode="before")
     @classmethod
@@ -49,15 +51,15 @@ class DeployScriptRequest(BaseModel):
 
 
 class RunScriptRequest(BaseModel):
-    name: str | None = None
-    source: str | None = None
+    name: Optional[str] = None
+    source: Optional[str] = None
 
 
 class ScriptResponse(BaseModel):
     id: str
     name: str
-    schedule: str | None
-    owner: str | None
+    schedule: Optional[str]
+    owner: Optional[str]
 
 
 @router.get("")

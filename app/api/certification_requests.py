@@ -7,15 +7,15 @@ import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
-from app.api.certified_queries import STATE_UNCERTIFIED, _certification_block, _find, _Reach
 from app.api.metric_approvals import require_metric_governance
+from app.api.certified_queries import STATE_UNCERTIFIED, _certification_block, _find, _Reach
 from app.api.metric_catalog import _load_governance, build_catalog, readable_metric, readable_metrics
 from app.artifacts import access as artifact_access
+from src.artifacts import certification_prefill
 from app.auth.access import is_admin_session, require_admin
 from app.auth.dependencies import _get_db, get_current_user, require_person_credential
 from app.cursor import MAX_INT4
 from app.services.admin_queue_notify import refreshes_admin_queue
-from src.artifacts import certification_prefill
 from src.repositories import (
     artifacts_repo,
     certification_requests_repo,

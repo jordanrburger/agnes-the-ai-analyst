@@ -6,11 +6,11 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
-from app import instance_config
 from app.api.artifacts import _actor, _service, _translate
 from app.artifacts import access as pub_access
 from app.artifacts.access import human_id, require_artifact_level
 from app.auth.dependencies import get_current_user
+from app import instance_config
 from src.artifacts.errors import ArtifactError
 from src.audit_helpers import log_safe
 from src.workflows import service as workflows

@@ -3,13 +3,12 @@
 Spec: docs/superpowers/specs/2026-05-27-db-backend-state-machine-design.md
 """
 from __future__ import annotations
-
 import json
 import os
 import re
 import time
 import uuid
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -167,7 +166,7 @@ def _urls_alias(a: str, b: str) -> bool:
     return False
 
 
-def _classify_reserved_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> str | None:
+def _classify_reserved_ip(ip: "ipaddress.IPv4Address | ipaddress.IPv6Address") -> "str | None":
     """Return a short human-readable category if ``ip`` falls in a
     reserved range that the API must refuse to dial, else None.
 
@@ -214,8 +213,8 @@ def _pin_resolved_ip(url: str) -> str:
     ``sorted()[0]`` (lexicographic ascending) — deterministic across
     runs, preserving replay reproducibility.
     """
-    import ipaddress as _ip
     from urllib.parse import urlparse, urlunparse
+    import ipaddress as _ip
 
     try:
         parsed = urlparse(url)
@@ -513,10 +512,9 @@ def start_migration(payload: MigrateRequest) -> dict:
     the same file with running → success / failed.
     """
     import json as _json
-
     from src.db_state_machine import (
-        BackendNotYetSupportedError,
         BackendState,
+        BackendNotYetSupportedError,
         InvalidTransitionError,
         MigrationInProgressError,
         MigrationLock,
@@ -719,7 +717,7 @@ def start_migration(payload: MigrateRequest) -> dict:
             "source_url_pinned_ip": source_url_pinned_ip,
             "progress_pct": 0,
             "current_step": "queued",
-            "queued_at": datetime.now(UTC).isoformat(),
+            "queued_at": datetime.now(timezone.utc).isoformat(),
         }
         job_path = jobs_dir / f"{job_id}.json"
         tmp_path = job_path.with_suffix(".json.tmp")
@@ -869,7 +867,7 @@ def cancel_job(job_id: str) -> dict:
             )
         sentinel.touch()
         fresh["status"] = "cancelled"
-        fresh["completed_at"] = datetime.now(UTC).isoformat()
+        fresh["completed_at"] = datetime.now(timezone.utc).isoformat()
         fresh["error"] = {
             "step": fresh["current_step"],
             "class": "Cancelled",

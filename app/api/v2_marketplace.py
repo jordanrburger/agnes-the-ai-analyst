@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Any
+from typing import Any, Dict, List, Optional
 
 import duckdb
 from fastapi import APIRouter, Depends
@@ -46,13 +46,13 @@ class SkillEntry(BaseModel):
     plugin_name: str
     skill_name: str
     name: str
-    description: str | None = None
-    invocation: str | None = None
+    description: Optional[str] = None
+    invocation: Optional[str] = None
     body: str
 
 
 class SkillsResponse(BaseModel):
-    skills: list[SkillEntry]
+    skills: List[SkillEntry]
 
 
 def _body(text: str) -> str:
@@ -64,7 +64,7 @@ def _skills_for_plugin(
     marketplace_id: str,
     plugin_name: str,
     source: Any = None,
-) -> list[SkillEntry]:
+) -> List[SkillEntry]:
     # Third construction of the plugin root in the codebase — and the only one
     # whose output (SKILL.md bodies) goes straight into an HTTP response, so an
     # escape here discloses file contents directly. Shares the containment
@@ -97,7 +97,7 @@ def _skills_for_plugin(
     skills_dir = plugin_root / "skills"
     if escapes_base(skills_dir, plugin_bases) or not skills_dir.is_dir():
         return []
-    out: list[SkillEntry] = []
+    out: List[SkillEntry] = []
     for skill_dir in sorted(skills_dir.iterdir()):
         if escapes_base(skill_dir, plugin_bases) or not skill_dir.is_dir():
             continue
@@ -123,7 +123,7 @@ def _skills_for_plugin(
     return out
 
 
-def _accessible_plugins(user: dict[str, Any]) -> list[dict[str, Any]]:
+def _accessible_plugins(user: Dict[str, Any]) -> List[Dict[str, Any]]:
     """Return all marketplace_plugins rows the caller can access.
 
     Backend-aware throughout: the plugin read goes through
@@ -149,7 +149,7 @@ def _accessible_plugins(user: dict[str, Any]) -> list[dict[str, Any]]:
     return items
 
 
-def _principal_plugins(conn: duckdb.DuckDBPyConnection, principal: Any) -> list[dict[str, Any]]:
+def _principal_plugins(conn: duckdb.DuckDBPyConnection, principal: Any) -> List[Dict[str, Any]]:
     return [
         {"marketplace_id": entry["marketplace_id"], "name": entry["original_name"], "raw": entry.get("raw")}
         for entry in marketplace_filter.resolve_user_marketplace(conn, principal)
@@ -170,7 +170,7 @@ async def list_skills(
     into Claude's context without a follow-up request.
     """
     plugins = _principal_plugins(conn, user) if isinstance(user, PRINCIPAL_TYPES) else _accessible_plugins(user)
-    skills: list[SkillEntry] = []
+    skills: List[SkillEntry] = []
     for plugin in plugins:
         source = _resolve_raw(plugin.get("raw")).get("source")
         skills.extend(_skills_for_plugin(plugin["marketplace_id"], plugin["name"], source=source))

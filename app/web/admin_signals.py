@@ -54,9 +54,9 @@ Resolvers are also individually isolated at call time (see
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta, timezone
+from typing import Callable, Optional
 from urllib.parse import quote
 
 ZONE_NEEDS_YOU = "needs_you"
@@ -119,7 +119,7 @@ class SignalSpec:
     title: str
     zone: str
     severity: str
-    resolve: Callable[[], Signal | None]
+    resolve: Callable[[], Optional[Signal]]
 
 
 def _plural(n: int, one: str, many: str) -> str:
@@ -127,7 +127,7 @@ def _plural(n: int, one: str, many: str) -> str:
 
 
 def _now() -> datetime:
-    return datetime.now(UTC)
+    return datetime.now(timezone.utc)
 
 
 # ---------------------------------------------------------------------------
@@ -135,7 +135,7 @@ def _now() -> datetime:
 # ---------------------------------------------------------------------------
 
 
-def _resolve_store_verification() -> Signal | None:
+def _resolve_store_verification() -> Optional[Signal]:
     from app.instance_config import get_store_moderation_enabled, get_store_verification_enabled
     from src.repositories import store_entities_repo
 
@@ -160,7 +160,7 @@ def _resolve_store_verification() -> Signal | None:
     )
 
 
-def _resolve_store_submissions() -> Signal | None:
+def _resolve_store_submissions() -> Optional[Signal]:
     from src.repositories import store_submissions_repo
 
     _, total = store_submissions_repo().list_for_admin(
@@ -178,7 +178,7 @@ def _resolve_store_submissions() -> Signal | None:
     )
 
 
-def _resolve_agent_share_requests() -> Signal | None:
+def _resolve_agent_share_requests() -> Optional[Signal]:
     """Track C6 — agent-sharing approval queue. PG-only (A3 ratchet): on a
     DuckDB-backed instance the feature simply doesn't exist here (not
     "broken"), so this returns `None` BEFORE calling the repo rather than
@@ -201,7 +201,7 @@ def _resolve_agent_share_requests() -> Signal | None:
     return Signal(count=total, href="/admin/agents/requests", blurb=blurb)
 
 
-def _resolve_studio_suggestions() -> Signal | None:
+def _resolve_studio_suggestions() -> Optional[Signal]:
     from app.instance_config import get_studio_enabled
     from src.repositories import authoring_suggestions_repo
 
@@ -222,7 +222,7 @@ def _resolve_studio_suggestions() -> Signal | None:
     )
 
 
-def _resolve_issue_reports() -> Signal | None:
+def _resolve_issue_reports() -> Optional[Signal]:
     from app.switches import switch_value
     from src.repositories import use_pg
 
@@ -244,10 +244,11 @@ def _waiting_count(queue_key: str) -> int:
     return admin_queue_items_repo().waiting_count(queue_key)
 
 
-def _resolve_semantic_findings() -> Signal | None:
-    from app.services.improvement_waiting import one_count_on
+def _resolve_semantic_findings() -> Optional[Signal]:
     from src.corporate_memory.delivery import delivery_enabled
     from src.semantic.effective import annotations_enabled
+
+    from app.services.improvement_waiting import one_count_on
 
     if not delivery_enabled() or not annotations_enabled() or one_count_on():
         return None
@@ -261,7 +262,7 @@ def _resolve_semantic_findings() -> Signal | None:
     )
 
 
-def _resolve_semantic_reports() -> Signal | None:
+def _resolve_semantic_reports() -> Optional[Signal]:
     from src.repositories import use_pg
 
     if not use_pg():
@@ -276,7 +277,7 @@ def _resolve_semantic_reports() -> Signal | None:
     )
 
 
-def _resolve_certification_requests() -> Signal | None:
+def _resolve_certification_requests() -> Optional[Signal]:
     from app.instance_config import get_metric_governance_enabled
     from src.repositories import use_pg
 
@@ -292,7 +293,7 @@ def _resolve_certification_requests() -> Signal | None:
     )
 
 
-def _resolve_data_requests() -> Signal | None:
+def _resolve_data_requests() -> Optional[Signal]:
     from app.api.cant_answer import enabled
     from src.repositories import use_pg
 
@@ -308,18 +309,18 @@ def _resolve_data_requests() -> Signal | None:
     )
 
 
-def _memory_queue(queue_key: str) -> int | None:
+def _memory_queue(queue_key: str) -> Optional[int]:
     from app.services.admin_queue_notify import ROLLED_UP_QUEUES
     from app.services.memory_queue_counts import cached_count
 
     return cached_count(queue_key, ROLLED_UP_QUEUES[queue_key].count) or None
 
 
-def _memory_conflict_count() -> int | None:
+def _memory_conflict_count() -> Optional[int]:
     from app.services.admin_queue_notify import memory_enabled
     from app.services.memory_queue_counts import cached_count
 
-    def count() -> int | None:
+    def count() -> Optional[int]:
         if not memory_enabled():
             return None
         from src.corporate_memory.scope import MemoryReader
@@ -332,11 +333,11 @@ def _memory_conflict_count() -> int | None:
     return cached_count("memory_conflicts", count) or None
 
 
-def _memory_couldnt_check_count() -> int | None:
+def _memory_couldnt_check_count() -> Optional[int]:
     from app.services.admin_queue_notify import memory_enabled
     from app.services.memory_queue_counts import cached_count
 
-    def count() -> int | None:
+    def count() -> Optional[int]:
         if not memory_enabled():
             return None
         from src.corporate_memory.scope import MemoryReader
@@ -347,7 +348,7 @@ def _memory_couldnt_check_count() -> int | None:
     return cached_count("memory_checks_failed", count) or None
 
 
-def _memory_review_waiting() -> tuple[int | None, str]:
+def _memory_review_waiting() -> tuple[Optional[int], str]:
     from app.services.improvement_waiting import one_count_on, review_waiting
 
     if not one_count_on():
@@ -358,14 +359,14 @@ def _memory_review_waiting() -> tuple[int | None, str]:
     return waiting.total, waiting.decision_blurb()
 
 
-def _resolve_memory_review() -> Signal | None:
+def _resolve_memory_review() -> Optional[Signal]:
     total, blurb = _memory_review_waiting()
     if not total:
         return None
     return Signal(count=total, href="/admin/improvement", blurb=blurb)
 
 
-def _resolve_memory_conflicts() -> Signal | None:
+def _resolve_memory_conflicts() -> Optional[Signal]:
     total = _memory_conflict_count()
     if not total:
         return None
@@ -376,7 +377,7 @@ def _resolve_memory_conflicts() -> Signal | None:
     )
 
 
-def _resolve_open_questions() -> Signal | None:
+def _resolve_open_questions() -> Optional[Signal]:
     total = _memory_queue("open_questions")
     if not total:
         return None
@@ -387,7 +388,7 @@ def _resolve_open_questions() -> Signal | None:
     )
 
 
-def _resolve_source_gaps() -> Signal | None:
+def _resolve_source_gaps() -> Optional[Signal]:
     total = _memory_queue("source_gaps")
     if not total:
         return None
@@ -398,7 +399,7 @@ def _resolve_source_gaps() -> Signal | None:
     )
 
 
-def _resolve_ungranted_plugins() -> Signal | None:
+def _resolve_ungranted_plugins() -> Optional[Signal]:
     """Plugins ingested but granted to no group — "indexed but invisible".
 
     Ingesting content and granting it to nobody has no legitimate steady
@@ -426,7 +427,7 @@ def _resolve_ungranted_plugins() -> Signal | None:
     )
 
 
-def _resolve_store_lint() -> Signal | None:
+def _resolve_store_lint() -> Optional[Signal]:
     from src.repositories import store_lint_repo
 
     # Dismissed findings are excluded by default — an admin who waved one off
@@ -449,7 +450,7 @@ def _resolve_store_lint() -> Signal | None:
 # ---------------------------------------------------------------------------
 
 
-def _resolve_vault_key_missing() -> Signal | None:
+def _resolve_vault_key_missing() -> Optional[Signal]:
     """No vault key — this instance cannot connect any data source at all.
 
     `#ds-add-btn` on /admin/data-sources is `disabled` without
@@ -474,7 +475,7 @@ def _resolve_vault_key_missing() -> Signal | None:
     )
 
 
-def _resolve_sources_without_credential() -> Signal | None:
+def _resolve_sources_without_credential() -> Optional[Signal]:
     """Connections that exist but hold no credential.
 
     A connection whose token failed validation is still a row, and every
@@ -507,7 +508,7 @@ def _resolve_sources_without_credential() -> Signal | None:
     )
 
 
-def _resolve_sync_failures() -> Signal | None:
+def _resolve_sync_failures() -> Optional[Signal]:
     from src.repositories import sync_state_repo
 
     counts = sync_state_repo().status_counts_since(_now() - timedelta(hours=SYNC_WINDOW_HOURS))
@@ -524,7 +525,7 @@ def _resolve_sync_failures() -> Signal | None:
     )
 
 
-def _resolve_semantic_drafter_unreadable() -> Signal | None:
+def _resolve_semantic_drafter_unreadable() -> Optional[Signal]:
     from app.switches import switch_value
 
     if not switch_value("semantic_drafter_access"):
@@ -544,7 +545,7 @@ def _resolve_semantic_drafter_unreadable() -> Signal | None:
     )
 
 
-def _resolve_marketplace_sync() -> Signal | None:
+def _resolve_marketplace_sync() -> Optional[Signal]:
     from src.repositories import marketplace_registry_repo
 
     cutoff = _now() - timedelta(hours=STALE_MARKETPLACE_SYNC_HOURS)
@@ -562,7 +563,7 @@ def _resolve_marketplace_sync() -> Signal | None:
             broken += 1
             continue
         if synced_at.tzinfo is None:
-            synced_at = synced_at.replace(tzinfo=UTC)
+            synced_at = synced_at.replace(tzinfo=timezone.utc)
         if synced_at < cutoff:
             broken += 1
     if not broken:
@@ -589,7 +590,7 @@ def _resolve_marketplace_sync() -> Signal | None:
 # opening. Add this the day the queue has a surface.
 
 
-def _resolve_memory_checks_failed() -> Signal | None:
+def _resolve_memory_checks_failed() -> Optional[Signal]:
     total = _memory_couldnt_check_count()
     if not total:
         return None
@@ -600,7 +601,7 @@ def _resolve_memory_checks_failed() -> Signal | None:
     )
 
 
-def _resolve_dangling_grants() -> Signal | None:
+def _resolve_dangling_grants() -> Optional[Signal]:
     """Grants whose data package no longer exists.
 
     Deleting a data package is a SOFT delete (``app/api/data_packages.py``):
@@ -664,7 +665,7 @@ def _resolve_dangling_grants() -> Signal | None:
     )
 
 
-def _resolve_error_rate() -> Signal | None:
+def _resolve_error_rate() -> Optional[Signal]:
     from src.repositories import usage_repo
 
     cutoff = _now() - timedelta(days=ERROR_RATE_WINDOW_DAYS)
@@ -685,7 +686,7 @@ def _resolve_error_rate() -> Signal | None:
     )
 
 
-def _resolve_memory_check_budget() -> Signal | None:
+def _resolve_memory_check_budget() -> Optional[Signal]:
     from app.instance_config import get_memory_config
     from src.repositories import use_pg
 

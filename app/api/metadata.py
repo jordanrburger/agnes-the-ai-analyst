@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import time
+from typing import List, Optional
 from urllib.parse import urlsplit
 
 import duckdb
@@ -36,13 +37,13 @@ router = APIRouter(tags=["metadata"])
 
 class ColumnMetadataItem(BaseModel):
     column_name: str
-    basetype: str | None = None
-    description: str | None = None
+    basetype: Optional[str] = None
+    description: Optional[str] = None
     confidence: str = "manual"
 
 
 class ColumnMetadataSave(BaseModel):
-    columns: list[ColumnMetadataItem]
+    columns: List[ColumnMetadataItem]
 
 
 @router.get("/api/admin/metadata/{table_id}")
@@ -108,7 +109,7 @@ async def _put_column_descriptions(
     source_table: str,
     token: str,
     description_columns: list,
-) -> str | None:
+) -> Optional[str]:
     headers = {"X-StorageApi-Token": token}
     host = urlsplit(stack_url).hostname or ""
     url = f"{stack_url}/v2/storage/branch/default/tables/{encode_segment(source_table)}/definition"

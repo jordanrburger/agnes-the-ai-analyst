@@ -1,7 +1,6 @@
 """Simple thread-safe LRU + TTL cache for v2 endpoints (spec §3.6)."""
 
 from __future__ import annotations
-
 import threading
 import time
 from collections import OrderedDict
@@ -17,7 +16,7 @@ class TTLCache:
         self._max = maxsize
         self._ttl = ttl_seconds
         self._lock = threading.Lock()
-        self._data: OrderedDict[str, tuple[float, Any]] = OrderedDict()
+        self._data: "OrderedDict[str, tuple[float, Any]]" = OrderedDict()
 
     def get(self, key: str, default: Any = None) -> Any:
         with self._lock:

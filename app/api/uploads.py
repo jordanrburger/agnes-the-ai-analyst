@@ -22,6 +22,7 @@ from __future__ import annotations
 import hashlib
 import logging
 from pathlib import Path
+from typing import Tuple
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
@@ -59,7 +60,7 @@ def _covers_dir() -> Path:
     return p
 
 
-def _validate_and_extension(file: UploadFile) -> tuple[str, str]:
+def _validate_and_extension(file: UploadFile) -> Tuple[str, str]:
     """Return ``(content_type, extension)`` or raise ``HTTPException``.
 
     Trusts the multipart ``content_type`` for the allow-list check — the

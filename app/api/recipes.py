@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import UTC
+from datetime import timezone
 from typing import Any
 
 import duckdb
@@ -260,7 +260,7 @@ def _iso(value: Any) -> str | None:
     if not hasattr(value, "isoformat"):
         return str(value)
     if getattr(value, "tzinfo", None) is None and hasattr(value, "replace"):
-        value = value.replace(tzinfo=UTC)
+        value = value.replace(tzinfo=timezone.utc)
     return value.isoformat()
 
 

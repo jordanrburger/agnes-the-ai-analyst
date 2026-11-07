@@ -5,10 +5,9 @@ before reaching BigQuery. Allow-list-driven; explicit rejection codes per spec Â
 """
 
 from __future__ import annotations
-
 import logging
-from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Mapping
 
 import sqlglot
 from sqlglot import exp

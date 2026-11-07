@@ -36,6 +36,7 @@ import hmac
 import logging
 import os
 import uuid
+from typing import Optional
 
 import duckdb
 
@@ -71,7 +72,7 @@ def is_scheduler_token(token: str) -> bool:
     return hmac.compare_digest(token, secret)
 
 
-def ensure_scheduler_user(conn: duckdb.DuckDBPyConnection | None = None) -> dict:
+def ensure_scheduler_user(conn: Optional[duckdb.DuckDBPyConnection] = None) -> dict:
     """Idempotently provision the scheduler user + Admin group membership.
 
     Called both from the app's startup hook (so the user exists from the
@@ -83,9 +84,9 @@ def ensure_scheduler_user(conn: duckdb.DuckDBPyConnection | None = None) -> dict
     """
     from src.db import SYSTEM_ADMIN_GROUP
     from src.repositories import (
-        user_group_members_repo,
-        user_groups_repo,
         users_repo,
+        user_groups_repo,
+        user_group_members_repo,
     )
 
     users = users_repo()
@@ -114,7 +115,7 @@ def ensure_scheduler_user(conn: duckdb.DuckDBPyConnection | None = None) -> dict
     return user
 
 
-def get_scheduler_user(conn: duckdb.DuckDBPyConnection | None = None) -> dict | None:
+def get_scheduler_user(conn: Optional[duckdb.DuckDBPyConnection] = None) -> Optional[dict]:
     """Look up the scheduler user, seeding it on demand if absent.
 
     Returns None only when seeding fails — typically a malformed schema or

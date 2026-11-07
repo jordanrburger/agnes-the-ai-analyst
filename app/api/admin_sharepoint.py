@@ -174,8 +174,8 @@ import hashlib
 import logging
 import re
 import secrets
-from datetime import UTC, date, datetime
-from typing import TYPE_CHECKING, Any, Literal
+from datetime import date, datetime, timezone
+from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional, Tuple
 from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
@@ -187,12 +187,16 @@ from app.api.admin_sharepoint_models import (
     SCOPES_RESPONSE,
     SEARCH_RESPONSE,
     TREE_RESPONSE,
+    ScopeCollectionRef,
     ScopeRemovalOut,
 )
-from app.api.facts_run_options import FactsExtractionRunOptions, audit_facts_run, facts_run_plan
+
 from app.auth.access import require_admin, require_graph_enabled
 from app.auth.public_url import public_base_url
 from app.resource_types import ResourceType
+from src.collection_sources import SPLIT_PART_NAME_RE
+from app.api.facts_run_options import FactsExtractionRunOptions, audit_facts_run, facts_run_plan
+from src.audit_helpers import log_safe
 from connectors.sharepoint.access.gates import ExtractionOutcome, all_drives_content_managed
 from connectors.sharepoint.acl_sync import ACL_SYNC_SENTINEL, acl_snapshot_kind, aggregate_acl_snapshot, zone_rows
 from connectors.sharepoint.graph_client import (
@@ -214,8 +218,6 @@ from connectors.sharepoint.graph_client import (
 from connectors.sharepoint.settings import SharePointSettingsError, resolve_sharepoint_settings
 from connectors.sharepoint.site_split import bulk_scope_id, format_group_name, pack_folders_into_groups
 from connectors.sharepoint.webhook_secret import store_rotated_secret
-from src.audit_helpers import log_safe
-from src.collection_sources import SPLIT_PART_NAME_RE
 from src.repositories import (
     connection_secrets_repo,
     corpus_file_events_repo,
@@ -283,7 +285,7 @@ class AudienceClassIn(BaseModel):
     in ``ConfirmScopeBody.audience_classes``'s list IS the privilege rank."""
 
     name: str = Field(..., min_length=1, pattern=r"^[a-z0-9_-]{1,64}$")
-    group_ids: list[str] = Field(default_factory=list)
+    group_ids: List[str] = Field(default_factory=list)
 
 
 class ConfirmScopeBody(BaseModel):
@@ -308,7 +310,7 @@ class ConfirmScopeBody(BaseModel):
     # captured, same degradation as a pre-Task-5 mirrored scope. ``None``
     # means "not supplied on this call" — same always-overwritten-on-confirm
     # semantics as ``access_mode``/``anonymize``.
-    drive_id: str | None = None
+    drive_id: Optional[str] = None
     # Step 3: applied as ordinary `resource_grants` rows on the collection —
     # never stored on the scope row itself (see module docstring). ``None``
     # (the field omitted) and ``[]`` mean DIFFERENT things: omitted is "this
@@ -316,7 +318,7 @@ class ConfirmScopeBody(BaseModel):
     # anonymize toggle), while an explicit empty list is the admin unticking
     # the last group — the very state the row's "indexed but invisible"
     # warning describes, so it has to be honoured rather than read as silence.
-    group_ids: list[str] | None = None
+    group_ids: Optional[List[str]] = None
     # Broken-inheritance subtree sweep (2026-08-30 plan, Task 7 —
     # ``connectors/sharepoint/acl_sync.py::run_subtree_sweep``). ``should_not``
     # guarantee mode ONLY: "include anyway" a subtree the sweep detected as
@@ -337,7 +339,7 @@ class ConfirmScopeBody(BaseModel):
     # vs-empty semantics as ``group_ids`` above, for the same reason: a step
     # 2/step 3 confirm that says nothing about audience tiers must not
     # silently wipe a configured mapping.
-    audience_classes: list[AudienceClassIn] | None = None
+    audience_classes: Optional[List[AudienceClassIn]] = None
     # TCRD-296 gap #80 — the "modified since" crawl filter belongs to the
     # scope, not just the connection's extraction-config drawer: an ISO
     # ``YYYY-MM-DD`` date, or ``None`` (the default) to have this scope
@@ -350,7 +352,7 @@ class ConfirmScopeBody(BaseModel):
     # as the connection-level field (:func:`_validate_min_modified`) —
     # ``400 invalid_min_modified`` for anything that is not a parseable ISO
     # date.
-    min_modified: str | None = None
+    min_modified: Optional[str] = None
 
 
 class AddManualSiteBody(BaseModel):
@@ -391,10 +393,10 @@ class BulkScopeBody(BaseModel):
     whatever collection they already own — the shared target only ever
     applies to scopes THIS call newly creates."""
 
-    paths: list[str] = Field(..., min_length=1)
-    drive_id: str | None = None
-    collection_id: str | None = None
-    collection: BulkScopeCollectionSpec | None = None
+    paths: List[str] = Field(..., min_length=1)
+    drive_id: Optional[str] = None
+    collection_id: Optional[str] = None
+    collection: Optional[BulkScopeCollectionSpec] = None
     # SharePoint ACL mirroring (2026-09 fix): every scope THIS call creates
     # gets this access_mode — same ``manual``/``mirrored`` vocabulary as
     # :attr:`ConfirmScopeBody.access_mode`. Defaults to ``manual`` (the
@@ -410,7 +412,7 @@ class BulkScopeBody(BaseModel):
     # own — it inherits the connection-wide default, same as today). There
     # is no per-path override in this call — a path that needs a DIFFERENT
     # cutoff than its siblings is a job for :func:`confirm_scope` afterward.
-    min_modified: str | None = None
+    min_modified: Optional[str] = None
 
 
 class BulkScopeModeBody(BaseModel):
@@ -421,7 +423,7 @@ class BulkScopeModeBody(BaseModel):
     both_source_scope_ids_and_all`` / ``400 source_scope_ids_or_all_required``
     otherwise."""
 
-    source_scope_ids: list[str] | None = None
+    source_scope_ids: Optional[List[str]] = None
     all: bool = False
     access_mode: Literal["manual", "mirrored"]
 
@@ -439,7 +441,7 @@ class AclSiteGroupMapBody(BaseModel):
     ``site_group_map`` parameter); values are one or more existing Agnes
     ``user_groups.id``."""
 
-    mapping: dict[str, list[str]] = Field(default_factory=dict)
+    mapping: Dict[str, List[str]] = Field(default_factory=dict)
 
 
 class CloneConnectionBody(BaseModel):
@@ -477,8 +479,8 @@ class ConsolidateCollectionsBody(BaseModel):
     split into N parts is folded into one target in ONE call instead of N
     repeats with the same target."""
 
-    target_collection_id: str | None = None
-    target: ConsolidateTargetSpec | None = None
+    target_collection_id: Optional[str] = None
+    target: Optional[ConsolidateTargetSpec] = None
     dry_run: bool = True
     include_split_siblings: bool = False
 
@@ -489,8 +491,8 @@ class SplitMergeTarget(BaseModel):
     new, by name) must be given, the same XOR ``ConsolidateCollectionsBody``
     enforces for its own (differently-shaped) target fields."""
 
-    collection_id: str | None = None
-    name: str | None = None
+    collection_id: Optional[str] = None
+    name: Optional[str] = None
 
 
 class SplitMergeBody(BaseModel):
@@ -507,9 +509,9 @@ class SplitMergeBody(BaseModel):
     ``dry_run`` defaults to ``True`` — a caller must explicitly opt into the
     real, data-moving merge."""
 
-    sibling_ids: list[str] | None = None
+    sibling_ids: Optional[List[str]] = None
     all_split_siblings: bool = False
-    target: SplitMergeTarget | None = None
+    target: Optional[SplitMergeTarget] = None
     dry_run: bool = True
 
 
@@ -527,9 +529,9 @@ class SplitApplyBody(BaseModel):
     #: ``config.extraction.crawl.min_modified`` — the key the crawl reads
     #: (``resolve_min_modified``) and ``PATCH …/extraction/crawl-config``
     #: writes, so every part starts with the same age filter.
-    min_modified: str | None = None
-    transport: Literal["sync", "batch"] | None = None
-    retry_mode: str | None = None
+    min_modified: Optional[str] = None
+    transport: Optional[Literal["sync", "batch"]] = None
+    retry_mode: Optional[str] = None
     #: Enqueue each clone's ``corpus-extraction`` job immediately after
     #: creating it (the same job ``POST …/{id}/extract`` enqueues), in
     #: creation order — no stagger, since the jobs queue itself already
@@ -551,8 +553,8 @@ class SplitApplyBody(BaseModel):
     #: part to an EXISTING, live collection instead (``404
     #: collection_not_found`` if unknown/soft-deleted); ``target`` mints
     #: ONE new, named collection for the whole split.
-    target_collection_id: str | None = None
-    target: ConsolidateTargetSpec | None = None
+    target_collection_id: Optional[str] = None
+    target: Optional[ConsolidateTargetSpec] = None
     #: Opt into the OLD default: every top-level folder gets its OWN,
     #: freshly minted collection (:func:`_create_scope_collection`, the
     #: same call ``POST …/scopes/bulk`` makes without a shared target) —
@@ -581,7 +583,7 @@ _CLONE_EXCLUDED_CONFIG_KEYS = ("scopes", "extraction", "webhook_subscriptions")
 _SPLIT_MAX_N = 50
 
 
-def _validate_min_modified(value: str | None) -> None:
+def _validate_min_modified(value: Optional[str]) -> None:
     """An admin-supplied ``min_modified`` filter (``GET …/split-plan?
     min_modified=`` and ``SplitApplyBody.min_modified``) is the exact shape
     :func:`connectors.sharepoint.graph_client.search_document_count` splices
@@ -604,7 +606,7 @@ def _validate_min_modified(value: str | None) -> None:
         raise HTTPException(status_code=400, detail={"error": "invalid_min_modified"}) from None
 
 
-def _cloned_base_config(row: dict[str, Any]) -> dict[str, Any]:
+def _cloned_base_config(row: Dict[str, Any]) -> Dict[str, Any]:
     """The base config for a sibling connection wired to the same credential
     material as ``row`` — shared by :func:`clone_connection` and the
     site-split apply endpoint (:func:`apply_split`), which creates its own
@@ -667,7 +669,7 @@ SHAREPOINT_SERVER_WRITTEN_CONFIG_KEYS = (
 )
 
 
-def _sharepoint_connection_or_404(connection_id: str) -> dict[str, Any]:
+def _sharepoint_connection_or_404(connection_id: str) -> Dict[str, Any]:
     row = source_connections_repo().get(connection_id)
     if row is None or row.get("source_type") != "sharepoint":
         raise HTTPException(status_code=404, detail="connection_not_found")
@@ -705,7 +707,7 @@ def _invalid_site_url(reason: str) -> None:
     raise HTTPException(status_code=422, detail={"error": "invalid_site_url", "message": f"invalid site_url: {reason}"})
 
 
-def _parse_site_url(raw: str) -> tuple[str, str]:
+def _parse_site_url(raw: str) -> Tuple[str, str]:
     """An admin-pasted SharePoint URL -> ``(hostname, server_relative_path)``
     for Graph's by-path site addressing.
 
@@ -759,7 +761,7 @@ def _parse_site_url(raw: str) -> tuple[str, str]:
 _MAX_PERMISSION_PROBE_ITEMS = 200
 
 
-async def _annotate_unique_permissions(token: str, drive_id: str, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+async def _annotate_unique_permissions(token: str, drive_id: str, items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Attach a best-effort ``unique_permissions: true|false|null`` to every
     FOLDER item (files are never scoped by the wizard, so they are never
     probed and never carry the key) — ADVISORY ONLY (Decision #2, module
@@ -776,13 +778,13 @@ async def _annotate_unique_permissions(token: str, drive_id: str, items: list[di
         return items
     try:
         flags = await probe_unique_permissions(token, drive_id, folder_ids)
-    except Exception:
+    except Exception:  # noqa: BLE001 — advisory probe must never fail the browse
         logger.warning("sharepoint unique-permissions probe raised; degrading to unknown", exc_info=True)
         flags = {}
     return [{**item, "unique_permissions": flags.get(item["id"])} if item.get("is_folder") else item for item in items]
 
 
-def _scopes(row: dict[str, Any]) -> list[dict[str, Any]]:
+def _scopes(row: Dict[str, Any]) -> List[Dict[str, Any]]:
     scopes = (row.get("config") or {}).get("scopes")
     return list(scopes) if isinstance(scopes, list) else []
 
@@ -794,7 +796,7 @@ MIRRORED_MODE_RETIRED_MESSAGE = (
 )
 
 
-def _refuse_new_mirrored_scopes(scope_ids: list[str]) -> None:
+def _refuse_new_mirrored_scopes(scope_ids: List[str]) -> None:
     raise HTTPException(
         status_code=409,
         detail={
@@ -805,7 +807,7 @@ def _refuse_new_mirrored_scopes(scope_ids: list[str]) -> None:
     )
 
 
-def _inferred_drive_id(row: dict[str, Any], drive_id: str | None) -> str:
+def _inferred_drive_id(row: Dict[str, Any], drive_id: Optional[str]) -> str:
     """Same fallback :func:`bulk_add_scopes` uses: an explicit ``drive_id``
     wins, else reuse the first existing scope's — the site-split planner
     reads an already-connected site's drive root, so a connection with at
@@ -830,12 +832,12 @@ def _inferred_drive_id(row: dict[str, Any], drive_id: str | None) -> str:
     return inferred
 
 
-def _manual_sites(row: dict[str, Any]) -> list[dict[str, Any]]:
+def _manual_sites(row: Dict[str, Any]) -> List[Dict[str, Any]]:
     sites = (row.get("config") or {}).get("manual_sites")
     return list(sites) if isinstance(sites, list) else []
 
 
-async def _resolved_token(row: dict[str, Any]) -> str:
+async def _resolved_token(row: Dict[str, Any]) -> str:
     """Resolve this connection's certificate and exchange it for a Graph
     access token — a single typed-error seam so the tree endpoint's 409/502
     split (cert missing vs. Graph/Entra rejected it) lives in exactly one
@@ -862,8 +864,8 @@ async def _resolved_token(row: dict[str, Any]) -> str:
 
 
 def _group_ids_for_collection(
-    collection_id: str, *, grants_by_collection: dict[str, list[str]] | None = None
-) -> list[str]:
+    collection_id: str, *, grants_by_collection: Optional[Dict[str, List[str]]] = None
+) -> List[str]:
     """Group ids granted this collection.
 
     ``grants_by_collection``, when the caller precomputed it (ONE
@@ -934,7 +936,7 @@ def _latest_run_anonymized_corpus_ids() -> set:
     return set(scopes.keys()) if isinstance(scopes, dict) else set()
 
 
-def _acl_sync_summary(connection: dict[str, Any] | None, scope: dict[str, Any]) -> dict[str, Any] | None:
+def _acl_sync_summary(connection: Optional[Dict[str, Any]], scope: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """The scope row's slice of the connection's last ``sharepoint-acl-sync``
     run (``connectors/sharepoint/acl_sync.py::_sync_connection`` writes the
     full block into ``config["acl_sync_last_run"]``, aggregated across every
@@ -956,7 +958,7 @@ def _acl_sync_summary(connection: dict[str, Any] | None, scope: dict[str, Any]) 
     }
 
 
-def _scope_audience_classes_out(scope: dict[str, Any]) -> list[dict[str, Any]]:
+def _scope_audience_classes_out(scope: Dict[str, Any]) -> List[Dict[str, Any]]:
     """Projects a scope row's stored ``audience_classes`` — ``[{"name":
     str, "group_ids": [str]}]`` in the wizard-persisted privilege order
     (most-privileged first). A pre-Task-8 row (or one whose mapping was
@@ -975,7 +977,7 @@ def _scope_audience_classes_out(scope: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
-def _scope_min_modified_out(scope: dict[str, Any], connection: dict[str, Any] | None) -> dict[str, Any]:
+def _scope_min_modified_out(scope: Dict[str, Any], connection: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """``{value, source, own_value}`` for one scope's "modified since" crawl
     filter (TCRD-296 gap #80) — see :func:`_scope_out`'s own docstring for
     what each key means. Lazy import: ``connectors.sharepoint.crawler`` is
@@ -992,12 +994,12 @@ def _scope_min_modified_out(scope: dict[str, Any], connection: dict[str, Any] | 
 
 
 def _scope_out(
-    scope: dict[str, Any],
-    declared_corpus_ids: set | None = None,
-    connection: dict[str, Any] | None = None,
+    scope: Dict[str, Any],
+    declared_corpus_ids: Optional[set] = None,
+    connection: Optional[Dict[str, Any]] = None,
     *,
-    grants_by_collection: dict[str, list[str]] | None = None,
-) -> dict[str, Any]:
+    grants_by_collection: Optional[Dict[str, List[str]]] = None,
+) -> Dict[str, Any]:
     """``grants_by_collection``, when the caller precomputed it, is passed
     straight through to :func:`_group_ids_for_collection` — see its
     docstring for why (a scope-ROWS loop calling this once per scope must
@@ -1089,7 +1091,7 @@ def _scope_out(
     return out
 
 
-def _zone_out(zone: dict[str, Any]) -> dict[str, Any]:
+def _zone_out(zone: Dict[str, Any]) -> Dict[str, Any]:
     """Wizard-facing projection of one ``config["acl_zones"]`` row
     (2026-08-31 plan, Task 3/8 — see ``connectors/sharepoint/acl_sync.py::
     zone_rows``) — id/route/status bookkeeping only, never the ``rel_path``/
@@ -1104,7 +1106,7 @@ def _zone_out(zone: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def no_group_warning(group_ids: list[str]) -> bool:
+def no_group_warning(group_ids: List[str]) -> bool:
     """A collection with no granted group is indexed but invisible — the
     worst silent state (spec §13.2). Exposed as a standalone function so the
     rule is independently testable, not just observable through the API."""
@@ -1132,7 +1134,7 @@ def _create_scope_collection(*, connection_name: str, display_path: str, source_
     description = f"SharePoint scope · {display_path}"
     try:
         return repo.create(name=name, slug=slug, description=description, created_by=created_by)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — DuckDB ConstraintException / PG IntegrityError, message-sniffed elsewhere too
         err = str(exc).lower()
         if "unique" not in err and "duplicate" not in err and "constraint" not in err:
             raise
@@ -1162,7 +1164,7 @@ def _create_named_collection(*, name: str, created_by: str, connection_name: str
     description = f"SharePoint · {connection_name.strip()}" if (connection_name or "").strip() else None
     try:
         return repo.create(name=name, slug=slug, description=description, created_by=created_by)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — DuckDB ConstraintException / PG IntegrityError, message-sniffed elsewhere too
         err = str(exc).lower()
         if "unique" not in err and "duplicate" not in err and "constraint" not in err:
             raise
@@ -1171,7 +1173,7 @@ def _create_named_collection(*, name: str, created_by: str, connection_name: str
         )
 
 
-def _readopted_scope_collection_id(tombstone: Any) -> str | None:
+def _readopted_scope_collection_id(tombstone: Any) -> Optional[str]:
     """The collection a re-ticked scope should re-adopt, or ``None`` to mint.
 
     ``tombstone`` is :func:`remove_scope`'s ``retired_scope_collections``
@@ -1208,7 +1210,7 @@ def _readopted_scope_collection_id(tombstone: Any) -> str | None:
     return collection_id if repo.get(collection_id) is not None else None
 
 
-def _extraction_readiness() -> tuple[bool, dict[str, str] | None]:
+def _extraction_readiness() -> Tuple[bool, Optional[Dict[str, str]]]:
     """Whether the ``corpus-extraction`` job kind can actually run right now,
     read here so an admin (or the scheduled sweep below) finds out BEFORE a
     job is queued rather than 30 minutes later when a worker claims it and
@@ -1267,7 +1269,7 @@ def _extraction_idempotency_key(connection_id: str) -> str:
     return f"corpus-extraction:{connection_id}"
 
 
-def _record_extraction_dispatch(row: dict[str, Any], job_id: str) -> None:
+def _record_extraction_dispatch(row: Dict[str, Any], job_id: str) -> None:
     """Persist this connection's own extraction dispatch bookkeeping —
     ``last_run_at`` (the scheduled sweep's due-check input, see
     :func:`_dispatch_extraction_if_due`) and ``last_job_id`` — into the
@@ -1303,13 +1305,13 @@ def _record_extraction_dispatch(row: dict[str, Any], job_id: str) -> None:
     use for exactly this class of race.
     """
     extraction_patch = {
-        "last_run_at": datetime.now(UTC).isoformat(),
+        "last_run_at": datetime.now(timezone.utc).isoformat(),
         "last_job_id": job_id,
     }
     source_connections_repo().merge_extraction(row["id"], extraction_patch)
 
 
-def _extraction_schedule_config() -> str | None:
+def _extraction_schedule_config() -> Optional[str]:
     """The single instance-wide extraction cadence (``extraction.schedule``
     in ``instance.yaml``'s ``extraction:`` block) — applied independently to
     each SharePoint connection's own ``last_run_at`` by
@@ -1322,7 +1324,7 @@ def _extraction_schedule_config() -> str | None:
     return raw or None
 
 
-def _dispatch_extraction_if_due(row: dict[str, Any], schedule: str, now: datetime) -> ExtractionOutcome | None:
+def _dispatch_extraction_if_due(row: Dict[str, Any], schedule: str, now: datetime) -> ExtractionOutcome | None:
     """Evaluate one SharePoint connection against the extraction cadence
     and, if due, enqueue ``corpus-extraction`` for it.
 
@@ -1386,10 +1388,10 @@ def _dispatch_extraction_if_due(row: dict[str, Any], schedule: str, now: datetim
 @router.get("/connections/{connection_id}/tree", **TREE_RESPONSE)
 async def browse_tree(
     connection_id: str,
-    site_id: str | None = None,
-    drive_id: str | None = None,
-    item_id: str | None = None,
-    site_url: str | None = None,
+    site_id: Optional[str] = None,
+    drive_id: Optional[str] = None,
+    item_id: Optional[str] = None,
+    site_url: Optional[str] = None,
     with_permissions: bool = False,
     _user: dict = Depends(require_admin),
 ):
@@ -1430,7 +1432,7 @@ async def browse_tree(
                 "message": "site_url resolves a site on its own — it cannot be combined with site_id/drive_id/item_id",
             },
         )
-    site_by_url: tuple[str, str] | None = None
+    site_by_url: Optional[Tuple[str, str]] = None
     if site_url is not None:
         site_by_url = _parse_site_url(site_url)  # typed 422 before any token resolution
     if item_id is not None:
@@ -1619,8 +1621,8 @@ async def search_tree(
     connection_id: str,
     q: str = Query(..., min_length=2),
     mode: Literal["prefix", "contains", "glob"] = "prefix",
-    drive_id: str | None = None,
-    item_id: str | None = None,
+    drive_id: Optional[str] = None,
+    item_id: Optional[str] = None,
     max_depth: int = 5,
     max_visited: int = 2000,
     _user: dict = Depends(require_admin),
@@ -1735,7 +1737,7 @@ def read_acl_snapshot(
     from src.repositories import sharepoint_state_repo
 
     repo = sharepoint_state_repo()
-    snapshots: list[dict[str, Any]] = []
+    snapshots: List[Dict[str, Any]] = []
     for scope in _scopes(row):
         source_scope_id = scope.get("source_scope_id")
         if not source_scope_id:
@@ -1744,7 +1746,7 @@ def read_acl_snapshot(
         if payload:
             snapshots.append(payload)
 
-    result: dict[str, Any] = {"aggregate": aggregate_acl_snapshot(snapshots)}
+    result: Dict[str, Any] = {"aggregate": aggregate_acl_snapshot(snapshots)}
     if scopes:
         result["scopes"] = snapshots
     return result
@@ -1768,7 +1770,7 @@ def list_scopes(
     # Same rationale, for grants: one `resource_grants` read for the whole
     # list, not one full-table scan per scope row (`_group_ids_for_collection`'s
     # docstring).
-    grants_by_collection: dict[str, list[str]] = {}
+    grants_by_collection: Dict[str, List[str]] = {}
     for g in resource_grants_repo().list_all(resource_type=ResourceType.COLLECTION.value):
         grants_by_collection.setdefault(g["resource_id"], []).append(g["group_id"])
     return {
@@ -1925,7 +1927,7 @@ def confirm_scope(
     # Every group id referenced anywhere in this request — the share-step
     # checkboxes AND each audience class's membership — must already exist.
     # One check, one error shape (``invalid_group_id``), for both sources.
-    _group_ids_to_check: list[str] = list(body.group_ids or [])
+    _group_ids_to_check: List[str] = list(body.group_ids or [])
     for cls in body.audience_classes or []:
         _group_ids_to_check.extend(cls.group_ids)
     if _group_ids_to_check:
@@ -2255,7 +2257,7 @@ async def bulk_add_scopes(
             detail={"error": "empty_paths", "message": "paths must contain at least one non-empty path"},
         )
 
-    target_collection_id: str | None = None
+    target_collection_id: Optional[str] = None
     if body.collection_id:
         target = file_corpora_repo().get(body.collection_id)
         if target is None:
@@ -2295,9 +2297,9 @@ async def bulk_add_scopes(
     retired = dict((row.get("config") or {}).get("retired_scope_collections") or {})
     retired_changed = False
 
-    created: list[dict[str, Any]] = []
-    skipped: list[dict[str, Any]] = []
-    failed: list[dict[str, Any]] = []
+    created: List[Dict[str, Any]] = []
+    skipped: List[Dict[str, Any]] = []
+    failed: List[Dict[str, Any]] = []
 
     def _persist() -> None:
         if not created:
@@ -2452,8 +2454,8 @@ async def set_scopes_mode(
             _refuse_new_mirrored_scopes(not_mirrored)
     grants = resource_grants_repo()
 
-    updated: list[str] = []
-    failed: list[dict[str, str]] = []
+    updated: List[str] = []
+    failed: List[Dict[str, str]] = []
     for source_scope_id in target_ids:
         scope = by_id.get(source_scope_id)
         if scope is None:
@@ -2631,11 +2633,11 @@ async def clone_connection(
     return {"id": new_id, "name": body.name, "secret_copied": secret_copied}
 
 
-def _collection_ref(collection: dict[str, Any]) -> dict[str, Any]:
+def _collection_ref(collection: Dict[str, Any]) -> Dict[str, Any]:
     return {"id": collection["id"], "name": collection["name"], "slug": collection["slug"]}
 
 
-def _foreign_connection_referencing(collection_id: str, *, exclude_connection_ids: Any) -> str | None:
+def _foreign_connection_referencing(collection_id: str, *, exclude_connection_ids: Any) -> Optional[str]:
     """The id of another SharePoint connection whose OWN scope still routes
     to ``collection_id``, or ``None`` — the guard :func:`consolidate_collections`
     uses to refuse folding away a collection a DIFFERENT connection's crawl
@@ -2654,7 +2656,7 @@ def _foreign_connection_referencing(collection_id: str, *, exclude_connection_id
     return None
 
 
-def _split_family_connection_ids(row: dict[str, Any]) -> list[str]:
+def _split_family_connection_ids(row: Dict[str, Any]) -> List[str]:
     """Every SharePoint connection id belonging to the SAME site split as
     ``row`` — its own id, the split's parent connection id, and every OTHER
     connection whose ``config.split.parent_connection_id`` names that same
@@ -2685,7 +2687,7 @@ def _split_family_connection_ids(row: dict[str, Any]) -> list[str]:
     return sorted(family)
 
 
-def _connection_ids_with_running_crawl(connection_ids: list[str]) -> list[str]:
+def _connection_ids_with_running_crawl(connection_ids: List[str]) -> List[str]:
     """Which of ``connection_ids`` currently has a ``corpus-extraction`` job
     ``queued``/``running`` — read-only (never enqueues) via the SAME stable
     per-connection idempotency key (:func:`_extraction_idempotency_key`)
@@ -2981,7 +2983,7 @@ async def consolidate_collections(
 _SPLIT_COUNT_CONCURRENCY = 8
 
 
-def _public_folder(folder: dict[str, Any]) -> dict[str, Any]:
+def _public_folder(folder: Dict[str, Any]) -> Dict[str, Any]:
     """A folder's shape in an HTTP response — never its Graph item ``id``,
     which :func:`_compute_split_plan`'s internal folder dicts also carry
     (needed by :func:`apply_split` to mint scopes without a second Graph
@@ -2991,8 +2993,8 @@ def _public_folder(folder: dict[str, Any]) -> dict[str, Any]:
 
 
 async def _compute_split_plan(
-    row: dict[str, Any], *, n: int, min_modified: str | None, drive_id: str | None
-) -> dict[str, Any]:
+    row: Dict[str, Any], *, n: int, min_modified: Optional[str], drive_id: Optional[str]
+) -> Dict[str, Any]:
     """Live Graph read + greedy pack — the shared computation behind
     ``GET …/split-plan`` (a read-only preview) and ``POST …/splits`` (which
     computes the IDENTICAL plan immediately before creating clones from it,
@@ -3021,7 +3023,7 @@ async def _compute_split_plan(
 
     semaphore = asyncio.Semaphore(_SPLIT_COUNT_CONCURRENCY)
 
-    async def _counted(item: dict[str, Any]) -> dict[str, Any]:
+    async def _counted(item: Dict[str, Any]) -> Dict[str, Any]:
         async with semaphore:
             # search_document_count() never raises — a folder whose count
             # could not be read still gets assigned a group, at documents=0
@@ -3049,7 +3051,7 @@ async def _compute_split_plan(
 
 
 def _validate_split_collection_target(
-    *, target_collection_id: str | None, target_name: str | None, per_folder_collections: bool
+    *, target_collection_id: Optional[str], target_name: Optional[str], per_folder_collections: bool
 ) -> None:
     """Shared 400 validation for the collection-routing options on both
     ``GET …/split-plan`` (query params) and ``POST …/splits``
@@ -3075,12 +3077,12 @@ def _validate_split_collection_target(
 
 
 def _resolve_split_target_collection_ref(
-    row: dict[str, Any],
+    row: Dict[str, Any],
     *,
-    target_collection_id: str | None,
-    target_name: str | None,
+    target_collection_id: Optional[str],
+    target_name: Optional[str],
     per_folder_collections: bool,
-) -> dict[str, Any] | None:
+) -> Optional[Dict[str, Any]]:
     """Resolve — but never MINT — the ONE shared collection a site split's
     parts will route their scopes to (see the module's "split a large
     site" docs) — shared by the read-only preview (``GET …/split-plan``,
@@ -3135,7 +3137,7 @@ def _resolve_split_target_collection_ref(
 @router.get("/connections/{connection_id}/shard-plan")
 async def shard_plan(
     connection_id: str,
-    min_modified: str | None = None,
+    min_modified: Optional[str] = None,
     _user: dict = Depends(require_admin),
 ):
     """Read-only preview of the AUTOMATIC parallel crawl (2026-09-03
@@ -3192,10 +3194,10 @@ async def shard_plan(
 async def split_plan(
     connection_id: str,
     n: int = Query(..., ge=1, le=_SPLIT_MAX_N),
-    min_modified: str | None = None,
-    drive_id: str | None = None,
-    target_collection_id: str | None = None,
-    target_name: str | None = None,
+    min_modified: Optional[str] = None,
+    drive_id: Optional[str] = None,
+    target_collection_id: Optional[str] = None,
+    target_name: Optional[str] = None,
     per_folder_collections: bool = False,
     _user: dict = Depends(require_admin),
 ):
@@ -3276,7 +3278,7 @@ async def split_plan(
 
     plan = await _compute_split_plan(row, n=n, min_modified=min_modified, drive_id=drive_id)
 
-    mode: str | None = None
+    mode: Optional[str] = None
     try:
         from connectors.sharepoint.crawler import preview_shard_plan
 
@@ -3436,7 +3438,7 @@ async def apply_split(
     # the fork this default exists to avoid). `per_folder_collections=True`
     # leaves `shared_collection_ref` `None`, and each folder mints its own
     # below, as before.
-    shared_collection_id: str | None = None
+    shared_collection_id: Optional[str] = None
     if shared_collection_ref is not None:
         shared_collection_id = shared_collection_ref["id"]
         if shared_collection_id is None:
@@ -3447,10 +3449,10 @@ async def apply_split(
             if minted is not None:
                 shared_collection_ref = _collection_ref(minted)
 
-    extraction_cfg: dict[str, Any] = {}
+    extraction_cfg: Dict[str, Any] = {}
     if body.min_modified:
         extraction_cfg["crawl"] = {"min_modified": body.min_modified}
-    facts_cfg: dict[str, Any] = {}
+    facts_cfg: Dict[str, Any] = {}
     if body.retry_mode is not None:
         facts_cfg["retry_mode"] = body.retry_mode
     if body.transport is not None:
@@ -3458,9 +3460,9 @@ async def apply_split(
     if facts_cfg:
         extraction_cfg["facts"] = facts_cfg
 
-    split_created_at = datetime.now(UTC).isoformat()
+    split_created_at = datetime.now(timezone.utc).isoformat()
 
-    created: list[dict[str, Any]] = []
+    created: List[Dict[str, Any]] = []
     for part, (name, group) in enumerate(zip(target_names, plan["groups"]), start=1):
         scope_rows = []
         for folder in group["folders"]:
@@ -3485,7 +3487,7 @@ async def apply_split(
                 }
             )
 
-        new_config: dict[str, Any] = {
+        new_config: Dict[str, Any] = {
             **base_config,
             "scopes": scope_rows,
             "split": {
@@ -3572,7 +3574,7 @@ def _split_base_name(name: str) -> str:
     return match.group("base") if match else (name or "")
 
 
-def _all_split_siblings(target_row: dict[str, Any]) -> list[dict[str, Any]]:
+def _all_split_siblings(target_row: Dict[str, Any]) -> List[Dict[str, Any]]:
     """Every OTHER live SharePoint connection named like the SAME split
     family as ``target_row`` — see :data:`_PART_NAME_RE`."""
     base = _split_base_name(target_row.get("name") or "")
@@ -3584,7 +3586,7 @@ def _all_split_siblings(target_row: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
-def _mirrored_audience_signature(row: dict[str, Any]) -> frozenset:
+def _mirrored_audience_signature(row: Dict[str, Any]) -> frozenset:
     """The audience-class VOCABULARY this connection's ``access_mode
     ='mirrored'`` scopes currently use — ``{(class_name, sorted(group_ids)),
     ...}``. Two connections agree on "audience settings" when this set is
@@ -3601,7 +3603,7 @@ def _mirrored_audience_signature(row: dict[str, Any]) -> frozenset:
     return frozenset(signature)
 
 
-def _foreign_connection_referencing_any(collection_id: str, *, excluded_connection_ids: set) -> str | None:
+def _foreign_connection_referencing_any(collection_id: str, *, excluded_connection_ids: set) -> Optional[str]:
     """Same guard as :func:`_foreign_connection_referencing`, generalized to
     exclude a WHOLE group of connections (the target + every sibling being
     merged) rather than just one — a scope on ANY connection inside the
@@ -3630,14 +3632,14 @@ _MERGE_BLOCKING_JOB_KINDS = ("corpus-extraction", "sharepoint-facts-extraction")
 _MERGE_JOB_SCAN_LIMIT = 500
 
 
-def _connections_with_running_jobs(connection_ids: list[str]) -> dict[str, list[str]]:
+def _connections_with_running_jobs(connection_ids: List[str]) -> Dict[str, List[str]]:
     """``{connection_id: [job_id, ...]}`` for every id in ``connection_ids``
     that currently has a queued/running crawl or facts job — see
     :data:`_MERGE_BLOCKING_JOB_KINDS`."""
     from src.repositories import jobs_repo
 
     wanted = set(connection_ids)
-    hits: dict[str, list[str]] = {}
+    hits: Dict[str, List[str]] = {}
     for kind in _MERGE_BLOCKING_JOB_KINDS:
         for status in ("queued", "running"):
             for job in jobs_repo().list(status=status, kind=kind, limit=_MERGE_JOB_SCAN_LIMIT):
@@ -3647,7 +3649,7 @@ def _connections_with_running_jobs(connection_ids: list[str]) -> dict[str, list[
     return hits
 
 
-def _scope_dedupe_key(scope: dict[str, Any]) -> tuple[Any, Any]:
+def _scope_dedupe_key(scope: Dict[str, Any]) -> Tuple[Any, Any]:
     return (scope.get("source_scope_id"), scope.get("drive_id"))
 
 
@@ -3815,11 +3817,11 @@ async def merge_split_connections(
     # scopes seed the key set, then each sibling in order, so a duplicate
     # across two SIBLINGS is caught too, not just sibling-vs-target.
     seen_keys = {_scope_dedupe_key(s) for s in _scopes(row)}
-    moved_scopes_by_sibling: dict[str, list[dict[str, Any]]] = {}
-    dropped_dupe_scope_ids_by_sibling: dict[str, list[str]] = {}
+    moved_scopes_by_sibling: Dict[str, List[Dict[str, Any]]] = {}
+    dropped_dupe_scope_ids_by_sibling: Dict[str, List[str]] = {}
     for sibling in sibling_rows:
-        moved: list[dict[str, Any]] = []
-        dropped: list[str] = []
+        moved: List[Dict[str, Any]] = []
+        dropped: List[str] = []
         for scope in _scopes(sibling):
             key = _scope_dedupe_key(scope)
             if key in seen_keys:
@@ -3882,7 +3884,7 @@ async def merge_split_connections(
             detail={"error": "collection_referenced_by_other_connection", "blocking": blocking},
         )
 
-    now_iso = datetime.now(UTC).isoformat()
+    now_iso = datetime.now(timezone.utc).isoformat()
     source_connections_repo().update(
         connection_id,
         config={
@@ -3898,7 +3900,7 @@ async def merge_split_connections(
             name=body.target.name, created_by=user.get("id"), connection_name=row.get("name")
         )
 
-    consolidation_summary: dict[str, Any] = {}
+    consolidation_summary: Dict[str, Any] = {}
     if prospective_source_collection_ids:
         consolidation_repo = sharepoint_collection_consolidation_repo()
         try:
@@ -3914,7 +3916,7 @@ async def merge_split_connections(
     state_diagnostics = merge_repo.apply(target_id=connection_id, sibling_ids=sibling_ids)
 
     extraction_runs_repository = extraction_runs_repo()
-    runs_repointed: dict[str, int] = {
+    runs_repointed: Dict[str, int] = {
         sibling["id"]: extraction_runs_repository.repoint_connection(
             from_connection_id=sibling["id"], to_connection_id=connection_id
         )
@@ -4085,19 +4087,19 @@ class ExtractionRunOptions(BaseModel):
     `timeout_s` bounds EACH child independently, not the site as a whole,
     so a huge shard getting more time never steals a small one's turn."""
 
-    concurrency: int | None = Field(
+    concurrency: Optional[int] = Field(
         None,
         ge=1,
         le=16,
         description="Files of one delta page pipelined at once for this run (1 = sequential).",
     )
-    timeout_s: int | None = Field(
+    timeout_s: Optional[int] = Field(
         None,
         ge=0,
         le=86400,
         description="Hard ceiling for this one run, seconds (0 = unbounded) — per SHARD on a sharded site.",
     )
-    resync: bool | None = Field(
+    resync: Optional[bool] = Field(
         None,
         description=(
             "Drop this connection's persisted deltaLinks and item-failure queue before "
@@ -4108,7 +4110,7 @@ class ExtractionRunOptions(BaseModel):
             "trigger re-plans the whole site from scratch."
         ),
     )
-    force_replan: bool | None = Field(
+    force_replan: Optional[bool] = Field(
         None,
         description=(
             "On a site large enough to auto-shard, re-plan from scratch instead of reusing "
@@ -4119,7 +4121,7 @@ class ExtractionRunOptions(BaseModel):
             "A no-op on a connection too small to shard, or on a DuckDB-backed instance."
         ),
     )
-    force_reprocess: bool | None = Field(
+    force_reprocess: Optional[bool] = Field(
         None,
         description=(
             "Ignore this connection's persisted deltaLinks AND cTags for this run only, "
@@ -4132,7 +4134,7 @@ class ExtractionRunOptions(BaseModel):
             "interrupted run leaves the connection exactly as resumable as before."
         ),
     )
-    retry_failed: bool | None = Field(
+    retry_failed: Optional[bool] = Field(
         None,
         description=(
             "Give every item this connection's own failure queue already knows about one "
@@ -4151,7 +4153,7 @@ class ExtractionRunOptions(BaseModel):
             "`state_key`."
         ),
     )
-    retry_empty: bool | None = Field(
+    retry_empty: Optional[bool] = Field(
         None,
         description=(
             "Re-queue this connection's `convert_empty` backlog for conversion — the same "
@@ -4167,7 +4169,7 @@ class ExtractionRunOptions(BaseModel):
             "on its own."
         ),
     )
-    shards: list[int] | None = Field(
+    shards: Optional[List[int]] = Field(
         None,
         description=(
             "Re-run ONLY these 1-based shard indices from this connection's last "
@@ -4205,7 +4207,7 @@ if TYPE_CHECKING:  # import-time only: the runtime imports stay inside the handl
     from connectors.sharepoint.subscriptions import SubscriptionError
 
 
-def _subscription_http_error(exc: SubscriptionError) -> HTTPException:
+def _subscription_http_error(exc: "SubscriptionError") -> HTTPException:
     """One typed refusal → one typed HTTP error whose body names the fix
     (`{"error", "message"}`, the same detail shape `_resolved_token` and the
     extraction trigger already use)."""
@@ -4275,7 +4277,7 @@ class SubscriptionTeardownRow(BaseModel):
     drive_id: str
     subscription_id: str
     action: Literal["removed", "failed"]
-    error: str | None = None
+    error: Optional[str] = None
 
 
 class SubscriptionTeardownResult(BaseModel):
@@ -4289,7 +4291,7 @@ class SubscriptionTeardownResult(BaseModel):
     which is exactly the escape hatch that rule documents."""
 
     connection_id: str
-    subscriptions: list[SubscriptionTeardownRow]
+    subscriptions: List[SubscriptionTeardownRow]
     removed: int
     failed: int
 
@@ -4363,7 +4365,7 @@ async def run_due_subscription_renewal(
     return await renew_due_subscriptions()
 
 
-def _extraction_run_already_in_flight(connection_id: str) -> str | None:
+def _extraction_run_already_in_flight(connection_id: str) -> Optional[str]:
     """This connection's currently-``running`` TOP-LEVEL ``extraction_runs``
     row id, or ``None`` — the 409 gate a sharded site needs on top of the
     existing per-connection job idempotency key (2026-09-03 auto-parallel-
@@ -4391,8 +4393,8 @@ def _extraction_run_already_in_flight(connection_id: str) -> str | None:
 
 
 def _trigger_shard_rerun(
-    connection_id: str, row: dict[str, Any], indices: list[int], options: ExtractionRunOptions
-) -> dict[str, Any]:
+    connection_id: str, row: Dict[str, Any], indices: List[int], options: ExtractionRunOptions
+) -> Dict[str, Any]:
     """``options.shards`` branch of :func:`trigger_extraction` — re-run only
     the named 1-based shard indices from this connection's LAST persisted
     plan (design §4.4), by calling the exact same
@@ -4507,7 +4509,7 @@ def _trigger_shard_rerun(
     # generation — it never re-claims later.
     run_generation = claim_run_generation(connection_id)
 
-    rerun_payload: dict[str, Any] = {"connection_id": connection_id}
+    rerun_payload: Dict[str, Any] = {"connection_id": connection_id}
     if options.force_reprocess:
         rerun_payload["force_reprocess"] = True
     if options.retry_failed:
@@ -4536,7 +4538,7 @@ def _trigger_shard_rerun(
 @router.post("/connections/{connection_id}/extract", status_code=202)
 async def trigger_extraction(
     connection_id: str,
-    options: ExtractionRunOptions | None = None,
+    options: Optional[ExtractionRunOptions] = None,
     _user: dict = Depends(require_admin),
 ):
     """Admin-triggered one-off extraction run for this connection
@@ -4630,8 +4632,8 @@ async def trigger_extraction(
     from app.worker.registry import job_max_attempts
     from src.repositories import jobs_repo
 
-    payload: dict[str, Any] = {"connection_id": connection_id}
-    queued_count: int | None = None
+    payload: Dict[str, Any] = {"connection_id": connection_id}
+    queued_count: Optional[int] = None
     if options is not None:
         # Only the keys the admin actually set ride in the payload — an
         # absent key means "the configured value", and the handler/crawler
@@ -4672,7 +4674,7 @@ async def trigger_extraction(
 
     _record_extraction_dispatch(row, job["id"])
     logger.info("sharepoint connection %s: extraction job %s enqueued (manual trigger)", connection_id, job["id"])
-    result: dict[str, Any] = {"job_id": job["id"], "status": job["status"]}
+    result: Dict[str, Any] = {"job_id": job["id"], "status": job["status"]}
     if queued_count is not None:
         result["queued_count"] = queued_count
     return result
@@ -4854,7 +4856,7 @@ def _facts_extraction_idempotency_key(connection_id: str) -> str:
     return facts_extraction_idempotency_key(connection_id)
 
 
-def _facts_extraction_readiness() -> tuple[bool, dict[str, str] | None]:
+def _facts_extraction_readiness() -> Tuple[bool, Optional[Dict[str, str]]]:
     """Whether a standalone facts-extraction run can be triggered right now
     — checked BEFORE enqueue, same reasoning as :func:`_extraction_readiness`
     above: an admin who has not yet turned on the two facts-specific
@@ -4889,7 +4891,7 @@ def _facts_extraction_readiness() -> tuple[bool, dict[str, str] | None]:
 @router.post("/connections/{connection_id}/facts-extract", status_code=202)
 async def trigger_facts_extraction(
     connection_id: str,
-    options: FactsExtractionRunOptions | None = None,
+    options: Optional[FactsExtractionRunOptions] = None,
     _user: dict = Depends(require_admin),
 ):
     """Admin/ops-triggered one-off run of the ``sharepoint-facts-extraction``
@@ -4975,7 +4977,7 @@ class FactsResetNoClaimsRequest(BaseModel):
 @router.post("/connections/{connection_id}/facts/reset-no-claims", dependencies=[Depends(require_graph_enabled)])
 async def reset_facts_no_claims(
     connection_id: str,
-    body: FactsResetNoClaimsRequest | None = None,
+    body: Optional[FactsResetNoClaimsRequest] = None,
     user: dict = Depends(require_admin),
 ):
     """TCRD-296 gap #62's recovery surface: a document whose facts ledger
@@ -5071,8 +5073,8 @@ async def run_due_extraction(
             "reason": (error or {}).get("error") if not usable else "no_schedule_configured",
         }
 
-    now = datetime.now(UTC)
-    dispatched: list[str] = []
+    now = datetime.now(timezone.utc)
+    dispatched: List[str] = []
     skipped: list[dict[str, str]] = []
     for row in source_connections_repo().list(source_type="sharepoint"):
         try:
@@ -5105,7 +5107,7 @@ async def run_due_extraction(
 # ---------------------------------------------------------------------------
 
 
-def _ensure_utc(value: datetime | None) -> datetime | None:
+def _ensure_utc(value: Optional[datetime]) -> Optional[datetime]:
     """Normalize a caller-supplied ``since``/``until`` to an aware UTC
     datetime — a bare ISO string with no offset parses as naive, and this
     value is about to be compared against Postgres's own tz-aware
@@ -5114,17 +5116,17 @@ def _ensure_utc(value: datetime | None) -> datetime | None:
     if value is None:
         return None
     if value.tzinfo is None:
-        return value.replace(tzinfo=UTC)
+        return value.replace(tzinfo=timezone.utc)
     return value
 
 
 @router.get("/connections/{connection_id}/changes")
 async def connection_changes(
     connection_id: str,
-    since: datetime | None = Query(default=None, description="Inclusive lower bound on observed_at (ISO 8601)."),
-    until: datetime | None = Query(default=None, description="Inclusive upper bound on observed_at (ISO 8601)."),
+    since: Optional[datetime] = Query(default=None, description="Inclusive lower bound on observed_at (ISO 8601)."),
+    until: Optional[datetime] = Query(default=None, description="Inclusive upper bound on observed_at (ISO 8601)."),
     limit: int = Query(default=50, ge=1, le=500),
-    cursor: str | None = Query(default=None, description="Opaque token from a prior page's next_cursor."),
+    cursor: Optional[str] = Query(default=None, description="Opaque token from a prior page's next_cursor."),
     _user: dict = Depends(require_admin),
 ):
     """Observed content changes for this connection between ``since`` and

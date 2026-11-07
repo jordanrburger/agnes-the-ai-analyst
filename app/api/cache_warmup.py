@@ -15,7 +15,7 @@ import logging
 import os
 import time
 from dataclasses import asdict, dataclass, field
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from typing import Literal
 from uuid import uuid4
 
@@ -23,10 +23,10 @@ from fastapi import APIRouter, Depends
 from sse_starlette.sse import EventSourceResponse
 
 from app.auth.access import require_admin
+
 from src.repositories import (
     table_registry_repo,
 )
-
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
@@ -60,7 +60,7 @@ _RUN_LOCK = asyncio.Lock()
 
 
 def _now_iso() -> str:
-    return datetime.now(UTC).isoformat()
+    return datetime.now(timezone.utc).isoformat()
 
 
 def maybe_schedule_startup_warmup() -> None:
@@ -172,7 +172,7 @@ def _as_utc(value) -> datetime | None:
             return None
     if not isinstance(value, datetime):
         return None
-    return value if value.tzinfo else value.replace(tzinfo=UTC)
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
 
 def _still_fresh(row: dict, refreshed_at) -> bool:
@@ -318,7 +318,7 @@ async def warmup_stream(user: dict = Depends(require_admin)):
                 yield {"event": ev["event"], "data": json.dumps(ev["data"])}
                 if ev["event"] == "complete":
                     return
-        except TimeoutError:
+        except asyncio.TimeoutError:
             return
         finally:
             if WARMUP_STATE and q in WARMUP_STATE._subscribers:

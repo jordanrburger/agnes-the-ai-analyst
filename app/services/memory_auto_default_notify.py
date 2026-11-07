@@ -44,8 +44,9 @@ def notify_memory_auto_default(agent: dict[str, Any]) -> None:
     if agent.get("memory_auto_notice_at") is None:
         return
     try:
-        from app.chat.user_memory import write_mode_of
         from src.repositories import agents_repo
+
+        from app.chat.user_memory import write_mode_of
 
         if write_mode_of(agent) == "auto":
             _store_and_publish(str(agent["owner_user_id"]), _payload(agent))

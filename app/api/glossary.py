@@ -5,7 +5,7 @@ Write access is Keboola-sync-only
 admin-authored manual-entry endpoint yet.
 """
 
-from collections.abc import Callable
+from typing import Callable, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
@@ -42,7 +42,7 @@ def _looks_projected(term: dict) -> bool:
     return bool(sep) and head.count("/") >= 2
 
 
-def glossary_term_filter(user: dict) -> Callable[[dict], bool] | None:
+def glossary_term_filter(user: dict) -> Optional[Callable[[dict], bool]]:
     if not isinstance(user, PRINCIPAL_TYPES):
         return None
     from app.api.semantic_models import _can_read_model
@@ -57,7 +57,7 @@ def glossary_term_filter(user: dict) -> Callable[[dict], bool] | None:
             decisions[model_id] = model is not None and _can_read_model(user, model, None)
         return decisions[model_id]
 
-    def stored_model_id_of(term: dict) -> str | None:
+    def stored_model_id_of(term: dict) -> Optional[str]:
         nonlocal models_loaded
         if not models_loaded:
             model_ids.extend(m["id"] for m in semantic_model_repo().list_all())

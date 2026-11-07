@@ -32,7 +32,7 @@ the privilege-escalation seam CONTRIBUTING.md's standing exemption names.
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, Dict, List
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel
@@ -54,11 +54,11 @@ router = APIRouter(
 
 
 class ImportBody(BaseModel):
-    project_ids: list[str]
+    project_ids: List[str]
 
 
 @router.get("/projects")
-async def list_discovered_projects(user: dict = Depends(get_current_user)) -> dict[str, Any]:
+async def list_discovered_projects(user: dict = Depends(get_current_user)) -> Dict[str, Any]:
     """The caller's pending Keboola project discovery, if any.
 
     ``discovery_available`` is False when the instance is not in ``select``
@@ -73,7 +73,7 @@ async def list_discovered_projects(user: dict = Depends(get_current_user)) -> di
         return {"mode": mode, "discovery_available": False, "projects": []}
     blob = await run_in_threadpool(kprov.load_pending_discovery, str(user.get("id")))
 
-    def _annotate() -> list[dict[str, Any]]:
+    def _annotate() -> List[Dict[str, Any]]:
         # Through the same use-time re-filter the import applies, so the
         # listing never offers a project the import would refuse.
         return [
@@ -98,7 +98,7 @@ async def import_discovered_projects(
     body: ImportBody,
     background_tasks: BackgroundTasks,
     user: dict = Depends(get_current_user),
-) -> dict[str, Any]:
+) -> Dict[str, Any]:
     """Provision the selected subset of the caller's discovered projects.
 
     409 ``not_select_mode`` outside select mode (``auto`` imports at login;

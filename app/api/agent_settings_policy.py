@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from src.agent_action_policy import InvalidActionPolicy, _same_value, validate_constraints
+from src.agent_action_policy import InvalidActionPolicy, validate_constraints
 from src.repositories import tool_registry_repo
 
 SCALAR_TYPES = ("string", "integer", "number", "boolean")
@@ -45,7 +45,7 @@ def _still_limited(old_rule: Any, new_rule: Any) -> bool:
     before, after = _allowed_of(old_rule), _allowed_of(new_rule)
     if before is None:
         return new_rule == old_rule
-    return after is not None and all(any(_same_value(value, kept) for kept in before) for value in after)
+    return after is not None and all(value in before for value in after)
 
 
 def _loosened(tool_id: str, old_rules: Any, new_rules: Any) -> list[str]:

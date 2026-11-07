@@ -16,9 +16,10 @@ never shipped here.
 """
 import importlib
 from pathlib import Path
+from typing import List
 
 
-def load_routers(specs: list[str]) -> list:
+def load_routers(specs: List[str]) -> list:
     """Resolve ``["module.path:attr", ...]`` to router objects.
 
     ``attr`` defaults to ``router`` when omitted. Raises ImportError/AttributeError
@@ -33,6 +34,6 @@ def load_routers(specs: list[str]) -> list:
     return routers
 
 
-def extra_template_dirs(dirs: list[str]) -> list[Path]:
+def extra_template_dirs(dirs: List[str]) -> List[Path]:
     """Return the existing directories from the configured list (missing ones dropped)."""
     return [Path(d) for d in dirs if Path(d).is_dir()]

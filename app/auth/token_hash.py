@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 
+
 ADMIN_RESET_TOKEN_PREFIX = "admin-"
 
 

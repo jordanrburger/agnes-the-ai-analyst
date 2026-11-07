@@ -59,10 +59,10 @@ import json
 import logging
 import os
 import uuid
-from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from collections.abc import Mapping
 from typing import Any
 
 from app.chat.types import ChatMessage, validate_chat_session_id

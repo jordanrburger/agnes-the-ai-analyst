@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Dict, List, Optional
 
 import httpx
 from fastapi import HTTPException
@@ -83,7 +83,7 @@ def _validated_oauth_host() -> str:
     return host
 
 
-def _fetch_introspect(access_token: str) -> dict[str, Any]:
+def _fetch_introspect(access_token: str) -> Dict[str, Any]:
     """GET {oauth_host}/v1/auth/token/introspect. The ONLY introspect call site."""
     host = _validated_oauth_host()
     try:
@@ -106,7 +106,7 @@ def _fetch_introspect(access_token: str) -> dict[str, Any]:
         raise KeboolaProjectApiError("introspect_failed", "Keboola introspect returned a non-JSON response")
 
 
-def _fetch_pat_exchange(access_token: str, body: dict[str, Any]) -> dict[str, Any]:
+def _fetch_pat_exchange(access_token: str, body: Dict[str, Any]) -> Dict[str, Any]:
     """POST the PAT mint request. The ONLY pat call site.
 
     ``/v1/auth/pat/exchange`` first; a 404/405 retries ``/v1/auth/pat`` once
@@ -114,7 +114,7 @@ def _fetch_pat_exchange(access_token: str, body: dict[str, Any]) -> dict[str, An
     """
     host = _validated_oauth_host()
     headers = {"Authorization": f"Bearer {access_token}"}
-    last_status: int | None = None
+    last_status: Optional[int] = None
     for path in ("/v1/auth/pat/exchange", "/v1/auth/pat"):
         try:
             resp = httpx.post(f"{host}{path}", headers=headers, json=body, timeout=PAT_EXCHANGE_TIMEOUT_SECONDS)
@@ -142,7 +142,7 @@ def _fetch_pat_exchange(access_token: str, body: dict[str, Any]) -> dict[str, An
     )
 
 
-def introspect_projects(access_token: str) -> list[DiscoveredProject]:
+def introspect_projects(access_token: str) -> List[DiscoveredProject]:
     """The projects the access token's user can reach, per the OAuth host.
 
     Rows without an id are dropped (a project we cannot address is not a
@@ -153,7 +153,7 @@ def introspect_projects(access_token: str) -> list[DiscoveredProject]:
     raw = payload.get("projects")
     if not isinstance(raw, list):
         raise KeboolaProjectApiError("introspect_failed", "Keboola introspect response carries no projects list")
-    projects: list[DiscoveredProject] = []
+    projects: List[DiscoveredProject] = []
     for item in raw:
         if not isinstance(item, dict):
             continue
@@ -170,7 +170,7 @@ def introspect_projects(access_token: str) -> list[DiscoveredProject]:
     return projects
 
 
-def filter_projects(projects: list[DiscoveredProject]) -> list[DiscoveredProject]:
+def filter_projects(projects: List[DiscoveredProject]) -> List[DiscoveredProject]:
     """Apply the instance's gates to a discovered project list.
 
     - ``auth.keboola.allowed_roles`` (when set) keeps only matching roles —
@@ -188,7 +188,7 @@ def filter_projects(projects: list[DiscoveredProject]) -> list[DiscoveredProject
     return projects
 
 
-def discover_allowed_projects(access_token: str) -> list[DiscoveredProject]:
+def discover_allowed_projects(access_token: str) -> List[DiscoveredProject]:
     """Introspect + the instance's gates in one call — what the login flow
     (and only the login flow) needs. Raises KeboolaProjectApiError on any
     introspect failure; an empty return means the user reaches no allowed

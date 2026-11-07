@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, ValidationInfo, field_validator
@@ -70,7 +70,7 @@ TYPES = ("skill", "plugin", "agent")
 #: Fields a turn may write, per type. `body` is absent for `plugin` on
 #: purpose: the content of a plugin is an uploaded archive, and a patch that
 #: claimed otherwise would silently discard what the author uploaded.
-PATCHABLE: dict[str, tuple] = {
+PATCHABLE: Dict[str, tuple] = {
     "skill": ("name", "description", "category", "body"),
     "agent": ("name", "description", "category", "body"),
     "plugin": ("name", "description", "category"),
@@ -116,8 +116,8 @@ class EntityDraft(BaseModel):
 class EntityTurnRequest(BaseModel):
     type: str = Field(max_length=16)
     message: str = Field(max_length=MAX_MESSAGE_CHARS)
-    history: list[BuilderMessage] = Field(default_factory=list)
-    draft: EntityDraft | None = None
+    history: List[BuilderMessage] = Field(default_factory=list)
+    draft: Optional[EntityDraft] = None
     #: Files the author attached to THIS turn, already read as text by the
     #: page. Not replayed in ``history`` — the material is spent on the turn
     #: that carried it, and re-sending 20 KB of a runbook with every later
@@ -129,7 +129,7 @@ class EntityTurnRequest(BaseModel):
     # Pydantic has already built and length-clipped every element, so an
     # array of thousands of near-cap entries would be allocated in full and
     # then thrown away — cost with no answer at the end of it.
-    attachments: list[BuilderAttachment] = Field(default_factory=list, max_length=MAX_ATTACHMENTS)
+    attachments: List[BuilderAttachment] = Field(default_factory=list, max_length=MAX_ATTACHMENTS)
 
 
 SYSTEM = """You are the builder inside Agnes, a governed data platform, helping
@@ -196,7 +196,7 @@ TYPE_BRIEF = {
 }
 
 
-def _has(draft: dict[str, Any], key: str, *, chars: int = 1) -> bool:
+def _has(draft: Dict[str, Any], key: str, *, chars: int = 1) -> bool:
     value = draft.get(key)
     return isinstance(value, str) and len(value.strip()) >= chars
 
@@ -208,7 +208,7 @@ def _has(draft: dict[str, Any], key: str, *, chars: int = 1) -> bool:
 #: ~200 (src/store_guardrails/content_check.py). A slot that counted a
 #: three-word description as settled would hand the author a draft that Check
 #: then refuses — the interview would be leading them into a wall.
-_SLOTS: dict[str, tuple] = {
+_SLOTS: Dict[str, tuple] = {
     "skill": (
         Slot(
             key="purpose",
@@ -298,8 +298,8 @@ _SLOTS: dict[str, tuple] = {
 }
 
 
-def _schema(entity_type: str, categories: list[str]) -> dict[str, Any]:
-    props: dict[str, Any] = {
+def _schema(entity_type: str, categories: List[str]) -> Dict[str, Any]:
+    props: Dict[str, Any] = {
         "name": {"type": "string", "description": "lowercase-hyphenated handle"},
         "description": {"type": "string"},
     }
@@ -331,10 +331,10 @@ def _prompt(
     *,
     entity_type: str,
     message: str,
-    history: list[BuilderMessage],
-    draft: dict[str, Any],
-    categories: list[str],
-    attachments: list[BuilderAttachment] | None = None,
+    history: List[BuilderMessage],
+    draft: Dict[str, Any],
+    categories: List[str],
+    attachments: Optional[List[BuilderAttachment]] = None,
 ) -> str:
     lines = [TYPE_BRIEF[entity_type], ""]
     lines += panel_prompt_section(PATCHABLE[entity_type], draft, truncate={"body": 2000})
@@ -363,7 +363,7 @@ FILE_ONLY_JOB = (
 )
 
 
-def _job_line(message: str, history: list[BuilderMessage], attachments: list[BuilderAttachment] | None) -> str:
+def _job_line(message: str, history: List[BuilderMessage], attachments: Optional[List[BuilderAttachment]]) -> str:
     """The last line of the prompt — what this particular turn is for."""
     if message:
         return f"Author: {message}"
@@ -376,7 +376,7 @@ def _job_line(message: str, history: list[BuilderMessage], attachments: list[Bui
     return OPENING_JOB
 
 
-def _system(attachments: list[BuilderAttachment] | None = None) -> str:
+def _system(attachments: Optional[List[BuilderAttachment]] = None) -> str:
     """The system channel for this turn.
 
     ``ATTACHMENT_JOB`` rides here rather than in the prompt on purpose: it is
@@ -389,7 +389,7 @@ def _system(attachments: list[BuilderAttachment] | None = None) -> str:
     return SYSTEM + "\n" + ATTACHMENT_JOB
 
 
-def _sanitize_patch(raw: Any, *, entity_type: str, categories: list[str]) -> dict[str, Any]:
+def _sanitize_patch(raw: Any, *, entity_type: str, categories: List[str]) -> Dict[str, Any]:
     """The trust boundary. Model output is untrusted input.
 
     Only the fields this TYPE allows survive, strings must be strings, the
@@ -401,7 +401,7 @@ def _sanitize_patch(raw: Any, *, entity_type: str, categories: list[str]) -> dic
     if not isinstance(raw, dict):
         return {}
     caps = {"name": MAX_NAME_CHARS, "description": 4000, "category": 120, "body": MAX_BODY_CHARS}
-    out: dict[str, Any] = {}
+    out: Dict[str, Any] = {}
     for key in PATCHABLE[entity_type]:
         if key not in raw:
             continue
@@ -429,9 +429,9 @@ def _slugify(text: str) -> str:
 def _stub_turn(
     message: str,
     entity_type: str,
-    draft: dict[str, Any],
-    attachments: list[BuilderAttachment] | None = None,
-) -> dict[str, Any]:
+    draft: Dict[str, Any],
+    attachments: Optional[List[BuilderAttachment]] = None,
+) -> Dict[str, Any]:
     """A deterministic stand-in for the model.
 
     Not a simulation of quality — it exists so the whole path (page → API →
@@ -447,7 +447,7 @@ def _stub_turn(
         # (and honest about being a stand-in — the engine says `stub`).
         a = attachments[0]
         head = " ".join(a.text.split())[:200]
-        from_file: dict[str, Any] = {}
+        from_file: Dict[str, Any] = {}
         if not (draft.get("name") or "").strip():
             stem = a.name.rsplit(".", 1)[0] if "." in a.name else a.name
             slug = _slugify(stem)
@@ -480,7 +480,7 @@ def _stub_turn(
             "patch": {},
             "suggestions": [],
         }
-    patch: dict[str, Any] = {}
+    patch: Dict[str, Any] = {}
     words = [w for w in message.split() if w.isalpha()]
     if not (draft.get("name") or "").strip() and words:
         patch["name"] = _slugify("-".join(words[:3]))
@@ -497,7 +497,7 @@ def _stub_turn(
     return {"reply": reply, "patch": patch, "suggestions": []}
 
 
-def _open_slot_label(entity_type: str, draft: dict[str, Any]) -> str | None:
+def _open_slot_label(entity_type: str, draft: Dict[str, Any]) -> Optional[str]:
     from app.api.builder_core import open_slots
 
     still_open = open_slots(_SLOTS[entity_type], draft)
@@ -519,12 +519,12 @@ def _build_extractor() -> Any:
 
 def _llm_turn(
     prompt: str,
-    schema: dict[str, Any],
+    schema: Dict[str, Any],
     *,
     system: str = SYSTEM,
     user_id: str | None = None,
     subject_id: str | None = None,
-) -> dict[str, Any]:
+) -> Dict[str, Any]:
     """One structured call. Raises ``ValueError`` when nothing is configured."""
     from src.observability.llm_context import llm_context
 
@@ -572,7 +572,7 @@ async def entity_builder_turn(
 
     engine = ENGINE_STUB if stub_enabled() else ENGINE_MODEL
     if engine == ENGINE_STUB:
-        result: dict[str, Any] = _stub_turn(message, entity_type, draft, attachments)
+        result: Dict[str, Any] = _stub_turn(message, entity_type, draft, attachments)
     else:
         prompt = _prompt(
             entity_type=entity_type,

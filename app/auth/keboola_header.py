@@ -16,6 +16,7 @@ import hashlib
 import logging
 import threading
 import time
+from typing import Optional, Tuple
 
 from app.auth.client_ip import trusted_client_ip
 from app.auth.providers import keboola_verify as kv
@@ -108,7 +109,7 @@ def _bump_failure_window(key: str, now: float) -> int:
     return count
 
 
-def _admit_miss(ip: str, now: float) -> str | None:
+def _admit_miss(ip: str, now: float) -> Optional[str]:
     """None to admit the upstream verify attempt; 'rate_limited' to refuse
     it before ever contacting the stack.
 
@@ -195,7 +196,7 @@ def _prune_cache(now: float) -> None:
         _cache.pop(key, None)
 
 
-def resolve_header_user(token: str, request) -> tuple[dict | None, str]:
+def resolve_header_user(token: str, request) -> Tuple[Optional[dict], str]:
     """(user, "") on success; (None, reason) otherwise. Never raises.
 
     Only the upstream verify result is cached — the users_repo lookup,

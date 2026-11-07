@@ -21,9 +21,9 @@ import shutil
 import threading
 import time
 import uuid
-from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Collection, Dict, Set, Tuple
 
 import duckdb
 from dulwich.index import commit_tree
@@ -268,7 +268,7 @@ def file_set_for_user(
     *,
     plugins: list[dict] | None = None,
     etag: str | None = None,
-) -> tuple[dict[str, bytes], set[str]]:
+) -> Tuple[Dict[str, bytes], Set[str]]:
     """``(files, executables)`` that go into the bare repo tree, in the same
     layout as the ZIP but without `.agnes/version.json` (which contains
     `generated_at` and would force a different commit SHA on every rebuild).
@@ -286,8 +286,8 @@ def file_set_for_user(
     if etag is None:
         etag = marketplace_filter.compute_etag(plugins)
 
-    files: dict[str, bytes] = {}
-    executables: set[str] = set()
+    files: Dict[str, bytes] = {}
+    executables: Set[str] = set()
     files[".claude-plugin/marketplace.json"] = _merged_manifest_bytes(plugins, etag)
 
     for plugin in plugins:
@@ -346,7 +346,7 @@ def file_set_for_user(
     return files, executables
 
 
-def build_bare_repo(files: dict[str, bytes], target_path: Path, executables: Collection[str] = ()) -> None:
+def build_bare_repo(files: Dict[str, bytes], target_path: Path, executables: Collection[str] = ()) -> None:
     """Initialize a fresh bare repo at target_path with one deterministic commit.
 
     Arcs named in ``executables`` become mode-100755 tree entries; everything

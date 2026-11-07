@@ -25,9 +25,9 @@ import json
 import os
 import threading
 import zipfile
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Dict, List, Optional, Tuple
 
 import duckdb
 from cachetools import TTLCache
@@ -49,7 +49,7 @@ MARKETPLACE_NAME = "agnes"
 # AGNES_MARKETPLACE_ETAG_TTL=<seconds> for tests / tighter staleness bounds;
 # set 0 to disable.
 _ETAG_CACHE_TTL = int(os.environ.get("AGNES_MARKETPLACE_ETAG_TTL", "120"))
-_ETAG_CACHE: TTLCache | None = TTLCache(maxsize=512, ttl=_ETAG_CACHE_TTL) if _ETAG_CACHE_TTL > 0 else None
+_ETAG_CACHE: Optional[TTLCache] = TTLCache(maxsize=512, ttl=_ETAG_CACHE_TTL) if _ETAG_CACHE_TTL > 0 else None
 _ETAG_CACHE_LOCK = threading.Lock()
 
 # Per-etag build locks. The router handlers run in the anyio thread pool
@@ -61,7 +61,7 @@ _ETAG_CACHE_LOCK = threading.Lock()
 # builds; distinct views still build in parallel. Etags churn (nightly sync
 # bumps versions), hence the unheld-lock prune that keeps the registry from
 # growing forever.
-_ZIP_BUILD_LOCKS: dict[str, threading.Lock] = {}
+_ZIP_BUILD_LOCKS: Dict[str, threading.Lock] = {}
 _ZIP_BUILD_LOCKS_GUARD = threading.Lock()
 
 
@@ -84,7 +84,7 @@ MARKETPLACE_DESCRIPTION = "Aggregated per-user Claude Code marketplace — serve
 DETERMINISTIC_TIMESTAMP = (1980, 1, 1, 0, 0, 0)
 
 
-def _merged_manifest(plugins: list[dict], etag: str) -> dict[str, Any]:
+def _merged_manifest(plugins: List[dict], etag: str) -> Dict[str, Any]:
     """Synthesize .claude-plugin/marketplace.json over the filtered plugin set.
 
     Each entry copies the plugin's cached `raw` manifest, then overrides:
@@ -100,7 +100,7 @@ def _merged_manifest(plugins: list[dict], etag: str) -> dict[str, Any]:
     are preserved so Claude Code UI looks the same as if the user pulled from
     the upstream marketplace directly.
     """
-    entries: list[dict] = []
+    entries: List[dict] = []
     for plugin in plugins:
         entry = dict(plugin["raw"])  # shallow copy — we only override two keys
         entry["name"] = plugin["manifest_name"]
@@ -123,7 +123,7 @@ def _merged_manifest(plugins: list[dict], etag: str) -> dict[str, Any]:
     }
 
 
-def _diag_identity(user) -> tuple[Any, Any]:
+def _diag_identity(user) -> Tuple[Any, Any]:
     """``(user_id, email)`` for the diagnostic ``.agnes/version.json`` /
     ``/marketplace/info`` payloads.
 
@@ -140,7 +140,7 @@ def _diag_identity(user) -> tuple[Any, Any]:
     return user.get("id"), user.get("email")
 
 
-def build_info(conn: duckdb.DuckDBPyConnection, user: dict) -> dict[str, Any]:
+def build_info(conn: duckdb.DuckDBPyConnection, user: dict) -> Dict[str, Any]:
     """Return a JSON-serializable summary for diagnostic / admin endpoints.
 
     Mirrors the PoC's /marketplace/info contract; v24 splits the plugin list
@@ -154,7 +154,7 @@ def build_info(conn: duckdb.DuckDBPyConnection, user: dict) -> dict[str, Any]:
     # ("Loading your packages…") for the full hash each time.
     etag = _etag_for_plugins(plugins)
 
-    def _entry(p: dict) -> dict[str, Any]:
+    def _entry(p: dict) -> Dict[str, Any]:
         return {
             "name": p["manifest_name"],
             "original_name": p["original_name"],
@@ -175,11 +175,11 @@ def build_info(conn: duckdb.DuckDBPyConnection, user: dict) -> dict[str, Any]:
         "plugin_count": len(plugins),
         "plugins": [_entry(p) for p in plugins if p.get("source") != "store"],
         "store_plugins": [_entry(p) for p in plugins if p.get("source") == "store"],
-        "generated_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
 
 
-def _collect_members(plugins: list[dict], etag: str) -> list[tuple[str, bytes, bool]]:
+def _collect_members(plugins: List[dict], etag: str) -> List[Tuple[str, bytes, bool]]:
     """Collect (arcname, bytes, executable) triples for everything that goes
     into the ZIP.
 
@@ -194,7 +194,7 @@ def _collect_members(plugins: list[dict], etag: str) -> list[tuple[str, bytes, b
     ``.claude-plugin/plugin.json`` and content merged from every source dir
     minus each source's own ``.claude-plugin/`` (the bundle ships its own).
     """
-    members: list[tuple[str, bytes, bool]] = []
+    members: List[Tuple[str, bytes, bool]] = []
     manifest = _merged_manifest(plugins, etag)
     members.append(
         (
@@ -380,11 +380,11 @@ def _write_zip_entry(zf: zipfile.ZipFile, arcname: str, data: bytes, *, executab
     zf.writestr(info, data)
 
 
-def _etag_cache_key(plugins: list[dict]) -> tuple:
+def _etag_cache_key(plugins: List[dict]) -> tuple:
     return tuple(sorted((p["prefixed_name"], p.get("version") or "", str(p["plugin_dir"])) for p in plugins))
 
 
-def _etag_for_plugins(plugins: list[dict]) -> str:
+def _etag_for_plugins(plugins: List[dict]) -> str:
     """Content-addressed ETag for a resolved plugin set, through the TTL cache.
 
     The expensive part of ``compute_etag`` is a SHA-256 over every plugin
@@ -407,7 +407,7 @@ def _etag_for_plugins(plugins: list[dict]) -> str:
     return etag
 
 
-def compute_etag_for_user(conn: duckdb.DuckDBPyConnection, user: dict) -> tuple[str, list[dict]]:
+def compute_etag_for_user(conn: duckdb.DuckDBPyConnection, user: dict) -> Tuple[str, List[dict]]:
     """Resolve the user's served plugin set (admin grants minus opt-outs,
     plus Store installs) and compute its content-addressed ETag.
 
@@ -432,9 +432,9 @@ def build_zip(
     conn: duckdb.DuckDBPyConnection,
     user: dict,
     *,
-    plugins: list[dict] | None = None,
-    etag: str | None = None,
-) -> tuple[bytes, str]:
+    plugins: Optional[List[dict]] = None,
+    etag: Optional[str] = None,
+) -> Tuple[bytes, str]:
     """Build the deterministic ZIP for this user. Returns (bytes, etag).
 
     The `.agnes/version.json` entry carries `generated_at` for diagnostics and
@@ -460,9 +460,9 @@ def build_zip(
 def _build_zip_locked(
     conn: duckdb.DuckDBPyConnection,
     user: dict,
-    plugins: list[dict],
+    plugins: List[dict],
     etag: str,
-) -> tuple[bytes, str]:
+) -> Tuple[bytes, str]:
     members = _collect_members(plugins, etag)
 
     diag_user_id, diag_email = _diag_identity(user)
@@ -473,7 +473,7 @@ def _build_zip_locked(
         "marketplace_name": MARKETPLACE_NAME,
         "etag": etag,
         "plugin_count": len(plugins),
-        "generated_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
     members.append(
         (

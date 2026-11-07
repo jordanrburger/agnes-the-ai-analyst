@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from typing import Optional
+
 from app.auth.admin_gate import close_for_request, reset_for_request
 
 _AUTHORIZATION = b"authorization"
 
 
-def _bearer(scope) -> str | None:
+def _bearer(scope) -> Optional[str]:
     from app.auth.dependencies import bearer_token
 
     for name, value in scope.get("headers") or ():
@@ -14,7 +16,7 @@ def _bearer(scope) -> str | None:
     return None
 
 
-def _closed_subject(token: str) -> str | None:
+def _closed_subject(token: str) -> Optional[str]:
     from app.auth.jwt import verify_token
     from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
 

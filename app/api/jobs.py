@@ -32,7 +32,7 @@ worker-runtime tests do.
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, Dict, Optional
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -59,8 +59,8 @@ PERSON_BOUND_JOB_KINDS = frozenset({"agent_response"})
 
 class EnqueueJobRequest(BaseModel):
     kind: str
-    payload: dict[str, Any] = {}
-    idempotency_key: str | None = None
+    payload: Dict[str, Any] = {}
+    idempotency_key: Optional[str] = None
 
 
 class JobRecord(BaseModel):
@@ -69,19 +69,19 @@ class JobRecord(BaseModel):
 
     id: str
     kind: str
-    payload: dict[str, Any] = {}
+    payload: Dict[str, Any] = {}
     status: str
     priority: int = 0
-    run_after: str | None = None
+    run_after: Optional[str] = None
     attempts: int = 0
     max_attempts: int = 3
-    lease_expires_at: str | None = None
-    leased_by: str | None = None
-    idempotency_key: str | None = None
-    error: str | None = None
-    created_at: str | None = None
-    started_at: str | None = None
-    finished_at: str | None = None
+    lease_expires_at: Optional[str] = None
+    leased_by: Optional[str] = None
+    idempotency_key: Optional[str] = None
+    error: Optional[str] = None
+    created_at: Optional[str] = None
+    started_at: Optional[str] = None
+    finished_at: Optional[str] = None
 
 
 class JobEnvelope(BaseModel):
@@ -90,7 +90,7 @@ class JobEnvelope(BaseModel):
     job: JobRecord
 
 
-def _audit(actor_id: str, action: str, resource: str, params: dict[str, Any] | None = None) -> None:
+def _audit(actor_id: str, action: str, resource: str, params: Optional[Dict[str, Any]] = None) -> None:
     try:
         audit_repo().log(user_id=actor_id, action=action, resource=resource, params=params)
     except Exception:
@@ -108,7 +108,7 @@ def _chat_owner_email(chat_id: str) -> str | None:
     return getattr(session, "user_email", None) if session is not None else None
 
 
-def _refuse_foreign_target(job_payload: dict[str, Any], user: dict) -> None:
+def _refuse_foreign_target(job_payload: Dict[str, Any], user: dict) -> None:
     targets_self = _same_person(job_payload.get("owner_email"), user.get("email")) and (
         job_payload.get("owner_user_id") in (None, user.get("id"))
     )
@@ -120,18 +120,18 @@ def _refuse_foreign_target(job_payload: dict[str, Any], user: dict) -> None:
         raise HTTPException(status_code=403, detail="super_admin_required")
 
 
-def _visible_payload(payload: dict[str, Any], reveal: bool) -> dict[str, Any]:
+def _visible_payload(payload: Dict[str, Any], reveal: bool) -> Dict[str, Any]:
     if reveal:
         return payload
     return {key: (WITHHELD if key in CONTENT_PAYLOAD_KEYS else value) for key, value in payload.items()}
 
 
-def _serialize(row: dict[str, Any], reveal: bool = True) -> dict[str, Any]:
+def _serialize(row: Dict[str, Any], reveal: bool = True) -> Dict[str, Any]:
     """Render a repo job row for the API — ``payload_json`` (the DB column
     name, already decoded to a dict by the repo) surfaces as ``payload``
     to mirror the request field name; timestamp columns are isoformatted."""
 
-    def _iso(v: Any) -> str | None:
+    def _iso(v: Any) -> Optional[str]:
         return v.isoformat() if v is not None else None
 
     return {
@@ -167,6 +167,7 @@ async def enqueue_job(
     inserting a duplicate (see ``JobsRepository.enqueue`` docstring).
     """
     from app.worker.registry import CHAT_BOUND_JOB_KINDS, JOB_KINDS
+
     from src.agents_managed import is_managed
 
     if isinstance(payload.payload, dict) and is_managed(payload.payload.get("agent_id")):
@@ -225,8 +226,8 @@ async def get_job(
 
 @router.get("")
 async def list_jobs(
-    status: str | None = Query(None, description="Filter by job status (queued|running|done|failed)"),
-    kind: str | None = Query(None, description="Filter by job kind"),
+    status: Optional[str] = Query(None, description="Filter by job status (queued|running|done|failed)"),
+    kind: Optional[str] = Query(None, description="Filter by job kind"),
     limit: int = Query(50, ge=1, le=_MAX_LIST_LIMIT, description="Max rows to return"),
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),

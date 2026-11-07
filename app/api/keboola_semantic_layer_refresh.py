@@ -31,7 +31,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends
@@ -74,7 +74,7 @@ def get_last_refresh_summary() -> dict[str, Any]:
 
 
 def _record_completion(status: str, result: Any) -> None:
-    _refresh_state["last_completed_at"] = datetime.now(UTC).isoformat()
+    _refresh_state["last_completed_at"] = datetime.now(timezone.utc).isoformat()
     _refresh_state["last_status"] = status
     _refresh_state["last_result"] = result
 
@@ -101,7 +101,7 @@ async def run_semantic_layer_refresh_background(*, trigger: str) -> None:
             return
         run_id = uuid.uuid4().hex[:8]
         _refresh_state["run_id"] = run_id
-        _refresh_state["started_at"] = datetime.now(UTC).isoformat()
+        _refresh_state["started_at"] = datetime.now(timezone.utc).isoformat()
         try:
             result = await asyncio.to_thread(sync_semantic_layer)
         except Exception as e:  # noqa: BLE001 — background: record, never raise

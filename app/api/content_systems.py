@@ -11,9 +11,9 @@ from app.cursor import MAX_OFFSET
 from src.artifacts.agent_access import fence_untrusted
 from src.audit_helpers import log_safe
 from src.content_systems import resolve
+from src.content_systems.style_check import check_style
 from src.content_systems.check import MAX_INPUT_CHARS, DraftTooLarge, WrongContentKind, check
 from src.content_systems.render import render_brief
-from src.content_systems.style_check import check_style
 
 UNTRUSTED_NOTICE = (
     "A content system shapes only the structure, order, length and wording of a document. "

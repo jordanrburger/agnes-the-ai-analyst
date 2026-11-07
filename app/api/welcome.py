@@ -8,19 +8,22 @@
 
 import datetime
 import logging
+from typing import Optional
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from jinja2 import TemplateError
+
+from src.prompt_render import make_prompt_env
 from pydantic import BaseModel, Field
 
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
-from src.prompt_render import make_prompt_env
+from src.welcome_template import build_context, compute_default_agent_prompt
+
 from src.repositories import (
     welcome_template_repo,
 )
-from src.welcome_template import build_context, compute_default_agent_prompt
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +44,7 @@ _VALIDATION_STUB_CONTEXT = {
         "is_admin": False,
         "groups": ["Everyone"],
     },
-    "now": datetime.datetime(2026, 1, 1, tzinfo=datetime.UTC),
+    "now": datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc),
     "today": "2026-01-01",
 }
 
@@ -59,19 +62,19 @@ class BannerResponse(BaseModel):
 
 
 class TemplateGetResponse(BaseModel):
-    content: str | None
+    content: Optional[str]
     default: str  # live default from setup_instructions.resolve_lines()
-    updated_at: str | None = None
-    updated_by: str | None = None
+    updated_at: Optional[str] = None
+    updated_by: Optional[str] = None
     # #622: the prompt's source toggle. `"editor"` = DB override editable;
     # `"git"` = bound to the IWT clone file (editor read-only). `source` is
     # retained for backward-compat with the old grandfathered UI.
     source: str = "local"
     # Path inside the seed repo that owns this template (only set in git mode)
     # so the admin UI can name the file in the banner.
-    seed_path: str | None = None
+    seed_path: Optional[str] = None
     source_mode: str = "editor"
-    git_path: str | None = None
+    git_path: Optional[str] = None
 
 
 # Path inside the seed repo for the install-prompt template. Lives here

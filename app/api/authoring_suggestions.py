@@ -29,7 +29,7 @@ import logging
 import uuid
 from datetime import datetime
 from functools import partial
-from typing import Any, Literal
+from typing import Any, Dict, Literal, Optional
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException
@@ -79,7 +79,7 @@ logger = logging.getLogger(__name__)
 # a stdio ``command`` / git ``url`` past the admin) is mitigated because the
 # moderation UI renders the COMPLETE payload before the admin clicks approve:
 # approval is informed consent, not a silent replay.
-def _replay_data_package(payload: dict, by: str, submitted_by: str | None = None) -> str:
+def _replay_data_package(payload: dict, by: str, submitted_by: Optional[str] = None) -> str:
     name = (payload["name"] or "").strip()
     slug = (payload["slug"] or "").strip()
     if not name or not slug:
@@ -94,7 +94,7 @@ def _replay_data_package(payload: dict, by: str, submitted_by: str | None = None
     )
 
 
-def _replay_corporate_memory(payload: dict, by: str, submitted_by: str | None = None) -> str:
+def _replay_corporate_memory(payload: dict, by: str, submitted_by: Optional[str] = None) -> str:
     name = (payload["name"] or "").strip()
     slug = (payload["slug"] or "").strip()
     if not name or not slug:
@@ -109,7 +109,7 @@ def _replay_corporate_memory(payload: dict, by: str, submitted_by: str | None = 
     )
 
 
-def _replay_mcp(payload: dict, by: str, submitted_by: str | None = None) -> str:
+def _replay_mcp(payload: dict, by: str, submitted_by: Optional[str] = None) -> str:
     # Re-validate transport/shape via the endpoint's own request model.
     from app.api.admin_mcp import CreateMCPSourceRequest, _require_safe_source_name
     from src.repositories import mcp_sources_repo
@@ -137,7 +137,7 @@ def _replay_mcp(payload: dict, by: str, submitted_by: str | None = None) -> str:
     return source_id
 
 
-def _replay_marketplace(payload: dict, by: str, submitted_by: str | None = None) -> str:
+def _replay_marketplace(payload: dict, by: str, submitted_by: Optional[str] = None) -> str:
     from app.api.marketplaces import CreateMarketplaceRequest
     from src.repositories import marketplace_registry_repo
 
@@ -158,7 +158,7 @@ def _replay_marketplace(payload: dict, by: str, submitted_by: str | None = None)
     return req.slug
 
 
-def _replay_semantic_model(payload: dict, by: str, submitted_by: str | None = None) -> str:
+def _replay_semantic_model(payload: dict, by: str, submitted_by: Optional[str] = None) -> str:
     """Apply a proposed Ossie document through the SAME pipeline the admin
     ``/api/semantic-models/apply`` branch uses — full document re-validation
     plus the source-ownership guard run again here, so a payload that rotted
@@ -190,7 +190,7 @@ def _replay_semantic_model(payload: dict, by: str, submitted_by: str | None = No
     return row["id"]
 
 
-def _clear_semantic_draft_pending_side_effect(payload: dict, resource_id: str | None) -> None:
+def _clear_semantic_draft_pending_side_effect(payload: dict, resource_id: Optional[str]) -> None:
     """Reject-path counterpart to the clearing ``_replay_semantic_model``
     does on approve — a REJECTED draft must be just as eligible for a fresh
     sweep as an approved one. Parses the raw ``document`` text (a rejected
@@ -237,11 +237,11 @@ admin_router = APIRouter(prefix="/api/admin", tags=["authoring-suggestions"])
 
 class CreateSuggestionBody(BaseModel):
     domain: str
-    payload: dict[str, Any]
+    payload: Dict[str, Any]
 
 
 class ResolveBody(BaseModel):
-    note: str | None = None
+    note: Optional[str] = None
 
 
 class AuthoringSuggestion(BaseModel):
@@ -254,14 +254,14 @@ class AuthoringSuggestion(BaseModel):
 
     id: str
     domain: str
-    payload: dict[str, Any]
+    payload: Dict[str, Any]
     status: str
-    created_by: str | None = None
-    created_at: datetime | None = None
-    resolved_at: datetime | None = None
-    resolved_by: str | None = None
-    resolution_note: str | None = None
-    created_resource_id: str | None = None
+    created_by: Optional[str] = None
+    created_at: Optional[datetime] = None
+    resolved_at: Optional[datetime] = None
+    resolved_by: Optional[str] = None
+    resolution_note: Optional[str] = None
+    created_resource_id: Optional[str] = None
 
 
 class ResolveResult(BaseModel):
@@ -269,7 +269,7 @@ class ResolveResult(BaseModel):
 
     id: str
     status: str
-    created_resource_id: str | None = None
+    created_resource_id: Optional[str] = None
 
 
 class StudioDomainSummary(BaseModel):
@@ -370,8 +370,8 @@ async def my_suggestions(
 
 @admin_router.get("/authoring-suggestions", response_model=list[AuthoringSuggestion])
 async def list_suggestions(
-    status: str | None = None,
-    domain: str | None = None,
+    status: Optional[str] = None,
+    domain: Optional[str] = None,
     _admin: dict = Depends(require_admin),
 ):
     _require_studio_enabled()
@@ -456,9 +456,9 @@ async def reject_suggestion(
 def _resolve(
     sid: str,
     status: str,
-    note: str | None,
+    note: Optional[str],
     admin: dict,
-    created_resource_id: str | None = None,
+    created_resource_id: Optional[str] = None,
 ) -> dict:
     repo = authoring_suggestions_repo()
     sug = repo.get(sid)

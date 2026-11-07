@@ -12,7 +12,7 @@ instance is configured with.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from typing import Callable, Optional
 
 
 class CoordinationUnavailable(RuntimeError):
@@ -46,11 +46,11 @@ class CoordinationBackend(ABC):
         """Set ``key`` to ``value``, expiring after ``ttl_s`` seconds."""
 
     @abstractmethod
-    def kv_get(self, key: str) -> str | None:
+    def kv_get(self, key: str) -> Optional[str]:
         """Return the current value of ``key``, or ``None`` if absent or expired."""
 
     @abstractmethod
-    def kv_delete(self, key: str) -> str | None:
+    def kv_delete(self, key: str) -> Optional[str]:
         """Atomically get-and-delete ``key`` — single-use ticket semantics.
 
         Returns the value that was present (now removed), or ``None`` if
@@ -81,7 +81,7 @@ class CoordinationBackend(ABC):
         """
 
     @abstractmethod
-    def incr_existing(self, key: str, *, amount: int) -> int | None:
+    def incr_existing(self, key: str, *, amount: int) -> Optional[int]:
         """Increment ``key`` by ``amount`` only while it exists; return the
         new value, or ``None`` without creating the key when it is absent or
         expired. The key keeps its TTL. Atomic: the key cannot expire
@@ -131,7 +131,7 @@ class CoordinationBackend(ABC):
         stolen by another holder)."""
 
     @abstractmethod
-    def lease_owner(self, name: str) -> str | None:
+    def lease_owner(self, name: str) -> Optional[str]:
         """Return the ``holder_id`` currently holding lease ``name``, or
         ``None`` if the lease is free (never acquired, released, or
         expired). Read-only — does not affect the lease's TTL or otherwise
@@ -188,7 +188,7 @@ class CoordinationBackend(ABC):
         """
 
     @abstractmethod
-    def stream_read(self, key: str, after_seq: int | None = None) -> list[dict]:
+    def stream_read(self, key: str, after_seq: Optional[int] = None) -> list[dict]:
         """Return every entry currently retained in stream ``key`` whose
         ``entry["seq"]`` is greater than ``after_seq``, SORTED BY that
         ``seq`` field (not raw append order).

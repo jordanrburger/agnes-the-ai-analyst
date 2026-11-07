@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from app.auth.super_admin import require_transcript_access
-from src.corporate_memory.scope import MemoryReader
 from src.repositories import memory_signals_repo
 from src.session_analysis.record import SIGNALS_PROMPT_VERSION
 from src.session_analysis.signals import SIGNAL_KINDS

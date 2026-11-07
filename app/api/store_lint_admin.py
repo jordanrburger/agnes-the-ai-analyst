@@ -10,8 +10,8 @@ Advisory-only, admin-gated. Mirrors the pattern used by
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime, timedelta
-from typing import Any
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
@@ -59,7 +59,7 @@ class LintFinding(BaseModel):
     rule_id: str
     severity: str
     message: str
-    evidence: dict[str, Any] = {}
+    evidence: Dict[str, Any] = {}
     doc_url: str = ""
     content_hash: str = ""
     created_at: datetime | None = None
@@ -99,7 +99,7 @@ class LintDismissResult(BaseModel):
     dismissed: bool
 
 
-def _enrich_finding(f: dict[str, Any], entities: dict[str, dict[str, Any]]) -> dict[str, Any]:
+def _enrich_finding(f: Dict[str, Any], entities: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
     """Add ``entity_name``/``entity_type`` to a raw finding dict — the same
     lookup ``store_lint_admin_page`` does per group, done per finding here so
     the flat list the API returns still carries what the entity is.
@@ -116,7 +116,7 @@ def _enrich_finding(f: dict[str, Any], entities: dict[str, dict[str, Any]]) -> d
 async def list_lint_findings(
     include_dismissed: bool = False,
     admin: dict = Depends(require_admin),
-) -> dict[str, Any]:
+) -> Dict[str, Any]:
     """Every entity's current-generation findings, plus the most recent
     audit run (of any trigger) for the admin UI's "last checked" chip."""
     repo = store_lint_repo()
@@ -134,7 +134,7 @@ async def list_lint_findings(
     }
 
 
-def _audit_due(last_run: dict[str, Any] | None, min_interval_hours: int) -> bool:
+def _audit_due(last_run: Optional[Dict[str, Any]], min_interval_hours: int) -> bool:
     """Whether enough time has passed since ``last_run`` to run another audit.
 
     ``started_at`` comes back as a ``datetime`` — naive from DuckDB (plain
@@ -154,15 +154,15 @@ def _audit_due(last_run: dict[str, Any] | None, min_interval_hours: int) -> bool
         except ValueError:
             return True
     if started_at.tzinfo is not None:
-        now = datetime.now(UTC)
+        now = datetime.now(timezone.utc)
     else:
         # Naive-UTC comparison: drop tzinfo from an aware "now" instead of
         # the deprecated datetime.utcnow().
-        now = datetime.now(UTC).replace(tzinfo=None)
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
     return (now - started_at) >= timedelta(hours=min_interval_hours)
 
 
-def _run_full_audit(trigger: str) -> dict[str, Any]:
+def _run_full_audit(trigger: str) -> Dict[str, Any]:
     """Blocking full-corpus lint pass — run off the event loop via
     ``run_in_threadpool``.
 
@@ -280,7 +280,7 @@ async def run_lint_audit(
     request: Request,
     body: LintAuditBody = LintAuditBody(),
     admin: dict = Depends(require_admin),
-) -> dict[str, Any]:
+) -> Dict[str, Any]:
     """Run (or skip) a full-corpus lint audit.
 
     ``body`` defaults so a body-less POST (the scheduler sends none) is valid
@@ -334,7 +334,7 @@ async def run_lint_audit(
 async def dismiss_lint_finding(
     body: LintDismissBody,
     admin: dict = Depends(require_admin),
-) -> dict[str, Any]:
+) -> Dict[str, Any]:
     """Dismiss one ``(entity_id, rule_id)`` finding.
 
     Keyed to the finding's current ``content_hash`` — a subsequent content

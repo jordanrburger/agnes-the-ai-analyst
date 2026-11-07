@@ -40,7 +40,7 @@ either direction — they re-materialize on their own scheduler cadence.
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -115,7 +115,7 @@ def migrate_analytics_backend(
             action="analytics.migrate",
             resource=f"backend:{target}",
             params={
-                "requested_at": datetime.now(UTC).isoformat(),
+                "requested_at": datetime.now(timezone.utc).isoformat(),
                 "to": target,
                 "job_id": job["id"],
             },

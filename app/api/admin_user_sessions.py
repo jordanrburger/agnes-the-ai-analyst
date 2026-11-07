@@ -21,7 +21,7 @@ import logging
 import os
 import re
 import zipfile
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +40,7 @@ from app.auth.super_admin import (
 )
 from app.cursor import MAX_OFFSET
 from src.audit_helpers import log_safe
+
 from src.repositories import (
     audit_repo,
     usage_repo,
@@ -227,7 +228,7 @@ def list_user_sessions(
             # the first-listed dir (username) — same file, two layouts.
             if fname not in processed_files and fname not in seen_fs:
                 seen_fs.add(fname)
-                mtime = datetime.fromtimestamp(p.stat().st_mtime, tz=UTC)
+                mtime = datetime.fromtimestamp(p.stat().st_mtime, tz=timezone.utc)
                 # Try to extract a session_id from the filename: the collector
                 # names files like "<session_id>.jsonl" or "sess-<id>.jsonl".
                 sid = p.stem
@@ -302,7 +303,7 @@ def download_all_sessions(
     if not user_dirs:
         raise HTTPException(status_code=404, detail="No session directory for this user")
 
-    today = datetime.now(UTC).strftime("%Y-%m-%d")
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     zip_filename = f"{username}-sessions-{today}.zip"
 
     total_bytes = 0

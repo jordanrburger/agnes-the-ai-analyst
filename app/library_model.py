@@ -30,8 +30,8 @@ from app.cursor import decode_key_cursor, encode_key_cursor
 from app.web import vocabulary
 from app.web.admin_nav import IMPROVEMENT_PATH
 from src.corporate_memory.curation import memory_review_reachable
-from src.marketplace import STORE_MARKETPLACE_LABEL
 from src.sharepoint_access import turn_marks
+from src.marketplace import STORE_MARKETPLACE_LABEL
 from src.skill_pitch import curated_plugin_pitch, store_entity_pitch
 
 logger = logging.getLogger(__name__)

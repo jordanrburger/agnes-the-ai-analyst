@@ -30,18 +30,19 @@ and OFF by default (``auth.microsoft.group_sync_enabled`` /
 the admin-consent step.
 """
 
-import logging
 import os
+import logging
 from urllib.parse import quote
 
 from authlib.integrations.starlette_client import OAuth
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import RedirectResponse
 
+from app.auth.jwt import create_access_token, SESSION_COOKIE_MAX_AGE_SECONDS
 from app.auth._common import login_error_url, safe_next_path
-from app.auth.jwt import SESSION_COOKIE_MAX_AGE_SECONDS, create_access_token
 from app.auth.provider_registry import require_provider
 from app.instance_config import get_allowed_domains
+
 
 logger = logging.getLogger(__name__)
 

@@ -35,7 +35,7 @@ from __future__ import annotations
 import contextvars
 from collections.abc import Callable
 from contextvars import ContextVar
-from typing import TypeVar
+from typing import Optional, TypeVar
 
 ELEVATION_COOKIE = "agnes_elevation"
 
@@ -49,7 +49,7 @@ PAUSED = "paused"
 _elevation_paused: ContextVar[bool] = ContextVar("agnes_elevation_paused", default=False)
 #: Whose pause it is. Stamped once the auth dependency resolves the caller —
 #: the middleware runs before authentication and cannot know it.
-_elevation_caller: ContextVar[str | None] = ContextVar("agnes_elevation_caller", default=None)
+_elevation_caller: ContextVar[Optional[str]] = ContextVar("agnes_elevation_caller", default=None)
 
 
 _T = TypeVar("_T")
@@ -127,7 +127,7 @@ def reset_for_request(token) -> None:
     _elevation_paused.reset(token)
 
 
-def set_caller_for_request(user_id: str | None):
+def set_caller_for_request(user_id: Optional[str]):
     """Record WHOSE elevation the request-scoped pause belongs to."""
     return _elevation_caller.set(user_id)
 
@@ -136,7 +136,7 @@ def reset_caller_for_request(token) -> None:
     _elevation_caller.reset(token)
 
 
-def elevation_paused(subject_user_id: str | None = None) -> bool:
+def elevation_paused(subject_user_id: Optional[str] = None) -> bool:
     """Is admin elevation paused for ``subject_user_id`` on this request?
 
     False outside request context by construction (contextvar default).
@@ -173,7 +173,7 @@ def elevation_paused(subject_user_id: str | None = None) -> bool:
     return caller is None or caller == subject_user_id
 
 
-def admin_bypass_paused(subject_user_id: str | None = None) -> bool:
+def admin_bypass_paused(subject_user_id: Optional[str] = None) -> bool:
     from app.switches import switch_value
 
     if not bool(switch_value("admin_pause_covers_reads")):

@@ -20,7 +20,7 @@ non-interactive credential as a human clicking through the UI.
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, Optional
 
 from fastapi import Request
 
@@ -67,10 +67,10 @@ def _record_account_activated(user_id: str, client_kind: str) -> None:
 
 def audit_auth_event(
     action: str,
-    user_id: str | None,
+    user_id: Optional[str],
     *,
     provider: str,
-    request: Request | None = None,
+    request: Optional[Request] = None,
     client_kind: str = "web",
     result: str = "success",
     **extra: Any,
@@ -97,10 +97,10 @@ def audit_auth_event(
 
 
 def audit_login_success(
-    user_id: str | None,
+    user_id: Optional[str],
     *,
     provider: str,
-    request: Request | None = None,
+    request: Optional[Request] = None,
     client_kind: str = "web",
     **extra: Any,
 ) -> None:

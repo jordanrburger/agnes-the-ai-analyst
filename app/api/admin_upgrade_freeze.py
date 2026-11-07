@@ -20,8 +20,8 @@ from __future__ import annotations
 import logging
 import os
 import time
-from datetime import UTC
 from pathlib import Path
+from typing import Optional
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
@@ -39,7 +39,7 @@ def _marker_path() -> Path:
     return Path(os.environ.get("DATA_DIR", "data")) / "state" / "upgrade-freeze-until"
 
 
-def _read_until() -> int | None:
+def _read_until() -> Optional[int]:
     """The marker's epoch, or None when absent/expired/garbage.
 
     Garbage reads as no-freeze on purpose — same fail-open rule the host
@@ -65,19 +65,19 @@ class FreezeRequest(BaseModel):
 
 class FreezeStatus(BaseModel):
     active: bool
-    until: str | None = None
-    until_epoch: int | None = None
+    until: Optional[str] = None
+    until_epoch: Optional[int] = None
 
 
 def _status() -> FreezeStatus:
     until = _read_until()
     if until is None:
         return FreezeStatus(active=False)
-    from datetime import datetime
+    from datetime import datetime, timezone
 
     return FreezeStatus(
         active=True,
-        until=datetime.fromtimestamp(until, tz=UTC).isoformat(),
+        until=datetime.fromtimestamp(until, tz=timezone.utc).isoformat(),
         until_epoch=until,
     )
 

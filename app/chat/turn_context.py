@@ -25,7 +25,8 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import asdict, dataclass
-from datetime import UTC, datetime
+from datetime import datetime, timezone
+from typing import Optional
 
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
@@ -43,7 +44,7 @@ def turn_key(session_id: str) -> str:
     return f"chat:turn:{session_id}"
 
 
-def workload_for_surface(surface: str | None) -> str:
+def workload_for_surface(surface: Optional[str]) -> str:
     """The spec's workload vocabulary for a chat surface: a session created
     through the agent API is ``agent_api`` work, every other surface (web,
     Slack, Telegram) is ``chat``."""
@@ -53,7 +54,7 @@ def workload_for_surface(surface: str | None) -> str:
 CHECK_RUN_LABELS = ("corporate_memory", "memory_check_run")
 
 
-def turn_labels(surface: str | None, user_email: str | None) -> tuple[str, str]:
+def turn_labels(surface: Optional[str], user_email: Optional[str]) -> tuple[str, str]:
     from app.auth.system_users import is_check_runner
 
     if is_check_runner(user_email):
@@ -80,22 +81,22 @@ class TurnRecord:
     """
 
     turn_id: str
-    trace_id: str | None
-    span_id: str | None
+    trace_id: Optional[str]
+    span_id: Optional[str]
     started_at: str
-    user_id: str | None
-    agent_id: str | None
-    surface: str | None
+    user_id: Optional[str]
+    agent_id: Optional[str]
+    surface: Optional[str]
     workload: str
-    message_id: str | None = None
-    ended_at: str | None = None
+    message_id: Optional[str] = None
+    ended_at: Optional[str] = None
     ended_at_known: bool = True
-    purpose: str | None = None
+    purpose: Optional[str] = None
 
     def to_json(self) -> str:
         return json.dumps(asdict(self))
 
-    def is_open(self) -> bool | None:
+    def is_open(self) -> Optional[bool]:
         """Whether this turn is still live. ``None`` when a legacy record
         (published before ``ended_at`` existed) leaves it unknowable — a
         caller that needs certainty (memory provenance, finding B) must
@@ -105,7 +106,7 @@ class TurnRecord:
         return self.ended_at is None
 
     @classmethod
-    def from_json(cls, text: str | None) -> TurnRecord | None:
+    def from_json(cls, text: Optional[str]) -> Optional["TurnRecord"]:
         """Parse a published record, or ``None`` for anything that is not
         one — a truncated value, a record from a future shape, an entry
         with no turn id to attribute to."""
@@ -129,18 +130,18 @@ def publish_turn(session_id: str, record: TurnRecord) -> None:
         coordination().kv_set(turn_key(session_id), record.to_json(), ttl_s=TURN_TTL_SECONDS)
     except CoordinationUnavailable:
         logger.warning("turn record not published for session %s: coordination unavailable", session_id)
-    except Exception:
+    except Exception:  # noqa: BLE001 - instrumentation never costs the turn
         logger.warning("turn record publish failed for session %s", session_id, exc_info=True)
 
 
-def read_turn(session_id: str) -> TurnRecord | None:
+def read_turn(session_id: str) -> Optional[TurnRecord]:
     """The session's current turn, or ``None`` when there is none and when
     the backend cannot say — the caller degrades to a root span."""
     try:
         return TurnRecord.from_json(coordination().kv_get(turn_key(session_id)))
     except CoordinationUnavailable:
         return None
-    except Exception:
+    except Exception:  # noqa: BLE001 - see publish_turn
         logger.debug("turn record read failed for session %s", session_id, exc_info=True)
         return None
 
@@ -159,7 +160,7 @@ def started_no_later_than(record: TurnRecord, reference: datetime) -> bool:
     except (TypeError, ValueError):
         return False
     if started.tzinfo is None:
-        started = started.replace(tzinfo=UTC)
+        started = started.replace(tzinfo=timezone.utc)
     return started <= reference
 
 

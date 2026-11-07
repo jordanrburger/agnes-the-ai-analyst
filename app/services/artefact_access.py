@@ -17,6 +17,7 @@ artifacts, so this deliberately does not route through ``StackResolver``.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Dict, List, Set, Tuple
 
 from app.resource_types import ResourceType
 
@@ -26,13 +27,13 @@ class ArtefactAccessContext:
     """Caller-scoped snapshot of collection sharing state."""
 
     uid: str
-    granted_to_me: set[str] = field(default_factory=set)
+    granted_to_me: Set[str] = field(default_factory=set)
     """Collection ids granted to one of the caller's groups."""
-    shared_ids: set[str] = field(default_factory=set)
+    shared_ids: Set[str] = field(default_factory=set)
     """Collection ids carrying ANY grant (shared by their owner)."""
-    workspace_ids: set[str] = field(default_factory=set)
+    workspace_ids: Set[str] = field(default_factory=set)
     """Collection ids reaching every account — an everyone-scoped grant."""
-    owner_name: dict[str, str] = field(default_factory=dict)
+    owner_name: Dict[str, str] = field(default_factory=dict)
     """user_id -> display name, for the owner/"Shared by" columns."""
 
 
@@ -53,8 +54,8 @@ def build_artefact_access_context(user_id: str) -> ArtefactAccessContext:
     except Exception:
         granted_to_me = set()
 
-    shared_ids: set[str] = set()
-    workspace_ids: set[str] = set()
+    shared_ids: Set[str] = set()
+    workspace_ids: Set[str] = set()
     try:
         # Resolved once for the whole pass rather than per row — see
         # `reaches_everyone`, which needs the carrier only on the backend
@@ -67,7 +68,7 @@ def build_artefact_access_context(user_id: str) -> ArtefactAccessContext:
     except Exception:
         pass
 
-    owner_name: dict[str, str] = {}
+    owner_name: Dict[str, str] = {}
     try:
         for u in users_repo().list_all():
             owner_name[u["id"]] = u.get("name") or u.get("email") or "Someone"
@@ -112,7 +113,7 @@ VISIBILITY_LABELS: dict[str, str] = {
 }
 
 
-def collection_visibility(ctx: ArtefactAccessContext, collection_id: str) -> tuple[str, str]:
+def collection_visibility(ctx: ArtefactAccessContext, collection_id: str) -> Tuple[str, str]:
     """``(visibility_key, visibility_label)`` for one collection.
 
     An everyone-scoped grant means "published workspace-wide"; any other
@@ -154,7 +155,7 @@ def _artefact_type_label(file_count: int) -> str:
     return "File" if file_count == 1 else "Collection"
 
 
-def list_candidate_collections(user_id: str) -> tuple[list[dict], int]:
+def list_candidate_collections(user_id: str) -> Tuple[List[dict], int]:
     """Candidates for the "Add artifacts to Stack" picker.
 
     Returns ``(candidates, total_accessible)``: ``candidates`` are
@@ -193,7 +194,7 @@ def list_candidate_collections(user_id: str) -> tuple[list[dict], int]:
     except Exception:
         file_counts = {}
 
-    candidates: list[dict] = []
+    candidates: List[dict] = []
     for col in accessible:
         if col["id"] in in_stack:
             continue

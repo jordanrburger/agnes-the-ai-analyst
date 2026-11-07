@@ -58,7 +58,7 @@ import json
 import logging
 import time
 import uuid
-from collections.abc import Callable
+from typing import Callable, Optional
 
 from app.chat.config import replay_stream_ttl_seconds
 from app.coordination.base import CoordinationUnavailable
@@ -185,11 +185,11 @@ async def publish_inbound(
     chat_id: str,
     text: str,
     *,
-    slack: dict | None = None,
-    turn_id: str | None = None,
-    message_id: str | None = None,
+    slack: Optional[dict] = None,
+    turn_id: Optional[str] = None,
+    message_id: Optional[str] = None,
     client_msg_id: str | None = None,
-    sender: str | None = None,
+    sender: Optional[str] = None,
     response_format: dict | None = None,
 ) -> int:
     """Append a user message to ``chat_id``'s inbound stream and best-effort
@@ -250,8 +250,8 @@ async def publish_control(
     chat_id: str,
     command: str,
     *,
-    reason: str | None = None,
-    extra: dict | None = None,
+    reason: Optional[str] = None,
+    extra: Optional[dict] = None,
 ) -> int:
     """Append a CONTROL command (``"kill"`` / ``"cancel"`` / ``"approval"`` /
     ``"question"``) to ``chat_id``'s
@@ -366,7 +366,7 @@ def publish_kill_ack(chat_id: str, op_id: str, *, ok: bool, reason: str = "") ->
         logger.warning("kill-ack publish failed for %s/%s (ok=%s)", chat_id, op_id, ok)
 
 
-def read_kill_ack(chat_id: str, op_id: str) -> dict | None:
+def read_kill_ack(chat_id: str, op_id: str) -> Optional[dict]:
     """The owner's result for THIS request, or ``None`` while there is none."""
     try:
         raw = coordination().kv_get(kill_ack_key(chat_id, op_id))

@@ -33,7 +33,7 @@ from __future__ import annotations
 
 import secrets
 from datetime import datetime
-from typing import Any
+from typing import Any, Dict, List, Optional
 
 import yaml
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -71,10 +71,10 @@ class OntologyDraftCreate(BaseModel):
 
 
 class OntologyDraftUpdate(BaseModel):
-    name: str | None = None
-    node_types: dict[str, Any] | None = None
-    edge_types: dict[str, Any] | None = None
-    document_sample: list | None = None
+    name: Optional[str] = None
+    node_types: Optional[Dict[str, Any]] = None
+    edge_types: Optional[Dict[str, Any]] = None
+    document_sample: Optional[list] = None
 
 
 class OntologyImportRequest(BaseModel):
@@ -82,8 +82,8 @@ class OntologyImportRequest(BaseModel):
 
 
 class OntologyDryRunRequest(BaseModel):
-    node_types: dict[str, Any] = Field(default_factory=dict)
-    edge_types: dict[str, Any] = Field(default_factory=dict)
+    node_types: Dict[str, Any] = Field(default_factory=dict)
+    edge_types: Dict[str, Any] = Field(default_factory=dict)
     collection_id: str
     file_id: str
 
@@ -91,15 +91,15 @@ class OntologyDryRunRequest(BaseModel):
 class OntologyDraftOut(BaseModel):
     id: str
     name: str
-    node_types: dict[str, Any] = Field(default_factory=dict)
-    edge_types: dict[str, Any] = Field(default_factory=dict)
-    document_sample: list[Any] = Field(default_factory=list)
-    leftover_report: str | None = None
-    dry_run_results: Any | None = None
-    saved_model_slug: str | None = None
-    created_by: str | None = None
-    created_at: datetime | None = None
-    updated_at: datetime | None = None
+    node_types: Dict[str, Any] = Field(default_factory=dict)
+    edge_types: Dict[str, Any] = Field(default_factory=dict)
+    document_sample: List[Any] = Field(default_factory=list)
+    leftover_report: Optional[str] = None
+    dry_run_results: Optional[Any] = None
+    saved_model_slug: Optional[str] = None
+    created_by: Optional[str] = None
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
 
 
 class OntologyImportOut(BaseModel):
@@ -108,33 +108,33 @@ class OntologyImportOut(BaseModel):
 
 
 class OntologySaveOut(BaseModel):
-    model: dict[str, Any]
+    model: Dict[str, Any]
     report: str
-    reread_notice: dict[str, Any] | None = None
+    reread_notice: Optional[Dict[str, Any]] = None
 
 
 class OntologyDryRunFact(BaseModel):
     type: str
-    attrs: dict[str, Any] | None = None
-    quote: str | None = None
+    attrs: Optional[Dict[str, Any]] = None
+    quote: Optional[str] = None
 
 
 class OntologyDryRunEdge(BaseModel):
     type: str
-    src_type: str | None = None
-    dst_type: str | None = None
-    quote: str | None = None
+    src_type: Optional[str] = None
+    dst_type: Optional[str] = None
+    quote: Optional[str] = None
 
 
 class OntologyDryRunMiss(BaseModel):
     sentence: str
-    reason: str | None = None
+    reason: Optional[str] = None
 
 
 class OntologyDryRunOut(BaseModel):
-    facts: list[OntologyDryRunFact]
-    edges: list[OntologyDryRunEdge]
-    not_captured: list[OntologyDryRunMiss]
+    facts: List[OntologyDryRunFact]
+    edges: List[OntologyDryRunEdge]
+    not_captured: List[OntologyDryRunMiss]
 
 
 # ---------------------------------------------------------------------------
@@ -148,7 +148,7 @@ def create_draft(body: OntologyDraftCreate, user: dict = Depends(require_admin))
     return ontology_drafts_repo().create(name=body.name, created_by=created_by)
 
 
-@router.get("/drafts", response_model=list[OntologyDraftOut])
+@router.get("/drafts", response_model=List[OntologyDraftOut])
 def list_drafts(user: dict = Depends(require_admin)):
     return ontology_drafts_repo().list()
 
@@ -211,7 +211,7 @@ def import_ontology_text(draft_id: str, body: OntologyImportRequest, user: dict 
 
     try:
         _, report = translate_ontology(parsed)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - surfaced to the admin, not swallowed
         raise HTTPException(status_code=422, detail={"error": "translation_failed", "message": str(exc)}) from exc
 
     updated = ontology_drafts_repo().update(
@@ -236,7 +236,7 @@ def _draft_to_ontology_dict(draft: dict) -> dict:
     relationship rather than a document-wide note, and it survives
     translation instead of silently vanishing.
     """
-    edge_types: dict[str, Any] = {}
+    edge_types: Dict[str, Any] = {}
     for name, spec in (draft.get("edge_types") or {}).items():
         spec = dict(spec or {})
         evidence_required = spec.pop("evidence_required", True)
@@ -252,7 +252,7 @@ def _draft_to_ontology_dict(draft: dict) -> dict:
     }
 
 
-def _load_draft(draft_id: str) -> dict[str, Any] | None:
+def _load_draft(draft_id: str) -> Optional[Dict[str, Any]]:
     return ontology_drafts_repo().get(draft_id)
 
 
@@ -329,7 +329,7 @@ def _resolve_document_text(collection_id: str, file_id: str, user: dict, scope: 
     return "\n\n".join(p for p in parts if p)
 
 
-def _dry_run_system_prompt(node_types: dict[str, Any], edge_types: dict[str, Any]) -> str:
+def _dry_run_system_prompt(node_types: Dict[str, Any], edge_types: Dict[str, Any]) -> str:
     lines = [
         "You are extracting a fact graph from ONE document, strictly per the ontology below. "
         "Only produce facts and edges whose type is listed here -- never invent a type. "

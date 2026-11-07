@@ -173,8 +173,9 @@ def resolve_post_login_redirect(user_id: str | None = None) -> str:
     from app.instance_config import get_home_route
 
     if user_id:
-        from src.chief_of_staff.provisioning import home_route
         from src.repositories import users_repo
+
+        from src.chief_of_staff.provisioning import home_route
 
         cos_home = home_route(str(user_id))
         urow = users_repo().get_by_id(user_id)

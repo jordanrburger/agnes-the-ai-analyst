@@ -37,6 +37,7 @@ import enum
 import logging
 import os
 from collections.abc import Mapping, Sequence
+from typing import Optional
 
 import duckdb
 from cryptography.fernet import Fernet, InvalidToken
@@ -44,7 +45,7 @@ from cryptography.fernet import Fernet, InvalidToken
 logger = logging.getLogger(__name__)
 
 _ENV_KEY_NAME = "AGNES_VAULT_KEY"
-_ephemeral_key: bytes | None = None
+_ephemeral_key: Optional[bytes] = None
 
 
 class VaultKeyNotConfiguredError(RuntimeError):
@@ -218,7 +219,7 @@ def decrypt_secret(token: bytes) -> str:
     return _get_fernet().decrypt(token).decode("utf-8")
 
 
-def decrypt_optional(token: object, *, context: str = "secret", hint: str = "") -> str | None:
+def decrypt_optional(token: object, *, context: str = "secret", hint: str = "") -> Optional[str]:
     """Decrypt a possibly-``None``/possibly-junk Fernet token column.
 
     Shared by every repo that stores an encrypted secret column (client
@@ -299,7 +300,7 @@ class SharedSecretsRepository:
             [source_id, token],
         )
 
-    def get(self, source_id: str) -> str | None:
+    def get(self, source_id: str) -> Optional[str]:
         """Return the decrypted secret for ``source_id`` or ``None`` when
         no row exists OR the row decrypts to junk (key rotation, etc.).
 
@@ -328,7 +329,7 @@ class SharedSecretsRepository:
         ).fetchone()
         return row is not None
 
-    def get_updated_at(self, source_id: str) -> str | None:
+    def get_updated_at(self, source_id: str) -> Optional[str]:
         """ISO-8601 timestamp of the last upsert for ``source_id``, or
         ``None`` when no secret is stored. Never returns the secret value.
 
@@ -367,7 +368,7 @@ class SystemSecretsRepository:
             [name, token],
         )
 
-    def get(self, name: str) -> str | None:
+    def get(self, name: str) -> Optional[str]:
         """Decrypted secret for ``name`` or ``None`` when absent or
         undecryptable. Catches both ``InvalidToken`` (vault key rotated) and
         ``RuntimeError`` (``AGNES_VAULT_KEY`` set-but-malformed) so a bad key
@@ -384,7 +385,7 @@ class SystemSecretsRepository:
             hint="Treating as unset.",
         )
 
-    def get_many(self, names: Sequence[str]) -> dict[str, str | None]:
+    def get_many(self, names: Sequence[str]) -> dict[str, Optional[str]]:
         names = list(names)
         if not names:
             return {}
@@ -511,7 +512,7 @@ class PerUserSecretsRepository:
             [source_id, user_id, token],
         )
 
-    def get(self, source_id: str, user_id: str) -> str | None:
+    def get(self, source_id: str, user_id: str) -> Optional[str]:
         """Decrypted secret for ``(source_id, user_id)`` or ``None`` if
         absent or undecryptable (key rotation). Junk decrypt returns
         ``None`` so the caller can fall back to the shared path."""
@@ -540,7 +541,7 @@ class PerUserSecretsRepository:
         ).fetchone()
         return row is not None
 
-    def get_updated_at(self, source_id: str, user_id: str) -> str | None:
+    def get_updated_at(self, source_id: str, user_id: str) -> Optional[str]:
         """ISO-8601 timestamp of the last upsert for ``(source_id, user_id)``,
         or ``None`` when not connected. Never returns the secret value."""
         row = self.conn.execute(
@@ -588,7 +589,7 @@ class ConnectionSecretsRepository:
             [connection_id, ct],
         )
 
-    def get(self, connection_id: str) -> str | None:
+    def get(self, connection_id: str) -> Optional[str]:
         row = self.conn.execute(
             "SELECT ciphertext FROM connection_secrets WHERE connection_id = ?",
             [connection_id],
@@ -630,7 +631,7 @@ class ConnectionSecretsRepository:
         row = self.conn.execute("SELECT 1 FROM connection_secrets WHERE connection_id = ?", [connection_id]).fetchone()
         return row is not None
 
-    def updated_at(self, connection_id: str) -> str | None:
+    def updated_at(self, connection_id: str) -> Optional[str]:
         """When this connection's vault secret was last set/rotated, or
         ``None`` if no row exists. Never touches ``ciphertext`` — a set-date
         badge (the SharePoint wizard's / source card's certificate row, spec

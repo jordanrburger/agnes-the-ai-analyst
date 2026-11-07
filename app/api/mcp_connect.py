@@ -18,8 +18,8 @@ import hashlib
 import json
 import uuid
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
-from typing import Literal
+from datetime import datetime, timedelta, timezone
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
@@ -46,7 +46,7 @@ class McpConnectEditor(BaseModel):
     language: Literal["bash", "json"]
     snippet: str
     hint: str
-    icon_url: str | None = None
+    icon_url: Optional[str] = None
 
 
 class McpConnectConfig(BaseModel):
@@ -126,7 +126,7 @@ async def get_mcp_connect_config(
 class _TokenResponse(BaseModel):
     token: str
     base_url: str
-    expires_at: str | None
+    expires_at: Optional[str]
 
 
 @router.post("/token", response_model=_TokenResponse)
@@ -161,7 +161,7 @@ async def create_mcp_headless_token(
 
     # Create a new PAT with a 1-year TTL.
     expires_delta = timedelta(days=_TTL_DAYS)
-    expires_at = datetime.now(UTC) + expires_delta
+    expires_at = datetime.now(timezone.utc) + expires_delta
     token_id = str(uuid.uuid4())
     jwt_token = create_access_token(
         user_id=user_id,

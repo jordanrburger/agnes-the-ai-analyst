@@ -13,6 +13,7 @@ Both admin-only, both deliberately never MCP-exposed (operator
 security-posture diagnostics exemption — see CONTRIBUTING.md).
 """
 
+from typing import Optional
 
 from anyio import to_thread
 from fastapi import APIRouter, Depends, Request
@@ -30,13 +31,13 @@ class NewInstanceDoctorRequest(BaseModel):
     # address through the same ``_send_mail`` path the login flows use —
     # the only honest answer to "can this instance send email", because the
     # send endpoints return 200 even when the relay drops the message.
-    email_to: str | None = None
+    email_to: Optional[str] = None
 
 
 @router.post("/new-instance")
 async def doctor_new_instance(
     request: Request,
-    body: NewInstanceDoctorRequest | None = None,
+    body: Optional[NewInstanceDoctorRequest] = None,
     _user: dict = Depends(require_admin),
 ):
     """Run the new-instance deployment checks and return a verdict per check.

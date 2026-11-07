@@ -172,13 +172,13 @@ def artifacts_page_data(_user: dict = Depends(get_current_user)):
 def chat_page_data(request: Request, user: dict = Depends(get_current_user)):
     """What the chat composer offers the caller: memory, uploads, voice, Pin to Home and Artifact links."""
     from app.chat.agent_conversations import conversations_enabled
-    from app.switches import switch_value
     from app.web.page_flags import (
         chat_pin_to_home_enabled,
         voice_enabled,
         voice_page_state,
         web_journey_metrics_enabled,
     )
+    from app.switches import switch_value
     from app.web.spa import _artifact_settings, _chat_media_upload, _chat_user_memory, _is_view_as
 
     return {

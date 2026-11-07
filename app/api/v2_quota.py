@@ -6,13 +6,12 @@ storage if horizontal scale is needed.
 """
 
 from __future__ import annotations
-
 import contextlib
 import logging
 import threading
-from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta, timezone
+from typing import Iterator
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +46,7 @@ class QuotaExceededError(Exception):
 
 
 def _utcnow() -> datetime:  # patched in tests
-    return datetime.now(UTC)
+    return datetime.now(timezone.utc)
 
 
 def _utc_today() -> str:
@@ -203,7 +202,7 @@ class QuotaTracker:
 # that's a footgun. The function re-export is safe (it always reads the
 # live module-global).
 _quota_init_lock = threading.Lock()
-_quota_singleton: QuotaTracker | None = None
+_quota_singleton: "QuotaTracker | None" = None
 
 
 def _build_quota_tracker() -> QuotaTracker:

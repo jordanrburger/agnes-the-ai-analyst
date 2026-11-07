@@ -20,7 +20,7 @@ Resolution, per-signal error isolation, and the TTL cache all live in
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
@@ -39,7 +39,7 @@ class DashboardSignal(BaseModel):
     severity: Literal["action", "warn", "error"]
     failed: bool
     count: int
-    href: str | None = None
+    href: Optional[str] = None
     blurb: str
 
 
@@ -56,7 +56,7 @@ class SetupStepFact(BaseModel):
 class SetupStepHealth(BaseModel):
     level: Literal["ok", "warn"]
     text: str
-    href: str | None = None
+    href: Optional[str] = None
 
 
 class SetupStepLink(BaseModel):
@@ -75,12 +75,12 @@ class SetupStep(BaseModel):
     detail: str
     why: str
     facts: list[SetupStepFact]
-    health: SetupStepHealth | None = None
+    health: Optional[SetupStepHealth] = None
     href: str
     cta: str
     done_cta: str
     done_href: str
-    aside: SetupStepLink | None = None
+    aside: Optional[SetupStepLink] = None
 
 
 class SetupChain(BaseModel):
@@ -99,7 +99,7 @@ class NavWaiting(BaseModel):
 
 class DashboardOverviewResponse(BaseModel):
     needs_you: list[DashboardSignal]
-    setup: SetupChain | None = None
+    setup: Optional[SetupChain] = None
     nav: list[NavWaiting] = Field(
         default_factory=list,
         description="The admin menu's waiting badges: each section with something waiting, its count and the "

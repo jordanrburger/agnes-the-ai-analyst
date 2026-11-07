@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from typing import Any
+from typing import Any, Dict
 
 from app.chat.agent_profile import compute_effective_scope
 
@@ -35,7 +35,7 @@ _USAGE_KEY_MAP = {
 _USAGE_SCAN_LIMIT = 1000
 
 
-def usage_for_session(agent_id: str, session_id: str) -> dict[str, int]:
+def usage_for_session(agent_id: str, session_id: str) -> Dict[str, int]:
     """Sum this session's `llm_usage` rows into the API's short-form usage
     shape: ``{"input", "output", "cache_read", "cache_creation", "total"}``.
 
@@ -66,7 +66,7 @@ def usage_for_session(agent_id: str, session_id: str) -> dict[str, int]:
     return totals
 
 
-def agent_config_hash(agent: dict[str, Any]) -> str:
+def agent_config_hash(agent: Dict[str, Any]) -> str:
     """First 16 hex chars of the sha256 of a canonical JSON encoding of
     the agent's effective scope + the config fields that shape its
     behavior (system prompt, model, slug). The system prompt is the

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
@@ -21,7 +21,7 @@ class FactsExtractionRunOptions(BaseModel):
     corpus with the configured budget, mirroring :class:`ExtractionRunOptions`'s
     "absent means configured" contract for the crawl trigger."""
 
-    doc_ids: list[str] | None = Field(
+    doc_ids: Optional[List[str]] = Field(
         None,
         description=(
             "Narrow the pass to these documents only (corpus_file_sources.source_doc_id) "
@@ -40,7 +40,7 @@ class FactsExtractionRunOptions(BaseModel):
             "facts_reread_confirmation_required with the count and estimated cost."
         ),
     )
-    confirm_documents: int | None = Field(
+    confirm_documents: Optional[int] = Field(
         None,
         ge=1,
         description=(
@@ -49,7 +49,7 @@ class FactsExtractionRunOptions(BaseModel):
             "extraction.facts.max_documents_per_pass; the daily spend cap still applies."
         ),
     )
-    timeout_s: int | None = Field(
+    timeout_s: Optional[int] = Field(
         None,
         ge=0,
         le=86400,
@@ -61,7 +61,7 @@ class FactsExtractionRunOptions(BaseModel):
     )
 
 
-def _reread_payload(connection_id: str, confirm_documents: int | None) -> tuple[dict[str, Any], dict[str, Any]]:
+def _reread_payload(connection_id: str, confirm_documents: Optional[int]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     documents = count_pending_documents(connection_id, reread=True)
     cost = facts_reread_cost_estimate(documents)
     if not documents or confirm_documents != documents:
@@ -98,8 +98,8 @@ def _refuse_while_a_pass_is_active(connection_id: str) -> None:
 
 
 def facts_run_plan(
-    connection_id: str, options: FactsExtractionRunOptions | None
-) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    connection_id: str, options: Optional[FactsExtractionRunOptions]
+) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]]]:
     named = list(options.doc_ids or []) if options is not None else []
     reread = options is not None and options.reread
     if named and reread:
@@ -115,8 +115,8 @@ def facts_run_plan(
     if named or (reread and options.confirm_documents is not None):
         _refuse_while_a_pass_is_active(connection_id)
 
-    extra_payload: dict[str, Any] = {}
-    audit_params: dict[str, Any] | None = None
+    extra_payload: Dict[str, Any] = {}
+    audit_params: Optional[Dict[str, Any]] = None
     if options is not None:
         if options.doc_ids is not None:
             extra_payload["doc_ids"] = options.doc_ids
@@ -131,7 +131,7 @@ def facts_run_plan(
     return extra_payload, audit_params
 
 
-def audit_facts_run(user: dict, connection_id: str, params: dict[str, Any] | None) -> None:
+def audit_facts_run(user: dict, connection_id: str, params: Optional[Dict[str, Any]]) -> None:
     if params is not None:
         log_safe(
             user_id=user.get("id"),

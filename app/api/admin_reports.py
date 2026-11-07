@@ -17,13 +17,13 @@ burst-suppression cache as the other admin telemetry entry points.
 from __future__ import annotations
 
 import logging
-from datetime import UTC, date, datetime, timedelta
-from typing import Literal
+from datetime import datetime, date, timezone, timedelta
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from app.api.activity import _should_audit
 from app.auth.access import require_admin
+from app.api.activity import _should_audit
 from src.repositories import (
     audit_repo,
     marketplace_plugins_repo,
@@ -43,10 +43,10 @@ _ZERO_USAGE_N = 25
 def _midnight(d: date) -> datetime:
     """UTC midnight at the start of `d` — usage_events.occurred_at is a
     timezone-aware TIMESTAMP, so we compare against aware datetimes."""
-    return datetime(d.year, d.month, d.day, tzinfo=UTC)
+    return datetime(d.year, d.month, d.day, tzinfo=timezone.utc)
 
 
-def _delta_pct(value: float, prev: float) -> float | None:
+def _delta_pct(value: float, prev: float) -> Optional[float]:
     """Percentage change vs the comparison period. None when there's no base
     (prev == 0) so the renderer can show "new" instead of a divide-by-zero
     spike."""
@@ -62,7 +62,7 @@ def _kpi(value: float, prev: float) -> dict:
 @router.get("/marketplace-digest")
 def marketplace_digest(
     period: Literal["daily", "weekly"] = Query("daily"),
-    date_str: str | None = Query(
+    date_str: Optional[str] = Query(
         None, alias="date",
         description="Anchor day (YYYY-MM-DD, UTC) = most recent complete day to "
                     "report. Defaults to yesterday.",
@@ -84,7 +84,7 @@ def marketplace_digest(
         except ValueError:
             raise HTTPException(status_code=422, detail="date must be YYYY-MM-DD")
     else:
-        anchor = (datetime.now(UTC) - timedelta(days=1)).date()
+        anchor = (datetime.now(timezone.utc) - timedelta(days=1)).date()
 
     if period == "daily":
         p_start, p_end = anchor, anchor + timedelta(days=1)
@@ -290,7 +290,7 @@ def marketplace_digest(
         if len(zero_usage) >= _ZERO_USAGE_N:
             break
 
-    now = datetime.now(UTC)
+    now = datetime.now(timezone.utc)
     marketplace_health = []
     for r in registry:
         last_synced = r.get("last_synced_at")
@@ -305,7 +305,7 @@ def marketplace_digest(
         elif last_synced is None:
             status = "stale"
         else:
-            synced = last_synced if last_synced.tzinfo else last_synced.replace(tzinfo=UTC)
+            synced = last_synced if last_synced.tzinfo else last_synced.replace(tzinfo=timezone.utc)
             status = "stale" if (now - synced) > timedelta(hours=_STALE_SYNC_HOURS) else "ok"
         marketplace_health.append({
             "id": r["id"], "name": r.get("name"), "curator_name": r.get("curator_name"),

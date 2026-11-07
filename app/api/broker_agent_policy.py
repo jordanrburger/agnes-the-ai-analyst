@@ -43,9 +43,9 @@ import json
 import logging
 import threading
 import time
-from collections.abc import Callable, Iterator
-from datetime import UTC, datetime
-from typing import Any
+from collections.abc import Iterator
+from datetime import datetime, timezone
+from typing import Any, Callable, Dict, List, Optional
 
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
@@ -163,20 +163,20 @@ def _to_int(value: Any) -> int:
         return 0
 
 
-def _budget_tokens(row: dict[str, Any]) -> int:
+def _budget_tokens(row: Dict[str, Any]) -> int:
     return (
         _to_int(row.get("input_tokens")) + _to_int(row.get("output_tokens")) + _to_int(row.get("cache_creation_tokens"))
     )
 
 
-def _normalize_usage(usage: dict[str, Any], model: str | None) -> dict[str, Any]:
-    row: dict[str, Any] = {"model": model}
+def _normalize_usage(usage: Dict[str, Any], model: Optional[str]) -> Dict[str, Any]:
+    row: Dict[str, Any] = {"model": model}
     for src_key, dst_key in _USAGE_FIELD_MAP:
         row[dst_key] = _to_int(usage.get(src_key, 0))
     return row
 
 
-def _parse_json_usage(resp_body: bytes) -> dict[str, Any] | None:
+def _parse_json_usage(resp_body: bytes) -> Optional[Dict[str, Any]]:
     body = json.loads(resp_body)
     if not isinstance(body, dict):
         return None
@@ -186,13 +186,13 @@ def _parse_json_usage(resp_body: bytes) -> dict[str, Any] | None:
     return _normalize_usage(usage, body.get("model"))
 
 
-def _iter_sse_events(text: str, event_types: tuple[str, ...]) -> Iterator[tuple[str, dict[str, Any]]]:
+def _iter_sse_events(text: str, event_types: tuple[str, ...]) -> Iterator[tuple[str, Dict[str, Any]]]:
     """Yield ``(event_type, data)`` for each SSE event in ``event_types``
     found in ``text``. The one line-scanner both ``_parse_sse_usage`` (a full
     buffered body) and ``parse_usage_from_edges`` (a bounded head/tail slice
     of the same body) drive, so the two parse identically.
     """
-    event_type: str | None = None
+    event_type: Optional[str] = None
     for raw_line in text.splitlines():
         line = raw_line.strip()
         if not line:
@@ -212,7 +212,7 @@ def _iter_sse_events(text: str, event_types: tuple[str, ...]) -> Iterator[tuple[
             yield event_type, data
 
 
-def _parse_sse_usage(resp_body: bytes) -> dict[str, Any] | None:
+def _parse_sse_usage(resp_body: bytes) -> Optional[Dict[str, Any]]:
     """Scan a buffered ``text/event-stream`` body for ``message_start`` /
     ``message_delta`` events and recover the response's usage.
 
@@ -232,7 +232,7 @@ def _parse_sse_usage(resp_body: bytes) -> dict[str, Any] | None:
     ``output_tokens``) still resolves to the ``message_start`` value.
     """
     text = resp_body.decode("utf-8", errors="replace")
-    model: str | None = None
+    model: Optional[str] = None
     totals = {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}
     seen = False
     for event_type, data in _iter_sse_events(text, ("message_start", "message_delta")):
@@ -259,7 +259,7 @@ def _parse_sse_usage(resp_body: bytes) -> dict[str, Any] | None:
     }
 
 
-def parse_usage(resp_body: bytes, content_type: str) -> dict[str, Any] | None:
+def parse_usage(resp_body: bytes, content_type: str) -> Optional[Dict[str, Any]]:
     """Extract ``{model, input_tokens, output_tokens, cache_read_tokens,
     cache_creation_tokens}`` from a buffered upstream response body, or
     ``None`` if it can't be parsed / carries no usage. Never raises —
@@ -274,7 +274,7 @@ def parse_usage(resp_body: bytes, content_type: str) -> dict[str, Any] | None:
         return None
 
 
-def parse_usage_from_edges(head: bytes, tail: bytes, content_type: str) -> dict[str, Any] | None:
+def parse_usage_from_edges(head: bytes, tail: bytes, content_type: str) -> Optional[Dict[str, Any]]:
     """Recover a streamed completion's usage, stop reason and model from a
     bounded head + rolling tail buffer, for the rare completion whose full
     body overran the broker's full-body mirror (``_SSE_USAGE_COLLECT_MAX_BYTES``
@@ -295,8 +295,8 @@ def parse_usage_from_edges(head: bytes, tail: bytes, content_type: str) -> dict[
     if "text/event-stream" not in (content_type or "").lower():
         return None
     try:
-        model: str | None = None
-        stop_reason: str | None = None
+        model: Optional[str] = None
+        stop_reason: Optional[str] = None
         totals = {
             "input_tokens": 0,
             "output_tokens": 0,
@@ -346,7 +346,7 @@ def parse_usage_from_edges(head: bytes, tail: bytes, content_type: str) -> dict[
 # ---------------------------------------------------------------------------
 
 
-def check_budget(agent_row: dict[str, Any], month_total: int) -> str | None:
+def check_budget(agent_row: Dict[str, Any], month_total: int) -> Optional[str]:
     """``"budget_exhausted"`` when the agent has a monthly token budget and
     ``month_total >= token_budget_monthly``, else ``None`` (including when
     no budget is configured at all)."""
@@ -359,8 +359,8 @@ def check_budget(agent_row: dict[str, Any], month_total: int) -> str | None:
 
 
 def run_budget_state(
-    agent_id: str, session_id: str | None, session: Any = None
-) -> tuple[float, float] | None:
+    agent_id: str, session_id: Optional[str], session: Any = None
+) -> Optional[tuple[float, float]]:
     """``(run_budget_usd, spent_usd)`` for a session whose agent's execution
     profile sets a per-run budget, else ``None``.
 
@@ -417,7 +417,7 @@ def run_spend_key(session_id: str) -> str:
     return f"agent-run-spend:{session_id}"
 
 
-def shared_session_spend_usd(session_id: str) -> float | None:
+def shared_session_spend_usd(session_id: str) -> Optional[float]:
     """USD priced for ``session_id`` by EVERY replica since the counter was
     created (``add_call`` increments it at pricing time, before the ledger
     flush), or ``None`` when the coordination backend is unreachable.
@@ -460,7 +460,7 @@ def mark_budget_refused(session_id: str | None, code: str) -> None:
         logger.warning("budget refusal marker for session %s not recorded", session_id, exc_info=True)
 
 
-def consume_budget_refusal(session_id: str) -> str | None:
+def consume_budget_refusal(session_id: str) -> Optional[str]:
     try:
         code = coordination().kv_delete(budget_refusal_key(session_id))
     except Exception:
@@ -471,7 +471,7 @@ def consume_budget_refusal(session_id: str) -> str | None:
     return code if code in BUDGET_REFUSAL_CODES else "run_budget_exhausted"
 
 
-def session_budget_refusal(session_id: str, ttl_s: int) -> str | None:
+def session_budget_refusal(session_id: str, ttl_s: int) -> Optional[str]:
     from src.repositories import agents_repo, chat_session_repo
 
     session = chat_session_repo().get_session(session_id)
@@ -488,7 +488,7 @@ def session_budget_refusal(session_id: str, ttl_s: int) -> str | None:
     return check_run_budget(run_budget_state(agent_id, session_id, session))
 
 
-def check_run_budget(state: tuple[float, float] | None) -> str | None:
+def check_run_budget(state: Optional[tuple[float, float]]) -> Optional[str]:
     """``"run_budget_exhausted"`` once spend has REACHED the budget (``>=``),
     never before; ``None`` without a budget."""
     if state is None:
@@ -502,7 +502,7 @@ def budget_cache_key(agent_id: str, year_month: str) -> str:
 
 
 def _current_year_month() -> str:
-    return datetime.now(UTC).strftime("%Y-%m")
+    return datetime.now(timezone.utc).strftime("%Y-%m")
 
 
 def cached_month_total(agent_id: str, ttl_s: int = 60) -> int:
@@ -517,7 +517,7 @@ def cached_month_total(agent_id: str, ttl_s: int = 60) -> int:
     """
     year_month = _current_year_month()
     key = budget_cache_key(agent_id, year_month)
-    cached: str | None = None
+    cached: Optional[str] = None
     try:
         cached = coordination().kv_get(key)
     except CoordinationUnavailable:
@@ -562,12 +562,12 @@ class UsageAccumulator:
         self._flush_interval_s = flush_interval_s
         self._clock = clock
         self._lock = threading.Lock()
-        self._rows: list[dict[str, Any]] = []
-        self._call_rows: list[dict[str, Any]] = []
+        self._rows: List[Dict[str, Any]] = []
+        self._call_rows: List[Dict[str, Any]] = []
         self._last_flush = clock()
-        self._pending_timer: threading.Timer | None = None
+        self._pending_timer: Optional[threading.Timer] = None
 
-    def add(self, row: dict[str, Any]) -> None:
+    def add(self, row: Dict[str, Any]) -> None:
         """Buffer one usage row and best-effort bump the agent's cached
         monthly counter, then flush if a threshold is due."""
         with self._lock:
@@ -575,7 +575,7 @@ class UsageAccumulator:
             self._incr_budget_counter(row)
         self.maybe_flush()
 
-    def add_call(self, row: dict[str, Any]) -> None:
+    def add_call(self, row: Dict[str, Any]) -> None:
         """Buffer one ``llm_calls`` ledger row — the per-call record the
         broker builds beside the ``llm_usage`` budget row. Same flush
         cadence, same shutdown flush. Skipped outright on the frozen DuckDB
@@ -588,7 +588,7 @@ class UsageAccumulator:
         self.maybe_flush()
 
     @staticmethod
-    def _incr_run_spend_counter(row: dict[str, Any]) -> None:
+    def _incr_run_spend_counter(row: Dict[str, Any]) -> None:
         """Best-effort bump of the shared per-session spend counter
         (:func:`shared_session_spend_usd`) — what lets a per-run budget see
         the spend another replica has priced but not yet flushed."""
@@ -636,7 +636,7 @@ class UsageAccumulator:
         return total
 
     @staticmethod
-    def _incr_budget_counter(row: dict[str, Any]) -> None:
+    def _incr_budget_counter(row: Dict[str, Any]) -> None:
         agent_id = row.get("agent_id")
         if not agent_id:
             return
@@ -668,7 +668,7 @@ class UsageAccumulator:
         instance still surfaces within ``flush_interval_s`` instead of
         waiting for the next append (or shutdown) to notice the age
         threshold."""
-        timer: threading.Timer | None = None
+        timer: Optional[threading.Timer] = None
         with self._lock:
             if self._pending_timer is None and (self._rows or self._call_rows):
                 timer = threading.Timer(self._flush_interval_s, self._timer_flush)

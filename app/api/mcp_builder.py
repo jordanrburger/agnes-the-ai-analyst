@@ -36,7 +36,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from typing import Any
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -86,21 +86,21 @@ MAX_NAME_CHARS = 120
 _ENV_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 
 
-def _filled(draft: dict[str, Any], key: str) -> bool:
+def _filled(draft: Dict[str, Any], key: str) -> bool:
     value = draft.get(key)
     if isinstance(value, str):
         return bool(value.strip())
     return bool(value)
 
 
-def _endpoint_known(draft: dict[str, Any]) -> bool:
+def _endpoint_known(draft: Dict[str, Any]) -> bool:
     """A source is reachable when its transport's own address is set."""
     if draft.get("transport") == "stdio":
         return _filled(draft, "command")
     return _filled(draft, "url")
 
 
-def _auth_settled(draft: dict[str, Any]) -> bool:
+def _auth_settled(draft: Dict[str, Any]) -> bool:
     """Auth is settled when the admin has DECIDED, including deciding on none.
 
     ``auth_method`` is unset until they choose, and "" is a real choice, so the
@@ -186,7 +186,7 @@ class McpDraft(BaseModel):
     transport: str = Field(default="http", max_length=16)
     url: str = Field(default="", max_length=2048)
     command: str = Field(default="", max_length=512)
-    args: list[str] = Field(default_factory=list)
+    args: List[str] = Field(default_factory=list)
     auth_method: str = Field(default="", max_length=32)
     auth_secret_env: str = Field(default="", max_length=64)
     scope: str = Field(default="shared", max_length=16)
@@ -195,35 +195,35 @@ class McpDraft(BaseModel):
     auth_decided: bool = False
     #: Set once Check connection has returned a tool list.
     introspected: bool = False
-    tool_names: list[str] = Field(default_factory=list)
+    tool_names: List[str] = Field(default_factory=list)
 
 
 class McpTurnRequest(BaseModel):
     message: str = Field(default="", max_length=MAX_MESSAGE_CHARS)
-    history: list[BuilderMessage] = Field(default_factory=list)
-    draft: McpDraft | None = None
+    history: List[BuilderMessage] = Field(default_factory=list)
+    draft: Optional[McpDraft] = None
 
 
 class McpPatch(BaseModel):
-    name: str | None = None
-    transport: str | None = None
-    url: str | None = None
-    command: str | None = None
-    args: list[str] | None = None
-    auth_method: str | None = None
-    auth_secret_env: str | None = None
-    scope: str | None = None
+    name: Optional[str] = None
+    transport: Optional[str] = None
+    url: Optional[str] = None
+    command: Optional[str] = None
+    args: Optional[List[str]] = None
+    auth_method: Optional[str] = None
+    auth_secret_env: Optional[str] = None
+    scope: Optional[str] = None
 
 
 class McpTurnResponse(BaseModel):
     reply: str
     patch: McpPatch
-    suggestions: list[str]
+    suggestions: List[str]
     engine: str
-    slots: list[BuilderSlotOut]
+    slots: List[BuilderSlotOut]
 
 
-def _schema() -> dict[str, Any]:
+def _schema() -> Dict[str, Any]:
     return {
         "type": "object",
         "properties": {
@@ -257,7 +257,7 @@ def _schema() -> dict[str, Any]:
     }
 
 
-def _prompt(*, message: str, history: list[BuilderMessage], draft: dict[str, Any]) -> str:
+def _prompt(*, message: str, history: List[BuilderMessage], draft: Dict[str, Any]) -> str:
     lines = [
         "An MCP source is a tool server this instance connects to. Its tools "
         "become callable by agents that are granted them, so registering one "
@@ -280,7 +280,7 @@ def _prompt(*, message: str, history: list[BuilderMessage], draft: dict[str, Any
     return "\n".join(lines)
 
 
-def _sanitize_patch(raw: Any, *, draft: dict[str, Any]) -> dict[str, Any]:
+def _sanitize_patch(raw: Any, *, draft: Dict[str, Any]) -> Dict[str, Any]:
     """The trust boundary. Model output is untrusted input.
 
     Beyond the usual field/enum/length checks, two refusals specific to what
@@ -306,7 +306,7 @@ def _sanitize_patch(raw: Any, *, draft: dict[str, Any]) -> dict[str, Any]:
     """
     if not isinstance(raw, dict):
         return {}
-    out: dict[str, Any] = {}
+    out: Dict[str, Any] = {}
     for key in PATCHABLE:
         if key not in raw:
             continue
@@ -339,7 +339,7 @@ def _sanitize_patch(raw: Any, *, draft: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def _stub_turn(message: str, draft: dict[str, Any]) -> dict[str, Any]:
+def _stub_turn(message: str, draft: Dict[str, Any]) -> Dict[str, Any]:
     """Deterministic stand-in — exercises the path, simulates no quality."""
     still_open = open_slots(_SLOTS, draft)
     first = still_open[0].label if still_open else None
@@ -353,7 +353,7 @@ def _stub_turn(message: str, draft: dict[str, Any]) -> dict[str, Any]:
             "patch": {},
             "suggestions": [],
         }
-    patch: dict[str, Any] = {}
+    patch: Dict[str, Any] = {}
     if not (draft.get("name") or "").strip():
         host = re.sub(r"^https?://", "", (draft.get("url") or "").strip()).split("/")[0]
         if host:
@@ -377,8 +377,8 @@ def _build_extractor() -> Any:
 
 
 def _llm_turn(
-    prompt: str, schema: dict[str, Any], *, user_id: str | None = None, subject_id: str | None = None
-) -> dict[str, Any]:
+    prompt: str, schema: Dict[str, Any], *, user_id: str | None = None, subject_id: str | None = None
+) -> Dict[str, Any]:
     from src.observability.llm_context import llm_context
 
     extractor = _build_extractor()
@@ -411,7 +411,7 @@ async def mcp_builder_turn(payload: McpTurnRequest, user: dict = Depends(require
 
     engine = ENGINE_STUB if stub_enabled() else ENGINE_MODEL
     if engine == ENGINE_STUB:
-        result: dict[str, Any] = _stub_turn(message, draft)
+        result: Dict[str, Any] = _stub_turn(message, draft)
     else:
         try:
             # No subject_id: an MCP source draft has no row until the admin

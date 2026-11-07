@@ -14,7 +14,7 @@ Audit actions are ``memory_domain.create/update/delete/restore``.
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, Dict, List, Optional
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException
@@ -41,43 +41,43 @@ router = APIRouter(prefix="/api/admin/memory-domains", tags=["memory-domains"])
 class CreateMemoryDomainRequest(BaseModel):
     name: str
     slug: str
-    description: str | None = None
-    icon: str | None = None
-    color: str | None = None
-    cover_image_url: str | None = None
-    status: str | None = None  # v51
+    description: Optional[str] = None
+    icon: Optional[str] = None
+    color: Optional[str] = None
+    cover_image_url: Optional[str] = None
+    status: Optional[str] = None  # v51
 
     @field_validator("color")
     @classmethod
-    def _check_color(cls, v: str | None) -> str | None:
+    def _check_color(cls, v: Optional[str]) -> Optional[str]:
         return _validate_color(v)
 
     @field_validator("status")
     @classmethod
-    def _check_status(cls, v: str | None) -> str | None:
+    def _check_status(cls, v: Optional[str]) -> Optional[str]:
         from app.api.data_packages import _validate_status
 
         return _validate_status(v)
 
 
 class UpdateMemoryDomainRequest(BaseModel):
-    name: str | None = None
-    description: str | None = None
-    icon: str | None = None
-    color: str | None = None
+    name: Optional[str] = None
+    description: Optional[str] = None
+    icon: Optional[str] = None
+    color: Optional[str] = None
     # v50: see app/api/data_packages.py for the empty-string-means-clear
     # contract; same semantics here.
-    cover_image_url: str | None = None
-    status: str | None = None  # v51
+    cover_image_url: Optional[str] = None
+    status: Optional[str] = None  # v51
 
     @field_validator("color")
     @classmethod
-    def _check_color(cls, v: str | None) -> str | None:
+    def _check_color(cls, v: Optional[str]) -> Optional[str]:
         return _validate_color(v)
 
     @field_validator("status")
     @classmethod
-    def _check_status(cls, v: str | None) -> str | None:
+    def _check_status(cls, v: Optional[str]) -> Optional[str]:
         from app.api.data_packages import _validate_status
 
         return _validate_status(v)
@@ -93,8 +93,8 @@ def _audit(
     actor_id: str,
     action: str,
     resource: str,
-    params: dict[str, Any] | None = None,
-    params_before: dict[str, Any] | None = None,
+    params: Optional[Dict[str, Any]] = None,
+    params_before: Optional[Dict[str, Any]] = None,
 ) -> None:
     try:
         audit_repo().log(
@@ -108,7 +108,7 @@ def _audit(
         logger.warning("audit log failed for %s/%s", action, resource)
 
 
-def _serialize(d: dict[str, Any]) -> dict[str, Any]:
+def _serialize(d: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "id": d["id"],
         "slug": d["slug"],
@@ -129,9 +129,9 @@ def _serialize(d: dict[str, Any]) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-@router.get("", response_model=list[dict[str, Any]])
+@router.get("", response_model=List[Dict[str, Any]])
 async def list_memory_domains_admin(
-    search: str | None = None,
+    search: Optional[str] = None,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):

@@ -18,7 +18,7 @@ so the admin Activity Center surfaces them.
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, Dict, Optional
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException
@@ -52,8 +52,8 @@ admin_router = APIRouter(
 
 class SuggestRequest(BaseModel):
     name: str
-    description: str | None = None
-    rationale: str | None = None
+    description: Optional[str] = None
+    rationale: Optional[str] = None
 
 
 class SuggestionCreatedResponse(BaseModel):
@@ -64,11 +64,11 @@ class ResolveRequest(BaseModel):
     # For approve: optional slug / metadata override; defaults derive from
     # the suggestion's ``name``. For reject: optional note shown to the
     # requester explaining why.
-    slug: str | None = None
-    icon: str | None = None
-    color: str | None = None
-    description: str | None = None
-    note: str | None = None
+    slug: Optional[str] = None
+    icon: Optional[str] = None
+    color: Optional[str] = None
+    description: Optional[str] = None
+    note: Optional[str] = None
 
 
 def _slugify(name: str) -> str:
@@ -78,7 +78,7 @@ def _slugify(name: str) -> str:
     return s or "domain"
 
 
-def _serialize(r: dict[str, Any]) -> dict[str, Any]:
+def _serialize(r: Dict[str, Any]) -> Dict[str, Any]:
     out = dict(r)
     for k in ("created_at", "resolved_at"):
         if out.get(k) is not None:
@@ -140,7 +140,7 @@ async def list_my_suggestions(
 
 @admin_router.get("")
 async def admin_list_suggestions(
-    status: str | None = None,
+    status: Optional[str] = None,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):

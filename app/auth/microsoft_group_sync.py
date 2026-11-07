@@ -55,7 +55,7 @@ from __future__ import annotations
 import logging
 import os
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Dict, List
 
 # requests is a hard Agnes dependency (unlike Google's optional
 # google-api-python-client, imported locally in that sibling module because
@@ -120,7 +120,7 @@ def group_sync_enabled() -> bool:
     return bool(switch_value(_SWITCH_NAME))
 
 
-def _group_label(group: dict[str, str]) -> str:
+def _group_label(group: Dict[str, str]) -> str:
     """The lower-cased identifier the prefix filter matches against and the
     ``fetched``/``relevant`` report lists carry — ``mail`` when present,
     else ``displayName``, else the object id itself (a group with neither,
@@ -128,7 +128,7 @@ def _group_label(group: dict[str, str]) -> str:
     return (group.get("mail") or group.get("displayName") or group.get("id") or "").strip().lower()
 
 
-def fetch_user_groups(access_token: str) -> list[dict[str, str]]:
+def fetch_user_groups(access_token: str) -> List[Dict[str, str]]:
     """Return ``{"id", "mail", "displayName"}`` for every group
     ``access_token``'s owner transitively belongs to.
 
@@ -143,12 +143,12 @@ def fetch_user_groups(access_token: str) -> list[dict[str, str]]:
     return _fetch_real(access_token)
 
 
-def _parse_mock_groups(raw: str) -> list[dict[str, str]]:
+def _parse_mock_groups(raw: str) -> List[Dict[str, str]]:
     """``MOCK_ENV``'s format: comma-separated ``id|mail|displayName``
     entries, ``mail``/``displayName`` optional (``id``, ``id|mail`` and
     ``id||displayName`` are all valid). An entry with no ``id`` is skipped —
     the id is what group identity now hangs on."""
-    groups: list[dict[str, str]] = []
+    groups: List[Dict[str, str]] = []
     for chunk in raw.split(","):
         chunk = chunk.strip()
         if not chunk:
@@ -163,12 +163,12 @@ def _parse_mock_groups(raw: str) -> list[dict[str, str]]:
     return groups
 
 
-def _fetch_real(access_token: str) -> list[dict[str, str]]:
+def _fetch_real(access_token: str) -> List[Dict[str, str]]:
     if not access_token:
         logger.warning("Microsoft group fetch skipped: no access token on the OAuth callback")
         return []
 
-    groups: list[dict[str, str]] = []
+    groups: List[Dict[str, str]] = []
     url: str | None = f"{GRAPH_TRANSITIVE_MEMBER_OF_GROUPS_URL}?$select={_SELECT_FIELDS}"
     headers = {"Authorization": f"Bearer {access_token}"}
 
@@ -203,7 +203,7 @@ def _fetch_real(access_token: str) -> list[dict[str, str]]:
                     "Microsoft Graph transitiveMemberOf: exceeded %d pages, stopping with a partial result",
                     _MAX_PAGES,
                 )
-    except requests.RequestException as e:
+    except requests.RequestException as e:  # noqa: BLE001 - fail-soft by design
         logger.warning("Microsoft Graph group fetch failed: %s", e)
         return []
     except Exception as e:  # noqa: BLE001 - fail-soft by design (e.g. malformed JSON body)
@@ -213,7 +213,7 @@ def _fetch_real(access_token: str) -> list[dict[str, str]]:
     return groups
 
 
-def _ensure_entra_group(ug_repo: Any, group: dict[str, str], adopt_legacy: bool) -> dict[str, Any]:
+def _ensure_entra_group(ug_repo: Any, group: Dict[str, str], adopt_legacy: bool) -> Dict[str, Any]:
     """Get-or-create the ``entra:<id>``-keyed row for ``group``, migrating a
     legacy mail/displayName-keyed row in place the first time this group
     syncs since the identity-scheme unification (module docstring).
@@ -262,8 +262,8 @@ class SyncResult:
     ``source='google_sync'``.
     """
 
-    fetched: list[str] = field(default_factory=list)
-    relevant: list[str] = field(default_factory=list)
+    fetched: List[str] = field(default_factory=list)
+    relevant: List[str] = field(default_factory=list)
     denied: bool = False
     soft_failed: bool = False
     applied: bool = False

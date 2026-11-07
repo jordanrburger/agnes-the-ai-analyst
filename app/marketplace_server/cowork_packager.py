@@ -42,7 +42,7 @@ import re
 import threading
 import zipfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Dict, List, Optional, Tuple
 
 import yaml
 from cachetools import TTLCache
@@ -105,7 +105,7 @@ _ZIP_CACHE_LOCK = threading.Lock()
 # and N× the uncompressed bytes in memory for one artifact. With the lock,
 # the first thread builds and caches; the rest wait and serve the cached
 # result via the double-check in get_cowork_zip.
-_BUILD_LOCKS: dict[str, threading.Lock] = {}
+_BUILD_LOCKS: Dict[str, threading.Lock] = {}
 _BUILD_LOCKS_GUARD = threading.Lock()
 
 
@@ -199,7 +199,7 @@ def transform_plugin_json(data: dict, *, manifest_name: str, raw: dict) -> dict:
     return out
 
 
-def _parse_frontmatter_block(block: str) -> dict | None:
+def _parse_frontmatter_block(block: str) -> Optional[dict]:
     """Parse a frontmatter YAML block to a dict; tolerate malformed YAML.
 
     Falls back to a line-based parse (mirrors ``src.store_guardrails._frontmatter``)
@@ -243,7 +243,7 @@ def _emit_kv(key: str, value: Any) -> str:
     return dumped.rstrip("\n")
 
 
-def _emit_frontmatter(fields: list[tuple[str, Any]], body: str) -> str:
+def _emit_frontmatter(fields: List[Tuple[str, Any]], body: str) -> str:
     """Emit a clean frontmatter block + body. ``description`` is sanitized
     (``<``/``>`` removed, ``"``→``'``) before YAML-encoding."""
     lines = ["---"]
@@ -274,7 +274,7 @@ def filter_skill_frontmatter(text: str, folder_name: str) -> str:
     parsed = _parse_frontmatter_block(text[body_start:body_end]) or {}
     body = text[match_end:]
 
-    fields: list[tuple[str, Any]] = [("name", folder_name)]
+    fields: List[Tuple[str, Any]] = [("name", folder_name)]
     if "description" in parsed:
         fields.append(("description", parsed["description"]))
     else:
@@ -299,7 +299,7 @@ def _sanitize_arcname(rel_posix: str) -> str:
 # ─────────────────────────── member collection ─────────────────────────────
 
 
-def _escapes(path: Path, bases: list[Path]) -> bool:
+def _escapes(path: Path, bases: List[Path]) -> bool:
     """True if ``path`` is a symlink or resolves outside every allowed base —
     used to block file exfiltration via hostile symlinks in plugin content.
 
@@ -366,14 +366,14 @@ def _synth_plugin_json(plugin: dict) -> bytes:
     return (json.dumps(transformed, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
 
 
-def _concat_md_under(members: list[tuple[str, bytes]], root: str) -> list[tuple[str, bytes]]:
+def _concat_md_under(members: List[Tuple[str, bytes]], root: str) -> List[Tuple[str, bytes]]:
     """Concatenate per-directory ``.md`` files under ``<root>/`` into
     ``<dir>/_all.md`` — header ``# <dir> — combined docs`` then one
     ``## `<file>` `` section per original file. Matches the reference zip's
     layout. Non-``.md`` files (JSON catalogs) and everything outside ``root``
     pass through unchanged."""
-    kept: list[tuple[str, bytes]] = []
-    by_dir: dict[str, list[tuple[str, bytes]]] = {}
+    kept: List[Tuple[str, bytes]] = []
+    by_dir: Dict[str, List[Tuple[str, bytes]]] = {}
     for arc, data in members:
         parts = arc.split("/")
         if parts[0] == root and arc.endswith(".md") and len(parts) >= 2:
@@ -383,23 +383,23 @@ def _concat_md_under(members: list[tuple[str, bytes]], root: str) -> list[tuple[
     for dir_path, md_files in sorted(by_dir.items()):
         md_files.sort(key=lambda m: m[0])
         dirname = dir_path.split("/")[-1]
-        chunks = [f"# {dirname} — combined docs\n".encode()]
+        chunks = [f"# {dirname} — combined docs\n".encode("utf-8")]
         for arc, data in md_files:
             fname = arc.split("/")[-1]
-            chunks.append(f"\n---\n\n## `{fname}`\n\n".encode() + data)
+            chunks.append(f"\n---\n\n## `{fname}`\n\n".encode("utf-8") + data)
         kept.append((f"{dir_path}/_all.md", b"\n".join(chunks)))
     return kept
 
 
-def _fallback_file_cap(members: list[tuple[str, bytes]]) -> list[tuple[str, bytes]]:
+def _fallback_file_cap(members: List[Tuple[str, bytes]]) -> List[Tuple[str, bytes]]:
     """Safety net — if still over the 5000-file cap after the ``data/`` concat,
     concatenate ``.md`` in any remaining directory (>1 ``.md``) so the zip
     uploads. Skill/agent/command dirs typically hold a single ``.md`` so are
     left intact."""
     if len(members) <= _MAX_FILES:
         return members
-    by_dir: dict[str, list[tuple[str, bytes]]] = {}
-    kept: list[tuple[str, bytes]] = []
+    by_dir: Dict[str, List[Tuple[str, bytes]]] = {}
+    kept: List[Tuple[str, bytes]] = []
     for arc, data in members:
         if arc.endswith(".md") and "/" in arc:
             by_dir.setdefault(arc.rsplit("/", 1)[0], []).append((arc, data))
@@ -409,14 +409,14 @@ def _fallback_file_cap(members: list[tuple[str, bytes]]) -> list[tuple[str, byte
         if len(md_files) <= 1:
             kept.extend(md_files)
             continue
-        chunks = [f"# {dir_path.split('/')[-1]} — combined docs\n".encode()]
+        chunks = [f"# {dir_path.split('/')[-1]} — combined docs\n".encode("utf-8")]
         for arc, data in sorted(md_files):
-            chunks.append(f"\n---\n\n## `{arc.rsplit('/', 1)[1]}`\n\n".encode() + data)
+            chunks.append(f"\n---\n\n## `{arc.rsplit('/', 1)[1]}`\n\n".encode("utf-8") + data)
         kept.append((f"{dir_path}/_all.md", b"\n".join(chunks)))
     return kept
 
 
-def _dedup_arcnames(members: list[tuple[str, bytes]]) -> list[tuple[str, bytes]]:
+def _dedup_arcnames(members: List[Tuple[str, bytes]]) -> List[Tuple[str, bytes]]:
     """Guarantee unique arcnames. Path sanitization can map two distinct
     source dirs to one arcname (``[id]/`` and ``dyn-id/`` both → ``dyn-id/``);
     a duplicate zip entry makes consumers pick an arbitrary winner.
@@ -434,8 +434,8 @@ def _dedup_arcnames(members: list[tuple[str, bytes]]) -> list[tuple[str, bytes]]
     stable sort preserves source order, so the first occurrence keeps the
     original path and only later duplicates are remapped."""
     seen: set[str] = set()
-    dir_remap: dict[str, str] = {}
-    out: list[tuple[str, bytes]] = []
+    dir_remap: Dict[str, str] = {}
+    out: List[Tuple[str, bytes]] = []
     for arc, data in sorted(members, key=lambda m: m[0]):
         parent, sep, name = arc.rpartition("/")
         if arc in seen:
@@ -464,7 +464,7 @@ def _dedup_arcnames(members: list[tuple[str, bytes]]) -> list[tuple[str, bytes]]
     return out
 
 
-def _finalize(members: list[tuple[str, bytes]]) -> list[tuple[str, bytes]]:
+def _finalize(members: List[Tuple[str, bytes]]) -> List[Tuple[str, bytes]]:
     members = _concat_md_under(members, _CONCAT_ROOT)
     members = _fallback_file_cap(members)
     members = _dedup_arcnames(members)
@@ -476,14 +476,14 @@ def _finalize(members: list[tuple[str, bytes]]) -> list[tuple[str, bytes]]:
     return members
 
 
-def collect_members(plugin: dict) -> list[tuple[str, bytes]]:
+def collect_members(plugin: dict) -> List[Tuple[str, bytes]]:
     """Collect transformed (arcname, bytes) pairs for the single-plugin zip.
 
     Arcnames are at the zip ROOT (no ``plugins/<prefixed>/`` wrapper) and are
     path-sanitized. Returns unsorted — caller sorts for determinism.
     """
-    plugin_dir: Path | None = plugin.get("plugin_dir")
-    members: list[tuple[str, bytes]] = []
+    plugin_dir: Optional[Path] = plugin.get("plugin_dir")
+    members: List[Tuple[str, bytes]] = []
     has_plugin_json = False
 
     # Store-bundle entries (e.g. "flea") have no single on-disk root — their
@@ -548,7 +548,7 @@ def collect_members(plugin: dict) -> list[tuple[str, bytes]]:
 # ─────────────────────────────── zip + etag ────────────────────────────────
 
 
-def _etag_from_members(members: list[tuple[str, bytes]]) -> str:
+def _etag_from_members(members: List[Tuple[str, bytes]]) -> str:
     """Content-addressed ETag over the TRANSFORMED members that actually ship.
     COWORK_FORMAT_VERSION is folded in so a transform-rule change busts caches.
     """
@@ -568,7 +568,7 @@ def compute_cowork_etag(plugin: dict) -> str:
     return _etag_from_members(collect_members(plugin))
 
 
-def build_cowork_zip(plugin: dict) -> tuple[bytes, str]:
+def build_cowork_zip(plugin: dict) -> Tuple[bytes, str]:
     """Build the deterministic single-plugin Cowork zip. Returns (bytes, etag).
 
     Raises ``CoworkZipError`` if the plugin can't fit Cowork's caps."""
@@ -590,7 +590,7 @@ def invalidate_cache() -> None:
         _ZIP_CACHE.clear()
 
 
-def get_cowork_zip(plugin: dict) -> tuple[bytes, str]:
+def get_cowork_zip(plugin: dict) -> Tuple[bytes, str]:
     """Cached, single-flight entry point. Returns (zip_bytes, etag).
 
     Thin wrapper over :func:`get_cowork_zip_with_stats` that drops the
@@ -600,7 +600,7 @@ def get_cowork_zip(plugin: dict) -> tuple[bytes, str]:
     return data, etag
 
 
-def get_cowork_zip_with_stats(plugin: dict) -> tuple[bytes, str, bool]:
+def get_cowork_zip_with_stats(plugin: dict) -> Tuple[bytes, str, bool]:
     """Cached, single-flight entry point. Returns (zip_bytes, etag, cache_hit).
 
     Builds at most once per ``(prefixed_name, version)`` within the cache TTL

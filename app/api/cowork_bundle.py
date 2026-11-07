@@ -56,7 +56,8 @@ import secrets
 import textwrap
 import uuid
 import zipfile
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta, timezone
+from typing import List
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -257,7 +258,7 @@ def _collect_marketplace_content(conn, user: dict) -> tuple[list[tuple[str, byte
 # ── bundle generation helpers ─────────────────────────────────────────────────
 
 
-def _bundle_settings_json(server_url: str, access_token: str) -> str:
+def _bundle_settings_json(server_url: str, access_token: str) -> str:  # noqa: ARG001
     """Return .claude/settings.json content for the setup bundle.
 
     Uses stdio transport (python3 mcp_server.py) — the bundled mcp_server.py
@@ -1458,7 +1459,7 @@ def generate_bundle(
     raw_token = _generate_setup_token()
     token_hash = _hash_token(raw_token)
     token_id = str(uuid.uuid4())
-    expires_at = datetime.now(UTC) + _SETUP_TOKEN_TTL
+    expires_at = datetime.now(timezone.utc) + _SETUP_TOKEN_TTL
     server_url = (os.environ.get("AGNES_BASE_URL") or str(request.base_url)).rstrip("/")
 
     # Pre-bake a short-lived PAT (same TTL as the bundle) so setup.py can
@@ -1512,7 +1513,7 @@ def generate_bundle(
 
     _audit(conn, user["id"], "cowork_bundle.create", token_id, {"server_url": server_url})
 
-    ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     folder_name = f"agnes-cowork-setup-{ts}"
     filename = f"{folder_name}.zip"
 
@@ -1535,7 +1536,7 @@ def generate_bundle(
     )
 
 
-@user_router.get("/setup-tokens", response_model=list[SetupTokenItem])
+@user_router.get("/setup-tokens", response_model=List[SetupTokenItem])
 def list_setup_tokens(
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -1613,12 +1614,12 @@ def exchange_setup_token(
     repo = setup_tokens_repo()
     row = repo.get_by_hash(token_hash)
 
-    now = datetime.now(UTC)
+    now = datetime.now(timezone.utc)
 
     if not row:
         raise HTTPException(status_code=401, detail="Invalid or expired setup token")
 
-    if row["expires_at"] and row["expires_at"].replace(tzinfo=UTC) < now:
+    if row["expires_at"] and row["expires_at"].replace(tzinfo=timezone.utc) < now:
         raise HTTPException(status_code=401, detail="Setup token has expired")
 
     if row["used_at"] is not None:

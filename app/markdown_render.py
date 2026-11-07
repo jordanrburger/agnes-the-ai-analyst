@@ -27,11 +27,13 @@ from __future__ import annotations
 
 import html as html_lib
 import re
+from typing import Optional
 
 import nh3
 from markdown_it import MarkdownIt
 
 from src.semantic.keboola_sources import KEBOOLA_SEMANTIC_LAYER_SOURCES
+
 
 # CommonMark-strict renderer. `html=False` disables inline raw HTML so a
 # curator who pastes `<script>` inside markdown gets the literal string
@@ -116,7 +118,7 @@ _HTML_SOURCE_EXTRA_TAGS: set[str] = {
 }
 
 
-def render_safe(markdown: str | None, *, html_source: bool = False) -> str:
+def render_safe(markdown: Optional[str], *, html_source: bool = False) -> str:
     """Render curator-authored markdown to sanitized HTML.
 
     Returns ``""`` for ``None`` or empty input. The output is safe to inject
@@ -181,7 +183,7 @@ _BLOCK_BOUNDARY_RE = re.compile(
 )
 
 
-def render_plain(markdown: str | None, *, html_source: bool = False) -> str:
+def render_plain(markdown: Optional[str], *, html_source: bool = False) -> str:
     """Plain-text projection of ``render_safe`` output.
 
     For one-line previews and client-side filter indexes where markup,

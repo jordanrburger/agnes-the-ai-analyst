@@ -13,7 +13,7 @@ from __future__ import annotations
 import threading
 import time
 from collections import deque
-from collections.abc import Callable
+from typing import Callable, Optional
 
 from app.coordination.base import CoordinationBackend
 
@@ -52,7 +52,7 @@ class MemoryCoordinationBackend(CoordinationBackend):
         with self._lock:
             self._kv[key] = (value, self._now() + ttl_s)
 
-    def kv_get(self, key: str) -> str | None:
+    def kv_get(self, key: str) -> Optional[str]:
         with self._lock:
             entry = self._kv.get(key)
             if entry is None:
@@ -63,7 +63,7 @@ class MemoryCoordinationBackend(CoordinationBackend):
                 return None
             return value
 
-    def kv_delete(self, key: str) -> str | None:
+    def kv_delete(self, key: str) -> Optional[str]:
         with self._lock:
             entry = self._kv.pop(key, None)
             if entry is None:
@@ -109,7 +109,7 @@ class MemoryCoordinationBackend(CoordinationBackend):
                 del self._kv[key]
             return True
 
-    def incr_existing(self, key: str, *, amount: int) -> int | None:
+    def incr_existing(self, key: str, *, amount: int) -> Optional[int]:
         with self._lock:
             entry = self._kv.get(key)
             if entry is None or entry[1] <= self._now():
@@ -146,7 +146,7 @@ class MemoryCoordinationBackend(CoordinationBackend):
             if current is not None and current[0] == holder_id:
                 del self._leases[name]
 
-    def lease_owner(self, name: str) -> str | None:
+    def lease_owner(self, name: str) -> Optional[str]:
         with self._lock:
             current = self._leases.get(name)
             if current is None:
@@ -205,7 +205,7 @@ class MemoryCoordinationBackend(CoordinationBackend):
             self._stream_ids[key] = next_id
             return str(next_id)
 
-    def stream_read(self, key: str, after_seq: int | None = None) -> list[dict]:
+    def stream_read(self, key: str, after_seq: Optional[int] = None) -> list[dict]:
         with self._lock:
             self._drop_expired_streams()
             stream = self._streams.get(key)

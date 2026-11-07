@@ -94,13 +94,14 @@ def _domain_names() -> dict[str, str]:
 
 
 def run_curator_notifications(admin_ids: set[str]) -> dict[str, Any]:
-    from app.instance_config import get_knowledge_enabled
     from app.services.rolling_notify import announce_count
     from src.corporate_memory.curation import curator_tools_on
     from src.corporate_memory.curator_queue import open_memory_proposals, tally_by_domain
     from src.corporate_memory.delivery import delivery_enabled
     from src.corporate_memory.who_decides import curated_domains_by_person
     from src.repositories import notifications_inbox_repo
+
+    from app.instance_config import get_knowledge_enabled
 
     open_items = notifications_inbox_repo().open_target_pairs(KIND, TARGET_TYPE)
     if not ((curator_tools_on() or get_knowledge_enabled()) and delivery_enabled()):

@@ -46,6 +46,7 @@ import os
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
+from typing import List
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +65,7 @@ SCOPE = "https://www.googleapis.com/auth/admin.directory.group.readonly"
 _METADATA_SA_URL = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/email"
 
 
-def fetch_user_groups(email: str) -> list[str]:
+def fetch_user_groups(email: str) -> List[str]:
     """Return the list of group emails ``email`` is a member of.
 
     Fail-soft: returns ``[]`` on any error (missing config, metadata server
@@ -101,7 +102,7 @@ def _detect_sa_email() -> str | None:
         return None
 
 
-def _fetch_real(email: str) -> list[str]:
+def _fetch_real(email: str) -> List[str]:
     try:
         from google.auth import default, iam
         from google.auth.transport.requests import Request
@@ -149,7 +150,7 @@ def _fetch_real(email: str) -> list[str]:
         logger.warning("Admin SDK init failed: %s", e)
         return []
 
-    groups: list[str] = []
+    groups: List[str] = []
     page_token: str | None = None
     try:
         while True:
@@ -209,8 +210,8 @@ class SyncResult:
         when ``soft_failed`` or ``denied``.
     """
 
-    fetched: list[str] = field(default_factory=list)
-    relevant: list[str] = field(default_factory=list)
+    fetched: List[str] = field(default_factory=list)
+    relevant: List[str] = field(default_factory=list)
     denied: bool = False
     soft_failed: bool = False
     applied: bool = False

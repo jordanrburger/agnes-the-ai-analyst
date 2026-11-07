@@ -35,13 +35,14 @@ import asyncio
 import logging
 import os
 import time
-from datetime import UTC, datetime, timedelta
-from typing import Any
+from datetime import datetime, timedelta, timezone
+from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.auth.access import require_admin
 from app.auth.dependencies import get_current_user
+
 from src.audit_helpers import log_safe
 from src.repositories import (
     bq_metadata_cache_repo,
@@ -84,10 +85,10 @@ def _fresh_threshold_seconds() -> int:
 
 
 def compute_freshness(
-    cache_row: dict[str, Any] | None,
+    cache_row: Optional[dict[str, Any]],
     *,
-    now: datetime | None = None,
-    fresh_threshold: int | None = None,
+    now: Optional[datetime] = None,
+    fresh_threshold: Optional[int] = None,
 ) -> str:
     """Classify a cache row's freshness.
 
@@ -105,10 +106,10 @@ def compute_freshness(
     if refreshed_at is None:
         return "error" if error_at is not None else "never_fetched"
     threshold = fresh_threshold if fresh_threshold is not None else _fresh_threshold_seconds()
-    cutoff = (now or datetime.now(UTC)) - timedelta(seconds=threshold)
+    cutoff = (now or datetime.now(timezone.utc)) - timedelta(seconds=threshold)
     # DuckDB returns naive datetimes for TIMESTAMP columns; treat as UTC.
     if refreshed_at.tzinfo is None:
-        refreshed_at = refreshed_at.replace(tzinfo=UTC)
+        refreshed_at = refreshed_at.replace(tzinfo=timezone.utc)
     return "fresh" if refreshed_at >= cutoff else "stale"
 
 
@@ -134,7 +135,7 @@ def refresh_one(row: dict[str, Any]) -> dict[str, Any]:
     # jobs-API round-trips the ticket suspects. Both are surfaced per table
     # so a slow refresh cycle is attributable to BigQuery vs. local work.
     t0 = time.monotonic()
-    fetch_ms: int | None = None
+    fetch_ms: Optional[int] = None
 
     from connectors.bigquery.access import bq_row_target
 
@@ -282,7 +283,7 @@ async def run_bq_metadata_refresh(
 
     async with _refresh_lock:
         run_id = uuid.uuid4().hex[:8]
-        started_at = datetime.now(UTC).isoformat()
+        started_at = datetime.now(timezone.utc).isoformat()
         _refresh_state["run_id"] = run_id
         _refresh_state["started_at"] = started_at
         try:
@@ -387,7 +388,7 @@ def metadata_cache_status(
     """
     cache_rows = bq_metadata_cache_repo().list_all()
     threshold = _fresh_threshold_seconds()
-    now = datetime.now(UTC)
+    now = datetime.now(timezone.utc)
     interval = _scheduler_interval_seconds()
     tables = []
     for r in cache_rows:

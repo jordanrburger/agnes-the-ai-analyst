@@ -27,7 +27,7 @@ from __future__ import annotations
 import logging
 import secrets
 import uuid
-from typing import Any
+from typing import Any, Dict, List, Optional
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException
@@ -55,7 +55,7 @@ def _err(status_code: int, code: str, message: str) -> HTTPException:
     return HTTPException(status_code=status_code, detail={"code": code, "message": message})
 
 
-def _load_agent_by_slug(slug: str, user: dict) -> dict[str, Any]:
+def _load_agent_by_slug(slug: str, user: dict) -> Dict[str, Any]:
     """404 (never 403) for an unknown or not-owned slug — existence of
     another owner's agent is never leaked, matching
     `require_agent_runtime_principal` in `app/api/agent_runtime.py`."""
@@ -65,8 +65,8 @@ def _load_agent_by_slug(slug: str, user: dict) -> dict[str, Any]:
     return agent
 
 
-def _serialize(row: dict[str, Any], *, include_secret: bool = False) -> dict[str, Any]:
-    out: dict[str, Any] = {
+def _serialize(row: Dict[str, Any], *, include_secret: bool = False) -> Dict[str, Any]:
+    out: Dict[str, Any] = {
         "id": row["id"],
         "agent_id": row["agent_id"],
         "url": row["url"],
@@ -82,7 +82,7 @@ def _serialize(row: dict[str, Any], *, include_secret: bool = False) -> dict[str
 
 class CreateWebhookRequest(BaseModel):
     url: str
-    events: list[str] | None = None
+    events: Optional[List[str]] = None
 
     @field_validator("url")
     @classmethod

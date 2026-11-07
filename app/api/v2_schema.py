@@ -1,20 +1,19 @@
 """GET /api/v2/schema/{table_id} — table column metadata (spec §3.2)."""
 
 from __future__ import annotations
-
 import logging
 import time
-
-import duckdb
 from fastapi import APIRouter, Depends, HTTPException
+import duckdb
 
-from app.api.v2_cache import TTLCache
-from app.auth.dependencies import _get_db, get_current_user
-from connectors.bigquery.access import BqAccess, BqAccessError, get_bq_access
-from src.access_policy import PolicyError, PolicyIdentityUnresolvable, effective_schema, policy_cache_identity
-from src.audit_helpers import client_kind_from_user, identity_for_audit
+from app.auth.dependencies import get_current_user, _get_db
 from src.db import _open_duckdb
+from src.audit_helpers import identity_for_audit, client_kind_from_user
 from src.rbac import can_access_table
+from src.access_policy import PolicyError, PolicyIdentityUnresolvable, effective_schema, policy_cache_identity
+from app.api.v2_cache import TTLCache
+from connectors.bigquery.access import BqAccess, BqAccessError, get_bq_access
+
 from src.repositories import (
     audit_repo,
     table_registry_repo,
@@ -50,7 +49,7 @@ def _fetch_bq_schema(bq, dataset: str, table: str, *, project: str | None = None
     Calls the raising variant so BQ exceptions reach ``translate_bq_error``
     with their original type (Forbidden → 502, BadRequest → 400, etc.).
     """
-    from connectors.bigquery.access import BqAccessError, _fetch_bq_columns_full_impl, translate_bq_error
+    from connectors.bigquery.access import _fetch_bq_columns_full_impl, translate_bq_error, BqAccessError
 
     try:
         rows = _fetch_bq_columns_full_impl(bq, dataset, table, project=project)

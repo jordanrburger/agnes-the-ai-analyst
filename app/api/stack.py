@@ -30,7 +30,7 @@ land in ``usage_events`` via ``UsageRepository.emit_server_event``.
 from __future__ import annotations
 
 import logging
-from typing import Literal
+from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -60,17 +60,17 @@ class SubscribeRequest(BaseModel):
 
 class StackItem(BaseModel):
     id: str
-    name: str | None = None
-    description: str | None = None
-    icon: str | None = None
-    color: str | None = None
+    name: Optional[str] = None
+    description: Optional[str] = None
+    icon: Optional[str] = None
+    color: Optional[str] = None
     requirement: Literal["available", "required"]
     in_stack: bool
     materialized: bool
 
 
 class StackItemsResponse(BaseModel):
-    items: list[StackItem]
+    items: List[StackItem]
 
 
 class SubscribeResponse(BaseModel):

@@ -49,7 +49,7 @@ import json
 import logging
 import math
 import threading
-from collections.abc import Callable
+from typing import Callable, Optional
 
 import redis as redis_lib
 
@@ -85,12 +85,12 @@ class RedisCoordinationBackend(CoordinationBackend):
     method here returns/accepts plain ``str``, never ``bytes``.
     """
 
-    def __init__(self, client: redis_lib.Redis) -> None:
+    def __init__(self, client: "redis_lib.Redis") -> None:
         self._client = client
 
-        self._pubsub: redis_lib.client.PubSub | None = None
+        self._pubsub: Optional["redis_lib.client.PubSub"] = None
         self._pubsub_lock = threading.Lock()
-        self._listener_thread: threading.Thread | None = None
+        self._listener_thread: Optional[threading.Thread] = None
         self._stop_event = threading.Event()
         self._subscribers_lock = threading.Lock()
         self._subscribers: dict[str, list[Callable[[str], None]]] = {}
@@ -103,13 +103,13 @@ class RedisCoordinationBackend(CoordinationBackend):
         except _REDIS_ERRORS as exc:
             raise CoordinationUnavailable(f"redis kv_set failed: {exc}") from exc
 
-    def kv_get(self, key: str) -> str | None:
+    def kv_get(self, key: str) -> Optional[str]:
         try:
             return self._client.get(key)
         except _REDIS_ERRORS as exc:
             raise CoordinationUnavailable(f"redis kv_get failed: {exc}") from exc
 
-    def kv_delete(self, key: str) -> str | None:
+    def kv_delete(self, key: str) -> Optional[str]:
         try:
             return self._client.getdel(key)
         except _REDIS_ERRORS as exc:
@@ -162,7 +162,7 @@ class RedisCoordinationBackend(CoordinationBackend):
         except _REDIS_ERRORS as exc:
             raise CoordinationUnavailable(f"redis permit_take failed: {exc}") from exc
 
-    def incr_existing(self, key: str, *, amount: int) -> int | None:
+    def incr_existing(self, key: str, *, amount: int) -> Optional[int]:
         try:
             with self._client.pipeline() as pipe:
                 for _ in range(_MAX_CAS_RETRIES):
@@ -193,18 +193,18 @@ class RedisCoordinationBackend(CoordinationBackend):
         return bool(result)
 
     def lease_renew(self, name: str, holder_id: str, *, ttl_s: int) -> bool:
-        def _action(pipe: redis_lib.client.Pipeline) -> None:
+        def _action(pipe: "redis_lib.client.Pipeline") -> None:
             pipe.pexpire(name, _ttl_ms(ttl_s))
 
         return self._compare_and_run(name, holder_id, _action)
 
     def lease_release(self, name: str, holder_id: str) -> None:
-        def _action(pipe: redis_lib.client.Pipeline) -> None:
+        def _action(pipe: "redis_lib.client.Pipeline") -> None:
             pipe.delete(name)
 
         self._compare_and_run(name, holder_id, _action)
 
-    def lease_owner(self, name: str) -> str | None:
+    def lease_owner(self, name: str) -> Optional[str]:
         # Lease keys share the same top-level Redis keyspace as kv_set/
         # kv_get/lease_acquire (a plain `SET name holder_id ...`), so a
         # plain GET returns the current holder — no separate namespace to
@@ -214,7 +214,7 @@ class RedisCoordinationBackend(CoordinationBackend):
         except _REDIS_ERRORS as exc:
             raise CoordinationUnavailable(f"redis lease_owner failed: {exc}") from exc
 
-    def _compare_and_run(self, key: str, holder_id: str, action: Callable[[redis_lib.client.Pipeline], None]) -> bool:
+    def _compare_and_run(self, key: str, holder_id: str, action: Callable[["redis_lib.client.Pipeline"], None]) -> bool:
         """WATCH ``key``; if its current value is ``holder_id``, run
         ``action`` (one or more pipelined commands) inside MULTI/EXEC.
         Returns ``True`` iff ``action`` actually ran (holder matched and
@@ -387,7 +387,7 @@ class RedisCoordinationBackend(CoordinationBackend):
             raise CoordinationUnavailable(f"redis stream_append failed: {exc}") from exc
         return entry_id
 
-    def stream_read(self, key: str, after_seq: int | None = None) -> list[dict]:
+    def stream_read(self, key: str, after_seq: Optional[int] = None) -> list[dict]:
         # after_seq filters on the "seq" field INSIDE the JSON payload, not
         # the Redis-generated stream id, so we can't ask Redis to start the
         # XRANGE past a given id — read everything currently retained (
