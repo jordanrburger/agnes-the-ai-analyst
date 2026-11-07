@@ -104,7 +104,7 @@ export const claimName = (claim: SourceClaim): string =>
       ? recordName(claim)
       : claim.ref
 
-const asOf = (iso: string): string =>
+export const asOf = (iso: string): string =>
   Number.isNaN(new Date(iso).getTime()) ? iso : formatAbsolute(iso)
 
 export const claimLabel = (claim: SourceClaim): string => {

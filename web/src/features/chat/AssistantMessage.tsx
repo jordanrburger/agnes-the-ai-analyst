@@ -192,7 +192,6 @@ export const AssistantMessage = ({
                   key={segment.key}
                   card={card}
                   text={linkArtifactIds(segment.text, claims)}
-                  claims={claims}
                   chooser={identity.name}
                 />
               )

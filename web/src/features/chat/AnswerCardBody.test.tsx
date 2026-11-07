@@ -24,7 +24,6 @@ describe('AnswerCardBody', () => {
         <AnswerCardBody
           card={card}
           text={'Revenue was €4.82M in Q3 2026, up 6% on Q2.\n\n- Retail drove the growth\n- Wholesale fell'}
-          claims={[{ kind: 'metric', ref: 'finance/net_revenue', verified: true }]}
           chooser="Agnes"
         />
       </TooltipProvider>,
@@ -42,7 +41,7 @@ describe('AnswerCardBody', () => {
     const basedOn = screen.getByRole('region', { name: 'Based on' })
     expect(
       within(basedOn).getByText(
-        'Based on: Metric: finance/net_revenue · Q3 2026 · Compared with Q2 2026 · EU only',
+        'Based on: Q3 2026 · Compared with Q2 2026 · EU only',
       ),
     ).toBeInTheDocument()
     expect(within(basedOn).getByText('Agnes chose: without intercompany')).toBeInTheDocument()

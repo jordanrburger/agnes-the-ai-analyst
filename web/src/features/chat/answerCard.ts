@@ -1,5 +1,5 @@
 import type { DeltaChipProps, DeltaMovement } from '../../patterns/DeltaChip'
-import type { ChatMessage, SourceClaim } from './model'
+import type { ChatMessage } from './model'
 
 export type AnswerCardData = NonNullable<NonNullable<ChatMessage['sources']>['card']>
 
@@ -44,14 +44,7 @@ export const changesOf = (card: AnswerCardData): string[] =>
 export const deltaOf = (change: string | undefined): DeltaChipProps | undefined =>
   change ? { movement: movementOf(change), text: change } : undefined
 
-export const basedOnTags = (
-  card: AnswerCardData,
-  claims: readonly SourceClaim[],
-  chooser: string,
-): CardTag[] => [
-  ...claims
-    .filter((claim) => claim.kind === 'metric')
-    .map((claim) => ({ text: `Metric: ${claim.ref}`, chosen: false })),
+export const basedOnTags = (card: AnswerCardData, chooser: string): CardTag[] => [
   { text: card.period, chosen: false },
   ...(card.compare ? [{ text: `Compared with ${card.compare}`, chosen: false }] : []),
   ...card.filters.map((filter) =>
