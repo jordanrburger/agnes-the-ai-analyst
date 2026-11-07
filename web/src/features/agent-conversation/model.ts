@@ -105,9 +105,8 @@ function nextRunAt(schedules: readonly ScheduleRow[]): string | null {
 }
 
 export function waitingOnHandoff(agent: AgentIndexRow, schedules: readonly ScheduleRow[]): boolean {
-  const loud = rowStatus(agent)
-  if (loud && loud.tone !== 'running') return false
-  return schedules.some((s) => s.enabled && s.last_run?.end_reason === TASK_WAITING_END)
+  if (rowStatus(agent) || isUnpublished(agent)) return false
+  return schedules.some((s) => s.last_run?.end_reason === TASK_WAITING_END)
 }
 
 export function statusLine(

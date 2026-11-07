@@ -49,6 +49,13 @@ describe('conversation header status line', () => {
     expect(statusLine(agent({ failed: true, attention: 2, asking: 1 }), [])).toBe('Needs you')
   })
 
+  it('says Waiting only when no run is active, even for a paused routine, and never for a draft', () => {
+    const waiting = { enabled: false, last_run: { end_reason: 'task_waiting' } } as ScheduleRow
+    expect(statusLine(agent({}), [waiting])).toBe('Waiting')
+    expect(statusLine(agent({ running: true }), [waiting])).toBe('Running')
+    expect(statusLine(agent({ status: 'draft' }), [waiting])).toBe('Draft')
+  })
+
   it('says who shared it with you', () => {
     const shared = agent({
       mine: false,
