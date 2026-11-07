@@ -14,12 +14,13 @@ from src.source_anchors import (
     RecordEdge,
     SourceAnchorsDisabled,
     anchor_collection_id,
+    anchor_page,
     kind_writable,
     refuse_memory_anchor,
     refuse_off_core_relationship,
+    refuse_organisation_anchor,
     refuse_table_anchor,
     source_node_key,
-    source_page,
     source_search_key,
 )
 
@@ -84,6 +85,25 @@ class SourceAnchorsPgRepository:
         corpus_id = anchor_collection_id(kind)
         with self._engine.begin() as conn:
             return _ensure_node(conn, kind, corpus_id, source_id, name, corpus_file_id)
+
+    def organisation_nodes_off_list(self, *, limit: int) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT fact_id, array_agg(natural_key ORDER BY natural_key) AS names FROM node_aliases "
+                    "WHERE type = 'organisation' GROUP BY fact_id "
+                    "HAVING NOT bool_or(starts_with(natural_key, :listed)) ORDER BY fact_id LIMIT :limit"
+                ),
+                {"listed": source_node_key("organisation", ""), "limit": limit},
+            ).all()
+        return [{"node_id": row.fact_id, "names": list(row.names)} for row in rows]
+
+    def listed_organisation_node(self, row_id: str) -> str | None:
+        with self._engine.connect() as conn:
+            return conn.execute(
+                sa.text("SELECT fact_id FROM node_aliases WHERE type = 'organisation' AND natural_key = :key"),
+                {"key": source_node_key("organisation", row_id)},
+            ).scalar()
 
     def anchor_hashes(self, kind: str) -> dict[str, str]:
         corpus_id = anchor_collection_id(kind)
@@ -150,7 +170,9 @@ def _ensure_anchor(
         refuse_table_anchor(conn, source_id, name)
     if kind == "memory":
         refuse_memory_anchor(conn, source_id)
-    source_url = source_page(kind, source_id)
+    if kind == "organisation":
+        refuse_organisation_anchor(conn)
+    source_url = anchor_page(kind, source_id)
     conn.execute(
         sa.text(
             "INSERT INTO file_corpora (id, slug, name, description, created_by, origin) "
@@ -185,7 +207,11 @@ def _ensure_node(conn: Connection, kind: str, corpus_id: str, source_id: str, na
     if fact_id is None:
         raise ValueError(resolved["error"])
     graph.add_alias_source(type=kind, natural_key=key, corpus_id=corpus_id, corpus_file_id=corpus_file_id, conn=conn)
-    label = name if _claim_alias(conn, kind, name, fact_id) else f"{name} [{source_id}]"
+    label = (
+        name
+        if _claim_alias(conn, kind, name, fact_id)
+        else f"{name} [{_disambiguator(kind, source_id, corpus_file_id)}]"
+    )
     if label != name:
         _claim_alias(conn, kind, label, fact_id)
     graph.add_alias_source(type=kind, natural_key=label, corpus_id=corpus_id, corpus_file_id=corpus_file_id, conn=conn)
@@ -196,6 +222,10 @@ def _ensure_node(conn: Connection, kind: str, corpus_id: str, source_id: str, na
         )
     _retire_old_names(conn, kind, corpus_id, corpus_file_id, keep=[key, label, search_key])
     return fact_id
+
+
+def _disambiguator(kind: str, source_id: str, corpus_file_id: str) -> str:
+    return corpus_file_id.removeprefix("cf_") if kind == "organisation" else source_id
 
 
 def _claim_alias(conn: Connection, kind: str, natural_key: str, fact_id: str) -> bool:

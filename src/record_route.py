@@ -13,6 +13,15 @@ from typing import Any
 
 import sqlalchemy as sa
 
+from src.organisation_list import (
+    OrganisationIndex,
+    core_of,
+    list_config,
+    list_rows,
+    list_table_refusal,
+    load_index,
+    organisations_enabled,
+)
 from src.record_mentions import MentionIndex
 from src.source_anchors import (
     CORE_NODE_TYPES,
@@ -35,6 +44,7 @@ RECONCILE_LOCK_ID = 0x4752_4543
 MIN_NAME_LENGTH = 2
 MAX_SKILL_BYTES = 1_000_000
 STORE_PAGE = 500
+REVIEW_LIMIT = 200
 _LETTER_OR_DIGIT = re.compile(r"[^\W_]")
 
 
@@ -89,6 +99,8 @@ class Collected:
     below_floor: int = 0
     errors: int = 0
     skipped: bool = False
+    purge: bool = False
+    ambiguous: int = 0
 
     def add(self, record: SourceRecord) -> None:
         if is_usable_name(record.name):
@@ -170,10 +182,24 @@ def _collect_artifacts() -> Collected:
     return collected
 
 
+def _collect_organisations() -> Collected:
+    from src.repositories import table_registry_repo
+
+    if not organisations_enabled():
+        return Collected(skipped=True)
+    config = list_config()
+    if config is None or list_table_refusal(config.table, table_registry_repo().get(config.table)) is not None:
+        return Collected(purge=True)
+    collected = Collected()
+    for row_id, name in list_rows(config):
+        collected.add(SourceRecord(row_id, name))
+    return collected
+
+
 def _mention_index() -> MentionIndex:
     from src.repositories import metric_repo
 
-    index = MentionIndex()
+    index = MentionIndex(organisations=load_index())
     for row in _anchorable_tables():
         index.add_table(row["name"], row["id"])
     for metric in metric_repo().list():
@@ -220,7 +246,7 @@ def _collect_plugin_skills(collected: Collected, index: MentionIndex) -> None:
                 SourceRecord(
                     plugin_skill_source_id(marketplace_id, plugin, name),
                     name,
-                    edges=tuple(sorted(index.in_text(text), key=_edge_key)),
+                    edges=tuple(sorted(index.in_text(text, f"skill:{name}"), key=_edge_key)),
                 )
             )
         if unreadable:
@@ -265,7 +291,7 @@ def _collect_store_skills(collected: Collected, index: MentionIndex) -> None:
                     source_id,
                     str(row.get("display_name") or row.get("name") or ""),
                     _as_date(row.get("updated_at")),
-                    tuple(sorted(index.in_text(text), key=_edge_key)),
+                    tuple(sorted(index.in_text(text, f"skill:{source_id}"), key=_edge_key)),
                 )
             )
         skip += len(rows)
@@ -284,24 +310,33 @@ def _collect_skills() -> Collected:
     collected = Collected()
     _collect_plugin_skills(collected, index)
     _collect_store_skills(collected, index)
+    collected.ambiguous = len(index.ambiguous)
     return collected
 
 
 def _collect_memory() -> Collected:
     from src.corporate_memory.delivery import delivery_enabled
-    from src.corporate_memory.scope import MemoryReader
-    from src.repositories import memory_items_repo
 
     if not skills_and_memory_enabled() or not delivery_enabled():
         return Collected(skipped=True)
     index = _mention_index()
     collected = Collected()
+    _collect_memory_into(collected, index)
+    collected.ambiguous = len(index.ambiguous)
+    return collected
+
+
+def _collect_memory_into(collected: Collected, index: MentionIndex) -> None:
+    from src.corporate_memory.scope import MemoryReader
+    from src.repositories import memory_items_repo
+
     for item in memory_items_repo().list_active_for_delivery(reader=MemoryReader.organisation()):
         if not is_organisational_scope(item.get("scope")):
             continue
         statement = str(item.get("statement") or "")
         text = f"{item.get('title') or ''}\n{statement}"
-        edges = index.in_text(text) | index.in_entities(item.get("entities") or [])
+        source = f"memory:{item['id']}"
+        edges = index.in_text(text, source) | index.in_entities(item.get("entities") or [], source)
         collected.add(
             SourceRecord(
                 item["id"],
@@ -311,13 +346,13 @@ def _collect_memory() -> Collected:
                 quote=statement,
             )
         )
-    return collected
 
 
 _COLLECTORS: dict[str, Callable[[], Collected]] = {
     "table": _collect_tables,
     "metric": _collect_metrics,
     "artifact": _collect_artifacts,
+    "organisation": _collect_organisations,
     "skill": _collect_skills,
     "memory": _collect_memory,
 }
@@ -351,9 +386,13 @@ def reconcile_kind(kind: str, *, allow_large_delete: bool = False) -> dict[str, 
         return {**report, "status": "skipped"}
     report["below_floor"] = collected.below_floor
     report["errors"] = collected.errors
+    if kind in ("skill", "memory"):
+        report["ambiguous"] = collected.ambiguous
     held = tuple(collected.kept_prefixes)
     doomed = sorted(s for s in set(existing) - set(collected.records) - collected.kept if not s.startswith(held))
-    if _deletes_too_many(len(doomed), len(existing)) and not allow_large_delete:
+    if collected.purge:
+        report["status"] = "list_refused"
+    elif _deletes_too_many(len(doomed), len(existing)) and not allow_large_delete:
         logger.warning("record route: %s would delete %d of %d anchors; stopping", kind, len(doomed), len(existing))
         return {**report, "status": "stopped_large_delete", "would_delete": len(doomed), "anchors": len(existing)}
     for source_id, record in collected.records.items():
@@ -387,6 +426,59 @@ def reconcile_kind(kind: str, *, allow_large_delete: bool = False) -> dict[str, 
     if report["errors"]:
         report["status"] = "partial"
     return report
+
+
+def _named_rows(index: OrganisationIndex, core: tuple[str, ...]) -> dict[str, Any]:
+    return {"name": index.names[core], "row_ids": sorted(index.rows[core])}
+
+
+def organisation_review(*, limit: int = REVIEW_LIMIT) -> dict[str, Any]:
+    from src.repositories import source_anchors_repo, table_registry_repo
+
+    config = list_config()
+    refusal = None if config is None else list_table_refusal(config.table, table_registry_repo().get(config.table))
+    report: dict[str, Any] = {
+        "enabled": organisations_enabled(),
+        "table": None if config is None else config.table,
+        "refusal": "not_configured" if config is None else refusal,
+        "rows": 0,
+        "names_too_short": 0,
+        "ambiguous": [],
+        "names_seen": [],
+        "proposed_merges": [],
+    }
+    if config is None or refusal is not None:
+        return report
+    index = OrganisationIndex.from_rows(list_rows(config))
+    report["rows"] = sum(len(ids) for ids in index.rows.values()) + index.too_short
+    report["names_too_short"] = index.too_short
+    mentions = MentionIndex(organisations=index)
+    if skills_and_memory_enabled():
+        _collect_plugin_skills(Collected(), mentions)
+        _collect_store_skills(Collected(), mentions)
+        _collect_memory_into(Collected(), mentions)
+    report["ambiguous"] = [
+        {**_named_rows(index, core), "mentioned_by": sorted(sources)[:limit]}
+        for core, sources in sorted(mentions.ambiguous.items())[:limit]
+    ]
+    for node in source_anchors_repo().organisation_nodes_off_list(limit=limit):
+        cores = {core_of(name.partition(":")[2]) for name in node["names"]}
+        matched = sorted({row for core in cores for row in index.rows.get(core, ())})
+        if len(matched) == 1:
+            listed = source_anchors_repo().listed_organisation_node(matched[0])
+            if listed is not None:
+                report["proposed_merges"].append({"canonical_id": listed, "merged_id": node["node_id"]})
+                continue
+        entry = {"node_id": node["node_id"], "names": node["names"]}
+        if len(matched) > 1:
+            report["ambiguous"].append({**entry, "row_ids": matched})
+        else:
+            report["names_seen"].append(entry)
+    return report
+
+
+def _kind_switch_on(kind: str) -> bool:
+    return organisations_enabled() if kind == "organisation" else skills_and_memory_enabled()
 
 
 @contextmanager
@@ -429,10 +521,10 @@ def run_reconcile_job(_payload: dict) -> dict[str, Any]:
 def remove_records(kind: str) -> dict[str, Any]:
     from src.repositories import graph_repo, source_anchors_repo
 
-    if skills_and_memory_enabled():
+    if _kind_switch_on(kind):
         raise RecordSwitchOn(kind)
     with _single_run():
-        if skills_and_memory_enabled():
+        if _kind_switch_on(kind):
             raise RecordSwitchOn(kind)
         removed = source_anchors_repo().remove_kind(kind=kind)
         orphans = graph_repo().sweep_orphans() if removed["anchors_removed"] else {"deleted": 0}

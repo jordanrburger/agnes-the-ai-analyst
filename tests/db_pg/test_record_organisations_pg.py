@@ -1,0 +1,348 @@
+from __future__ import annotations
+
+import pytest
+import sqlalchemy as sa
+
+from src import source_anchors
+from src.organisation_list import OrganisationIndex
+from src.sharepoint_access.scope import read_scope_for_user
+from src.source_anchors import OrganisationListRefused, RowTextOnTableAnchor
+from tests.db_pg import test_source_anchors_pg as anchor_tests
+from tests.db_pg.test_record_route_pg import _node, _sweep
+from tests.db_pg.test_record_skills_memory_pg import _item
+from tests.db_pg.test_source_anchors_pg import (
+    ADMIN,
+    READER,
+    _anchors,
+    _document_collection,
+    _engine,
+    _grant_table,
+    _user,
+    _write_config,
+)
+
+pytestmark = pytest.mark.pg_only
+
+repo = anchor_tests.repo
+
+LIST = "crm_accounts"
+OTHER = "stranger"
+ROWS = [
+    ("acct-0001", "Acme Ltd", 91000),
+    ("acct-0002", "Acme Inc", 4700),
+    ("acct-0003", "Corundum Foods", 15300),
+    ("acct-0004", "Osprey Fulfillment Group", 2200),
+]
+SECRET_REVENUE = "91000"
+
+
+@pytest.fixture(autouse=True)
+def _object_store(monkeypatch):
+    from tests.artifacts.fakes import FakeObjectStore
+
+    monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: FakeObjectStore())
+
+
+@pytest.fixture
+def stranger(repo):
+    from src.repositories import users_repo
+
+    users_repo().create(id=OTHER, email=f"{OTHER}@test.com", name=OTHER)
+    return OTHER
+
+
+def _on(*, organisations: bool = True, table: str = LIST) -> None:
+    _write_config(
+        True,
+        extra=(
+            "  record_route: true\n  record_skills_memory: true\n"
+            f"  record_organisations: {str(organisations).lower()}\n"
+            f"  organisation_list_table: {table}\n  organisation_list_id_column: account_id\n"
+            "  organisation_list_name_column: account_name\n"
+            "corporate_memory_v2:\n  enabled: true\n"
+        ),
+    )
+
+
+def _list(rows=ROWS, *, table: str = LIST, source_type: str = "local") -> str:
+    from src.db import close_analytics_db, get_analytics_db
+    from src.repositories import table_registry_repo
+
+    table_registry_repo().register(id=table, name=table, source_type=source_type, query_mode="local")
+    conn = get_analytics_db()
+    conn.execute(f"CREATE OR REPLACE TABLE {table} (account_id VARCHAR, account_name VARCHAR, revenue INTEGER)")
+    conn.executemany(f"INSERT INTO {table} VALUES (?, ?, ?)", list(rows))
+    close_analytics_db()
+    return table
+
+
+def _policy(table: str = LIST) -> None:
+    from src.repositories import table_registry_repo
+
+    table_registry_repo().set_access_policy(table, f"SELECT * FROM {table} WHERE false", None, "test")
+
+
+def _scope(user_id: str, *, is_admin: bool = False):
+    return read_scope_for_user(_user(user_id, is_admin=is_admin))
+
+
+def _organisations(repo, user_id: str, *, is_admin: bool = False) -> list[dict]:
+    return repo.search(_scope(user_id, is_admin=is_admin), type="organisation", limit=50)["subjects"]
+
+
+def _named(rows: list[dict]) -> list[dict]:
+    return [row for row in rows if row["aliases"] or row["claim_count"]]
+
+
+def _org_edges(repo, user_id: str) -> set[tuple[str, str]]:
+    found = repo.edges(_scope(user_id), edge_type="mentions", dst_type="organisation", limit=100)
+    return {(edge["src"], edge["dst"]) for edge in found["edges"]}
+
+
+def _seed(repo) -> None:
+    _on()
+    _list()
+    _grant_table(LIST, READER)
+    _item("mem_acme", statement="Acme renewed for another year.", title="Renewal")
+    _item("mem_corundum", statement="Corundum Foods signed the pilot.", title="Pilot")
+    _item("mem_entity", statement="No name in the text.", entities=["Osprey Fulfillment Group plc"], title="Entity")
+    _sweep()
+
+
+def test_two_rows_with_one_name_stay_apart_and_a_mention_matching_both_links_to_neither(repo):
+    _seed(repo)
+
+    ltd, inc = _node("organisation", "acct-0001"), _node("organisation", "acct-0002")
+    assert ltd and inc and ltd != inc
+    assert _org_edges(repo, READER) == {
+        (_node("memory", "mem_corundum"), _node("organisation", "acct-0003")),
+        (_node("memory", "mem_entity"), _node("organisation", "acct-0004")),
+    }
+    from src.record_route import organisation_review
+
+    review = organisation_review()
+    assert review["ambiguous"] == [
+        {"name": "Acme Ltd", "row_ids": ["acct-0001", "acct-0002"], "mentioned_by": ["memory:mem_acme"]}
+    ]
+    assert review["rows"] == 4
+
+
+def test_a_mention_links_once_the_row_is_corrected(repo):
+    _seed(repo)
+    _list([*ROWS[:1], ("acct-0002", "Ajax Supplies", 4700), *ROWS[2:]])
+    _sweep()
+
+    assert (_node("memory", "mem_acme"), _node("organisation", "acct-0001")) in _org_edges(repo, READER)
+    assert _node("organisation", "acct-0002") is not None
+
+
+def test_only_the_name_enters_and_no_caller_sees_a_row_id(repo, stranger):
+    _seed(repo)
+
+    with _engine().connect() as conn:
+        quotes = conn.execute(
+            sa.text("SELECT quote FROM claims WHERE corpus_id = 'anchor_organisation' ORDER BY quote")
+        ).scalars()
+        assert list(quotes) == ["Acme Inc", "Acme Ltd", "Corundum Foods", "Osprey Fulfillment Group"]
+        assert (
+            conn.execute(
+                sa.text("SELECT count(*) FROM claims WHERE quote LIKE :v"), {"v": f"%{SECRET_REVENUE}%"}
+            ).scalar()
+            == 0
+        )
+    for user_id in (READER, OTHER):
+        scope = _scope(user_id)
+        node = _node("organisation", "acct-0003")
+        seen = [
+            repo.search(scope, type="organisation", limit=50, include_claims=3),
+            repo.edges(scope, edge_type="mentions", include_claims=3, limit=100),
+            repo.neighbors(scope, node, depth=1, include_claims=3),
+        ]
+        assert "acct-" not in str(seen)
+    labels = {row.get("display_name") or row.get("name") for row in _organisations(repo, READER)}
+    assert "acct-0002" not in str(labels)
+
+
+def test_the_reader_is_all_or_nothing_and_clear_of_the_anchor_cap(repo, stranger, monkeypatch):
+    _seed(repo)
+    monkeypatch.setattr(source_anchors, "MAX_READABLE_ANCHORS", 1)
+
+    assert len(_organisations(repo, READER)) == 4
+    assert len(_organisations(repo, ADMIN, is_admin=True)) == 4
+    assert _organisations(repo, OTHER) == []
+    assert source_anchors.read_kind("organisation", _user(READER)) is None
+    assert source_anchors.read_kind("organisation", _user(OTHER)) == frozenset()
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("registry down")
+
+    monkeypatch.setattr("src.rbac.get_accessible_tables", broken)
+    assert source_anchors.read_kind("organisation", _user(READER)) == frozenset()
+    assert _organisations(repo, READER) == []
+
+
+def test_a_policy_attached_after_the_rows_went_in_hides_them_at_once_and_the_sweep_removes_them(repo):
+    _seed(repo)
+    assert len(_organisations(repo, READER)) == 4
+
+    _policy()
+    assert _named(_organisations(repo, READER)) == []
+    assert _named(_organisations(repo, ADMIN, is_admin=True)) == []
+    assert "Corundum" not in str(_organisations(repo, READER))
+    assert _anchors().anchor_hashes("organisation")
+
+    report = _sweep()
+    assert report["organisation"]["status"] == "list_refused"
+    assert report["organisation"]["deleted"] == 4
+    assert _anchors().anchor_hashes("organisation") == {}
+    assert _org_edges(repo, READER) == set()
+    assert _organisations(repo, READER) == []
+
+
+def test_the_writer_refuses_while_a_policy_is_attached_or_the_table_is_internal(repo, monkeypatch):
+    _on()
+    _list()
+    _policy()
+    with pytest.raises(OrganisationListRefused):
+        _anchors().ensure_source_anchor(kind="organisation", source_id="acct-0001", name="Acme Ltd", source_hash="h")
+
+    _list(table="agnes_sessions_copy", source_type="internal")
+    _on(table="agnes_sessions_copy")
+    with pytest.raises(OrganisationListRefused):
+        _anchors().ensure_source_anchor(kind="organisation", source_id="acct-0001", name="Acme Ltd", source_hash="h")
+    assert _sweep()["organisation"]["status"] == "list_refused"
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        {"quote": f"Acme Ltd paid {SECRET_REVENUE}"},
+        {"quote": "Acme Ltd", "attrs": {"revenue": SECRET_REVENUE}},
+    ],
+)
+def test_an_organisation_anchor_takes_its_name_and_nothing_else(repo, claim):
+    _seed(repo)
+    anchor = _anchors().ensure_source_anchor(
+        kind="organisation", source_id="acct-0001", name="Acme Ltd", source_hash="h"
+    )
+    with pytest.raises(OrganisationListRefused):
+        repo.add_claim(
+            fact_id=_node("organisation", "acct-0001"),
+            corpus_file_id=anchor["corpus_file_id"],
+            corpus_id=anchor["corpus_id"],
+            file_sha256="h",
+            **claim,
+        )
+
+
+def test_row_text_on_the_list_tables_own_anchor_is_refused(repo):
+    _seed(repo)
+    _sweep()
+    anchor = _anchors().ensure_source_anchor(kind="table", source_id=LIST, name=LIST, source_hash="h")
+    for quote in ("Acme Ltd", f"Acme Ltd paid {SECRET_REVENUE}"):
+        with pytest.raises(RowTextOnTableAnchor):
+            repo.add_claim(
+                fact_id=_node("table", LIST),
+                corpus_file_id=anchor["corpus_file_id"],
+                corpus_id=anchor["corpus_id"],
+                file_sha256="h",
+                quote=quote,
+            )
+    with _engine().connect() as conn:
+        quotes = conn.execute(sa.text("SELECT quote FROM claims WHERE corpus_id = 'anchor_table'")).scalars()
+        assert set(quotes) <= {LIST}
+
+
+def test_a_memory_reader_who_cannot_read_the_list_sees_no_name_from_it(repo, stranger):
+    _seed(repo)
+
+    scope = _scope(OTHER)
+    node = _node("organisation", "acct-0004")
+    found = repo.neighbors(scope, _node("memory", "mem_entity"), depth=1, include_claims=3)
+    assert node in {row["id"] for row in found["nodes"]}
+    assert "Osprey" not in str(found)
+    assert repo.search(scope, q="Osprey", type="organisation")["subjects"] == []
+
+
+def test_switched_off_the_sweep_skips_the_list_and_hides_what_it_wrote(repo):
+    _seed(repo)
+    _on(organisations=False)
+
+    assert _named(_organisations(repo, READER)) == []
+    assert source_anchors.read_kind("organisation", _user(READER)) == frozenset()
+    assert _sweep()["organisation"]["status"] == "skipped"
+    assert len(_anchors().anchor_hashes("organisation")) == 4
+    assert _organisations(repo, READER) == []
+
+
+def test_a_name_from_other_evidence_is_seen_or_proposed_for_a_reviewed_merge(repo):
+    _seed(repo)
+    corpus_id, file_id = _document_collection()
+    nodes = {}
+    for key in ("organisation:corundum-foods", "organisation:acme", "organisation:globex"):
+        nodes[key] = repo.create_node(type="organisation", natural_key=key, corpus_id=corpus_id)
+        repo.add_claim(
+            fact_id=nodes[key], corpus_file_id=file_id, corpus_id=corpus_id, file_sha256="doc-sha", quote=key
+        )
+    from src.record_route import organisation_review
+
+    review = organisation_review()
+    assert review["proposed_merges"] == [
+        {"canonical_id": _node("organisation", "acct-0003"), "merged_id": nodes["organisation:corundum-foods"]}
+    ]
+    assert review["names_seen"] == [{"node_id": nodes["organisation:globex"], "names": ["organisation:globex"]}]
+    assert {
+        "node_id": nodes["organisation:acme"],
+        "names": ["organisation:acme"],
+        "row_ids": ["acct-0001", "acct-0002"],
+    } in review["ambiguous"]
+
+
+def test_saving_a_refused_list_table_is_rejected(repo):
+    from fastapi import HTTPException
+
+    from app.api.admin import _validate_organisation_list
+
+    _list()
+    _validate_organisation_list({"organisation_list_table": LIST})
+    _policy()
+    with pytest.raises(HTTPException) as policied:
+        _validate_organisation_list({"organisation_list_table": LIST})
+    assert policied.value.detail["error"] == "organisation_list_access_policy_attached"
+    with pytest.raises(HTTPException) as internal:
+        _validate_organisation_list({"organisation_list_table": "agnes_sessions"})
+    assert internal.value.detail["error"] == "organisation_list_internal_table"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Corundum Foods, Inc. signed.", {"r3"}),
+        ("We met Corundum Foods yesterday.", {"r3"}),
+        ("Corundum Foods East signed.", set()),
+        ("Big Corundum Foods merger.", set()),
+        ("the corundum foods deal", set()),
+        ("Osprey Fulfillment signed.", {"r4"}),
+    ],
+)
+def test_a_text_mention_links_only_a_whole_name(text, expected):
+    index = OrganisationIndex.from_rows(
+        [("r1", "Acme Ltd"), ("r2", "Acme Inc"), ("r3", "Corundum Foods"), ("r4", "Osprey Fulfillment Group")]
+    )
+    assert index.in_text(text)[0] == expected
+    assert index.in_text("Acme renewed.") == (set(), {("acme",)})
+
+
+def test_two_rows_with_the_identical_name_get_two_nodes_labelled_without_their_ids(repo):
+    _on()
+    _list([("acct-0101", "Northwind", 1), ("acct-0102", "Northwind", 2)])
+    _grant_table(LIST, READER)
+    _item("mem_northwind", statement="Northwind asked for a discount.", title="Discount")
+    _sweep()
+
+    first, second = _node("organisation", "acct-0101"), _node("organisation", "acct-0102")
+    assert first and second and first != second
+    found = _organisations(repo, READER)
+    assert len(found) == 2
+    assert "acct-" not in str(found)
+    assert _org_edges(repo, READER) == set()
