@@ -25,6 +25,11 @@ PROFILE_KEYS = ("sandbox_template", "egress_allow", "max_turns", "tool_timeout_s
 PROFILE_LIMITS = ("max_turns", "tool_timeout_s", "run_budget_usd", "max_run_minutes")
 TRIGGER_KEYS = ("verifier", "prompt_template", "event_filter", "payload_filter", "rate_limit_per_hour", "enabled")
 APPROVAL_LEVELS = ("ask", "except_critical", "everything")
+APPROVAL_WORDS = {
+    "ask": "asks before every action",
+    "except_critical": "acts without asking, except critical actions",
+    "everything": "acts without asking",
+}
 SPENDING_KEYS = ("amount_usd", "period", "task", "per_purchase_cap_usd", "expires_on")
 
 
@@ -647,7 +652,7 @@ SETTINGS: dict[str, Setting] = {
         apply=_approval_apply,
         widens=_approval_widens,
         available=_switch("approval_levels"),
-        show=lambda value: value or "your default",
+        show=lambda value: APPROVAL_WORDS.get(value, "your default"),
     ),
     "lifecycle": Setting(
         label="Action",
