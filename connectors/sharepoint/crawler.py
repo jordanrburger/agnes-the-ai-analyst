@@ -4498,6 +4498,7 @@ class _ConvertProcessPool:
         conn = self._conns[slot]
         if proc is None or conn is None or not proc.is_alive():
             detail = self._exit_detail(proc)
+            process_tree.kill_leftover_group(proc)
             self._swap_in_spare(slot)  # best-effort recovery for the NEXT file
             raise _ConvertCrashed(detail)
         effective_timeout_s = self._timeout_s if timeout_s is None else max(0.0, timeout_s)
@@ -4507,6 +4508,7 @@ class _ConvertProcessPool:
             reply = self._await_reply(slot, proc, conn, effective_timeout_s, baseline)
         except (EOFError, OSError):
             detail = self._exit_detail(proc)
+            process_tree.kill_leftover_group(proc)
             self._swap_in_spare(slot)
             raise _ConvertCrashed(detail) from None
         self._doc_counts[slot] += 1
@@ -4605,6 +4607,7 @@ class _ConvertProcessPool:
         if proc is not None and proc.is_alive():
             process_tree.kill_group(proc)
             proc.join(timeout=5)
+        process_tree.kill_leftover_group(proc)
         self._swap_in_spare(slot)
 
     def _swap_in_spare(self, slot: int) -> bool:
