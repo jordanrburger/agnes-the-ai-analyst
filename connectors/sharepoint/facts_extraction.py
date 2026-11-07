@@ -144,6 +144,8 @@ from connectors.sharepoint.facts_model import model as _model
 from connectors.sharepoint import facts_table_parts as table_parts
 from connectors.sharepoint.facts_ontology import drop_off_ontology, ontology_vocabulary, render_ontology, vocabulary_for
 from connectors.sharepoint.facts_quotes import node_key as _node_key
+from connectors.sharepoint.facts_retry import failed_identities as _failed_identities
+from connectors.sharepoint.facts_retry import merge_retry_facts
 from connectors.sharepoint.facts_quotes import retry_listing_entry, trim_evidence_quote_markup
 from connectors.sharepoint.facts_pass_limits import (
     PASS_STOP_REASONS,
@@ -4029,22 +4031,15 @@ def extract_one(
         retry_nodes, retry_edges, retry_parse_errors = parse_streams(retry_reply)
         evidence_doc_id_rewritten += _normalize_evidence_doc_ids(retry_nodes, retry_edges, work.doc_id)
         parse_errors += retry_parse_errors
-        failed_keys = {_node_key(fact) for fact, _ in retry_failures}
-        nodes = [n for n in nodes if _node_key(n) not in failed_keys]
-        edges = [e for e in edges if _node_key(e) not in failed_keys]
-        recovered = 0
-        for fact in [*retry_nodes, *retry_edges]:
-            if verbatim_failures([fact], **kwargs):
-                continue
-            (edges if "src" in fact and "dst" in fact else nodes).append(fact)
-            recovered += 1
-        # The facts the retry did NOT rescue. Counted HERE, not inferred
-        # from the final set: after the retry those facts are simply gone,
-        # so a count taken later reports 0 and the drop becomes invisible —
-        # which is exactly the silent loss `facts_quotes_dropped` exists to
-        # make visible. Clamped at zero because a retry may legitimately
-        # return more facts than it was asked to fix.
-        dropped += max(0, len(failed_keys) - recovered)
+        nodes, edges = _filter_kept(nodes, edges, retry_failures)
+        nodes, edges, retry_dropped = merge_retry_facts(
+            nodes,
+            edges,
+            [*retry_nodes, *retry_edges],
+            _failed_identities(retry_failures),
+            passes_gate=lambda fact: not verbatim_failures([fact], **kwargs),
+        )
+        dropped += retry_dropped
 
     # Whatever is still not verbatim is DROPPED and counted — never shipped
     # for the server to reject, which would show up as somebody else's
@@ -4078,18 +4073,6 @@ def extract_one(
     )
 
 
-# --------------------------------------------------------------------------
-# Batch-transport gate helpers — the SAME verbatim-gate / one-corrective-
-# retry contract `extract_one` applies to a LIVE reply, generalized to a
-# reply that may arrive asynchronously (an already-collected Batches API
-# result) instead. Deliberately NOT shared code with `extract_one` itself —
-# that function's own call site stays untouched, so the synchronous
-# transport's tested behaviour carries zero risk from this addition; these
-# three functions duplicate its filtering/merging RULES, verified against
-# the same fixtures `extract_one`'s own tests use.
-# --------------------------------------------------------------------------
-
-
 def _filter_kept(
     nodes: List[dict], edges: List[dict], failures: Sequence[Tuple[dict, str]]
 ) -> Tuple[List[dict], List[dict]]:
@@ -4108,15 +4091,14 @@ def _merge_retry_reply(
     work: "_Work",
     kept_nodes: List[dict],
     kept_edges: List[dict],
-    failed_count: int,
+    failed_identities: Sequence[str] | None,
+    failed_count: int = 0,
     retry_reply_text: str,
     parse_errors: int,
 ) -> Tuple[List[dict], List[dict], int, int]:
     """Merge a corrective-retry's reply into the facts that already passed
     the gate (``kept_nodes``/``kept_edges`` — the ORIGINAL reply already
-    filtered of its failures via :func:`_filter_kept`). ``failed_count`` is
-    how many facts the retry needed to recover — the same denominator
-    `extract_one` counts against. Returns ``(nodes, edges, dropped,
+    filtered of its failures via :func:`_filter_kept`). Returns ``(nodes, edges, dropped,
     parse_errors)``, applying the SAME final safety net `extract_one` does:
     whatever is STILL not verbatim after the merge is dropped and counted,
     never shipped for the server to reject.
@@ -4124,15 +4106,16 @@ def _merge_retry_reply(
     retry_nodes, retry_edges, retry_parse_errors = parse_streams(retry_reply_text)
     parse_errors += retry_parse_errors
     kwargs = {"chunk_texts": work.chunk_texts, "filename": work.filename, "path": work.path}
-    nodes = list(kept_nodes)
-    edges = list(kept_edges)
-    recovered = 0
-    for fact in [*retry_nodes, *retry_edges]:
-        if verbatim_failures([fact], **kwargs):
-            continue
-        (edges if "src" in fact and "dst" in fact else nodes).append(fact)
-        recovered += 1
-    dropped = max(0, failed_count - recovered)
+    nodes, edges, dropped = merge_retry_facts(
+        list(kept_nodes),
+        list(kept_edges),
+        [*retry_nodes, *retry_edges],
+        failed_identities or [],
+        passes_gate=lambda fact: not verbatim_failures([fact], **kwargs),
+    )
+    if failed_identities is None:
+        appended = len(nodes) + len(edges) - len(kept_nodes) - len(kept_edges)
+        dropped = max(0, failed_count - appended)
 
     still_bad = verbatim_failures([*nodes, *edges], **kwargs)
     dropped_keys = {_node_key(fact) for fact, _ in still_bad}
@@ -4171,7 +4154,7 @@ def _finalize_gate(
         work=work,
         kept_nodes=kept_nodes,
         kept_edges=kept_edges,
-        failed_count=len(failures),
+        failed_identities=_failed_identities(failures),
         retry_reply_text=retry_reply,
         parse_errors=parse_errors,
     )
@@ -5498,6 +5481,7 @@ def _run_batch_pass(
             work=work,
             kept_nodes=kept_nodes,
             kept_edges=kept_edges,
+            failed_identities=entry.get("failed_identities"),
             failed_count=failed_count,
             retry_reply_text=reply_text,
             parse_errors=parse_errors,

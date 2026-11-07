@@ -18,6 +18,14 @@ def node_key(fact: dict) -> str:
         return repr(fact)
 
 
+def fact_identity(fact: dict) -> str:
+    if "src" in fact and "dst" in fact:
+        return json.dumps(["edge", fact.get("src"), fact.get("type"), fact.get("dst")], default=str)
+    if fact.get("id"):
+        return json.dumps(["node", fact.get("id")], default=str)
+    return node_key(fact)
+
+
 def trim_quote_markup(quote: str) -> str:
     return _LEADING_TABLE_HEADING_BLOCKQUOTE_MARKS.sub("", quote)
 

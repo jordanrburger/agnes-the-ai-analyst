@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 import re
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any, NamedTuple
+
+from connectors.sharepoint.facts_quotes import fact_identity
+from connectors.sharepoint.facts_retry import failed_identities
 
 if TYPE_CHECKING:
     from connectors.sharepoint.facts_extraction import _DocResult, _Report, _Work
@@ -166,16 +168,6 @@ def with_table_parts(work: _Work, *, text: str, metadata: dict[str, Any], limits
     return work
 
 
-def _identity(fact: dict) -> str:
-    from connectors.sharepoint.facts_extraction import _node_key
-
-    if "src" in fact and "dst" in fact:
-        return json.dumps(["edge", fact.get("src"), fact.get("type"), fact.get("dst")], default=str)
-    if fact.get("id"):
-        return json.dumps(["node", fact.get("id")], default=str)
-    return _node_key(fact)
-
-
 def _merged(first: dict, other: dict) -> dict:
     evidence = first.get("evidence")
     extra = other.get("evidence")
@@ -195,7 +187,7 @@ def _merged(first: dict, other: dict) -> dict:
 def dedupe_facts(facts: Sequence[dict]) -> list[dict]:
     kept: dict[str, dict] = {}
     for fact in facts:
-        key = _identity(fact)
+        key = fact_identity(fact)
         kept[key] = _merged(kept[key], fact) if key in kept else fact
     return list(kept.values())
 
@@ -234,6 +226,9 @@ def note_submitted(work: _Work, entry: dict[str, Any], retry_parts: list[tuple[_
         entry["part_limits"] = list(first.limits)
     if retry_parts is not None:
         entry["retry_parts"] = {str(part.part.position): len(failures) for part, failures in retry_parts if part.part}
+        entry["retry_part_identities"] = {
+            str(part.part.position): failed_identities(failures) for part, failures in retry_parts if part.part
+        }
 
 
 def gate_initial_reply(work: _Work, reply_text: str) -> tuple[list[dict], list[dict], int, Failures, int]:
@@ -297,6 +292,7 @@ def submit_retry_batch(
             "kept_nodes": kept_nodes,
             "kept_edges": kept_edges,
             "failed_count": sum(len(failures) for _, failures in retry_parts),
+            "failed_identities": [identity for _, failures in retry_parts for identity in failed_identities(failures)],
             "parse_errors": parse_errors,
         }
         note_submitted(work, entry, retry_parts)
@@ -482,6 +478,7 @@ class SplitBatchCollector:
         from connectors.sharepoint.facts_extraction import _merge_retry_reply
 
         failed_counts = entry.get("retry_parts") or {}
+        identities = entry.get("retry_part_identities") or {}
         nodes = list(entry.get("kept_nodes") or [])
         edges = list(entry.get("kept_edges") or [])
         parse_errors = int(entry.get("parse_errors") or 0)
@@ -491,6 +488,7 @@ class SplitBatchCollector:
                 work=parts[index],
                 kept_nodes=[],
                 kept_edges=[],
+                failed_identities=identities.get(str(index)),
                 failed_count=int(failed_counts.get(str(index)) or 0),
                 retry_reply_text=reply_text,
                 parse_errors=parse_errors,
