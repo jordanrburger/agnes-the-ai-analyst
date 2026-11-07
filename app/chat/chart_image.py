@@ -183,7 +183,8 @@ def _line_svg(chart: Chart) -> str | None:
         low -= span * 0.15
         if min(every) >= 0:
             low = max(low, 0.0)
-    ticks = [high - k * (high - low) / 3 for k in range(4)]
+    ticks = [low + (3 - k) * (high - low) / 3 for k in range(4)]
+    ticks = [0.0 if abs(t) < (high - low) * 1e-9 else t for t in ticks]
     tick_text = tick_labels(ticks)
     left = PAD + max(_text_width(t, 13) for t in tick_text) + 14
     xs = [left + i * (right - left) / (points - 1) for i in range(points)]
