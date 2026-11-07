@@ -54,6 +54,9 @@ logger = logging.getLogger(__name__)
 
 _RUNNER_GONE_KINDS = frozenset({"server_restarting", "subprocess_crashed"})
 _RUNNER_GONE_TEXT = ":warning: Agnes restarted while answering, so this reply stopped here. Send your message again."
+_RUNNER_RETRY_TEXT = (
+    ":warning: Agnes restarted while answering and is trying again. If no answer follows, send your message again."
+)
 
 
 class SlackSinkBridge:
@@ -128,6 +131,7 @@ class SlackSinkBridge:
         self._live_waiting = False
         self._post_lock = asyncio.Lock()
         self._ended_turn_id: str | None = None
+        self._notified_turn_id: str | None = None
 
     def _turn_blocks(self, content: str) -> list[dict]:
         """Reply section + Stop + Continue-on-web (if web_base) + New-session.
@@ -306,6 +310,8 @@ class SlackSinkBridge:
 
     async def send_json(self, data: dict) -> None:
         t = data.get("type")
+        if t in ("token", "tool_call", "assistant_message"):
+            self._notified_turn_id = None
         if t == "token":
             await self._on_token(str(data.get("text") or ""))
             return
@@ -348,11 +354,12 @@ class SlackSinkBridge:
                 await send_thread_reply(self._channel, self._thread_ts, content)
         elif t == "error" and data.get("kind") in _RUNNER_GONE_KINDS:
             turn_id = data.get("turn_id")
-            if not turn_id or turn_id == self._ended_turn_id:
+            if not turn_id or turn_id in (self._ended_turn_id, self._notified_turn_id):
                 return
-            self._ended_turn_id = turn_id
+            self._notified_turn_id = turn_id
+            text = _RUNNER_RETRY_TEXT if data.get("auto_respawn") is True else _RUNNER_GONE_TEXT
             await self._close_live()
-            await send_thread_reply(self._channel, self._thread_ts, _RUNNER_GONE_TEXT)
+            await send_thread_reply(self._channel, self._thread_ts, text)
             await self._strip_stop_button()
             self._end_live_turn()
         elif t == "error":

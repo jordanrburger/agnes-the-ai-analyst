@@ -348,7 +348,8 @@ def test_slack_sink_forwards_error_and_cancelled(monkeypatch):
 
 def test_slack_sink_runner_restart_says_one_sentence_only_for_an_unfinished_turn(monkeypatch):
     """TEAG-1582: a runner restart after the answer finished stays silent; one
-    that cuts a turn off posts one plain sentence, not the raw kinds."""
+    that cuts a turn off posts one plain sentence, not the raw kinds, and does
+    not ask for a resend while the respawn may still redeliver the message."""
     import asyncio
 
     from services.slack_bot import sink as sink_mod
@@ -368,10 +369,13 @@ def test_slack_sink_runner_restart_says_one_sentence_only_for_an_unfinished_turn
         assert sent == []
         await bridge.send_json({"type": "error", "kind": "server_restarting", "auto_respawn": True, "turn_id": "t2"})
         await bridge.send_json({"type": "error", "kind": "subprocess_crashed", "auto_respawn": False, "turn_id": "t2"})
+        assert sent == [sink_mod._RUNNER_RETRY_TEXT]
+        await bridge.send_json({"type": "tool_call", "turn_id": "t2"})
+        await bridge.send_json({"type": "error", "kind": "subprocess_crashed", "auto_respawn": False, "turn_id": "t2"})
         await bridge.close()
 
     asyncio.run(_run())
-    assert sent == [sink_mod._RUNNER_GONE_TEXT]
+    assert sent == [sink_mod._RUNNER_RETRY_TEXT, sink_mod._RUNNER_GONE_TEXT]
 
 
 def test_slack_sink_nudges_on_confirmation_required_when_unattended(monkeypatch):
