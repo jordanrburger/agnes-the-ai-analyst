@@ -103,7 +103,7 @@ def _seed(repo) -> None:
     _on()
     _list()
     _grant_table(LIST, READER)
-    _item("mem_acme", statement="Acme renewed for another year.", title="Renewal")
+    _item("mem_acme", statement="Acme Ltd renewed for another year.", title="Renewal")
     _item("mem_corundum", statement="Corundum Foods signed the pilot.", title="Pilot")
     _item("mem_entity", statement="No name in the text.", entities=["Osprey Fulfillment Group plc"], title="Entity")
     _sweep()
@@ -323,21 +323,37 @@ def test_saving_a_refused_list_table_is_rejected(repo):
         ("Big Corundum Foods merger.", set()),
         ("the corundum foods deal", set()),
         ("Osprey Fulfillment signed.", {"r4"}),
+        ("A Corundum-foods report.", set()),
+        ("Zeta renewed.", set()),
+        ("Zeta, Inc. renewed.", {"r5"}),
+        ("zeta inc renewed.", set()),
+        ("We use OneTrust for consent.", {"r6"}),
+        ("Plan the ONETRUST import.", set()),
+        ("It works as well as before.", set()),
     ],
 )
 def test_a_text_mention_links_only_a_whole_name(text, expected):
     index = OrganisationIndex.from_rows(
-        [("r1", "Acme Ltd"), ("r2", "Acme Inc"), ("r3", "Corundum Foods"), ("r4", "Osprey Fulfillment Group")]
+        [
+            ("r1", "Acme Ltd"),
+            ("r2", "Acme Inc"),
+            ("r3", "Corundum Foods"),
+            ("r4", "Osprey Fulfillment Group"),
+            ("r5", "Zeta"),
+            ("r6", "OneTrust"),
+            ("r7", "well.company"),
+        ]
     )
     assert index.in_text(text)[0] == expected
-    assert index.in_text("Acme renewed.") == (set(), {("acme",)})
+    assert index.in_text("Acme Ltd renewed.") == (set(), {("acme",)})
+    assert index.in_text("Acme renewed.") == (set(), set())
 
 
 def test_two_rows_with_the_identical_name_get_two_nodes_labelled_without_their_ids(repo):
     _on()
-    _list([("acct-0101", "Northwind", 1), ("acct-0102", "Northwind", 2)])
+    _list([("acct-0101", "Northwind Traders", 1), ("acct-0102", "Northwind Traders", 2)])
     _grant_table(LIST, READER)
-    _item("mem_northwind", statement="Northwind asked for a discount.", title="Discount")
+    _item("mem_northwind", statement="Northwind Traders asked for a discount.", title="Discount")
     _sweep()
 
     first, second = _node("organisation", "acct-0101"), _node("organisation", "acct-0102")

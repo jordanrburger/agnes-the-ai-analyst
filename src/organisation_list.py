@@ -18,6 +18,7 @@ DEFAULT_ID_COLUMN = "id"
 DEFAULT_NAME_COLUMN = "name"
 _WORD = re.compile(r"[^\W_]+")
 _JOINS_A_NAME = re.compile(r"[ \t]+|[ \t]*[&+][ \t]*|-")
+_INNER_CAPITAL = re.compile(r"[a-z\d][A-Z]")
 
 
 class OrganisationListUnreadable(RuntimeError):
@@ -129,6 +130,10 @@ def _starts_lower(text: str) -> bool:
     return text[:1].islower()
 
 
+def _name_shaped(word: str) -> bool:
+    return bool(_INNER_CAPITAL.search(word))
+
+
 @dataclass
 class _Word:
     token: str
@@ -149,6 +154,7 @@ class OrganisationIndex:
     rows: dict[tuple[str, ...], set[str]] = field(default_factory=dict)
     names: dict[tuple[str, ...], str] = field(default_factory=dict)
     lower_ok: set[tuple[str, ...]] = field(default_factory=set)
+    capitals: dict[tuple[str, ...], tuple[bool, ...]] = field(default_factory=dict)
     by_first: dict[str, list[tuple[str, ...]]] = field(default_factory=dict)
     too_short: int = 0
 
@@ -167,6 +173,7 @@ class OrganisationIndex:
         if core not in self.rows:
             self.rows[core] = set()
             self.names[core] = name
+            self.capitals[core] = tuple(word[:1].isupper() for word in _WORD.findall(name) if word.casefold() in core)
             self.by_first.setdefault(core[0], []).append(core)
             self.by_first[core[0]].sort(key=len, reverse=True)
         self.rows[core].add(row_id)
@@ -216,14 +223,24 @@ class OrganisationIndex:
             j = i + len(core)
             if tuple(tokens[i:j]) != core or not self._joined(text, words, i, j):
                 continue
-            if _starts_lower(words[i].text) and core not in self.lower_ok:
+            if core not in self.lower_ok and not self._capitalised_as_named(core, words[i : i + len(core)]):
                 continue
-            while j < len(words) and words[j].token in LEGAL_FORM_TOKENS and self._adjacent(text, words, j):
+            while j < len(words) and self._legal_form(text, words, j):
                 j += 1
+            if len(core) == 1 and j == i + 1 and not _name_shaped(words[i].text):
+                continue
             if self._continues(text, words, i - 1, i) or self._continues(text, words, j, j - 1):
                 continue
             return core, j
         return None
+
+    def _capitalised_as_named(self, core: tuple[str, ...], matched: list[_Word]) -> bool:
+        wanted = self.capitals.get(core, ())
+        return all(not upper or word.text[:1].isupper() for upper, word in zip(wanted, matched))
+
+    def _legal_form(self, text: str, words: list[_Word], j: int) -> bool:
+        word = words[j]
+        return word.token in LEGAL_FORM_TOKENS and word.text[:1].isupper() and self._adjacent(text, words, j)
 
     @staticmethod
     def _gap(text: str, words: list[_Word], left: int, right: int) -> str:
