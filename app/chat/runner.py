@@ -296,6 +296,8 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "agent_attention",
         "connection_offer",
         "connections_list",
+        "agent_settings_get",
+        "agent_secret_offer",
         "agent_builder_propose",
         "agent_exchange_get",
         "agent_exchanges_list",
@@ -639,6 +641,8 @@ _POSTING_TOOLS = frozenset(
         "create_agent_from_conversation",
         "agent_settings_update",
         "agent_settings_undo",
+        "agent_settings_get",
+        "agent_secret_offer",
         "hand_off_to_agent",
     )
 )

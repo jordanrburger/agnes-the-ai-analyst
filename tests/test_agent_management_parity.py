@@ -93,6 +93,12 @@ CHAT_ONLY = {
     "execution_profile": "PUT /api/v1/agents/{agent_id}/execution-profile",
     "voice": "PUT /api/v1/agents/{agent_id}/voice-settings",
     "paused": "POST /api/v1/agents/{agent_id}/pause and /resume",
+    "unattended_tools": "PUT /api/v1/agents/{agent_id}/tool-approvals",
+    "sharing": "PUT /api/sharing/agent/{agent_id}",
+    "spending": "/api/v1/wallet/mandates, the agent's standing budget",
+    "triggers": "/api/v1/agents/{slug}/triggers",
+    "my_approval_level": "PUT /api/me/preferences/approval-level/agents/{agent_id}",
+    "lifecycle": "duplicate, save as template and delete",
 }
 
 NOT_IN_CHAT = {
@@ -125,17 +131,36 @@ BUILDER_SOURCES = ("web/src/features/agent-builder", "web/src/features/agents-li
 BUILDER_WRITE = re.compile(r"api\.(PUT|POST|PATCH|DELETE)\('([^']+)'")
 
 CHAT_PATH_OF_BUILDER_WRITE = {
-    "PUT /api/v1/agents/{agent_id}": "agent_settings_update, the fields of UpdateAgentRequest",
-    "POST /api/v1/agents": "create_agent_from_conversation",
-    "PUT /api/v1/agents/{agent_id}/instruction-artifact": "agent_settings_update instructions_artifact",
-    "DELETE /api/v1/agents/{agent_id}/instruction-artifact": "agent_settings_update instructions_artifact",
-    "POST /api/v1/agents/{agent_id}/instruction-revisions/{revision_id}/restore": "agent_settings_update instructions",
-    "PUT /api/v1/agents/{agent_slug}/allow-in-channels": "agent_settings_update channels_allowed",
-    "PUT /api/v1/agents/{agent_id}/execution-profile": "agent_settings_update execution_profile",
-    "PUT /api/v1/agents/{agent_id}/voice-settings": "agent_settings_update voice",
-    "POST /api/v1/agents/{slug}/schedules": "agent_settings_update schedules",
-    "PATCH /api/v1/agents/{slug}/schedules/{schedule_id}": "agent_settings_update schedules",
-    "DELETE /api/v1/agents/{slug}/schedules/{schedule_id}": "agent_settings_update schedules",
+    "PUT /api/v1/agents/{agent_id}": ("agent_settings_update", None),
+    "POST /api/v1/agents": ("create_agent_from_conversation", None),
+    "PUT /api/v1/agents/{agent_id}/instruction-artifact": ("agent_settings_update", "instructions_artifact"),
+    "DELETE /api/v1/agents/{agent_id}/instruction-artifact": ("agent_settings_update", "instructions_artifact"),
+    "POST /api/v1/agents/{agent_id}/instruction-revisions/{revision_id}/restore": (
+        "agent_settings_update",
+        "instructions",
+    ),
+    "PUT /api/v1/agents/{agent_slug}/allow-in-channels": ("agent_settings_update", "channels_allowed"),
+    "PUT /api/v1/agents/{agent_id}/execution-profile": ("agent_settings_update", "execution_profile"),
+    "PUT /api/v1/agents/{agent_id}/voice-settings": ("agent_settings_update", "voice"),
+    "POST /api/v1/agents/{slug}/schedules": ("agent_settings_update", "schedules"),
+    "PATCH /api/v1/agents/{slug}/schedules/{schedule_id}": ("agent_settings_update", "schedules"),
+    "DELETE /api/v1/agents/{slug}/schedules/{schedule_id}": ("agent_settings_update", "schedules"),
+    "PUT /api/v1/agents/{agent_id}/tool-approvals": ("agent_settings_update", "unattended_tools"),
+    "PUT /api/sharing/{resource_type}/{resource_id}": ("agent_settings_update", "sharing"),
+    "POST /api/v1/wallet/mandates": ("agent_settings_update", "spending"),
+    "PATCH /api/v1/wallet/mandates/{mandate_id}": ("agent_settings_update", "spending"),
+    "DELETE /api/v1/wallet/mandates/{mandate_id}": ("agent_settings_update", "spending"),
+    "POST /api/v1/agents/{slug}/triggers": ("agent_settings_update", "triggers"),
+    "PATCH /api/v1/agents/{slug}/triggers/{trigger_id}": ("agent_settings_update", "triggers"),
+    "DELETE /api/v1/agents/{slug}/triggers/{trigger_id}": ("agent_settings_update", "triggers"),
+    "POST /api/v1/agents/{slug}/triggers/{trigger_id}/rotate-secret": ("agent_secret_offer", "kind"),
+    "PUT /api/me/preferences/approval-level/agents/{agent_id}": ("agent_settings_update", "my_approval_level"),
+    "POST /api/v1/agents/{agent_id}/duplicate": ("agent_settings_update", "lifecycle"),
+    "POST /api/v1/agents/{agent_id}/template": ("agent_settings_update", "lifecycle"),
+    "DELETE /api/v1/agents/{agent_id}": ("agent_settings_update", "lifecycle"),
+    "PUT /api/v1/agents/{agent_id}/credentials/{kind}/{ref}": ("agent_secret_offer", "kind"),
+    "DELETE /api/v1/agents/{agent_id}/credentials/{kind}/{ref}": ("agent_secret_offer", "kind"),
+    "POST /api/v1/agents/{agent_id}/tokens": ("agent_secret_offer", "kind"),
 }
 
 NOT_A_SETTING = {
@@ -171,3 +196,6 @@ def test_every_builder_write_has_a_chat_path():
     assert writes, "no builder writes found; the source paths moved"
     unmapped = writes - set(CHAT_PATH_OF_BUILDER_WRITE) - set(NOT_A_SETTING)
     assert unmapped == set(), "the builder changes a setting that chat cannot change"
+    for tool, field in CHAT_PATH_OF_BUILDER_WRITE.values():
+        params = _mcp_fields(tool)
+        assert field is None or field in params, f"{tool} has no {field} parameter"

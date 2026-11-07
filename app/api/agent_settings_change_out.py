@@ -14,6 +14,12 @@ class SettingChangeOut(BaseModel):
     removed: list[str] | None = None
 
 
+class RevealedItem(BaseModel):
+    label: str
+    url: str | None = None
+    secret: str | None = None
+
+
 class AgentSettingsChangeOut(BaseModel):
     id: str
     agent_id: str
@@ -27,3 +33,6 @@ class AgentSettingsChangeOut(BaseModel):
     expires_at: str | None = None
     decided_at: str | None = None
     confirm_in_chat: bool = True
+    undoable: bool = True
+    reason: str | None = None
+    revealed: list[RevealedItem] = []
