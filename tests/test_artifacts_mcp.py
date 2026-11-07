@@ -268,11 +268,10 @@ class TestArtifactShareTool:
                     _mock_resp(people),
                     _mock_resp(people),
                     _mock_resp(crowd),
-                    _mock_resp(state),
                 ]
             )
-            _run(mod.artifact_share("pub1", users=["Pavel Doležal"]))
-            assert client.put.call_args[1]["json"] == {"users": [{"email": "pavel.d@x.com", "level": "read"}]}
+            with pytest.raises(ValueError, match="Too many people"):
+                _run(mod.artifact_share("pub1", users=["Pavel Doležal"]))
 
 
 # ── design_system_list / design_system_get ──────────────────────────────────

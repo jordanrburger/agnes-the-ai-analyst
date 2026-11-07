@@ -16376,11 +16376,11 @@ def register_foundation_tools(
                 seen[email.casefold()] = person
                 if fits_name(ref, email, name):
                     found[email.casefold()] = person
-        exact = [p for p in seen.values() if folded(ref) == folded(str(p.get("name") or ""))]
-        if len(exact) == 1 and not any(saturated[:2]):
-            return str(exact[0]["email"])
         if any(saturated):
             raise ValueError(f"Too many people match {ref!r}. Ask for their email.")
+        exact = [p for p in seen.values() if folded(ref) == folded(str(p.get("name") or ""))]
+        if len(exact) == 1:
+            return str(exact[0]["email"])
         if len(found) == 1:
             return str(next(iter(found.values()))["email"])
         if not found:
