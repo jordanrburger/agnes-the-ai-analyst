@@ -10,7 +10,17 @@ from datetime import UTC, datetime
 
 import pytest
 
-from tests.remote._admin import dotted, known_field, nested, padded, post_sections, preserved, revoke_token, track
+from tests.remote._admin import (
+    dotted,
+    feature_flags,
+    known_field,
+    nested,
+    padded,
+    post_sections,
+    preserved,
+    revoke_token,
+    track,
+)
 from tests.remote._client import brief, error_code, json_or_none
 
 pytestmark = pytest.mark.remote
@@ -21,6 +31,7 @@ QUERY_DEFAULT_LIMIT = 1000
 QUERY_ROW_CEILING = 1_000_000
 QUERY_RANGE_ROWS = 20000
 SAMPLE_DEFAULT_ROWS = 5
+UNNAMED_AGENT_CASES = frozenset({"R5-A02-name_empty", "R5-A03-name_blank", "R5-A04-name_missing"})
 AGENT_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 COLLECTION_SLUG_RE = re.compile(r"^[a-z0-9-]+$")
 OMIT = object()
@@ -658,8 +669,14 @@ AGENT_CREATE_CASES = [
 ]
 
 
+def _generates_agent_names(admin) -> bool:
+    return (feature_flags(admin).get("agent_chat_setup") or {}).get("effective") is True
+
+
 @pytest.mark.parametrize(("make_body", "expected"), AGENT_CREATE_CASES)
-def test_agent_create_names(creds, seeder, remote_config, make_body, expected):
+def test_agent_create_names(request, admin, creds, seeder, remote_config, make_body, expected):
+    if request.node.callspec.id in UNNAMED_AGENT_CASES and _generates_agent_names(admin):
+        pytest.skip("agent_chat_setup is on here, so an agent created without a name gets a generated one")
     response = _create_agent(creds["a_jwt"], seeder, make_body(remote_config.prefix, remote_config.slug_prefix))
     assert response.status_code in _statuses(expected), f"{AGENT_RULE}; {brief(response)}"
     if expected == 201:
