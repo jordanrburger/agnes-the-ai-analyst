@@ -56,6 +56,26 @@ describe('buildDigest', () => {
     expect(digest.lines[0]).toMatchObject({ name: 'Pipeline watcher', detail: 'Running' })
   })
 
+  it('counts a waiting run only until its task runs again', () => {
+    const waiting = run({
+      id: 'wait',
+      trigger_ref: 'task_1',
+      end_reason: 'task_waiting',
+      started_at: '2026-10-22T08:00:00Z',
+      finished_at: '2026-10-22T08:01:00Z',
+    })
+    expect(buildDigest([waiting], agents, []).counts.held).toBe(1)
+    const resumed = run({
+      id: 'done',
+      trigger_ref: 'task_1',
+      started_at: '2026-10-22T09:00:00Z',
+      finished_at: '2026-10-22T09:05:00Z',
+    })
+    const digest = buildDigest([resumed, waiting], agents, [])
+    expect(digest.counts.held).toBe(0)
+    expect(digest.lines.map((line) => line.key)).toEqual(['done'])
+  })
+
   it('puts what still asks for the owner first, with its fix', () => {
     const digest = buildDigest(
       [

@@ -146,6 +146,7 @@ export function buildDigest(
   const rank = (line: DigestLine) => (line.run.needs_attention ? 0 : ORDER.indexOf(line.bucket) + 1)
   const newest = latestPerCause([...lines].sort((a, b) => time(b) - time(a)))
   newest.sort((a, b) => rank(a) - rank(b) || time(b) - time(a))
+  counts.held = newest.filter((line) => line.bucket === 'held').length
   return { counts, lines: newest }
 }
 
