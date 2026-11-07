@@ -23,7 +23,9 @@ describe('AnswerCardBody', () => {
       <TooltipProvider>
         <AnswerCardBody
           card={card}
-          text={'Revenue was €4.82M in Q3 2026, up 6% on Q2.\n\n- Retail drove the growth\n- Wholesale fell'}
+          text={
+            'Revenue was €4.82M in Q3 2026, up 6% on Q2.\n\n- Retail drove the growth\n- Wholesale fell'
+          }
           chooser="Agnes"
         />
       </TooltipProvider>,

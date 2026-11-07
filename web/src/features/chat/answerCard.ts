@@ -19,7 +19,8 @@ export const cardOf = (message: ChatMessage): AnswerCardData | null =>
   message.streaming === true ? null : (message.sources?.card ?? null)
 
 const SENTENCE_END = /[.!?](?=\s)/g
-const ABBREVIATION = /(?:^|[\s(])(?:[A-Za-z]|[A-Za-z]+(?:\.[A-Za-z]+)+|Mr|Mrs|Ms|Dr|Prof|vs|etc|approx|inc|ltd|co|no)$/i
+const ABBREVIATION =
+  /(?:^|[\s(])(?:[A-Za-z]|[A-Za-z]+(?:\.[A-Za-z]+)+|Mr|Mrs|Ms|Dr|Prof|vs|etc|approx|inc|ltd|co|no)$/i
 const LIST_LINE = /^\s*(?:[-*+]\s|\d+[.)]\s|#)/
 
 const balanced = (text: string) =>
