@@ -66,7 +66,8 @@ export function runHeadline(run: IndexRun): string {
   if (run.status === 'cancelled') return 'Stopped'
   if (isFailed(run.status)) return failureReason(run)
   if (run.headline) return plainPreview(run.headline)
-  if (run.status === 'needs_input' && run.attention_reason) return plainPreview(run.attention_reason)
+  if (run.status === 'needs_input' && run.attention_reason)
+    return plainPreview(run.attention_reason)
   if (run.summary) return firstSentence(run.summary)
   if (run.status === 'running' || run.status === 'queued') return 'Working on it'
   if (run.report_kind === 'none') return 'Nothing new'

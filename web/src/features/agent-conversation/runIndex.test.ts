@@ -76,7 +76,12 @@ describe('run index', () => {
     )
     expect(runHeadline(run('a', { headline: '**2 high-priority…' }))).toBe('2 high-priority…')
     expect(
-      runHeadline(run('a', { headline: null, summary: 'I created [Helpdesk Digest](https://x.test/a) for you. More.' })),
+      runHeadline(
+        run('a', {
+          headline: null,
+          summary: 'I created [Helpdesk Digest](https://x.test/a) for you. More.',
+        }),
+      ),
     ).toBe('I created Helpdesk Digest for you.')
   })
 })
