@@ -254,6 +254,7 @@ from src.models.session_topics import (
     SessionTopicRun,
 )
 from src.models.share_requests import ShareRequest
+from src.models.connection_access_requests import ConnectionAccessRequest
 from src.models.sharepoint_access import SpContentDependency
 from src.models.sharepoint_state import SharepointConnectionState, SharepointCrawlItem
 from src.models.sso import SsoConfig, UserExternalIdentity
@@ -633,6 +634,7 @@ __all__ = [
     "SessionTopicRun",
     "SetupToken",
     "ShareRequest",
+    "ConnectionAccessRequest",
     "SharepointConnectionState",
     "SharepointCrawlItem",
     "SpContentDependency",

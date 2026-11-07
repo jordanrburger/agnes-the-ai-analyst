@@ -1883,6 +1883,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/connection-access-requests/{request_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Decide Connection Access Request
+         * @description Approve or decline a connection access request. The first decision wins: approving claims the request,
+         *     grants access, then marks it approved, and a failure puts it back to pending (an approval left by a crash can be
+         *     taken over by another approval after two minutes). Approve adds the person to the
+         *     group `Connection: <name> (<source id>)` and that group to the source's member access, so they get exactly
+         *     what member access gives and an admin removes it there. `409 member_access_required` when the source has no
+         *     member access or no enabled tools; the request then stays pending. The person gets an Inbox notice that links back to their chat. `404` when missing or already decided.
+         */
+        patch: operations["decide_connection_access_request_api_admin_connection_access_requests__request_id__patch"];
+        trace?: never;
+    };
     "/api/admin/content-systems/import-examples": {
         parameters: {
             query?: never;
@@ -32877,6 +32902,84 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/chat-connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Chat Connections
+         * @description Every registered connection for the person of a chat, with its state for them and whether the chat's agent uses it.
+         *
+         *     `state`: `connected` (usable now), `sign_in_needed` (the person may use it but has not signed in), `no_access`
+         *     (registered, limited by an admin to other groups) or `requested` (an access request is waiting for an admin).
+         *     `attached` is true when the chat's agent already uses it. Called by the `connections_list` tool with the chat
+         *     session's credential, or from the browser with `?session=<conversation id>`. Behind the `agent_chat_setup`
+         *     switch (`404 agent_chat_setup_disabled`).
+         */
+        get: operations["list_chat_connections_api_v1_chat_connections_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/chat-connections/card": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Chat Connection Card
+         * @description The card a chat shows for one connection, by `source_id` or by a service name (`service`).
+         *
+         *     `kind`: `connect` (sign in; `href` starts it and returns to the chat), `attach` (connected, the agent does not
+         *     use it yet), `ready`, `not_in_agent` (connected, but the agent belongs to someone else and does not use it),
+         *     `request_access` (ask an admin), `requested`, or `not_registered` (no such service;
+         *     `admin` says whether the person can add it at `href`). Called by the `connection_offer` tool and by the
+         *     card itself in the browser with `?session=`.
+         */
+        get: operations["chat_connection_card_api_v1_chat_connections_card_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/chat-connections/{source_id}/agent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Attach Chat Connection
+         * @description Let the chat's agent use a connection the person can use, at once. The person's click on the card in their
+         *     own browser; only the agent's owner (`403 not_agent_owner`), only a connection they may use (`403 not_granted`).
+         *     Undo with DELETE on the same path.
+         */
+        put: operations["attach_chat_connection_api_v1_chat_connections__source_id__agent_put"];
+        post?: never;
+        /**
+         * Detach Chat Connection
+         * @description Undo of the PUT: the chat's agent stops using the connection. Owner only (`403 not_agent_owner`).
+         */
+        delete: operations["detach_chat_connection_api_v1_chat_connections__source_id__agent_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/collaborative-sessions": {
         parameters: {
             query?: never;
@@ -33099,6 +33202,28 @@ export interface paths {
         get: operations["find_colleagues_api_v1_colleagues_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/connection-access-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Connection Access Request
+         * @description Ask the admins for access to a registered connection the person may not use yet. Every admin gets an Inbox
+         *     item to approve or decline; a repeat while one is pending returns it (`200`, `created: false`).
+         *     `409 already_granted` when the person can already use it.
+         */
+        post: operations["create_connection_access_request_api_v1_connection_access_requests_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -38272,6 +38397,25 @@ export interface components {
             /** Usage Id */
             usage_id: string | null;
         };
+        /** AccessDecisionBody */
+        AccessDecisionBody: {
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "approve" | "decline";
+        };
+        /** AccessDecisionOut */
+        AccessDecisionOut: {
+            /** Group Id */
+            group_id?: string | null;
+            /** Group Name */
+            group_name?: string | null;
+            /** Id */
+            id: string;
+            /** Status */
+            status: string;
+        };
         /** AccessDriveStatus */
         AccessDriveStatus: {
             /** Acl Gap Since */
@@ -38549,6 +38693,13 @@ export interface components {
             /** Unbound Sharepoint Files */
             unbound_sharepoint_files: number;
         };
+        /** AccessRequestBody */
+        AccessRequestBody: {
+            /** Session Id */
+            session_id?: string | null;
+            /** Source Id */
+            source_id: string;
+        };
         /** AccessRequestCreate */
         AccessRequestCreate: {
             /**
@@ -38646,6 +38797,17 @@ export interface components {
              * @enum {string}
              */
             state: "form" | "pending" | "declined" | "has_access";
+        };
+        /** AccessRequestOut */
+        AccessRequestOut: {
+            /** Created */
+            created: boolean;
+            /** Id */
+            id: string;
+            /** Source Id */
+            source_id: string;
+            /** Status */
+            status: string;
         };
         /** AccessRequestRef */
         AccessRequestRef: {
@@ -49356,6 +49518,46 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** ConnectionCard */
+        ConnectionCard: {
+            /**
+             * Admin
+             * @default false
+             */
+            admin: boolean;
+            /** Agent Id */
+            agent_id?: string | null;
+            /** Agent Name */
+            agent_name?: string | null;
+            /**
+             * Attach
+             * @default false
+             */
+            attach: boolean;
+            /** Href */
+            href?: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "connect" | "attach" | "ready" | "not_in_agent" | "request_access" | "requested" | "not_registered";
+            /** Name */
+            name: string;
+            /**
+             * Owner
+             * @default false
+             */
+            owner: boolean;
+            /**
+             * Redirect
+             * @default false
+             */
+            redirect: boolean;
+            /** Session Id */
+            session_id: string;
+            /** Source Id */
+            source_id?: string | null;
+        };
         /**
          * ConnectionIssueOut
          * @description A per-user connection a schedule's agent reaches that would not pass
@@ -49372,6 +49574,36 @@ export interface components {
             kind: string;
             /** Name */
             name: string;
+        };
+        /** ConnectionOffer */
+        ConnectionOffer: {
+            /** Attached */
+            attached: boolean;
+            /** Name */
+            name: string;
+            /**
+             * Sign In
+             * @enum {string}
+             */
+            sign_in: "oauth" | "secret" | "none";
+            /** Source Id */
+            source_id: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "connected" | "sign_in_needed" | "no_access" | "requested";
+        };
+        /** ConnectionOffers */
+        ConnectionOffers: {
+            /** Agent Name */
+            agent_name?: string | null;
+            /** Can Register */
+            can_register: boolean;
+            /** Connections */
+            connections: components["schemas"]["ConnectionOffer"][];
+            /** Register Href */
+            register_href: string;
         };
         /**
          * ConnectionTable
@@ -88149,6 +88381,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConfigureResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decide_connection_access_request_api_admin_connection_access_requests__request_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessDecisionBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessDecisionOut"];
                 };
             };
             /** @description Not authenticated */
@@ -133371,6 +133654,7 @@ export interface operations {
         parameters: {
             query?: {
                 origin?: string;
+                session?: string;
             };
             header?: {
                 authorization?: string | null;
@@ -155649,6 +155933,198 @@ export interface operations {
             };
         };
     };
+    list_chat_connections_api_v1_chat_connections_get: {
+        parameters: {
+            query?: {
+                session?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionOffers"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    chat_connection_card_api_v1_chat_connections_card_get: {
+        parameters: {
+            query?: {
+                source_id?: string;
+                service?: string;
+                session?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionCard"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    attach_chat_connection_api_v1_chat_connections__source_id__agent_put: {
+        parameters: {
+            query: {
+                session: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionCard"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    detach_chat_connection_api_v1_chat_connections__source_id__agent_delete: {
+        parameters: {
+            query: {
+                session: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_collaborative_sessions_api_v1_collaborative_sessions_get: {
         parameters: {
             query?: {
@@ -156258,6 +156734,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ColleagueListOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_connection_access_request_api_v1_connection_access_requests_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessRequestBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessRequestOut"];
                 };
             };
             /** @description Not authenticated */

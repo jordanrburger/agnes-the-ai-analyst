@@ -28,6 +28,7 @@ import { useStickToBottom } from './useStickToBottom'
 import { waitingOn } from './waitingOn'
 import type { ScheduleProposalsClient } from '../schedule-proposals/api'
 import type { SettingsChangesClient } from '../settings-changes/api'
+import type { ChatConnectionsClient } from '../chat-connections/api'
 import { UserMessage, type Viewer } from './UserMessage'
 
 const OLDER_TRIGGER_PX = 160
@@ -53,6 +54,7 @@ export interface TranscriptProps {
   artifactCards: ArtifactCards | null
   scheduleProposals?: ScheduleProposalsClient
   settingsChanges?: SettingsChangesClient
+  chatConnections?: ChatConnectionsClient
   fileChips: FileChipsContext | null
   citations: Citations | null
   paneErrored: ReadonlySet<string>
@@ -116,6 +118,7 @@ export const Transcript = ({
   artifactCards,
   scheduleProposals,
   settingsChanges,
+  chatConnections,
   fileChips,
   citations,
   paneErrored,
@@ -285,6 +288,7 @@ export const Transcript = ({
           artifactCards={artifactCards ?? undefined}
           scheduleProposals={scheduleProposals}
           settingsChanges={settingsChanges}
+          chatConnections={chatConnections}
           fileChips={fileChips ?? undefined}
           citations={citations ?? undefined}
           paneErrored={paneErrored}

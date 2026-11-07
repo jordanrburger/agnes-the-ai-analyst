@@ -765,6 +765,7 @@ from app.api.agent_runtime import shared_files_router as agent_runtime_shared_fi
 from app.api.agent_schedule_proposals import router as agent_schedule_proposals_router
 from app.api.conversational_agents import router as conversational_agents_router
 from app.api.agent_settings_changes import router as agent_settings_changes_router
+from app.api.chat_connections import router as chat_connections_router
 from app.api.agent_schedules import admin_router as agent_schedules_admin_router
 from app.api.agent_schedules import own_router as own_schedules_router
 from app.api.agent_schedules import router as agent_schedules_router
@@ -3954,6 +3955,7 @@ def create_app() -> FastAPI:
     app.include_router(agents_admin_router)
     app.include_router(conversational_agents_router)
     app.include_router(agent_settings_changes_router)
+    app.include_router(chat_connections_router)
     app.include_router(agent_builder_page_router)
     app.include_router(agent_templates_router)
     app.include_router(agent_instructions_router)
