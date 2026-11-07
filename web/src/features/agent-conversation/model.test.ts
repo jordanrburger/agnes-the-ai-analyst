@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { AgentIndexRow } from '../agents-list/model'
 import type { ScheduleRow } from '../agent-schedules/types'
 import { rowStatus } from '../agents-list/model'
-import { TASK_WAITING_END } from '../../patterns/statusWords'
+import { STATUS_WORDS, TASK_WAITING_END } from '../../patterns/statusWords'
 import { panelConversationOf, statusLine, waitingOnHandoff } from './model'
 
 const agent = (over: Partial<AgentIndexRow> = {}): AgentIndexRow =>
@@ -53,6 +53,8 @@ describe('conversation header status line', () => {
   it('waits on a handoff only when no run is active, even for a paused routine, and never for a draft', () => {
     const waiting = { enabled: false, last_run: { end_reason: TASK_WAITING_END } } as ScheduleRow
     expect(waitingOnHandoff(agent({}), [waiting])).toBe(true)
+    expect(statusLine(agent({}), [waiting])).toBe(STATUS_WORDS.waiting)
+    expect(statusLine(agent({ running: true }), [waiting])).not.toContain(STATUS_WORDS.waiting)
     expect(waitingOnHandoff(agent({ running: true }), [waiting])).toBe(false)
     expect(rowStatus(agent({ running: true }))?.tone).toBe('running')
     expect(waitingOnHandoff(agent({ status: 'draft' }), [waiting])).toBe(false)
