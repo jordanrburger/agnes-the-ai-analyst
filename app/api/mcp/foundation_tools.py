@@ -16591,6 +16591,7 @@ def register_foundation_tools(
         artifact_id = await _artifact_id(artifact_id)
         state = await _artifact_call("get", f"/api/sharing/artifact/{_path_segment(artifact_id)}")
         resolved: str | None = None
+        available: list[dict] = []
         stored = {*(state.get("group_ids") or []), *(state.get("levels") or {})}
         if group_id is not None and group_id != "everyone":
             if group_id in stored:
@@ -16615,8 +16616,11 @@ def register_foundation_tools(
                 if u.get("email") and u["email"].lower() not in remove_set
             ]
         result = await _artifact_call("put", f"/api/sharing/artifact/{_path_segment(artifact_id)}", json=body)
-        named = await _fetch_share_groups() if resolved and resolved != "everyone" else []
-        return _with_share_undo(artifact_id, state, result, resolved, users, named)
+        from app.chat.share_request import enabled as share_undo_enabled
+
+        if resolved and resolved != "everyone" and not available and share_undo_enabled():
+            available = await _fetch_share_groups()
+        return _with_share_undo(artifact_id, state, result, resolved, users, available)
 
     @tool(read_only=False, idempotent=True, title="Set Artifact Password")
     async def artifact_password(artifact_id: str, password: str | None = None, clear: bool = False) -> dict:
