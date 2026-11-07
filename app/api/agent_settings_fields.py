@@ -157,7 +157,23 @@ def _artifact_read(agent: dict[str, Any]) -> str | None:
 
 
 def _artifact_plan(requested: Any, current: Any, agent: dict[str, Any]) -> str | None:
-    return str(requested).strip() or None
+    from app.artifacts.access import at_least, effective_level
+    from app.auth.access import is_user_admin
+    from src.repositories import artifacts_repo, users_repo
+
+    artifact_id = str(requested).strip()
+    if not artifact_id:
+        return None
+    owner = users_repo().get_by_id(str(agent["owner_user_id"])) or {"id": str(agent["owner_user_id"])}
+    viewer = {**owner, "is_admin": bool(is_user_admin(str(owner["id"])))}
+    artifact = artifacts_repo().get(artifact_id)
+    if (
+        artifact is None
+        or artifact.get("status") == "trashed"
+        or not at_least(effective_level(viewer, artifact), "read")
+    ):
+        raise HTTPException(status_code=404, detail={"code": "artifact_not_found", "message": "No such artifact."})
+    return artifact_id
 
 
 def _artifact_show(value: Any) -> Any:
