@@ -279,6 +279,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="answer_card",
+        purpose="rollout",
+        issue=6794,
+        introduced="2026-11-07",
+        config_keys=("features", "answer_card"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            'The shipped workspace prompt gains an "Answer card" section: an answer with one headline number '
+            "declares it in its sources block as kpi, period, compare and filter lines, and the chat returns the "
+            "parsed card with the message's sources. Off: the section is left out and no card is returned."
+        ),
+    ),
+    Switch(
         name="short_answers",
         purpose="rollout",
         issue=6725,
@@ -4432,6 +4450,31 @@ SWITCHES: tuple[Switch, ...] = (
             "Off: every call uses its feature's model setting or `ai.model`, as before, "
             "a model the price table does not know is priced at the default price, and no shadow run or route "
             "comparison starts. Read on every call and every run."
+        ),
+    ),
+    Switch(
+        name="chat_llm_gateway",
+        purpose="rollout",
+        issue=5973,
+        introduced="2026-11-06",
+        config_keys=("features", "chat_llm_gateway_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Chat through an LLM gateway the instance's owner runs. On, `chat.llm.provider: gateway` sends every "
+            "chat completion and token count to the Anthropic-compatible address in `chat.llm.gateway.base_url`, "
+            "whose host must be on `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, with the gateway's own key from the vault "
+            "(`agnes admin ai-key set --chat-gateway`). Chat titles and the other calls that use the chat "
+            "credentials go there too, and nothing goes to Anthropic directly. Saving a gateway host the instance "
+            "does not use yet needs an acknowledgement. It replaces `LLM_DISPATCHER_URL`, which logs a deprecation "
+            "warning. Off: `chat.llm.provider: gateway` cannot be saved, the gateway key routes answer 404, and a "
+            "gateway already set is refused from the next call (the next turn on the tools runtime) instead of "
+            "falling back to Anthropic. Changing "
+            "`chat.llm.provider` needs a restart; this switch, the gateway address and its key are read on every call."
         ),
     ),
     Switch(

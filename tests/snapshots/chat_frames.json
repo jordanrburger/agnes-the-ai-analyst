@@ -97,9 +97,76 @@
         "title": "AdmissionReadyFrame",
         "type": "object"
       },
+      "AnswerCard": {
+        "additionalProperties": false,
+        "properties": {
+          "change": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Change"
+          },
+          "compare": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Compare"
+          },
+          "filters": {
+            "items": {
+              "$ref": "#/components/schemas/CardFilter"
+            },
+            "title": "Filters",
+            "type": "array"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "period": {
+            "title": "Period",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "value",
+          "period",
+          "filters"
+        ],
+        "title": "AnswerCard",
+        "type": "object"
+      },
       "AnswerSources": {
         "additionalProperties": false,
         "properties": {
+          "card": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnswerCard"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "claims": {
             "items": {
               "$ref": "#/components/schemas/SourceClaim"
@@ -846,6 +913,32 @@
           "type"
         ],
         "title": "CancelledFrame",
+        "type": "object"
+      },
+      "CardFilter": {
+        "additionalProperties": false,
+        "properties": {
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Origin"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "CardFilter",
         "type": "object"
       },
       "ClientFrame": {

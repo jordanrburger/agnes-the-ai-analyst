@@ -1386,6 +1386,10 @@ _Avoid_: Marketplace, directory, registry, store
 
 The conversations a person has with Agnes on the web, in Slack or Telegram, and through the agent API.
 
+**Answer Card**:
+How a chat answer with one headline number is shown: the answer in one sentence, the number as a tile with its period and its change against a comparison, and what it is based on (the metric, the period, the filters, marking a filter Agnes chose rather than the question). The agent declares the card in its sources block; an answer without one, or with a table, a breakdown or several numbers, is shown as ordinary text. Exists only where the answer card is turned on.
+_Avoid_: KPI card, answer tile, business mode
+
 **Approval Level**:
 How much a person's agents may do without showing an approval card: *Always ask*, *Everything except critical* (what the person asks for in a live chat runs at once) or *Everything* (also what an agent does on its own and in scheduled, triggered or delegated runs). Each person sets their own, with an override per agent; on an agent shared with them, their own level counts, never the owner's. Deleting an agent, sharing with everyone and plans always ask, and spending over a wallet budget stays refused by the wallet. It is not the Action Policy, which limits which tools an agent may call at all.
 _Avoid_: YOLO mode, trust this chat, auto-approve setting
@@ -1851,6 +1855,10 @@ _Avoid_: cost forecast, cost simulation, projection
 **Named Provider**:
 An AI provider an admin adds by name next to the instance's own, listing the models it serves; a Model Route or Model Tier that names one of those models runs there, with that provider's own key. Saving one whose company or endpoint the instance does not already use is acknowledged as a new subprocessor for customer data.
 _Avoid_: secondary provider, extra provider, provider profile
+
+**LLM Gateway**:
+An Anthropic-compatible endpoint the instance's owner runs, such as a LiteLLM proxy, that chat sends its model calls to instead of Anthropic or Vertex (`chat.llm.provider: gateway`), with the gateway's own key. Saving one whose host the instance does not already use is acknowledged as a new subprocessor for customer data.
+_Avoid_: dispatcher, chat proxy, LLM proxy
 
 ## CLI
 

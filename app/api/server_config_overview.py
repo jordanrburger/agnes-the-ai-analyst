@@ -60,6 +60,9 @@ _CARD_ACTIONS: dict[str, tuple[str, str]] = {
     "process.restart.request": ("server", "Restart requested"),
 }
 
+_RESOURCE_CARD_ACTIONS: dict[tuple[str, str], tuple[str, str]] = {
+    ("ai.key.update", "chat.llm.gateway"): ("chat", "LLM gateway key: updated"),
+}
 HISTORY_ACTIONS: list[str] = [_CONFIG_UPDATE, *_CARD_ACTIONS]
 
 
@@ -331,10 +334,28 @@ def _chat_enabled(merged: dict[str, Any]) -> tuple[bool, SimpleNamespace]:
     cfg = SimpleNamespace(
         enabled=enabled,
         provider=_resolve_chat_provider(raw),
-        llm_auth=str((raw.get("llm") or {}).get("auth") or "api_key").lower(),
-        llm_provider=str((raw.get("llm") or {}).get("provider") or "anthropic").lower(),
+        llm_auth=str((raw.get("llm") or {}).get("auth") or "api_key").strip().lower(),
+        llm_provider=str((raw.get("llm") or {}).get("provider") or "anthropic").strip().lower(),
     )
     return enabled, cfg
+
+
+_GATEWAY_READINESS = ("chat_llm_gateway_switch", "chat_gateway_base_url", "chat_gateway_api_key")
+
+
+def _chat_needs_key(cfg: SimpleNamespace) -> bool:
+    if cfg.llm_provider == "gateway":
+        return True
+    return cfg.llm_provider != "vertex" and cfg.llm_auth != "workload_identity"
+
+
+def _chat_key_set(cfg: SimpleNamespace) -> bool:
+    from app.chat.readiness import secret_status
+
+    secrets = secret_status(cfg)["secrets"]
+    if cfg.llm_provider == "gateway":
+        return all(secrets[name]["set"] for name in _GATEWAY_READINESS)
+    return bool(secrets["anthropic_api_key"]["set"])
 
 
 def _slack_connected() -> bool:
@@ -499,7 +520,6 @@ def build_overview_response() -> ServerConfigOverviewResponse:
     from app.auth._common import smtp_configured
     from app.auth.provider_registry import probe_providers, provider_allowed
     from app.auth.providers import google
-    from app.chat.readiness import secret_status
     from app.instance_config import get_allowed_domains, get_value
 
     unchecked: list[str] = []
@@ -520,11 +540,8 @@ def build_overview_response() -> ServerConfigOverviewResponse:
     ai_ready = bool(check("the AI key", _ai_ready, True))
     email_ready = bool(check("email", smtp_configured, True))
     chat_on, chat_cfg = _chat_enabled(merged)
-    chat_key_set = bool(
-        check("the chat key", lambda: secret_status(chat_cfg)["secrets"]["anthropic_api_key"]["set"], True)
-    )
-    chat_no_key = chat_on and chat_cfg.llm_provider != "vertex" and chat_cfg.llm_auth != "workload_identity"
-    chat_no_key = chat_no_key and not chat_key_set
+    chat_key_set = bool(check("the chat key", lambda: _chat_key_set(chat_cfg), True))
+    chat_no_key = chat_on and _chat_needs_key(chat_cfg) and not chat_key_set
     sources = _data_sources()
     slack = _slack_connected()
     chat_model = check("the chat model", _chat_model, None) if chat_on and chat_cfg.provider == "kai-agent" else None
@@ -615,12 +632,15 @@ def build_overview_response() -> ServerConfigOverviewResponse:
             )
         )
     if chat_no_key:
+        gateway = chat_cfg.llm_provider == "gateway"
         attention.append(
             AttentionItem(
                 id="chat_no_key",
                 severity="warn",
-                text="Chat is on but has no AI key.",
-                action="Add the chat key",
+                text="Chat is set to use an LLM gateway that is not set up yet."
+                if gateway
+                else "Chat is on but has no AI key.",
+                action="Finish the gateway setup" if gateway else "Add the chat key",
                 area="chat",
                 target=_CHAT_KEY_ITEM,
             )
@@ -677,13 +697,18 @@ def build_overview_response() -> ServerConfigOverviewResponse:
     if "chat.enabled" in pending_keys:
         areas["chat"] = AreaStatus(status="warn", summary="On after restart" if chat_on else "Off after restart")
     elif not chat_on:
-        needs_key = chat_cfg.llm_provider != "vertex" and chat_cfg.llm_auth != "workload_identity"
+        needs_key = _chat_needs_key(chat_cfg)
         areas["chat"] = AreaStatus(
             status="off",
             summary="Off. Needs its own AI key before it can work" if needs_key and not chat_key_set else "Off",
         )
     elif chat_no_key:
-        areas["chat"] = AreaStatus(status="warn", summary="On, but has no key")
+        areas["chat"] = AreaStatus(
+            status="warn",
+            summary="On, but the LLM gateway is not set up"
+            if chat_cfg.llm_provider == "gateway"
+            else "On, but has no key",
+        )
     elif chat_model and not chat_model.current:
         areas["chat"] = AreaStatus(status="warn", summary=f"On, last turn on {chat_model.name}, not a current model")
     elif chat_model:
@@ -841,6 +866,9 @@ def _row_items(row: dict[str, Any]) -> list[tuple[str, str]]:
     action = row.get("action")
     if action == _CONFIG_UPDATE:
         return [(_area_for_path(i["path"]), _diff_sentence(i)) for i in _diff_items(row)]
+    on_resource = _RESOURCE_CARD_ACTIONS.get((str(action), str(row.get("resource") or "")))
+    if on_resource:
+        return [on_resource]
     if action in _CARD_ACTIONS:
         area, sentence = _CARD_ACTIONS[str(action)]
         if action == "process.restart.request":
@@ -945,8 +973,11 @@ _SOURCE_CONNECTION_ACTIONS = (
     "source_connection.secret.clear",
 )
 _CONNECTION_CHANGED_BY: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
-    "setting-ai-api-key": (("ai.key.update",), ("ai.",)),
-    "card-chat-section": (("chat.secrets.update",), ("chat.provider",)),
+    "setting-ai-api-key": (("ai.key.update|ai",), ("ai.",)),
+    "card-chat-section": (
+        ("chat.secrets.update", "ai.key.update|chat.llm.gateway"),
+        ("chat.provider", "chat.llm.", "features.chat_llm_gateway_enabled"),
+    ),
     "card-source-keboola": (
         (
             "datasource.secret.set|datasource_secret:KEBOOLA_STORAGE_TOKEN",
@@ -970,7 +1001,7 @@ _CONNECTION_CHANGED_BY: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
         ("artifact.usage_telemetry.headers.set", "artifact.usage_telemetry.headers.clear"),
         ("artifacts.usage_telemetry.",),
     ),
-    "card-cfg-s-artifacts": (("ai.key.update",), ("artifacts.code_review.", "ai.")),
+    "card-cfg-s-artifacts": (("ai.key.update|ai",), ("artifacts.code_review.", "ai.")),
     "card-sso-section": (
         (
             "sso.config.set",

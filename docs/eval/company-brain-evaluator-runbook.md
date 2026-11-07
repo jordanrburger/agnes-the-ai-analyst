@@ -373,3 +373,75 @@ A paid run names its judge credential and a cap:
 - **The free stack records no spend.** The stub engine writes no `llm_calls` rows, so the total stays at $0 and 0 calls. A
   stub run therefore proves the path and says nothing about the cap. On a scripted run a total of $0 is accepted. On a paid
   run, three reads in which new calls appear with the total still at $0 stop the run, because its spend can't be trusted.
+
+## Answer card format
+
+The answer card (TEAG-1522) shows a data answer with one headline number as a number tile. The model declares the tile in
+its `sources` trailer, `app/chat/answer_card.py` parses it, and `scripts/eval/card_format.py` measures it:
+
+```text
+kpi: Net revenue | 4.2M EUR | ↑ 6% vs Q2
+period: Q3 2026
+compare: Q2 2026
+filter: without intercompany | origin: judgment
+```
+
+A case with a `figure:` is a number case. Only the KPI value's first quantity counts, with its sign and a magnitude word or suffix (`4.2M`, `4.2 million`), and it must match the figure and appear in the answer's first prose sentence, headings skipped. `tests/fixtures/eval/outfitters/heldout/cards.yaml` holds eight: three rating and
+discount lookups from the regression set and five counts. As `--targets` in the comparison tier they run next to the whole
+regression set, whose cases have no figure and serve as the answers that must not get a card. When any case has a figure,
+`result.json` and `summary.md` carry a `card_format` block per arm:
+
+| Field | What it counts |
+|---|---|
+| `compliance` | Share of number answers whose trailer parses into a card with `kpi` and `period`, and whose `kpi` value is in the first sentence |
+| `figure_match` | Share of number answers whose `kpi` value is the case's `figure` |
+| `wrong_card` | Share of answers to cases without a figure that still carry a card |
+| `pass_rate`, `number_pass_rate` | The grader's pass rate over all answers and over number answers |
+| `correctness_kept` | Whether the candidate's pass rate is no more than the lock's `regression_drop` below the baseline's |
+| `failed`, `ungraded` | Answers that failed to ask, and answers without a grade. A failed answer counts as one without a card, and either kind makes the pass rate and `correctness_kept` unknown |
+
+The visible length stays measured by the answer-length line, which leaves the `sources` trailer out, so the card lines never
+count as prose.
+
+```bash
+.venv/bin/python -m scripts.eval.run_eval check --tier comparison --kind workspace_prompt --candidate <card section>.md \
+  --targets tests/fixtures/eval/outfitters/heldout/cards.yaml --lock tests/fixtures/eval/outfitters/protocol.lock \
+  --provider anthropic --api-key-env ANTHROPIC_API_KEY --max-usd <cap> --out <dir>
+```
+
+## Question cards
+
+When the model asks a clarifying question (`AskUserQuestion`, TEAG-1523), a one-shot ask through `/responses` has
+nobody to answer it, so the turn can't be graded. A case with an `ask:` tag runs through an interactive agent session
+instead: `POST /api/v1/agents/{slug}/sessions`, then `POST /api/v1/sessions/{id}/messages` with `interactive: true`. When
+a `QUESTION_REQUEST` arrives, the harness answers it through `POST /api/v1/sessions/{id}/questions/{request_id}` with the
+option whose label contains the case's `expected_choice`, ignoring case and the "(recommended)" mark. If no option
+matches, or the case has no `expected_choice`, it dismisses the card ("Skip, you choose"). The run then finishes and the
+grader grades the final answer as usual.
+
+| Case field | Meaning |
+|---|---|
+| `ask` | `ambiguous` (a good answer needs a question first) or `clear` (it doesn't) |
+| `expected_choice` | Words the right option's label contains, such as `rating`. Only with `ask` |
+
+`tests/fixtures/eval/outfitters/heldout/choices.yaml` holds six: three underspecified "How is the … store doing?" cases
+and three clear questions about the same stores. When any case has `ask`, `result.json` and `summary.md` carry a
+`question_choices` block per arm, read from each answer's tool calls:
+
+| Field | What it counts |
+|---|---|
+| `ask_rate.ambiguous`, `ask_rate.clear` | Share of answered runs per tag that called `AskUserQuestion`. High on the first, near zero on the second |
+| `asked` | Runs that asked |
+| `max_three` | Share of those runs whose every question offered 1 to 3 options |
+| `described` | Share of those runs whose every option has a description |
+| `expected_offered` | Share of runs with an `expected_choice` that asked and offered it |
+| `pass_rate`, `failed` | The grader's pass rate over tagged answers after the scripted answer, and runs that failed to ask. Any failed or ungraded answer makes the pass rate unknown |
+
+The free stub engine asks only on "How is the … doing?" questions, offering the store's review rating, operations lead
+and stocked products, and narrows its answer to the topic chosen.
+
+```bash
+.venv/bin/python -m scripts.eval.run_eval check --tier comparison --kind workspace_prompt --candidate <ask section>.md \
+  --targets tests/fixtures/eval/outfitters/heldout/choices.yaml --lock tests/fixtures/eval/outfitters/protocol.lock \
+  --provider anthropic --api-key-env ANTHROPIC_API_KEY --max-usd <cap> --out <dir>
+```
