@@ -189,6 +189,19 @@
       "ApprovalDecisionFrame": {
         "additionalProperties": false,
         "properties": {
+          "change": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Change"
+          },
           "decision": {
             "enum": [
               "allow",
