@@ -242,11 +242,10 @@ def _collect_plugin_skills(collected: Collected, index: MentionIndex) -> None:
             except OSError:
                 unreadable.append(skill_md)
                 continue
+            source_id = plugin_skill_source_id(marketplace_id, plugin, name)
             collected.add(
                 SourceRecord(
-                    plugin_skill_source_id(marketplace_id, plugin, name),
-                    name,
-                    edges=tuple(sorted(index.in_text(text, f"skill:{name}"), key=_edge_key)),
+                    source_id, name, edges=tuple(sorted(index.in_text(text, f"skill:{source_id}"), key=_edge_key))
                 )
             )
         if unreadable:
@@ -433,6 +432,7 @@ def _named_rows(index: OrganisationIndex, core: tuple[str, ...]) -> dict[str, An
 
 
 def organisation_review(*, limit: int = REVIEW_LIMIT) -> dict[str, Any]:
+    from src.corporate_memory.delivery import delivery_enabled
     from src.repositories import source_anchors_repo, table_registry_repo
 
     config = list_config()
@@ -456,7 +456,8 @@ def organisation_review(*, limit: int = REVIEW_LIMIT) -> dict[str, Any]:
     if skills_and_memory_enabled():
         _collect_plugin_skills(Collected(), mentions)
         _collect_store_skills(Collected(), mentions)
-        _collect_memory_into(Collected(), mentions)
+        if delivery_enabled():
+            _collect_memory_into(Collected(), mentions)
     report["ambiguous"] = [
         {**_named_rows(index, core), "mentioned_by": sorted(sources)[:limit]}
         for core, sources in sorted(mentions.ambiguous.items())[:limit]
