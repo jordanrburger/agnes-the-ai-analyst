@@ -408,3 +408,40 @@ count as prose.
   --targets tests/fixtures/eval/outfitters/heldout/cards.yaml --lock tests/fixtures/eval/outfitters/protocol.lock \
   --provider anthropic --api-key-env ANTHROPIC_API_KEY --max-usd <cap> --out <dir>
 ```
+
+## Question cards
+
+When the model asks a clarifying question (`AskUserQuestion`, TEAG-1523), a one-shot ask through `/responses` has
+nobody to answer it, so the turn can't be graded. A case with an `ask:` tag runs through an interactive agent session
+instead: `POST /api/v1/agents/{slug}/sessions`, then `POST /api/v1/sessions/{id}/messages` with `interactive: true`. When
+a `QUESTION_REQUEST` arrives, the harness answers it through `POST /api/v1/sessions/{id}/questions/{request_id}` with the
+option whose label contains the case's `expected_choice`, ignoring case and the "(recommended)" mark. If no option
+matches, or the case has no `expected_choice`, it dismisses the card ("Skip, you choose"). The run then finishes and the
+grader grades the final answer as usual.
+
+| Case field | Meaning |
+|---|---|
+| `ask` | `ambiguous` (a good answer needs a question first) or `clear` (it doesn't) |
+| `expected_choice` | Words the right option's label contains, such as `rating`. Only with `ask` |
+
+`tests/fixtures/eval/outfitters/heldout/choices.yaml` holds six: three underspecified "How is the … store doing?" cases
+and three clear questions about the same stores. When any case has `ask`, `result.json` and `summary.md` carry a
+`question_choices` block per arm, read from each answer's tool calls:
+
+| Field | What it counts |
+|---|---|
+| `ask_rate.ambiguous`, `ask_rate.clear` | Share of answered runs per tag that called `AskUserQuestion`. High on the first, near zero on the second |
+| `asked` | Runs that asked |
+| `max_three` | Share of those runs whose every question offered 1 to 3 options |
+| `described` | Share of those runs whose every option has a description |
+| `expected_offered` | Share of runs with an `expected_choice` that asked and offered it |
+| `pass_rate`, `failed` | The grader's pass rate over tagged answers after the scripted answer, and runs that failed to ask. Any failed or ungraded answer makes the pass rate unknown |
+
+The free stub engine asks only on "How is the … doing?" questions, offering the store's review rating, operations lead
+and stocked products, and narrows its answer to the topic chosen.
+
+```bash
+.venv/bin/python -m scripts.eval.run_eval check --tier comparison --kind workspace_prompt --candidate <ask section>.md \
+  --targets tests/fixtures/eval/outfitters/heldout/choices.yaml --lock tests/fixtures/eval/outfitters/protocol.lock \
+  --provider anthropic --api-key-env ANTHROPIC_API_KEY --max-usd <cap> --out <dir>
+```
