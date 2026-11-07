@@ -603,6 +603,7 @@ export const ChatPage = ({
   const panelInParent = embeddedAgent !== null && window.parent !== window
   const paneAgent = agentPanel ? panelAgent : null
   const openerAgent = panelInParent ? panelAgent : paneAgent
+  const panelToggleAgent = panelInParent ? (embeddedIdentity?.id ?? null) : paneAgent
   const pageLine =
     pageAgent && !isTopic ? statusLine(pageAgent, parentPanel.schedules, new Date(), false) : null
   const pageLoud = pageAgent && !isRecipient(pageAgent) ? rowStatus(pageAgent) : null
@@ -1466,7 +1467,7 @@ export const ChatPage = ({
                 ) : undefined
               }
               panelToggle={
-                (chatId && lookNext && !panelInParent) || openerAgent ? (
+                (chatId && lookNext && !panelInParent) || panelToggleAgent ? (
                   <>
                     {chatId && lookNext && !panelInParent && (
                       <FilesPanelButton
@@ -1475,7 +1476,7 @@ export const ChatPage = ({
                         onClick={() => sidePane.set('files', !sidePane.isOpen('files'))}
                       />
                     )}
-                    {openerAgent && (
+                    {panelToggleAgent && (
                       <AgentPanelButton
                         open={panelInParent ? parentPanel.open : sidePane.isOpen('agent')}
                         onClick={
