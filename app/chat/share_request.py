@@ -14,12 +14,14 @@ GRANT_KEY = "requested_share"
 TOOLS = frozenset({"artifact_share", "artifact_unshare"})
 MIN_TOKEN = 3
 PREFIX = 3
+MAX_SUFFIX = 3
 ROLE_STEMS = ("edit", "manag", "comment", "contribut", "writ", "uprav", "koment", "sprav", "zapis")
 RAISED_LEVELS = frozenset({"contribute", "commenter", "manage", "editor"})
 
 Principal = tuple[str, list[str]]
 
 _WORD = re.compile(r"[a-z0-9]+")
+_TOKEN = re.compile(r"[^\s,;:()<>\[\]\"'`]+")
 
 
 def enabled() -> bool:
@@ -41,7 +43,7 @@ def _same_word(said: str, name: str) -> bool:
     if said == name:
         return True
     stem = max(PREFIX, len(name) - 2)
-    return len(said) >= stem and len(name) >= PREFIX and said[:stem] == name[:stem]
+    return stem <= len(said) <= len(name) + MAX_SUFFIX and len(name) >= PREFIX and said[:stem] == name[:stem]
 
 
 def _name_words(labels: list[str]) -> list[str]:
@@ -54,7 +56,7 @@ def _fits(said_words: list[str], labels: list[str]) -> bool:
 
 
 def named_in(message: str, key: str, labels: list[str], population: list[Principal]) -> bool:
-    if len(key) >= MIN_TOKEN and folded(key) in folded(message):
+    if folded(key) in {t.rstrip(".!?") for t in _TOKEN.findall(folded(message))}:
         return True
     names = _name_words(labels)
     matched = [s for s in dict.fromkeys(words(message)) if any(_same_word(s, n) for n in names)]

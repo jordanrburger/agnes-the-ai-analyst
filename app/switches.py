@@ -340,7 +340,7 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            'A person shares an artifact from the chat ("share this report with Pavel", "give the Sales group "
+            'A person shares an artifact from the chat ("share this report with Pavel", "give the Sales group '
             "edit access\"). In their own live chat (web, Slack or Teams), when the person's message names exactly "
             "the people and groups the agent shares with or removes, and asks for any Commenter or Editor role, "
             "it happens at once without an approval card, and the web chat shows what changed with an Undo. "
