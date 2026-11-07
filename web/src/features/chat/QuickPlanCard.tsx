@@ -1,6 +1,6 @@
 import { PlanApproval } from '@keboola/design'
 import { useRef, useState, type FocusEvent, type KeyboardEvent } from 'react'
-import { KeyHints, STATUS_WORDS } from '../../patterns'
+import { KeyHints } from '../../patterns'
 import { AnswerMarkdown } from './AnswerMarkdown'
 import { PLAN_COPY, planHints, planStepCount } from './planCopy'
 import { cardArmed, focusCard } from './quickFocus'
@@ -70,7 +70,6 @@ export const QuickPlanCard = ({
           onApprove={() => onDecide('allow')}
           onRequestChanges={(change) => onDecide('deny', change)}
           onClose={() => onDecide('deny')}
-          pendingPillLabel={STATUS_WORDS['needs-you']}
           {...PLAN_COPY}
         />
       </div>
