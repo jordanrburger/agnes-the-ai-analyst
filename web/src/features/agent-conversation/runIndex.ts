@@ -16,7 +16,7 @@ export type IndexRun = AgentRun & { headline?: string | null; report_kind?: Repo
 
 const awaitsPerson = (run: IndexRun) => run.status === 'running' && Boolean(run.awaits)
 
-const AWAITS_WORDS = { answer: 'Waiting for your answer', approval: 'Waiting for your OK' } as const
+const AWAITS_WORDS = { answer: 'Needs your answer', approval: 'Needs your OK' } as const
 
 export const runTone = (run: IndexRun) =>
   awaitsPerson(run)

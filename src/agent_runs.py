@@ -356,7 +356,7 @@ def summarize_answer(answer: str | None) -> str | None:
     # most often has.
     line = ""
     for candidate in answer.splitlines():
-        if candidate.strip():
+        if candidate.strip() and not candidate.lstrip().startswith("|"):
             line = candidate
             break
     text = " ".join(line.split())
