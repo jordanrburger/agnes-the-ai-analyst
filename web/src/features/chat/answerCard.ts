@@ -13,7 +13,6 @@ export interface HeadlineSplit {
   rest: string
 }
 
-const SENTENCE_END = /[.!?](?=\s|$)/
 const NOT_PROSE = /^\s*(?:[-*+#>|]|\d+[.)]\s|```)/
 
 export const cardOf = (message: ChatMessage): AnswerCardData | null =>
@@ -22,11 +21,9 @@ export const cardOf = (message: ChatMessage): AnswerCardData | null =>
 export const splitHeadline = (text: string): HeadlineSplit | null => {
   const trimmed = text.trimStart()
   const paragraphEnd = trimmed.search(/\n\s*\n/)
-  const paragraph = paragraphEnd === -1 ? trimmed : trimmed.slice(0, paragraphEnd)
-  if (!paragraph.trim() || NOT_PROSE.test(paragraph)) return null
-  const end = SENTENCE_END.exec(paragraph)
-  const cut = end ? end.index + 1 : paragraph.length
-  return { headline: paragraph.slice(0, cut).trim(), rest: trimmed.slice(cut).trim() }
+  const headline = paragraphEnd === -1 ? trimmed : trimmed.slice(0, paragraphEnd)
+  if (!headline.trim() || NOT_PROSE.test(headline)) return null
+  return { headline: headline.trim(), rest: trimmed.slice(headline.length).trim() }
 }
 
 const movementOf = (change: string): DeltaMovement => {
