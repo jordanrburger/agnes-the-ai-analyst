@@ -373,3 +373,37 @@ A paid run names its judge credential and a cap:
 - **The free stack records no spend.** The stub engine writes no `llm_calls` rows, so the total stays at $0 and 0 calls. A
   stub run therefore proves the path and says nothing about the cap. On a scripted run a total of $0 is accepted. On a paid
   run, three reads in which new calls appear with the total still at $0 stop the run, because its spend can't be trusted.
+
+## Answer card format
+
+The answer card (TEAG-1522) shows a data answer with one headline number as a number tile. The model declares the tile in
+its `sources` trailer, `app/chat/answer_card.py` parses it, and `scripts/eval/card_format.py` measures it:
+
+```text
+kpi: Net revenue | 4.2M EUR | ↑ 6% vs Q2
+period: Q3 2026
+compare: Q2 2026
+filter: without intercompany | origin: judgment
+```
+
+A case with a `figure:` is a number case. `tests/fixtures/eval/outfitters/heldout/cards.yaml` holds eight: three rating and
+discount lookups from the regression set and five counts. As `--targets` in the comparison tier they run next to the whole
+regression set, whose cases have no figure and serve as the answers that must not get a card. When any case has a figure,
+`result.json` and `summary.md` carry a `card_format` block per arm:
+
+| Field | What it counts |
+|---|---|
+| `compliance` | Number answers whose trailer parses into a card with `kpi` and `period`, and whose `kpi` value is in the first sentence |
+| `figure_match` | Number answers whose `kpi` value is the case's `figure` |
+| `wrong_card` | Answers to cases without a figure that still carry a card |
+| `pass_rate`, `number_pass_rate` | The grader's pass rate over all answers and over number answers |
+| `correctness_kept` | Whether the candidate's pass rate is no more than the lock's `regression_drop` below the baseline's |
+
+The visible length stays measured by the answer-length line, which leaves the `sources` trailer out, so the card lines never
+count as prose.
+
+```bash
+.venv/bin/python -m scripts.eval.run_eval check --tier comparison --kind workspace_prompt --candidate <card section>.md \
+  --targets tests/fixtures/eval/outfitters/heldout/cards.yaml --lock tests/fixtures/eval/outfitters/protocol.lock \
+  --provider anthropic --api-key-env ANTHROPIC_API_KEY --max-usd <cap> --out <dir>
+```
