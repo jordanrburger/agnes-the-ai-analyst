@@ -43,7 +43,9 @@ Two rules hold for every agent:
 {{ brand }} itself is the ordinary chat: every conversation starts with it, it
 uses everything you can reach, and it cannot be deleted. It is not listed on
 [Agents](/agents), which shows only the agents you build and the ones shared
-with you. In the chat's agent picker it comes first, above **Your agents**.
+with you, unless your administrator has switched on the simple agents list
+(see [The simple agents list](#the-simple-agents-list)). In the chat's agent
+picker it comes first, above **Your agents**.
 
 With no agents yet, [Agents](/agents) explains what they are. Describe a job
 in a sentence and **Build it** opens the builder with your sentence ready
@@ -64,7 +66,9 @@ or pick a template. Templates are grouped as **From your team**, **Yours** and
 were made from it. Selecting one shows what you get (its role and
 instructions) and what you still choose (the data, files and connections it
 can use, and when it runs); **Use template** creates your own agent from it.
-**Start blank** sets one up from scratch. You get a copy: later changes to the
+**Start blank** sets one up from scratch. With the simple agents list on,
+**+** asks only for a name instead, and **Start from a template** there opens
+this window. You get a copy: later changes to the
 template don't change your agent. Nothing is saved until you choose **Save
 draft** or **Mark ready**, preview it, or send the builder a message, so
 leaving before then keeps nothing and asks nothing unless you typed something.
@@ -570,7 +574,8 @@ or `--each-person <connection>`.
 ## The simple agents list
 
 Where your administrator has switched on the simple agents list, the list on
-[Agents](/agents) starts with Agnes. Opening her shows your one lasting
+[Agents](/agents) starts with Agnes, on her own above the others with a star
+on her picture, because she is your default agent. Opening her shows your one lasting
 conversation with her in the middle of the page; it stays there and never
 shows among **Chats**. Below her are your other agents in one list, the most
 recently active first: an agent that just received work, such as a handoff,
@@ -579,7 +584,8 @@ only when it needs you: a question, a failed run or one running too long.
 **Rename** and **Delete** are in the **⋯** menu on each of your own agents.
 **+** asks for a name, and Enter creates the agent and opens its chat; with
 no name it gets one. **Start from a template** there opens the templates. A
-search box appears once you have more than six agents.
+search box appears once you have more than six agents. The list shows no hint
+about **Admin → Agents** to admins.
 
 ## The compact agent panel
 

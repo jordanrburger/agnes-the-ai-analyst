@@ -82,6 +82,7 @@ import {
   matchesAgent,
   needsYou,
   orderAgents,
+  searchText,
   toAgentView,
   type AgentGrouping,
   type AgentIndexRow,
@@ -109,6 +110,7 @@ import {
   type OverflowMenuItem,
 } from '../../patterns'
 import { applyFacets } from '../../patterns/facets'
+import { matchesAllTerms } from '../../patterns/quickFilter'
 import { humanError } from '../../api/errorMessages'
 
 type AgentsSearch = {
@@ -231,10 +233,12 @@ function AgentsRoute() {
   const paintGate = usePaintGate()
   const index = useQuery({ queryKey: QUERY_KEY, queryFn: client.index })
   const scheduleClient = useMemo(() => agentSchedulesApi(api), [api])
+  const simpleListPolling = bootstrap.switches?.simple_agents_list ? 30_000 : false
   const ownerSchedules = useQuery({
     queryKey: SCHEDULES_KEY,
     queryFn: scheduleClient.list,
     enabled: paintGate,
+    refetchInterval: simpleListPolling,
   })
   const templateQuery = useQuery({
     queryKey: ['agent-templates'],
@@ -372,9 +376,13 @@ function AgentsRoute() {
   const agnesPending = simpleList && conversations === undefined
   const runActivity = useMemo(
     () =>
-      new Map(
-        [...schedulesByAgent].flatMap(([agentId, rows]) =>
-          rows.flatMap((row) => (row.last_run_at ? [[agentId, row.last_run_at] as const] : [])),
+      latestActivity(
+        ...[...schedulesByAgent].flatMap(([agentId, rows]) =>
+          rows.flatMap((row) =>
+            [row.last_run_at, row.last_run?.started_at, row.last_run?.finished_at].flatMap((at) =>
+              at ? [new Map([[agentId, at]])] : [],
+            ),
+          ),
         ),
       ),
     [schedulesByAgent],
@@ -951,13 +959,17 @@ function AgentsRoute() {
   const listOrder = useMemo(
     () =>
       simpleList
-        ? simpleRows.filter((a) => agnesHere || !a.is_default)
+        ? simpleRows.filter(
+            (a) =>
+              (agnesHere || !a.is_default) &&
+              (a.is_default || matchesAllTerms(searchText(a, brand), search.q ?? '')),
+          )
         : view === 'scheduled'
           ? [...nextRuns.active.map((item) => item.agent), ...nextRuns.paused]
           : groups
             ? groups.flatMap((g) => g.rows)
             : arranged,
-    [simpleList, simpleRows, agnesHere, view, nextRuns, groups, arranged],
+    [simpleList, simpleRows, agnesHere, brand, search.q, view, nextRuns, groups, arranged],
   )
   const listEmpty =
     listState !== 'ready' ||
@@ -993,7 +1005,8 @@ function AgentsRoute() {
         ? 'You can build agents here, but not chat with them yet. Ask an admin for chat access.'
         : 'Web chat is off on this instance, so agents can be built but not chatted with here.'
       : null
-  const adminHint = Boolean(index.data?.is_admin) && !adminHintHidden && (agents ?? []).length > 0
+  const adminHint =
+    !simpleList && Boolean(index.data?.is_admin) && !adminHintHidden && (agents ?? []).length > 0
   const agentsNext = bootstrap.switches?.agents_inbox_next ?? false
   const recentRuns = useRecentRuns(api, agentsNext && paintGate && view !== 'templates')
   const today =
@@ -1490,6 +1503,7 @@ function AgentsRoute() {
       ) : (
         <SplitView
           resizableAside={agentsNext && !compactPanel}
+          listWidth={simpleList ? 'narrow' : undefined}
           list={list}
           pane={
             templatesView

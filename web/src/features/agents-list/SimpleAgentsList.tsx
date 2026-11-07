@@ -3,13 +3,13 @@ import { PlusIcon } from '@keboola/design/icons'
 import type { ReactNode } from 'react'
 import { StateView, type OverflowMenuItem } from '../../patterns'
 import { ListPaneHeader } from '../../patterns/ListPaneHeader'
-import { QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
+import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
 import { PHONE_QUERY, useNarrow } from '../../patterns/useNarrow'
 import { onListKeys } from './AgentRow'
 import { AgnesRow } from './AgnesRow'
 import { NoMatches } from './NoMatches'
 import { SimpleAgentRow } from './SimpleAgentRow'
-import { matchesAgent, type AgentIndexRow } from './model'
+import { searchText, type AgentIndexRow } from './model'
 
 export interface SimpleAgentsListProps {
   brand: string
@@ -47,8 +47,10 @@ export function SimpleAgentsList({
   onRenameDone,
 }: SimpleAgentsListProps) {
   const phone = useNarrow(PHONE_QUERY)
-  const searchable = agents.length > QUICK_FILTER_THRESHOLD
-  const shown = searchable ? agents.filter((a) => matchesAgent(a, term, brand)) : agents
+  const searchable = agents.length > QUICK_FILTER_THRESHOLD || term.trim() !== ''
+  const shown = searchable
+    ? agents.filter((a) => matchesAllTerms(searchText(a, brand), term))
+    : agents
   const newAgent = (
     <Button type="button" variant="secondary" onClick={onNew}>
       New agent

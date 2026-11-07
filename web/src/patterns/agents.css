@@ -128,9 +128,31 @@
 }
 
 .agents-simple > .agents-simple__agnes {
-  margin: 0 0 8px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--ds-border);
+  margin: 2px 0 10px;
+}
+
+.agents-simple__agnes-face {
+  position: relative;
+  display: inline-flex;
+}
+
+.agents-simple__agnes-badge {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  display: flex;
+  width: 26px;
+  height: 26px;
+  align-items: center;
+  justify-content: center;
+  border: 3px solid var(--ds-surface);
+  border-radius: 50%;
+  background: var(--ds-accent-warn-icon);
+  color: var(--ds-surface);
+}
+
+.agents-simple__agnes-badge svg {
+  fill: currentColor;
 }
 
 .agents-simple__rename {

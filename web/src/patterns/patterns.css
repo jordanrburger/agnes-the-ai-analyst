@@ -6972,6 +6972,36 @@ button.resource-chip:active {
   outline-offset: -2px;
 }
 
+.list-row[data-size='hero'] {
+  border-radius: var(--ds-radius-lg);
+}
+
+.list-row[data-size='hero'] .list-row__main {
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 14px 8px 12px;
+  text-align: center;
+}
+
+.list-row[data-size='hero'] .list-row__text {
+  align-items: center;
+  width: 100%;
+}
+
+.list-row[data-size='hero'] .list-row__title {
+  margin-top: 4px;
+  font-size: var(--fs-15, 15px);
+  font-weight: var(--fw-700, 700);
+  line-height: 20px;
+}
+
+.list-row[data-size='hero'] .list-row__sub {
+  color: var(--ds-text-muted);
+  font-size: var(--fs-12, 12px);
+  line-height: 16px;
+}
+
 .list-row__mark {
   display: flex;
   flex: none;

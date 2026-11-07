@@ -1,3 +1,4 @@
+import { StarIcon } from '@keboola/design/icons'
 import type { MouseEvent } from 'react'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { ListRow } from '../../patterns/ListRow'
@@ -25,19 +26,24 @@ export function AgnesRow({
     <div className="agents-simple__agnes">
       <ListRow
         href={agentListHref(agent.id)}
-        size="large"
-        strong
+        size="hero"
         selected={open}
         data-agent-row={agent.id}
         mark={
-          <AgentAvatar
-            seed={agent.id}
-            kind="default"
-            size={40}
-            state={faceState(agentStatus(agent))}
-          />
+          <span className="agents-simple__agnes-face">
+            <AgentAvatar
+              seed={agent.id}
+              kind="default"
+              size={76}
+              state={faceState(agentStatus(agent))}
+            />
+            <span className="agents-simple__agnes-badge" aria-hidden>
+              <StarIcon size={12} />
+            </span>
+          </span>
         }
         title={brand}
+        sub="Your default agent"
         trailing={mark ? <StatusMark tone={mark.tone} label={mark.label} compact /> : undefined}
         onClick={(e: MouseEvent<HTMLAnchorElement>) => {
           if (!plainClick(e)) return
