@@ -103,6 +103,7 @@ import { ConversationFilesPanel, FilesPanelButton } from './ConversationFiles'
 import type { ConversationArtifact } from './model'
 import { SessionFilesPanel } from './SessionFilesPanel'
 import { StarterList } from './StarterList'
+import { AgentFirstPrompts } from './AgentFirstPrompts'
 import { starterAction, type Starter } from './starters'
 import { designerStarters } from './designerStarters'
 import { DesignerLanding } from './DesignerLanding'
@@ -176,6 +177,7 @@ export interface ChatPageProps {
   sendWhileAnswering?: boolean
   voice: Bootstrap['voice']
   agentPanel: boolean
+  agentFirstPrompts?: boolean
   onCreated: (chatId: string) => void
   onOpen: (chatId: string) => void
   onClearLink: () => void
@@ -272,6 +274,7 @@ export const ChatPage = ({
   sendWhileAnswering = false,
   voice,
   agentPanel,
+  agentFirstPrompts = false,
   onCreated,
   onOpen,
   onClearLink,
@@ -882,6 +885,8 @@ export const ChatPage = ({
     runCards.views.length > 0
   const mode = landingMode({ workflow, embeddedAgent, started })
   const showLanding = mode !== 'none'
+  const firstPromptsAgent =
+    agentFirstPrompts && embeddedAgent !== null && !started && !showLanding ? embeddedProfile : null
 
   const lookingForMain = usePaneMainConversation({
     client,
@@ -1641,6 +1646,17 @@ export const ChatPage = ({
                   />
                 ))
               }
+            />
+          </div>
+        ) : firstPromptsAgent ? (
+          <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-y-auto">
+            <AgentFirstPrompts
+              agentId={firstPromptsAgent.id}
+              intro={firstPromptsAgent.greeting?.trim() || firstPromptsAgent.role?.trim() || null}
+              row={landing.view.starters}
+              loading={landing.view.loading}
+              disabled={readOnly || paused}
+              onPick={pickStarter}
             />
           </div>
         ) : (

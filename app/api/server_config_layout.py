@@ -3921,6 +3921,15 @@ FIELDS: dict[str, _Field] = {
         "stays on the agent's schedules and in admin. Off by default.",
         "control": "toggle",
     },
+    "features.agent_first_prompts": {
+        "label": "First prompts for a new agent chat",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "An agent with no conversation yet shows its greeting and suggested first prompts instead of an "
+        "empty page. Off by default.",
+        "control": "toggle",
+    },
     "features.short_answers": {
         "label": "Shorter chat answers",
         "area": "chat",

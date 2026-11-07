@@ -261,6 +261,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="agent_first_prompts",
+        purpose="rollout",
+        issue=0,
+        introduced="2026-11-07",
+        config_keys=("features", "agent_first_prompts"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "An agent you have not talked to yet opens with its greeting (or one line on what it does) and "
+            "suggested first prompts from the data it reaches, instead of an empty page. Off: the empty page. "
+            "Read on every page load."
+        ),
+    ),
+    Switch(
         name="short_answers",
         purpose="rollout",
         issue=6725,
