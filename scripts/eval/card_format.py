@@ -13,7 +13,7 @@ _TRAILER = re.compile(r"```(?:next_actions|sources)\b.*?(?:```|\Z)", re.DOTALL |
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=\S)")
 _HEADING = re.compile(r"^\s*#{1,6}\s")
 _MARKDOWN = re.compile(r"[*_`>]")
-_LINK = re.compile(r"\[([^\]\n]*)\]\([^)\n]*\)")
+_LINK = re.compile(r"\[([^\]\n]*)\]\((?:[^()\n]|\([^()\n]*\))*\)")
 _LIST_MARKER = re.compile(r"^\s*(?:\d+[.)]|[-*+•])\s+")
 _QUANTITY = re.compile(
     r"(?<![\w.,])([-+−]?)[$€£¥]?(\d[\d,]*(?:\.\d+)?)\s?(thousand|million|billion|bn|k|m|b)?\b", re.IGNORECASE
