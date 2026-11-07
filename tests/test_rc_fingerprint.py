@@ -190,9 +190,15 @@ def test_compare_sees_a_configured_setting_the_section_projection_leaves_out(tmp
 
     refresh = "data_apps.credential_refresh_days"
     base = capture(
-        "a", row(refresh, 30), row("data_apps.home", True, "default"), row("data_apps.query_cache_seconds", 1)
+        "a",
+        row(refresh, 30),
+        row("data_apps.home", True, "default"),
+        row("data_apps.query_cache_seconds", 1),
+        row("data_apps.project_id", "one"),
+        row("data_apps.targets", {"x": [{"project_id": "one", "size": 1}]}),
     )
-    assert "data_apps.signing_key" not in json.loads(base.read_text())["settings"]
+    captured = json.loads(base.read_text())["settings"]
+    assert "data_apps.signing_key" not in captured and "data_apps.project_id" not in captured
     same = capture(
         "b",
         row(refresh, 30),
@@ -200,9 +206,11 @@ def test_compare_sees_a_configured_setting_the_section_projection_leaves_out(tmp
         row("data_apps.query_cache_seconds", 2),
         row("data_apps.only_new", 1),
         row("data_apps.project_id", "two"),
-        row("data_apps.targets", {"x": {"project_id": "two", "size": 1}}),
+        row("data_apps.targets", {"x": [{"project_id": "two", "size": 1}]}),
     )
     assert fp.main(["compare", str(base), str(same)]) == fp.EXIT_EQUAL
+    resized = capture("e", row(refresh, 30), row("data_apps.targets", {"x": [{"project_id": "one", "size": 2}]}))
+    assert fp.main(["compare", str(base), str(resized)]) == fp.EXIT_DIFFERENT
     assert fp.main(["compare", str(base), str(capture("c", row(refresh, 7)))]) == fp.EXIT_DIFFERENT
     assert fp.main(["compare", str(base), str(capture("d", row(refresh, 14, "default")))]) == fp.EXIT_DIFFERENT
     assert "differs: setting.data_apps.credential_refresh_days" in capsys.readouterr().out
