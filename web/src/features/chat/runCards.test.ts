@@ -64,13 +64,14 @@ describe('groupRuns', () => {
     ])
   })
 
-  it('classifies stopped, fixed and finished runs', () => {
+  it('classifies stopped, fixed, finished and waiting runs', () => {
     const entries = groupRuns([
       run('1', { status: 'cancelled' }),
       run('2', { status: 'failed', superseded_by_run_id: '3' }),
       run('3', { report_kind: null }),
+      run('4', { end_reason: 'task_waiting' }),
     ])
-    expect(entries.map((e) => e.type)).toEqual(['stopped', 'fixed', 'finished'])
+    expect(entries.map((e) => e.type)).toEqual(['stopped', 'fixed', 'finished', 'waiting'])
   })
 })
 

@@ -72301,6 +72301,8 @@ export interface components {
              * @default false
              */
             cancel_requested: boolean;
+            /** End Reason */
+            end_reason?: string | null;
             error?: components["schemas"]["RunCardError"] | null;
             /** Files */
             files: components["schemas"]["RunCardFile"][];

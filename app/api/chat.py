@@ -877,6 +877,7 @@ class RunCard(BaseModel):
     status: str
     live: bool
     report_kind: str | None = None
+    end_reason: str | None = None
     headline: str | None = None
     summary: str | None = None
     body: str | None = None
@@ -997,6 +998,21 @@ def _run_task_links(run_ids: list[str]) -> dict[str, dict]:
         return {}
 
 
+def _with_task_waits(rows: list[dict]) -> list[dict]:
+    from src.agent_runs import TASK_STILL_WAITING, yielded_to_wait
+    from src.repositories import agent_tasks_repo
+
+    waited = [str(row["id"]) for row in rows if yielded_to_wait(row)]
+    if not waited:
+        return rows
+    try:
+        waiting = agent_tasks_repo().still_waiting_runs(waited)
+    except Exception:
+        logger.warning("run cards: could not read which waiting tasks still wait", exc_info=True)
+        return rows
+    return [{**row, TASK_STILL_WAITING: str(row["id"]) in waiting} if str(row["id"]) in waited else row for row in rows]
+
+
 def _agent_run_cards(
     agent: dict, rows: list[dict], user: dict, *, detail_limit: int = RUN_CARD_DETAIL_LIMIT
 ) -> list[dict]:
@@ -1038,7 +1054,7 @@ def _agent_run_cards(
     background_updates = update_receipts_for_runs([row["id"] for row in rows], agent["id"], user["email"])
     task_links = _run_task_links([row["id"] for row in rows])
     items: list[dict] = []
-    for row in rows:
+    for row in _with_task_waits(rows):
         ref = row.get("trigger_ref")
         if ref and ref not in names:
             schedule = schedules.get(ref)

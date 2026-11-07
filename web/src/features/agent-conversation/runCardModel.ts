@@ -69,6 +69,7 @@ export type RunCardType =
   | 'failed'
   | 'fixed'
   | 'stopped'
+  | 'waiting'
   | 'quiet'
   | 'live'
 

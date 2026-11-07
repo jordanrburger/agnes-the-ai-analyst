@@ -1,6 +1,7 @@
 import type { components } from '../../api/schema'
 import type { RunCardItem, RunCardType } from '../agent-conversation/runCardModel'
 import type { ChatMessage, TranscriptItem } from './model'
+import { TASK_WAITING_END } from '../../patterns/statusWords'
 
 export type RunRow = components['schemas']['RunCard']
 
@@ -33,6 +34,7 @@ const sameError = (a: RunRow, b: RunRow): boolean =>
 export const entryType = (item: RunRow): RunCardType => {
   if (item.live) return 'live'
   if (item.status === 'cancelled') return 'stopped'
+  if (item.status === 'succeeded' && item.end_reason === TASK_WAITING_END) return 'waiting'
   if (item.status === 'failed' && item.superseded_by_run_id) return 'fixed'
   if (!item.report_kind && item.status === 'succeeded') return 'finished'
   if (item.report_kind === 'none' || !item.report_kind) {

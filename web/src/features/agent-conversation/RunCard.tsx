@@ -341,6 +341,19 @@ function Stopped({ card }: { card: RunCardData }) {
   )
 }
 
+function Waiting({ card }: { card: RunCardData }) {
+  const item = card.items[0]!
+  const name = item.schedule_name ? ` · ${item.schedule_name}` : ''
+  return (
+    <Line kind="waiting">
+      <span>
+        <StatusMark tone="waiting" bare />
+        {` ${STATUS_WORDS.waiting}${name} · ${whenText(item, card.now)}`}
+      </span>
+    </Line>
+  )
+}
+
 function startedPhrase(item: RunCardItem, now: number): string {
   const at = whenText(item, now)
   return /^\d/.test(at) ? `at ${at}` : at.replace(/^Yesterday/, 'yesterday')
@@ -452,6 +465,8 @@ function RunCardBody({
       return <Fixed card={card} />
     case 'stopped':
       return <Stopped card={card} />
+    case 'waiting':
+      return <Waiting card={card} />
     case 'live':
       return <Live card={card} on={on} />
     default:

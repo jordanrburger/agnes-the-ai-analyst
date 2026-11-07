@@ -231,10 +231,14 @@ function AgentsRoute() {
   const landingHeld = useRef(false)
 
   const paintGate = usePaintGate()
-  const index = useQuery({ queryKey: QUERY_KEY, queryFn: client.index })
+  const simpleListPolling = bootstrap.switches?.simple_agents_list ? 30_000 : false
+  const index = useQuery({
+    queryKey: QUERY_KEY,
+    queryFn: client.index,
+    refetchInterval: simpleListPolling,
+  })
   const { refetch: refetchIndex } = index
   const scheduleClient = useMemo(() => agentSchedulesApi(api), [api])
-  const simpleListPolling = bootstrap.switches?.simple_agents_list ? 30_000 : false
   const ownerSchedules = useQuery({
     queryKey: SCHEDULES_KEY,
     queryFn: scheduleClient.list,
