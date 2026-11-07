@@ -4,6 +4,8 @@ import { artifactsFiltersApi } from '../artifacts-filters/api'
 
 export type ActionPreview = components['schemas']['ActionPreview']
 export type ActionPreviewRef = components['schemas']['ActionPreviewRef']
+export type ShareState = components['schemas']['ShareStateResponse']
+export type SetShares = components['schemas']['SetSharesRequest']
 
 export type EmbedCode =
   | { ok: true; code: string | null }
@@ -65,6 +67,20 @@ export const artifactsApi = (api: ApiClient) => {
       return { ok: true, code: typeof code === 'string' && code ? code : null }
     },
     trash: (id: string): Promise<void> => shared.trash(id),
+    shares: async (id: string): Promise<ShareState> => {
+      const { data, error, response } = await api.GET('/api/sharing/{resource_type}/{resource_id}', {
+        params: { path: { resource_type: 'artifact', resource_id: id } },
+      })
+      if (!response.ok || data === undefined) throw failure(response, error)
+      return data
+    },
+    setShares: async (id: string, body: SetShares): Promise<void> => {
+      const { error, response } = await api.PUT('/api/sharing/{resource_type}/{resource_id}', {
+        params: { path: { resource_type: 'artifact', resource_id: id } },
+        body,
+      })
+      if (!response.ok) throw failure(response, error)
+    },
     restore: async (id: string): Promise<void> => {
       await shared.restore(id)
     },

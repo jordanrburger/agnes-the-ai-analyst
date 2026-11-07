@@ -541,3 +541,39 @@ def test_only_everything_or_the_owners_pre_approval_answers_an_unattended_card(
         ]
 
     asyncio.run(_run())
+
+
+@pytest.mark.parametrize(
+    "switch,said,arguments,allowed",
+    [
+        (True, "share this report with Pavel", {"users": ["pavel.d@x.com"]}, True),
+        (True, "give the sales group edit access", {"group_id": "g_sales", "level": "manage"}, True),
+        (True, "share it with my team", {"users": ["pavel.d@x.com"]}, False),
+        (True, "share it with everyone", {"group_id": "Everyone"}, False),
+        (False, "share this report with Pavel", {"users": ["pavel.d@x.com"]}, False),
+    ],
+    ids=[
+        "a-person-the-message-names",
+        "a-group-the-message-names",
+        "someone-the-message-does-not-name-asks",
+        "sharing-with-everyone-asks",
+        "switch-off-asks",
+    ],
+)
+def test_a_share_the_person_asked_for_skips_the_card(
+    manager, approvals, levels, monkeypatch, switch, said, arguments, allowed
+):
+    from app.chat import share_request
+
+    monkeypatch.setattr(share_request, "enabled", lambda: switch)
+    monkeypatch.setattr(share_request, "_turn_text", lambda email, session_id, agent_id: said)
+    monkeypatch.setattr(share_request, "_user_labels", lambda email: [email, "Pavel Doležal"])
+    monkeypatch.setattr(share_request, "_group_labels", lambda ref: [ref, "Sales"])
+    frame = {"tool": "mcp__agnes__artifact_share", "arguments": {"artifact_id": "a1", **arguments}}
+
+    async def _run():
+        live = await _web_live(manager)
+        await _pump_one_frame(manager, live, _mcp_approval_frame(**frame), expect_decision=allowed)
+        assert _approval_decisions_written(live.handle) == (_ALLOWED if allowed else [])
+
+    asyncio.run(_run())

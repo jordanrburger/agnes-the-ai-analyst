@@ -2439,6 +2439,24 @@ def _resolve_share_group_ids(names: list[str], available: list[dict]) -> list[st
     return resolve_share_group_ids(names, available)
 
 
+def _with_share_undo(
+    artifact_id: str,
+    before: dict,
+    after: dict,
+    group_id: str | None,
+    users: list[str] | None,
+    available: list[dict],
+) -> dict:
+    from app.artifacts.share_undo import share_undo
+    from app.chat.share_request import enabled
+
+    if not enabled() or not isinstance(after, dict):
+        return after
+    names = {str(g["id"]): str(g["name"]) for g in available if g.get("id") and g.get("name")}
+    groups = [group_id] if group_id and group_id != "everyone" else []
+    return {**after, "undo": share_undo(artifact_id, before, after, groups, users or [], names)}
+
+
 def _share_state_dict(state: dict, available: list[dict]) -> dict:
     names_by_id = {g["id"]: g["name"] for g in available}
     group_ids = state.get("group_ids") or []
@@ -14090,20 +14108,24 @@ def register_foundation_tools(
 
         Args:
             artifact_id: The artifact's id, share id, or reader link.
-            group_id:       A group id or name (case-insensitive) — see the
-                             groups a caller may share into via the web
-                             Share dialog, or an id you already have.
+            group_id:       A group id or name (case-insensitive) — the
+                             groups a caller may share into are the
+                             ``available_groups`` of ``artifact_share_get``.
             level:          ``"read"``/``"reader"`` (default) |
                              ``"contribute"``/``"commenter"`` |
                              ``"manage"``/``"editor"`` — applies to
                              ``group_id`` and every email in ``users``.
             users:          Emails to grant direct access to, at ``level``.
-                             Each must resolve to an active human user.
+                             Each must resolve to an active human user;
+                             for a person named without an email, find
+                             it with ``colleagues_find`` first.
                              At least one of ``group_id``/``users`` is
                              required.
 
         Returns ``{"resource_type", "resource_id", "visibility",
-        "group_ids", "pending_group_ids", "levels", "users"}``. Mirrors
+        "group_ids", "pending_group_ids", "levels", "users"}``, plus
+        ``undo`` (each group and person this call changed, with its level
+        before and after) where the chat offers an Undo. Mirrors
         ``PUT /api/sharing/artifact/{id}`` and ``agnes artifact share``.
         """
         from app.artifacts.access import normalize_level
@@ -14115,6 +14137,7 @@ def register_foundation_tools(
             raise ValueError("group_id or users is required")
         artifact_id = await _artifact_id(artifact_id)
         resolved_group: str | None = None
+        available: list[dict] = []
         if group_id:
             available = await _fetch_share_groups()
             resolved_group = _resolve_share_group_ids([group_id], available)[0]
@@ -14152,7 +14175,8 @@ def register_foundation_tools(
                 timeout=30,
             )
             _raise_for_status_with_detail(r)
-            return r.json()
+            result = r.json()
+        return _with_share_undo(artifact_id, state, result, resolved_group, users, available)
 
     # -----------------------------------------------------------------
     # Live data, readership and webhooks (wave 2, spec 2026-09-22) — see
@@ -16590,7 +16614,9 @@ def register_foundation_tools(
                 for u in (state.get("users") or [])
                 if u.get("email") and u["email"].lower() not in remove_set
             ]
-        return await _artifact_call("put", f"/api/sharing/artifact/{_path_segment(artifact_id)}", json=body)
+        result = await _artifact_call("put", f"/api/sharing/artifact/{_path_segment(artifact_id)}", json=body)
+        named = await _fetch_share_groups() if resolved and resolved != "everyone" else []
+        return _with_share_undo(artifact_id, state, result, resolved, users, named)
 
     @tool(read_only=False, idempotent=True, title="Set Artifact Password")
     async def artifact_password(artifact_id: str, password: str | None = None, clear: bool = False) -> dict:

@@ -40,6 +40,7 @@ from app.chat import (
     routing,
     runner,
     runtime_handoff,
+    share_request,
     turn_record,
 )
 from app.chat.action_mode import (
@@ -10977,15 +10978,17 @@ class ChatManager:
             return False
         if not request_id or live.handle is None or frame.get("plan"):
             return False
-        if is_artifact_profile(live.profile):
-            return False
         if is_designer_session(live) and not await self._designer_still_allowed(live):
+            return False
+        grant_key = await self._requested_share_grant(live, frame)
+        if grant_key is None and is_artifact_profile(live.profile):
             return False
         engine = self._is_kai_session(live) is True
         api = live.surface == Surface.API.value
-        grant_key = (None if api else await self._private_artifact_grant(live, frame, engine)) or (
-            await self._live_level_grant(live, frame, engine)
-        )
+        if grant_key is None:
+            grant_key = (None if api else await self._private_artifact_grant(live, frame, engine)) or (
+                await self._live_level_grant(live, frame, engine)
+            )
         if grant_key is None:
             return False
         live.prompt_free_approvals.add(request_id)
@@ -11003,6 +11006,19 @@ class ChatManager:
             },
         )
         return True
+
+    async def _requested_share_grant(self, live: LiveSession, frame: dict) -> str | None:
+        if live.surface == Surface.API.value:
+            return None
+        actor = self._level_actor(live)
+        arguments = approval_level.frame_arguments(frame)
+        try:
+            return await asyncio.to_thread(
+                share_request.grant, frame.get("tool"), arguments, actor, live.chat_id, live.agent_id
+            )
+        except Exception:
+            logger.warning("requested share check failed for session %s", live.chat_id, exc_info=True)
+            return None
 
     async def _private_artifact_grant(self, live: LiveSession, frame: dict, engine: bool) -> str | None:
         tool = approval_preview.bare_tool_name(frame.get("tool"), engine=engine)
