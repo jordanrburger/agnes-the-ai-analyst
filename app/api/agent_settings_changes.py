@@ -388,6 +388,8 @@ def _change_rows(values: dict[str, Any], before: dict[str, Any], names: dict[str
             continue
         elif field == "surfaces":
             row["before"], row["after"] = _surfaces_shown(old), _surfaces_shown(new)
+        elif field == "sign_in_modes":
+            row["before"], row["after"] = _sign_ins_shown(old), _sign_ins_shown(new)
         elif field == "check_before":
             row["before"] = CHECK_BEFORE.get(old or "")
             row["after"] = CHECK_BEFORE[new]
@@ -441,6 +443,10 @@ def _setting_rows(field: str, old: Any, new: Any) -> list[dict[str, Any]]:
         for part, label in setting.parts.items()
         if old.get(part) != new.get(part)
     ]
+
+
+def _sign_ins_shown(value: Any) -> str | None:
+    return "; ".join(f"{_connection_name(sid)}: {mode}" for sid, mode in (value or {}).items()) or None
 
 
 def _surfaces_shown(value: Any) -> str:
