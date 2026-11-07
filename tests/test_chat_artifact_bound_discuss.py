@@ -921,7 +921,7 @@ def test_the_approval_frame_says_whether_allow_for_session_is_offered(manager, p
         ws = FakeWS()
         live = _attach_fake_live_with_fake_handle(manager, "chat_card", USER["email"], ws)
         live.profile = profile
-        await _pump_one_approval_request(manager, live)
+        await _pump_one_approval_request(manager, live, tool="mcp__agnes__admin_user_delete")
         (pending,) = live.pending_approvals.values()
         sent = [f for f in ws.sent if isinstance(f, dict) and f.get("type") == "approval_request"]
         assert sent, "the card reached the sink"
