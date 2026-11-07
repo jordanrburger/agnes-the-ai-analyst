@@ -51534,6 +51534,21 @@ export interface components {
             /** Version */
             version?: string | null;
         };
+        /** CurrentAgentSettingsOut */
+        CurrentAgentSettingsOut: {
+            /** Agent Id */
+            agent_id: string;
+            /** Agent Name */
+            agent_name?: string | null;
+            /** Choices */
+            choices: {
+                [key: string]: unknown;
+            };
+            /** Settings */
+            settings: {
+                [key: string]: unknown;
+            };
+        };
         /**
          * CurrentCallResponse
          * @description The caller's own call that is ringing or connected right now.
@@ -73310,6 +73325,34 @@ export interface components {
             reason: string;
             /** Title */
             title: string;
+        };
+        /** SecretCardOut */
+        SecretCardOut: {
+            /** Agent Id */
+            agent_id: string;
+            /** Agent Name */
+            agent_name?: string | null;
+            /** Agent Slug */
+            agent_slug: string;
+            /** Binding */
+            binding?: string | null;
+            /** Kind */
+            kind: string;
+            /** Label */
+            label: string;
+            /** Ref */
+            ref: string;
+            /**
+             * Stored
+             * @default false
+             */
+            stored: boolean;
+            /** Trigger Id */
+            trigger_id?: string | null;
+        };
+        /** SecretCardResponse */
+        SecretCardResponse: {
+            secret_card: components["schemas"]["SecretCardOut"];
         };
         /** SecretValueBody */
         SecretValueBody: {
@@ -148787,9 +148830,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["CurrentAgentSettingsOut"];
                 };
             };
             /** @description Not authenticated */
@@ -148838,9 +148879,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["SecretCardResponse"];
                 };
             };
             /** @description Not authenticated */

@@ -14,6 +14,29 @@ class SettingChangeOut(BaseModel):
     removed: list[str] | None = None
 
 
+class CurrentAgentSettingsOut(BaseModel):
+    agent_id: str
+    agent_name: str | None = None
+    settings: dict[str, Any]
+    choices: dict[str, Any]
+
+
+class SecretCardOut(BaseModel):
+    kind: str
+    agent_id: str
+    agent_slug: str
+    agent_name: str | None = None
+    ref: str
+    label: str
+    binding: str | None = None
+    trigger_id: str | None = None
+    stored: bool = False
+
+
+class SecretCardResponse(BaseModel):
+    secret_card: SecretCardOut
+
+
 class RevealedItem(BaseModel):
     label: str
     url: str | None = None

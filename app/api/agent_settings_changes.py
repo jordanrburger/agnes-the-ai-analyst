@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.agent_builder import PATCHABLE, _sanitize_patch
-from app.api.agent_settings_change_out import AgentSettingsChangeOut
+from app.api.agent_settings_change_out import AgentSettingsChangeOut, CurrentAgentSettingsOut, SecretCardResponse
 from app.api.agent_settings_fields import (
     SETTINGS,
     Ctx,
@@ -817,7 +817,7 @@ def _choices_for(agent: dict[str, Any], owner_id: str, request: Request) -> dict
     }
 
 
-@router.get("/current")
+@router.get("/current", response_model=CurrentAgentSettingsOut)
 def current_agent_settings(
     request: Request,
     agent_id: str = "",
@@ -870,7 +870,7 @@ def _secret_target(agent: dict[str, Any], kind: str, ref: str) -> dict[str, Any]
     return {"label": "Agent token", "stored": False}
 
 
-@router.get("/secret-card")
+@router.get("/secret-card", response_model=SecretCardResponse)
 def secret_card(
     kind: str,
     ref: str = "",
