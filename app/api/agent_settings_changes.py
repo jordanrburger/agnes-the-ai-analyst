@@ -352,6 +352,8 @@ def _change_rows(values: dict[str, Any], before: dict[str, Any]) -> list[dict[st
         elif field in SETTINGS:
             rows.extend(_setting_rows(field, old, new))
             continue
+        elif field == "surfaces":
+            row["before"], row["after"] = _surfaces_shown(old), _surfaces_shown(new)
         elif field == "check_before":
             row["before"] = CHECK_BEFORE.get(old or "")
             row["after"] = CHECK_BEFORE[new]
@@ -405,6 +407,10 @@ def _setting_rows(field: str, old: Any, new: Any) -> list[dict[str, Any]]:
         for part, label in setting.parts.items()
         if old.get(part) != new.get(part)
     ]
+
+
+def _surfaces_shown(value: Any) -> str:
+    return ", ".join(name for name, on in (value or {}).items() if on) or "nowhere"
 
 
 def _shown(value: Any) -> Any:
