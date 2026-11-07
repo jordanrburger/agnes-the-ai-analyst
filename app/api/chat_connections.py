@@ -247,9 +247,9 @@ def decide_connection_access_request(
     user: dict = Depends(require_admin_not_agent_token),
 ) -> dict[str, Any]:
     """Approve or decline a connection access request. The first decision wins. Approve adds the person to the
-    group `Connection: <name> (<source id>)`, which holds only this connection's grants, copied from the smallest group that has
-    it (`409 no_group_grants_access` when no group does, and the request stays pending; give a group access in
-    MCP sources first). The person gets an Inbox notice that links back to their chat. `404` when missing or already decided."""
+    group `Connection: <name> (<source id>)` and that group to the source's member access, so they get exactly
+    what member access gives and an admin removes it there. `409 member_access_required` when the source has no
+    member access or no enabled tools; the request then stays pending. The person gets an Inbox notice that links back to their chat. `404` when missing or already decided."""
     _require_available()
     repo = connection_access_requests_repo()
     pending = repo.get(request_id)
@@ -265,10 +265,20 @@ def decide_connection_access_request(
         raise _err("connection_access_request_not_found", 404)
     group = None
     if status == "approved" and not offers.grants_access(pending["source_id"], requester):
-        group = offers.grant_through_group(source, requester, str(user["id"]))
+        try:
+            group = offers.grant_through_member_access(source, requester, str(user["id"]))
+        except Exception:
+            repo.reopen(request_id, str(user["id"]))
+            raise
         if group is None:
             repo.reopen(request_id, str(user["id"]))
-            raise _err("no_group_grants_access", 409)
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "member_access_required",
+                    "message": "Turn on member access for this connection in MCP sources, then approve again.",
+                },
+            )
         repo.record_group(request_id, group["id"])
         decided = {**decided, "granted_group_id": group["id"]}
     log_safe(

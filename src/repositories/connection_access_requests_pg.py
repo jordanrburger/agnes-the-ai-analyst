@@ -115,3 +115,15 @@ class ConnectionAccessRequestsPgRepository:
                 ),
                 {"id": request_id, "decided_by": decided_by},
             )
+
+    def granted_group_ids(self, source_id: str) -> list[str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    """SELECT granted_group_id FROM connection_access_requests
+                       WHERE source_id = :source_id AND status = 'approved' AND granted_group_id IS NOT NULL
+                       ORDER BY decided_at DESC"""
+                ),
+                {"source_id": source_id},
+            ).all()
+        return list(dict.fromkeys(str(row[0]) for row in rows))

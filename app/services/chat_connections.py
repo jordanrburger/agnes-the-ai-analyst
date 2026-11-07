@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
@@ -231,28 +230,6 @@ def _write_connection(agent_id: str, source_id: str, user_id: str, *, present: b
     log_safe(user_id=user_id, action="agent.update", resource=agent_id, params={"fields": ["connections"]})
 
 
-def _member_counts(group_ids: list[str]) -> dict[str, int]:
-    from src.repositories import user_group_members_repo
-
-    return user_group_members_repo().count_members_by_group(group_ids)
-
-
-def granting_groups(source_id: str, requester_id: str) -> list[dict[str, Any]]:
-    from app.services.mcp_member_access import get_member_access, member_access_group_ids
-    from src.repositories import tool_registry_repo, user_group_members_repo, user_groups_repo
-
-    candidates: set[str] = set()
-    for tool in tool_registry_repo().list_for_source(source_id):
-        candidates.update(tool_registry_repo().grants_for_tool(tool["tool_id"]))
-    if get_member_access(source_id) is not None:
-        candidates.update(member_access_group_ids(source_id))
-    candidates -= set(user_group_members_repo().list_groups_for_user(requester_id))
-    groups = [group for group in (user_groups_repo().get(gid) for gid in candidates) if group is not None]
-    groups = [group for group in groups if not (group.get("is_system") and group.get("name") == "Admin")]
-    counts = _member_counts([group["id"] for group in groups])
-    return sorted(groups, key=lambda group: (counts.get(group["id"], 0), str(group.get("name") or "")))
-
-
 def grants_access(source_id: str, user: dict[str, Any]) -> bool:
     from src.request_memo import clear
 
@@ -265,74 +242,58 @@ def connection_group_name(source: dict[str, Any]) -> str:
     return f"Connection: {display_name(source)} ({source['id']})"
 
 
-def _group_marker(source: dict[str, Any]) -> str:
-    return f"Created by connection access requests; gives its members only the MCP source {source['id']}."
+def approvable(source_id: str) -> bool:
+    from app.services.mcp_member_access import get_member_access
+    from src.repositories import tool_registry_repo
+    from src.repositories.tool_registry import PASSTHROUGH
+
+    if get_member_access(source_id) is None:
+        return False
+    tools = tool_registry_repo().list_for_source(source_id)
+    return any(tool.get("mode") == PASSTHROUGH and tool.get("enabled", True) for tool in tools)
 
 
 def _connection_group(source: dict[str, Any], actor_id: str) -> dict[str, Any] | None:
-    from src.repositories import user_groups_repo
+    from src.repositories import connection_access_requests_repo, user_groups_repo
 
     groups = user_groups_repo()
-    existing = groups.get_by_name(connection_group_name(source))
-    if existing is not None:
-        return existing if existing.get("description") == _group_marker(source) else None
-    return groups.create(name=connection_group_name(source), description=_group_marker(source), created_by=actor_id)
+    owned = connection_access_requests_repo().granted_group_ids(source["id"])
+    group = next((g for g in (groups.get(gid) for gid in owned) if g is not None), None)
+    if group is not None:
+        return group
+    if groups.get_by_name(connection_group_name(source)) is not None:
+        return None
+    return groups.create(
+        name=connection_group_name(source),
+        description=f"People an admin let use {display_name(source)} through a connection access request.",
+        created_by=actor_id,
+    )
 
 
-def _copy_grants(source: dict[str, Any], template_id: str, group_id: str, actor_id: str) -> Callable[[], None]:
-    from app.resource_types import ResourceType
-    from app.services.mcp_member_access import member_access_group_ids
-    from src.repositories import resource_grants_repo, tool_registry_repo
-
-    tools = tool_registry_repo()
-    added: list[str] = []
-    for tool in tools.list_for_source(source["id"]):
-        rows = {row["group_id"]: row["allow_mutating"] for row in tools.grant_rows_for_tool(tool["tool_id"])}
-        if template_id in rows and group_id not in rows:
-            tools.add_grant(tool["tool_id"], group_id, allow_mutating=bool(rows[template_id]))
-            added.append(tool["tool_id"])
-    grants = resource_grants_repo()
-    source_type = ResourceType.MCP_SOURCE.value
-
-    def own_rows() -> list[dict[str, Any]]:
-        return [
-            row
-            for row in grants.list_all(resource_type=source_type)
-            if row["group_id"] == group_id and row["resource_id"] == source["id"]
-        ]
-
-    created_ids: set[str] = set()
-    if template_id in member_access_group_ids(source["id"]) and not own_rows():
-        grants.ensure_grant(group_id, source_type, source["id"], assigned_by=actor_id, source=REQUEST_SOURCE)
-        created_ids = {row["id"] for row in own_rows() if row.get("source") == REQUEST_SOURCE}
-
-    def undo() -> None:
-        for tool_id in added:
-            tools.remove_grant(tool_id, group_id)
-        for row in own_rows():
-            if row["id"] in created_ids:
-                grants.delete(row["id"])
-
-    return undo
-
-
-def grant_through_group(source: dict[str, Any], requester: dict[str, Any], actor_id: str) -> dict[str, Any] | None:
+def grant_through_member_access(
+    source: dict[str, Any], requester: dict[str, Any], actor_id: str
+) -> dict[str, Any] | None:
+    from app.services.mcp_member_access import get_member_access, member_access_group_ids, set_member_access
     from src.repositories import user_group_members_repo
 
+    access = get_member_access(source["id"])
+    if access is None or not approvable(source["id"]):
+        return None
     group = _connection_group(source, actor_id)
     if group is None:
         return None
+    current = member_access_group_ids(source["id"])
+    if group["id"] not in current:
+        set_member_access(
+            source["id"],
+            group_ids=[*current, group["id"]],
+            allow_writes=bool(access["allow_writes"]),
+            actor_id=actor_id,
+        )
     members = user_group_members_repo()
     requester_id = str(requester["id"])
     members.add_member(requester_id, group["id"], source=REQUEST_SOURCE, added_by=actor_id)
     if grants_access(source["id"], requester):
         return group
-    for template in granting_groups(source["id"], requester_id):
-        if template["id"] == group["id"]:
-            continue
-        undo = _copy_grants(source, template["id"], group["id"], actor_id)
-        if grants_access(source["id"], requester):
-            return group
-        undo()
     members.remove_member(requester_id, group["id"], require_source=REQUEST_SOURCE)
     return None

@@ -14,19 +14,18 @@ TARGET = "connection_access_request"
 
 
 def _request_body(requester: dict[str, Any], grantable: bool) -> str:
-    grant = "Approve gives them only this connection" if grantable else "No group has access yet"
+    grant = "Approve gives them only this connection" if grantable else "Turn on member access in MCP sources first"
     return row_body("Wants access", person_name(requester), grant)
 
 
 def notify_admins(request: dict[str, Any], source_name: str, requester: dict[str, Any]) -> None:
     from app.notifications import admin_recipients, publish_notification
-    from app.services.chat_connections import granting_groups
+    from app.services.chat_connections import approvable
 
-    groups = granting_groups(request["source_id"], str(requester["id"]))
     payload = {
         "kind": REQUEST_KIND,
         "title": source_name,
-        "body": _request_body(requester, bool(groups)),
+        "body": _request_body(requester, approvable(request["source_id"])),
         "url": f"/admin/mcp-sources/{quote(request['source_id'], safe='')}",
         "event_key": f"{REQUEST_KIND}:{request['id']}",
         "target_type": TARGET,

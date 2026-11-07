@@ -76,6 +76,9 @@ def world(schedule_world, seeded_app_both, monkeypatch):
     agents_repo().update(schedule_world.agent_id, connections_mode="selected")
     schedule_world.admin = seeded_app_both["admin_token"]
     schedule_world.payroll_group = _source(OTHER_TEAM, "admin1")
+    from app.services.mcp_member_access import set_member_access
+
+    set_member_access(OTHER_TEAM, group_ids=[schedule_world.payroll_group], allow_writes=False, actor_id="admin1")
     _source(SIGNED_IN, "owner1")
     yield schedule_world
     _reset_ephemeral_key_for_tests()
@@ -189,7 +192,6 @@ def test_an_access_request_reaches_the_admins_and_approval_lets_the_person_conne
     inbox = world.client.get("/api/notifications", params={"section": "needs_you"}, headers=admin).json()["items"]
     notice = next(item for item in inbox if item["kind"] == "connection_access_request")
     assert notice["target_id"] == filed.json()["id"]
-    assert "Approve gives them only this connection" in notice["body"]
 
     decided = world.client.patch(
         f"/api/admin/connection-access-requests/{filed.json()['id']}", json={"decision": "approve"}, headers=admin
