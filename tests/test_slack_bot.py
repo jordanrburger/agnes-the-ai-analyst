@@ -182,26 +182,44 @@ def test_slack_sink_rich_reply_streams_then_settles_into_a_card(monkeypatch):
     monkeypatch.setattr(sink_mod, "_LIVE_FIRST_POST_SECONDS", 0.0)
     monkeypatch.setattr(sink_mod, "post_thread_reply_with_blocks", fake_post)
     monkeypatch.setattr(sink_mod, "update_message", fake_update)
+    uploads: list[str] = []
 
+    async def fake_upload(data, *, filename, title):
+        uploads.append(title)
+        return "F1"
+
+    monkeypatch.setattr(sink_mod, "upload_image", fake_upload)
+
+    chart = (
+        '```flint\n{"data": {"values": [{"r": "EMEA", "v": 520}, {"r": "NA", "v": 310}]}, '
+        '"chart_spec": {"chartType": "Bar Chart", "title": "Revenue by region", '
+        '"encodings": {"x": {"field": "r"}, "y": {"field": "v"}}}}\n```\n\n'
+    )
     answer = (
         "## Revenue\n\n- **Total:** 1.2M\n- **Growth:** 12 %\n\n| Region | Revenue |\n|---|---:|\n| EMEA | 520 |\n\n"
-        "```next_actions\n- Split by product\n- Compare with Q2\n```"
+        + chart
+        + "```next_actions\n- Split by product\n- Compare with Q2\n```"
     )
+    narration = "Checking the revenue tables first.\n\n"
 
     async def _run():
         bridge = sink_mod.SlackSinkBridge(channel="D1", thread_ts="1.1", chat_id="c1", owner="a@x.test")
-        await bridge.send_json({"type": "token", "text": "## Revenue\n\nWorking"})
+        await bridge.send_json({"type": "token", "text": narration})
         await bridge._settle_live()
-        await bridge.send_json({"type": "token", "text": " on it\n```flint\n{"})
-        await bridge.send_json({"type": "assistant_message", "content": answer})
+        await bridge.send_json({"type": "tool_call", "name": "query"})
+        await bridge.send_json({"type": "token", "text": answer[: answer.index("```flint") + 10]})
+        await bridge.send_json({"type": "assistant_message", "content": narration + answer})
         await bridge.send_json({"type": "done"})
         await bridge.close()
 
     asyncio.run(_run())
     assert len(posts) == 1
     assert "flint" not in str(posts[0])
-    final, stripped = updates[0], updates[-1]
-    assert any(b["type"] == "table" for b in final)
+    final, stripped = updates[-2], updates[-1]
+    assert "Checking the revenue" not in str(final)
+    assert any(b["type"] == "data_table" for b in final)
+    assert uploads == ["Revenue by region"]
+    assert any(b["type"] == "image" and b["slack_file"] == {"id": "F1"} for b in final)
     prompts = next(b for b in final if b.get("block_id") == "agnes_prompts")
     assert len(prompts["elements"]) == 2
     assert any(e.get("action_id") == "agnes_stop" for b in final for e in b.get("elements", []))

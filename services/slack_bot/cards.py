@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from app.chat.chart_image import chart_alt_text
 from app.chat.reply_cards import (
     Chart,
     Code,
@@ -21,7 +22,6 @@ SECTION_MAX_CHARS = 3000
 HEADER_MAX_CHARS = 150
 FIELD_MAX_CHARS = 2000
 FIELDS_PER_SECTION = 10
-TABLE_MAX_ROWS = 100
 TABLE_MAX_COLUMNS = 20
 TEXT_TABLE_MAX_ROWS = 30
 TEXT_TABLE_CELL_CHARS = 24
@@ -30,12 +30,33 @@ CHART_BAR_WIDTH = 20
 SPARK_MAX_POINTS = 60
 BUTTON_LABEL_MAX_CHARS = 75
 FALLBACK_TEXT_MAX_CHARS = 3000
+IMAGE_TITLE_MAX_CHARS = 2000
+IMAGE_ALT_MAX_CHARS = 2000
+VIZ_PER_MESSAGE = 2
+VIZ_TITLE_MAX_CHARS = 50
+VIZ_LABEL_MAX_CHARS = 20
+VIZ_MAX_SEGMENTS = 12
+VIZ_MAX_SERIES = 12
+VIZ_MAX_POINTS = 20
+DATA_TABLE_PAGE_SIZE = 10
+DATA_TABLE_MAX_ROWS = 200
+DATA_TABLE_MAX_CHARS = 12000
+TAG_MAX_CHARS = 16
+TAG_MAX_DISTINCT = 8
+TAG_COLOR = "indigo"
 
 _SPARK = "▁▂▃▄▅▆▇█"
 _EIGHTHS = " ▏▎▍▌▋▊▉"
 _LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
 _AUTOLINK_RE = re.compile(r"<(https?://[^\s<>|]+)>")
 _SAFE_URL_RE = re.compile(r"^(https?://|mailto:)[^\s<>|]+$", re.IGNORECASE)
+_NUMBER_RE = re.compile(
+    r"^(?P<sign>[+\-\u2212]?)\s*(?:[$\u20ac\u00a3\u00a5])?\s*(?P<num>\d[\d\s\u00a0\u202f,.]*?)\s*"
+    r"(?P<unit>[KMBkmb]|%|pp|p\.b\.|K\u010d|CZK|USD|EUR)?$"
+)
+_SIGNED_PCT_RE = re.compile(r"^(?P<sign>[+\-\u2212])\s?\d[\d\s,.]*\s?(%|pp|p\.b\.)$")
+_EMPTY_CELLS = frozenset({"", "-", "\u2013", "\u2014", "n/a", "N/A"})
+_CELL_TOKEN_RE = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)|\*\*(.+?)\*\*|`([^`]+)`|:([a-z0-9_+\-]+):")
 
 
 def _escape(text: str) -> str:
@@ -161,11 +182,14 @@ def chart_text(chart: Chart) -> str:
         width = _label_width(cats)
         multi = len(chart.series) > 1
         top = max((max(s.values, default=0.0) for s in chart.series), default=0.0)
-        for s in chart.series:
+        shown = [list(zip(cats, s.values))[:CHART_MAX_CATEGORIES] for s in chart.series]
+        num_width = max((len(_fmt_number(v)) for pairs in shown for _, v in pairs), default=0)
+        for s, pairs in zip(chart.series, shown):
             if multi:
                 lines.append(_plain(s.name, 40))
-            for label, v in list(zip(cats, s.values))[:CHART_MAX_CATEGORIES]:
-                lines.append(f"{'  ' if multi else ''}{label.ljust(width)}  {_bar(v, top)} {_fmt_number(v)}")
+            for label, v in pairs:
+                bar = _bar(v, top).ljust(CHART_BAR_WIDTH)
+                lines.append(f"{'  ' if multi else ''}{label.ljust(width)}  {bar}  {_fmt_number(v).rjust(num_width)}")
     else:
         names = [_plain(s.name, TEXT_TABLE_CELL_CHARS) for s in chart.series]
         width = _label_width(names)
@@ -185,22 +209,191 @@ def _chart_blocks(chart: Chart) -> list[dict[str, Any]]:
     return _preformatted(chart_text(chart), title=chart.title)
 
 
-def _native_table(table: Table) -> list[dict[str, Any]]:
-    cols = min(len(table.headers), TABLE_MAX_COLUMNS)
-    body = table.rows[: TABLE_MAX_ROWS - 1]
+def _viz_labels(labels: list[str]) -> list[str]:
+    out: list[str] = []
+    for label in labels:
+        base = _plain(label, VIZ_LABEL_MAX_CHARS) or "-"
+        candidate, n = base, 2
+        while candidate in out:
+            suffix = f" {n}"
+            candidate = base[: VIZ_LABEL_MAX_CHARS - len(suffix)] + suffix
+            n += 1
+        out.append(candidate)
+    return out
 
-    def cell(value: str) -> dict[str, str]:
-        return {"type": "raw_text", "text": value if value.strip() else " "}
 
-    block: dict[str, Any] = {
-        "type": "table",
-        "rows": [[cell(h) for h in table.headers[:cols]]] + [[cell(c) for c in row[:cols]] for row in body],
+def _downsample(n: int, limit: int) -> list[int]:
+    if n <= limit:
+        return list(range(n))
+    return sorted({round(i * (n - 1) / (limit - 1)) for i in range(limit)})
+
+
+def viz_block(chart: Chart) -> dict[str, Any] | None:
+    title = _plain(chart.title, VIZ_TITLE_MAX_CHARS) or "Chart"
+    if chart.kind == "pie":
+        pairs = [(c, v) for c, v in zip(chart.categories, chart.series[0].values) if v > 0] if chart.series else []
+        if not pairs:
+            return None
+        if len(pairs) > VIZ_MAX_SEGMENTS:
+            pairs.sort(key=lambda p: p[1], reverse=True)
+            rest = sum(v for _, v in pairs[VIZ_MAX_SEGMENTS - 1 :])
+            pairs = pairs[: VIZ_MAX_SEGMENTS - 1] + [("Other", rest)]
+        labels = _viz_labels([c for c, _ in pairs])
+        return {
+            "type": "data_visualization",
+            "title": title,
+            "chart": {"type": "pie", "segments": [{"label": lb, "value": v} for lb, (_, v) in zip(labels, pairs)]},
+        }
+    if not chart.series or len(chart.series) > VIZ_MAX_SERIES or not chart.categories:
+        return None
+    if chart.kind == "bar" and len(chart.categories) > VIZ_MAX_POINTS:
+        return None
+    keep = _downsample(len(chart.categories), VIZ_MAX_POINTS)
+    categories = _viz_labels([chart.categories[i] for i in keep])
+    names = _viz_labels([s.name for s in chart.series])
+    return {
+        "type": "data_visualization",
+        "title": title,
+        "chart": {
+            "type": chart.kind,
+            "series": [
+                {"name": name, "data": [{"label": categories[j], "value": s.values[i]} for j, i in enumerate(keep)]}
+                for name, s in zip(names, chart.series)
+            ],
+            "axis_config": {"categories": categories},
+        },
     }
-    align = list(table.align[:cols]) + ["left"] * (cols - len(table.align[:cols]))
-    if any(a != "left" for a in align):
-        block["column_settings"] = [{"align": a} for a in align]
-    out = [block]
-    hidden_rows = len(table.rows) - len(body)
+
+
+def parse_number(text: str) -> float | None:
+    m = _NUMBER_RE.match((text or "").strip())
+    if not m:
+        return None
+    digits = re.sub(r"[\s\u00a0\u202f]", "", m.group("num"))
+    if "," in digits and "." in digits:
+        digits = digits.replace(",", "")
+    elif "," in digits:
+        digits = digits.replace(",", "") if re.fullmatch(r"\d{1,3}(,\d{3})+", digits) else digits.replace(",", ".")
+    try:
+        value = float(digits)
+    except ValueError:
+        return None
+    value *= {"k": 1e3, "m": 1e6, "b": 1e9}.get((m.group("unit") or "").lower(), 1)
+    return -value if m.group("sign") in ("-", "\u2212") else value
+
+
+def _column_values(table: Table, i: int) -> list[str]:
+    return [r[i].strip() for r in table.rows if i < len(r) and r[i].strip() not in _EMPTY_CELLS]
+
+
+def _numeric_columns(table: Table, cols: int) -> list[bool]:
+    out = []
+    for i in range(cols):
+        values = _column_values(table, i)
+        out.append(bool(values) and all(parse_number(v) is not None for v in values))
+    return out
+
+
+def _tag_columns(table: Table, cols: int, numeric: list[bool]) -> list[bool]:
+    out = []
+    for i in range(cols):
+        values = _column_values(table, i)
+        distinct = set(values)
+        out.append(
+            i > 0
+            and not numeric[i]
+            and len(values) >= 2
+            and len(distinct) < len(values)
+            and len(distinct) <= TAG_MAX_DISTINCT
+            and all(len(v) <= TAG_MAX_CHARS for v in values)
+        )
+    return out
+
+
+def _rich_cell(markdown: str, *, as_tag: bool = False) -> dict[str, Any] | None:
+    text = markdown.strip()
+    if not text:
+        return None
+    pct = _SIGNED_PCT_RE.match(text)
+    elements: list[dict[str, Any]] = []
+    if pct:
+        elements.append({"type": "tag", "text": text, "color": "green" if pct.group("sign") == "+" else "red"})
+    elif as_tag and not _CELL_TOKEN_RE.search(text):
+        elements.append({"type": "tag", "text": text, "color": TAG_COLOR})
+    elif _CELL_TOKEN_RE.search(text):
+        pos = 0
+        for m in _CELL_TOKEN_RE.finditer(text):
+            if m.start() > pos:
+                elements.append({"type": "text", "text": text[pos : m.start()]})
+            label, url, bold, code, emoji = m.group(1), m.group(2), m.group(3), m.group(4), m.group(5)
+            if label is not None and _SAFE_URL_RE.match(url):
+                elements.append({"type": "link", "url": url, "text": label, "style": {"bold": True}})
+            elif label is not None:
+                elements.append({"type": "text", "text": label})
+            elif bold is not None:
+                elements.append({"type": "text", "text": bold, "style": {"bold": True}})
+            elif code is not None:
+                elements.append({"type": "text", "text": code, "style": {"code": True}})
+            else:
+                elements.append({"type": "emoji", "name": emoji})
+            pos = m.end()
+        if pos < len(text):
+            elements.append({"type": "text", "text": text[pos:]})
+    else:
+        return None
+    return {"type": "rich_text", "elements": [{"type": "rich_text_section", "elements": elements}]}
+
+
+def _raw_cell(text: str) -> dict[str, Any]:
+    return {"type": "raw_text", "text": text if text.strip() else " "}
+
+
+def _cell_chars(cell: dict[str, Any]) -> int:
+    if cell["type"] == "rich_text":
+        return sum(
+            len(e.get("text", "")) + len(e.get("url", "")) + len(e.get("name", ""))
+            for e in cell["elements"][0]["elements"]
+        )
+    return len(cell.get("text", ""))
+
+
+def _native_table(table: Table, *, caption: str = "") -> list[dict[str, Any]]:
+    cols = min(len(table.headers), TABLE_MAX_COLUMNS)
+    if not table.rows:
+        return _preformatted(table_text(table))
+    numeric = _numeric_columns(table, cols)
+    tags = _tag_columns(table, cols, numeric)
+    markdown_rows = table.markdown_rows or table.rows
+    header = [_raw_cell(_plain(h, HEADER_MAX_CHARS)) for h in table.headers[:cols]]
+    rows: list[list[dict[str, Any]]] = []
+    used = sum(_cell_chars(c) for c in header)
+    for plain_row, md_row in zip(table.rows[:DATA_TABLE_MAX_ROWS], markdown_rows[:DATA_TABLE_MAX_ROWS]):
+        row = []
+        for i in range(cols):
+            plain = plain_row[i] if i < len(plain_row) else ""
+            rich = _rich_cell(md_row[i] if i < len(md_row) else "", as_tag=tags[i])
+            number = parse_number(plain) if numeric[i] else None
+            if rich is not None:
+                row.append(rich)
+            elif number is not None:
+                row.append({"type": "raw_number", "value": number, "text": plain})
+            else:
+                row.append(_raw_cell(plain))
+        used += sum(_cell_chars(c) for c in row)
+        if used > DATA_TABLE_MAX_CHARS:
+            break
+        rows.append(row)
+    if not rows:
+        return _preformatted(table_text(table))
+    title = _plain(caption, HEADER_MAX_CHARS) or " · ".join(_plain(h, 40) for h in table.headers[:3])
+    block = {
+        "type": "data_table",
+        "caption": title,
+        "rows": [header] + rows,
+        "page_size": min(len(rows), DATA_TABLE_PAGE_SIZE),
+    }
+    out: list[dict[str, Any]] = [block]
+    hidden_rows = len(table.rows) - len(rows)
     hidden_cols = len(table.headers) - cols
     notes = []
     if hidden_rows:
@@ -251,7 +444,14 @@ def _fields_blocks(fields: Fields) -> list[dict[str, Any]]:
     return out
 
 
-def element_blocks(element: Element, *, table_used: bool) -> list[dict[str, Any]]:
+def element_blocks(
+    element: Element,
+    *,
+    table_used: bool,
+    viz_used: int = 0,
+    caption: str = "",
+    image_file_id: str = "",
+) -> list[dict[str, Any]]:
     if isinstance(element, Heading):
         return [{"type": "header", "text": {"type": "plain_text", "text": _plain(element.text, HEADER_MAX_CHARS)}}]
     if isinstance(element, Text):
@@ -259,14 +459,40 @@ def element_blocks(element: Element, *, table_used: bool) -> list[dict[str, Any]
     if isinstance(element, Fields):
         return _fields_blocks(element)
     if isinstance(element, Table):
-        return _preformatted(table_text(element)) if table_used else _native_table(element)
+        return _preformatted(table_text(element)) if table_used else _native_table(element, caption=caption)
+    if isinstance(element, Chart) and image_file_id:
+        return [image_block(element, image_file_id)]
     if isinstance(element, Chart):
-        return _chart_blocks(element)
+        viz = viz_block(element) if viz_used < VIZ_PER_MESSAGE else None
+        return [viz] if viz is not None else _chart_blocks(element)
     if isinstance(element, Code):
         return _preformatted(element.text)
     if isinstance(element, Divider):
         return [{"type": "divider"}]
     return []
+
+
+def image_block(chart: Chart, file_id: str) -> dict[str, Any]:
+    title = _plain(chart.title, IMAGE_TITLE_MAX_CHARS) or "Chart"
+    return {
+        "type": "image",
+        "slack_file": {"id": file_id},
+        "alt_text": chart_alt_text(chart, IMAGE_ALT_MAX_CHARS),
+        "title": {"type": "plain_text", "text": title},
+    }
+
+
+def _caption_before(elements: tuple[Element, ...], index: int) -> str:
+    if index == 0:
+        return ""
+    prev = elements[index - 1]
+    if isinstance(prev, Heading):
+        return prev.text
+    if isinstance(prev, Text):
+        last = prev.markdown.strip().splitlines()[-1].strip() if prev.markdown.strip() else ""
+        if last.endswith(":"):
+            return re.sub(r"[*_`]", "", last[:-1]).strip()
+    return ""
 
 
 def prompt_actions_block(card: ReplyCard, *, chat_id: str, owner: str, is_dm: bool) -> dict[str, Any] | None:
@@ -294,13 +520,22 @@ def card_blocks(
     owner: str = "",
     is_dm: bool = True,
     reserve: int = 0,
+    images: dict[int, str] | None = None,
 ) -> list[dict[str, Any]]:
     blocks: list[dict[str, Any]] = []
     table_used = False
-    for element in card.elements:
-        rendered = element_blocks(element, table_used=table_used)
+    viz_used = 0
+    for index, element in enumerate(card.elements):
+        rendered = element_blocks(
+            element,
+            table_used=table_used,
+            viz_used=viz_used,
+            caption=_caption_before(card.elements, index),
+            image_file_id=(images or {}).get(index, ""),
+        )
         if isinstance(element, Table) and not table_used:
             table_used = True
+        viz_used += sum(1 for b in rendered if b.get("type") == "data_visualization")
         blocks.extend(rendered)
     actions = prompt_actions_block(card, chat_id=chat_id, owner=owner, is_dm=is_dm)
     room = MAX_BLOCKS - reserve - (1 if actions else 0)
