@@ -1,8 +1,8 @@
 import type { KeyHint } from '../../patterns'
 
-const TOP_LEVEL_STEP = /^\d+[.)]\s+\S/gm
+const STEP_LINE = /^\s*(?:\d+[.)]|[-*•])\s+\S/gm
 
-export const planStepCount = (plan: string) => plan.match(TOP_LEVEL_STEP)?.length ?? 0
+export const planStepCount = (plan: string) => plan.match(STEP_LINE)?.length ?? 0
 
 export const PLAN_COPY = {
   approveLabel: 'Start',

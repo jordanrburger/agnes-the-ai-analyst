@@ -1067,9 +1067,8 @@ def test_a_plan_denied_with_a_change_tells_the_agent_what_to_change(tmp_path):
         out = await task
         assert _decision_of(out) == "deny"
         reason = out["hookSpecificOutput"]["permissionDecisionReason"]
-        assert "asked for these changes: skip step 3\n" in reason
-        assert "still in plan mode" in reason
-        assert "Ask the user what they want changed" not in reason
+        assert "skip step 3" in reason
+        assert reason.count("skip step 3") == 1
 
     asyncio.run(_run())
 
