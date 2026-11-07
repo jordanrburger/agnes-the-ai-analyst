@@ -35,7 +35,12 @@ SYNCED = {"features": {"news_enabled": False, "future_thing": True}, "chat": {"l
 
 
 def _transport(
-    overlay: dict, *, build_tag: str = "v1", flags: tuple[str, ...] = ("news",), merged: dict | None = None
+    overlay: dict,
+    *,
+    build_tag: str = "v1",
+    flags: tuple[str, ...] = ("news",),
+    merged: dict | None = None,
+    settings: list[dict] | None = None,
 ) -> httpx.MockTransport:
     def handler(request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -64,6 +69,8 @@ def _transport(
             return httpx.Response(200, json={"sections": overlay, "omitted_keys": []})
         if path == "/api/admin/groups":
             return httpx.Response(200, json=[])
+        if path == "/api/admin/server-config/settings":
+            return httpx.Response(200, json={"areas": [], "settings": settings or [], "cards": []})
         return httpx.Response(404)
 
     return httpx.MockTransport(handler)
@@ -165,3 +172,25 @@ def test_compare_covers_a_fingerprint_section_the_profile_does_not_write(tmp_pat
 
     assert fp.main(["compare", str(capture("a", 60)), str(capture("b", 0))]) == fp.EXIT_DIFFERENT
     assert "differs: config.data_apps.query_cache_seconds" in capsys.readouterr().out
+
+
+def test_compare_sees_a_setting_the_section_projection_leaves_out(tmp_path, capsys):
+    def capture(name: str, refresh_days: int | None, *, extra: bool = False) -> Path:
+        rows = [
+            {"key": "data_apps.credential_refresh_days", "section": "data_apps", "kind": "integer", "value": refresh_days},
+            {"key": "data_apps.signing_key", "section": "data_apps", "kind": "secret", "value": None, "secret_set": True},
+        ]
+        if extra:
+            rows.append({"key": "data_apps.only_new", "section": "data_apps", "kind": "integer", "value": 1})
+        profile = tmp_path / "profile.yaml"
+        profile.write_text(PROFILE + "fingerprint_sections:\n  - data_apps\n")
+        out = tmp_path / f"{name}.json"
+        transport = _transport(SYNCED, flags=("news", "future"), settings=rows)
+        assert fp.main(["--out", str(out), "--profile", str(profile)], environ=ENV, transport=transport) == 0
+        return out
+
+    base = capture("a", 30)
+    assert "data_apps.signing_key" not in json.loads(base.read_text())["settings"]
+    assert fp.main(["compare", str(base), str(capture("b", 30, extra=True))]) == fp.EXIT_EQUAL
+    assert fp.main(["compare", str(base), str(capture("c", 7))]) == fp.EXIT_DIFFERENT
+    assert "differs: setting.data_apps.credential_refresh_days" in capsys.readouterr().out

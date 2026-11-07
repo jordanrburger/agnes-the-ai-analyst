@@ -19,6 +19,8 @@ EXIT_DIFFERENT = 1
 EXIT_USAGE = 2
 
 VERSION_PATH = "/api/version"
+SETTINGS_PATH = "/api/admin/server-config/settings"
+UNCOMPARED_SETTING_KINDS = frozenset({"secret", "readonly"})
 IGNORED_KEYS = frozenset({"build_tag", "version"})
 NEVER_HASHED_LEAVES = frozenset({"project_id"})
 
@@ -57,11 +59,7 @@ def _secret_shaped(path: str, value: Any, patterns: Sequence[str]) -> bool:
 
 
 def config_leaves(profile: Any, snapshot: Any) -> dict[str, str]:
-    touched = (
-        {entry.path[0] for entry in profile.switches}
-        | {entry.path[0] for entry in profile.settings}
-        | set(profile.fingerprint_sections)
-    )
+    touched = touched_sections(profile)
     leaves: dict[str, str] = {}
     for section in sorted(touched):
         effective = _flatten({section: _mapping(snapshot.merged.get(section))})
@@ -73,6 +71,36 @@ def config_leaves(profile: Any, snapshot: Any) -> dict[str, str]:
                 continue
             leaves[path] = _digest(value)
     return leaves
+
+
+def touched_sections(profile: Any) -> set[str]:
+    return (
+        {entry.path[0] for entry in profile.switches}
+        | {entry.path[0] for entry in profile.settings}
+        | set(profile.fingerprint_sections)
+    )
+
+
+def setting_values(client: httpx.Client, sections: set[str], patterns: Sequence[str]) -> dict[str, str]:
+    try:
+        response = client.get(SETTINGS_PATH)
+        body = response.json() if response.status_code == 200 else None
+    except (httpx.HTTPError, ValueError) as exc:
+        raise ap.InstanceError(f"GET {SETTINGS_PATH} failed: {type(exc).__name__}") from exc
+    rows = body.get("settings") if isinstance(body, dict) else None
+    if not isinstance(rows, list):
+        raise ap.InstanceError(f"GET {SETTINGS_PATH} did not return a settings list")
+    values: dict[str, str] = {}
+    for row in rows:
+        if not isinstance(row, dict) or row.get("section") not in sections:
+            continue
+        key = str(row.get("key", ""))
+        if not key or row.get("kind") in UNCOMPARED_SETTING_KINDS or row.get("secret_set") is not None:
+            continue
+        if _secret_shaped(key, row.get("value"), patterns):
+            continue
+        values[key] = _digest(row.get("value"))
+    return values
 
 
 def _merged_value(snapshot: Any, dotted_path: str) -> str:
@@ -103,6 +131,7 @@ def build_fingerprint(profile: Any, client: httpx.Client) -> dict[str, Any]:
         "engine": _merged_value(snapshot, "chat.llm.provider"),
         "leaves": leaves,
         "switches": switch_states(snapshot),
+        "settings": setting_values(client, touched_sections(profile), snapshot.secret_patterns),
     }
 
 
@@ -136,7 +165,7 @@ def _excluded(path: str, unknown: Sequence[str]) -> bool:
 def differing_keys(a: Mapping[str, Any], b: Mapping[str, Any]) -> list[str]:
     unknown = sorted(set(_unknown(a)) | set(_unknown(b)))
     differing: list[str] = []
-    for key in sorted((set(a) | set(b)) - IGNORED_KEYS - {"profile", "leaves", "config_sha256", "switches"}):
+    for key in sorted((set(a) | set(b)) - IGNORED_KEYS - {"profile", "leaves", "config_sha256", "switches", "settings"}):
         if a.get(key) != b.get(key):
             differing.append(key)
     profile_a = _mapping(a.get("profile"))
@@ -151,6 +180,13 @@ def differing_keys(a: Mapping[str, Any], b: Mapping[str, Any]) -> list[str]:
             continue
         if state_a.get("value") != state_b.get("value"):
             differing.append(f"switch.{name}")
+    settings_a = _mapping(a.get("settings"))
+    settings_b = _mapping(b.get("settings"))
+    for key in sorted(set(settings_a) & set(settings_b)):
+        if _excluded(key, unknown):
+            continue
+        if settings_a[key] != settings_b[key]:
+            differing.append(f"setting.{key}")
     leaves_a = _mapping(a.get("leaves"))
     leaves_b = _mapping(b.get("leaves"))
     for path in sorted(set(leaves_a) | set(leaves_b)):
