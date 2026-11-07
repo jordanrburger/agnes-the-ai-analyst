@@ -3932,11 +3932,7 @@ def _own_vsize_bytes() -> int:
 
 
 def _child_rss_bytes(pid: Optional[int]) -> Optional[int]:
-    """RSS, in bytes, of ``pid`` together with every process it spawned
-    (``soffice`` included) — what :meth:`_ConvertProcessPool._await_reply`
-    watches, see :data:`_DEFAULT_CONVERT_CHILD_MAX_RSS_MB`. ``None``, never
-    a raise, when ``pid`` cannot be read (no ``/proc``, child gone)."""
-    return process_tree.tree_rss_bytes(pid) if pid else None
+    return process_tree.group_rss_bytes(pid) if pid else None
 
 
 def _effective_memory_limit_bytes(limit_bytes: int) -> int:
@@ -4103,10 +4099,10 @@ def _retire_process(proc: Any, *, grace_s: float = 5.0) -> None:
     """
     if proc is None or not proc.is_alive():
         return
-    proc.terminate()
+    process_tree.terminate_group(proc)
     proc.join(timeout=grace_s)
     if proc.is_alive():
-        proc.kill()
+        process_tree.kill_group(proc)
         proc.join(timeout=grace_s)
 
 
@@ -4138,6 +4134,7 @@ def _convert_worker_main(conn: Connection, memory_limit_bytes: int = 0, max_outp
     ``markdown`` ever touching a :class:`_ConvertOutcome`, so it never
     crosses ``conn.send`` at all.
     """
+    process_tree.become_group_leader()
     _reset_inherited_signal_handlers()
     _disable_core_dumps()
     _install_memory_limit(memory_limit_bytes)
@@ -4503,8 +4500,9 @@ class _ConvertProcessPool:
             raise _ConvertCrashed(detail)
         effective_timeout_s = self._timeout_s if timeout_s is None else max(0.0, timeout_s)
         try:
+            baseline = _child_rss_bytes(getattr(proc, "pid", None)) if self._max_rss_bytes > 0 else None
             conn.send((str(tmp_path), mime, source_path))
-            reply = self._await_reply(slot, proc, conn, effective_timeout_s)
+            reply = self._await_reply(slot, proc, conn, effective_timeout_s, baseline)
         except (EOFError, OSError):
             detail = self._exit_detail(proc)
             self._swap_in_spare(slot)
@@ -4516,7 +4514,9 @@ class _ConvertProcessPool:
             self._swap_in_spare(slot)
         return reply.outcome
 
-    def _await_reply(self, slot: int, proc: Any, conn: Connection, timeout_s: float) -> "_ConvertReply":
+    def _await_reply(
+        self, slot: int, proc: Any, conn: Connection, timeout_s: float, baseline: Optional[int]
+    ) -> "_ConvertReply":
         """Block for slot ``slot``'s reply, honoring BOTH the per-item time
         bound (``timeout_s`` — THIS call's own, not necessarily the pool's
         ``self._timeout_s``; see :meth:`convert`'s docstring) and the
@@ -4539,16 +4539,6 @@ class _ConvertProcessPool:
         if timeout_s <= 0 and self._max_rss_bytes <= 0:
             return conn.recv()
         deadline = time.monotonic() + timeout_s if timeout_s > 0 else None
-        # The watchdog bounds how much THIS conversion grows the child, never
-        # the child's absolute RSS. A forked child's ``VmRSS`` starts out as
-        # every copy-on-write page it shares with the parent — on a crawl
-        # parent that has grown for hours that alone is 9-15 GB, so an
-        # absolute ceiling killed every child at its first poll (live
-        # finding, 2026-09: ~2 200 documents failed in 15 minutes, first by
-        # the guard, then by the slots it had left dead). The baseline is the
-        # first reading of this call; ``None`` (no ``/proc``, child already
-        # gone) disarms the guard for this call exactly like a failed poll.
-        baseline = _child_rss_bytes(getattr(proc, "pid", None)) if self._max_rss_bytes > 0 else None
         while True:
             wait_for = _RSS_WATCHDOG_POLL_INTERVAL_S
             if deadline is not None:
@@ -4597,9 +4587,7 @@ class _ConvertProcessPool:
         second trigger, but the reclaim itself is IDENTICAL for both: only
         the caller's exception type differs.
 
-        SIGKILL — to the worker and every process it spawned (a ``soffice``
-        it left behind keeps converting, and holding memory, otherwise) —
-        never :meth:`Process.terminate`'s SIGTERM: a worker stuck
+        SIGKILL, never :meth:`Process.terminate`'s SIGTERM: a worker stuck
         inside native conversion code — the same class of failure crash
         isolation already guards against, just hanging (or growing)
         instead of aborting — can freely ignore a termination request, and
@@ -4611,7 +4599,8 @@ class _ConvertProcessPool:
         """
         proc = self._procs[slot]
         if proc is not None and proc.is_alive():
-            process_tree.kill_tree(proc)
+            process_tree.kill_group(proc)
+            proc.join(timeout=5)
         self._swap_in_spare(slot)
 
     def _swap_in_spare(self, slot: int) -> bool:

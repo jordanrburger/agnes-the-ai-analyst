@@ -5,6 +5,13 @@ import signal
 from typing import Any
 
 
+def become_group_leader() -> None:
+    try:
+        os.setsid()
+    except OSError:
+        pass
+
+
 def _rss_bytes(pid: int) -> int | None:
     try:
         with open(f"/proc/{pid}/status") as f:
@@ -16,44 +23,62 @@ def _rss_bytes(pid: int) -> int | None:
     return None
 
 
-def descendant_pids(pid: int) -> list[int]:
+def _process_table() -> list[tuple[int, int, int]]:
     try:
         entries = os.listdir("/proc")
     except OSError:
         return []
-    children: dict[int, list[int]] = {}
+    table: list[tuple[int, int, int]] = []
     for entry in entries:
         if not entry.isdigit():
             continue
         try:
             with open(f"/proc/{entry}/stat") as f:
                 stat = f.read()
-            ppid = int(stat[stat.rindex(")") + 2 :].split()[1])
+            fields = stat[stat.rindex(")") + 2 :].split()
+            table.append((int(entry), int(fields[1]), int(fields[2])))
         except (OSError, ValueError, IndexError):
             continue
-        children.setdefault(ppid, []).append(int(entry))
-    found: list[int] = []
-    pending = [pid]
+    return table
+
+
+def _members(leader: int) -> set[int]:
+    table = _process_table()
+    children: dict[int, list[int]] = {}
+    for pid, ppid, _pgrp in table:
+        children.setdefault(ppid, []).append(pid)
+    members = {pid for pid, _ppid, pgrp in table if pgrp == leader}
+    pending = [leader, *members]
     while pending:
         for child in children.get(pending.pop(), ()):
-            found.append(child)
-            pending.append(child)
-    return found
+            if child not in members:
+                members.add(child)
+                pending.append(child)
+    members.discard(leader)
+    return members
 
 
-def tree_rss_bytes(pid: int) -> int | None:
-    own = _rss_bytes(pid)
+def group_rss_bytes(leader: int) -> int | None:
+    own = _rss_bytes(leader)
     if own is None:
         return None
-    return own + sum(_rss_bytes(child) or 0 for child in descendant_pids(pid))
+    return own + sum(_rss_bytes(pid) or 0 for pid in _members(leader))
 
 
-def kill_tree(proc: Any) -> None:
-    descendants = descendant_pids(proc.pid) if proc.pid else []
-    proc.kill()
-    for pid in descendants:
+def _signal_group(proc: Any, sig: int) -> None:
+    pid = getattr(proc, "pid", None)
+    if pid:
         try:
-            os.kill(pid, signal.SIGKILL)
+            os.killpg(pid, sig)
         except (ProcessLookupError, PermissionError):
             pass
-    proc.join(timeout=5)
+
+
+def terminate_group(proc: Any) -> None:
+    _signal_group(proc, signal.SIGTERM)
+    proc.terminate()
+
+
+def kill_group(proc: Any) -> None:
+    _signal_group(proc, signal.SIGKILL)
+    proc.kill()
