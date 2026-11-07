@@ -15,6 +15,7 @@ export interface ShareChange {
   artifactId: string
   groups: ShareEntry[]
   users: ShareEntry[]
+  restorable: boolean
 }
 
 const TOOLS = new Set(['artifact_share', 'artifact_unshare'])
@@ -43,12 +44,13 @@ export const shareChangeOf = (part: ToolPart): ShareChange | null => {
   if (!TOOLS.has(bareName(part.tool))) return null
   const out = unwrapped(part.result)
   if (!isRecord(out) || !isRecord(out.undo)) return null
-  const { artifact_id: artifactId, groups, users } = out.undo
+  const { artifact_id: artifactId, groups, users, restorable } = out.undo
   if (typeof artifactId !== 'string' || !artifactId) return null
   const change = {
     artifactId,
     groups: changed(groups, 'id'),
     users: changed(users, 'email'),
+    restorable: restorable !== false,
   }
   return change.groups.length + change.users.length > 0 ? change : null
 }
@@ -74,7 +76,10 @@ export const revertShares = (state: ShareState, change: ShareChange): SetShares 
     change.groups.some((g) => groupLevel(state, g.key) !== g.after) ||
     change.users.some((u) => (people.get(u.key.toLowerCase())?.level ?? null) !== u.after)
   if (drifted) return 'changed'
-  const body: SetShares = { confirm_broad_share: false }
+  const body: SetShares = {
+    confirm_broad_share: false,
+    expected_share_generation: state.share_generation ?? null,
+  }
   if (change.groups.length > 0) {
     const ids = new Set(state.group_ids ?? [])
     const levels: Record<string, string> = { ...state.levels }

@@ -14115,11 +14115,12 @@ def register_foundation_tools(
                              ``"contribute"``/``"commenter"`` |
                              ``"manage"``/``"editor"`` — applies to
                              ``group_id`` and every email in ``users``.
-            users:          Emails, or full names, to grant direct access
-                             to at ``level``. Each must resolve to one
-                             active human user; a name that fits several
-                             people is refused with the candidates, so ask
-                             which one and pass their email.
+            users:          Emails to grant direct access to, at ``level``.
+                             Each must resolve to one active human user.
+                             Where sharing from chat is on, a full name
+                             works too; a name that fits several people is
+                             refused with the candidates, so ask which one
+                             and pass their email.
                              At least one of ``group_id``/``users`` is
                              required.
 
@@ -16357,21 +16358,20 @@ def register_foundation_tools(
     # route's own audit row is what records the change.
     # -----------------------------------------------------------------
     async def _share_person_email(ref: str) -> str:
-        from app.chat.share_request import enabled, fits_name, words
+        from app.artifacts.share_people import fits_name, search_terms
+        from app.chat.share_request import enabled
 
         if "@" in ref or not enabled():
             return ref
-        tried = [ref.strip(), *sorted((w for w in words(ref) if len(w) >= 3), key=len, reverse=True)]
         found: dict[str, dict] = {}
-        for query in dict.fromkeys(q for q in tried if len(q) >= 2):
-            page = await _artifact_call("get", "/api/artifacts/people", params={"q": query[:64], "limit": 10})
-            if len(page.get("data") or []) >= 10:
+        for term in search_terms(ref):
+            page = (await _artifact_call("get", "/api/artifacts/people", params={"q": term, "limit": 10})).get("data")
+            if len(page or []) >= 10:
                 raise ValueError(f"Too many people match {ref!r}. Ask for their email.")
-            for person in page.get("data") or []:
-                if person.get("email") and fits_name(ref, [str(person["email"]), str(person.get("name") or "")]):
-                    found[str(person["email"]).casefold()] = person
-            if found:
-                break
+            for person in page or []:
+                email, name = str(person.get("email") or ""), str(person.get("name") or "")
+                if email and fits_name(ref, email, name):
+                    found[email.casefold()] = person
         if len(found) == 1:
             return str(next(iter(found.values()))["email"])
         if not found:
@@ -16605,8 +16605,8 @@ def register_foundation_tools(
         Args:
             artifact_id: The artifact's id, share id, or reader link.
             group_id:       A group id or name (case-insensitive), or ``"everyone"``.
-            users:          Emails, or full names, whose direct grant
-                             should be removed.
+            users:          Emails whose direct grant should be removed
+                             (a full name where sharing from chat is on).
                              At least one of ``group_id``/``users`` is required.
 
         Returns the new sharing state. Mirrors ``PUT /api/sharing/artifact/{id}``
@@ -16642,11 +16642,14 @@ def register_foundation_tools(
                 for u in (state.get("users") or [])
                 if u.get("email") and u["email"].lower() not in remove_set
             ]
-        result = await _artifact_call("put", f"/api/sharing/artifact/{_path_segment(artifact_id)}", json=body)
         from app.chat.share_request import enabled as share_undo_enabled
 
         if resolved and resolved != "everyone" and not available and share_undo_enabled():
-            available = await _fetch_share_groups()
+            try:
+                available = await _fetch_share_groups()
+            except Exception:  # noqa: BLE001
+                logger.warning("artifact_unshare: group names for the Undo could not be read", exc_info=True)
+        result = await _artifact_call("put", f"/api/sharing/artifact/{_path_segment(artifact_id)}", json=body)
         return _with_share_undo(artifact_id, state, result, resolved, users, available)
 
     @tool(read_only=False, idempotent=True, title="Set Artifact Password")

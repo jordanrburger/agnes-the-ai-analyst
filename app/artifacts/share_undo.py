@@ -20,7 +20,7 @@ def share_undo(
     after: dict,
     group_ids: list[str],
     emails: list[str],
-    group_names: dict[str, str],
+    shareable_groups: dict[str, str],
 ) -> dict[str, Any]:
     old_users, new_users = _users_by_email(before), _users_by_email(after)
     users = []
@@ -38,13 +38,14 @@ def share_undo(
     groups = [
         {
             "id": gid,
-            "name": group_names.get(gid, gid),
+            "name": shareable_groups.get(gid, gid),
             "before": _group_level(before, gid),
             "after": _group_level(after, gid),
         }
         for gid in dict.fromkeys(group_ids)
     ]
-    return {"artifact_id": artifact_id, "groups": groups, "users": users}
+    restorable = all(g["before"] is None or g["id"] in shareable_groups for g in groups)
+    return {"artifact_id": artifact_id, "groups": groups, "users": users, "restorable": restorable}
 
 
 __all__ = ["share_undo"]

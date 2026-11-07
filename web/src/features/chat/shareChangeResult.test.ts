@@ -24,6 +24,7 @@ const now = {
   resource_type: 'artifact',
   resource_id: 'a1',
   visibility: 'shared',
+  share_generation: 7,
   group_ids: ['g-sales', 'g-ops'],
   levels: { 'g-sales': 'manage', 'g-ops': 'contribute' },
   users: [
@@ -39,6 +40,7 @@ describe('share change undo', () => {
     expect(change?.users.map((u) => u.key)).toEqual(['pavel@x.com'])
     expect(revertShares(now, change!)).toEqual({
       confirm_broad_share: false,
+      expected_share_generation: 7,
       group_ids: ['g-sales', 'g-ops'],
       levels: { 'g-ops': 'contribute' },
       users: [{ email: 'dana@x.com', level: 'read' }],
@@ -51,11 +53,13 @@ describe('share change undo', () => {
     )!
     expect(revertShares({ ...now, group_ids: ['g-new'], levels: {} }, change)).toEqual({
       confirm_broad_share: false,
+      expected_share_generation: 7,
       group_ids: [],
       levels: {},
       remove_group_ids: ['g-new'],
     })
     expect(revertShares({ ...now, group_ids: [], levels: {} }, change)).toBe('changed')
     expect(shareChangeOf(shared(undefined))).toBeNull()
+    expect(shareChangeOf(shared({ ...undo, restorable: false }))?.restorable).toBe(false)
   })
 })

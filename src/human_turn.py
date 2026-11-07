@@ -16,18 +16,6 @@ class HumanTurnRefused(Exception):
 def verified_human_turn(
     user: dict[str, Any], session_id: str, agent_id: str, surfaces: frozenset[str]
 ) -> dict[str, str]:
-    turn, _message = _verified_turn_message(user, session_id, agent_id, surfaces)
-    return turn
-
-
-def verified_human_turn_text(user: dict[str, Any], session_id: str, agent_id: str, surfaces: frozenset[str]) -> str:
-    _turn, message = _verified_turn_message(user, session_id, agent_id, surfaces)
-    return str(message.content or "")
-
-
-def _verified_turn_message(
-    user: dict[str, Any], session_id: str, agent_id: str, surfaces: frozenset[str]
-) -> tuple[dict[str, str], Any]:
     from app.chat.turn_context import read_turn
     from src.repositories import agent_runs_repo, chat_message_repo, chat_session_repo
 
@@ -59,6 +47,6 @@ def _verified_turn_message(
         if message.id == turn.message_id:
             sender = str(message.sender_email or "").lower()
             if message.role == "user" and sender in ("", email):
-                return {"agent_id": agent_id, "turn_id": turn.turn_id, "source_message_id": turn.message_id}, message
+                return {"agent_id": agent_id, "turn_id": turn.turn_id, "source_message_id": turn.message_id}
             break
     raise HumanTurnRefused("human_turn_required")

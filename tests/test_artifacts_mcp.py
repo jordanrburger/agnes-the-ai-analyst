@@ -245,7 +245,9 @@ class TestArtifactShareTool:
         ):
             tv.get.return_value = "tok"
             client = MC.return_value.__aenter__.return_value
-            client.get = AsyncMock(side_effect=[_mock_resp({}, status=404), _mock_resp(people), _mock_resp(state)])
+            client.get = AsyncMock(
+                side_effect=[_mock_resp({}, status=404), *[_mock_resp(people)] * 3, _mock_resp(state)]
+            )
             client.put = AsyncMock(return_value=_mock_resp(state))
             _run(mod.artifact_share("pub1", users=["Pavel Doležal"]))
             assert client.put.call_args[1]["json"] == {"users": [{"email": "pavel.d@x.com", "level": "read"}]}

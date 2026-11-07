@@ -341,11 +341,11 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             'A person shares an artifact from the chat ("share this report with Pavel", "give the Sales group '
-            "edit access\"). In their own live chat (web, Slack or Teams), when the person's message names exactly "
-            "the people and groups the agent shares with or removes, and asks for any Commenter or Editor role, "
-            "it happens at once without an approval card, and the web chat shows what changed with an Undo. "
-            "Sharing with everyone, anyone the person did not name, a name that fits several people, and shares "
-            "in an artifact's own chat still ask. Off: every share asks as before and there is no Undo."
+            'edit access"). In their own live chat (web, Slack or Teams), sharing with people or groups, changing '
+            "their role or removing them happens at once without an approval card, and the web chat shows what "
+            "changed with an Undo. A person can be named by full name when it fits exactly one person. Sharing "
+            "with everyone or publicly, scheduled, triggered and delegated runs, and an artifact's own chat still "
+            "ask. Off: every share asks as before, people are named by email and there is no Undo."
         ),
     ),
     Switch(

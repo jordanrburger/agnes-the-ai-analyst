@@ -543,47 +543,31 @@ def test_only_everything_or_the_owners_pre_approval_answers_an_unattended_card(
     asyncio.run(_run())
 
 
-_PEOPLE = [
-    ("pavel.d@x.com", ["pavel.d@x.com", "Pavel Doležal"]),
-    ("pavel.n@x.com", ["pavel.n@x.com", "Pavel Novák"]),
-    ("dana@x.com", ["dana@x.com", "Dana Svobodová"]),
-]
-_GROUPS = [("g_sales", ["Sales"]), ("g_everyone", ["Everyone"])]
-
-
 @pytest.mark.parametrize(
-    "switch,said,arguments,allowed",
+    "switch,human,tool,arguments,allowed",
     [
-        (True, "share this report with Pavel Doležal", {"users": ["pavel.d@x.com"]}, True),
-        (True, "sdílej to Daně", {"users": ["dana@x.com"]}, True),
-        (True, "give the sales group edit access", {"group_id": "Sales", "level": "manage"}, True),
-        (True, "share this report with Pavel", {"users": ["pavel.d@x.com"]}, False),
-        (True, "share it with the sales group", {"group_id": "g_sales", "level": "editor"}, False),
-        (True, "share it with my team", {"users": ["dana@x.com"]}, False),
-        (True, "share it with everyone", {"group_id": "Everyone"}, False),
-        (False, "share this report with Pavel Doležal", {"users": ["pavel.d@x.com"]}, False),
+        (True, True, "artifact_share", {"users": ["pavel.d@x.com"], "level": "manage"}, True),
+        (True, True, "artifact_unshare", {"group_id": "g_sales"}, True),
+        (True, False, "artifact_share", {"users": ["pavel.d@x.com"]}, False),
+        (True, True, "artifact_share", {"group_id": "Everyone"}, False),
+        (False, True, "artifact_share", {"users": ["pavel.d@x.com"]}, False),
     ],
     ids=[
-        "a-person-the-message-names",
-        "an-inflected-name",
-        "a-group-and-the-role-the-message-names",
-        "an-ambiguous-name-asks",
-        "a-role-the-message-does-not-ask-for-asks",
-        "someone-the-message-does-not-name-asks",
+        "a-share-in-the-persons-live-turn",
+        "an-unshare-in-the-persons-live-turn",
+        "a-turn-nobody-typed-asks",
         "sharing-with-everyone-asks",
         "switch-off-asks",
     ],
 )
-def test_a_share_the_person_asked_for_skips_the_card(
-    manager, approvals, levels, monkeypatch, switch, said, arguments, allowed
+def test_a_share_in_the_persons_live_turn_skips_the_card(
+    manager, approvals, levels, monkeypatch, switch, human, tool, arguments, allowed
 ):
     from app.chat import share_request
 
+    levels.update(human=human)
     monkeypatch.setattr(share_request, "enabled", lambda: switch)
-    monkeypatch.setattr(share_request, "_turn_text", lambda email, session_id, agent_id: said)
-    monkeypatch.setattr(share_request, "_people", lambda: _PEOPLE)
-    monkeypatch.setattr(share_request, "_groups", lambda: _GROUPS)
-    frame = {"tool": "mcp__agnes__artifact_share", "arguments": {"artifact_id": "a1", **arguments}}
+    frame = {"tool": f"mcp__agnes__{tool}", "arguments": {"artifact_id": "a1", **arguments}}
 
     async def _run():
         live = await _web_live(manager)

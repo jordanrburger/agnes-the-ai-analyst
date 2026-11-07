@@ -1,7 +1,7 @@
 import { ButtonInline, Card } from '@keboola/design'
 import { useState } from 'react'
 import { AppLink, Note } from '../../patterns'
-import type { ArtifactsApi } from './artifactsApi'
+import { ArtifactCallError, type ArtifactsApi } from './artifactsApi'
 import { revertShares, roleLabel, type ShareChange, type ShareEntry } from './shareChangeResult'
 
 type Failure = 'changed' | 'failed' | null
@@ -35,8 +35,8 @@ export const ShareChangeCard = ({
       }
       await artifacts.setShares(change.artifactId, body)
       setUndone(true)
-    } catch {
-      setFailure('failed')
+    } catch (error) {
+      setFailure(error instanceof ArtifactCallError && error.status === 409 ? 'changed' : 'failed')
     } finally {
       setBusy(false)
     }
@@ -68,7 +68,7 @@ export const ShareChangeCard = ({
           <AppLink href={sharingHref} external className="tw:text-sm">
             Open artifact
           </AppLink>
-          {!undone && (
+          {!undone && change.restorable && (
             <ButtonInline
               color="link"
               disabled={busy}

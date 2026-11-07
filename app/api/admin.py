@@ -9591,8 +9591,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "chat_artifact_sharing", False),
             "hint": (
-                "Share artifacts from chat: sharing with the people and groups a person names in their own live "
-                "chat happens at once, with an Undo. OFF by default. Takes effect on the next approval card."
+                "Share artifacts from chat: in a person's own live chat, sharing with people and groups happens at "
+                "once, with an Undo. OFF by default. Takes effect on the next approval card."
             ),
         },
         "approval_levels": {
