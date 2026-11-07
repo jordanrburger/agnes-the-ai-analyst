@@ -291,18 +291,27 @@ def _copy_grants(source: dict[str, Any], template_id: str, group_id: str, actor_
         if template_id in rows and group_id not in rows:
             tools.add_grant(tool["tool_id"], group_id, allow_mutating=bool(rows[template_id]))
             added.append(tool["tool_id"])
-    member_grant = template_id in member_access_group_ids(source["id"]) and resource_grants_repo().ensure_grant(
-        group_id, ResourceType.MCP_SOURCE.value, source["id"], assigned_by=actor_id, source=REQUEST_SOURCE
-    )
+    grants = resource_grants_repo()
+    source_type = ResourceType.MCP_SOURCE.value
+
+    def own_rows() -> list[dict[str, Any]]:
+        return [
+            row
+            for row in grants.list_all(resource_type=source_type)
+            if row["group_id"] == group_id and row["resource_id"] == source["id"]
+        ]
+
+    created_ids: set[str] = set()
+    if template_id in member_access_group_ids(source["id"]) and not own_rows():
+        grants.ensure_grant(group_id, source_type, source["id"], assigned_by=actor_id, source=REQUEST_SOURCE)
+        created_ids = {row["id"] for row in own_rows() if row.get("source") == REQUEST_SOURCE}
 
     def undo() -> None:
         for tool_id in added:
             tools.remove_grant(tool_id, group_id)
-        if member_grant:
-            rows = resource_grants_repo().list_all(resource_type=ResourceType.MCP_SOURCE.value)
-            for row in rows:
-                if row["group_id"] == group_id and row["resource_id"] == source["id"]:
-                    resource_grants_repo().delete(row["id"])
+        for row in own_rows():
+            if row["id"] in created_ids:
+                grants.delete(row["id"])
 
     return undo
 
