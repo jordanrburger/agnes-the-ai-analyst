@@ -8,6 +8,7 @@ export const cardTitle = (card: ConnectionCard): string => {
       return `Connect ${card.name}`
     case 'attach':
     case 'ready':
+    case 'not_in_agent':
       return `${card.name} is connected`
     case 'request_access':
       return `${card.name} needs an admin’s OK`
@@ -28,6 +29,8 @@ export const cardDetail = (card: ConnectionCard): string => {
       return `${agentName(card)} doesn’t use it yet.`
     case 'ready':
       return `${agentName(card)} can use it.`
+    case 'not_in_agent':
+      return `${agentName(card)} doesn’t use it. Only its owner can add it.`
     case 'request_access':
       return 'An admin limited it to other groups.'
     case 'requested':

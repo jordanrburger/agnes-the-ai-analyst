@@ -4,18 +4,26 @@ import type { components } from '../../api/schema'
 
 export type ConnectionCard = components['schemas']['ConnectionCard']
 
-export const connectionCardKey = (sessionId: string, sourceId: string) =>
-  ['chat-connection-card', sessionId, sourceId] as const
+export const connectionCardKey = (sessionId: string, target: string) =>
+  ['chat-connection-card', sessionId, target] as const
 
 export function chatConnectionsApi(api: ApiClient) {
   const target = (sourceId: string, sessionId: string) => ({
     params: { path: { source_id: sourceId }, query: { session: sessionId } },
   })
   return {
-    card: (sourceId: string, sessionId: string): Promise<ConnectionCard> =>
+    card: (
+      target: { sourceId: string } | { service: string },
+      sessionId: string,
+    ): Promise<ConnectionCard> =>
       unwrap(
         api.GET('/api/v1/chat-connections/card', {
-          params: { query: { source_id: sourceId, session: sessionId } },
+          params: {
+            query:
+              'sourceId' in target
+                ? { source_id: target.sourceId, session: sessionId }
+                : { service: target.service, session: sessionId },
+          },
         }),
       ),
     attach: (sourceId: string, sessionId: string): Promise<ConnectionCard> =>

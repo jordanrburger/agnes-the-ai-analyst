@@ -1898,9 +1898,12 @@ export interface paths {
         head?: never;
         /**
          * Decide Connection Access Request
-         * @description Approve or decline a connection access request. Approve adds the person to the smallest group that gives
-         *     them the connection (`409 no_group_grants_access` when no group does; give a group access in MCP sources
-         *     first). The person gets an Inbox notice that links back to their chat. `404` when missing or already decided.
+         * @description Approve or decline a connection access request. The first decision wins: approving claims the request,
+         *     grants access, then marks it approved, and a failure puts it back to pending (a claim left by a crash can be
+         *     taken over after two minutes). Approve adds the person to the
+         *     group `Connection: <name> (<source id>)` and that group to the source's member access, so they get exactly
+         *     what member access gives and an admin removes it there. `409 member_access_required` when the source has no
+         *     member access or no enabled tools; the request then stays pending. The person gets an Inbox notice that links back to their chat. `404` when missing or already decided.
          */
         patch: operations["decide_connection_access_request_api_admin_connection_access_requests__request_id__patch"];
         trace?: never;
@@ -32817,7 +32820,8 @@ export interface paths {
          * @description The card a chat shows for one connection, by `source_id` or by a service name (`service`).
          *
          *     `kind`: `connect` (sign in; `href` starts it and returns to the chat), `attach` (connected, the agent does not
-         *     use it yet), `ready`, `request_access` (ask an admin), `requested`, or `not_registered` (no such service;
+         *     use it yet), `ready`, `not_in_agent` (connected, but the agent belongs to someone else and does not use it),
+         *     `request_access` (ask an admin), `requested`, or `not_registered` (no such service;
          *     `admin` says whether the person can add it at `href`). Called by the `connection_offer` tool and by the
          *     card itself in the browser with `?session=`.
          */
@@ -49324,7 +49328,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "connect" | "attach" | "ready" | "request_access" | "requested" | "not_registered";
+            kind: "connect" | "attach" | "ready" | "not_in_agent" | "request_access" | "requested" | "not_registered";
             /** Name */
             name: string;
             /**

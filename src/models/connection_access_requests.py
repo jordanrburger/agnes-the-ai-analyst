@@ -17,7 +17,7 @@ class ConnectionAccessRequest(Base):
             "source_id",
             "requested_by",
             unique=True,
-            postgresql_where=text("status = 'pending'"),
+            postgresql_where=text("status IN ('pending', 'approving')"),
         ),
     )
 

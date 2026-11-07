@@ -310,6 +310,8 @@ async def oauth_connect_callback(
             _peek = verify_connect_state(state)
             early_origin, early_source_id = _return_origin(_peek["origin"], user), _peek["source_id"]
             early_session = _peek["session_id"]
+            if early_origin == "chat" and not _chat_return_allowed(early_session, user):
+                early_origin, early_session = "connections", ""
         except ConnectStateInvalid:
             pass
 
@@ -344,6 +346,8 @@ async def oauth_connect_callback(
 
     origin = _return_origin(state_data["origin"], user)
     chat_session = state_data["session_id"]
+    if origin == "chat" and not _chat_return_allowed(chat_session, user):
+        origin, chat_session = "connections", ""
 
     # Single-use: a second callback for the same nonce (replay, or a user
     # who double-clicks "authorize") gets None and a generic error.
@@ -476,9 +480,9 @@ async def oauth_connect_callback(
 
     await discover_after_connect(source_id, user["id"])
     if origin == "chat" and chat_session:
-        _attach_to_chat_agent(chat_session, user, source_id)
+        attached = "&attached=1" if _attach_to_chat_agent(chat_session, user, source_id) else ""
         return RedirectResponse(
-            url=f"{_chat_path(chat_session)}&connected={quote(source_id, safe='')}", status_code=303
+            url=f"{_chat_path(chat_session)}&connected={quote(source_id, safe='')}{attached}", status_code=303
         )
     if origin == "admin":
         return RedirectResponse(url=f"/admin/mcp-sources/{quote(source_id)}?connected=1", status_code=303)
@@ -504,19 +508,17 @@ def _chat_return_allowed(session_id: str, user: dict) -> bool:
     return available() and chat_context(session_id, user) is not None
 
 
-def _attach_to_chat_agent(session_id: str, user: dict, source_id: str) -> None:
+def _attach_to_chat_agent(session_id: str, user: dict, source_id: str) -> bool:
     from app.services.chat_connections import attach, chat_context
-    from src.agent_chat_setup.switch import available
 
-    if not available():
-        return
     context = chat_context(session_id, user)
     if context is None:
-        return
+        return False
     try:
-        attach(context, source_id)
+        return attach(context, source_id)
     except HTTPException:
         logger.info("chat connect: %s not attached to the agent of %s", source_id, session_id)
+        return False
 
 
 def _login_return_path(state: str | None) -> str:

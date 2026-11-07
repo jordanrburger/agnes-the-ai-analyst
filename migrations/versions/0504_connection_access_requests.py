@@ -33,7 +33,7 @@ def upgrade() -> None:
         "connection_access_requests",
         ["source_id", "requested_by"],
         unique=True,
-        postgresql_where=sa.text("status = 'pending'"),
+        postgresql_where=sa.text("status IN ('pending', 'approving')"),
     )
 
 

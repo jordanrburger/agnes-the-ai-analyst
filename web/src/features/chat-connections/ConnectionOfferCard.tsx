@@ -13,7 +13,9 @@ const SIGN_IN_FAILED = 'Sign-in didn’t finish. Try again.'
 const returnParams = () => new URLSearchParams((sameOriginParent() ?? window).location.search)
 
 const justConnected = (sourceId: string | null | undefined): boolean =>
-  Boolean(sourceId) && returnParams().get('connected') === sourceId
+  Boolean(sourceId) &&
+  returnParams().get('connected') === sourceId &&
+  returnParams().get('attached') === '1'
 
 const signInFailed = (sourceId: string | null | undefined): boolean =>
   Boolean(sourceId) &&
@@ -30,17 +32,17 @@ export const ConnectionOfferCard = ({
   client: ChatConnectionsClient
 }) => {
   const queryClient = useQueryClient()
-  const sourceId = card.source_id ?? ''
-  const key = connectionCardKey(card.session_id, sourceId)
+  const target = card.source_id ? { sourceId: card.source_id } : { service: card.name }
+  const key = connectionCardKey(card.session_id, card.source_id ?? `service:${card.name}`)
   const live = useQuery({
     queryKey: key,
-    queryFn: () => client.card(sourceId, card.session_id),
-    enabled: Boolean(sourceId),
+    queryFn: () => client.card(target, card.session_id),
     initialData: card,
     initialDataUpdatedAt: 0,
     retry: false,
   })
   const current = live.data
+  const sourceId = current.source_id ?? ''
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(() => (signInFailed(card.source_id) ? SIGN_IN_FAILED : ''))
   const [undoable, setUndoable] = useState(() => justConnected(card.source_id))

@@ -69,7 +69,7 @@ class ConnectionOffers(BaseModel):
 
 
 class ConnectionCard(BaseModel):
-    kind: Literal["connect", "attach", "ready", "request_access", "requested", "not_registered"]
+    kind: Literal["connect", "attach", "ready", "not_in_agent", "request_access", "requested", "not_registered"]
     name: str
     source_id: str | None = None
     agent_id: str | None = None
@@ -116,7 +116,8 @@ def chat_connection_card(
     """The card a chat shows for one connection, by `source_id` or by a service name (`service`).
 
     `kind`: `connect` (sign in; `href` starts it and returns to the chat), `attach` (connected, the agent does not
-    use it yet), `ready`, `request_access` (ask an admin), `requested`, or `not_registered` (no such service;
+    use it yet), `ready`, `not_in_agent` (connected, but the agent belongs to someone else and does not use it),
+    `request_access` (ask an admin), `requested`, or `not_registered` (no such service;
     `admin` says whether the person can add it at `href`). Called by the `connection_offer` tool and by the
     card itself in the browser with `?session=`."""
     _require_available()
@@ -216,9 +217,9 @@ def create_connection_access_request(
             resource=request["id"],
             params={"source_id": body.source_id},
         )
-        notify_admins(request, offers.display_name(source), person)
     else:
         response.status_code = 200
+    notify_admins(request, offers.display_name(source), person)
     return {"id": request["id"], "source_id": request["source_id"], "status": request["status"], "created": created}
 
 
@@ -246,41 +247,49 @@ def decide_connection_access_request(
     body: AccessDecisionBody,
     user: dict = Depends(require_admin_not_agent_token),
 ) -> dict[str, Any]:
-    """Approve or decline a connection access request. The first decision wins. Approve adds the person to the
+    """Approve or decline a connection access request. The first decision wins: approving claims the request,
+    grants access, then marks it approved, and a failure puts it back to pending (a claim left by a crash can be
+    taken over after two minutes). Approve adds the person to the
     group `Connection: <name> (<source id>)` and that group to the source's member access, so they get exactly
     what member access gives and an admin removes it there. `409 member_access_required` when the source has no
     member access or no enabled tools; the request then stays pending. The person gets an Inbox notice that links back to their chat. `404` when missing or already decided."""
     _require_available()
     repo = connection_access_requests_repo()
     pending = repo.get(request_id)
-    if pending is None or pending["status"] != "pending":
+    if pending is None:
         raise _err("connection_access_request_not_found", 404)
     source = mcp_sources_repo().get(pending["source_id"])
     requester = users_repo().get_by_id(pending["requested_by"])
     if source is None or requester is None:
         raise _err("connection_access_request_not_found", 404)
-    status = "approved" if body.decision == "approve" else "declined"
-    decided = repo.decide(request_id, status=status, decided_by=str(user["id"]))
-    if decided is None:
+    admin_id = str(user["id"])
+    claimed = repo.claim(
+        request_id, status="approving" if body.decision == "approve" else "declined", decided_by=admin_id
+    )
+    if claimed is None:
         raise _err("connection_access_request_not_found", 404)
+    decided = claimed
     group = None
-    if status == "approved" and not offers.grants_access(pending["source_id"], requester):
+    if body.decision == "approve":
         try:
-            group = offers.grant_through_member_access(source, requester, str(user["id"]))
-        except Exception:
-            repo.reopen(request_id, str(user["id"]))
+            if not offers.grants_access(pending["source_id"], requester):
+                group = offers.grant_through_member_access(source, requester, admin_id)
+                if group is None:
+                    raise HTTPException(
+                        status_code=409,
+                        detail={
+                            "code": "member_access_required",
+                            "message": "Turn on member access for this connection in MCP sources, then approve again.",
+                        },
+                    )
+            finished = repo.finish(request_id, decided_by=admin_id, granted_group_id=group["id"] if group else None)
+        except BaseException:
+            repo.release(request_id, admin_id)
             raise
-        if group is None:
-            repo.reopen(request_id, str(user["id"]))
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "code": "member_access_required",
-                    "message": "Turn on member access for this connection in MCP sources, then approve again.",
-                },
-            )
-        repo.record_group(request_id, group["id"])
-        decided = {**decided, "granted_group_id": group["id"]}
+        if finished is None:
+            raise _err("connection_access_request_not_found", 404)
+        decided = finished
+    status = decided["status"]
     log_safe(
         user_id=str(user["id"]),
         action="connection.access_request.decide",

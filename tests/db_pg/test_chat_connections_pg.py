@@ -117,20 +117,24 @@ def test_the_agent_offers_the_next_step_for_each_case(world):
 
 
 def test_signing_in_from_the_card_returns_to_the_chat_and_the_agent_uses_it(world, monkeypatch):
+    import httpx
+
     from connectors.mcp import oauth_client
     from src.repositories import agents_repo
 
-    class _Tokens:
-        access_token, refresh_token, expires_in, scopes = "atok", "rtok", 3600, None
+    def _provider(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "https://as.example.com/token"
+        return httpx.Response(200, json={"access_token": "atok", "token_type": "Bearer", "expires_in": 3600})
 
-    async def _exchange(**_kwargs):
-        return _Tokens()
+    async def _no_tools(*_args, **_kwargs):
+        return []
 
-    async def _discover(*_args, **_kwargs):
-        return None
-
-    monkeypatch.setattr(oauth_client, "exchange_code_for_token", _exchange)
-    monkeypatch.setattr("app.services.mcp_member_access.discover_after_connect", _discover)
+    monkeypatch.setattr(
+        oauth_client,
+        "build_oauth_http_client",
+        lambda **_kw: httpx.AsyncClient(transport=httpx.MockTransport(_provider)),
+    )
+    monkeypatch.setattr("connectors.mcp.extractor.introspect_source_async", _no_tools)
     session = _live_turn(world)
     href = _card(world, session, source_id=SIGNED_IN)["href"]
     owner = _auth(world.owner)
@@ -144,7 +148,9 @@ def test_signing_in_from_the_card_returns_to_the_chat_and_the_agent_uses_it(worl
         headers=owner,
         follow_redirects=False,
     )
-    assert callback.headers["location"] == (f"/agents?open={world.agent_id}&session={session.id}&connected={SIGNED_IN}")
+    assert callback.headers["location"] == (
+        f"/agents?open={world.agent_id}&session={session.id}&connected={SIGNED_IN}&attached=1"
+    )
     assert ("connection", SIGNED_IN) in {
         (r["item_type"], r["item_id"]) for r in agents_repo().get_scope(world.agent_id)
     }

@@ -7,6 +7,7 @@ const KINDS: ReadonlySet<string> = new Set([
   'connect',
   'attach',
   'ready',
+  'not_in_agent',
   'request_access',
   'requested',
   'not_registered',

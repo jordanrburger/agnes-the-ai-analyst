@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
@@ -82,7 +84,7 @@ def _pending_requests(user_id: str) -> set[str]:
     from src.repositories import RequiresPostgresBackend, connection_access_requests_repo
 
     try:
-        return connection_access_requests_repo().pending_source_ids(user_id)
+        return connection_access_requests_repo().open_source_ids(user_id)
     except RequiresPostgresBackend:
         return set()
 
@@ -184,9 +186,9 @@ def card(context: ChatContext, offer: dict[str, Any] | None, service: str) -> di
             "redirect": offer["sign_in"] == "oauth",
         }
     if offer["state"] == CONNECTED:
-        if context.owns_agent and not offer["attached"]:
-            return {**common, "kind": "attach"}
-        return {**common, "kind": "ready"}
+        if offer["attached"]:
+            return {**common, "kind": "ready"}
+        return {**common, "kind": "attach" if context.owns_agent else "not_in_agent"}
     if offer["state"] == REQUESTED:
         return {**common, "kind": "requested"}
     return {**common, "kind": "request_access"}
@@ -196,13 +198,14 @@ def attach(context: ChatContext, source_id: str) -> bool:
     agent = context.agent
     if agent is None or not context.owns_agent:
         return False
-    attached = _attached_ids(agent)
-    if attached is None or source_id in attached:
-        return False
-    from app.api.agents_builder_shared import _validated_connections
+    with _agent_scope_lock(agent["id"]):
+        attached = _attached_ids(agent)
+        if attached is None or source_id in attached:
+            return False
+        from app.api.agents_builder_shared import _validated_connections
 
-    _validated_connections([source_id], str(context.user["id"]), attached)
-    _write_connection(agent["id"], source_id, str(context.user["id"]), present=True)
+        _validated_connections([source_id], str(context.user["id"]), attached)
+        _write_connection(agent["id"], source_id, str(context.user["id"]), present=True)
     return True
 
 
@@ -210,11 +213,28 @@ def detach(context: ChatContext, source_id: str) -> bool:
     agent = context.agent
     if agent is None or not context.owns_agent:
         return False
-    attached = _attached_ids(agent)
-    if attached is None or source_id not in attached:
-        return False
-    _write_connection(agent["id"], source_id, str(context.user["id"]), present=False)
+    with _agent_scope_lock(agent["id"]):
+        attached = _attached_ids(agent)
+        if attached is None or source_id not in attached:
+            return False
+        _write_connection(agent["id"], source_id, str(context.user["id"]), present=False)
     return True
+
+
+@contextmanager
+def _agent_scope_lock(agent_id: str) -> Iterator[None]:
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
+    key = f"chat-connections:{agent_id}"
+    with get_engine().connect() as conn:
+        conn.execute(sa.text("SELECT pg_advisory_lock(hashtext(:key))"), {"key": key})
+        try:
+            yield
+        finally:
+            conn.execute(sa.text("SELECT pg_advisory_unlock(hashtext(:key))"), {"key": key})
+            conn.commit()
 
 
 def _write_connection(agent_id: str, source_id: str, user_id: str, *, present: bool) -> None:
