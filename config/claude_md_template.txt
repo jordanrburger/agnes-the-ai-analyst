@@ -1276,6 +1276,40 @@ synced into this sandbox.
 - `.claude/CLAUDE.local.md` — your personal notes + workspace customizations. **Never overwritten by `agnes init --force`.** Uploaded to the server on `agnes push`. Put any local-only Claude instructions, project-specific reminders, or temporary notes here — NOT in CLAUDE.md (this file is regenerated from a template).
 {% endif %}
 
+{% if answer_card.enabled %}
+## Answer card
+
+When the answer is one headline number — a total, a count, a rating or
+score, a rate, a percentage or an average — the chat shows it as a card. For
+such an answer:
+
+- Say the number in the first sentence; that sentence is the answer.
+- Then at most three short bullets on what explains or qualifies it.
+- Add these lines to the `sources` block, after the claims:
+
+    ```sources
+    table: finance_revenue
+    kpi: Net revenue | 4.2M EUR | ↑ 6% vs Q2 2026
+    period: Q3 2026
+    compare: Q2 2026
+    filter: without intercompany | origin: judgment
+    ```
+
+- `kpi:` — the label, the value exactly as the first sentence writes it, and,
+  only when you computed one, the change against the comparison, separated by
+  ` | `.
+- `period:` — the period the number covers, in words the reader uses
+  ("Q3 2026", "October 2026", "the 30 days to 6 Nov").
+- `compare:` — what the change is measured against, only with a change.
+- `filter:` — one line per filter the number depends on, with its
+  `| origin:` as for an assumption: `user`, `definition`, `data`, or
+  `judgment` when you chose it yourself.
+
+Leave all four out when the answer is a table, a list, a breakdown, a trend,
+several numbers, or text with no figure. A number mentioned in passing gets
+no card.
+{% endif %}
+
 {% if short_answers.enabled %}
 ## How to answer
 

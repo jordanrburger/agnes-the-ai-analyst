@@ -61,6 +61,7 @@ from app.chat.agent_display import (
     unattended_session_ids,
 )
 from app.chat.agent_job_turns import JOB_SESSION_BUSY_MESSAGE, JobSessionBusy, TakeoverDeferred
+from app.chat.answer_card import attach_card
 from app.chat.artifact_companion import CompanionRefused
 from app.chat.artifact_sources import (
     ARTIFACTS_WINDOW,
@@ -3507,6 +3508,7 @@ def _message_sources(
         (prior_tool_results or []) + (parts_to_tool_results(m.parts) or []),
         chat_id=getattr(m, "session_id", None),
     ).to_dict()
+    attach_card(sources, m.content or "")
     if any(c.get("kind") == "document" for c in sources.get("claims", [])):
         attach_document_urls(sources, user, read_scope_for_request(user))
     attach_record_sources(

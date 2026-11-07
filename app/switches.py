@@ -279,6 +279,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="answer_card",
+        purpose="rollout",
+        issue=6794,
+        introduced="2026-11-07",
+        config_keys=("features", "answer_card"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            'The shipped workspace prompt gains an "Answer card" section: an answer with one headline number '
+            "declares it in its sources block as kpi, period, compare and filter lines, and the chat returns the "
+            "parsed card with the message's sources. Off: the section is left out and no card is returned."
+        ),
+    ),
+    Switch(
         name="short_answers",
         purpose="rollout",
         issue=6725,

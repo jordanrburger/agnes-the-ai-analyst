@@ -56,8 +56,31 @@ export interface components {
              */
             type: "admission_ready";
         };
+        /** AnswerCard */
+        AnswerCard: {
+            /**
+             * Change
+             * @default null
+             */
+            change?: string | null;
+            /**
+             * Compare
+             * @default null
+             */
+            compare?: string | null;
+            /** Filters */
+            filters: components["schemas"]["CardFilter"][];
+            /** Label */
+            label: string;
+            /** Period */
+            period: string;
+            /** Value */
+            value: string;
+        };
         /** AnswerSources */
         AnswerSources: {
+            /** @default null */
+            card?: components["schemas"]["AnswerCard"] | null;
             /** Claims */
             claims: components["schemas"]["SourceClaim"][];
             /** Declared */
@@ -371,6 +394,16 @@ export interface components {
              * @enum {string}
              */
             type: "cancelled";
+        };
+        /** CardFilter */
+        CardFilter: {
+            /**
+             * Origin
+             * @default null
+             */
+            origin?: string | null;
+            /** Text */
+            text: string;
         };
         ClientFrame: components["schemas"]["UserMsgFrame"] | components["schemas"]["CancelFrame"] | components["schemas"]["SteerFrame"] | components["schemas"]["ApprovalDecisionFrame"] | components["schemas"]["QuestionAnswerFrame"] | components["schemas"]["PingFrame"];
         /** ConfirmationRequiredFrame */
@@ -1620,6 +1653,7 @@ export interface components {
 }
 export type ActivityFrame = components['schemas']['ActivityFrame'];
 export type AdmissionReadyFrame = components['schemas']['AdmissionReadyFrame'];
+export type AnswerCard = components['schemas']['AnswerCard'];
 export type AnswerSources = components['schemas']['AnswerSources'];
 export type ApprovalDecisionFrame = components['schemas']['ApprovalDecisionFrame'];
 export type ApprovalRequestFrame = components['schemas']['ApprovalRequestFrame'];
@@ -1631,6 +1665,7 @@ export type BackgroundResultReadyFrame = components['schemas']['BackgroundResult
 export type CancelFrame = components['schemas']['CancelFrame'];
 export type CancelResultFrame = components['schemas']['CancelResultFrame'];
 export type CancelledFrame = components['schemas']['CancelledFrame'];
+export type CardFilter = components['schemas']['CardFilter'];
 export type ClientFrame = components['schemas']['ClientFrame'];
 export type ConfirmationRequiredFrame = components['schemas']['ConfirmationRequiredFrame'];
 export type ContextClearedFrame = components['schemas']['ContextClearedFrame'];

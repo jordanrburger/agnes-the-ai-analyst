@@ -41845,6 +41845,21 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** AnswerCard */
+        AnswerCard: {
+            /** Change */
+            change?: string | null;
+            /** Compare */
+            compare?: string | null;
+            /** Filters */
+            filters: components["schemas"]["CardFilter"][];
+            /** Label */
+            label: string;
+            /** Period */
+            period: string;
+            /** Value */
+            value: string;
+        };
         /** AnswerOut */
         AnswerOut: {
             /** Reason */
@@ -46440,6 +46455,13 @@ export interface components {
             remaining_files: number;
             /** Waiting Notes */
             waiting_notes: number;
+        };
+        /** CardFilter */
+        CardFilter: {
+            /** Origin */
+            origin?: string | null;
+            /** Text */
+            text: string;
         };
         /** CatalogParentPackage */
         CatalogParentPackage: {
@@ -65417,6 +65439,7 @@ export interface components {
         };
         /** MessageSources */
         MessageSources: {
+            card?: components["schemas"]["AnswerCard"] | null;
             /** Claims */
             claims: components["schemas"]["SourceClaim"][];
             /** Declared */

@@ -9579,6 +9579,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "on the next page load."
             ),
         },
+        "answer_card": {
+            "kind": "bool",
+            "default": _flag_default("features", "answer_card", False),
+            "hint": (
+                "Answer card: a chat answer with one headline number declares it, with its period, comparison and "
+                "filters, so the chat can show it as a card. OFF by default. Takes effect on the next chat session."
+            ),
+        },
         "short_answers": {
             "kind": "bool",
             "default": _flag_default("features", "short_answers", False),

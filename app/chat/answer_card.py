@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from typing import Any
 
 from app.chat.sources import extract_block, normalize_origin
 
@@ -67,3 +68,24 @@ def parse_card(content: str) -> AnswerCard | None:
         compare=lines["compare"][0] if lines["compare"] else None,
         filters=filters,
     )
+
+
+def card_to_dict(card: AnswerCard) -> dict[str, Any]:
+    return {
+        "label": card.label,
+        "value": card.value,
+        "change": card.change,
+        "period": card.period,
+        "compare": card.compare,
+        "filters": [{"text": f.text, "origin": f.origin} for f in card.filters],
+    }
+
+
+def attach_card(sources: dict[str, Any], content: str) -> None:
+    from app.switches import switch_value
+
+    if not switch_value("answer_card"):
+        return
+    card = parse_card(content)
+    if card is not None:
+        sources["card"] = card_to_dict(card)
