@@ -22,7 +22,7 @@ interface ListRowBase {
   selected?: boolean
   expanded?: boolean
   tooltip?: string
-  size?: 'large'
+  size?: 'large' | 'hero'
 }
 
 export interface ListRowButtonProps

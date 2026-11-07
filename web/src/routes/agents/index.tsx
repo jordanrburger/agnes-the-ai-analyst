@@ -1472,6 +1472,7 @@ function AgentsRoute() {
       ) : (
         <SplitView
           resizableAside={agentsNext}
+          listWidth={simpleList ? 'narrow' : undefined}
           list={list}
           pane={
             templatesView

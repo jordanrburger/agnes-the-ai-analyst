@@ -127,34 +127,8 @@
   align-items: center;
 }
 
-.split-view__column--list:has(> .agents-split__list--simple) {
-  --split-view-list-width: 280px;
-}
-
 .agents-simple > .agents-simple__agnes {
-  display: flex;
-  margin: 2px -8px 10px;
-  padding: 14px 8px 12px;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  border-radius: var(--ds-radius-lg);
-  color: var(--ds-text-primary);
-  text-align: center;
-  text-decoration: none;
-}
-
-.agents-simple__agnes:hover {
-  background: var(--ds-state-hover);
-}
-
-.agents-simple__agnes[aria-current='true'] {
-  background: var(--ds-state-selected-bg);
-}
-
-.agents-simple__agnes:focus-visible {
-  outline: var(--ds-focus-outline);
-  outline-offset: -2px;
+  margin: 2px 0 10px;
 }
 
 .agents-simple__agnes-face {
@@ -179,23 +153,6 @@
 
 .agents-simple__agnes-badge svg {
   fill: currentColor;
-}
-
-.agents-simple__agnes-name {
-  margin-top: 4px;
-  font-size: var(--fs-15, 15px);
-  font-weight: 700;
-  line-height: 20px;
-}
-
-.agents-simple__agnes-role {
-  max-width: 100%;
-  overflow: hidden;
-  color: var(--ds-text-muted);
-  font-size: var(--fs-12, 12px);
-  line-height: 16px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .agents-simple__rename {

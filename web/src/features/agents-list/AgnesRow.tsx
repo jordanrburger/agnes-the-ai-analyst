@@ -1,7 +1,7 @@
 import { StarIcon } from '@keboola/design/icons'
 import type { MouseEvent } from 'react'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
-import { AppLink } from '../../patterns/AppLink'
+import { ListRow } from '../../patterns/ListRow'
 import { StatusMark } from '../../patterns/StatusMark'
 import { agentListHref } from './AgentRow'
 import { needsYouMark } from './activity'
@@ -23,31 +23,34 @@ export function AgnesRow({
 }) {
   const mark = needsYouMark(agent)
   return (
-    <AppLink
-      className="agents-simple__agnes"
-      href={agentListHref(agent.id)}
-      aria-current={open ? 'true' : undefined}
-      data-agent-row={agent.id}
-      onClick={(e: MouseEvent<HTMLAnchorElement>) => {
-        if (!plainClick(e)) return
-        e.preventDefault()
-        onOpen(agent)
-      }}
-    >
-      <span className="agents-simple__agnes-face">
-        <AgentAvatar
-          seed={agent.id}
-          kind="default"
-          size={76}
-          state={faceState(agentStatus(agent))}
-        />
-        <span className="agents-simple__agnes-badge" aria-hidden>
-          <StarIcon size={12} />
-        </span>
-      </span>
-      <span className="agents-simple__agnes-name">{brand}</span>
-      <span className="agents-simple__agnes-role">Your default agent</span>
-      {mark ? <StatusMark tone={mark.tone} label={mark.label} compact /> : null}
-    </AppLink>
+    <div className="agents-simple__agnes">
+      <ListRow
+        href={agentListHref(agent.id)}
+        size="hero"
+        selected={open}
+        data-agent-row={agent.id}
+        mark={
+          <span className="agents-simple__agnes-face">
+            <AgentAvatar
+              seed={agent.id}
+              kind="default"
+              size={76}
+              state={faceState(agentStatus(agent))}
+            />
+            <span className="agents-simple__agnes-badge" aria-hidden>
+              <StarIcon size={12} />
+            </span>
+          </span>
+        }
+        title={brand}
+        sub="Your default agent"
+        trailing={mark ? <StatusMark tone={mark.tone} label={mark.label} compact /> : undefined}
+        onClick={(e: MouseEvent<HTMLAnchorElement>) => {
+          if (!plainClick(e)) return
+          e.preventDefault()
+          onOpen(agent)
+        }}
+      />
+    </div>
   )
 }
