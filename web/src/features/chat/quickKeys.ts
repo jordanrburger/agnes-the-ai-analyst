@@ -7,7 +7,15 @@ export type QuickKey =
 
 export type QuickKeyEvent = Pick<
   KeyboardEvent,
-  'key' | 'code' | 'altKey' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'repeat' | 'isComposing' | 'target'
+  | 'key'
+  | 'code'
+  | 'altKey'
+  | 'ctrlKey'
+  | 'metaKey'
+  | 'shiftKey'
+  | 'repeat'
+  | 'isComposing'
+  | 'target'
 >
 
 export type ApprovalChoice = 'allow' | 'deny'
