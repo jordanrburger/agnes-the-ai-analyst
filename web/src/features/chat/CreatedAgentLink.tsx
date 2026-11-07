@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, type MouseEvent } from 'react'
 import { AppLink, KindTile } from '../../patterns'
 import type { CreatedAgentResult } from './createdAgentResult'
+import { AGENT_CREATED_MESSAGE, tellParent } from '../agent-conversation/model'
 import { reloadRail, sameOriginParent } from './railBridge'
 
 const isPlainClick = (event: MouseEvent<HTMLAnchorElement>) =>
@@ -17,6 +18,7 @@ export const CreatedAgentLink = ({ agent }: { agent: CreatedAgentResult }) => {
     void queryClient.invalidateQueries({ queryKey: ['chat', 'sessions'] })
     void queryClient.invalidateQueries({ queryKey: ['chat', 'rail'] })
     reloadRail()
+    tellParent({ type: AGENT_CREATED_MESSAGE, agentId: agent.agentId })
   }, [queryClient, agent.agentId])
   const openInParent = (event: MouseEvent<HTMLAnchorElement>) => {
     if (!parent || !isPlainClick(event)) return
