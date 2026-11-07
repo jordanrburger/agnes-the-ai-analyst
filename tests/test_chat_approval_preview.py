@@ -2111,8 +2111,19 @@ def test_a_tool_without_its_own_wording_is_named_with_its_main_arguments():
     assert said("mcp__agnes-foundation__agent_schedule_propose", {"name": "Digest", "cadence": "daily 09:00"}) == (
         "Schedule “Digest” to run daily 09:00."
     )
-    keyed = plain("mcp__agnes__keboola.run_job", {"name": "Load", "private_key": "PEM", "ssh_key": "K", "key": "k"})
-    assert "PEM" not in str(keyed) and "“K”" not in str(keyed)
+    assert said("Bash", {"command": "MODE=cleanup rm -rf /data/scratch"}) == "Run a shell script in your workspace."
+    assert (
+        said(
+            "mcp__agnes-foundation__agent_schedule_propose",
+            {"action": "update", "schedule_id": "sch_42", "name": "Afternoon digest", "cadence": "daily 15:00"},
+        )
+        == "Change the schedule “sch_42”: rename it to “Afternoon digest”, run daily 15:00."
+    )
+    keyed = plain(
+        "mcp__agnes__keboola.run_job",
+        {"name": "Load", "private_key": "PEM", "ssh_key": "K", "key": "k", "apiKeyValue": "AKV"},
+    )
+    assert "AKV" not in str(keyed) and "PEM" not in str(keyed) and "“K”" not in str(keyed)
     spoofed = build_plain_preview("mcp__other__Bash", {"command": "ls"})
     assert "".join(part["text"] for part in spoofed["sentence"]) == "Bash in Other."
 

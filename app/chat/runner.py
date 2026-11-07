@@ -1245,10 +1245,6 @@ class _ApprovalRequest:
     #: `tool_call` on exactly this id, and `appr-…` request ids match
     #: nothing (#2161 fixed the engine path only).
     tool_use_id: str = ""
-    #: The call's raw arguments (MCP, unknown-builtin and Bash classes). The manager derives the card's
-    #: readable preview from them server-side (app/chat/approval_preview.py)
-    #: and drops the key before the fan-out — `command` stays the truncated
-    #: text every older client renders.
     arguments: dict | None = None
 
 

@@ -15,7 +15,7 @@ MAX_MAIN_ARGUMENTS = 3
 DESCRIPTION_MAX_CHARS = 200
 
 _SECRET_NAME = re.compile(
-    r"(password|passwd|secret|token|authorization|cookie|credential|signature|header|(^|[-_])key($|[-_])|key$)",
+    r"(password|passwd|secret|token|authorization|cookie|credential|signature|header|key)",
     re.IGNORECASE,
 )
 _MAIN_ARGUMENT_ORDER = (
@@ -202,7 +202,7 @@ def _plain_command(command: str) -> str:
     if program in {"mv", "cp"} and len(operands) == 2 and not flags:
         verb = "Move" if program == "mv" else "Copy"
         return f"{verb} {_bounded(operands[0], 60)} to {_bounded(operands[1], 60)}"
-    return f"Run the program {_bounded(program, 60)} in your workspace"
+    return _SCRIPT_FALLBACK
 
 
 def _bash(args: dict, _source: str | None) -> Described:
@@ -266,10 +266,18 @@ def _schedule(args: dict, _source: str | None) -> Described:
     s = _Sentence().strong(verb)
     if action == "create":
         s.text(" ").quoted(task) if task else s.text(" a recurring task")
-    elif task or existing:
-        s.text(" ").quoted(task or existing or "")
-    if when and action in {"create", "update"}:
-        s.text(" to run " if action == "create" else ": runs ").text(_bounded(when, 60))
+    elif existing or task:
+        s.text(" ").quoted(existing or task or "")
+    if action == "update":
+        changes = []
+        if task and existing:
+            changes.append(f"rename it to “{_bounded(task, 60)}”")
+        if when:
+            changes.append(f"run {_bounded(when, 60)}")
+        if changes:
+            s.text(": ").text(", ".join(changes))
+    elif when and action == "create":
+        s.text(" to run ").text(_bounded(when, 60))
     return verb if action != "create" else "Schedule a task", s
 
 
