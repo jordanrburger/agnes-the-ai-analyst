@@ -20,6 +20,7 @@ from scripts.bench_memory import agnes
 from scripts.bench_memory.budget import Budget, BudgetExceeded
 from scripts.bench_memory.cbb_agnes import Driver
 from scripts.bench_memory.cost import GenerationLedger
+from scripts.bench_memory.env import default_base_url
 from scripts.eval.a3r import evidence_block
 from scripts.eval.arms import AnthropicArm, ArmExecutionError, AskTimeLimit, ChatSurface
 from scripts.eval.card_format import CardAnswer, card_format, card_line
@@ -66,7 +67,7 @@ NEXT_TESTS = {
     "platform": "double the case count, as a new lock version",
     "graph": "double the join and aggregation cases, as a new lock version",
 }
-DEFAULT_BASE_URL = f"http://127.0.0.1:{os.environ.get('BENCH_AGNES_PORT', '8765')}"
+DEFAULT_BASE_URL = default_base_url()
 DEFAULT_INSTANCE_DIR = Path(".bench-runs/instance")
 DEFAULT_CACHE_DIR = Path(".eval-cache")
 ASK_TIMEOUT_S = 300.0
