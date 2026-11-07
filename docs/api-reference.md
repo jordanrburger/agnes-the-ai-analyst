@@ -9891,6 +9891,41 @@ the page is `/settings/profile`.
 
 - /api/me/preferences/language
 
+### `/api/me/preferences/approval-level` — Approval level
+
+How much the caller's agents may do without an approval card: `ask` (default,
+every card asks), `except_critical` (a verified human turn of a live chat runs
+without a card) or `everything` (also the agent's own turns, unattended runs
+and attended API sessions). Deleting an agent, sharing with everyone and plans
+always ask; spending over a wallet budget is refused by the wallet. Behind the
+rollout switch `approval_levels`: while it is off every method answers
+`404 approval_levels_disabled`. Postgres-only (`501
+requires_postgres_backend` on DuckDB).
+
+`GET /api/me/preferences/approval-level` → `200 {"level": "ask" |
+"except_critical" | "everything"}`; session token or user PAT, own value only.
+
+`PUT /api/me/preferences/approval-level` with `{"level": ...}` → `200
+{"level": ...}`. Interactive session only: a PAT, an agent PAT or a chat
+sandbox credential gets `403`, so an agent can never raise its own level.
+Any other value → `422`. Audit action `user.approval_level.update`. No CLI or
+MCP surface; the page is `/settings/notifications`.
+
+- /api/me/preferences/approval-level
+
+### `/api/me/preferences/approval-level/agents/{agent_id}` — Approval level for one agent
+
+The caller's own override for one agent they own, administer or were shared
+(`404 agent_not_found` otherwise). `GET` → `200 {"agent_id", "level": ... |
+null, "effective": ...}` (`level` null = the caller's default applies). `PUT`
+with `{"level": ... | null}` sets or clears it, interactive session only (as
+above). It applies to the caller only, never to the agent's owner or other
+users. Audit action `user.approval_level.agent_update`. Same switch and backend
+rules as above; the control is in the agent builder's Unattended approvals
+section.
+
+- /api/me/preferences/approval-level/agents/{agent_id}
+
 ### `/api/me/preferences/artifact-comment-emails` — Artifact comment emails
 
 Which artifact comments email the caller: `all` (mentions, and replies in

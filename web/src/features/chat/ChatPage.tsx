@@ -246,6 +246,7 @@ const greetingFor = (brand: string) =>
 
 const BUSY_PHASES: ReadonlySet<string> = new Set(['connecting', 'reconnecting', 'quiescing'])
 const NO_ARTIFACTS: readonly ConversationArtifact[] = []
+const MENU_WAITS = 'Available once the conversation has loaded'
 
 export const ChatPage = ({
   api,
@@ -507,22 +508,29 @@ export const ChatPage = ({
     retry: false,
     meta: { errorShownInline: true },
   })
+  const parentPanel = useAgentPage(embeddedAgent !== null && window.parent !== window)
+  const pageAgent = parentPanel.agent
+  const embeddedIdentity = embeddedProfile ?? pageAgent ?? undefined
   const isDefault =
     row?.agent_is_default ??
     railRow?.is_default ??
-    (embeddedProfile ? embeddedProfile.is_default === true : true)
+    (embeddedIdentity ? embeddedIdentity.is_default === true : true)
   const agent: ThreadAgent = {
-    seed: row?.agent_id ?? railRow?.agent_id ?? embeddedProfile?.id ?? brand,
+    seed: row?.agent_id ?? railRow?.agent_id ?? embeddedIdentity?.id ?? brand,
     label: isDefault
       ? brand
       : (row?.agent_name ??
         row?.agent_label ??
         railRow?.agent_name ??
-        embeddedProfile?.name ??
+        embeddedIdentity?.name ??
         brand),
     isDefault,
   }
-  const title = session.state.title ?? topic.data?.title ?? row?.title ?? 'Untitled chat'
+  const titlePending = session.loading || (chatId !== null && sessions.isPending)
+  const identityPending = chatId !== null && !row && !railRow && sessions.isPending
+  const knownTitle = session.state.title ?? topic.data?.title ?? row?.title
+  const title = knownTitle ?? 'Untitled chat'
+  const headerTitle = knownTitle ?? (titlePending ? '' : title)
   const topicClosed = isTopic && !!topic.data?.closed_at
   const history = useMemo(() => lastUserText(session.state), [session.state])
   const hasTurns = session.state.items.some((item) => item.kind === 'message')
@@ -553,7 +561,7 @@ export const ChatPage = ({
   const agentRef = pickerAgent?.slug ?? agentId ?? null
   const panelAgent = resolvePanelAgent({
     threadAgentId: agentId,
-    embeddedAgentId: embeddedProfile?.id,
+    embeddedAgentId: embeddedIdentity?.id,
     isDefault,
     agentDeleted: row?.agent_deleted === true,
     artifactBound: isArtifactBound(row),
@@ -585,11 +593,9 @@ export const ChatPage = ({
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
   }, [backgroundRuns, sidePane, closeSidePane])
-  const parentPanel = useAgentPage(embeddedAgent !== null && window.parent !== window)
   const panelInParent = embeddedAgent !== null && window.parent !== window
   const paneAgent = agentPanel ? panelAgent : null
   const openerAgent = panelInParent ? panelAgent : paneAgent
-  const pageAgent = parentPanel.agent
   const pageLine =
     pageAgent && !isTopic ? statusLine(pageAgent, parentPanel.schedules, new Date(), false) : null
   const pageLoud = pageAgent && !isRecipient(pageAgent) ? rowStatus(pageAgent) : null
@@ -652,7 +658,6 @@ export const ChatPage = ({
   useShowRunRequests(showRunHere)
   const busy = chatId !== null && BUSY_PHASES.has(session.phase)
   const readOnly = session.state.readOnly || topicClosed || earlier
-  lockedRef.current = readOnly || paused
 
   const lastAssistant = useRef<string | null>(null)
   const assistantIds = session.state.items.flatMap((item) =>
@@ -895,10 +900,12 @@ export const ChatPage = ({
   })
 
   const paneAgentId = panelInParent
-    ? (embeddedProfile?.id ?? (agentsPending ? null : embeddedAgent))
+    ? (embeddedIdentity?.id ?? (agentsPending ? null : embeddedAgent))
     : null
-  const transcriptShown = !session.loading && !lookingForMain
-  useHeaderShownReport(transcriptShown ? paneAgentId : null)
+  const contentLoading = session.loading || lookingForMain
+  lockedRef.current = readOnly || paused || contentLoading
+  const transcriptShown = !contentLoading
+  useHeaderShownReport(paneAgentId)
   useSessionReport(
     paneAgentId,
     shownSession({
@@ -1109,7 +1116,7 @@ export const ChatPage = ({
   const askAgain = lastQuestion && !readOnly ? () => session.send(lastQuestion) : null
 
   const collab = useCollabMenu({ api, chatId: readOnly ? null : chatId, title })
-  const menu: OverflowMenuItem[] = chatId
+  const menuItems: OverflowMenuItem[] = chatId
     ? [
         ...collab.items,
         ...(isTopic && !topicClosed
@@ -1170,6 +1177,10 @@ export const ChatPage = ({
     : panelInParent
       ? parentPanel.menu
       : []
+  const menu =
+    contentLoading || titlePending
+      ? menuItems.map((item) => ({ ...item, disabled: true, disabledReason: MENU_WAITS }))
+      : menuItems
 
   const decisionHandlers: DecisionHandlers = {
     brand,
@@ -1217,6 +1228,7 @@ export const ChatPage = ({
       sendWhileAnswering={sendWhileAnswering}
       readOnly={readOnly}
       paused={paused}
+      sendHeld={contentLoading}
       waitingOn={waitingOn(session.state)}
       history={history}
       api={api}
@@ -1294,458 +1306,456 @@ export const ChatPage = ({
           onClose={() => setParentPublishing(null)}
         />
       )}
-      {session.loading || lookingForMain ? (
-        <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pt-4" style={chatColumn}>
-          <StateView state="loading" message="Loading conversation…" />
-        </div>
-      ) : (
-        <ChatLayout
-          sideKind={
-            (sidePane.isOpen('agent') && paneAgent !== null) ||
-            (chatId !== null &&
-              (sidePane.isOpen('artifact') ||
-                (sidePane.isOpen('files') && !(lookNext && panelInParent)) ||
-                (sidePane.isOpen('deck') && deckPane.target !== null) ||
-                (sidePane.isOpen('citation') && citationPane.claim !== null) ||
-                (sidePane.isOpen('app') && appPreview.state !== null))) ||
-            (backgroundRuns && sidePane.isOpen('run') && detailRunId !== null)
-              ? sidePane.active
-              : null
-          }
-          side={
-            <>
-              <ArtifactDock
-                dock={dock}
-                open={sidePane.isOpen('artifact')}
-                onHide={discuss.hideDock}
-              />
-              {chatId && lookNext && !panelInParent && (
-                <ConversationFilesPanel
-                  key={chatId}
-                  api={api}
-                  client={client}
-                  chatId={chatId}
-                  artifacts={session.state.artifacts}
-                  dock={artifactDock}
-                  files={files}
-                  saves={saves}
-                  publicLinks={publicLinks}
-                  open={sidePane.isOpen('files')}
-                  onOpenChange={(next) => sidePane.set('files', next)}
-                  onPreview={openPreview}
-                />
-              )}
-              {chatId && !lookNext && (
-                <SessionFilesPanel
-                  api={api}
-                  client={client}
-                  chatId={chatId}
-                  files={files}
-                  saves={saves}
-                  publicLinks={publicLinks}
-                  open={sidePane.isOpen('files')}
-                  onOpenChange={(next) => sidePane.set('files', next)}
-                  onPreview={openPreview}
-                />
-              )}
-              {sidePane.isOpen('deck') && <DeckPane api={api} pane={deckPane} />}
-              {sidePane.isOpen('citation') && (
-                <CitationPanel pane={citationPane} chatId={chatId} onOpenPreview={setPreview} />
-              )}
-              {sidePane.isOpen('app') && <AppPreviewPane preview={appPreview} />}
-              {sidePane.isOpen('agent') && paneAgent && (
-                <AgentPane api={api} agentId={paneAgent} onClose={() => sidePane.close('agent')} />
-              )}
-              {backgroundRuns && sidePane.isOpen('run') && detailRunId && (
-                <SidePanel
-                  docked
-                  open
-                  title="Run details"
-                  onOpenChange={(open) => {
-                    if (!open) sidePane.close('run')
-                  }}
-                >
-                  {runDetail.isPending ? (
-                    <StateView state="loading" message="Loading run…" />
-                  ) : runDetail.isError ? (
-                    <StateView
-                      state="failed"
-                      message="Could not load this run."
-                      action={
-                        <Button
-                          variant="secondary"
-                          size="small"
-                          onClick={() => void runDetail.refetch()}
-                        >
-                          Try again
-                        </Button>
-                      }
-                    />
-                  ) : runCards.detail ? (
-                    <RunCard
-                      api={api}
-                      card={runCards.detail.card}
-                      on={runCards.detail.handlers}
-                      reveal
-                    />
-                  ) : null}
-                </SidePanel>
-              )}
-            </>
-          }
-        >
-          {collab.dialogs}
-          {(chatId || embeddedProfile) && (
-            <div className="chat-gutter tw:px-4 tw:pt-4">
-              <ThreadHeader
-                title={threadHeaderTitle({
-                  workflow,
-                  chatId,
-                  embeddedAgent,
-                  title,
-                  agentLabel: agent.label,
-                })}
-                showChip={chatId !== null && !embeddedAgent && workflow === undefined}
-                agent={agent}
-                artifactBound={isArtifactBound(row)}
-                shared={sharedLine}
-                unavailableTools={unavailableToolsText(sharedTools.data ?? 0)}
-                memoryOff={memory.headerOff}
-                presence={<CoPresence participants={participants.participants} />}
-                menu={menu}
-                titleOpensAgent={embeddedAgent !== null}
-                onOpenAgent={
-                  openerAgent
-                    ? panelInParent
-                      ? parentPanel.show
-                      : () => sidePane.open('agent')
-                    : null
-                }
-                status={panelInParent ? pageStatus : undefined}
-                secondaryAction={
-                  chatId || panelAgent ? (
-                    <>
-                      {chatId && panelInParent && panelAgent && (
-                        <ConversationHistory
-                          agentId={panelAgent}
-                          currentId={chatId}
-                          onPick={(item) => {
-                            parentPanel.tellSession(panelAgent, item.id, !item.live)
-                            onOpen(item.id)
-                          }}
-                        />
-                      )}
-                      {chatId && !lookNext && (
-                        <FilesButton
-                          count={files.count}
-                          open={sidePane.isOpen('files')}
-                          onClick={() => sidePane.set('files', !sidePane.isOpen('files'))}
-                        />
-                      )}
-                    </>
-                  ) : undefined
-                }
-                panelToggle={
-                  (chatId && lookNext && !panelInParent) || openerAgent ? (
-                    <>
-                      {chatId && lookNext && !panelInParent && (
-                        <FilesPanelButton
-                          count={files.count + session.state.artifacts.length}
-                          open={sidePane.isOpen('files')}
-                          onClick={() => sidePane.set('files', !sidePane.isOpen('files'))}
-                        />
-                      )}
-                      {openerAgent && (
-                        <AgentPanelButton
-                          open={panelInParent ? parentPanel.open : sidePane.isOpen('agent')}
-                          onClick={
-                            panelInParent
-                              ? parentPanel.toggle
-                              : () => sidePane.set('agent', !sidePane.isOpen('agent'))
-                          }
-                        />
-                      )}
-                    </>
-                  ) : undefined
-                }
-              />
-            </div>
-          )}
-          {chatId && (
-            <div
-              className="tw:mx-auto tw:flex tw:w-full tw:flex-col tw:gap-2 tw:px-4 tw:pt-2 tw:empty:hidden chat-gutter"
-              style={chatColumn}
-            >
-              <ToolsNote
+      <ChatLayout
+        sideKind={
+          (sidePane.isOpen('agent') && paneAgent !== null) ||
+          (chatId !== null &&
+            (sidePane.isOpen('artifact') ||
+              (sidePane.isOpen('files') && !(lookNext && panelInParent)) ||
+              (sidePane.isOpen('deck') && deckPane.target !== null) ||
+              (sidePane.isOpen('citation') && citationPane.claim !== null) ||
+              (sidePane.isOpen('app') && appPreview.state !== null))) ||
+          (backgroundRuns && sidePane.isOpen('run') && detailRunId !== null)
+            ? sidePane.active
+            : null
+        }
+        side={
+          <>
+            <ArtifactDock
+              dock={dock}
+              open={sidePane.isOpen('artifact')}
+              onHide={discuss.hideDock}
+            />
+            {chatId && lookNext && !panelInParent && (
+              <ConversationFilesPanel
                 key={chatId}
+                api={api}
+                client={client}
                 chatId={chatId}
-                snapshot={session.toolsNote}
-                isDefaultAgent={isDefault}
+                artifacts={session.state.artifacts}
+                dock={artifactDock}
+                files={files}
+                saves={saves}
+                publicLinks={publicLinks}
+                open={sidePane.isOpen('files')}
+                onOpenChange={(next) => sidePane.set('files', next)}
+                onPreview={openPreview}
               />
-              {discuss.subject && (
-                <DiscussSubject
-                  title={subjectTitle(discuss.subject.title)}
-                  href={httpHref(discuss.subject.url)}
-                  version={discuss.shownVersion}
-                  foldLabel={prefill.foldLabel}
-                  onDock={discuss.dockAvailable && !discuss.paneOpen ? discuss.reopen : null}
-                  onNewConversation={
-                    discuss.discuss && discuss.subjectTarget
-                      ? () => start.newConversation(discuss.subjectTarget)
-                      : null
-                  }
-                  newBusy={start.starting}
-                />
-              )}
-              {discuss.dataAppSubject && (
-                <DiscussSubject
-                  title={dataAppTitle(discuss.dataAppSubject.title)}
-                  href={subjectHref(discuss.dataAppSubject.url)}
-                  version={null}
-                  foldLabel={null}
-                  onDock={null}
-                  onNewConversation={null}
-                  newBusy={false}
-                />
-              )}
-              {prefill.actionNote && (
-                <ActionNote label={prefill.actionNote.label} agent={prefill.actionNote.agent} />
-              )}
-              {discuss.legacy && (
-                <LegacyCompanionNote
-                  brand={brand}
-                  busy={start.continuing}
-                  onContinue={() => start.continueLegacy(chatId)}
-                />
-              )}
-              {!showLanding && subjectStarters}
-              {!lookNext && session.state.artifacts.length > 0 && (
-                <ArtifactsStrip items={session.state.artifacts} dock={artifactDock} />
-              )}
-              {session.state.companionClosed !== null && (
-                <ChatNotice
-                  tone="error"
-                  action={
-                    discuss.discuss ? (
+            )}
+            {chatId && !lookNext && (
+              <SessionFilesPanel
+                api={api}
+                client={client}
+                chatId={chatId}
+                files={files}
+                saves={saves}
+                publicLinks={publicLinks}
+                open={sidePane.isOpen('files')}
+                onOpenChange={(next) => sidePane.set('files', next)}
+                onPreview={openPreview}
+              />
+            )}
+            {sidePane.isOpen('deck') && <DeckPane api={api} pane={deckPane} />}
+            {sidePane.isOpen('citation') && (
+              <CitationPanel pane={citationPane} chatId={chatId} onOpenPreview={setPreview} />
+            )}
+            {sidePane.isOpen('app') && <AppPreviewPane preview={appPreview} />}
+            {sidePane.isOpen('agent') && paneAgent && (
+              <AgentPane api={api} agentId={paneAgent} onClose={() => sidePane.close('agent')} />
+            )}
+            {backgroundRuns && sidePane.isOpen('run') && detailRunId && (
+              <SidePanel
+                docked
+                open
+                title="Run details"
+                onOpenChange={(open) => {
+                  if (!open) sidePane.close('run')
+                }}
+              >
+                {runDetail.isPending ? (
+                  <StateView state="loading" message="Loading run…" />
+                ) : runDetail.isError ? (
+                  <StateView
+                    state="failed"
+                    message="Could not load this run."
+                    action={
                       <Button
                         variant="secondary"
                         size="small"
-                        onClick={() => start.closedRestart(discuss.subjectTarget)}
+                        onClick={() => void runDetail.refetch()}
                       >
-                        Start a new conversation
+                        Try again
                       </Button>
-                    ) : undefined
-                  }
-                >
-                  {discuss.discuss
-                    ? refusalCopy(session.state.companionClosed, discuss.subject?.title)
-                    : chatErrorCopy(brand, '', 'companion_access')}
-                </ChatNotice>
-              )}
-              {paused && pickerAgent && (
-                <ChatNotice tone="warn">{pausedLine(pickerAgent)}</ChatNotice>
-              )}
-              {topicClosed && (
-                <ChatNotice
-                  tone="info"
-                  action={
+                    }
+                  />
+                ) : runCards.detail ? (
+                  <RunCard
+                    api={api}
+                    card={runCards.detail.card}
+                    on={runCards.detail.handlers}
+                    reveal
+                  />
+                ) : null}
+              </SidePanel>
+            )}
+          </>
+        }
+      >
+        {collab.dialogs}
+        {(chatId || embeddedIdentity) && (
+          <div className="chat-gutter tw:px-4 tw:pt-4">
+            <ThreadHeader
+              title={threadHeaderTitle({
+                workflow,
+                chatId,
+                embeddedAgent,
+                title: headerTitle,
+                agentLabel: agent.label,
+              })}
+              showChip={
+                chatId !== null && !embeddedAgent && workflow === undefined && !identityPending
+              }
+              agent={agent}
+              artifactBound={isArtifactBound(row)}
+              shared={sharedLine}
+              unavailableTools={unavailableToolsText(sharedTools.data ?? 0)}
+              memoryOff={memory.headerOff}
+              presence={<CoPresence participants={participants.participants} />}
+              menu={menu}
+              titleOpensAgent={embeddedAgent !== null}
+              onOpenAgent={
+                openerAgent
+                  ? panelInParent
+                    ? parentPanel.show
+                    : () => sidePane.open('agent')
+                  : null
+              }
+              status={panelInParent ? pageStatus : undefined}
+              secondaryAction={
+                chatId || panelAgent ? (
+                  <>
+                    {chatId && panelInParent && panelAgent && (
+                      <ConversationHistory
+                        agentId={panelAgent}
+                        currentId={chatId}
+                        onPick={(item) => {
+                          parentPanel.tellSession(panelAgent, item.id, !item.live)
+                          onOpen(item.id)
+                        }}
+                      />
+                    )}
+                    {chatId && !lookNext && (
+                      <FilesButton
+                        count={files.count}
+                        open={sidePane.isOpen('files')}
+                        onClick={() => sidePane.set('files', !sidePane.isOpen('files'))}
+                      />
+                    )}
+                  </>
+                ) : undefined
+              }
+              panelToggle={
+                (chatId && lookNext && !panelInParent) || openerAgent ? (
+                  <>
+                    {chatId && lookNext && !panelInParent && (
+                      <FilesPanelButton
+                        count={files.count + session.state.artifacts.length}
+                        open={sidePane.isOpen('files')}
+                        onClick={() => sidePane.set('files', !sidePane.isOpen('files'))}
+                      />
+                    )}
+                    {openerAgent && (
+                      <AgentPanelButton
+                        open={panelInParent ? parentPanel.open : sidePane.isOpen('agent')}
+                        onClick={
+                          panelInParent
+                            ? parentPanel.toggle
+                            : () => sidePane.set('agent', !sidePane.isOpen('agent'))
+                        }
+                      />
+                    )}
+                  </>
+                ) : undefined
+              }
+            />
+          </div>
+        )}
+        {chatId && (
+          <div
+            className="tw:mx-auto tw:flex tw:w-full tw:flex-col tw:gap-2 tw:px-4 tw:pt-2 tw:empty:hidden chat-gutter"
+            style={chatColumn}
+          >
+            <ToolsNote
+              key={chatId}
+              chatId={chatId}
+              snapshot={session.toolsNote}
+              isDefaultAgent={isDefault}
+            />
+            {discuss.subject && (
+              <DiscussSubject
+                title={subjectTitle(discuss.subject.title)}
+                href={httpHref(discuss.subject.url)}
+                version={discuss.shownVersion}
+                foldLabel={prefill.foldLabel}
+                onDock={discuss.dockAvailable && !discuss.paneOpen ? discuss.reopen : null}
+                onNewConversation={
+                  discuss.discuss && discuss.subjectTarget
+                    ? () => start.newConversation(discuss.subjectTarget)
+                    : null
+                }
+                newBusy={start.starting}
+              />
+            )}
+            {discuss.dataAppSubject && (
+              <DiscussSubject
+                title={dataAppTitle(discuss.dataAppSubject.title)}
+                href={subjectHref(discuss.dataAppSubject.url)}
+                version={null}
+                foldLabel={null}
+                onDock={null}
+                onNewConversation={null}
+                newBusy={false}
+              />
+            )}
+            {prefill.actionNote && (
+              <ActionNote label={prefill.actionNote.label} agent={prefill.actionNote.agent} />
+            )}
+            {discuss.legacy && (
+              <LegacyCompanionNote
+                brand={brand}
+                busy={start.continuing}
+                onContinue={() => start.continueLegacy(chatId)}
+              />
+            )}
+            {!showLanding && subjectStarters}
+            {!lookNext && session.state.artifacts.length > 0 && (
+              <ArtifactsStrip items={session.state.artifacts} dock={artifactDock} />
+            )}
+            {session.state.companionClosed !== null && (
+              <ChatNotice
+                tone="error"
+                action={
+                  discuss.discuss ? (
                     <Button
                       variant="secondary"
                       size="small"
-                      onClick={() =>
-                        patchTopic.mutate(
-                          { closed: false },
-                          {
-                            onError: (error) =>
-                              toast.warning(
-                                topicErrorMessage(
-                                  error,
-                                  'The topic could not be reopened. Try again.',
-                                ),
-                              ),
-                          },
-                        )
-                      }
+                      onClick={() => start.closedRestart(discuss.subjectTarget)}
                     >
-                      Reopen
+                      Start a new conversation
                     </Button>
-                  }
-                >
-                  This topic is done
-                </ChatNotice>
-              )}
-            </div>
-          )}
-          {mode === 'designer' ? (
-            <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-y-auto">
-              <DesignerLanding
-                composer={composer}
-                starters={
-                  <StarterList
-                    row={designerStarters}
-                    loading={false}
-                    failure={null}
-                    disabled={readOnly || paused}
-                    onPick={pickStarter}
-                    onRetry={null}
-                  />
+                  ) : undefined
                 }
-              />
-            </div>
-          ) : showLanding ? (
-            <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-y-auto">
-              <ChatLanding
-                view={landing.view}
-                bare={discussing}
-                brand={brand}
-                branded={branded}
-                brandMark={brandMark}
-                agentId={landingAgent && !landingAgent.is_default ? landingAgent.id : null}
-                picker={
-                  chatId ? (
-                    <h1 className="tw:m-0 tw:text-2xl tw:font-semibold">{agent.label}</h1>
-                  ) : (
-                    <AgentPicker
-                      agents={agents.data ?? []}
-                      sessions={sessions.data ?? []}
-                      brand={brand}
-                      selectedId={agentPick.id}
-                      refused={agentPick.refused}
-                      onPick={(choice) => pickAgent(choice.id, choice.key)}
-                    />
-                  )
-                }
-                composer={composer}
-                starters={
-                  subjectStarters ??
-                  (discussing ? null : (
-                    <StarterList
-                      row={landing.view.starters}
-                      loading={landing.view.loading}
-                      failure={
-                        landing.view.failed ? "Couldn't load the suggested questions." : null
-                      }
-                      disabled={readOnly || paused}
-                      onPick={pickStarter}
-                      onRetry={landing.retry}
-                    />
-                  ))
-                }
-              />
-            </div>
-          ) : (
-            <Transcript
-              chatKey={chatId}
-              state={session.state}
-              identity={{
-                seed: agent.seed,
-                isDefault: agent.isDefault,
-              }}
-              viewer={viewer}
-              topNotice={session.topNotice}
-              revalidating={session.revalidating}
-              hasOlder={session.hasOlder}
-              onOlder={session.loadOlder}
-              onRetry={(clientMsgId) => {
-                session.resend(clientMsgId)
-              }}
-              onDiscard={session.discard}
-              onContinue={readOnly ? null : () => session.send('continue')}
-              onFeedback={feedback}
-              onAskAgain={askAgain}
-              notes={{ client, chatId, agentId: agentId ?? null }}
-              suggest={suggest}
-              citations={{ onOpen: citationPane.open }}
-              paneErrored={appPreview.paneErrored}
-              runCards={runCards.views}
-              onRunDetails={openRunFacts}
-              pinToHome={pinToHome ? pinHome : undefined}
-              artifactCards={{ artifacts: artifactsClient, origin: readerOrigin }}
-              scheduleProposals={scheduleProposalsClient}
-              settingsChanges={settingsChangesClient}
-              fileChips={
-                chatId
-                  ? { chatId, saves, onPreview: openPreview, delivered: files.delivered }
-                  : null
-              }
-              decisionHandlers={decisionHandlers}
-            />
-          )}
-          {!chatId &&
-            !memory.off &&
-            userMemory?.on &&
-            userMemory.agent_id &&
-            userMemory.auto_noted.length > 0 && (
-              <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
-                <AutoNoted
-                  notes={userMemory.auto_noted}
-                  agentId={userMemory.agent_id}
-                  client={client}
-                />
-              </div>
+              >
+                {discuss.discuss
+                  ? refusalCopy(session.state.companionClosed, discuss.subject?.title)
+                  : chatErrorCopy(brand, '', 'companion_access')}
+              </ChatNotice>
             )}
-          {!showLanding && gap && gap.chatKey === chatId && (
-            <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
-              <GapResolverCard
-                candidates={gap.candidates}
-                seed={agent.seed}
-                onAdd={(picks) => addFromGap(gap.question, gap.asked, picks)}
-              />
-            </div>
-          )}
-          {!showLanding && nudge && (
-            <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
-              <NotifyOfferCard nudge={nudge} seed={agent.seed} client={lifecycle} />
-            </div>
-          )}
-          {visibleLine && (
-            <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
-              <ChatNotice tone={visibleLine.tone}>{visibleLine.text}</ChatNotice>
-            </div>
-          )}
-          {earlier && (
-            <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
-              <EarlierConversationBar
-                onBack={
-                  conversation.liveSessionId
-                    ? () => onCreated(conversation.liveSessionId ?? '')
-                    : null
+            {paused && pickerAgent && (
+              <ChatNotice tone="warn">{pausedLine(pickerAgent)}</ChatNotice>
+            )}
+            {topicClosed && (
+              <ChatNotice
+                tone="info"
+                action={
+                  <Button
+                    variant="secondary"
+                    size="small"
+                    onClick={() =>
+                      patchTopic.mutate(
+                        { closed: false },
+                        {
+                          onError: (error) =>
+                            toast.warning(
+                              topicErrorMessage(
+                                error,
+                                'The topic could not be reopened. Try again.',
+                              ),
+                            ),
+                        },
+                      )
+                    }
+                  >
+                    Reopen
+                  </Button>
                 }
-              />
+              >
+                This topic is done
+              </ChatNotice>
+            )}
+          </div>
+        )}
+        {contentLoading ? (
+          <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-y-auto">
+            <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pt-4" style={chatColumn}>
+              <StateView state="loading" message="Loading conversation…" />
             </div>
-          )}
-          <VoiceCallBar voice={voiceCall} />
-          {!showLanding && pendingDecisions.length > 0 && (
-            <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
-              <ChatDock label="Waiting for your answer">
-                {pendingDecisions.map((card) => (
-                  <DecisionView key={card.requestId} card={card} handlers={decisionHandlers} />
-                ))}
-              </ChatDock>
-            </div>
-          )}
-          {!showLanding && composer}
-          {preview && <FilePreviewDialog target={preview} onClose={() => setPreview(null)} />}
-          {renaming && (
-            <RenameTopicDialog
-              open
-              title={title}
-              onRename={(next) =>
-                patchTopic.mutate(
-                  { title: next },
-                  {
-                    onError: (error) =>
-                      toast.warning(
-                        topicErrorMessage(error, 'The topic could not be renamed. Try again.'),
-                      ),
-                  },
+          </div>
+        ) : mode === 'designer' ? (
+          <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-y-auto">
+            <DesignerLanding
+              composer={composer}
+              starters={
+                <StarterList
+                  row={designerStarters}
+                  loading={false}
+                  failure={null}
+                  disabled={readOnly || paused}
+                  onPick={pickStarter}
+                  onRetry={null}
+                />
+              }
+            />
+          </div>
+        ) : showLanding ? (
+          <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-y-auto">
+            <ChatLanding
+              view={landing.view}
+              bare={discussing}
+              brand={brand}
+              branded={branded}
+              brandMark={brandMark}
+              agentId={landingAgent && !landingAgent.is_default ? landingAgent.id : null}
+              picker={
+                chatId ? (
+                  <h1 className="tw:m-0 tw:text-2xl tw:font-semibold">{agent.label}</h1>
+                ) : (
+                  <AgentPicker
+                    agents={agents.data ?? []}
+                    sessions={sessions.data ?? []}
+                    brand={brand}
+                    selectedId={agentPick.id}
+                    refused={agentPick.refused}
+                    onPick={(choice) => pickAgent(choice.id, choice.key)}
+                  />
                 )
               }
-              onClose={() => setRenaming(false)}
+              composer={composer}
+              starters={
+                subjectStarters ??
+                (discussing ? null : (
+                  <StarterList
+                    row={landing.view.starters}
+                    loading={landing.view.loading}
+                    failure={landing.view.failed ? "Couldn't load the suggested questions." : null}
+                    disabled={readOnly || paused}
+                    onPick={pickStarter}
+                    onRetry={landing.retry}
+                  />
+                ))
+              }
             />
+          </div>
+        ) : (
+          <Transcript
+            chatKey={chatId}
+            state={session.state}
+            identity={{
+              seed: agent.seed,
+              isDefault: agent.isDefault,
+            }}
+            viewer={viewer}
+            topNotice={session.topNotice}
+            revalidating={session.revalidating}
+            hasOlder={session.hasOlder}
+            onOlder={session.loadOlder}
+            onRetry={(clientMsgId) => {
+              session.resend(clientMsgId)
+            }}
+            onDiscard={session.discard}
+            onContinue={readOnly ? null : () => session.send('continue')}
+            onFeedback={feedback}
+            onAskAgain={askAgain}
+            notes={{ client, chatId, agentId: agentId ?? null }}
+            suggest={suggest}
+            citations={{ onOpen: citationPane.open }}
+            paneErrored={appPreview.paneErrored}
+            runCards={runCards.views}
+            onRunDetails={openRunFacts}
+            pinToHome={pinToHome ? pinHome : undefined}
+            artifactCards={{ artifacts: artifactsClient, origin: readerOrigin }}
+            scheduleProposals={scheduleProposalsClient}
+            settingsChanges={settingsChangesClient}
+            fileChips={
+              chatId ? { chatId, saves, onPreview: openPreview, delivered: files.delivered } : null
+            }
+            decisionHandlers={decisionHandlers}
+          />
+        )}
+        {!chatId &&
+          !memory.off &&
+          userMemory?.on &&
+          userMemory.agent_id &&
+          userMemory.auto_noted.length > 0 && (
+            <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
+              <AutoNoted
+                notes={userMemory.auto_noted}
+                agentId={userMemory.agent_id}
+                client={client}
+              />
+            </div>
           )}
-        </ChatLayout>
-      )}
+        {!showLanding && gap && gap.chatKey === chatId && (
+          <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
+            <GapResolverCard
+              candidates={gap.candidates}
+              seed={agent.seed}
+              onAdd={(picks) => addFromGap(gap.question, gap.asked, picks)}
+            />
+          </div>
+        )}
+        {!showLanding && nudge && (
+          <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
+            <NotifyOfferCard nudge={nudge} seed={agent.seed} client={lifecycle} />
+          </div>
+        )}
+        {visibleLine && (
+          <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
+            <ChatNotice tone={visibleLine.tone}>{visibleLine.text}</ChatNotice>
+          </div>
+        )}
+        {earlier && (
+          <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
+            <EarlierConversationBar
+              onBack={
+                conversation.liveSessionId
+                  ? () => onCreated(conversation.liveSessionId ?? '')
+                  : null
+              }
+            />
+          </div>
+        )}
+        <VoiceCallBar voice={voiceCall} />
+        {!showLanding && pendingDecisions.length > 0 && (
+          <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
+            <ChatDock label="Waiting for your answer">
+              {pendingDecisions.map((card) => (
+                <DecisionView key={card.requestId} card={card} handlers={decisionHandlers} />
+              ))}
+            </ChatDock>
+          </div>
+        )}
+        {(contentLoading || !showLanding) && composer}
+        {preview && <FilePreviewDialog target={preview} onClose={() => setPreview(null)} />}
+        {renaming && (
+          <RenameTopicDialog
+            open
+            title={title}
+            onRename={(next) =>
+              patchTopic.mutate(
+                { title: next },
+                {
+                  onError: (error) =>
+                    toast.warning(
+                      topicErrorMessage(error, 'The topic could not be renamed. Try again.'),
+                    ),
+                },
+              )
+            }
+            onClose={() => setRenaming(false)}
+          />
+        )}
+      </ChatLayout>
     </div>
   )
 }

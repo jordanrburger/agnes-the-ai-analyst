@@ -311,6 +311,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="approval_levels",
+        purpose="rollout",
+        issue=6779,
+        introduced="2026-11-06",
+        config_keys=("features", "approval_levels"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Each person chooses how much their agents may do without asking, in their own settings with an "
+            "override per agent: always ask (the default), everything except critical (what they ask for in a "
+            "live chat runs without an approval card) or everything (also scheduled, triggered and delegated "
+            "runs). Deleting an agent, sharing with everyone and plans always ask; spending over a wallet budget "
+            "stays refused by the wallet. An agent owner's tool pre-approvals also skip the card in the owner's "
+            "live chats. On an agent shared with you, your own level counts. Off: every card asks as before and "
+            "pre-approvals apply only to unattended runs."
+        ),
+    ),
+    Switch(
         name="semantic_drafter_access",
         purpose="rollout",
         issue=6583,

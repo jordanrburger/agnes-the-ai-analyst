@@ -1974,6 +1974,174 @@ def test_routed_call_latencies_exclude_prior_attempts_and_backoff(routing_app, m
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("late_stream_end", ["disconnect", "eof"])
+@pytest.mark.parametrize("model_policy", ["automatic", "pinned"])
+def test_stopped_stream_usage_does_not_hydrate_next_turn(fixed_app, monkeypatch, late_stream_end, model_policy):
+    from app.chat.copilot_policy import FAST_CONVERSATION_SCOPE
+    from app.chat.turn_usage import drain_turn_timing, drain_turn_usage
+
+    app, session, _, engine = fixed_app
+    selected_model = "claude-opus-5-5" if model_policy == "pinned" else "claude-haiku-5-5"
+    if model_policy == "pinned":
+        agents_repo().update("route-agent", model=selected_model)
+    body = _body()
+    body["model"] = selected_model
+    body["messages"][0]["content"] = body["messages"][0]["content"][1:]
+
+    async def run():
+        manager, live = await _ready(
+            session, version=3 if model_policy == "pinned" else 4, expected=None if model_policy == "pinned" else 4
+        )
+        first_started, first_finish = asyncio.Event(), asyncio.Event()
+        observed = []
+
+        class DelayedStream(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                message = {
+                    "id": "msg_stopped",
+                    "type": "message",
+                    "model": selected_model,
+                    "content": [],
+                    "stop_reason": None,
+                    "usage": {"input_tokens": 4, "output_tokens": 6, "cache_creation_input_tokens": 40972},
+                }
+                yield f"event: message_start\ndata: {json.dumps({'type': 'message_start', 'message': message})}\n\n".encode()
+                first_started.set()
+                await first_finish.wait()
+                delta = {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 6}}
+                yield f'event: message_delta\ndata: {json.dumps(delta)}\n\nevent: message_stop\ndata: {{"type":"message_stop"}}\n\n'.encode()
+
+        async def provider(request):
+            observed.append(json.loads(request.content))
+            if len(observed) == 1:
+                return httpx.Response(200, stream=DelayedStream(), headers={"content-type": "text/event-stream"})
+            return httpx.Response(
+                200,
+                json={
+                    "id": "msg_next",
+                    "model": selected_model,
+                    "stop_reason": "end_turn",
+                    "content": [{"type": "text", "text": "continued"}],
+                    "usage": {
+                        "input_tokens": 4,
+                        "output_tokens": 7,
+                        "cache_read_input_tokens": 40972,
+                        "cache_creation_input_tokens": 51,
+                    },
+                },
+            )
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as upstream:
+            monkeypatch.setattr(broker, "_upstream_client", lambda: upstream)
+            ticket = ticket_repo().mint(session.id, "main" if model_policy == "pinned" else FAST_CONVERSATION_SCOPE)
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
+                headers = {"authorization": "Bearer " + ticket}
+                pending = asyncio.create_task(
+                    client.post("/api/broker/anthropic/v1/messages", json=body, headers=headers)
+                )
+                try:
+                    async with asyncio.timeout(5):
+                        await first_started.wait()
+                    live.turn_id = "route-turn"
+                    if model_policy == "automatic":
+                        live.copilot_routed_turns.add("route-turn")
+                    manager._hydrate_frame_usage(live, {"type": "assistant_message", "content": "stopped"})
+                    chat_turns_repo().request_stop(session.id, "route-turn", "route-owner")
+                    assert chat_turns_repo().record_done(
+                        session.id,
+                        "route-turn",
+                        "route-gateway",
+                        1,
+                        evidence="verified",
+                        evidence_source="executor_end",
+                        failure_reason="cancelled",
+                    )
+                    stopped = chat_turns_repo().get_turn(session.id, "route-turn")
+                    assert stopped["outcome"] == "stopped" and stopped["stop_confirmed_at"] is not None
+                    assert (
+                        chat_turns_repo()
+                        .reserve_turn(
+                            session.id, "next-turn", "route-gateway", 1, "route-sandbox", session.user_email, 120
+                        )
+                        .status
+                        == "ok"
+                    )
+                    assert chat_turns_repo().mark_delivered(session.id, "next-turn", "route-gateway", 1)
+                    publish_executing_turn(session.id, "next-turn")
+                    publish_turn(
+                        session.id,
+                        TurnRecord(
+                            turn_id="next-turn",
+                            trace_id=None,
+                            span_id=None,
+                            started_at=datetime.now(UTC).isoformat(),
+                            user_id="route-owner",
+                            agent_id="route-agent",
+                            surface="web",
+                            workload="chat",
+                        ),
+                    )
+                    if late_stream_end == "disconnect":
+                        pending.cancel()
+                        with pytest.raises(asyncio.CancelledError):
+                            await pending
+                    else:
+                        first_finish.set()
+                        assert (await pending).status_code == 200
+                    response = await client.post("/api/broker/anthropic/v1/messages", json=body, headers=headers)
+                    assert response.status_code == 200, response.text
+                finally:
+                    first_finish.set()
+                    if not pending.done():
+                        pending.cancel()
+                    await asyncio.gather(pending, return_exceptions=True)
+
+        live.turn_id = "next-turn"
+        if model_policy == "automatic":
+            live.copilot_routed_turns.add("next-turn")
+        frame = {"type": "assistant_message", "content": "continued"}
+        manager._hydrate_frame_usage(live, frame)
+        assert tuple(
+            frame[key] for key in ("tokens_in", "tokens_out", "cache_read_tokens", "cache_creation_tokens")
+        ) == (
+            4,
+            7,
+            40972,
+            51,
+        )
+        assert frame["llm_calls"] == 1
+        assert drain_turn_usage(session.id, turn_id="route-turn") == {
+            "input_tokens": 4,
+            "output_tokens": 6,
+            "cache_read_tokens": 0,
+            "cache_creation_tokens": 40972,
+            "model": selected_model,
+        }
+        assert drain_turn_usage(session.id) is None
+        assert drain_turn_timing(session.id) is None
+        usage_accumulator.flush()
+        from src.routed_usage import routed_turn_usage
+
+        current = routed_turn_usage(session.id, "next-turn")
+        if model_policy == "automatic":
+            assert current["cost_complete"] is True
+            assert current["usage"]["cache_creation_tokens"] == 51
+        else:
+            assert current is None
+            assert frame["model"] == selected_model
+        with engine.connect() as conn:
+            calls = conn.execute(
+                sa.text("SELECT turn_id, status, cache_creation_tokens FROM llm_calls WHERE session_id = :id"),
+                {"id": session.id},
+            ).all()
+        assert sorted(tuple(row) for row in calls) == [
+            ("next-turn", "ok", 51),
+            ("route-turn", "incomplete" if late_stream_end == "disconnect" else "ok", 40972),
+        ]
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("ledger_calls", [0, 3])
 def test_partial_routed_usage_preserves_native_and_broker_usage_floor(routing_app, ledger_calls, monkeypatch):
     from uuid import uuid4
@@ -2037,9 +2205,10 @@ def test_partial_routed_usage_preserves_native_and_broker_usage_floor(routing_ap
             "cache_read_tokens": 300,
             "cache_creation_tokens": 10,
         },
+        turn_id="route-turn",
     )
-    add_turn_timing(session.id, duration_ms=40, ttfb_ms=8)
-    add_turn_timing(session.id, duration_ms=60, ttfb_ms=12)
+    add_turn_timing(session.id, duration_ms=40, ttfb_ms=8, turn_id="route-turn")
+    add_turn_timing(session.id, duration_ms=60, ttfb_ms=12, turn_id="route-turn")
     live = LiveSession(session.id, session.user_email, SessionState.ACTIVE, None, datetime.now(UTC), datetime.now(UTC))
     live.turn_id = "route-turn"
     live.copilot_routed_turns.add("route-turn")
@@ -2108,7 +2277,8 @@ def test_partial_routed_usage_preserves_native_and_broker_usage_floor(routing_ap
             {"id": session.id},
         ).one()
     assert tuple(usage_row) == ("routed", 60000, 20, 300, 20)
-    assert drain_turn_usage(session.id) is None and drain_turn_timing(session.id) is None
+    assert drain_turn_usage(session.id, turn_id="route-turn") is None
+    assert drain_turn_timing(session.id, turn_id="route-turn") is None
     with pytest.raises(RuntimeError, match="max_session_tokens_exhausted"):
         asyncio.run(
             enforce_sender_limits(

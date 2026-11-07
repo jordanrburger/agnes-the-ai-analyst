@@ -402,6 +402,10 @@ SWEEP: dict[str, SweptFlag] = {
     "keboola_precision_notice": SweptFlag(("features", "keboola_precision_notice")),
     "native_table_definition_push": SweptFlag(("features", "native_table_definition_push")),
     "agent_chat_setup": SweptFlag(("features", "agent_chat_setup")),
+    "approval_levels": SweptFlag(
+        ("features", "approval_levels"),
+        (StatusProbe("admin", "/api/me/preferences/approval-level", (404,), (200,)),),
+    ),
     "semantic_drafter_access": SweptFlag(
         ("features", "semantic_drafter_access"),
         (StatusProbe("admin", "/api/admin/semantic-coverage/drafter-access", (404,), (422,), method="POST"),),

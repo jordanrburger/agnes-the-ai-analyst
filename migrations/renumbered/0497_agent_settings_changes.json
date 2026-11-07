@@ -5,7 +5,8 @@
     "0499_copilot_gateway_foreground",
     "0500_llm_call_intents",
     "0501_agent_handoff_chains",
-    "0502_issue_external_resolved_by"
+    "0502_issue_external_resolved_by",
+    "0503_user_approval_levels"
   ],
-  "stamp": "0503_agent_settings_changes"
+  "stamp": "0504_agent_settings_changes"
 }
