@@ -841,7 +841,7 @@ jobs:
           finished=1
           for pass in 1 2; do
             code=0
-            pytest "${ids[@]}" -p no:cacheprovider \
+            pytest "${ids[@]}" -m "" -p no:cacheprovider \
               --junitxml="${GITHUB_WORKSPACE}/passes/pass-${pass}.xml" || code=$?
             if [ "${code}" != "0" ] && [ "${code}" != "1" ]; then
               finished=0
