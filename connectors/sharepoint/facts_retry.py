@@ -16,6 +16,7 @@ def merge_retry_facts(
     failed: Sequence[str],
     *,
     passes_gate: Callable[[dict], bool],
+    listed: Sequence[dict] = (),
 ) -> tuple[list[dict], list[dict], int]:
     kept = {fact_identity(fact) for fact in [*nodes, *edges]}
     wanted = set(failed)
@@ -29,5 +30,12 @@ def merge_retry_facts(
         if identity in kept:
             continue
         kept.add(identity)
+        (edges if "src" in fact and "dst" in fact else nodes).append(fact)
+    for fact in listed:
+        identity = fact_identity(fact)
+        if identity in kept or not passes_gate(fact):
+            continue
+        kept.add(identity)
+        recovered.add(identity)
         (edges if "src" in fact and "dst" in fact else nodes).append(fact)
     return nodes, edges, len(wanted - recovered)

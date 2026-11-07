@@ -983,6 +983,20 @@ def test_a_sync_retry_that_returns_only_unrelated_facts_drops_every_failed_fact(
     assert result.edges == []
 
 
+def test_an_always_retry_that_omits_a_repaired_fact_keeps_it():
+    text = "The client’s rollout began in March. Fabrikam signed in May."
+    repairable = _node("client's rollout")
+    unrelated = _node("Fabrikam signed in May", node_id="client:fabrikam")
+    extractor = StubExtractor([_stream(repairable), _stream(unrelated)])
+
+    result = extract_one(extractor, _work(text), retry_mode="always")
+
+    assert result.retried is True
+    assert result.dropped == 0
+    assert [n["id"] for n in result.nodes] == ["client:fabrikam", "engagement:northwind-rollout"]
+    assert result.nodes[1]["evidence"][0]["quote"] == "client’s rollout"
+
+
 def test_a_batch_retry_that_returns_only_unrelated_facts_drops_every_failed_fact():
     text = "The Northwind rollout began in March for Contoso. Fabrikam signed in May."
     w = _work(text)
@@ -3188,7 +3202,12 @@ def test_a_table_part_retry_that_returns_only_unrelated_facts_drops_every_failed
     part = work.parts[1]
     header = {"id": "concept:price-list", "type": "concept", "attrs": {}, "evidence": [{"quote": "SKU | Item | Price"}]}
     bad = [
-        {"id": f"product:sku-00{i}", "type": "product", "attrs": {}, "evidence": [{"quote": f"SKU-00{i} costs nothing"}]}
+        {
+            "id": f"product:sku-00{i}",
+            "type": "product",
+            "attrs": {},
+            "evidence": [{"quote": f"SKU-00{i} costs nothing"}],
+        }
         for i in (3, 4)
     ]
     docs_state: dict[str, Any] = {}

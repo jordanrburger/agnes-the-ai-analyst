@@ -4038,6 +4038,7 @@ def extract_one(
             [*retry_nodes, *retry_edges],
             _failed_identities(retry_failures),
             passes_gate=lambda fact: not verbatim_failures([fact], **kwargs),
+            listed=[fact for fact, _ in retry_failures],
         )
         dropped += retry_dropped
 
