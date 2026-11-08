@@ -11015,8 +11015,9 @@ account to the
 signed-in caller and answers 201 `{ok, display_name}`. Both answer 400
 `invalid_or_expired_code` for an unknown, used or expired code (a code works
 once, for 10 minutes). Linking a Teams account that was linked to someone
-else moves it, and the caller's previous Teams account is unlinked. Any
-signed-in user; audit actions `teams.bind_code.read` and `teams.bind`. The
+else moves it, and the caller's previous Teams account is unlinked. A signed-in
+person in the browser (a token is refused with 403
+`interactive_session_required`); audit actions `teams.bind_code.read` and `teams.bind`. The
 browser page is `/teams/bind`; there is no CLI or MCP surface, because the
 code only reaches a person through the Teams chat and is confirmed in the
 browser.

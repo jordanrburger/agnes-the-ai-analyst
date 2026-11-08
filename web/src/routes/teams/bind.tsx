@@ -1,32 +1,30 @@
 import { useQuery } from '@tanstack/react-query'
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, useLocation } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import { teamsBindApi, type TeamsLink } from '../../features/teams-bind/api'
 import { LinkCheckFailed } from '../../features/teams-bind/LinkCheckFailed'
 import { Note } from '../../patterns'
 import { FormPage, type FormSection } from '../../patterns/FormPage'
 
-type BindSearch = { code?: string }
-
-function validateSearch(raw: Record<string, unknown>): BindSearch {
-  return typeof raw.code === 'string' && raw.code.trim() ? { code: raw.code.trim() } : {}
+function codeFromHash(hash: string): string | null {
+  const code = new URLSearchParams(hash.replace(/^#/, '')).get('code')?.trim()
+  return code ? code : null
 }
 
 export const Route = createFileRoute('/teams/bind')({
-  validateSearch,
   component: TeamsBindRoute,
 })
 
 function TeamsBindRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const { code } = Route.useSearch()
+  const code = codeFromHash(useLocation({ select: (location) => location.hash }))
   const client = useMemo(() => teamsBindApi(api), [api])
   const brand = bootstrap.instance.brand || 'Agnes'
   const email = bootstrap.user.email ?? ''
   const [outcome, setOutcome] = useState<'ok' | 'invalid' | null>(null)
   const query = useQuery({
     queryKey: ['teams-bind', code ?? ''],
-    queryFn: () => client.preview(code ?? null),
+    queryFn: () => client.preview(code),
     retry: false,
   })
 
@@ -38,7 +36,7 @@ function TeamsBindRoute() {
         kind: 'readonly',
         name: 'teams',
         label: 'Microsoft Teams account',
-        value: link.displayName || 'The Teams account that asked for this link',
+        value: link.displayName,
       },
       { kind: 'readonly', name: 'agnes', label: `${brand} account`, value: email },
     ],
@@ -83,6 +81,13 @@ function notice(link: TeamsLink, outcome: 'ok' | 'invalid' | null, brand: string
     return (
       <Note tone="warn" heading="This link can't be used">
         It has expired or was already used. Message {brand} in Teams again to get a new link.
+      </Note>
+    )
+  if (link.state === 'unnamed')
+    return (
+      <Note tone="warn" heading="This link doesn't name a Teams account">
+        It can't be confirmed without knowing which Teams account it links. Message {brand} in Teams
+        again to get a new link.
       </Note>
     )
   if (link.state === 'missing')

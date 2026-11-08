@@ -32,6 +32,8 @@ def _hash(code: str) -> str:
 
 
 def issue_code(account: TeamsAccount) -> str:
+    if not (account.display_name or "").strip():
+        raise ValueError("a Teams binding code needs the Teams account's display name")
     code = secrets.token_urlsafe(32)
     teams_identities_repo().issue_code(
         account,
@@ -60,7 +62,7 @@ def user_id_for(tenant_id: str, aad_object_id: str) -> str | None:
 
 
 def bind_link(public_url: str, code: str) -> str:
-    return f"{(public_url or '').rstrip('/')}{BIND_PATH}?code={quote(code, safe='')}"
+    return f"{(public_url or '').rstrip('/')}{BIND_PATH}#code={quote(code, safe='')}"
 
 
 def bind_prompt(public_url: str, code: str, brand: str = "Agnes") -> str:

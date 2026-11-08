@@ -3,7 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import require_session_token
 from services.teams_bot import binding
 from services.teams_bot.config import teams_enabled
 
@@ -33,7 +33,7 @@ def _require_enabled() -> None:
 
 
 @router.post("/bind/preview", response_model=TeamsBindPreview)
-def preview_teams_bind(body: TeamsBindBody, user: dict = Depends(get_current_user)) -> TeamsBindPreview:
+def preview_teams_bind(body: TeamsBindBody, user: dict = Depends(require_session_token)) -> TeamsBindPreview:
     """Show which Teams account a binding link from the Teams bot would link, without linking it."""
     _require_enabled()
     account = binding.peek_code(body.code[:128])
@@ -43,7 +43,7 @@ def preview_teams_bind(body: TeamsBindBody, user: dict = Depends(get_current_use
 
 
 @router.post("/bind", response_model=TeamsBindResult, status_code=201)
-def bind_teams(body: TeamsBindBody, user: dict = Depends(get_current_user)) -> TeamsBindResult:
+def bind_teams(body: TeamsBindBody, user: dict = Depends(require_session_token)) -> TeamsBindResult:
     """Link the Teams account that asked for this binding link to the signed-in Agnes account."""
     _require_enabled()
     if len(body.code) > 128:

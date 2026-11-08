@@ -2,7 +2,8 @@ import type { ApiClient } from '../../api/client'
 import { ApiError, unwrap } from '../../api/errors'
 
 export type TeamsLink =
-  | { state: 'ready'; code: string; displayName: string | null }
+  | { state: 'ready'; code: string; displayName: string }
+  | { state: 'unnamed' }
   | { state: 'invalid' }
   | { state: 'missing' }
   | { state: 'off' }
@@ -13,7 +14,8 @@ export function teamsBindApi(api: ApiClient) {
       if (!code) return { state: 'missing' }
       try {
         const r = await unwrap(api.POST('/api/teams/bind/preview', { body: { code } }))
-        return { state: 'ready', code, displayName: r.display_name ?? null }
+        const displayName = r.display_name?.trim()
+        return displayName ? { state: 'ready', code, displayName } : { state: 'unnamed' }
       } catch (error) {
         if (error instanceof ApiError && error.status === 400) return { state: 'invalid' }
         if (error instanceof ApiError && error.status === 404) return { state: 'off' }

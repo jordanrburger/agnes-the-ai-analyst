@@ -308,6 +308,9 @@ class TestTeamsBindSmoke:
 
         account = binding.TeamsAccount(tenant_id="t-1", aad_object_id="aad-1", display_name="Dana Teams")
         code = binding.issue_code(account)
+        pat = TestCliAuthRescopeSmoke._mint_pat("analyst1", "analyst@test.com", surface="all")
+        refused = c.post("/api/teams/bind", json={"code": code}, headers={"Authorization": f"Bearer {pat}"})
+        assert refused.status_code == 403, refused.text
         preview = c.post("/api/teams/bind/preview", json={"code": code}, headers=h)
         assert preview.status_code == 200, preview.text
         assert preview.json() == {"display_name": "Dana Teams"}
