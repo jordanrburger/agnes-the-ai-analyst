@@ -2723,6 +2723,11 @@ _EXEMPT: dict[str, str] = {
         "read side of the Teams account linking for the browser page /teams/bind, "
         "same browser-only flow and reason as /api/teams/bind"
     ),
+    "/api/teams/messages": (
+        "inbound Microsoft Teams webhook - system-to-system, admitted by the Bot Framework "
+        "token, never a session/PAT; same webhook carve-out class as /api/slack/events. "
+        "No analyst CLI/MCP analogue, the Bot Framework Connector is the only caller."
+    ),
     "/api/teams/bind": (
         "Teams account linking for the browser page /teams/bind - the one-time code "
         "reaches a person only in their Teams chat with the bot and is confirmed "

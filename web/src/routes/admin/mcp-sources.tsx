@@ -5,6 +5,7 @@ import { toast } from '../../patterns/toast'
 import { ConfirmAction, IndexPage, Note } from '../../patterns'
 import { mcpSourcesApi } from '../../features/mcp-sources/api'
 import { CATALOG_QUERY_KEY, CatalogPanel } from '../../features/mcp-sources/CatalogPanel'
+import { sourceLabel } from '../../features/mcp-sources/displayName'
 import { duplicateNames } from '../../features/mcp-sources/duplicates'
 import { emptyMessage } from '../../features/mcp-sources/EmptyMessage'
 import {
@@ -173,9 +174,7 @@ function MCPSourcesRoute() {
         open={deleting !== null}
         title="Delete MCP source?"
         body={
-          deleting
-            ? `Remove "${deleting.name || deleting.id}" and all its registered tools?`
-            : undefined
+          deleting ? `Remove "${sourceLabel(deleting)}" and all its registered tools?` : undefined
         }
         confirmLabel="Delete"
         busy={deletingThisSource}

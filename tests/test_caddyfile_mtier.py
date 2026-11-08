@@ -48,6 +48,7 @@ _GATEWAY_SURFACES = {
     "/api/chat/*",
     "/api/notifications/ws",
     "/api/slack/*",
+    "/api/teams/messages",
     "/api/v1/chat-channel-threads/*/messages",
     "/api/v1/agents/*/sessions",
     "/api/v1/sessions/*",

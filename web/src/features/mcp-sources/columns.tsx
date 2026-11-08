@@ -2,6 +2,7 @@ import { AppLink } from '../../patterns/AppLink'
 import { Badge } from '@keboola/design'
 import { StatusMark, type Column, type StatusTone } from '../../patterns'
 import { McpIcon } from './McpIcon'
+import { sourceLabel } from './displayName'
 import {
   creatorLabel,
   lastCheckView,
@@ -12,7 +13,7 @@ import {
 import type { MCPSource } from './types'
 
 export function searchText(s: MCPSource): string[] {
-  return [s.name ?? '', s.transport ?? '', s.url ?? '', s.command ?? '']
+  return [sourceLabel(s), s.name ?? '', s.transport ?? '', s.url ?? '', s.command ?? '']
 }
 
 const MUTED = { color: 'var(--ds-text-muted)' } as const
@@ -53,9 +54,9 @@ export const MCP_SOURCE_COLUMNS: Column<MCPSource>[] = [
     header: 'Name',
     cell: (s) => (
       <span className="mcp-name-cell">
-        <McpIcon slug={s.catalog_slug} name={s.catalog_icon_name || s.name || s.id} />
+        <McpIcon slug={s.catalog_slug} name={s.catalog_icon_name || sourceLabel(s)} />
         <AppLink className="mcp-name" href={`/admin/mcp-sources/${encodeURIComponent(s.id)}`}>
-          {s.name || s.id}
+          {sourceLabel(s)}
         </AppLink>
         {s.possible_duplicate ? (
           <span title="Another source points at the same endpoint">
@@ -160,7 +161,7 @@ export function mcpSourceRowActions(
         className="icon-btn danger"
         data-act="delete"
         data-id={s.id}
-        data-name={s.name || s.id}
+        data-name={sourceLabel(s)}
         onClick={() => onDelete(s)}
       >
         Delete
