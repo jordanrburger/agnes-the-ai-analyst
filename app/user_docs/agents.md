@@ -593,6 +593,14 @@ Where your administrator has switched on the compact agent panel, the panel
 beside an agent's chat on [Agents](/agents) is narrower and made of small
 cards. A card shows only once it has something in it:
 
+- **About**: open from the start. The agent's name, **What I do** (one
+  line on what it is for), its instructions and **Asks before**: which of
+  its actions wait for your approval. Asks before applies to you only, also
+  on an agent shared with you. Change a field and leave it (for the name,
+  Enter works too) or pick another Asks before: it saves at once, and
+  **Undo** in the message that follows puts the earlier value back. When you
+  change the agent from its chat, the card shows the new values right away.
+  **Edit agent** opens all its settings, including its monthly token cap.
 - **Works with**: the data and connections the agent uses. Its header says
   how many connections need you to sign in again, for example *2 to
   reconnect*.
@@ -603,11 +611,7 @@ cards. A card shows only once it has something in it:
 - **Outputs**: files from this conversation and from the agent's runs.
 - **Schedule**: when the agent runs on its own, with **Manage schedules**.
 - **Spending**: for the person who funds it, the agent's Spending Mandate and
-  how much of it is spent this period.
-- **Settings**: the agent's instructions and its monthly token cap. Change one
-  and leave the field (for the token cap, Enter works too): it saves at once,
-  and **Undo** in the message that follows puts the earlier value back. **Edit agent** opens all
-  its settings.
+  how much of it the agent has spent this period.
 
 Click a card's title to fold it; it stays folded the next time. **Hide panel**
 (×) hides the whole panel until you open it again with the panel button in

@@ -292,8 +292,8 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "The agent's side panel on the Agents page becomes a narrow column of small cards you can collapse, "
-            "each shown only once it has something in it: what the agent works with, its activity, work in "
-            "progress, outputs, schedule, spending and settings. Settings save as you leave the field, with Undo. "
+            "each shown only once it has something in it: about the agent, what it works with, its activity, work "
+            "in progress, outputs, schedule and spending. About fields save as you leave them, with Undo. "
             "Off: the wider tabbed panel. Read on every page load."
         ),
     ),

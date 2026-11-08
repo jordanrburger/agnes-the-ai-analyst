@@ -1,6 +1,7 @@
 import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import { SCHEDULES_CHANGED_MESSAGE, tellParent } from '../agent-conversation/model'
+import { refreshAbout } from '../agent-panel-compact/useSettingsSave'
 import { reloadRail } from '../chat/railBridge'
 import { toast } from '../../patterns/toast'
 import { changeErrorText, type SettingsChange, type SettingsChangesClient } from './api'
@@ -20,6 +21,7 @@ const refreshAgent = (queryClient: QueryClient, agentId: string) => {
   void queryClient.invalidateQueries({ queryKey: ['chat', 'rail'] })
   void queryClient.invalidateQueries({ queryKey: ['agent-instructions', agentId] })
   void queryClient.invalidateQueries({ queryKey: ['agent-reach', agentId] })
+  void refreshAbout(queryClient, agentId)
   reloadRail()
   tellParent({ type: SCHEDULES_CHANGED_MESSAGE, agentId })
 }

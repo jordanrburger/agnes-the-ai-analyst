@@ -1,5 +1,8 @@
 import { formatUsd } from '../../patterns/numberFormat'
 import { itemTrouble, type ReachItem } from '../agent-conversation/reachTrouble'
+import type { AsksBefore } from './api'
+
+type AsksBeforeLevel = AsksBefore['effective']
 
 export type CardKey =
   | 'works'
@@ -8,9 +11,8 @@ export type CardKey =
   | 'outputs'
   | 'schedule'
   | 'budget'
-  | 'settings'
+  | 'about'
 
-const CLOSED_BY_DEFAULT: ReadonlySet<CardKey> = new Set(['settings'])
 const CARDS_KEY = 'agnes:agent-panel-cards'
 
 export const COMPACT_DOCK_QUERY = '(min-width: 1024px)'
@@ -18,13 +20,13 @@ export const COMPACT_DOCK_QUERY = '(min-width: 1024px)'
 export const REFRESH_MS = 30_000
 
 const CARD_KEYS: readonly CardKey[] = [
+  'about',
   'works',
   'activity',
   'progress',
   'outputs',
   'schedule',
   'budget',
-  'settings',
 ]
 
 const readCards = (): Partial<Record<CardKey, boolean>> => {
@@ -42,7 +44,7 @@ const readCards = (): Partial<Record<CardKey, boolean>> => {
   }
 }
 
-export const cardOpen = (key: CardKey): boolean => readCards()[key] ?? !CLOSED_BY_DEFAULT.has(key)
+export const cardOpen = (key: CardKey): boolean => readCards()[key] ?? true
 
 export const rememberCard = (key: CardKey, open: boolean) => {
   try {
@@ -82,12 +84,13 @@ export function budgetFigures(budget: BudgetUsage): BudgetFigures {
   }
 }
 
-export type TokenCap = { ok: true; value: number | null } | { ok: false }
+export const USE_DEFAULT = 'default'
 
-export function parseTokenCap(raw: string): TokenCap {
-  const cleaned = raw.replace(/[\s,_]/g, '')
-  if (cleaned === '' || cleaned === '0') return { ok: true, value: null }
-  if (!/^\d+$/.test(cleaned)) return { ok: false }
-  const value = Number(cleaned)
-  return Number.isSafeInteger(value) ? { ok: true, value } : { ok: false }
-}
+export const ASKS_BEFORE_OPTIONS: { value: AsksBeforeLevel; label: string }[] = [
+  { value: 'ask', label: 'Every action' },
+  { value: 'except_critical', label: 'Critical actions and what it does on its own' },
+  { value: 'everything', label: 'Only deleting, sharing with everyone and plans' },
+]
+
+export const asksBeforeLevel = (value: string | null | undefined): AsksBeforeLevel | null =>
+  ASKS_BEFORE_OPTIONS.find((option) => option.value === value)?.value ?? null
