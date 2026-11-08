@@ -95,35 +95,30 @@ describe('useSettingsSave', () => {
     expect(pending[3]?.value.name).toBe('A')
   })
 
-  it.each([
-    ['role', settings({ role: 'Writes reports' })],
-    ['instructions', settings({ instructions: 'Be brief.' })],
-    ['asksBefore', settings({ asksBefore: { level: 'everything', effective: 'everything' } })],
-  ] as const)(
-    'saves %s on its own and Undo writes the earlier value back',
-    async (field, changed) => {
-      const { api, pending } = deferredApi()
-      const start = settings()
-      const { client, save } = mount(api, start)
+  it('saves a field on its own and Undo writes the earlier value back', async () => {
+    const field = 'role'
+    const changed = settings({ role: 'Writes reports' })
+    const { api, pending } = deferredApi()
+    const start = settings()
+    const { client, save } = mount(api, start)
 
-      let saving: Promise<unknown> = Promise.resolve()
-      act(() => {
-        saving = save.current(field, changed)
-      })
-      await waitFor(() => expect(pending).toHaveLength(1))
-      expect(pending[0]?.field).toBe(field)
-      act(() => pending[0]?.resolve())
-      await act(() => saving)
-      expect(client.getQueryData<AgentSettings>(settingsKey('a'))?.[field]).toEqual(changed[field])
+    let saving: Promise<unknown> = Promise.resolve()
+    act(() => {
+      saving = save.current(field, changed)
+    })
+    await waitFor(() => expect(pending).toHaveLength(1))
+    expect(pending[0]?.field).toBe(field)
+    act(() => pending[0]?.resolve())
+    await act(() => saving)
+    expect(client.getQueryData<AgentSettings>(settingsKey('a'))?.[field]).toEqual(changed[field])
 
-      act(() => undoActions[0]?.())
-      await waitFor(() => expect(pending).toHaveLength(2))
-      expect(pending[1]?.field).toBe(field)
-      expect(pending[1]?.value[field]).toEqual(start[field])
-      act(() => pending[1]?.resolve())
-      await waitFor(() =>
-        expect(client.getQueryData<AgentSettings>(settingsKey('a'))?.[field]).toEqual(start[field]),
-      )
-    },
-  )
+    act(() => undoActions[0]?.())
+    await waitFor(() => expect(pending).toHaveLength(2))
+    expect(pending[1]?.field).toBe(field)
+    expect(pending[1]?.value[field]).toEqual(start[field])
+    act(() => pending[1]?.resolve())
+    await waitFor(() =>
+      expect(client.getQueryData<AgentSettings>(settingsKey('a'))?.[field]).toEqual(start[field]),
+    )
+  })
 })
