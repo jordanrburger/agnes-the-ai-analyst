@@ -58,8 +58,11 @@ export function useSettingsSave(api: CompactPanelApi, agentId: string, onRestore
   })
   const save = useMutation({
     scope,
-    mutationFn: (variables: Write & { before: AgentSettings | undefined }) => write(variables),
-    onSuccess: (saved, { field, before }) => {
+    mutationFn: async (variables: Write) => {
+      const before = queryClient.getQueryData<AgentSettings>(key)
+      return { saved: await write(variables), before }
+    },
+    onSuccess: ({ saved, before }, { field }) => {
       settled(field, saved)
       toast(SAVED[field], 'success', {
         action: before
@@ -70,6 +73,5 @@ export function useSettingsSave(api: CompactPanelApi, agentId: string, onRestore
     onError: (error) => toast(humanError(error), 'error'),
     meta: { errorShownInline: true },
   })
-  return (field: SettingField, value: AgentSettings) =>
-    save.mutateAsync({ field, value, before: queryClient.getQueryData<AgentSettings>(key) })
+  return (field: SettingField, value: AgentSettings) => save.mutateAsync({ field, value })
 }
