@@ -612,6 +612,19 @@ def test_final_reruns_are_read_from_every_shard_and_need_a_result_on_both_instan
     assert sorted(f.key for f in final.of("regression")) == ["test_cli.py::test_x", "test_smoke.py::test_a"]
 
 
+def test_final_a_failure_the_baseline_already_failed_needs_no_baseline_rerun(tmp_path):
+    root = _stages(
+        tmp_path,
+        candidate={"api": [_failing()], "ui": UI_PASS},
+        baseline={"api": [_failing()], "ui": UI_PASS},
+        rerun_candidate=[_failing(), _failing()],
+        prev=("test_cli.py::test_x",),
+    )
+    final = _final_of(root)
+    assert final.verdict == "AMBER"
+    assert [f.key for f in final.of("pre_existing")] == ["test_cli.py::test_x"]
+
+
 def test_final_ui_variants_of_one_page_make_one_finding(tmp_path):
     ids = ["chromium-1440-home", "firefox-1440-home", "webkit-1440-home", "chromium-1440-profile"]
     cases = [_case("ui.test_pages", f"test_axe[{variant}]", FAIL) for variant in ids]

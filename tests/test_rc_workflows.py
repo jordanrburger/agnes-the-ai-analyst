@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import functools
 import json
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -415,3 +418,63 @@ def test_the_baseline_must_not_run_the_candidate_and_its_tests_come_from_its_bui
     assert "gh run view" in prev["run"]
     previous = next(step for step in steps if step.get("id") == "previous_checkout")
     assert previous["with"]["ref"] == "${{ steps.prev.outputs.ref }}"
+
+
+def _rerun_junit(path: Path, outcomes: dict[str, str]) -> None:
+    bodies = {"passed": "", "failed": '<failure message="boom">x</failure>'}
+    cases = "".join(
+        f'<testcase classname="tests.remote.test_x" name="{name}">{bodies[outcome]}</testcase>'
+        for name, outcome in outcomes.items()
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f'<testsuites><testsuite name="s">{cases}</testsuite></testsuites>')
+
+
+def _run_step(job: str, step_id: str, cwd: Path, instance: str) -> str:
+    script = next(step for step in _steps(job) if step.get("id") == step_id)["run"]
+    bin_dir = cwd / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    for name in ("python", "python3"):
+        (bin_dir / name).write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+        (bin_dir / name).chmod(0o755)
+    pytest_stub = bin_dir / "pytest"
+    pytest_stub.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "${GITHUB_WORKSPACE}/pytest-args.txt"\n')
+    pytest_stub.chmod(0o755)
+    output = cwd / "github-output.txt"
+    output.write_text("")
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "GITHUB_WORKSPACE": str(cwd),
+        "GITHUB_OUTPUT": str(output),
+        "INSTANCE": instance,
+        "SHARD": "api",
+    }
+    subprocess.run(["bash", "-e", "-c", script], cwd=cwd, env=env, check=True)
+    return output.read_text()
+
+
+@pytest.mark.parametrize("job", ["rerun", "rerun-exclusive"])
+@pytest.mark.parametrize(
+    ("instance", "first_pass", "second_pass"),
+    [
+        ("candidate", ["test_a", "test_b", "test_c"], ["test_b", "test_c"]),
+        ("baseline", ["test_a", "test_c"], ["test_a"]),
+    ],
+)
+def test_reruns_skip_the_nodes_whose_outcome_is_already_settled(tmp_path, job, instance, first_pass, second_pass):
+    (tmp_path / "scripts").symlink_to(ROOT / "scripts")
+    shard = tmp_path / "shard-results" / "s3"
+    _rerun_junit(
+        shard / "candidate" / "api" / "junit.xml", {"test_a": "failed", "test_b": "failed", "test_c": "failed"}
+    )
+    _rerun_junit(shard / "baseline" / "api" / "junit.xml", {"test_a": "passed", "test_b": "failed", "test_c": "passed"})
+    listed = _run_step(job, "failed", tmp_path, instance)
+    nodes = (tmp_path / "failed-nodes.txt").read_text().split()
+    assert nodes == [f"tests/remote/test_x.py::{name}" for name in first_pass]
+    assert f"count={len(first_pass)}" in listed
+    _rerun_junit(tmp_path / "passes" / "pass-1.xml", {"test_a": "passed", "test_b": "failed", "test_c": "failed"})
+    assert "exit=0" in _run_step(job, "pass2", tmp_path, instance)
+    assert (tmp_path / "pytest-args.txt").read_text().split()[: len(second_pass)] == [
+        f"tests/remote/test_x.py::{name}" for name in second_pass
+    ]

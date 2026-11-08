@@ -776,6 +776,15 @@ jobs:
           merge-multiple: true
           path: shard-results
 
+      - name: Download the baseline's shard results
+        if: matrix.instance == 'baseline'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: rc-regression-s3-baseline-${{ matrix.shard.shard }}
+          merge-multiple: true
+          path: shard-results
+
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -789,10 +798,17 @@ jobs:
         run: |
           set -euo pipefail
           report="shard-results/s3/candidate/${SHARD}/junit.xml"
+          baseline_report="shard-results/s3/baseline/${SHARD}/junit.xml"
           : > failed-nodes.txt
+          : > settled-nodes.txt
           if [ -f "${report}" ]; then
             python3 scripts/rc/junit_tools.py failed "${report}" > failed-nodes.txt
           fi
+          if [ "${INSTANCE}" = "baseline" ] && [ -f "${baseline_report}" ]; then
+            python3 scripts/rc/junit_tools.py failed "${baseline_report}" > settled-nodes.txt
+          fi
+          grep -vxFf settled-nodes.txt failed-nodes.txt > rerun-nodes.txt || [ "$?" -eq 1 ]
+          mv rerun-nodes.txt failed-nodes.txt
           {
             echo "count=$(wc -l < failed-nodes.txt | tr -d ' ')"
             echo "has_ui=$(grep -c '^tests/remote/ui/' failed-nodes.txt || true)"
@@ -867,11 +883,23 @@ jobs:
           AGNES_RC_UI_BROWSERS: ${{ env.RC_UI_BROWSERS }}
         run: |
           set -uo pipefail
-          mapfile -t ids < "${GITHUB_WORKSPACE}/failed-nodes.txt"
-          mkdir -p "${GITHUB_WORKSPACE}/passes"
+          settled_outcome=passed
+          if [ "${INSTANCE}" = "baseline" ]; then
+            settled_outcome=failed
+          fi
+          python "${GITHUB_WORKSPACE}/scripts/rc/junit_tools.py" with-outcome --outcome "${settled_outcome}" \
+            "${GITHUB_WORKSPACE}/passes/pass-1.xml" > "${GITHUB_WORKSPACE}/pass-1-settled.txt" || exit 1
+          grep -vxFf "${GITHUB_WORKSPACE}/pass-1-settled.txt" "${GITHUB_WORKSPACE}/failed-nodes.txt" \
+            > "${GITHUB_WORKSPACE}/pass-2-nodes.txt"
+          if [ "$?" -gt 1 ]; then
+            exit 1
+          fi
+          mapfile -t ids < "${GITHUB_WORKSPACE}/pass-2-nodes.txt"
           code=0
-          pytest "${ids[@]}" -m "" -p no:cacheprovider \
-            --junitxml="${GITHUB_WORKSPACE}/passes/pass-2.xml" || code=$?
+          if [ "${#ids[@]}" -gt 0 ]; then
+            pytest "${ids[@]}" -m "" -p no:cacheprovider \
+              --junitxml="${GITHUB_WORKSPACE}/passes/pass-2.xml" || code=$?
+          fi
           echo "exit=${code}" >> "${GITHUB_OUTPUT}"
 
       - name: Merge the two passes
@@ -886,7 +914,11 @@ jobs:
           if [[ "${PASS1}" =~ ^[01]$ && "${PASS2}" =~ ^[01]$ ]]; then
             finished=1
             mkdir -p "${RESULT_DIR}"
-            python3 scripts/rc/junit_tools.py merge --out "${RESULT_DIR}/junit.xml" passes/pass-1.xml passes/pass-2.xml
+            passes=(passes/pass-1.xml)
+            if [ -f passes/pass-2.xml ]; then
+              passes+=(passes/pass-2.xml)
+            fi
+            python3 scripts/rc/junit_tools.py merge --out "${RESULT_DIR}/junit.xml" "${passes[@]}"
           fi
           echo "finished=${finished}" >> "${GITHUB_OUTPUT}"
 
@@ -998,6 +1030,15 @@ jobs:
           merge-multiple: true
           path: shard-results
 
+      - name: Download the baseline's shard results
+        if: matrix.instance == 'baseline'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: rc-regression-s3-baseline-${{ matrix.shard.shard }}
+          merge-multiple: true
+          path: shard-results
+
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -1011,10 +1052,17 @@ jobs:
         run: |
           set -euo pipefail
           report="shard-results/s3/candidate/${SHARD}/junit.xml"
+          baseline_report="shard-results/s3/baseline/${SHARD}/junit.xml"
           : > failed-nodes.txt
+          : > settled-nodes.txt
           if [ -f "${report}" ]; then
             python3 scripts/rc/junit_tools.py failed "${report}" > failed-nodes.txt
           fi
+          if [ "${INSTANCE}" = "baseline" ] && [ -f "${baseline_report}" ]; then
+            python3 scripts/rc/junit_tools.py failed "${baseline_report}" > settled-nodes.txt
+          fi
+          grep -vxFf settled-nodes.txt failed-nodes.txt > rerun-nodes.txt || [ "$?" -eq 1 ]
+          mv rerun-nodes.txt failed-nodes.txt
           {
             echo "count=$(wc -l < failed-nodes.txt | tr -d ' ')"
             echo "has_ui=$(grep -c '^tests/remote/ui/' failed-nodes.txt || true)"
@@ -1089,11 +1137,23 @@ jobs:
           AGNES_RC_UI_BROWSERS: ${{ env.RC_UI_BROWSERS }}
         run: |
           set -uo pipefail
-          mapfile -t ids < "${GITHUB_WORKSPACE}/failed-nodes.txt"
-          mkdir -p "${GITHUB_WORKSPACE}/passes"
+          settled_outcome=passed
+          if [ "${INSTANCE}" = "baseline" ]; then
+            settled_outcome=failed
+          fi
+          python "${GITHUB_WORKSPACE}/scripts/rc/junit_tools.py" with-outcome --outcome "${settled_outcome}" \
+            "${GITHUB_WORKSPACE}/passes/pass-1.xml" > "${GITHUB_WORKSPACE}/pass-1-settled.txt" || exit 1
+          grep -vxFf "${GITHUB_WORKSPACE}/pass-1-settled.txt" "${GITHUB_WORKSPACE}/failed-nodes.txt" \
+            > "${GITHUB_WORKSPACE}/pass-2-nodes.txt"
+          if [ "$?" -gt 1 ]; then
+            exit 1
+          fi
+          mapfile -t ids < "${GITHUB_WORKSPACE}/pass-2-nodes.txt"
           code=0
-          pytest "${ids[@]}" -m "" -p no:cacheprovider \
-            --junitxml="${GITHUB_WORKSPACE}/passes/pass-2.xml" || code=$?
+          if [ "${#ids[@]}" -gt 0 ]; then
+            pytest "${ids[@]}" -m "" -p no:cacheprovider \
+              --junitxml="${GITHUB_WORKSPACE}/passes/pass-2.xml" || code=$?
+          fi
           echo "exit=${code}" >> "${GITHUB_OUTPUT}"
 
       - name: Merge the two passes
@@ -1108,7 +1168,11 @@ jobs:
           if [[ "${PASS1}" =~ ^[01]$ && "${PASS2}" =~ ^[01]$ ]]; then
             finished=1
             mkdir -p "${RESULT_DIR}"
-            python3 scripts/rc/junit_tools.py merge --out "${RESULT_DIR}/junit.xml" passes/pass-1.xml passes/pass-2.xml
+            passes=(passes/pass-1.xml)
+            if [ -f passes/pass-2.xml ]; then
+              passes+=(passes/pass-2.xml)
+            fi
+            python3 scripts/rc/junit_tools.py merge --out "${RESULT_DIR}/junit.xml" "${passes[@]}"
           fi
           echo "finished=${finished}" >> "${GITHUB_OUTPUT}"
 
