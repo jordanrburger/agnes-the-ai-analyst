@@ -488,6 +488,7 @@ def push(
         # lock while we waited may have uploaded transcripts and grown the
         # ledger (or consulted the private list), so reading before the lock
         # could re-upload an already-handled file or miss a fresh marker.
+        check_workspace_binding(workspace)
         export_policy = read_policy(workspace)
         export_on = export_policy.enabled
         has_local_md = export_on and local_md.exists()

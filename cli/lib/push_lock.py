@@ -38,24 +38,6 @@ def lock_path(workspace: Path) -> Path:
 
 @contextmanager
 def acquire_path_or_skip(lock_file: Path, wait_s: float = 0) -> Iterator[FileLock | None]:
-    """Single-instance lock at an arbitrary ``lock_file`` path.
-
-    Generalises :func:`acquire_or_skip` to any lock location (e.g.
-    ``~/.config/agnes/update.lock`` for ``agnes update``, not just the
-    per-workspace push lock). Yields the
-    held lock, or ``None`` when it can't be acquired — same two failure
-    modes, both swallowed so the caller can ``return`` / ``sys.exit(0)``
-    quietly:
-
-    - ``filelock.Timeout`` — another holder is already running.
-    - ``OSError`` — the lock file can't be created/opened (read-only fs,
-      parent dir not writable, disk full). Rare; swallowed so we exit
-      cleanly rather than dump a traceback.
-
-    The OS releases the lock automatically when the holding process exits
-    (including crashes), so there are no stale-lock / PID-tracking
-    concerns — the next run always proceeds.
-    """
     try:
         lock_file.parent.mkdir(parents=True, exist_ok=True)
     except OSError:
@@ -71,9 +53,5 @@ def acquire_path_or_skip(lock_file: Path, wait_s: float = 0) -> Iterator[FileLoc
 
 @contextmanager
 def acquire_or_skip(workspace: Path, wait_s: float = 0) -> Iterator[FileLock | None]:
-    """Per-workspace push lock at ``<workspace>/.claude/agnes-push.lock``.
-
-    Thin wrapper over :func:`acquire_path_or_skip`.
-    """
     with acquire_path_or_skip(lock_path(workspace), wait_s) as lock:
         yield lock

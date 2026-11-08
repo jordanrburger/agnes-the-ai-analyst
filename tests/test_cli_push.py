@@ -819,10 +819,12 @@ def test_push_waits_for_a_held_lock_and_then_uploads(tmp_path, monkeypatch, scop
 
 def test_push_rereads_the_export_policy_after_waiting_for_the_lock(tmp_path, monkeypatch):
     import cli.commands.push as push_module
+    from cli.lib.session_paths import session_dir
 
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cc"))
     _stub_config(monkeypatch, tmp_path)
     calls = _record_uploads(monkeypatch)
-    _stub_sessions(monkeypatch, [_make_jsonl(tmp_path, "late-sid.jsonl")])
+    _make_jsonl(_folder(session_dir(tmp_path)), "late-sid.jsonl")
     real_acquire = push_module.acquire_or_skip
 
     @contextmanager
