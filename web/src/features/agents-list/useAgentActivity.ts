@@ -5,6 +5,7 @@ import { AGENT_CONVERSATIONS_UPDATED } from '../chat/railBridge'
 import {
   activityByAgent,
   conversationsByAgent,
+  readMarker,
   type ActivityByAgent,
   type ConversationActivity,
   type ConversationsByAgent,
@@ -73,7 +74,9 @@ export function useAgentActivity(api: ApiClient, enabled: boolean): AgentActivit
         prev
           ? {
               ...prev,
-              rows: prev.rows.map((row) => (row.agent_id === agentId ? { ...row, unread } : row)),
+              rows: prev.rows.map((row) =>
+                row.agent_id === agentId ? { ...row, read_seq: readMarker(row, unread) } : row,
+              ),
             }
           : prev,
       )

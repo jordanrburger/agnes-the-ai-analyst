@@ -2814,6 +2814,27 @@ def chat_conversation_read(
     _print_read(body, as_json=as_json, what=f"your conversation with {slug}")
 
 
+@conversation_app.command("unread")
+def chat_conversation_unread(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Mark your main conversation with an agent unread again, so the Agents list shows its dot until you open it; needs the simple agents list."""
+    try:
+        body = _for_agent(
+            slug, lambda ref: api_post_json(f"/api/v1/agents/{encode_segment(ref)}/conversation/unread", {})
+        )
+    except (V2ClientError, AuthError) as exc:
+        _render_read_error(
+            exc, as_json=as_json, hint=f"No conversation with {slug} to mark unread. See: agnes chat conversations"
+        )
+        return
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    typer.echo(f"Marked your conversation with {slug} unread.")
+
+
 def _with_link(row: dict, url: str) -> dict:
     return {**row, "url": url}
 

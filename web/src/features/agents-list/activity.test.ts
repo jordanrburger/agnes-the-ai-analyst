@@ -109,12 +109,21 @@ describe('finishedRunActivity', () => {
 describe('rowState', () => {
   it('keeps unread and needs-you as separate states', () => {
     const asking = agent('a', { asking: 1 })
-    expect(rowState(asking, { agent_id: 'a', unread: false })).toMatchObject({ unread: false })
-    expect(rowState(asking, { agent_id: 'a', unread: false }).needsYou?.tone).toBe('needs-you')
-    expect(rowState(agent('b'), { agent_id: 'b', unread: true })).toMatchObject({
+    const read = { agent_id: 'a', agent_post_seq: 2, read_seq: 2 }
+    expect(rowState(asking, read)).toMatchObject({ unread: false })
+    expect(rowState(asking, read).needsYou?.tone).toBe('needs-you')
+    expect(rowState(agent('b'), { agent_id: 'b', agent_post_seq: 3, read_seq: 2 })).toMatchObject({
       unread: true,
       needsYou: null,
     })
+  })
+
+  it('shows unread for the main conversation only, which opening the agent clears', () => {
+    const topicUnread = { agent_id: 'a', unread: true, agent_post_seq: 1, read_seq: 1 }
+    expect(rowState(agent('a'), topicUnread).unread).toBe(false)
+    expect(rowState(agent('a'), { agent_id: 'a', agent_post_seq: 0, read_seq: -1 }).unread).toBe(
+      true,
+    )
   })
 
   it('previews the last message, marking your own', () => {
