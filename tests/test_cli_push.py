@@ -124,7 +124,7 @@ def test_push_silent_exit_when_lock_held(tmp_path, monkeypatch):
     _stub_sessions(monkeypatch, [transcript])
 
     @contextmanager
-    def _yield_none(workspace):
+    def _yield_none(workspace, wait_s=0):
         yield None
 
     monkeypatch.setattr("cli.commands.push.acquire_or_skip", _yield_none)
@@ -766,3 +766,38 @@ def test_push_scans_worktree_sessions_and_accepts_them_as_transcripts(tmp_path, 
     runner.invoke(push_app, ["--quiet"])
     assert _uploaded_names(calls) == ["side-sid.jsonl", "own-sid.jsonl"]
     assert set(read_uploaded(workspace)) == {"own-sid", "side-sid"}
+
+
+def test_push_of_one_transcript_waits_for_a_held_lock(tmp_path, monkeypatch):
+    import threading
+    import time
+
+    from filelock import FileLock
+
+    from cli.lib.push_lock import lock_path
+    from cli.lib.session_paths import session_dir
+
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cc"))
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    _stub_config(monkeypatch, workspace)
+    calls = _record_uploads(monkeypatch)
+    monkeypatch.setattr("cli.commands.push._TRANSCRIPT_LOCK_WAIT_S", 10.0)
+    ended = _make_jsonl(_folder(session_dir(workspace)), "second-sid.jsonl")
+    acquired = threading.Event()
+
+    def _hold_briefly():
+        with FileLock(str(lock_path(workspace))):
+            acquired.set()
+            time.sleep(0.5)
+
+    holder = threading.Thread(target=_hold_briefly)
+    holder.start()
+    acquired.wait()
+    try:
+        runner.invoke(push_app, ["--quiet", "--transcript", str(ended)])
+    finally:
+        holder.join()
+
+    assert _uploaded_names(calls) == ["second-sid.jsonl"]
+

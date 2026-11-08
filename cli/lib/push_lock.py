@@ -37,7 +37,7 @@ def lock_path(workspace: Path) -> Path:
 
 
 @contextmanager
-def acquire_path_or_skip(lock_file: Path) -> Iterator[FileLock | None]:
+def acquire_path_or_skip(lock_file: Path, wait_s: float = 0) -> Iterator[FileLock | None]:
     """Single-instance lock at an arbitrary ``lock_file`` path.
 
     Generalises :func:`acquire_or_skip` to any lock location (e.g.
@@ -64,19 +64,19 @@ def acquire_path_or_skip(lock_file: Path) -> Iterator[FileLock | None]:
         return
     lock = FileLock(str(lock_file))
     try:
-        with lock.acquire(timeout=0):
+        with lock.acquire(timeout=wait_s):
             yield lock
     except (Timeout, OSError):
         yield None
 
 
 @contextmanager
-def acquire_or_skip(workspace: Path) -> Iterator[FileLock | None]:
+def acquire_or_skip(workspace: Path, wait_s: float = 0) -> Iterator[FileLock | None]:
     """Per-workspace push lock at ``<workspace>/.claude/agnes-push.lock``.
 
     Thin wrapper over :func:`acquire_path_or_skip` for the ``agnes push``
     SessionEnd-hook path: when multiple sessions close at once, exactly one
     acquires the lock and runs, the rest no-op.
     """
-    with acquire_path_or_skip(lock_path(workspace)) as lock:
+    with acquire_path_or_skip(lock_path(workspace), wait_s) as lock:
         yield lock

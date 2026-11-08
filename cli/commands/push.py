@@ -21,7 +21,9 @@ same root, so without it neither can be located). Works identically on
 Windows and macOS, with no dependency on hook stdin.
 
 Concurrency: a single-instance lock (``cli/lib/push_lock.py``) means only one
-push runs when several SessionEnd hooks fire at once; the rest exit silently.
+push runs at a time. A full push that finds the lock held exits silently; a
+push scoped to one transcript (a SessionEnd hook) waits for the lock, because
+the push holding it uploads only its own transcript.
 
 Private filter: a session whose id is on the ``/agnes-private`` list
 (``cli/lib/private_list.py``) is never uploaded; the skip is audit-logged to
@@ -94,6 +96,7 @@ from cli.lib.upload_log import (
 )
 
 _SERVER_SESSION_MAX_BYTES = 50 * 1024 * 1024
+_TRANSCRIPT_LOCK_WAIT_S = 600.0
 
 
 push_app = typer.Typer(help="Upload sessions and CLAUDE.local.md to the server")
@@ -482,9 +485,7 @@ def push(
         return
 
     # ---- REAL RUN ---------------------------------------------------------
-    # Acquire single-instance lock. Silent exit if another push already holds
-    # it — typical when several SessionEnd hooks fire at once.
-    with acquire_or_skip(workspace) as lock:
+    with acquire_or_skip(workspace, _TRANSCRIPT_LOCK_WAIT_S if transcript is not None else 0) as lock:
         if lock is None:
             return  # another push has the lock; this one no-ops
 
