@@ -623,6 +623,36 @@ describe('transcript reducer', () => {
     ).toEqual([[{ type: 'text', text: 'both answered' }]])
   })
 
+  it('shows a message sent mid-answer as waiting until the agent takes it, then answers below it', () => {
+    const waiting = (state: TranscriptState) =>
+      messages(state)
+        .filter((m) => m.waiting)
+        .map((m) => m.turnId)
+    const sent = run([
+      { type: 'send', clientMsgId: 'm1', text: 'revenue 2024?', at: 'now' },
+      frame({ type: 'user_message_ack', client_msg_id: 'm1', message_id: 'p1', turn_id: 'a' }),
+      frame({ type: 'token', text: 'Revenue in 2024 ', turn_id: 'a' }),
+      { type: 'send', clientMsgId: 'm2', text: 'and 2025?', at: 'now' },
+      frame({ type: 'user_message_ack', client_msg_id: 'm2', message_id: 'p2', turn_id: 'b' }),
+    ])
+    expect(waiting(sent)).toEqual(['b'])
+    expect(run([frame({ type: 'follow_up_taken', turn_ids: ['a'] })], sent)).toBe(sent)
+    const taken = run(
+      [
+        frame({ type: 'follow_up_taken', turn_ids: ['b'] }),
+        frame({ type: 'token', text: '2024: 10, 2025: 12', turn_id: 'a' }),
+      ],
+      sent,
+    )
+    expect(waiting(taken)).toEqual([])
+    expect(messages(taken).map((m) => [m.role, m.parts])).toEqual([
+      ['user', [{ type: 'text', text: 'revenue 2024?' }]],
+      ['user', [{ type: 'text', text: 'and 2025?' }]],
+      ['assistant', [{ type: 'text', text: '2024: 10, 2025: 12' }]],
+    ])
+    expect(waiting(run([frame({ type: 'done', turn_id: 'b' })], sent))).toEqual([])
+  })
+
   it('keeps undelivered submits across a history reload unless the server has them', () => {
     const pending = run([
       { type: 'send', clientMsgId: 'm1', text: 'kept', at: 'now' },

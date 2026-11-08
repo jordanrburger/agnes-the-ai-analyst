@@ -77,6 +77,7 @@ export const UserMessage = ({
         )}
         {blocks.question && <span className="tw:whitespace-pre-wrap">{blocks.question}</span>}
         {message.stopConfirmed && !message.steering && <ChatNotice tone="info">Stopped</ChatNotice>}
+        {message.waiting && !message.stopConfirmed && <ChatNotice tone="info">Waiting</ChatNotice>}
         {blocks.rewritten && <OriginalText text={text} />}
         {message.steering && (
           <ChatNotice

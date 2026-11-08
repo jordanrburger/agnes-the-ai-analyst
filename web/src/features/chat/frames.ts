@@ -24,6 +24,7 @@ const SERVER_FRAME_TYPES = {
   done: true,
   cancelled: true,
   turn_merged: true,
+  follow_up_taken: true,
   cancel_result: true,
   confirmation_required: true,
   approval_request: true,

@@ -432,6 +432,22 @@ const dropOpenAssistant = (items: readonly TranscriptItem[]): TranscriptItem[] =
       !(i.kind === 'message' && i.message.role === 'assistant' && i.message.streaming === true),
   )
 
+const waitingIn = (turnIds: ReadonlySet<string>) => (m: ChatMessage) =>
+  m.waiting === true && m.turnId !== undefined && turnIds.has(m.turnId)
+
+const takeWaiting = (items: readonly TranscriptItem[], turnIds: ReadonlySet<string>) =>
+  mapMessages(items, waitingIn(turnIds), (m) => ({ ...m, waiting: false }))
+
+const onFollowUpTaken = (state: TranscriptState, turnIds: readonly string[]): TranscriptState => {
+  const taken = new Set(turnIds)
+  const isTaken = waitingIn(taken)
+  if (!state.items.some((i) => i.kind === 'message' && isTaken(i.message))) return state
+  return { ...state, items: takeWaiting(dropOpenAssistant(state.items), taken) }
+}
+
+const hasOpenDecision = (state: TranscriptState) =>
+  Object.values(state.decisions).some((c) => c.decision === null)
+
 const closeOpenAssistant = (items: readonly TranscriptItem[]): TranscriptItem[] =>
   mapMessages(
     items,
@@ -1025,7 +1041,10 @@ const onFrame = (
             }
           : settled
       const closed = cancelOpenDecisions(advanced)
-      return endTurn(closed, closeOpenAssistant(closed.items))
+      const items = frame.turn_id
+        ? takeWaiting(closed.items, new Set([frame.turn_id]))
+        : closed.items
+      return endTurn(closed, closeOpenAssistant(items))
     }
     case 'approval_request':
       return addDecision(state, approvalCard(frame), frame, now)
@@ -1113,6 +1132,8 @@ const onFrame = (
     }
     case 'turn_merged':
       return { ...state, activity: null, items: dropOpenAssistant(state.items) }
+    case 'follow_up_taken':
+      return onFollowUpTaken(state, frame.turn_ids)
     case 'cancelled':
       return endTurn(
         cancelOpenDecisions(state),
@@ -1707,6 +1728,7 @@ export const transcriptReducer = (
             clientMsgId: action.clientMsgId,
             createdAt: action.at,
             status: 'sending',
+            ...(state.turnInFlight && !hasOpenDecision(state) ? { waiting: true } : {}),
             ...(action.artifacts && action.artifacts.length > 0
               ? { attachedArtifacts: action.artifacts }
               : {}),
