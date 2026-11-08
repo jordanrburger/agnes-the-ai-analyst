@@ -204,6 +204,7 @@ export function ListPaneHeader({
 }: ListPaneHeaderProps) {
   const [expanded, setExpanded] = useState(false)
   const toggle = useRef<HTMLDivElement>(null)
+  const root = useRef<HTMLDivElement>(null)
   const collapsible = search?.collapsible === true
   const searchShown = search != null && (!collapsible || expanded || search.value !== '')
   const collapse = (returnFocus: boolean) => {
@@ -213,7 +214,7 @@ export function ListPaneHeader({
   }
   return (
     <TooltipProvider>
-      <div className="list-pane-header" data-phone={phone || undefined}>
+      <div className="list-pane-header" data-phone={phone || undefined} ref={root}>
         <div className="list-pane-header__bar" data-list-header data-phone={phone || undefined}>
           <h1 className="list-pane-header__title">{title}</h1>
           {menu}
@@ -226,6 +227,8 @@ export function ListPaneHeader({
                   onToggle={() => {
                     if (!searchShown) setExpanded(true)
                     else if (search.value === '') collapse(true)
+                    else
+                      root.current?.querySelector<HTMLInputElement>('input[type=search]')?.focus()
                   }}
                 />
               ) : null}
