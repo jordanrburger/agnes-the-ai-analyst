@@ -13,8 +13,8 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 NAME = "rc-regression.yml"
 NAMES = (NAME,)
 UPLOAD = "actions/upload-artifact@"
-TEST_JOBS = ("suite", "suite-exclusive", "rerun")
-CANDIDATE_CHECKOUT_JOBS = ("readiness", "align", "suite", "suite-exclusive", "rerun")
+TEST_JOBS = ("suite", "suite-exclusive", "rerun", "rerun-exclusive")
+CANDIDATE_CHECKOUT_JOBS = ("readiness", "align", "suite", "suite-exclusive", "rerun", "rerun-exclusive")
 
 
 @functools.cache
@@ -77,6 +77,7 @@ def test_the_stages_are_ordered():
     assert set(jobs["suite"]["needs"]) == {"readiness", "align"}
     assert "suite" in jobs["suite-exclusive"]["needs"]
     assert {"suite", "suite-exclusive"} <= set(jobs["rerun"]["needs"])
+    assert "rerun" in jobs["rerun-exclusive"]["needs"]
 
 
 def test_every_test_runs_the_candidates_code():
@@ -117,20 +118,35 @@ def test_every_shard_has_its_own_run_id_with_role_and_shard():
         assert "'cand'" in run_id
         assert "'base'" in run_id
         assert "matrix.shard.shard" in run_id
-    assert _jobs()["rerun"]["env"]["AGNES_RC_RUN_ID"].endswith("-rerun")
+    for job in ("rerun", "rerun-exclusive"):
+        assert _jobs()[job]["env"]["AGNES_RC_RUN_ID"].endswith("-rerun-${{ matrix.shard.shard }}")
 
 
-def test_each_rerun_pass_seeds_under_its_own_run_id_and_the_purge_clears_both():
-    steps = {step.get("id"): step for step in _steps("rerun")}
+def test_the_reruns_follow_the_shards_and_the_exclusive_ones_run_alone_after_them():
+    jobs = _jobs()
+    assert jobs["rerun"]["strategy"]["matrix"]["shard"] == "${{ fromJSON(needs.readiness.outputs.shards) }}"
+    assert jobs["rerun-exclusive"]["strategy"]["matrix"]["shard"] == (
+        "${{ fromJSON(needs.readiness.outputs.exclusive) }}"
+    )
+    for job in ("rerun", "rerun-exclusive"):
+        assert jobs[job]["env"]["RESULT_DIR"] == "rc-out/s4/rerun/${{ matrix.instance }}/${{ matrix.shard.shard }}"
+        download = next(step for step in _steps(job) if step.get("name") == "Download the candidate's shard results")
+        assert download["with"]["pattern"] == "rc-regression-s3-candidate-${{ matrix.shard.shard }}"
+
+
+@pytest.mark.parametrize("job", ["rerun", "rerun-exclusive"])
+def test_each_rerun_pass_seeds_under_its_own_run_id_and_the_purge_clears_both(job):
+    steps = {step.get("id"): step for step in _steps(job)}
     assert steps["pass1"]["env"]["AGNES_RC_RUN_ID"] == "${{ env.AGNES_RC_RUN_ID }}1"
     assert steps["pass2"]["env"]["AGNES_RC_RUN_ID"] == "${{ env.AGNES_RC_RUN_ID }}2"
-    purge = next(step for step in _steps("rerun") if step.get("name") == "Remove what the re-run left on the instance")
+    purge = next(step for step in _steps(job) if step.get("name") == "Remove what the re-run left on the instance")
     assert "for pass in 1 2" in purge["run"]
     assert 'AGNES_RC_RUN_ID="${AGNES_RC_RUN_ID}${pass}"' in purge["run"]
 
 
-def test_the_second_rerun_pass_needs_a_first_pass_that_finished():
-    pass2 = next(step for step in _steps("rerun") if step.get("id") == "pass2")
+@pytest.mark.parametrize("job", ["rerun", "rerun-exclusive"])
+def test_the_second_rerun_pass_needs_a_first_pass_that_finished(job):
+    pass2 = next(step for step in _steps(job) if step.get("id") == "pass2")
     assert pass2["if"].startswith("steps.pass1.outcome == 'success' && ")
 
 
@@ -221,7 +237,8 @@ def test_the_stage_artifacts_carry_the_layout_the_semaphore_reads():
     assert _uploads("suite-exclusive")[0]["with"]["name"] == (
         "rc-regression-s3-${{ matrix.instance }}-${{ matrix.shard.shard }}"
     )
-    assert _uploads("rerun")[0]["with"]["name"] == "rc-regression-s4-${{ matrix.instance }}"
+    for job in ("rerun", "rerun-exclusive"):
+        assert _uploads(job)[0]["with"]["name"] == "rc-regression-s4-${{ matrix.instance }}-${{ matrix.shard.shard }}"
     download = next(step for step in _steps("semaphore") if step.get("id") == "stages_artifact")
     assert download["with"]["pattern"] == "rc-regression-*"
     assert download["with"]["merge-multiple"] is True
