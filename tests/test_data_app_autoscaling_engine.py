@@ -6,7 +6,7 @@ POLICY = a.Policy()
 
 
 def sig(**kw):
-    base = dict(running=True, mem_used_pct=50.0, cpu_used_pct=40.0, views_7d=10)
+    base = {"running": True, "mem_used_pct": 50.0, "cpu_used_pct": 40.0, "views_7d": 10}
     base.update(kw)
     return a.Signals(**base)
 
