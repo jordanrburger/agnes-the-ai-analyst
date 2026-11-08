@@ -1682,6 +1682,66 @@
         "title": "ErrorFrame",
         "type": "object"
       },
+      "FollowUpTakenFrame": {
+        "additionalProperties": false,
+        "description": "The agent took these waiting messages into the answer it is writing; an unfinished answer restarts.",
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
+          },
+          "seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Seq"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Turn Id"
+          },
+          "turn_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Turn Ids",
+            "type": "array"
+          },
+          "type": {
+            "const": "follow_up_taken",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "turn_ids"
+        ],
+        "title": "FollowUpTakenFrame",
+        "type": "object"
+      },
       "FullRefreshFrame": {
         "additionalProperties": false,
         "description": "The replay buffer cannot fill the gap since ``last_seq``; reload the transcript.",
@@ -2295,6 +2355,7 @@
             "context_cleared": "#/components/schemas/ContextClearedFrame",
             "done": "#/components/schemas/DoneFrame",
             "error": "#/components/schemas/ErrorFrame",
+            "follow_up_taken": "#/components/schemas/FollowUpTakenFrame",
             "full_refresh": "#/components/schemas/FullRefreshFrame",
             "pong": "#/components/schemas/PongFrame",
             "question_answer_refused": "#/components/schemas/QuestionAnswerRefusedFrame",
@@ -2377,6 +2438,9 @@
           },
           {
             "$ref": "#/components/schemas/TurnMergedFrame"
+          },
+          {
+            "$ref": "#/components/schemas/FollowUpTakenFrame"
           },
           {
             "$ref": "#/components/schemas/CancelResultFrame"

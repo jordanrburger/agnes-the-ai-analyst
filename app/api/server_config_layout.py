@@ -5557,9 +5557,10 @@ FIELDS: dict[str, _Field] = {
         "area": "chat",
         "group": "Chat",
         "tier": "advanced",
-        "help": "A message sent while the agent is still answering stops that answer at the next safe point, "
-        "and the agent answers all waiting messages in one reply. Web chat only. Off by default: each "
-        "message gets its own answer.",
+        "help": "A message sent while the agent is still answering shows as Waiting until the agent takes it "
+        "at the next safe point, and the agent answers all waiting messages in one reply, unrelated tasks in "
+        "separate parts. Web chat only, agents' conversations included. Off by default: each message gets its "
+        "own answer.",
         "control": "toggle",
     },
     "chat.durable_turn_lease_seconds": {

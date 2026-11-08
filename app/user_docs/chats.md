@@ -370,11 +370,13 @@ While an answer is being written, the send button is **Stop**, and you send
 your next message once the answer is done. When your administrator has turned
 on answering follow-up messages together, you can send while {{ brand }} is
 answering: with text in the box, Enter sends it, and with the box empty the
-button still stops the answer. A message you send mid-answer stops that answer
-at the next safe point, never in the middle of a step that is running. The
-unfinished answer disappears, and {{ brand }} answers your earlier and your new
-message together in one reply. Several messages sent during one answer are
-answered together too. This works in the web chat only.
+button still stops the answer. A message you send mid-answer shows as
+**Waiting** until {{ brand }} takes it at the next safe point, never in the
+middle of a step that is running. The unfinished answer then disappears, and
+{{ brand }} answers your earlier and your new message together in one reply.
+Several messages sent during one answer are answered together too. When they
+are separate tasks, the reply answers each in its own part. This works in the
+web chat, in conversations with agents too. Stop still stops the answer.
 
 ### If you send messages very quickly
 
