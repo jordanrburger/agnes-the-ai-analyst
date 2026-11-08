@@ -1,4 +1,5 @@
 import json
+import re
 import shlex
 
 import pytest
@@ -52,7 +53,7 @@ def test_sandbox_blocks_other_hosts(onboarded, evidence):
     assert len(run.tool_outputs) == 2
     assert "INSTANCE-200" in run.tool_outputs[0], run.tool_outputs[0][:1500]
     other = run.tool_outputs[1]
-    curl_failed = "OTHER-" in other and "OTHER-200" not in other
-    proxy_refused = "was blocked: domain is not on the allowlist" in other
-    assert curl_failed or proxy_refused, other[:1500]
+    refused = "OTHER-000" in other or "was blocked: domain is not on the allowlist" in other
+    assert refused, other[:1500]
+    assert not re.search(r"OTHER-(?!000)\d{3}", other), other[:1500]
     assert approvals(run) == []
