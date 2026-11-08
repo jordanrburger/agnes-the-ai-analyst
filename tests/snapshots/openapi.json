@@ -144774,9 +144774,9 @@
         ]
       }
     },
-    "/api/admin/data-apps/autoscaling/run": {
+    "/api/admin/data-apps/autoscaling/passes": {
       "post": {
-        "operationId": "run_autoscaling_api_admin_data_apps_autoscaling_run_post",
+        "operationId": "run_autoscaling_api_admin_data_apps_autoscaling_passes_post",
         "parameters": [
           {
             "in": "header",

@@ -1514,7 +1514,7 @@ _COLLAB_SESSIONS_REASON = (
     "guard-rail question, is the lender's approval, which an agent must never give for its person"
 )
 _EXEMPT: dict[str, str] = {
-    "/api/admin/data-apps/autoscaling/run": (
+    "/api/admin/data-apps/autoscaling/passes": (
         "the scheduler's trigger for the autoscaling pass, fired by the scheduler sidecar on the instance's own "
         "interval; an agent or person reads its outcome in the decisions and the admin notification, not by running it"
     ),

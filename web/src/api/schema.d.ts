@@ -2136,7 +2136,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/admin/data-apps/autoscaling/run": {
+    "/api/admin/data-apps/autoscaling/passes": {
         parameters: {
             query?: never;
             header?: never;
@@ -2146,7 +2146,7 @@ export interface paths {
         get?: never;
         put?: never;
         /** Run Autoscaling */
-        post: operations["run_autoscaling_api_admin_data_apps_autoscaling_run_post"];
+        post: operations["run_autoscaling_api_admin_data_apps_autoscaling_passes_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -89803,7 +89803,7 @@ export interface operations {
             };
         };
     };
-    run_autoscaling_api_admin_data_apps_autoscaling_run_post: {
+    run_autoscaling_api_admin_data_apps_autoscaling_passes_post: {
         parameters: {
             query?: never;
             header?: {

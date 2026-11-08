@@ -439,7 +439,7 @@ class AutoscalingRunResponse(BaseModel):
     notified: int = 0
 
 
-@router.post("/autoscaling/run", response_model=AutoscalingRunResponse)
+@router.post("/autoscaling/passes", response_model=AutoscalingRunResponse)
 async def run_autoscaling(admin: dict = Depends(require_admin)) -> AutoscalingRunResponse:
     from src.data_apps import autoscaling_run
 

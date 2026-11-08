@@ -1630,7 +1630,7 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
 
     autoscaling_sched = _autoscaling_schedule()
     if autoscaling_sched is not None:
-        jobs.append(("data-app-autoscaling", autoscaling_sched, "/api/admin/data-apps/autoscaling/run", "POST", 600))
+        jobs.append(("data-app-autoscaling", autoscaling_sched, "/api/admin/data-apps/autoscaling/passes", "POST", 600))
 
     # Document extraction sweep (TCRD-226): fires `corpus-extraction` for
     # every SharePoint connection whose cadence says it's due (see
