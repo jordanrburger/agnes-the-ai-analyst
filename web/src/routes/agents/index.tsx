@@ -215,7 +215,8 @@ function AgentsRoute() {
     }
   }
   const client = useMemo(() => agentsListApi(api), [api])
-  const handoffs = useMemo(() => handoffsApi(api), [api])
+  const handoffsOn = bootstrap.flags?.guards.agent_handoffs === true
+  const handoffs = useMemo(() => (handoffsOn ? handoffsApi(api) : undefined), [api, handoffsOn])
   const queryClient = useQueryClient()
   const brand = bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'
   const userId = bootstrap.user.id ?? bootstrap.user.email ?? ''

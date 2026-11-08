@@ -280,6 +280,18 @@ def _issue_triage_enabled() -> bool:
     return triage_on()
 
 
+def _collaborative_sessions_available() -> bool:
+    from src.chat_channels.config import channels_enabled, collaborative_sessions_enabled
+
+    return get_agent_profiles_enabled() and channels_enabled() and collaborative_sessions_enabled()
+
+
+def _agent_handoffs_available() -> bool:
+    from src.agent_handoffs.settings import enabled
+
+    return get_agent_profiles_enabled() and enabled()
+
+
 def _teams_bot_enabled() -> bool:
     from services.teams_bot.config import teams_enabled
 
@@ -314,6 +326,8 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "data_apps": data_apps_nav_enabled,
     "sharepoint": _sharepoint_available,
     "chat_channels": _chat_channels_available,
+    "collaborative_sessions": _collaborative_sessions_available,
+    "agent_handoffs": _agent_handoffs_available,
     "agent_workflows": workflows_available,
     "telemetry_health": _telemetry_health_enabled,
     "open_counts": _open_counts_enabled,
