@@ -349,7 +349,6 @@ class TestTeamsMessagesSmoke:
         }
 
     def test_activity_round_trip(self, seeded_app_both, monkeypatch):
-        import asyncio
         import json
 
         from cryptography.hazmat.primitives.asymmetric import rsa
@@ -383,16 +382,35 @@ class TestTeamsMessagesSmoke:
         assert c.post(path, json=self._activity(), headers=moved).status_code == 401
         webchat = self._activity() | {"channelId": "webchat"}
         assert c.post(path, json=webchat, headers=signed).status_code == 401
-        accepted = c.post(path, json=self._activity(), headers=signed)
-        assert accepted.status_code == 202 and accepted.json() == {"ok": True}
-        assert len(scheduled) == 1
         if seeded_app_both["backend"] == "duckdb":
-            scheduled[0].close()
+            refused = c.post(path, json=self._activity(), headers=signed)
+            assert refused.status_code == 501 and refused.json()["error"] == "requires_postgres_backend"
             return
+        assert c.post(path, json=self._activity(), headers=signed).status_code == 503
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            password = c.put("/api/admin/teams-secrets/app_password", json={"value": "p" * 40}, headers=admin)
+            assert password.status_code == 200
+            accepted = c.post(path, json=self._activity(), headers=signed)
+            assert accepted.status_code == 202 and accepted.json() == {"ok": True}
+            self._linked_after_redeem(c, path, signed, scheduled, sent, seeded_app_both)
+        finally:
+            _reset_ephemeral_key_for_tests()
+
+    def _linked_after_redeem(self, c, path, signed, scheduled, sent, seeded):
+        import asyncio
+
+        from services.teams_bot import events
+
         asyncio.run(scheduled.pop())
         assert "/teams/bind#code=" in sent[-1]
         code = sent[-1].split("#code=", 1)[1].split()[0]
-        linked = c.post("/api/teams/bind", json={"code": code}, headers=_analyst_headers(seeded_app_both))
+        linked = c.post("/api/teams/bind", json={"code": code}, headers=_analyst_headers(seeded))
         assert linked.status_code == 201, linked.text
         assert c.post(path, json=self._activity(), headers=signed).status_code == 202
         asyncio.run(scheduled.pop())

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import json
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -8,6 +10,7 @@ from pydantic import BaseModel
 from app.auth.dependencies import require_session_token
 from services.teams_bot import binding, events
 from services.teams_bot.config import teams_enabled, teams_settings
+from services.teams_bot.secrets import teams_secret
 from services.teams_bot.sigverify import bot_framework_claims
 
 router = APIRouter(prefix="/api/teams", tags=["teams"])
@@ -49,6 +52,28 @@ async def _bounded_body(request: Request) -> bytes:
         if len(body) > MAX_ACTIVITY_BYTES:
             raise HTTPException(status_code=413, detail="activity_too_large")
     return bytes(body)
+
+
+def _require_ready_to_reply() -> None:
+    from src.repositories import teams_identities_repo
+
+    teams_identities_repo()
+    if teams_secret("app_password") is None:
+        raise HTTPException(status_code=503, detail={"kind": "teams_bot_not_configured"})
+
+
+def _audit_activity(payload: dict, accepted: bool) -> None:
+    from src.audit_helpers import log_safe
+
+    conversation = payload.get("conversation")
+    conversation_id = conversation.get("id") if isinstance(conversation, dict) else None
+    log_safe(
+        user_id=None,
+        action="teams.activity_received",
+        resource="teams:conversation:" + hashlib.sha256(str(conversation_id or "").encode()).hexdigest()[:16],
+        params={"activity_type": str(payload.get("type") or "")[:40], "handled": accepted},
+        client_kind="teams",
+    )
 
 
 def _require_enabled() -> None:
@@ -101,7 +126,9 @@ async def teams_messages(request: Request) -> TeamsActivityAck:
     service_url = claims.get("serviceurl") if claims else None
     if not isinstance(service_url, str) or not service_url or service_url != payload.get("serviceUrl"):
         raise HTTPException(status_code=401, detail="bad_token")
+    await asyncio.to_thread(_require_ready_to_reply)
     activity = events.parse_activity(payload)
+    await asyncio.to_thread(_audit_activity, payload, activity is not None)
     if activity is not None:
         events.schedule(events.dispatch_activity(activity))
     return TeamsActivityAck(ok=True)
