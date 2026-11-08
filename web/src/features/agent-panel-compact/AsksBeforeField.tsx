@@ -1,7 +1,9 @@
 import { FormGroup, Label, Select } from '@keboola/design'
 import { useState } from 'react'
+import { APPROVAL_LEVEL_OPTIONS, approvalLevelOf } from '../me-profile/approvalLevelOptions'
 import type { AsksBefore } from './api'
-import { ASKS_BEFORE_OPTIONS, asksBeforeLevel, USE_DEFAULT } from './model'
+
+const USE_DEFAULT = 'default'
 
 export function AsksBeforeField({
   value,
@@ -11,23 +13,19 @@ export function AsksBeforeField({
   onSave: (next: AsksBefore) => Promise<unknown>
 }) {
   const [saving, setSaving] = useState(false)
-  const fallback = ASKS_BEFORE_OPTIONS.find((o) => o.value === value.effective)?.label
   return (
     <FormGroup>
       <Label htmlFor="agent-panel-asks-before">Asks before</Label>
       <Select
         id="agent-panel-asks-before"
         items={[
-          {
-            value: USE_DEFAULT,
-            label: value.level === null && fallback ? `My default: ${fallback}` : 'My default',
-          },
-          ...ASKS_BEFORE_OPTIONS,
+          { value: USE_DEFAULT, label: 'Use my default from Settings' },
+          ...APPROVAL_LEVEL_OPTIONS,
         ]}
         value={value.level ?? USE_DEFAULT}
         disabled={saving}
         onValueChange={(next) => {
-          const level = asksBeforeLevel(next)
+          const level = !next || next === USE_DEFAULT ? null : approvalLevelOf(next)
           if (level === value.level) return
           setSaving(true)
           void onSave({ ...value, level })

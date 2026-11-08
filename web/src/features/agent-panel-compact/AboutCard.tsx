@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Button } from '@keboola/design'
-import { AppLink, ReadMore } from '../../patterns'
+import { AppLink, ReadMore, StateView } from '../../patterns'
 import { builderHref, isRecipient, type AgentIndexRow } from '../agents-list/model'
 import type { CompactPanelApi } from './api'
 import { AsksBeforeField } from './AsksBeforeField'
@@ -30,8 +30,13 @@ export function AboutCard({ agent, api }: { agent: AgentIndexRow; api: CompactPa
         />
       </PanelCard>
     )
-  if (!current || (!canEdit && !current.role && !current.instructions && !current.asksBefore))
-    return null
+  if (!current)
+    return settings.isPending && canEdit ? (
+      <PanelCard card="about" title="About">
+        <StateView state="loading" message="Loading details…" />
+      </PanelCard>
+    ) : null
+  if (!canEdit && !current.role && !current.instructions && !current.asksBefore) return null
   return (
     <PanelCard card="about" title="About">
       <div className="agent-panel-compact__fields" key={revision}>
@@ -42,7 +47,7 @@ export function AboutCard({ agent, api }: { agent: AgentIndexRow; api: CompactPa
               label="Name"
               value={current.name}
               placeholder="Name the agent"
-              required
+              required="Give the agent a name, or press Escape to keep the old one."
               onSave={(name) => save('name', { ...current, name })}
             />
             <TextSettingField

@@ -7,7 +7,7 @@ export function TextSettingField({
   value,
   placeholder,
   lines,
-  required = false,
+  required,
   onSave,
 }: {
   id: string
@@ -15,14 +15,16 @@ export function TextSettingField({
   value: string
   placeholder: string
   lines?: { min: number; max: number }
-  required?: boolean
+  required?: string
   onSave: (value: string) => Promise<unknown>
 }) {
   const [draft, setDraft] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const missing = required !== undefined && draft !== null && draft.trim() === ''
   const commit = () => {
     const next = draft?.trim()
-    if (next === undefined || next === value.trim() || (required && next === '')) {
+    if (missing) return
+    if (next === undefined || next === value.trim()) {
       setDraft(null)
       return
     }
@@ -54,6 +56,7 @@ export function TextSettingField({
           value={draft ?? value}
           placeholder={placeholder}
           disabled={saving}
+          state={missing ? 'error' : undefined}
           onValueChange={setDraft}
           onValueBlur={commit}
           onKeyDown={(event) => {
@@ -62,6 +65,7 @@ export function TextSettingField({
           }}
         />
       )}
+      {missing ? <FormGroup.Help>{required}</FormGroup.Help> : null}
     </FormGroup>
   )
 }

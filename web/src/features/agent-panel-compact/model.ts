@@ -1,8 +1,5 @@
 import { formatUsd } from '../../patterns/numberFormat'
 import { itemTrouble, type ReachItem } from '../agent-conversation/reachTrouble'
-import type { AsksBefore } from './api'
-
-type AsksBeforeLevel = AsksBefore['effective']
 
 export type CardKey =
   | 'works'
@@ -83,14 +80,3 @@ export function budgetFigures(budget: BudgetUsage): BudgetFigures {
     label: `${formatUsd(spent)} of ${formatUsd(amount)}${window}`,
   }
 }
-
-export const USE_DEFAULT = 'default'
-
-export const ASKS_BEFORE_OPTIONS: { value: AsksBeforeLevel; label: string }[] = [
-  { value: 'ask', label: 'Every action' },
-  { value: 'except_critical', label: 'Critical actions and what it does on its own' },
-  { value: 'everything', label: 'Only deleting, sharing with everyone and plans' },
-]
-
-export const asksBeforeLevel = (value: string | null | undefined): AsksBeforeLevel | null =>
-  ASKS_BEFORE_OPTIONS.find((option) => option.value === value)?.value ?? null
