@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -236,7 +237,7 @@ def _visible_matches(
         source = _resolve_raw(row.get("raw")).get("source")
         plugin_root = _contained_plugin_dir(Path(get_marketplaces_dir()), marketplace_id, plugin_name, source=source)
         skill_md = _skill_md(plugin_root, name) if plugin_root is not None else None
-        if skill_md is not None:
+        if skill_md is not None and os.access(skill_md, os.R_OK):
             matches[(marketplace_id, plugin_name)] = skill_md
     return matches
 

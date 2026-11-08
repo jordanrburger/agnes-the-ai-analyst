@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
 import uuid
 from pathlib import Path
 
@@ -133,6 +134,21 @@ def test_switch_off_answers_not_found_after_authentication(env, monkeypatch):
     assert env["client"].get(ROUTE, params={"name": "guide"}).status_code == 401
     assert _get(env["client"], env["analyst_token"], name="guide").status_code == 404
     assert _get(env["client"], env["analyst_token"], name="..").status_code == 404
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads files regardless of their mode")
+def test_an_unreadable_duplicate_does_not_block_a_readable_skill(env):
+    _marketplace(env["data_dir"], "mk-a", {"pub": {"guide": _skill_text("Guide", "readable body")}})
+    _marketplace(env["data_dir"], "mk-b", {"pub": {"guide": _skill_text("Guide", "locked body")}})
+    locked = env["data_dir"] / "marketplaces" / "mk-b" / "plugins" / "pub" / "skills" / "guide" / "SKILL.md"
+    locked.chmod(0)
+    try:
+        r = _get(env["client"], env["admin_token"], name="guide")
+    finally:
+        locked.chmod(0o644)
+
+    assert r.status_code == 200, r.text
+    assert r.json()["marketplace_id"] == "mk-a"
 
 
 def test_ambiguity_lists_only_the_visible_candidates(env):
