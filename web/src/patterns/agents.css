@@ -1,18 +1,23 @@
 .agents-split__list {
+  --agents-split-edge: 18px;
   display: flex;
   min-height: 0;
   flex: 1 1 auto;
   flex-direction: column;
 }
 
+.agents-split__list .list-pane-header {
+  --lph-edge: var(--agents-split-edge);
+}
+
 .agents-split__chips {
-  padding: 4px 18px 6px;
+  padding: 4px var(--agents-split-edge) 6px;
 }
 
 .agents-split__notes {
   display: grid;
   gap: 8px;
-  padding: 4px 18px 8px;
+  padding: 4px var(--agents-split-edge) 8px;
 }
 
 .agents-split__notes .note {
@@ -121,6 +126,11 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+.agents-split__scroll.agents-simple {
+  padding-inline: var(--agents-split-edge);
+  scrollbar-gutter: auto;
 }
 
 .agents-simple .list-row__main {
