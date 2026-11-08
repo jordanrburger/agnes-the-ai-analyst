@@ -93,7 +93,8 @@ function notice(link: TeamsLink, outcome: 'ok' | 'invalid' | null, brand: string
   if (link.state === 'missing')
     return (
       <Note tone="neutral" heading="Nothing to link">
-        Open this page from the link {brand} sends you in a Teams chat.
+        Open this page from the link {brand} sends you in a Teams chat. If you had to sign in first,
+        the link was lost on the way: message {brand} in Teams again for a new one.
       </Note>
     )
   if (link.state === 'off')
