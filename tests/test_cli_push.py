@@ -818,24 +818,44 @@ def test_push_waits_for_a_held_lock_and_then_uploads(tmp_path, monkeypatch, scop
 
 
 def test_push_rereads_the_export_policy_after_waiting_for_the_lock(tmp_path, monkeypatch):
-    import cli.commands.push as push_module
+    import threading
+
+    from filelock import FileLock
+
+    from cli.lib.push_lock import lock_path
     from cli.lib.session_paths import session_dir
 
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cc"))
     _stub_config(monkeypatch, tmp_path)
     calls = _record_uploads(monkeypatch)
+    monkeypatch.setattr("cli.commands.push._PUSH_LOCK_WAIT_S", 10.0)
     _make_jsonl(_folder(session_dir(tmp_path)), "late-sid.jsonl")
-    real_acquire = push_module.acquire_or_skip
+    held = threading.Event()
+    contended = threading.Event()
+    observed: list[bool] = []
 
-    @contextmanager
-    def _consent_withdrawn_while_waiting(*args, **kwargs):
-        write_policy(tmp_path, enabled=False, recorded_by="test")
-        with real_acquire(*args, **kwargs) as lock:
-            yield lock
+    class _ReportsContention(FileLock):
+        def _acquire(self) -> None:
+            super()._acquire()
+            if not self.is_locked:
+                contended.set()
 
-    monkeypatch.setattr("cli.commands.push.acquire_or_skip", _consent_withdrawn_while_waiting)
+    monkeypatch.setattr("cli.lib.push_lock.FileLock", _ReportsContention)
 
-    result = runner.invoke(push_app, ["--quiet"])
+    def _withdraw_consent_while_holding():
+        with FileLock(str(lock_path(tmp_path))):
+            held.set()
+            observed.append(contended.wait(10))
+            write_policy(tmp_path, enabled=False, recorded_by="test")
 
+    holder = threading.Thread(target=_withdraw_consent_while_holding)
+    holder.start()
+    assert held.wait(10)
+    try:
+        result = runner.invoke(push_app, ["--quiet"])
+    finally:
+        holder.join()
+
+    assert observed == [True], "the push must have met the held lock"
     assert result.exit_code == 0
     assert _uploaded_names(calls) == []
