@@ -8344,7 +8344,7 @@ class ChatManager:
             if ftype in ("token", "tool_call", "tool_result"):
                 live.turn_buffer.append(frame)
             elif ftype == "follow_up_taken":
-                live.turn_buffer.clear()
+                live.turn_buffer[:] = [f for f in live.turn_buffer if f.get("type") != "token"]
             elif ftype == "approval_resolved":
                 retired_request = live.pending_approvals.pop(frame.get("request_id"), None)
                 live.critical_consents.discard(frame.get("request_id"))
@@ -8605,6 +8605,8 @@ class ChatManager:
                     live.turns_undone.popleft()
                     live.delegated_this_turn = False
                 publish_executing_turn(live.chat_id, live.turns_undone[0] if live.turns_undone else None)
+                if live.turns_undone and live.surface == Surface.WEB.value:
+                    await self._broadcast(live, {"type": "follow_up_taken", "turn_ids": [live.turns_undone[0]]})
                 self._flush_pending_tool_audits(live)
                 # Closes a turn that ended without an assistant frame (a
                 # cancelled or errored turn); a no-op after one.

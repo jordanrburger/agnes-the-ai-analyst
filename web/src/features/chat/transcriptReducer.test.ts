@@ -651,6 +651,12 @@ describe('transcript reducer', () => {
       ['assistant', [{ type: 'text', text: '2024: 10, 2025: 12' }]],
     ])
     expect(waiting(run([frame({ type: 'done', turn_id: 'b' })], sent))).toEqual([])
+    const otherViewer = run([
+      frame({ type: 'tool_call', tool_use_id: 't1', tool: 'query', args: {}, turn_id: 'a' }),
+      frame({ type: 'token', text: 'Revenue in 2024 ', turn_id: 'a' }),
+      frame({ type: 'follow_up_taken', turn_ids: ['b'] }),
+    ])
+    expect(messages(otherViewer).map((m) => m.parts.map((part) => part.type))).toEqual([['tool']])
   })
 
   it('keeps undelivered submits across a history reload unless the server has them', () => {

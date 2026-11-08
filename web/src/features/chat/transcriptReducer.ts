@@ -438,11 +438,27 @@ const waitingIn = (turnIds: ReadonlySet<string>) => (m: ChatMessage) =>
 const takeWaiting = (items: readonly TranscriptItem[], turnIds: ReadonlySet<string>) =>
   mapMessages(items, waitingIn(turnIds), (m) => ({ ...m, waiting: false }))
 
+const withoutText = (m: ChatMessage): ChatMessage | null => {
+  const parts = m.parts.filter((part) => part.type !== 'text')
+  return parts.length > 0 ? { ...m, parts } : null
+}
+
+const restartOpenAnswer = (items: readonly TranscriptItem[], turnIds: ReadonlySet<string>) =>
+  mapMessages(
+    items,
+    (m) =>
+      m.role === 'assistant' &&
+      m.streaming === true &&
+      !(m.turnId !== undefined && turnIds.has(m.turnId)),
+    withoutText,
+  )
+
 const onFollowUpTaken = (state: TranscriptState, turnIds: readonly string[]): TranscriptState => {
   const taken = new Set(turnIds)
-  const isTaken = waitingIn(taken)
-  if (!state.items.some((i) => i.kind === 'message' && isTaken(i.message))) return state
-  return { ...state, items: takeWaiting(dropOpenAssistant(state.items), taken) }
+  const items = takeWaiting(restartOpenAnswer(state.items, taken), taken)
+  const changed =
+    items.length !== state.items.length || items.some((item, i) => item !== state.items[i])
+  return changed ? { ...state, items } : state
 }
 
 const hasOpenDecision = (state: TranscriptState) =>
