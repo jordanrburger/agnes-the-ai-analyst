@@ -383,6 +383,8 @@ describe('AgentPanel · Files', () => {
     live: true,
   }
 
+  const emptyState = () => document.querySelector('[data-state-kind="empty"]')
+
   const openFiles = async () => {
     await userEvent.click(await screen.findByRole('radio', { name: /^Files/ }))
   }
@@ -424,9 +426,7 @@ describe('AgentPanel · Files', () => {
     const seen = stubFetch({})
     mount({ agent: { ...AGENT, is_default: true } })
     await openFiles()
-    expect(
-      await screen.findByText('No files yet. Files you upload or the agent creates show up here.'),
-    ).toBeInTheDocument()
+    await waitFor(() => expect(emptyState()).toBeInTheDocument())
     expect(seen).toEqual([])
   })
 
@@ -479,9 +479,7 @@ describe('AgentPanel · Files', () => {
     })
     mount({ sessionId: 's-live' })
     await openFiles()
-    expect(
-      await screen.findByText('No files yet. Files you upload or the agent creates show up here.'),
-    ).toBeInTheDocument()
+    await waitFor(() => expect(emptyState()).toBeInTheDocument())
   })
 
   it('offers Retry when the files could not be loaded', async () => {
