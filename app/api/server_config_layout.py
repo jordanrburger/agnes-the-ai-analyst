@@ -736,7 +736,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "minutes",
         "help": "How long the same app error, or a failed wake of an app, alerts its owner only once, "
-        "1 to 10080 minutes. A failed manual or rollback deploy always alerts.",
+        "1 to 10080 minutes. A failed deploy always reaches the Agnes bell.",
     },
     "data_apps.alerts.tests_per_hour": {
         "label": "Alert tests per app per hour",
@@ -2433,7 +2433,6 @@ FIELDS: dict[str, _Field] = {
         "unit": "characters",
         "help": "Most characters of table rows read in one call, so wide rows are cut sooner.",
     },
-
     "extraction.facts.run_timeout_s": {
         "label": "Fact pass time limit",
         "area": "server",

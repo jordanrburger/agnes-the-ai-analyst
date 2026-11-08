@@ -208,14 +208,14 @@ def _snapshot(slug: str, row: dict, repo: Any) -> dict:
 
 @router.get("/{slug}/alerts", response_model=DataAppAlertsOut)
 async def get_alerts(slug: str, user: dict = Depends(get_current_user)):
-    row, repo = _authorized(slug, user)
+    row, repo = await run_in_threadpool(_authorized, slug, user)
     return await run_in_threadpool(_snapshot, slug, row, repo)
 
 
 @router.put("/{slug}/alerts", response_model=DataAppAlertsOut)
 async def update_alerts(slug: str, body: DataAppAlertsUpdate, user: dict = Depends(get_current_user)):
-    row, repo = _authorized(slug, user)
-    if body.telegram and _telegram_status(row["owner_user_id"]) != "ready":
+    row, repo = await run_in_threadpool(_authorized, slug, user)
+    if body.telegram and await run_in_threadpool(_telegram_status, row["owner_user_id"]) != "ready":
         raise HTTPException(
             status_code=422,
             detail={
@@ -243,7 +243,7 @@ async def update_alerts(slug: str, body: DataAppAlertsUpdate, user: dict = Depen
 
 @router.post("/{slug}/alerts/slack-channels", response_model=DataAppSlackChannelAddedOut)
 async def add_slack_channel(slug: str, body: DataAppSlackChannelAdd, user: dict = Depends(get_current_user)):
-    row, repo = _authorized(slug, user)
+    row, repo = await run_in_threadpool(_authorized, slug, user)
     try:
         channel_id = alerts.parse_slack_channel(body.channel)
     except alerts.InvalidSlackChannel as exc:
@@ -260,7 +260,7 @@ async def add_slack_channel(slug: str, body: DataAppSlackChannelAdd, user: dict 
 
 @router.delete("/{slug}/alerts/slack-channels/{channel_id}", status_code=204)
 async def remove_slack_channel(slug: str, channel_id: str, user: dict = Depends(get_current_user)):
-    row, repo = _authorized(slug, user)
+    row, repo = await run_in_threadpool(_authorized, slug, user)
     removed = await run_in_threadpool(repo.remove_slack_channel, row["id"], channel_id)
     if not removed:
         raise HTTPException(status_code=404, detail="slack_channel_not_found")
@@ -280,20 +280,24 @@ async def add_webhook(slug: str, body: DataAppWebhookAdd, user: dict = Depends(g
     from src.artifacts.errors import ArtifactError
     from src.artifacts.secrets import new_signing_key
 
-    row, repo = _authorized(slug, user)
+    row, repo = await run_in_threadpool(_authorized, slug, user)
     _check_webhook_address(body.url)
     try:
         await run_in_threadpool(validate_and_resolve, body.url)
-    except ValueError as exc:
+    except ValueError:
         raise HTTPException(
-            status_code=422, detail={"error": "webhook_url_not_allowed", "message": str(exc)[:300]}
-        ) from exc
+            status_code=422,
+            detail={
+                "error": "webhook_url_not_allowed",
+                "message": "The address must be https and must resolve only to public addresses.",
+            },
+        ) from None
     try:
-        require_vault()
+        await run_in_threadpool(require_vault)
     except ArtifactError as exc:
         raise HTTPException(status_code=exc.status, detail={"error": exc.code, "message": exc.message}) from exc
     secret = new_signing_key()
-    webhook_id = repo.new_webhook_id()
+    webhook_id = await run_in_threadpool(repo.new_webhook_id)
     sealed = alerts.seal_signing_key(webhook_id=webhook_id, app_id=row["id"], url=body.url, secret=secret)
     try:
         hook = await run_in_threadpool(
@@ -325,7 +329,7 @@ async def add_webhook(slug: str, body: DataAppWebhookAdd, user: dict = Depends(g
 
 @router.delete("/{slug}/alerts/webhooks/{webhook_id}", status_code=204)
 async def remove_webhook(slug: str, webhook_id: str, user: dict = Depends(get_current_user)):
-    row, repo = _authorized(slug, user)
+    row, repo = await run_in_threadpool(_authorized, slug, user)
     removed = await run_in_threadpool(repo.remove_webhook, row["id"], webhook_id)
     if not removed:
         raise HTTPException(status_code=404, detail="webhook_not_found")
@@ -340,7 +344,7 @@ async def remove_webhook(slug: str, webhook_id: str, user: dict = Depends(get_cu
 
 @router.post("/{slug}/alerts/test", response_model=DataAppAlertsTestOut)
 async def send_test_alert(slug: str, user: dict = Depends(get_current_user)):
-    row, _repo = _authorized(slug, user)
+    row, _repo = await run_in_threadpool(_authorized, slug, user)
     outcome = await run_in_threadpool(lambda: alerts.send_test(row, started_by=user["id"]))
     if outcome["limited"]:
         raise HTTPException(
@@ -364,7 +368,7 @@ async def send_test_alert(slug: str, user: dict = Depends(get_current_user)):
 
 @router.get("/{slug}/alerts/deliveries", response_model=DataAppDeliveriesOut)
 async def list_alert_deliveries(slug: str, user: dict = Depends(get_current_user)):
-    row, repo = _authorized(slug, user)
+    row, repo = await run_in_threadpool(_authorized, slug, user)
     rows = await run_in_threadpool(repo.list_deliveries, row["id"])
     return {
         "slug": slug,

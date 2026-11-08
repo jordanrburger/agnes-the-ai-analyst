@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
+import hashlib
 import json
 import logging
 import re
@@ -78,7 +79,12 @@ def slack_failure_text(error: str | None) -> str:
 
 def reason_key_of(detail: str) -> str:
     text = _DIGITS_AND_IDS.sub("", (detail or "").lower())
-    return re.sub(r"\s+", " ", text).strip()[:120] or "unknown"
+    text = re.sub(r"\s+", " ", text).strip()
+    if not text:
+        return "unknown"
+    if len(text) <= 120:
+        return text
+    return f"{text[:100]}~{hashlib.sha1(text.encode()).hexdigest()[:12]}"
 
 
 def enabled() -> bool:
@@ -380,11 +386,16 @@ def _deliver_bell(context: dict) -> tuple[str, str | None]:
     return "sent", None
 
 
-def _chat_text(context: dict, *, with_error: bool) -> str:
+def _slack_escape(text: str) -> str:
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _chat_text(context: dict, *, with_error: bool, slack: bool = False) -> str:
     app = context["app"]
-    lines = [context["headline"]]
+    clean = _slack_escape if slack else str
+    lines = [clean(context["headline"])]
     if with_error and context["error"]:
-        lines.append(context["error"])
+        lines.append(clean(context["error"]))
     lines.append(_absolute(_app_link(app["slug"])))
     return "\n".join(lines)
 
@@ -404,7 +415,7 @@ def _deliver_telegram(context: dict) -> tuple[str, str | None]:
 def _deliver_slack(context: dict, channel_id: str) -> tuple[str, str | None]:
     from services.slack_bot.sender import SENT, post_channel_message_checked
 
-    result = asyncio.run(post_channel_message_checked(channel_id, _chat_text(context, with_error=False)))
+    result = asyncio.run(post_channel_message_checked(channel_id, _chat_text(context, with_error=False, slack=True)))
     if result.outcome == SENT:
         return "sent", None
     return "failed", slack_failure_text(result.error)
@@ -453,8 +464,8 @@ def _send_webhook(webhook: dict, body: dict) -> tuple[bool, str | None]:
     key, url = opened
     try:
         pinned_ip = validate_and_resolve(url)
-    except ValueError as exc:
-        return False, f"the address is not allowed: {_single_line(str(exc), 120)}"
+    except ValueError:
+        return False, "the address is not allowed"
     try:
         ok = _post_to_pinned_ip(url, key, pinned_ip, body)
     except (httpx.HTTPError, OSError, ValueError) as exc:

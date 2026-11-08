@@ -4127,7 +4127,6 @@ def _validate_extraction_section(sections: dict[str, dict[str, Any]]) -> None:
             ("table_part_rows", 1, 100_000),
             ("table_part_chars", 1, 10_000_000),
         ):
-
             value = facts.get(key)
             if value is None:
                 continue
@@ -5971,7 +5970,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "default": 60,
                     "hint": (
                         "Minutes during which the same app error, or a failed wake of the app, alerts the "
-                        "owner once (1-10080). A failed manual or rollback deploy always alerts."
+                        "owner once (1-10080). A failed deploy always reaches the Agnes bell."
                     ),
                 },
                 "tests_per_hour": {

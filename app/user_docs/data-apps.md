@@ -192,7 +192,7 @@ When the app changes owner, its webhooks are switched off and its Telegram and S
 destinations are cleared; the new owner sets them again. Alerts are not available for
 drafts or linked apps.
 
-From a terminal use `agnes app alerts`, and from an agent the `data_app_alerts` tools.
+From a terminal use `agnes app alerts <slug>`, or `agnes app alerts show <slug>` when the slug is also a subcommand name (`show`, `set`, `log`, `test`, `slack`, `webhook`), and from an agent the `data_app_alerts` tools.
 
 ## Managing an app from its page
 

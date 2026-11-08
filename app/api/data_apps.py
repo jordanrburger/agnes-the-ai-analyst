@@ -3803,7 +3803,7 @@ async def stop_data_app(
         try:
             await run_in_threadpool(_runner().stop, slug, "recreate")
         except (RunnerUnavailable, RunnerError) as exc:
-            _handle_runner_failure(repo, row["id"], exc)
+            await run_in_threadpool(_handle_runner_failure, repo, row["id"], exc)
             raise _runner_http_error(exc)
 
         repo.set_state(row["id"], "stopped")
