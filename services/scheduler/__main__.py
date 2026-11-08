@@ -1628,6 +1628,10 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
     if _agent_schedules_enabled():
         jobs.append(("agents:run-due", "every 1m", "/api/v1/agents/run-due", "POST", 600))
 
+    autoscaling_sched = _autoscaling_schedule()
+    if autoscaling_sched is not None:
+        jobs.append(("data-app-autoscaling", autoscaling_sched, "/api/admin/data-apps/autoscaling/run", "POST", 600))
+
     # Document extraction sweep (TCRD-226): fires `corpus-extraction` for
     # every SharePoint connection whose cadence says it's due (see
     # app/api/admin_sharepoint.py::run_due_extraction). Same shape as
@@ -1638,10 +1642,6 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
     # `extraction.enabled`'s own default posture. A `daily …` value is
     # deliberately excluded from the tick-guard `smallest`/env-interval
     # computation, same treatment as `initial-workspace`/`jira-org-refresh`.
-    autoscaling_sched = _autoscaling_schedule()
-    if autoscaling_sched is not None:
-        jobs.append(("data-app-autoscaling", autoscaling_sched, "/api/admin/data-apps/autoscaling/run", "POST", 600))
-
     extraction_sched = _extraction_schedule()
     if extraction_sched is not None:
         jobs.append(

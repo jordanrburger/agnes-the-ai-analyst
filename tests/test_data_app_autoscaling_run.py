@@ -34,7 +34,15 @@ class FakeDecisions:
         self.added = []
 
     def history_for_app(self, app_id):
-        return {"resizes_today": 0, "seconds_since_last_resize": None, "consecutive_pressure_runs": 0}
+        return {
+            "resizes_today": 0,
+            "seconds_since_last_resize": None,
+            "consecutive_pressure_runs": 0,
+            "consecutive_oversized_runs": 0,
+            "last_action": None,
+            "last_reason": None,
+            "last_signals": {},
+        }
 
     def add(self, **kwargs):
         self.added.append(kwargs)
@@ -63,6 +71,11 @@ def world(monkeypatch):
     monkeypatch.setattr(repos, "data_app_scaling_decisions_repo", lambda: decisions)
     monkeypatch.setattr(repos, "notifications_inbox_repo", lambda: inbox)
     monkeypatch.setattr(run, "enabled", lambda: True)
+    import app.api.data_apps as data_apps_api
+
+    monkeypatch.setattr(repos, "use_pg", lambda: True)
+    monkeypatch.setattr(data_apps_api, "try_acquire_op_lease", lambda slug: (True, "holder"))
+    monkeypatch.setattr(data_apps_api, "release_op_lease", lambda slug, holder: None)
     monkeypatch.setattr(run, "_views_7d", lambda app_id: 5)
     monkeypatch.setattr(run, "_admin_ids", lambda: ["admin-1", "admin-2"])
     monkeypatch.setattr(run, "policy", lambda: run.autoscaling.Policy())
@@ -73,15 +86,48 @@ def world(monkeypatch):
     return apps, decisions, inbox, FakeRunner(stats)
 
 
-def test_dry_run_records_and_notifies_without_resizing(world, monkeypatch):
+def test_dry_run_records_without_resizing_or_notifying(world, monkeypatch):
     apps, decisions, inbox, runner = world
     monkeypatch.setattr(run, "mode", lambda: run.MODE_DRY_RUN)
     result = run.run_once(runner)
     assert result["evaluated"] == 2 and result["actions"] == 1 and result["applied"] == 0
     assert apps.sizes == {}
     assert {d["app_id"]: d["action"] for d in decisions.added} == {"a1": "scale_up", "a2": "none"}
+    assert inbox.sent == []
+
+
+def test_notify_only_tells_every_admin_without_resizing(world, monkeypatch):
+    apps, _decisions, inbox, runner = world
+    monkeypatch.setattr(run, "mode", lambda: run.MODE_NOTIFY_ONLY)
+    result = run.run_once(runner)
+    assert result["applied"] == 0 and apps.sizes == {}
     assert len(inbox.sent) == 2
     assert "would scale up" in inbox.sent[0]["body"]
+
+
+def test_a_pass_already_running_is_skipped(world, monkeypatch):
+    _apps, decisions, _inbox, runner = world
+    import app.api.data_apps as data_apps_api
+
+    monkeypatch.setattr(data_apps_api, "try_acquire_op_lease", lambda slug: (False, "other"))
+    assert run.run_once(runner) == {"ran": False, "reason": "already_running"}
+    assert decisions.added == []
+
+
+def test_one_failing_app_does_not_stop_the_pass(world, monkeypatch):
+    _apps, decisions, _inbox, runner = world
+    monkeypatch.setattr(run, "mode", lambda: run.MODE_DRY_RUN)
+    original = runner.stats
+
+    def flaky(slug):
+        if slug == "crit":
+            raise ValueError("boom")
+        return original(slug)
+
+    monkeypatch.setattr(runner, "stats", flaky)
+    result = run.run_once(runner)
+    assert result["evaluated"] == 1
+    assert [d["app_id"] for d in decisions.added] == ["a2"]
 
 
 def test_auto_applies_one_step_and_redeploys(world, monkeypatch):

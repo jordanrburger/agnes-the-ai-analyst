@@ -19,6 +19,8 @@ MODES = (MODE_DRY_RUN, MODE_NOTIFY_ONLY, MODE_AUTO)
 
 _ERROR_LOG_RE = re.compile(r"Traceback \(most recent call last\)|MemoryError|Out of memory|\bKilled\b")
 _LOG_TAIL = 300
+_LOG_HITS_THRESHOLD = 3
+_PASS_LOCK = "__autoscaling__"
 _AUDIT_APPLIED = "data_app.autoscaled"
 _NOTIFICATION_KIND = "data_app_autoscaling"
 
@@ -81,13 +83,22 @@ def _collect(row: dict, runner: RunnerClient, history: dict[str, Any]) -> autosc
     except RunnerUnavailable:
         logger.warning("autoscaling: runner unavailable while reading %s", slug)
         return None
+    restart_count = int(stats.get("restart_count") or 0)
+    previous = history.get("last_signals") or {}
+    previous_restarts = previous.get("restart_count")
+    restart_delta = max(0, restart_count - previous_restarts) if previous_restarts is not None else 0
+    started_again = previous.get("started_at") != stats.get("started_at")
+    oom_new = bool(stats.get("oom_killed")) and (not previous or restart_delta > 0 or started_again)
+    log_hits = len(_ERROR_LOG_RE.findall(tail or ""))
     return autoscaling.Signals(
         running=bool(stats.get("running")),
-        oom_kills=1 if stats.get("oom_killed") else 0,
-        restarts=int(stats.get("restart_count") or 0),
+        oom_kills=1 if oom_new else 0,
+        restarts=restart_delta,
         mem_used_pct=stats.get("mem_used_pct"),
         cpu_used_pct=stats.get("cpu_used_pct"),
-        error_log_hits=len(_ERROR_LOG_RE.findall(tail or "")),
+        error_log_hits=log_hits if log_hits >= _LOG_HITS_THRESHOLD else 0,
+        restart_count=restart_count,
+        started_at=stats.get("started_at"),
         views_7d=_views_7d(row["id"]),
         deploying=row.get("state") in ("deploying", "building"),
         **_history_fields(history),
@@ -99,23 +110,64 @@ def _history_fields(history: dict[str, Any]) -> dict[str, Any]:
         "resizes_today": history["resizes_today"],
         "seconds_since_last_resize": history["seconds_since_last_resize"],
         "consecutive_pressure_runs": history["consecutive_pressure_runs"],
+        "consecutive_oversized_runs": history.get("consecutive_oversized_runs", 0),
     }
 
 
+def _restore(repo: Any, row: dict, previous: str | None) -> None:
+    from app.api.data_apps import _await_container_ready, _deploy_wait_seconds, redeploy_current
+
+    try:
+        repo.set_size(row["slug"], previous)
+        redeploy_current(repo.get_by_slug(row["slug"]))
+        repo.set_state(row["id"], "deploying", "starting")
+        readiness = _await_container_ready(row["slug"], _deploy_wait_seconds())
+        if readiness == "failed":
+            repo.set_state(row["id"], "error", "container exited after the autoscaling rollback")
+        elif readiness == "ready":
+            repo.set_state(row["id"], "running")
+    except Exception:
+        logger.exception("autoscaling: rollback of %s to %s failed", row["slug"], previous)
+        repo.set_state(row["id"], "error", "autoscaling rollback failed")
+
+
 def _apply(row: dict, target: str) -> tuple[bool, str]:
-    from app.api.data_apps import redeploy_current
+    from app.api.data_apps import (
+        _await_container_ready,
+        _deploy_wait_seconds,
+        redeploy_current,
+        release_op_lease,
+        try_acquire_op_lease,
+    )
     from src.repositories import data_apps_repo
 
-    repo = data_apps_repo()
-    previous = row.get("size")
-    repo.set_size(row["slug"], target)
+    acquired, holder = try_acquire_op_lease(row["slug"])
+    if not acquired:
+        return False, "operation_in_progress"
     try:
-        redeploy_current(repo.get_by_slug(row["slug"]))
-    except Exception:
-        logger.exception("autoscaling: redeploy of %s at %s failed; restoring the previous size", row["slug"], target)
-        repo.set_size(row["slug"], previous)
-        return False, "redeploy_failed"
-    return True, "applied"
+        repo = data_apps_repo()
+        fresh = repo.get_by_slug(row["slug"])
+        if not fresh or fresh.get("state") != "running":
+            return False, "not_running"
+        previous = fresh.get("size")
+        repo.set_size(row["slug"], target)
+        try:
+            redeploy_current(repo.get_by_slug(row["slug"]))
+        except Exception:
+            logger.exception("autoscaling: redeploy of %s at %s failed", row["slug"], target)
+            _restore(repo, fresh, previous)
+            return False, "redeploy_failed"
+        repo.set_state(fresh["id"], "deploying", "starting")
+        readiness = _await_container_ready(row["slug"], _deploy_wait_seconds())
+        if readiness == "failed":
+            logger.warning("autoscaling: %s did not start at %s", row["slug"], target)
+            _restore(repo, fresh, previous)
+            return False, "app_failed_to_start"
+        if readiness == "ready":
+            repo.set_state(fresh["id"], "running")
+        return True, "applied"
+    finally:
+        release_op_lease(row["slug"], holder)
 
 
 def _admin_ids() -> list[str]:
@@ -166,12 +218,25 @@ def run_once(runner: RunnerClient | None = None) -> dict[str, Any]:
     if not enabled():
         return {"ran": False, "reason": "disabled"}
 
-    from src.audit_helpers import log_safe
+    from app.api.data_apps import release_op_lease, try_acquire_op_lease
+    from src.repositories import RequiresPostgresBackend, use_pg
+
+    if not use_pg():
+        raise RequiresPostgresBackend("data_app.autoscaling")
+    acquired, holder = try_acquire_op_lease(_PASS_LOCK)
+    if not acquired:
+        return {"ran": False, "reason": "already_running"}
+    try:
+        return _run_pass(runner or RunnerClient())
+    finally:
+        release_op_lease(_PASS_LOCK, holder)
+
+
+def _run_pass(runner: RunnerClient) -> dict[str, Any]:
     from src.repositories import data_app_scaling_decisions_repo, data_apps_repo
 
     current_mode = mode()
     current_policy = policy()
-    runner = runner or RunnerClient()
     decisions = data_app_scaling_decisions_repo()
     run_id = uuid.uuid4().hex
     changed: list[dict[str, Any]] = []
@@ -180,58 +245,18 @@ def run_once(runner: RunnerClient | None = None) -> dict[str, Any]:
     for row in data_apps_repo().list(include_drafts=False):
         if row.get("kind") == "linked" or row.get("repo_mode") == "linked" or row.get("state") != "running":
             continue
-        history = decisions.history_for_app(row["id"])
-        signals = _collect(row, runner, history)
-        if signals is None:
+        try:
+            outcome = _review_app(row, runner, decisions, run_id, current_mode, current_policy)
+        except Exception:
+            logger.exception("autoscaling: reviewing %s failed", row.get("slug"))
+            continue
+        if outcome is None:
             continue
         evaluated += 1
-        size_name, _ = sizes.resolve(row)
-        criticality = row.get("criticality") or autoscaling.DEFAULT_CRITICALITY
-        decision = autoscaling.decide(size_name, criticality, signals, current_policy)
+        if outcome:
+            changed.append(outcome)
 
-        applied = False
-        reason = decision.reason
-        if (
-            decision.action in (autoscaling.ACTION_SCALE_UP, autoscaling.ACTION_SCALE_DOWN)
-            and current_mode == MODE_AUTO
-        ):
-            applied, outcome = _apply(row, decision.target_size)
-            if not applied:
-                reason = outcome
-
-        decisions.add(
-            app_id=row["id"],
-            run_id=run_id,
-            mode=current_mode,
-            criticality=criticality,
-            classification=decision.classification,
-            action=decision.action,
-            reason=reason,
-            from_size=decision.current_size,
-            to_size=decision.target_size,
-            applied=applied,
-            signals=_signals_dict(signals),
-        )
-        if applied:
-            log_safe(
-                user_id=None,
-                action=_AUDIT_APPLIED,
-                resource=f"data_app:{row['slug']}",
-                params={"from": decision.current_size, "to": decision.target_size, "run_id": run_id},
-            )
-        if decision.action != autoscaling.ACTION_NONE:
-            changed.append(
-                {
-                    "name": row.get("name") or row["slug"],
-                    "action": decision.action,
-                    "applied": applied,
-                    "reason": reason,
-                    "from_size": decision.current_size,
-                    "to_size": decision.target_size,
-                }
-            )
-
-    notified = _notify(run_id, current_mode, changed)
+    notified = _notify(run_id, current_mode, changed) if current_mode != MODE_DRY_RUN else 0
     return {
         "ran": True,
         "run_id": run_id,
@@ -243,11 +268,77 @@ def run_once(runner: RunnerClient | None = None) -> dict[str, Any]:
     }
 
 
+def _review_app(
+    row: dict,
+    runner: RunnerClient,
+    decisions: Any,
+    run_id: str,
+    current_mode: str,
+    current_policy: autoscaling.Policy,
+) -> dict[str, Any] | None:
+    from src.audit_helpers import log_safe
+
+    history = decisions.history_for_app(row["id"])
+    signals = _collect(row, runner, history)
+    if signals is None:
+        return None
+    size_name, _ = sizes.resolve(row)
+    criticality = row.get("criticality") or autoscaling.DEFAULT_CRITICALITY
+    decision = autoscaling.decide(size_name, criticality, signals, current_policy)
+
+    applied = False
+    reason = decision.reason
+    if decision.action in (autoscaling.ACTION_SCALE_UP, autoscaling.ACTION_SCALE_DOWN) and current_mode == MODE_AUTO:
+        applied, outcome = _apply(row, decision.target_size)
+        if not applied:
+            reason = outcome
+
+    decisions.add(
+        app_id=row["id"],
+        run_id=run_id,
+        mode=current_mode,
+        criticality=criticality,
+        classification=decision.classification,
+        action=decision.action,
+        reason=reason,
+        from_size=decision.current_size,
+        to_size=decision.target_size,
+        applied=applied,
+        signals=_signals_dict(signals),
+    )
+    if applied:
+        log_safe(
+            user_id=None,
+            action=_AUDIT_APPLIED,
+            resource=f"data_app:{row['slug']}",
+            params={"from": decision.current_size, "to": decision.target_size, "run_id": run_id},
+        )
+    if decision.action == autoscaling.ACTION_NONE:
+        return {}
+    repeated = (
+        decision.action == autoscaling.ACTION_NEEDS_HUMAN
+        and history.get("last_action") == autoscaling.ACTION_NEEDS_HUMAN
+        and history.get("last_reason") == reason
+    )
+    if repeated:
+        return {}
+    return {
+        "name": row.get("name") or row["slug"],
+        "action": decision.action,
+        "applied": applied,
+        "reason": reason,
+        "from_size": decision.current_size,
+        "to_size": decision.target_size,
+    }
+
+
 def _signals_dict(signals: autoscaling.Signals) -> dict[str, Any]:
     return {
         "running": signals.running,
         "oom_kills": signals.oom_kills,
         "restarts": signals.restarts,
+        "restart_count": signals.restart_count,
+        "started_at": signals.started_at,
         "mem_used_pct": signals.mem_used_pct,
         "cpu_used_pct": signals.cpu_used_pct,
         "error_log_hits": signals.error_log_hits,

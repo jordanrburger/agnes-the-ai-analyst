@@ -9,6 +9,7 @@ CRITICALITIES: tuple[int, ...] = (1, 2, 3)
 
 CEILING_BY_CRITICALITY: dict[int, str] = {1: "large", 2: "medium", 3: "small"}
 RUNS_REQUIRED_BY_CRITICALITY: dict[int, int] = {1: 1, 2: 2, 3: 3}
+OVERSIZED_RUNS_REQUIRED_BY_CRITICALITY: dict[int, int] = {1: 7, 2: 5, 3: 3}
 
 CLASS_HEALTHY = "healthy"
 CLASS_MEMORY_PRESSURE = "memory_pressure"
@@ -38,7 +39,10 @@ class Signals:
     cpu_used_pct: float | None = None
     error_log_hits: int = 0
     views_7d: int | None = None
+    restart_count: int = 0
+    started_at: str | None = None
     consecutive_pressure_runs: int = 0
+    consecutive_oversized_runs: int = 0
     seconds_since_last_resize: float | None = None
     resizes_today: int = 0
     deploying: bool = False
@@ -116,8 +120,12 @@ def decide(size: str, criticality: int, signals: Signals, policy: Policy) -> Dec
 
     if classification == CLASS_OVERSIZED and policy.allow_scale_down:
         target = _previous_size(size)
-        if target is not None and _guardrail_block(signals, policy) is None:
-            return Decision(classification, ACTION_SCALE_DOWN, "oversized", size, target)
+        needed = OVERSIZED_RUNS_REQUIRED_BY_CRITICALITY[criticality]
+        if target is not None and signals.consecutive_oversized_runs + 1 >= needed:
+            blocked = _guardrail_block(signals, policy)
+            if blocked is None:
+                return Decision(classification, ACTION_SCALE_DOWN, "oversized", size, target)
+            return Decision(classification, ACTION_NONE, blocked, size)
 
     return Decision(classification, ACTION_NONE, classification, size)
 

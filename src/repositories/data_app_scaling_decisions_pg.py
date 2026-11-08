@@ -80,7 +80,7 @@ class DataAppScalingDecisionsPgRepository:
         with self._engine.connect() as conn:
             applied = conn.execute(
                 sa.text(
-                    "SELECT COUNT(*) FILTER (WHERE created_at >= date_trunc('day', now())) AS today, "
+                    "SELECT COUNT(*) FILTER (WHERE created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS today, "
                     "EXTRACT(EPOCH FROM (now() - MAX(created_at))) AS since_last "
                     "FROM data_app_scaling_decisions WHERE app_id = :app_id AND applied"
                 ),
@@ -88,17 +88,27 @@ class DataAppScalingDecisionsPgRepository:
             ).one()
             recent = conn.execute(
                 sa.text(
-                    "SELECT classification FROM data_app_scaling_decisions WHERE app_id = :app_id "
-                    "ORDER BY created_at DESC LIMIT 10"
+                    "SELECT classification, action, reason, signals FROM data_app_scaling_decisions "
+                    "WHERE app_id = :app_id ORDER BY created_at DESC LIMIT 10"
                 ),
                 {"app_id": app_id},
             ).all()
         streak = 0
-        for (classification,) in recent:
+        for classification, *_ in recent:
             if classification not in ("memory_pressure", "cpu_pressure"):
                 break
             streak += 1
+        oversized_streak = 0
+        for classification, *_ in recent:
+            if classification != "oversized":
+                break
+            oversized_streak += 1
+        last = recent[0] if recent else None
         return {
+            "last_action": last[1] if last else None,
+            "last_reason": last[2] if last else None,
+            "last_signals": (last[3] or {}) if last else {},
+            "consecutive_oversized_runs": oversized_streak,
             "resizes_today": int(applied.today or 0),
             "seconds_since_last_resize": float(applied.since_last) if applied.since_last is not None else None,
             "consecutive_pressure_runs": streak,
