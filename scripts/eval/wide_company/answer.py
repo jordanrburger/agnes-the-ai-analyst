@@ -152,19 +152,17 @@ def _answer(
         "slots": hashlib.sha256(_canonical(planned).encode()).hexdigest(),
         "stack": request.stack,
     }
-    stack_start = _read_stack_start(driver)
-    checkpoint = Checkpoint.open(
-        request.out / CHECKPOINT_FILE,
-        identity,
-        stack_start,
-        baseline_fingerprint(stack_state(driver, slug, settings.answer_model)),
-    )
+    stack_now = baseline_fingerprint(stack_state(driver, slug, settings.answer_model))
+    checkpoint = Checkpoint.open(request.out / CHECKPOINT_FILE, identity, _read_stack_start(driver), stack_now)
+    stack_changed = bool(checkpoint.answers) and checkpoint.stack_fingerprint != stack_now
+    if stack_changed:
+        log(
+            "answer: the stack's agents, memory or access changed since the first answer; read this run with that in mind"
+        )
     to_ask = [(case, run) for case, run in slots if (ARM_BASELINE, case.id, run) not in checkpoint.answers]
-    spent = sum(usd for _, usd in checkpoint.spend)
-    if spent + per_answer * len(to_ask) > request.max_usd and not scripted:
-        raise CheckRefused(
-            f"${spent:.2f} spent plus ${per_answer * len(to_ask):.2f} for the rest is over the cap "
-            f"${request.max_usd:.2f}; raise --max-usd"
+    if per_answer * len(to_ask) > request.max_usd and not scripted:
+        log(
+            f"answer: the estimate for the rest passes ${request.max_usd:.2f}, so this run may stop early and keep its answers"
         )
     estimates: dict[str, float] = dict.fromkeys(("relay", "answer", "judge", "judge2", "improve"), 0.0)
     estimates |= {"relay": per_answer, "answer": per_answer}
@@ -189,12 +187,13 @@ def _answer(
         checkpoint=checkpoint,
         meter=meter,
     )
-    answered = arm_run.run(to_ask, arm=ARM_BASELINE, slug=slug) if to_ask else []
+    arm_run.run(slots, arm=ARM_BASELINE, slug=slug)
     kept = [a for a in checkpoint.answers.values() if a.arm == ARM_BASELINE]
     return {
         "checkpoint": str(checkpoint.path),
         "answers": len(kept),
-        "asked_now": len(answered),
+        "asked_now": len(to_ask),
+        "stack_changed_since_first_answer": stack_changed,
         "errors": sum(1 for a in kept if a.error),
         "cost_usd": round(budget.spent(), 4),
     }

@@ -191,14 +191,18 @@ def _guards(rows: Sequence[Mapping[str, Any]], cases: Sequence[Mapping[str, Any]
     return guards
 
 
-def _room_check(rows: Sequence[Mapping[str, Any]], bar: Bar) -> dict[str, Any] | None:
+def _room_check(
+    rows: Sequence[Mapping[str, Any]], cases: Sequence[Mapping[str, Any]], bar: Bar
+) -> dict[str, Any] | None:
     picked = [r for r in rows if r["arm"] == "A" and r["tier"] in HEADLINE_TIERS]
     if not picked:
         return None
     stats = arm_stats(picked)
     share = stats["correct_share"]
     per_answer = stats["cost_usd"] / stats["answers"] if stats["answers"] else 0.0
-    not_counted = stats["harness_failed"] + stats["unscored"]
+    answered = {str(r["case_id"]) for r in picked}
+    unasked = sum(1 for c in cases if c["tier"] in HEADLINE_TIERS and str(c["id"]) not in answered)
+    not_counted = stats["harness_failed"] + stats["unscored"] + unasked
     if not_counted or share is None:
         decision = RERUN_FIRST
     else:
@@ -348,7 +352,7 @@ def build_report(
         "comparisons": comparisons,
         "graph_use": use,
         "guards": _guards(rows, cases, bar),
-        "room_check": _room_check(rows, bar),
+        "room_check": _room_check(rows, cases, bar),
         "agreement": agreement,
         "agreement_bar": bar.agreement,
         "score_cost_usd": score_cost_usd,
@@ -411,7 +415,7 @@ def _summary_lines(report: Mapping[str, Any]) -> list[str]:
         )
         if room["decision"] == RERUN_FIRST:
             lines.append(
-                f"Rerun first. {room['not_counted']} medium or wide answers couldn't be scored, so this share covers "
+                f"Rerun first. {room['not_counted']} medium or wide answers are missing or couldn't be scored, so this share covers "
                 "only part of the cases and can't say whether to stop or go on."
             )
         elif room["decision"] == STOP:

@@ -103,13 +103,19 @@ def _labelled_number(form: str) -> str | None:
     return match.group(1) if match else None
 
 
+def _bare_number_matches(fact: Mapping[str, Any], attribute: str, value: str) -> bool:
+    if attribute.rsplit(".", 1)[-1] != str(fact["relation"]):
+        return False
+    return any(value == _labelled_number(str(form)) for form in fact.get("value_forms") or ())
+
+
 def _value_matches(fact: Mapping[str, Any], value: str) -> bool:
     canonical = fact.get("value")
     if isinstance(canonical, (int, float)) and not isinstance(canonical, bool):
         return any(abs(number - float(canonical)) < 1e-6 for number in numbers_in(value))
     forms = fact.get("value_forms")
     if forms:
-        return any(normalise_text(str(form)) in value or value == _labelled_number(str(form)) for form in forms)
+        return any(normalise_text(str(form)) in value for form in forms)
     name = normalise_text(str(fact["object_name"]))
     return name in value or _leading_number(value, name)
 
@@ -134,7 +140,9 @@ def _matches(fact: Mapping[str, Any], item: Emitted) -> bool:
     subjects = _forms(fact, "subject")
     if str(fact["object"]).startswith(VALUE_PREFIX):
         if item.kind == "attr":
-            if item.value is None or not _value_matches(fact, item.value):
+            if item.value is None:
+                return False
+            if not _value_matches(fact, item.value) and not _bare_number_matches(fact, item.name, item.value):
                 return False
             return item.subject in subjects or _evidence_names_subject(fact, item)
         return _same_edge(item, relation, subjects, _value_names(fact))
