@@ -536,9 +536,12 @@ SKILL_READ_INSTRUCTIONS = (
 def server_instructions() -> str:
     from app.switches import switch_value
 
-    if switch_value("mcp_skill_read"):
-        return f"{SERVER_INSTRUCTIONS} {SKILL_READ_INSTRUCTIONS}"
-    return SERVER_INSTRUCTIONS
+    try:
+        skill_read_on = bool(switch_value("mcp_skill_read"))
+    except Exception:
+        logger.warning("mcp_skill_read could not be read; serving the static server instructions", exc_info=True)
+        return SERVER_INSTRUCTIONS
+    return f"{SERVER_INSTRUCTIONS} {SKILL_READ_INSTRUCTIONS}" if skill_read_on else SERVER_INSTRUCTIONS
 
 
 class _SwitchAwareInstructionsServer(LowLevelServer):
@@ -2203,6 +2206,31 @@ def _skills_next_step() -> str:
         "There is no per-skill read endpoint — a dropped skill's full body needs an admin to reduce "
         "this instance's marketplace size, or raise AGNES_MCP_SEARCH_MAX_CHARS."
     )
+
+
+def _ambiguous_answer(candidates: list, omitted: int) -> dict:
+    from src.mcp_tooling import SEARCH_MAX_CHARS_ENV, search_max_chars, wire_size
+
+    budget = search_max_chars()
+
+    def answer() -> dict:
+        return {
+            "error": "ambiguous",
+            "message": "More than one plugin has this skill; call again with plugin_name and marketplace_id.",
+            "candidates": candidates,
+            "omitted": omitted,
+        }
+
+    while budget > 0 and candidates and wire_size(answer()) > budget:
+        candidates = candidates[:-1]
+        omitted += 1
+    if budget > 0 and wire_size(answer()) > budget:
+        return {
+            "error": "budget_too_small",
+            "message": f"The {budget:,}-character tool output budget ({SEARCH_MAX_CHARS_ENV}) is too small to "
+            "list the plugins that hold this skill; raise it.",
+        }
+    return answer()
 
 
 def _skill_part(skill: dict, body: str, offset: int) -> dict:
@@ -7193,12 +7221,7 @@ def register_foundation_tools(
             }
         if r.status_code == 409:
             detail = r.json().get("detail") or {}
-            return {
-                "error": "ambiguous",
-                "message": "More than one plugin has this skill; call again with plugin_name and marketplace_id.",
-                "candidates": detail.get("candidates") or [],
-                "omitted": detail.get("omitted") or 0,
-            }
+            return _ambiguous_answer(list(detail.get("candidates") or []), int(detail.get("omitted") or 0))
         _raise_for_status_with_detail(r)
         skill = r.json()
         body = skill.get("body") or ""

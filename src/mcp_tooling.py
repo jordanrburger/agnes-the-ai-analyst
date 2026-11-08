@@ -930,15 +930,16 @@ def fit_text_part(
     trimmed or marked, so the parts concatenate to ``text`` exactly. It ends
     after the last newline that fits, or mid-line when none does, and always
     holds at least one character. Returns ``None`` when not even one
-    character fits a positive budget; a budget of ``0`` or less disables the
-    check and returns the rest of ``text`` in one part.
+    character, or the empty last part, fits a positive budget; a budget of
+    ``0`` or less disables the check and returns the rest of ``text`` in one
+    part.
     """
     effective = search_max_chars() if budget is None else budget
     remaining = len(text) - offset
     whole = build(text[offset:], None)
-    if effective <= 0 or remaining <= 0 or wire_size(whole) <= effective:
+    if effective <= 0 or wire_size(whole) <= effective:
         return whole
-    if remaining == 1:
+    if remaining <= 1:
         return None
 
     def part(length: int) -> Any:

@@ -11,6 +11,8 @@ import pytest
 
 pytest.importorskip("mcp", reason="mcp package not installed")
 
+from tests.test_mcp_passthrough_live_registration import live_agnes  # noqa: F401
+
 ROUTE = "/api/v2/marketplace/skill"
 SWITCH = "mcp_skill_read"
 
@@ -123,11 +125,12 @@ def test_unreadable_skill_is_the_same_not_found(env, case):
     assert r.json() == baseline.json()
 
 
-def test_switch_off_answers_not_found_before_anything_else(env, monkeypatch):
+def test_switch_off_answers_not_found_after_authentication(env, monkeypatch):
     _marketplace(env["data_dir"], "mk", {"pub": {"guide": _skill_text("Guide", "text")}})
     _grant("analyst1", "mk", "pub")
     _set_switch(monkeypatch, False)
 
+    assert env["client"].get(ROUTE, params={"name": "guide"}).status_code == 401
     assert _get(env["client"], env["analyst_token"], name="guide").status_code == 404
     assert _get(env["client"], env["analyst_token"], name="..").status_code == 404
 
@@ -361,64 +364,109 @@ def test_a_budget_too_small_for_one_character_names_the_setting(env, monkeypatch
     assert "AGNES_MCP_SEARCH_MAX_CHARS" in result["message"]
 
 
-@pytest.mark.parametrize("on", [False, True])
-def test_the_tool_is_listed_only_while_the_switch_is_on(monkeypatch, on):
-    from app.api.mcp.foundation_tools import feature_hidden_tool_names
+def test_an_empty_or_final_part_still_fits_the_budget(env, monkeypatch):
+    monkeypatch.setenv("AGNES_MCP_SEARCH_MAX_CHARS", "60")
+    _marketplace(
+        env["data_dir"],
+        "mk",
+        {"pub": {"empty": "---\nname: Empty\ndescription: nothing here\n---\n", "guide": _skill_text("G", "abc")}},
+    )
+    _grant("analyst1", "mk", "pub")
+    content_hash = hashlib.sha256(b"abc").hexdigest()
 
+    empty = env["call_tool"](env["analyst_token"], skill_name="empty")
+    final = env["call_tool"](env["analyst_token"], skill_name="guide", offset=3, expected_content_hash=content_hash)
+
+    assert empty["error"] == "budget_too_small"
+    assert final["error"] == "budget_too_small"
+
+
+def test_an_ambiguity_answer_drops_candidates_until_it_fits_the_budget(env, monkeypatch):
+    from src.mcp_tooling import wire_size
+
+    monkeypatch.setenv("AGNES_MCP_SEARCH_MAX_CHARS", "1500")
+    _marketplace(env["data_dir"], "mk", {f"plugin-{i:02d}": {"guide": _skill_text("Guide", "x")} for i in range(20)})
+
+    result = env["call_tool"](env["admin_token"], skill_name="guide")
+
+    assert result["error"] == "ambiguous"
+    assert wire_size(result) <= 1500
+    assert result["omitted"] > 0
+    assert len(result["candidates"]) + result["omitted"] == 20
+
+
+def _audit_rows() -> list[dict]:
+    from src.repositories import audit_repo
+
+    rows, _ = audit_repo().query(action="marketplace.skill.read", limit=20)
+    return [{**r, "params": json.loads(r["params"]) if isinstance(r["params"], str) else r["params"]} for r in rows]
+
+
+def test_reads_and_refused_reads_are_audited_without_the_body(env):
+    _marketplace(env["data_dir"], "mk-a", {"pub": {"guide": _skill_text("Guide", "secret body text")}})
+    _marketplace(env["data_dir"], "mk-b", {"pub": {"guide": _skill_text("Guide", "other body")}})
+    _grant("analyst1", "mk-a", "pub")
+
+    assert _get(env["client"], env["analyst_token"], name="guide").status_code == 200
+    assert _get(env["client"], env["analyst_token"], name="missing", plugin="pub").status_code == 404
+    _grant("analyst1", "mk-b", "pub")
+    assert _get(env["client"], env["analyst_token"], name="guide").status_code == 409
+
+    rows = _audit_rows()
+    outcomes = {r["params"]["outcome"]: r for r in rows if r["user_id"] == "analyst1"}
+    assert set(outcomes) == {"read", "not_found", "ambiguous"}
+    assert outcomes["read"]["result"] == "success"
+    assert outcomes["not_found"]["result"] == "denied"
+    assert outcomes["not_found"]["params"]["name"] == "missing"
+    assert outcomes["not_found"]["params"]["plugin"] == "pub"
+    assert outcomes["ambiguous"]["params"]["candidates"] == 2
+    assert all("body text" not in json.dumps(r["params"]) for r in rows)
+
+
+@pytest.mark.parametrize("kind", ["streamable", "sse"])
+@pytest.mark.parametrize("on", [False, True])
+def test_a_real_connection_lists_the_tool_and_the_guidance_only_while_on(live_agnes, monkeypatch, kind, on):  # noqa: F811
+    base, pat = live_agnes
     _set_switch(monkeypatch, on)
 
-    assert ("skill_read" in feature_hidden_tool_names()) is not on
-
-
-@pytest.mark.parametrize("on", [False, True])
-def test_sse_initialization_carries_the_skill_guidance_only_while_on(monkeypatch, on):
-    import app.api.mcp_http as mcp_mod
-
-    _set_switch(monkeypatch, on)
-
-    instructions = mcp_mod.mcp._lowlevel_server.create_initialization_options().instructions
+    instructions, names = asyncio.run(_connect(kind, base, pat))
 
     assert instructions.startswith("Agnes is a self-hosted AI harness")
     assert ("`skill_read`" in instructions) is on
+    assert ("skill_read" in names) is on
+    assert "skills" in names
 
 
-@pytest.mark.parametrize("on", [False, True])
-def test_streamable_initialize_carries_the_skill_guidance_only_while_on(seeded_app_fresh, monkeypatch, on):
-    _set_switch(monkeypatch, on)
-    with seeded_app_fresh["client"] as client:
-        r = client.post(
-            "/api/mcp/http",
-            json={
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "initialize",
-                "params": {
-                    "protocolVersion": "2025-03-26",
-                    "capabilities": {},
-                    "clientInfo": {"name": "skill-read-test", "version": "0"},
-                },
-            },
-            headers={
-                "Authorization": f"Bearer {_pat()}",
-                "Accept": "application/json, text/event-stream",
-            },
-            follow_redirects=True,
-        )
-    assert r.status_code == 200, r.text[:300]
-    payload = _jsonrpc_result(r.text)
-    assert payload["instructions"].startswith("Agnes is a self-hosted AI harness")
-    assert ("`skill_read`" in payload["instructions"]) is on
+async def _connect(kind: str, base: str, pat: str) -> tuple[str, set[str]]:
+    import httpx2
+    from mcp import ClientSession
+    from mcp.client.sse import sse_client
+    from mcp.client.streamable_http import streamable_http_client
+
+    headers = {"Authorization": f"Bearer {pat}"}
+    if kind == "sse":
+        async with (
+            sse_client(f"{base}/api/mcp/sse", headers=headers) as (read, write),
+            ClientSession(read, write) as session,
+        ):
+            init = await session.initialize()
+            return init.instructions or "", {t.name for t in (await session.list_tools()).tools}
+    async with (
+        httpx2.AsyncClient(headers=headers, timeout=httpx2.Timeout(30, read=60)) as http,
+        streamable_http_client(f"{base}/api/mcp/http/", http_client=http) as (read, write),
+        ClientSession(read, write) as session,
+    ):
+        init = await session.initialize()
+        return init.instructions or "", {t.name for t in (await session.list_tools()).tools}
 
 
-def _pat() -> str:
-    from tests.test_mcp_transport_auth_parity import _mint_pat
+def test_server_instructions_fall_back_to_the_static_text_when_the_switch_cannot_be_read(monkeypatch):
+    from app import switches
+    from app.api.mcp.foundation_tools import SERVER_INSTRUCTIONS, server_instructions
 
-    return _mint_pat()[0]
+    def broken(name):
+        raise RuntimeError("config unreadable")
 
+    monkeypatch.setattr(switches, "switch_value", broken)
 
-def _jsonrpc_result(text: str) -> dict:
-    stripped = text.strip()
-    if stripped.startswith("{"):
-        return json.loads(stripped)["result"]
-    data = [line[len("data:") :].strip() for line in stripped.splitlines() if line.startswith("data:")]
-    return json.loads(data[-1])["result"]
+    assert server_instructions() == SERVER_INSTRUCTIONS

@@ -203,7 +203,7 @@ _MAX_AMBIGUOUS_CANDIDATES = 20
 _SKILL_NOT_FOUND = {"error": "skill_not_found", "message": "No skill with that name is readable for you."}
 
 
-def _require_skill_read_enabled() -> None:
+def _require_skill_read_enabled(user: dict = Depends(get_current_user)) -> None:
     from app.switches import switch_value
 
     if not switch_value(SKILL_READ_SWITCH):
@@ -241,6 +241,21 @@ def _visible_matches(
     return matches
 
 
+def _audit_read(user: Any, outcome: str, name: str, plugin: str | None, marketplace: str | None, **extra: Any) -> None:
+    requested = {
+        "name": name[:200],
+        "plugin": (plugin or "")[:200] or None,
+        "marketplace": (marketplace or "")[:200] or None,
+    }
+    log_safe(
+        user_id=identity_for_audit(user)[0],
+        action="marketplace.skill.read",
+        resource=f"{requested['marketplace'] or '*'}/{requested['plugin'] or '*'}/{requested['name']}",
+        params={"outcome": outcome, **requested, **extra},
+        result="success" if outcome == "read" else "denied",
+    )
+
+
 @router.get("/skill", response_model=SkillReadResponse, dependencies=[Depends(_require_skill_read_enabled)])
 def read_skill(
     name: str = Query(..., description="Skill directory name, as `skill_name` in the skills listing."),
@@ -264,9 +279,11 @@ def read_skill(
     plugins = _principal_plugins(conn, user) if isinstance(user, PRINCIPAL_TYPES) else _accessible_plugins(user)
     matches = _visible_matches(plugins, name, plugin, marketplace)
     if not matches:
+        _audit_read(user, "not_found", name, plugin, marketplace)
         raise HTTPException(status_code=404, detail=_SKILL_NOT_FOUND)
     if len(matches) > 1:
         keys = sorted(matches)
+        _audit_read(user, "ambiguous", name, plugin, marketplace, candidates=len(keys))
         raise HTTPException(
             status_code=409,
             detail={
@@ -279,12 +296,8 @@ def read_skill(
     (marketplace_id, plugin_name), skill_md = next(iter(matches.items()))
     entry = _read_entry(marketplace_id, plugin_name, name, skill_md)
     if entry is None:
+        _audit_read(user, "not_found", name, plugin_name, marketplace_id)
         raise HTTPException(status_code=404, detail=_SKILL_NOT_FOUND)
     content_hash = hashlib.sha256(entry.body.encode("utf-8")).hexdigest()
-    log_safe(
-        user_id=identity_for_audit(user)[0],
-        action="marketplace.skill.read",
-        resource=f"{marketplace_id}/{plugin_name}/{name}",
-        params={"content_hash": content_hash, "total_chars": len(entry.body)},
-    )
+    _audit_read(user, "read", name, plugin_name, marketplace_id, content_hash=content_hash, total_chars=len(entry.body))
     return SkillReadResponse(**entry.model_dump(), content_hash=content_hash, total_chars=len(entry.body))
