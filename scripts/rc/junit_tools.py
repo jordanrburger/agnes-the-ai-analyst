@@ -14,6 +14,7 @@ EXIT_OK = 0
 EXIT_UNREADABLE = 2
 TESTS_PREFIX = "tests/remote/"
 MODULE_NAME = "rc_junit_tools_summarize"
+OUTCOMES = ("passed", "failed", "xfailed", "skipped")
 
 
 def _load_summarizer() -> ModuleType:
@@ -29,12 +30,21 @@ def _load_summarizer() -> ModuleType:
 summ = _load_summarizer()
 
 
-def failed_node_ids(paths: Sequence[Path]) -> list[str]:
+def node_ids_with(paths: Sequence[Path], outcome: str) -> list[str]:
     seen: dict[str, None] = {}
     for case in summ.parse_junit_files(paths):
-        if case.outcome == "failed":
+        if case.outcome == outcome:
             seen.setdefault(TESTS_PREFIX + case.node_id, None)
     return list(seen)
+
+
+def failed_node_ids(paths: Sequence[Path]) -> list[str]:
+    return node_ids_with(paths, "failed")
+
+
+def baseline_failed_node_ids(paths: Sequence[Path]) -> list[str]:
+    outcomes = summ.baseline_outcomes(summ.parse_junit_files(paths))
+    return [TESTS_PREFIX + node_id for node_id, outcome in outcomes.items() if outcome == "failed"]
 
 
 def merge(paths: Sequence[Path], out: Path) -> int:
@@ -59,20 +69,31 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
             "Helpers over pytest junit files. 'failed' prints the pytest node id (tests/remote/...) of every "
-            "failed or errored test, one per line, without repeats. 'merge' writes the test cases of every "
+            "failed or errored test, one per line, without repeats; 'with-outcome --outcome X' does the same for "
+            "the tests with outcome X; 'baseline-failed' does it for the tests the semaphore counts as failed on the "
+            "baseline. 'merge' writes the test cases of every "
             "input into one junit file. Exit 2 when an input is unreadable."
         )
     )
     sub = parser.add_subparsers(dest="command", required=True)
     failed = sub.add_parser("failed")
     failed.add_argument("junit", nargs="+", type=Path)
+    with_outcome = sub.add_parser("with-outcome")
+    with_outcome.add_argument("--outcome", required=True, choices=OUTCOMES)
+    with_outcome.add_argument("junit", nargs="+", type=Path)
+    baseline_failed = sub.add_parser("baseline-failed")
+    baseline_failed.add_argument("junit", nargs="+", type=Path)
     merged = sub.add_parser("merge")
     merged.add_argument("--out", required=True, type=Path)
     merged.add_argument("junit", nargs="+", type=Path)
     args = parser.parse_args(argv)
     try:
-        if args.command == "failed":
-            for node_id in failed_node_ids(args.junit):
+        if args.command == "baseline-failed":
+            for node_id in baseline_failed_node_ids(args.junit):
+                print(node_id)
+        elif args.command in ("failed", "with-outcome"):
+            outcome = "failed" if args.command == "failed" else args.outcome
+            for node_id in node_ids_with(args.junit, outcome):
                 print(node_id)
         else:
             merge(args.junit, args.out)
