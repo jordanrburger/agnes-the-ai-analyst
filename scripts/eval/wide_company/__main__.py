@@ -22,6 +22,23 @@ def _parser() -> argparse.ArgumentParser:
     prove.add_argument("--lock", type=Path, default=DEFAULT_FIXTURE / "protocol.lock")
     prove.add_argument("--base-url", default="http://127.0.0.1:8775")
     prove.add_argument("--instance-dir", type=Path, default=Path(".bench-runs/stub/instance"))
+    answer = sub.add_parser(
+        "answer", help="Ask the graph-off agent (arm A) the cases of some tiers and keep each answer."
+    )
+    answer.add_argument("--lock", type=Path, default=DEFAULT_FIXTURE / "protocol.lock")
+    answer.add_argument("--tiers", required=True, help="Comma-separated: narrow, medium, wide")
+    answer.add_argument("--runs", type=int, default=1, help="Answers per case")
+    answer.add_argument("--max-usd", type=float, required=True, help="Stop before an answer would pass this spend")
+    answer.add_argument(
+        "--stack",
+        choices=("scripted", "paid"),
+        required=True,
+        help="scripted: the stub stack, no spend; paid: the real engine",
+    )
+    answer.add_argument("--base-url", default="http://127.0.0.1:8765")
+    answer.add_argument("--instance-dir", type=Path, default=Path(".bench-runs/instance"))
+    answer.add_argument("--out", type=Path, required=True, help="Keeps checkpoint.jsonl; rerun to resume")
+    answer.add_argument("--plan-only", action="store_true", help="Print the count and estimate, then stop")
     score = sub.add_parser("score", help="Score saved answers and write the report. A paid provider calls a model.")
     score.add_argument("--lock", type=Path, default=DEFAULT_FIXTURE / "protocol.lock")
     score.add_argument(
@@ -52,6 +69,34 @@ def main(argv: list[str] | None = None) -> int:
             report = check_lock(lock.path)
         elif args.command == "check":
             report = check_lock(args.lock)
+        elif args.command == "answer":
+            from scripts.bench_memory.budget import BudgetExceeded
+            from scripts.eval.checks import CheckRefused
+            from scripts.eval.lock import LockMismatch
+            from scripts.eval.spend import RoundBusy
+            from scripts.eval.wide_company.answer import AnswerRequest, run_answers
+
+            try:
+                report = run_answers(
+                    AnswerRequest(
+                        lock=args.lock,
+                        tiers=tuple(t.strip() for t in args.tiers.split(",") if t.strip()),
+                        max_usd=args.max_usd,
+                        out=args.out,
+                        stack=args.stack,
+                        base_url=args.base_url,
+                        instance_dir=args.instance_dir,
+                        runs=args.runs,
+                        plan_only=args.plan_only,
+                        command=" ".join(["python -m scripts.eval.wide_company", *sys.argv[1:]]),
+                    )
+                )
+            except BudgetExceeded as exc:
+                print(f"{exc}\nThe answers so far are kept; raise --max-usd and rerun to resume.", file=sys.stderr)
+                return 3
+            except (CheckRefused, LockMismatch, RoundBusy) as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 1
         elif args.command == "score":
             from scripts.eval.credentials import CredentialMissing
             from scripts.eval.lock import LockMismatch

@@ -150,6 +150,17 @@ stack can take this size:
 .venv/bin/python -m scripts.eval.wide_company prove --base-url http://127.0.0.1:8775 --instance-dir .bench-runs/stub/instance
 ```
 
+**Answering.** `run_eval check` reads cases in the check's own format and always answers both arms, so it can't run this
+company's cases. `answer` asks the graph-off agent the cases of the tiers you name, through the check's own `ArmRun`,
+checkpoint and spend limit, and keeps each answer in `--out/checkpoint.jsonl`. It's arm A only, which is what a room check needs.
+`--plan-only` prints the count and estimate first; the estimate is the lock's token guess, not a measure of these long
+answers. A stop at `--max-usd` keeps the answers, and a rerun resumes. `--stack scripted` is for the free stack and proves only
+the path, since the stub engine doesn't really answer.
+
+```bash
+.venv/bin/python -m scripts.eval.wide_company answer --lock <pinned lock> --tiers medium,wide --max-usd 15 --stack paid --base-url http://127.0.0.1:8765 --instance-dir .bench-runs/instance --out <dir>
+```
+
 **Scoring.** `score` reads saved answers and writes `report.md`, `report.json` and `graded.jsonl` to `--out`. It takes any set of
 arms, so a room check passes arm A alone. Each `--answers` is `ARM=PATH`, where the path is an `answers.jsonl` or a stopped run's
 `checkpoint.jsonl`, or `ARM=PATH#baseline` to take one arm of a check.

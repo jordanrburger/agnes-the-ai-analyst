@@ -1,0 +1,200 @@
+from __future__ import annotations
+
+import hashlib
+import sys
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import httpx
+import yaml
+
+from scripts.bench_memory import agnes
+from scripts.bench_memory.cost import GenerationLedger
+from scripts.eval.checks import (
+    ARM_BASELINE,
+    CHECKPOINT_FILE,
+    GRAPH_KIND,
+    ROLE_PROPOSAL,
+    ArmRun,
+    Case,
+    Checkpoint,
+    CheckRefused,
+    FixedBudget,
+    Settings,
+    StackMeter,
+    _canonical,
+    _read_stack_start,
+    agent_by_slug,
+    answer_estimate,
+    baseline_fingerprint,
+    case_sha256,
+    connect,
+    ensure_askers_group,
+    settings_from,
+    stack_state,
+)
+from scripts.eval.lock import Lock, load_lock, verify_lock
+from scripts.eval.spend import round_lock
+from src.corporate_memory.check_expect import CheckExpect
+
+TIERS = ("narrow", "medium", "wide")
+STACK_SCRIPTED = "scripted"
+STACK_PAID = "paid"
+NO_EXPECTATION = CheckExpect(must_contain=(), must_not_contain=(), tables=(), metrics=(), expected_source=None)
+
+
+@dataclass(frozen=True)
+class AnswerRequest:
+    lock: Path
+    tiers: tuple[str, ...]
+    max_usd: float
+    out: Path
+    stack: str
+    base_url: str = "http://127.0.0.1:8765"
+    instance_dir: Path = Path(".bench-runs/instance")
+    runs: int = 1
+    plan_only: bool = False
+    command: str = ""
+
+
+def wide_cases(lock_path: Path, tiers: Sequence[str]) -> list[Case]:
+    unknown = sorted(set(tiers) - set(TIERS))
+    if unknown or not tiers:
+        raise CheckRefused(f"tiers must be some of {', '.join(TIERS)}, got {', '.join(tiers) or 'none'}")
+    lock = load_lock(lock_path)
+    rows = yaml.safe_load(lock.file("cases").read_text(encoding="utf-8"))
+    return [
+        Case(
+            id=str(row["id"]),
+            question=str(row["question"]),
+            asker=str(row["asker"]),
+            role=ROLE_PROPOSAL,
+            expect=NO_EXPECTATION,
+        )
+        for row in rows
+        if str(row["tier"]) in tiers
+    ]
+
+
+def run_answers(
+    request: AnswerRequest,
+    *,
+    transport: httpx.BaseTransport | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+    log: Callable[[str], None] = lambda line: print(line, file=sys.stderr),
+    clock: Callable[[], float] = time.monotonic,
+) -> dict[str, Any]:
+    if request.stack not in (STACK_SCRIPTED, STACK_PAID):
+        raise CheckRefused(f"stack {request.stack!r} is not {STACK_SCRIPTED} or {STACK_PAID}")
+    if request.runs < 1:
+        raise CheckRefused("runs must be at least 1")
+    lock = load_lock(request.lock)
+    verify_lock(lock)
+    settings = settings_from(lock)
+    cases = wide_cases(request.lock, request.tiers)
+    if not cases:
+        raise CheckRefused(f"{lock.path.name} has no case in the tiers {', '.join(request.tiers)}")
+    slots = [(case, run) for case in cases for run in range(1, request.runs + 1)]
+    scripted = request.stack == STACK_SCRIPTED
+    per_answer = 0.0 if scripted else answer_estimate(settings)
+    log(
+        f"answer: command=`{request.command}` arm=A (graph off) tiers={','.join(request.tiers)} cases={len(cases)} "
+        f"runs={request.runs} answers={len(slots)} model={settings.answer_model} stack={request.stack} "
+        f"est=${per_answer * len(slots):.2f} cap=${request.max_usd:.2f}"
+    )
+    if request.plan_only:
+        return {"plan_only": True, "answers": len(slots), "estimate_usd": round(per_answer * len(slots), 2)}
+    with round_lock(request.out.parent, request.out.name):
+        return _answer(request, lock, settings, cases, slots, per_answer, transport, sleep, log, clock)
+
+
+def _answer(
+    request: AnswerRequest,
+    lock: Lock,
+    settings: Settings,
+    cases: Sequence[Case],
+    slots: Sequence[tuple[Case, int]],
+    per_answer: float,
+    transport: httpx.BaseTransport | None,
+    sleep: Callable[[float], None],
+    log: Callable[[str], None],
+    clock: Callable[[], float],
+) -> dict[str, Any]:
+    from scripts.eval.kinds import KINDS
+
+    scripted = request.stack == STACK_SCRIPTED
+    driver, tokens = connect(request.base_url, request.instance_dir, transport=transport)
+    missing = sorted({c.asker for c in cases} - set(tokens))
+    if missing:
+        raise CheckRefused(
+            f"askers not provisioned on the stack: {', '.join(missing)}; run `run_eval load-build` first"
+        )
+    kind = KINDS[GRAPH_KIND]
+    ensure_askers_group(driver, (c.asker for c in cases))
+    kind.prepare(driver, eval_agent=settings.eval_agent, answer_model=settings.answer_model)
+    slug = kind.baseline_slug(settings.eval_agent)
+    agent = agent_by_slug(driver, slug)
+    if agent is None:
+        raise CheckRefused(f"the graph-off agent {slug!r} is not on the stack")
+    if not scripted and not agnes.is_model(str(agent.get("model") or ""), settings.answer_model):
+        raise CheckRefused(
+            f"agent {slug!r} pins {agent.get('model')!r}, the lock's answer model is {settings.answer_model}"
+        )
+    planned = [[case_sha256(case), run] for case, run in slots]
+    identity = {
+        "base_url": request.base_url,
+        "kind": "wide_answers",
+        "arm": ARM_BASELINE,
+        "lock": lock.sha256,
+        "slots": hashlib.sha256(_canonical(planned).encode()).hexdigest(),
+        "stack": request.stack,
+    }
+    stack_start = _read_stack_start(driver)
+    checkpoint = Checkpoint.open(
+        request.out / CHECKPOINT_FILE,
+        identity,
+        stack_start,
+        baseline_fingerprint(stack_state(driver, slug, settings.answer_model)),
+    )
+    to_ask = [(case, run) for case, run in slots if (ARM_BASELINE, case.id, run) not in checkpoint.answers]
+    spent = sum(usd for _, usd in checkpoint.spend)
+    if spent + per_answer * len(to_ask) > request.max_usd and not scripted:
+        raise CheckRefused(
+            f"${spent:.2f} spent plus ${per_answer * len(to_ask):.2f} for the rest is over the cap "
+            f"${request.max_usd:.2f}; raise --max-usd"
+        )
+    estimates: dict[str, float] = dict.fromkeys(("relay", "answer", "judge", "judge2", "improve"), 0.0)
+    estimates |= {"relay": per_answer, "answer": per_answer}
+    budget = FixedBudget(max_usd=request.max_usd, ledger=GenerationLedger(), estimates=estimates)
+    for spent_kind, usd in checkpoint.spend:
+        budget.settle(spent_kind, 0.0, usd)
+    budget.journal = checkpoint.charge
+    meter = StackMeter(driver.admin, budget.observe_stack, *checkpoint.stack_start, trust_zero=scripted)
+    meter.read()
+    if checkpoint.answers:
+        log(f"answer: resuming from {checkpoint.path} with {len(checkpoint.answers)} answers kept")
+    arm_run = ArmRun(
+        driver,
+        tokens,
+        budget,
+        settings,
+        scripted,
+        transport=transport,
+        sleep=sleep,
+        log=log,
+        clock=clock,
+        checkpoint=checkpoint,
+        meter=meter,
+    )
+    answered = arm_run.run(to_ask, arm=ARM_BASELINE, slug=slug) if to_ask else []
+    kept = [a for a in checkpoint.answers.values() if a.arm == ARM_BASELINE]
+    return {
+        "checkpoint": str(checkpoint.path),
+        "answers": len(kept),
+        "asked_now": len(answered),
+        "errors": sum(1 for a in kept if a.error),
+        "cost_usd": round(budget.spent(), 4),
+    }
