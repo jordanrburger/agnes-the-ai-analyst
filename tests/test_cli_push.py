@@ -786,9 +786,9 @@ def test_push_waits_for_a_held_lock_and_then_uploads(tmp_path, monkeypatch, scop
     calls = _record_uploads(monkeypatch)
     monkeypatch.setattr("cli.commands.push._PUSH_LOCK_WAIT_S", 10.0)
     ended = _make_jsonl(_folder(session_dir(workspace)), "second-sid.jsonl")
-    _stub_sessions(monkeypatch, [ended])
     held = threading.Event()
     contended = threading.Event()
+    observed: list[bool] = []
 
     class _ReportsContention(FileLock):
         def _acquire(self) -> None:
@@ -801,7 +801,7 @@ def test_push_waits_for_a_held_lock_and_then_uploads(tmp_path, monkeypatch, scop
     def _hold_until_contended():
         with FileLock(str(lock_path(workspace))):
             held.set()
-            contended.wait(10)
+            observed.append(contended.wait(10))
 
     holder = threading.Thread(target=_hold_until_contended)
     holder.start()
@@ -810,9 +810,9 @@ def test_push_waits_for_a_held_lock_and_then_uploads(tmp_path, monkeypatch, scop
     try:
         result = runner.invoke(push_app, args)
     finally:
-        contended.set()
         holder.join()
 
+    assert observed == [True], "the push must have met the held lock"
     assert result.exit_code == 0
     assert _uploaded_names(calls) == ["second-sid.jsonl"]
 
