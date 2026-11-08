@@ -8,8 +8,8 @@ requires: teams_bot
 ---
 
 The Teams bot lets people chat with {{ brand }} in a 1:1 conversation in
-Microsoft Teams. It is still being built: today you can prepare it, but it
-does not answer in Teams yet.
+Microsoft Teams. It is still being built: today it answers in Teams and lets
+people link their Teams account, but it does not chat yet.
 
 Every {{ brand }} instance uses its own bot, registered in your own Microsoft
 tenant. Nothing is shared with other instances.
@@ -30,7 +30,12 @@ Microsoft Entra tenant creates:
 Microsoft must be able to reach that address from the internet. When
 {{ brand }} runs on your own servers without a public address, publish only
 that one path, for example through your reverse proxy; every request on it is
-checked for Microsoft's signature.
+checked for Microsoft's signature. {{ brand }} itself must reach
+`login.botframework.com`, `login.microsoftonline.com` and
+`smba.trafficmanager.net` to check those requests and to answer.
+
+The bot answers only in 1:1 chats. With a single tenant app it answers only
+people of your tenant; a request from another tenant is ignored.
 
 ## What to enter in {{ brand }}
 
@@ -49,10 +54,11 @@ and `clear`.
 
 ## How people link their Teams account
 
-The bot will answer only people who linked their Teams account to their
-{{ brand }} account. Once the bot answers in Teams, someone who writes to it
-for the first time gets a link that works once and for 10 minutes; they open
-it while signed in to {{ brand }}, check that the Teams account shown is
-theirs and confirm. Each
+The bot serves only people who linked their Teams account to their
+{{ brand }} account. Someone who writes to it for the first time, or adds it
+in Teams, gets a link that works once and for 10 minutes; they open it while
+signed in to {{ brand }}, check that the Teams account shown is theirs and
+confirm. Someone who asks for more than three links in 10 minutes is asked to
+use the newest one. Each
 {{ brand }} account has one linked Teams account; linking again replaces it.
 Linking needs the Postgres database.

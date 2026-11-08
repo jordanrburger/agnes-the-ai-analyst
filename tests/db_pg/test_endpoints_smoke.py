@@ -321,6 +321,87 @@ class TestTeamsBindSmoke:
         assert c.post("/api/teams/bind/preview", json={"code": "nope"}, headers=h).status_code == 400
 
 
+class TestTeamsMessagesSmoke:
+    APP_ID = "11111111-1111-1111-1111-111111111111"
+    TENANT_ID = "22222222-2222-2222-2222-222222222222"
+    SERVICE_URL = "https://smba.trafficmanager.net/emea/"
+
+    def _token(self, key, kid, service_url):
+        import time
+
+        import jwt as pyjwt
+
+        from services.teams_bot import sigverify
+
+        now = int(time.time())
+        claims = {"aud": self.APP_ID, "iss": sigverify.BOTFRAMEWORK_ISSUER, "exp": now + 600, "serviceurl": service_url}
+        return pyjwt.encode(claims, key, algorithm="RS256", headers={"kid": kid})
+
+    def _activity(self, tenant_id=None):
+        return {
+            "type": "message",
+            "channelId": "msteams",
+            "serviceUrl": self.SERVICE_URL,
+            "conversation": {"id": "a:1", "conversationType": "personal", "tenantId": tenant_id or self.TENANT_ID},
+            "from": {"id": "29:1", "aadObjectId": "aad-7", "name": "Dana Teams"},
+            "recipient": {"id": "28:bot"},
+            "text": "hello",
+        }
+
+    def test_activity_round_trip(self, seeded_app_both, monkeypatch):
+        import asyncio
+        import json
+
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        from jwt.algorithms import RSAAlgorithm
+
+        from services.teams_bot import events, sender, sigverify
+
+        c, admin = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        path = "/api/teams/messages"
+        assert c.post(path, json=self._activity()).status_code == 404
+        on = {"sections": {"teams": {"enabled": True}}}
+        assert c.post("/api/admin/server-config", json=on, headers=admin).status_code == 200
+        assert c.post(path, json=self._activity()).status_code == 503
+        ids = {"sections": {"teams": {"app_id": self.APP_ID, "tenant_id": self.TENANT_ID}}}
+        assert c.post("/api/admin/server-config", json=ids, headers=admin).status_code == 200
+        assert c.post(path, json=self._activity()).status_code == 401
+
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        jwk = json.loads(RSAAlgorithm.to_jwk(key.public_key())) | {"kid": "k1", "endorsements": ["msteams"]}
+        monkeypatch.setitem(sigverify._JWKS_CACHE, "k1", jwk)
+        scheduled, sent = [], []
+        monkeypatch.setattr(events, "schedule", scheduled.append)
+
+        async def capture(service_url, conversation_id, text):
+            sent.append(text)
+            return True
+
+        monkeypatch.setattr(sender, "send_text", capture)
+        signed = {"Authorization": f"Bearer {self._token(key, 'k1', self.SERVICE_URL)}"}
+        moved = {"Authorization": f"Bearer {self._token(key, 'k1', 'https://smba.trafficmanager.net/amer/')}"}
+        assert c.post(path, json=self._activity(), headers=moved).status_code == 401
+        webchat = self._activity() | {"channelId": "webchat"}
+        assert c.post(path, json=webchat, headers=signed).status_code == 401
+        accepted = c.post(path, json=self._activity(), headers=signed)
+        assert accepted.status_code == 202 and accepted.json() == {"ok": True}
+        assert len(scheduled) == 1
+        if seeded_app_both["backend"] == "duckdb":
+            scheduled[0].close()
+            return
+        asyncio.run(scheduled.pop())
+        assert "/teams/bind#code=" in sent[-1]
+        code = sent[-1].split("#code=", 1)[1].split()[0]
+        linked = c.post("/api/teams/bind", json={"code": code}, headers=_analyst_headers(seeded_app_both))
+        assert linked.status_code == 201, linked.text
+        assert c.post(path, json=self._activity(), headers=signed).status_code == 202
+        asyncio.run(scheduled.pop())
+        assert sent[-1] == events.linked_message("Agnes")
+        assert c.post(path, json=self._activity(tenant_id="other-tenant"), headers=signed).status_code == 202
+        asyncio.run(scheduled.pop())
+        assert len(sent) == 2
+
+
 class TestPhoneNumbersSmoke:
     def test_status_shapes(self, seeded_app_both):
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)

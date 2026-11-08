@@ -122024,6 +122024,20 @@
         "title": "TaxonomyTrendPoint",
         "type": "object"
       },
+      "TeamsActivityAck": {
+        "description": "The Teams activity was accepted; any reply is sent to Teams separately.",
+        "properties": {
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "TeamsActivityAck",
+        "type": "object"
+      },
       "TeamsBindBody": {
         "properties": {
           "code": {
@@ -228898,6 +228912,34 @@
           }
         },
         "summary": "Preview Teams Bind",
+        "tags": [
+          "teams"
+        ]
+      }
+    },
+    "/api/teams/messages": {
+      "post": {
+        "description": "Receive a Microsoft Teams activity from the Bot Framework Connector, signed with a Bot Framework token.",
+        "operationId": "teams_messages_api_teams_messages_post",
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamsActivityAck"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          }
+        },
+        "summary": "Teams Messages",
         "tags": [
           "teams"
         ]

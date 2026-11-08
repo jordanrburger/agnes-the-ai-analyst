@@ -116,6 +116,7 @@ gwSlackBot -> slack "Threaded replies, ephemeral messages and reactions" "HTTPS"
 gwSlackBot -> slack "Receives events over Socket Mode" "WebSocket"
 gwSlackBot -> appState "Slack binding codes and audit rows" "SQL"
 gwSlackBot -> coordination "Stores and atomically claims Slack binding codes" "Redis"
+gwSlackBot -> msTeams "Teams replies through the Bot Framework Connector; Bot Framework signing keys and client-credentials tokens" "HTTPS"
 
 gwVoice -> apiVoice "Bridges the call to a voice session" "in-process"
 gwVoice -> coordination "Voice tickets and call leases" "Redis"
