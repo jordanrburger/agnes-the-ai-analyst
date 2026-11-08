@@ -2090,7 +2090,10 @@ the chat surfaces to gateway-role upstreams:
   into the gateway role in wave-2F);
 - `/api/slack/*` — **when Slack runs in webhook mode** (Socket Mode opens
   an outbound connection from the gateway leader and needs no inbound
-  route); and
+  route);
+- `/api/teams/messages` — the Microsoft Teams bot's messaging endpoint,
+  which the Bot Framework Connector calls from the internet (only with the
+  `teams_bot` switch on); and
 - `/api/v1/chat-channel-threads/*/messages` — posting into a Chat Channel
   thread, which starts the agent's turn and so needs a `ChatManager` (on an
   api replica the post is stored and answered `503 chat_disabled`);

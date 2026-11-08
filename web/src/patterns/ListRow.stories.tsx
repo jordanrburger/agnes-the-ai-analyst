@@ -351,3 +351,43 @@ export const Rules: Story = {
     </ol>
   ),
 }
+
+export const Unread: Story = {
+  parameters: {
+    docs: {
+      description: {
+        story:
+          '`unread` puts the unread dot after the trailing mark, makes the title bold and the second line full ink, and adds "Unread" to the row\'s accessible name. It is a separate state from a status mark: a row can be unread, need you, both or neither. `onContextMenu` lets a right-click open the row\'s `action` menu.',
+      },
+    },
+  },
+  render: () => (
+    <Column>
+      <ListRow
+        href="#sales"
+        unread
+        mark={<AgentAvatar seed="sales" size={28} />}
+        title="Sales Watch"
+        sub="A weekly sales check should compare this week with last week"
+        clamp={1}
+      />
+      <ListRow
+        href="#pipeline"
+        mark={<AgentAvatar seed="pipeline" size={28} />}
+        title="Pipeline Monitor"
+        sub="The pipeline check ran."
+        trailing={<StatusMark tone="failed" label="Failed" compact />}
+        clamp={1}
+      />
+      <ListRow
+        href="#travel"
+        unread
+        mark={<AgentAvatar seed="travel" size={28} />}
+        title="Travel Agent"
+        sub="You: Suggest three weekend trips from Prague"
+        trailing={<StatusMark tone="needs-you" label="Needs you" compact />}
+        clamp={1}
+      />
+    </Column>
+  ),
+}

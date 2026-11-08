@@ -49,10 +49,9 @@ def conversation_path(session_id: str) -> str:
 
 def display_name(source: dict[str, Any]) -> str:
     from app.services.connection_popularity import source_catalog_entry
-    from src.mcp_catalog import readable_source_name
+    from src.mcp_catalog import source_display_name
 
-    entry = source_catalog_entry(source)
-    return entry["name"] if entry else readable_source_name(str(source.get("name") or source["id"]))
+    return source_display_name(source, source_catalog_entry(source))
 
 
 def is_admin(user: dict[str, Any]) -> bool:

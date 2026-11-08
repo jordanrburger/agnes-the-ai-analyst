@@ -8239,7 +8239,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "enabled": {
             "kind": "bool",
             "default": False,
-            "hint": "Microsoft Teams bot (being built): shows the Teams card for the app password and messaging endpoint. The bot does not answer in Teams yet.",
+            "hint": "Microsoft Teams bot (being built): shows the Teams card for the app password and messaging endpoint. The bot answers only with a link for linking a Teams account; it does not chat yet.",
         },
         "app_id": {
             "kind": "string",
@@ -9080,6 +9080,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Agnes answers in Slack as native cards (fields, a table, charts drawn in text, next-step buttons) "
                 "and updates the reply in place while the agent writes it. OFF posts each reply once as plain text."
+            ),
+        },
+        "mcp_display_names": {
+            "kind": "bool",
+            "default": _flag_default("features", "mcp_display_names", False),
+            "hint": (
+                "MCP sources get a display name people see, and adding one derives its technical name from it. "
+                "OFF keeps the technical name as the only name, typed by hand."
             ),
         },
         "open_counts": {
