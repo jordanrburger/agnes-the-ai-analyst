@@ -22,7 +22,7 @@ function ListChange({ row }: { row: SettingRow }) {
 
 export function ChangeRows({ rows }: { rows: readonly SettingRow[] }) {
   return (
-    <div className="tw:flex tw:flex-col tw:gap-1.5">
+    <div className="tw:flex tw:flex-col tw:gap-1">
       {rows.map((row) =>
         row.added || row.removed ? (
           <ListChange key={row.field} row={row} />
