@@ -149,6 +149,8 @@ def test_the_reruns_follow_the_shards_and_the_exclusive_ones_run_alone_after_the
     for job in ("rerun", "rerun-exclusive"):
         assert jobs[job]["env"]["RESULT_DIR"] == "rc-out/s4/rerun/${{ matrix.instance }}/${{ matrix.shard.shard }}"
         download = next(step for step in _steps(job) if step.get("name") == "Download the candidate's shard results")
+        names = [step.get("name") for step in _steps(job)]
+        assert names.index("Install PyYAML") < names.index("List the failures of the candidate in this shard")
         assert download["with"]["pattern"] == "rc-regression-s3-candidate-${{ matrix.shard.shard }}"
 
 
