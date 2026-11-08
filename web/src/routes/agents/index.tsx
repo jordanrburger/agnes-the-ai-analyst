@@ -47,8 +47,14 @@ import { useAgentPanel } from '../../features/agent-conversation/useAgentPanel'
 import { AgentsList } from '../../features/agents-list/AgentsList'
 import { SimpleAgentsList } from '../../features/agents-list/SimpleAgentsList'
 import { NewAgentDialog } from '../../features/agents-list/NewAgentDialog'
-import { latestActivity, simpleListOrder } from '../../features/agents-list/activity'
+import {
+  finishedRunActivity,
+  latestActivity,
+  rowState,
+  simpleListOrder,
+} from '../../features/agents-list/activity'
 import { useAgentActivity } from '../../features/agents-list/useAgentActivity'
+import { useReadOnOpen } from '../../features/agents-list/useReadOnOpen'
 import { TopicTree } from '../../features/agents-list/TopicTree'
 import { conversationApi } from '../../features/agent-conversation/api'
 import type { TopicItem } from '../../features/agent-conversation/model'
@@ -371,18 +377,17 @@ function AgentsRoute() {
     [index.data, pendingAcks, schedulesByAgent],
   )
   const rows = useMemo(() => orderAgents(agents ?? [], ordering, brand), [agents, ordering, brand])
-  const { activity, conversations } = useAgentActivity(api, simpleList)
+  const { activity, byAgent, conversations, markRead, markUnread } = useAgentActivity(
+    api,
+    simpleList,
+  )
   const agnesHere = simpleList && conversations === true
   const agnesPending = simpleList && conversations === undefined
   const runActivity = useMemo(
     () =>
-      latestActivity(
-        ...[...schedulesByAgent].flatMap(([agentId, rows]) =>
-          rows.flatMap((row) =>
-            [row.last_run_at, row.last_run?.started_at, row.last_run?.finished_at].flatMap((at) =>
-              at ? [new Map([[agentId, at]])] : [],
-            ),
-          ),
+      finishedRunActivity(
+        new Map(
+          [...schedulesByAgent].map(([agentId, rows]) => [agentId, rows.map((r) => r.last_run)]),
         ),
       ),
     [schedulesByAgent],
@@ -644,11 +649,28 @@ function AgentsRoute() {
     },
     onSettled: () => void queryClient.invalidateQueries({ queryKey: QUERY_KEY }),
   })
-  const simpleMenuFor = (agent: AgentIndexRow): OverflowMenuItem[] => {
-    if (!agent.mine || agent.ownership.kind !== 'mine') return []
+  const readItems = (agent: AgentIndexRow): OverflowMenuItem[] => {
+    const conversation = byAgent.get(agent.id)
+    if (!conversation) return []
+    const unread = conversation.unread === true
     return [
-      ...(agent.editable ? [{ label: 'Rename', onSelect: () => setRenamingId(agent.id) }] : []),
-      ...(agent.deletable
+      {
+        label: unread ? 'Mark as read' : 'Mark as unread',
+        onSelect: () =>
+          void (unread ? markRead(agent.id) : markUnread(agent.id)).catch((e: Error) =>
+            toast('Could not change the unread mark: ' + humanError(e), 'error'),
+          ),
+      },
+    ]
+  }
+  const simpleMenuFor = (agent: AgentIndexRow): OverflowMenuItem[] => {
+    const own = agent.mine && agent.ownership.kind === 'mine'
+    return [
+      ...readItems(agent),
+      ...(own && agent.editable
+        ? [{ label: 'Rename', onSelect: () => setRenamingId(agent.id) }]
+        : []),
+      ...(own && agent.deletable
         ? [{ label: 'Delete…', danger: true, onSelect: () => openDelete(agent) }]
         : []),
     ]
@@ -763,6 +785,11 @@ function AgentsRoute() {
           search.open === a.slug ||
           scheduleAgent === a.id),
     ) ?? null
+  useReadOnOpen(
+    simpleList ? openAgent?.id : undefined,
+    openAgent ? byAgent.get(openAgent.id) : undefined,
+    markRead,
+  )
   const close = () => {
     const from = search.open
     landingHeld.current = true
@@ -1198,6 +1225,7 @@ function AgentsRoute() {
       term={search.q ?? ''}
       onTerm={(q) => setSearch({ q: q || undefined })}
       menuFor={simpleMenuFor}
+      stateFor={(agent) => rowState(agent, byAgent.get(agent.id))}
       onRetry={() => void index.refetch()}
       onNew={startNew}
       onOpen={(agent) => {
@@ -1618,11 +1646,6 @@ function AgentsRoute() {
           create.reset()
         }}
         onCreate={(name) => create.mutate(name)}
-        onTemplates={() => {
-          setNaming(false)
-          create.reset()
-          openGallery()
-        }}
       />
       <NewAgentGallery
         open={picking}

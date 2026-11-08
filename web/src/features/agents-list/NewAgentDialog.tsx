@@ -8,17 +8,9 @@ export interface NewAgentDialogProps {
   problem: string | null
   onCancel: () => void
   onCreate: (name: string) => void
-  onTemplates: () => void
 }
 
-export function NewAgentDialog({
-  open,
-  busy,
-  problem,
-  onCancel,
-  onCreate,
-  onTemplates,
-}: NewAgentDialogProps) {
+export function NewAgentDialog({ open, busy, problem, onCancel, onCreate }: NewAgentDialogProps) {
   const nameId = useId()
   const hintId = useId()
   const [name, setName] = useState('')
@@ -39,9 +31,6 @@ export function NewAgentDialog({
         <>
           <Button variant="invisible" onClick={onCancel} disabled={busy}>
             Cancel
-          </Button>
-          <Button variant="secondary" onClick={onTemplates} disabled={busy}>
-            Start from a template
           </Button>
           <Button onClick={() => submit()} disabled={busy}>
             {busy ? 'Creating…' : 'Create'}

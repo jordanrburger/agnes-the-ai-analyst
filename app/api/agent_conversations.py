@@ -21,8 +21,8 @@ from app.chat.agent_conversations import (
 from app.chat.manager import get_current_chat_manager
 from app.instance_config import get_simple_agents_list_enabled
 from app.resource_types import ResourceType
-from src.personal_agent.provisioning import personal_agent_ids
 from src.agent_runnable import runnable_agent_ids
+from src.personal_agent.provisioning import personal_agent_ids
 from src.repositories import agent_conversation_repo, agents_repo
 from src.repositories.agent_conversations_pg import MainSummary
 from src.request_memo import request_memo_scope

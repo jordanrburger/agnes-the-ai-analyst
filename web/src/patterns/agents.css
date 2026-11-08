@@ -1796,3 +1796,13 @@
 :root[data-look='next'] .agents-topics__done {
   margin: 2px 0 0 var(--branch-inset);
 }
+
+.agents-simple__row {
+  display: contents;
+}
+
+.agents-simple__marks {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}

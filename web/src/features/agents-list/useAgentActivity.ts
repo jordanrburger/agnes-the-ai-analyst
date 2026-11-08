@@ -1,8 +1,14 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo } from 'react'
+import { useCallback, useEffect, useMemo } from 'react'
 import type { ApiClient } from '../../api/client'
 import { AGENT_CONVERSATIONS_UPDATED } from '../chat/railBridge'
-import { activityByAgent, type ActivityByAgent, type ConversationActivity } from './activity'
+import {
+  activityByAgent,
+  conversationsByAgent,
+  type ActivityByAgent,
+  type ConversationActivity,
+  type ConversationsByAgent,
+} from './activity'
 
 const ACTIVITY_KEY = ['agents-activity'] as const
 const REFRESH_MS = 30_000
@@ -11,7 +17,10 @@ const CONVERSATIONS_OFF: ReadonlySet<number> = new Set([409, 501])
 
 export interface AgentActivity {
   activity: ActivityByAgent
+  byAgent: ConversationsByAgent
   conversations: boolean | undefined
+  markRead: (agentId: string) => Promise<void>
+  markUnread: (agentId: string) => Promise<void>
 }
 
 interface ActivityRead {
@@ -55,6 +64,42 @@ export function useAgentActivity(api: ApiClient, enabled: boolean): AgentActivit
   }, [enabled, queryClient])
   const rows = query.data?.rows ?? NONE
   const activity = useMemo(() => activityByAgent(rows), [rows])
+  const byAgent = useMemo(() => conversationsByAgent(rows), [rows])
   const conversations = query.data?.ok ?? (query.isError ? true : undefined)
-  return { activity, conversations }
+  const settle = useCallback(
+    async (agentId: string, unread: boolean, response: Response) => {
+      if (!response.ok) throw new Error(`agent conversation: ${response.status}`)
+      queryClient.setQueryData<ActivityRead>(ACTIVITY_KEY, (prev) =>
+        prev
+          ? {
+              ...prev,
+              rows: prev.rows.map((row) => (row.agent_id === agentId ? { ...row, unread } : row)),
+            }
+          : prev,
+      )
+      document.dispatchEvent(new CustomEvent(AGENT_CONVERSATIONS_UPDATED))
+    },
+    [queryClient],
+  )
+  const markRead = useCallback(
+    async (agentId: string) => {
+      const seq = Math.max(0, byAgent.get(agentId)?.agent_post_seq ?? 0)
+      const { response } = await api.POST('/api/v1/agents/{agent_id}/conversation/read', {
+        params: { path: { agent_id: agentId } },
+        body: { seq },
+      })
+      await settle(agentId, false, response)
+    },
+    [api, byAgent, settle],
+  )
+  const markUnread = useCallback(
+    async (agentId: string) => {
+      const { response } = await api.POST('/api/v1/agents/{agent_id}/conversation/unread', {
+        params: { path: { agent_id: agentId } },
+      })
+      await settle(agentId, true, response)
+    },
+    [api, settle],
+  )
+  return { activity, byAgent, conversations, markRead, markUnread }
 }
