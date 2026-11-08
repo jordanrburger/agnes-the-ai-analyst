@@ -226,19 +226,22 @@ def _profile_apply(agent: dict[str, Any], value: dict[str, Any], ctx: Ctx) -> No
     save_execution_profile(str(agent["id"]), dict(value or {}), str(ctx.owner["id"]))
 
 
-def _raised(new: Any, old: Any) -> bool:
-    if new == old:
-        return False
-    return new is None or old is None or new > old
+def _raised(new: Any, old: Any, ceiling: float) -> bool:
+    effective_new = ceiling if new is None else new
+    effective_old = ceiling if old is None else old
+    return effective_new > effective_old
 
 
 def _profile_widens(new: Any, old: Any) -> bool:
+    from app.agent_execution_policy import get_execution_policy
+
     new, old = new or {}, old or {}
     if set(new.get("egress_allow") or []) - set(old.get("egress_allow") or []):
         return True
     if new.get("sandbox_template") != old.get("sandbox_template"):
         return True
-    return any(_raised(new.get(key), old.get(key)) for key in PROFILE_LIMITS)
+    policy = get_execution_policy()
+    return any(_raised(new.get(key), old.get(key), getattr(policy, f"{key}_ceiling")) for key in PROFILE_LIMITS)
 
 
 def _voice_read(agent: dict[str, Any]) -> dict[str, Any]:
