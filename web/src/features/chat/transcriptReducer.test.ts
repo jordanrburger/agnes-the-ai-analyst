@@ -631,6 +631,7 @@ describe('transcript reducer', () => {
     const sent = run([
       { type: 'send', clientMsgId: 'm1', text: 'revenue 2024?', at: 'now' },
       frame({ type: 'user_message_ack', client_msg_id: 'm1', message_id: 'p1', turn_id: 'a' }),
+      frame({ type: 'tool_call', tool_use_id: 't1', tool: 'query', args: {}, turn_id: 'a' }),
       frame({ type: 'token', text: 'Revenue in 2024 ', turn_id: 'a' }),
       { type: 'send', clientMsgId: 'm2', text: 'and 2025?', at: 'now' },
       frame({ type: 'user_message_ack', client_msg_id: 'm2', message_id: 'p2', turn_id: 'b' }),
@@ -645,11 +646,15 @@ describe('transcript reducer', () => {
       sent,
     )
     expect(waiting(taken)).toEqual([])
-    expect(messages(taken).map((m) => [m.role, m.parts])).toEqual([
-      ['user', [{ type: 'text', text: 'revenue 2024?' }]],
-      ['user', [{ type: 'text', text: 'and 2025?' }]],
-      ['assistant', [{ type: 'text', text: '2024: 10, 2025: 12' }]],
+    expect(messages(taken).map((m) => [m.role, m.parts.map((part) => part.type)])).toEqual([
+      ['user', ['text']],
+      ['user', ['text']],
+      ['assistant', ['tool', 'text']],
     ])
+    expect(messages(taken).at(-1)?.parts.at(-1)).toEqual({
+      type: 'text',
+      text: '2024: 10, 2025: 12',
+    })
     expect(waiting(run([frame({ type: 'done', turn_id: 'b' })], sent))).toEqual([])
     const otherViewer = run([
       frame({ type: 'tool_call', tool_use_id: 't1', tool: 'query', args: {}, turn_id: 'a' }),

@@ -443,19 +443,29 @@ const withoutText = (m: ChatMessage): ChatMessage | null => {
   return parts.length > 0 ? { ...m, parts } : null
 }
 
+const restartsFor = (turnIds: ReadonlySet<string>) => (m: ChatMessage) =>
+  m.role === 'assistant' &&
+  m.streaming === true &&
+  !(m.turnId !== undefined && turnIds.has(m.turnId))
+
 const restartOpenAnswer = (items: readonly TranscriptItem[], turnIds: ReadonlySet<string>) =>
-  mapMessages(
-    items,
-    (m) =>
-      m.role === 'assistant' &&
-      m.streaming === true &&
-      !(m.turnId !== undefined && turnIds.has(m.turnId)),
-    withoutText,
-  )
+  mapMessages(items, restartsFor(turnIds), withoutText)
+
+const openAnswerLast = (
+  items: readonly TranscriptItem[],
+  turnIds: ReadonlySet<string>,
+): TranscriptItem[] => {
+  const index = items
+    .map((item) => item.kind === 'message' && restartsFor(turnIds)(item.message))
+    .lastIndexOf(true)
+  const open = items[index]
+  if (index === -1 || index === items.length - 1 || !open) return [...items]
+  return [...items.slice(0, index), ...items.slice(index + 1), open]
+}
 
 const onFollowUpTaken = (state: TranscriptState, turnIds: readonly string[]): TranscriptState => {
   const taken = new Set(turnIds)
-  const items = takeWaiting(restartOpenAnswer(state.items, taken), taken)
+  const items = openAnswerLast(takeWaiting(restartOpenAnswer(state.items, taken), taken), taken)
   const changed =
     items.length !== state.items.length || items.some((item, i) => item !== state.items[i])
   return changed ? { ...state, items } : state
