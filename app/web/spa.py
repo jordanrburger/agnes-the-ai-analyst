@@ -2052,22 +2052,36 @@ def _instance_logo() -> dict[str, Any]:
     return {"has_logo": True} if get_instance_logo_svg() else {}
 
 
-def _listed_without_session(route: SpaRoute, request: Request | None) -> bool:
-    if route.admin:
+def _listed_for(
+    route: SpaRoute,
+    allowed: Mapping[str, bool],
+    user: dict[str, Any] | None,
+    request: Request | None,
+    memo: dict[str, bool],
+) -> bool:
+    if route.admin and not allowed.get(route.requires, False):
         return False
-    if route.guard in GUARDS:
-        return _flag(route.guard, GUARDS[route.guard])
-    if route.guard in REQUEST_GUARDS and request is not None:
-        return _flag(route.guard, lambda: REQUEST_GUARDS[route.guard](request, None))
+    guard = route.guard
+    if guard in GUARDS:
+        if guard not in memo:
+            memo[guard] = _flag(guard, GUARDS[guard])
+        return memo[guard]
+    if guard in REQUEST_GUARDS and request is not None:
+        if guard not in memo:
+            memo[guard] = _flag(guard, lambda: REQUEST_GUARDS[guard](request, user))
+        return memo[guard]
     return True
 
 
 def listed_routes(
     routes: list[SpaRoute], current: SpaRoute, user: dict[str, Any] | None, request: Request | None = None
 ) -> list[SpaRoute]:
-    if isinstance(user, dict):
+    signed_in = isinstance(user, dict)
+    allowed = {name: signed_in and _passes(dependency, user) for name, dependency in REQUIRES.items()}
+    if allowed.get("admin"):
         return routes
-    return [r for r in routes if r.path == current.path or _listed_without_session(r, request)]
+    memo: dict[str, bool] = {}
+    return [r for r in routes if r.path == current.path or _listed_for(r, allowed, user, request, memo)]
 
 
 def build_bootstrap(

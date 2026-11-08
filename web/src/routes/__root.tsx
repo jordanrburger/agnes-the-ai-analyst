@@ -82,6 +82,8 @@ function GatedPage() {
   const { bootstrap, embedded, gate } = Route.useRouteContext()
   const { pathname } = useLocation()
   if (bootstrap.error && pathname === bootstrap.route) return <ErrorState error={bootstrap.error} />
+  if (gate.state === 'forbidden' && !servedAsSpa(bootstrap.routes, pathname))
+    return <GateState gate={gate} />
   const off = bootstrap.feature_off
   const offHere = off && matchesTemplate(bootstrap.route, pathname)
   if (!offHere && !servedAsSpa(bootstrap.routes, pathname)) return <LegacyHandoff />

@@ -797,47 +797,28 @@ def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
         "csrf_token": "tok",
         "instance": {"name": "Acme Analyst", "brand": "Agnes", "brand_short": "Agnes", "support": []},
         "route": "/me",
-        "routes": [
-            {
-                "path": "/admin/widgets",
-                "spa": True,
-                "stylesheets": [spa.static_url("css/icon_btn.css")],
-                "requires": "admin",
-            },
-            {"path": "/admin/gated", "spa": True, "guard": "always_off", "requires": "admin"},
-            {"path": "/me", "spa": True},
-            {"path": "/admin/still-jinja", "spa": False, "requires": "admin"},
-            {
-                "path": "/admin/things/{thing_id}",
-                "spa": True,
-                "literal_siblings": [],
-                "entity": "always_exists",
-                "requires": "admin",
-            },
-            {
-                "path": "/admin/other-things/{thing_id}",
-                "spa": True,
-                "literal_siblings": [],
-                "entity": "never_exists",
-                "requires": "admin",
-            },
-        ],
+        "routes": [{"path": "/me", "spa": True}],
         "flags": {"guards": {}},
     }
 
 
-def test_bootstrap_hides_admin_and_switched_off_routes_from_a_visitor_who_is_not_signed_in(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_bootstrap_lists_only_the_routes_the_caller_can_open(monkeypatch: pytest.MonkeyPatch) -> None:
     from types import SimpleNamespace
 
     from starlette.requests import Request
 
+    def admin_only(user: dict, conn: object) -> dict:
+        if not user["is_admin"]:
+            raise HTTPException(status_code=403, detail="Admin access required")
+        return user
+
     monkeypatch.setattr(spa, "client_flags", lambda request, user: {"guards": {}})
     monkeypatch.setattr(spa, "GUARDS", {"always_off": lambda: False})
     monkeypatch.setattr(spa, "REQUEST_GUARDS", {"seat": lambda request, user: user is not None})
+    monkeypatch.setattr(spa, "REQUIRES", {"admin": admin_only})
     seated = spa.SpaRoute(path="/seat", spa=True, title="Seat", chrome="app", admin=False, guard="seat")
-    routes = [*ROUTES, seated]
+    off = spa.SpaRoute(path="/off", spa=True, title="Off", chrome="app", admin=False, guard="always_off")
+    routes = [*ROUTES, seated, off]
     request = Request(
         {
             "type": "http",
@@ -854,8 +835,8 @@ def test_bootstrap_hides_admin_and_switched_off_routes_from_a_visitor_who_is_not
         return [r["path"] for r in data["routes"]]
 
     assert listed(None) == ["/me"]
-    assert listed(None, ROUTES[1]) == ["/admin/gated", "/me"]
-    assert listed(PLAIN_USER) == [r.path for r in routes]
+    assert listed(PLAIN_USER) == ["/me", "/seat"]
+    assert listed(PLAIN_USER, ROUTES[1]) == ["/admin/gated", "/me", "/seat"]
     assert listed(ADMIN_USER) == [r.path for r in routes]
 
 
@@ -1016,18 +997,20 @@ def test_literal_siblings_lists_only_literal_get_paths_the_template_matches() ->
 
 def test_build_bootstrap_carries_literal_siblings_for_a_param_route(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(spa, "get_instance_name", lambda: "Acme Analyst")
+    monkeypatch.setattr(spa, "REQUIRES", {"admin": lambda user, conn: user})
     data = spa.build_bootstrap(
-        PLAIN_USER, "tok", ROUTES[2], list(ROUTES), {"/admin/things/{thing_id}": ["/admin/things/new"]}
+        ADMIN_USER, "tok", ROUTES[2], list(ROUTES), {"/admin/things/{thing_id}": ["/admin/things/new"]}
     )
     by_path = {r["path"]: r for r in data["routes"]}
     assert by_path["/admin/things/{thing_id}"]["literal_siblings"] == ["/admin/things/new"]
     assert "literal_siblings" not in by_path["/me"]
 
 
-def test_route_entry_carries_section_tabs_only_when_opted_in() -> None:
+def test_route_entry_carries_section_tabs_only_when_opted_in(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(spa, "REQUIRES", {"admin": lambda user, conn: user})
     index = spa.SpaRoute(path="/admin/data-packages", spa=True, section_tabs=True)
     detail = spa.SpaRoute(path="/admin/data-packages/{package_id}", spa=True, entity="data_package")
-    boot = spa.build_bootstrap(PLAIN_USER, "tok", index, [index, detail])
+    boot = spa.build_bootstrap(ADMIN_USER, "tok", index, [index, detail])
     by_path = {r["path"]: r for r in boot["routes"]}
     tabs = by_path["/admin/data-packages"]["section_tabs"]
     assert [t["label"] for t in tabs] == ["Sources", "Tables", "Data packages", "Semantic sources"]
@@ -1036,11 +1019,12 @@ def test_route_entry_carries_section_tabs_only_when_opted_in() -> None:
     assert "section_tabs" not in by_path["/admin/data-packages/{package_id}"]
 
 
-def test_route_entry_carries_its_stylesheets_so_a_hosted_page_can_load_them() -> None:
+def test_route_entry_carries_its_stylesheets_so_a_hosted_page_can_load_them(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(spa, "REQUIRES", {"admin": lambda user, conn: user})
     styled = spa.SpaRoute(path="/admin/store/lint", spa=True, stylesheets=("css/admin_store_lint.css",))
     plain = spa.SpaRoute(path="/inbox", spa=True)
     off = spa.SpaRoute(path="/admin/old", spa=False, stylesheets=("css/admin_store_lint.css",))
-    boot = spa.build_bootstrap(PLAIN_USER, "tok", plain, [styled, plain, off])
+    boot = spa.build_bootstrap(ADMIN_USER, "tok", plain, [styled, plain, off])
     by_path = {r["path"]: r for r in boot["routes"]}
     assert len(by_path["/admin/store/lint"]["stylesheets"]) == 1
     assert by_path["/admin/store/lint"]["stylesheets"][0].startswith("/static/css/admin_store_lint.css")
@@ -1049,7 +1033,7 @@ def test_route_entry_carries_its_stylesheets_so_a_hosted_page_can_load_them() ->
 
 
 def test_route_entry_marks_an_app_screen_so_the_inbox_keeps_it_out_of_its_pane() -> None:
-    screen = spa.SpaRoute(path="/agents", spa=True, app_screen=True)
+    screen = spa.SpaRoute(path="/agents", spa=True, app_screen=True, admin=False)
     plain = spa.SpaRoute(path="/inbox", spa=True)
     boot = spa.build_bootstrap(PLAIN_USER, "tok", plain, [screen, plain])
     by_path = {r["path"]: r for r in boot["routes"]}
@@ -1584,7 +1568,7 @@ def test_route_entry_carries_the_resolved_detail_back(
     from app.web import route_helpers
 
     monkeypatch.setattr(route_helpers, "get_named_browse_destinations_enabled", lambda: named)
-    detail = spa.SpaRoute(path="/catalog/p/{slug}", spa=False, detail_back="data_package")
+    detail = spa.SpaRoute(path="/catalog/p/{slug}", spa=False, detail_back="data_package", admin=False)
     plain = spa.SpaRoute(path="/me", spa=True)
     by_path = {e["path"]: e for e in spa.build_bootstrap(PLAIN_USER, "tok", plain, [detail, plain])["routes"]}
     assert by_path["/catalog/p/{slug}"]["detail_back"] == expected
