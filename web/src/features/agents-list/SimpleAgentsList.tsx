@@ -112,6 +112,7 @@ export function SimpleAgentsList({
             brand={brand}
             open={agnes.id === openId}
             unread={stateFor(agnes).unread}
+            menu={menuFor(agnes)}
             onOpen={onOpen}
           />
         ) : null}

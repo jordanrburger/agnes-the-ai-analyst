@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import type { ConversationActivity } from './activity'
+import { mainUnread, type ConversationActivity } from './activity'
 
 interface Seen {
   agentId: string
@@ -13,7 +13,7 @@ export function useReadOnOpen(
 ) {
   const seen = useRef<Seen | null>(null)
   const seq = conversation?.agent_post_seq ?? 0
-  const unread = conversation?.unread === true
+  const unread = mainUnread(conversation)
   const known = conversation !== undefined
   useEffect(() => {
     if (!openId || !known) {

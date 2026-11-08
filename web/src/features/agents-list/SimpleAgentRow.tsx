@@ -1,4 +1,4 @@
-import { useState, type MouseEvent } from 'react'
+import type { MouseEvent } from 'react'
 import { AgentRenameField } from './AgentRenameField'
 import { OverflowMenu, type OverflowMenuItem } from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
@@ -7,6 +7,7 @@ import { StatusMark } from '../../patterns/StatusMark'
 import { agentListHref } from './AgentRow'
 import type { RowState } from './activity'
 import { agentDisplayName, agentStatus, faceState, type AgentIndexRow } from './model'
+import { useRowMenu } from './useRowMenu'
 
 const plainClick = (e: MouseEvent) =>
   !(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0)
@@ -34,19 +35,12 @@ export function SimpleAgentRow({
   onRename,
   onRenameDone,
 }: SimpleAgentRowProps) {
-  const [menuOpen, setMenuOpen] = useState(false)
+  const rowMenu = useRowMenu(menu)
   if (renaming)
     return (
       <AgentRenameField agent={agent} brand={brand} onRename={onRename} onDone={onRenameDone} />
     )
   const name = agentDisplayName(agent, brand)
-  const items = menu.map((item) => ({
-    ...item,
-    onSelect: () => {
-      setMenuOpen(false)
-      item.onSelect?.()
-    },
-  }))
   return (
     <ListRow
       href={agentListHref(agent.id)}
@@ -70,21 +64,17 @@ export function SimpleAgentRow({
         ) : undefined
       }
       action={
-        items.length > 0 ? (
+        rowMenu.items.length > 0 ? (
           <OverflowMenu
             label={`More for ${name}`}
-            items={items}
-            open={menuOpen}
-            onOpenChange={setMenuOpen}
+            items={rowMenu.items}
+            open={rowMenu.open}
+            onOpenChange={rowMenu.setOpen}
           />
         ) : undefined
       }
       actionReveal="hover"
-      onContextMenu={(e) => {
-        if (items.length === 0) return
-        e.preventDefault()
-        setMenuOpen(true)
-      }}
+      onContextMenu={rowMenu.onContextMenu}
       onClick={(e: MouseEvent<HTMLAnchorElement>) => {
         if (!plainClick(e)) return
         e.preventDefault()
