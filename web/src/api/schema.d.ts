@@ -29272,6 +29272,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/teams/bind": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bind Teams
+         * @description Link the Teams account that asked for this binding link to the signed-in Agnes account.
+         */
+        post: operations["bind_teams_api_teams_bind_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/teams/bind/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Teams Bind
+         * @description Show which Teams account a binding link from the Teams bot would link, without linking it.
+         */
+        post: operations["preview_teams_bind_api_teams_bind_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/telegram/status": {
         parameters: {
             query?: never;
@@ -79848,6 +79888,29 @@ export interface components {
              * Format: date-time
              */
             until: string;
+        };
+        /** TeamsBindBody */
+        TeamsBindBody: {
+            /** Code */
+            code: string;
+        };
+        /**
+         * TeamsBindPreview
+         * @description The Teams account a binding link would link to the signed-in Agnes account.
+         */
+        TeamsBindPreview: {
+            /** Display Name */
+            display_name: string | null;
+        };
+        /**
+         * TeamsBindResult
+         * @description The Teams account now linked to the signed-in Agnes account.
+         */
+        TeamsBindResult: {
+            /** Display Name */
+            display_name: string | null;
+            /** Ok */
+            ok: boolean;
         };
         /** TeamsSecretBody */
         TeamsSecretBody: {
@@ -146459,6 +146522,104 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TriggerSyncResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    bind_teams_api_teams_bind_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TeamsBindBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamsBindResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_teams_bind_api_teams_bind_preview_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TeamsBindBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamsBindPreview"];
                 };
             };
             /** @description Not authenticated */

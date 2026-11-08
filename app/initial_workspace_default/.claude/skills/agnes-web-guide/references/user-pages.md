@@ -298,3 +298,9 @@ user sees there, and when to send them.
   docs show <slug>`) before answering from it, and link the page.
 - `/documentation/api` — the REST API guide; interactive Swagger lives at
   `/docs` and the reference at `/redoc`.
+- `/teams/bind` — confirms linking the user's Microsoft Teams account to
+  their account here, from the one-time link the Teams bot sends in a Teams
+  chat: it names the Teams account and links it on "Link my Teams account".
+  A link works once and for 10 minutes; for a used or expired one, send the
+  user back to the Teams chat for a new link. Exists only where the Teams bot
+  is turned on.

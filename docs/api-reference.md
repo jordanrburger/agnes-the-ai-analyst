@@ -11002,6 +11002,29 @@ No authentication required; a signed-out caller gets `script: null`.
 - /api/slack/events
 - /api/slack/interactivity
 
+### `/api/teams` — Microsoft Teams bot
+
+Behind the `teams_bot` switch: while it is off every route answers 404
+`{"kind": "teams_bot_disabled"}`. Postgres app-state only; a DuckDB-backed
+instance answers 501 `requires_postgres_backend`.
+
+`POST /api/teams/bind/preview` with `{"code": "..."}` shows which Teams account
+the binding link the bot sent in a Teams chat would link (`{display_name}`)
+without linking it; `POST /api/teams/bind` with the same body links that Teams
+account to the
+signed-in caller and answers 201 `{ok, display_name}`. Both answer 400
+`invalid_or_expired_code` for an unknown, used or expired code (a code works
+once, for 10 minutes). Linking a Teams account that was linked to someone
+else moves it, and the caller's previous Teams account is unlinked. A signed-in
+person in the browser (a token is refused with 403
+`interactive_session_required`); audit actions `teams.bind_code.read` and `teams.bind`. The
+browser page is `/teams/bind`; there is no CLI or MCP surface, because the
+code only reaches a person through the Teams chat and is confirmed in the
+browser.
+
+- /api/teams/bind
+- /api/teams/bind/preview
+
 ### `/api/source-credentials` — Your own source accounts
 
 When a source reads with each person's own credential (a BigQuery connection
