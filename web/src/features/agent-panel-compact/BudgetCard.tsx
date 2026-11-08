@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { ApiError } from '../../api/errors'
 import type { CompactPanelApi } from './api'
 import { CardFailed } from './CardFailed'
-import { budgetFigures, REFRESH_MS } from './model'
+import { budgetFigures, budgetLabel, REFRESH_MS, spendableBudgets } from './model'
 import { PanelCard } from './PanelCard'
 
 const walletAbsent = (error: unknown) =>
@@ -13,6 +13,7 @@ export function BudgetCard({ api, agentId }: { api: CompactPanelApi; agentId: st
   const budgets = useQuery({
     queryKey: ['agent-panel-budgets', agentId],
     queryFn: () => api.budgets(agentId),
+    select: (rows) => spendableBudgets(rows, Date.now()),
     refetchInterval: REFRESH_MS,
     retry: false,
   })
@@ -34,7 +35,7 @@ export function BudgetCard({ api, agentId }: { api: CompactPanelApi; agentId: st
           const figures = budgetFigures(budget)
           return (
             <li key={budget.id} title={budget.task}>
-              <UsageBar value={figures.spentShare} label={figures.label} />
+              <UsageBar value={figures.spentShare} label={budgetLabel(figures)} />
             </li>
           )
         })}

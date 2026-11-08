@@ -5,13 +5,11 @@ const RULES = 'You answer questions about revenue from the Sales data.'
 const CHECK = 'Before acting, check with me: before any write, send or delete.'
 
 describe('textChanges', () => {
-  it('shows only the added paragraph, with the unchanged text folded', () => {
+  it('shows only the added paragraph, with the unchanged text left out', () => {
     const before = `${RULES}\n\n${CHECK}`
     const after = `${RULES}\n\nAlways round revenue to whole dollars.\n\n${CHECK}`
     expect(textChanges(before, after)).toEqual([
-      { kind: 'gap' },
       { kind: 'added', text: 'Always round revenue to whole dollars.' },
-      { kind: 'gap' },
     ])
   })
 
@@ -22,7 +20,6 @@ describe('textChanges', () => {
       `${RULES}\n\n${rule.replace('one or two lines', 'exactly one line')}`,
     )
     expect(pieces).toEqual([
-      { kind: 'gap' },
       {
         kind: 'edited',
         parts: [
