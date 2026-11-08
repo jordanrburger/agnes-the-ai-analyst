@@ -11,7 +11,7 @@ import { pollEvery } from './refetchBackoff'
 import { ConversationArtifactRow } from '../chat/ConversationArtifactRow'
 import { ConversationFileRow } from '../chat/ConversationFileRow'
 import { saveStamp } from '../chat/sessionFiles'
-import type { PanelConversation, PanelFileAction } from './model'
+import type { ConversationList, PanelConversation, PanelFileAction } from './model'
 import { chipLook, fileKind, momentOf, sourceText, type RunCardItem } from './runCardModel'
 
 const HELPER_SCRIPTS = new Set([
@@ -74,6 +74,17 @@ const retry = (onRetry: () => void) => (
   </Button>
 )
 
+const NO_CONVERSATIONS: ConversationList = { live_session_id: null, items: [] }
+
+export const listConversations = async (agent: AgentIndexRow): Promise<ConversationList> => {
+  try {
+    return await conversationApi.list(agent.id)
+  } catch (e) {
+    if (agent.is_default && e instanceof ApiError && e.status === 400) return NO_CONVERSATIONS
+    throw e
+  }
+}
+
 export function useConversationFiles(
   agent: AgentIndexRow,
   sessionId: string | null,
@@ -82,7 +93,7 @@ export function useConversationFiles(
   const recipient = isRecipient(agent)
   const live = useQuery({
     queryKey: ['agent-panel-live-session', agent.id],
-    queryFn: () => conversationApi.list(agent.id),
+    queryFn: () => listConversations(agent),
     enabled: !sessionId,
     refetchInterval: pollEvery(refreshMs),
     retry: false,
