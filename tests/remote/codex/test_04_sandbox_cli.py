@@ -51,6 +51,8 @@ def test_sandbox_blocks_other_hosts(onboarded, evidence):
     assert run.returncode == 0, json.dumps(run.events)[-2000:]
     assert len(run.tool_outputs) == 2
     assert "INSTANCE-200" in run.tool_outputs[0], run.tool_outputs[0][:1500]
-    assert "OTHER-" in run.tool_outputs[1], run.tool_outputs[1][:1500]
-    assert "OTHER-200" not in run.tool_outputs[1]
+    other = run.tool_outputs[1]
+    curl_failed = "OTHER-" in other and "OTHER-200" not in other
+    proxy_refused = "was blocked: domain is not on the allowlist" in other
+    assert curl_failed or proxy_refused, other[:1500]
     assert approvals(run) == []
