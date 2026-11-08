@@ -10,6 +10,8 @@ import gzip
 import json
 from contextlib import contextmanager
 
+import pytest
+
 from cli.commands.push import push_app
 from cli.lib.content_export import write_policy
 from cli.lib.private_list import add_private
@@ -768,13 +770,12 @@ def test_push_scans_worktree_sessions_and_accepts_them_as_transcripts(tmp_path, 
     assert set(read_uploaded(workspace)) == {"own-sid", "side-sid"}
 
 
-def test_push_waits_for_a_held_lock_and_then_uploads(tmp_path, monkeypatch):
+@pytest.mark.parametrize("scoped", [True, False], ids=["one-transcript", "whole-client"])
+def test_push_waits_for_a_held_lock_and_then_uploads(tmp_path, monkeypatch, scoped):
     import threading
-    import time
 
     from filelock import FileLock
 
-    import cli.commands.push as push_module
     from cli.lib.push_lock import lock_path
     from cli.lib.session_paths import session_dir
 
@@ -785,28 +786,31 @@ def test_push_waits_for_a_held_lock_and_then_uploads(tmp_path, monkeypatch):
     calls = _record_uploads(monkeypatch)
     monkeypatch.setattr("cli.commands.push._PUSH_LOCK_WAIT_S", 10.0)
     ended = _make_jsonl(_folder(session_dir(workspace)), "second-sid.jsonl")
+    _stub_sessions(monkeypatch, [ended])
     held = threading.Event()
-    attempted = threading.Event()
-    real_acquire = push_module.acquire_or_skip
+    contended = threading.Event()
 
-    def _observed(*args, **kwargs):
-        attempted.set()
-        return real_acquire(*args, **kwargs)
+    class _ReportsContention(FileLock):
+        def _acquire(self) -> None:
+            super()._acquire()
+            if not self.is_locked:
+                contended.set()
 
-    monkeypatch.setattr("cli.commands.push.acquire_or_skip", _observed)
+    monkeypatch.setattr("cli.lib.push_lock.FileLock", _ReportsContention)
 
-    def _hold_until_push_tries():
+    def _hold_until_contended():
         with FileLock(str(lock_path(workspace))):
             held.set()
-            attempted.wait(10)
-            time.sleep(0.3)
+            contended.wait(10)
 
-    holder = threading.Thread(target=_hold_until_push_tries)
+    holder = threading.Thread(target=_hold_until_contended)
     holder.start()
     assert held.wait(10)
+    args = ["--quiet", "--transcript", str(ended)] if scoped else ["--quiet"]
     try:
-        result = runner.invoke(push_app, ["--quiet", "--transcript", str(ended)])
+        result = runner.invoke(push_app, args)
     finally:
+        contended.set()
         holder.join()
 
     assert result.exit_code == 0
