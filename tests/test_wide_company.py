@@ -9,7 +9,7 @@ import pytest
 import yaml
 
 from scripts.eval.company_build import BuildRequest, _collection_files, build_company
-from scripts.eval.extraction_score import score_extraction
+from scripts.eval.extraction_score import _value_matches, score_extraction
 from scripts.eval.lock import load_lock, write_lock
 from scripts.eval.wide_company.check import WideCompanyProblem, run_checks
 from scripts.eval.wide_company.generate import write_fixture
@@ -148,3 +148,19 @@ def _node(node_id: str, value: str, quote: str = "") -> dict[str, Any]:
 )
 def test_scorer_reads_this_fixtures_facts(row: dict[str, Any], found: bool) -> None:
     assert score_extraction([COST_FACT], [row])["facts_found"] == int(found)
+
+
+@pytest.mark.parametrize(
+    ("form", "value", "found"),
+    [
+        ("Tier 3", "3", True),
+        ("Tier 3", "tier 3", True),
+        ("Tier 3", "2", False),
+        ("Tier 3", "33", False),
+        ("Q3 2024", "3", False),
+        ("$3,000", "3", False),
+        ("3 days", "3", False),
+    ],
+)
+def test_a_bare_number_matches_only_one_word_and_that_number(form: str, value: str, found: bool) -> None:
+    assert _value_matches({"value": form, "value_forms": [form], "object_name": form}, value) is found
