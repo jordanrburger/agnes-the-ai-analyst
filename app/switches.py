@@ -830,7 +830,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="mcp_skill_read",
         purpose="rollout",
-        issue=1,
+        issue=6910,
         introduced="2026-11-08",
         config_keys=("features", "mcp_skill_read"),
         env_var="",
