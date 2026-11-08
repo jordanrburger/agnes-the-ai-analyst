@@ -777,6 +777,7 @@ from app.api.admin_source_connections import router as source_connections_admin_
 from app.api.admin_source_discovery import router as source_discovery_admin_router
 from app.api.admin_sso import router as admin_sso_router
 from app.api.admin_support_secrets import router as admin_support_secrets_router
+from app.api.admin_teams_secrets import router as admin_teams_secrets_router
 from app.api.admin_telemetry_health import router as admin_telemetry_health_router
 from app.api.admin_telemetry_ingest import router as admin_telemetry_ingest_router
 from app.api.admin_upgrade_freeze import router as admin_upgrade_freeze_router
@@ -1010,6 +1011,7 @@ from app.api.share_requests_admin import router as share_requests_admin_router  
 from app.api.sharepoint_webhooks import router as sharepoint_webhooks_router
 from app.api.sharing import router as sharing_router
 from app.api.slack import router as slack_router
+from app.api.teams import router as teams_router
 from app.api.source_credentials import router as source_credentials_router
 from app.api.stack import router as stack_router
 from app.api.stack_views import router as stack_views_router
@@ -4070,6 +4072,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_data_apps_router)
     app.include_router(admin_ai_key_router)
     app.include_router(admin_voice_secrets_router)
+    app.include_router(admin_teams_secrets_router)
     app.include_router(admin_search_key_router)
     app.include_router(admin_push_secrets_router)
     app.include_router(me_phone_numbers_router)
@@ -4299,6 +4302,7 @@ def create_app() -> FastAPI:
     app.include_router(chat_citation_router)
     app.include_router(chat_copresence_router)
     app.include_router(slack_router)
+    app.include_router(teams_router)
     app.include_router(admin_chat_router)
     app.include_router(notifications_ws_router)
     app.include_router(notifications_inbox_router)

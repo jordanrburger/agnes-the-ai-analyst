@@ -14,11 +14,13 @@ export function AgnesRow({
   agent,
   brand,
   open,
+  unread,
   onOpen,
 }: {
   agent: AgentIndexRow
   brand: string
   open: boolean
+  unread: boolean
   onOpen: (agent: AgentIndexRow) => void
 }) {
   const mark = needsYouMark(agent)
@@ -28,6 +30,8 @@ export function AgnesRow({
         href={agentListHref(agent.id)}
         size="hero"
         selected={open}
+        strong={unread}
+        aria-label={unread ? `${brand}, unread messages` : undefined}
         data-agent-row={agent.id}
         mark={
           <span className="agents-simple__agnes-face">
@@ -44,7 +48,14 @@ export function AgnesRow({
         }
         title={brand}
         sub="Your default agent"
-        trailing={mark ? <StatusMark tone={mark.tone} label={mark.label} compact /> : undefined}
+        trailing={
+          mark || unread ? (
+            <span className="agents-simple__marks">
+              {mark ? <StatusMark tone={mark.tone} label={mark.label} compact /> : null}
+              {unread ? <StatusMark tone="found" label="Unread" bare /> : null}
+            </span>
+          ) : undefined
+        }
         onClick={(e: MouseEvent<HTMLAnchorElement>) => {
           if (!plainClick(e)) return
           e.preventDefault()

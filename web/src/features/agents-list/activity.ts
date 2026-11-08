@@ -3,23 +3,56 @@ import { agentDisplayName, agentProblem, type AgentIndexRow } from './model'
 export interface ConversationActivity {
   agent_id: string
   session_id?: string
-  last_message_at?: string | null
+  last_inbound_at?: string | null
+  last_message_preview?: string | null
+  last_message_role?: 'user' | 'assistant' | null
+  unread?: boolean
+  agent_post_seq?: number
+  read_seq?: number
+}
+
+export interface FinishedRun {
+  status: string
+  finished_at?: string | null
 }
 
 export type ActivityByAgent = ReadonlyMap<string, string>
+export type ConversationsByAgent = ReadonlyMap<string, ConversationActivity>
 export type MainSessionByAgent = ReadonlyMap<string, string>
+
+const FINISHED_RUNS: ReadonlySet<string> = new Set([
+  'succeeded',
+  'failed',
+  'needs_attention',
+  'cancelled',
+  'expired',
+])
 
 const stamp = (value: string | null | undefined) => {
   const at = value ? Date.parse(value) : Number.NaN
   return Number.isNaN(at) ? 0 : at
 }
 
+export const conversationsByAgent = (rows: readonly ConversationActivity[]): ConversationsByAgent =>
+  new Map(rows.map((row) => [row.agent_id, row]))
+
 export const activityByAgent = (rows: readonly ConversationActivity[]): ActivityByAgent =>
   new Map(
     rows
-      .filter((row) => Boolean(row.last_message_at))
-      .map((row) => [row.agent_id, row.last_message_at ?? '']),
+      .filter((row) => Boolean(row.last_inbound_at))
+      .map((row) => [row.agent_id, row.last_inbound_at ?? '']),
   )
+
+export const finishedRunActivity = (
+  runsByAgent: ReadonlyMap<string, readonly (FinishedRun | null | undefined)[]>,
+): ActivityByAgent => {
+  const out = new Map<string, string>()
+  for (const [agentId, runs] of runsByAgent)
+    for (const run of runs)
+      if (run?.finished_at && FINISHED_RUNS.has(run.status))
+        if (stamp(run.finished_at) > stamp(out.get(agentId))) out.set(agentId, run.finished_at)
+  return out
+}
 
 export const mainSessionByAgent = (rows: readonly ConversationActivity[]): MainSessionByAgent =>
   new Map(rows.flatMap((row) => (row.session_id ? [[row.agent_id, row.session_id] as const] : [])))
@@ -43,7 +76,7 @@ export const latestActivity = (...sources: ActivityByAgent[]): ActivityByAgent =
 }
 
 export const lastActivity = (agent: AgentIndexRow, activity: ActivityByAgent): number =>
-  Math.max(stamp(activity.get(agent.id)), stamp(agent.updated_at))
+  stamp(activity.get(agent.id))
 
 export function byRecentActivity(
   agents: readonly AgentIndexRow[],
@@ -67,3 +100,21 @@ export const simpleListOrder = (
 ): AgentIndexRow[] => [...(agnes ? [agnes] : []), ...byRecentActivity(agents, activity, brand)]
 
 export const needsYouMark = agentProblem
+
+export interface RowState {
+  unread: boolean
+  needsYou: ReturnType<typeof agentProblem>
+  preview: string | null
+}
+
+export const rowState = (
+  agent: AgentIndexRow,
+  conversation: ConversationActivity | undefined,
+): RowState => {
+  const text = conversation?.last_message_preview?.trim()
+  return {
+    unread: conversation?.unread === true,
+    needsYou: needsYouMark(agent),
+    preview: text ? (conversation?.last_message_role === 'user' ? `You: ${text}` : text) : null,
+  }
+}

@@ -95,6 +95,14 @@ MESSAGES = {
     "change_not_applied": "Only an applied change can be undone.",
     "changed_since": "The agent's settings changed after this, so nothing was changed. Ask again.",
     "change_in_progress": "This change is being applied right now. Try again in a moment.",
+    "change_not_undoable": "A copy, a template or a deleted agent cannot be undone.",
+    "human_turn_required": "Only you can do this, in your own chat with the agent.",
+    "undo_on_card": "Going back would widen what the agent may do, so undo it on the change's card.",
+    "setting_not_available": "This setting cannot be changed from here.",
+    "mcp_source_not_found": "That connection does not exist.",
+    "trigger_not_found": "That trigger does not exist.",
+    "unknown_git_host": "Agnes cannot store a token for that Git host.",
+    "unknown_secret_kind": "Agnes cannot store that kind of secret.",
 }
 
 
@@ -138,6 +146,7 @@ class AgentSettingsPatch(BaseModel):
     sharing: list[str] | None = Field(default=None, max_length=100)
     spending: SpendingPatch | None = None
     triggers: dict[str, TriggerPatch | None] | None = None
+    token_budget_monthly: int | None = Field(default=None, ge=0)
     my_approval_level: str | None = None
     lifecycle: Literal["duplicate", "save_as_template", "delete"] | None = None
     template_name: str | None = Field(default=None, max_length=200)

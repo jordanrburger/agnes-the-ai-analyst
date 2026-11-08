@@ -50,6 +50,7 @@ from cli.commands.admin_sso import admin_sso_app
 from cli.commands.admin_store import admin_store_app
 from cli.commands.admin_super_admin import super_admin_app as admin_super_admin_app
 from cli.commands.admin_support import admin_support_secret_app
+from cli.commands.admin_teams import admin_teams_secret_app
 from cli.commands.admin_ui_preview import admin_ui_preview_app
 from cli.commands.admin_usage import app as admin_usage_app
 from cli.commands.admin_user_memory import admin_user_app
@@ -260,6 +261,12 @@ admin_app.add_typer(
     admin_search_key_app,
     name="search-key",
     help="Set the API key for the artifact search models.\n\nWrite-only; the value is kept in the server's vault.",
+    rich_help_panel=_SECTION_INSTANCE,
+)
+admin_app.add_typer(
+    admin_teams_secret_app,
+    name="teams-secret",
+    help="Set the Microsoft Teams bot's app password.\n\nWrite-only; the value is kept in the server's vault.",
     rich_help_panel=_SECTION_INSTANCE,
 )
 admin_app.add_typer(

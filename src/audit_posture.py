@@ -394,6 +394,8 @@ POSTURE: dict[str, str] = {
     "PUT /api/admin/search/api-key": "search.api_key.set",
     "DELETE /api/admin/search/api-key": "search.api_key.clear",
     "PUT /api/admin/voice-secrets/{name}": "voice.secret.set",
+    "DELETE /api/admin/teams-secrets/{name}": "teams.secret.clear",
+    "PUT /api/admin/teams-secrets/{name}": "teams.secret.set",
     "POST /api/me/phone-numbers": "phone.enrolment.start",
     "POST /api/me/phone-numbers/{challenge_id}/verify": "phone.enrolment.verify",
     "DELETE /api/me/phone-numbers/{number_id}": "phone.number.delete",
@@ -521,6 +523,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/v1/agents/{agent_id}/contacts/{email}": "agent.contact.add",
     "DELETE /api/v1/agents/{agent_id}/contacts/{email}": "agent.contact.remove",
     "POST /api/v1/agents/{agent_id}/conversation/read": "exempt:noise",
+    "POST /api/v1/agents/{agent_id}/conversation/unread": "exempt:noise",
     "POST /api/v1/agents/{agent_id}/topics": "agent.topic.create",
     "PATCH /api/v1/agent-threads/{session_id}": "agent.topic.update",
     "POST /api/v1/agent-threads/{session_id}/read": "exempt:noise",
@@ -1050,6 +1053,8 @@ POSTURE: dict[str, str] = {
     "POST /api/sharing/{resource_type}/{resource_id}/declines/seen": "share_request.acknowledged",
     # -- app.api.slack ---------------------------------------------------------
     "POST /api/slack/bind": "slack.bind",
+    "POST /api/teams/bind": "teams.bind",
+    "POST /api/teams/bind/preview": "teams.bind_code.read",
     "POST /api/slack/commands": "slack.command_received",
     "POST /api/slack/events": "slack.event_received",
     "POST /api/slack/interactivity": "slack_share",
@@ -1771,6 +1776,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.admin_support_secrets --
     "GET /api/admin/support-secrets": "support.secret.read",
     "GET /api/admin/voice-secrets": "voice.secret.read",
+    "GET /api/admin/teams-secrets": "teams.secret.read",
     "GET /api/admin/search/api-key": "search.api_key.read",
     "GET /api/admin/push-secrets": "push.secret.read",
     "GET /api/v1/me/push-devices": "exempt:self",
@@ -2446,6 +2452,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v2/catalog": "catalog.list",
     # -- app.api.v2_marketplace --
     "GET /api/v2/marketplace/skills": "exempt:ui_support",
+    "GET /api/v2/marketplace/skill": "marketplace.skill.read",
     # -- app.api.v2_sample --
     "GET /api/v2/sample/{table_id}": "catalog.sample",
     # -- app.api.v2_schema --
@@ -2735,6 +2742,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /setup-advanced": "exempt:ui_support",
     "GET /skills": "exempt:ui_support",
     "GET /slack/bind": "exempt:ui_support",
+    "GET /teams/bind": "exempt:ui_support",
     "GET /stack": "exempt:ui_support",
     "GET /store/examples": "exempt:ui_support",
     "GET /store/new": "exempt:ui_support",
@@ -3006,6 +3014,7 @@ READ_POSTURE: dict[str, str] = {
 READ_SELF_AUDITING: frozenset[str] = frozenset(
     {
         "GET /api/me/knowledge-repository/search",
+        "GET /api/v2/marketplace/skill",
         "GET /api/me/knowledge-repository/files/{path:path}",
         "GET /api/me/knowledge-repository/links",
         "GET /api/v1/me/shared-knowledge",
@@ -3507,6 +3516,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "effective_access": "exempt:self",
     "skills": "exempt:ui_support",
     "chat_skills": "exempt:ui_support",
+    "skill_read": "marketplace.skill.read",
     # Desktop/web IA parity (spec 2026-09-15): proxies of GET /api/chat/
     # suggestions, GET /api/me and the Library routes -- same posture as the
     # route each one forwards to.

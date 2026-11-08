@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
   activityByAgent,
+  finishedRunActivity,
   latestActivity,
   mainSessionByAgent,
   needsYouMark,
   panelSessionFor,
+  rowState,
   simpleListOrder,
 } from './activity'
 import type { AgentIndexRow } from './model'
@@ -34,56 +36,100 @@ const agent = (id: string, over: Partial<AgentIndexRow> = {}): AgentIndexRow => 
 const ids = (rows: AgentIndexRow[]) => rows.map((a) => a.id)
 
 describe('simpleListOrder', () => {
-  const agnes = agent('agnes', { is_default: true, updated_at: '2026-01-01T00:00:00Z' })
-  const old = agent('old', { updated_at: '2026-11-01T00:00:00Z' })
-  const quiet = agent('quiet', { updated_at: '2026-11-03T00:00:00Z' })
-  const talked = agent('talked', { updated_at: '2026-10-01T00:00:00Z' })
+  const agnes = agent('agnes', { is_default: true })
+  const edited = agent('edited', { updated_at: '2026-11-07T12:00:00Z' })
+  const quiet = agent('quiet')
+  const talked = agent('talked')
 
-  it('puts Agnes first, then the most recently active agent', () => {
-    const activity = activityByAgent([
-      { agent_id: 'talked', last_message_at: '2026-11-05T00:00:00Z' },
-    ])
-    expect(ids(simpleListOrder(agnes, [old, quiet, talked], activity, 'Agnes'))).toEqual([
+  it('puts Agnes first, then the agent with the newest message or finished run', () => {
+    const activity = latestActivity(
+      activityByAgent([{ agent_id: 'talked', last_inbound_at: '2026-11-05T00:00:00Z' }]),
+      finishedRunActivity(
+        new Map([['quiet', [{ status: 'succeeded', finished_at: '2026-11-06T00:00:00Z' }]]]),
+      ),
+    )
+    expect(ids(simpleListOrder(agnes, [talked, edited, quiet], activity, 'Agnes'))).toEqual([
       'agnes',
-      'talked',
       'quiet',
-      'old',
+      'talked',
+      'edited',
     ])
   })
 
-  it('moves an agent that just received work up under Agnes', () => {
+  it('does not move an agent up when only its settings changed', () => {
+    const activity = activityByAgent([
+      { agent_id: 'talked', last_inbound_at: '2026-11-01T00:00:00Z' },
+    ])
+    expect(ids(simpleListOrder(agnes, [edited, talked], activity, 'Agnes'))).toEqual([
+      'agnes',
+      'talked',
+      'edited',
+    ])
+  })
+
+  it('moves an agent that just received a message up under Agnes', () => {
     const before = activityByAgent([
-      { agent_id: 'quiet', last_message_at: '2026-11-06T00:00:00Z' },
-      { agent_id: 'old', last_message_at: null },
+      { agent_id: 'quiet', last_inbound_at: '2026-11-06T00:00:00Z' },
+      { agent_id: 'talked', last_inbound_at: null },
     ])
     const after = activityByAgent([
-      { agent_id: 'quiet', last_message_at: '2026-11-06T00:00:00Z' },
-      { agent_id: 'old', last_message_at: '2026-11-07T09:00:00Z' },
+      { agent_id: 'quiet', last_inbound_at: '2026-11-06T00:00:00Z' },
+      { agent_id: 'talked', last_inbound_at: '2026-11-07T09:00:00Z' },
     ])
-    expect(ids(simpleListOrder(agnes, [old, quiet], before, 'Agnes'))).toEqual([
+    expect(ids(simpleListOrder(agnes, [talked, quiet], before, 'Agnes'))).toEqual([
       'agnes',
       'quiet',
-      'old',
+      'talked',
     ])
-    expect(ids(simpleListOrder(agnes, [old, quiet], after, 'Agnes'))).toEqual([
+    expect(ids(simpleListOrder(agnes, [talked, quiet], after, 'Agnes'))).toEqual([
       'agnes',
-      'old',
+      'talked',
       'quiet',
     ])
   })
 })
 
-describe('latestActivity', () => {
-  it('keeps the newest of a message and a run for each agent', () => {
-    const merged = latestActivity(
-      activityByAgent([{ agent_id: 'a', last_message_at: '2026-11-01T00:00:00Z' }]),
+describe('finishedRunActivity', () => {
+  it('counts only finished runs, newest per agent', () => {
+    const runs = finishedRunActivity(
       new Map([
-        ['a', '2026-11-02T00:00:00Z'],
-        ['b', '2026-10-01T00:00:00Z'],
+        [
+          'a',
+          [
+            { status: 'succeeded', finished_at: '2026-11-01T00:00:00Z' },
+            { status: 'failed', finished_at: '2026-11-03T00:00:00Z' },
+          ],
+        ],
+        ['b', [{ status: 'running', finished_at: null }, null]],
       ]),
     )
-    expect(merged.get('a')).toBe('2026-11-02T00:00:00Z')
-    expect(merged.get('b')).toBe('2026-10-01T00:00:00Z')
+    expect(runs.get('a')).toBe('2026-11-03T00:00:00Z')
+    expect(runs.has('b')).toBe(false)
+  })
+})
+
+describe('rowState', () => {
+  it('keeps unread and needs-you as separate states', () => {
+    const asking = agent('a', { asking: 1 })
+    expect(rowState(asking, { agent_id: 'a', unread: false })).toMatchObject({ unread: false })
+    expect(rowState(asking, { agent_id: 'a', unread: false }).needsYou?.tone).toBe('needs-you')
+    expect(rowState(agent('b'), { agent_id: 'b', unread: true })).toMatchObject({
+      unread: true,
+      needsYou: null,
+    })
+  })
+
+  it('previews the last message, marking your own', () => {
+    const conversation = {
+      agent_id: 'a',
+      last_message_preview: 'Sales are up',
+      last_message_role: 'user' as const,
+    }
+    expect(rowState(agent('a'), conversation).preview).toBe('You: Sales are up')
+    expect(rowState(agent('a'), { ...conversation, last_message_role: 'assistant' }).preview).toBe(
+      'Sales are up',
+    )
+    expect(rowState(agent('a'), undefined).preview).toBeNull()
   })
 })
 

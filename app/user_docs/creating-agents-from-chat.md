@@ -30,7 +30,8 @@ settings and asks about data or a schedule only when the job needs them.
 Ask in chat to change an agent you own: "call yourself Deal Desk", "be more
 formal", "also use the Sales data", "send me the brief at 7:30". In your own
 turn the change is made at once, and the chat shows what changed with an
-**Undo** button. When a scheduled run or another agent asks for a change, or a
+**Undo** button. For long text such as instructions the card shows only the
+lines that changed. When a scheduled run or another agent asks for a change, or a
 change would let the agent do more (a connection signed in with your account,
 a new allowed action), nothing changes until you press **Apply change** on the
 card; **Decline** drops it.
@@ -39,9 +40,9 @@ Everything you can set in the agent builder you can also ask for in chat: its
 status (draft or ready), instructions from an artifact, team channels, run
 limits and internet access, the runtime and answer review, triggers, the connection
 tools it may call (allowed actions), the tools it may use in unattended runs, who it is shared with, its spending budget,
-voice calls, how much it may do without asking you, pausing or resuming it,
+its monthly token cap, voice calls, how much it may do without asking you, pausing or resuming it,
 and making a copy, saving it as a template or deleting it. Sharing with more
-people, a spending budget, a trigger, internet access, a higher limit, a change
+people, a spending budget, a trigger, internet access, a higher limit or token cap, a change
 to allowed actions or unattended tools and deleting always wait for **Apply change**. A new trigger's
 address and secret appear once on the card after you apply it.
 

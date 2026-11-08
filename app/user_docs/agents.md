@@ -67,8 +67,7 @@ were made from it. Selecting one shows what you get (its role and
 instructions) and what you still choose (the data, files and connections it
 can use, and when it runs); **Use template** creates your own agent from it.
 **Start blank** sets one up from scratch. With the simple agents list on,
-**+** asks only for a name instead, and **Start from a template** there opens
-this window. You get a copy: later changes to the
+**+** asks only for a name instead. You get a copy: later changes to the
 template don't change your agent. Nothing is saved until you choose **Save
 draft** or **Mark ready**, preview it, or send the builder a message, so
 leaving before then keeps nothing and asks nothing unless you typed something.
@@ -577,15 +576,19 @@ Where your administrator has switched on the simple agents list, the list on
 [Agents](/agents) starts with Agnes, on her own above the others with a star
 on her picture, because she is your default agent. Opening her shows your one lasting
 conversation with her in the middle of the page; it stays there and never
-shows among **Chats**. Below her are your other agents in one list, the most
-recently active first: an agent that just received work, such as a handoff,
-moves up under Agnes. Each row shows the agent's picture and name, and a mark
-only when it needs you: a question, a failed run or one running too long.
-**Rename** and **Delete** are in the **⋯** menu on each of your own agents.
-**+** asks for a name, and Enter creates the agent and opens its chat; with
-no name it gets one. **Start from a template** there opens the templates. A
-search box appears once you have more than six agents. The list shows no hint
-about **Admin → Agents** to admins.
+shows among **Chats**. Below her are your other agents in one list, ordered by
+the newest message from you or another agent, or the newest finished run: an
+agent that just received work, such as a handoff, moves up under Agnes.
+Changing an agent's settings doesn't move it. Each row shows the agent's
+picture, name and a one-line preview of its last message. A dot and a bold
+name mean it posted something you haven't read yet; opening the agent clears
+it. A separate mark shows when it needs you: a question, a failed run or one
+running too long. The **⋯** menu, or a right-click on the row, has **Mark as
+unread** (**Mark as read** while it is unread) and, on your own agents,
+**Rename** and **Delete**. **+** asks for a name, and Enter creates the agent
+and opens its chat; with no name it gets one. The magnifier next to **+**
+opens a search box. The list shows no hint about **Admin → Agents** to
+admins.
 
 ## The compact agent panel
 
