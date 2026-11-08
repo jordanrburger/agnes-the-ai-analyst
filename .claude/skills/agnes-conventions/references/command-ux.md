@@ -44,6 +44,7 @@ work — that is worse than not having the flag.
 | `agnes artifact agent-access list` | Agent content grants are server app-state; output labels server origin. |
 | `agnes chat sessions` | conversations are server app-state, never pulled locally; output ends with `source: server`. |
 | `agnes library list` | Library rows are grants, stack membership and registry state — server app-state, never pulled locally. |
+| `agnes marketplace skill read` | a skill is read from the marketplace clones on the server under the caller's access, never from a local copy; the instructions go to stdout and `source: server` with the plugin goes to stderr. |
 | `agnes app labels` | the caller's private labels on apps are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes artifact list` | artifacts, their readership and the caller's tags are server app-state, never pulled locally; output ends with `source: server`. |
 | `agnes artifact knowledge` | the bundle is assembled on the server from an artifact's versions, decisions, comments and links, all server app-state never pulled locally; text output ends with `source: server`. |

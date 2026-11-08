@@ -334,6 +334,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/admin/contributed-skills/{name}": ("admin skill delete", "delete_contributed_skill"),
     # Web chat slash-menu catalog (issue #780).
     "/api/chat/skills": ("chat skills", "chat_skills"),
+    "/api/v2/marketplace/skill": ("marketplace skill read", "skill_read"),
     # Chat empty-state "Suggested for you" starters (spec §5.4, desktop/web
     # IA parity task 6) — the same server-side selection
     # (app.chat.suggestions.build_suggestions) the web page now fetches.

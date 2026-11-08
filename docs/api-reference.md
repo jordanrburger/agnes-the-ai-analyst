@@ -12662,6 +12662,7 @@ CLI: `agnes agent runs <slug>` / `agnes agent runs --attention` / `agnes agent r
 ### `/api/v2` — v2 catalog and query APIs
 
 - /api/v2/catalog
+- /api/v2/marketplace/skill
 - /api/v2/marketplace/skills
 - /api/v2/metadata-cache/refresh
 - /api/v2/metadata-cache/status

@@ -113539,6 +113539,71 @@
         "title": "SkillProposalTargetOut",
         "type": "object"
       },
+      "SkillReadResponse": {
+        "properties": {
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "content_hash": {
+            "title": "Content Hash",
+            "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "invocation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invocation"
+          },
+          "marketplace_id": {
+            "title": "Marketplace Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "plugin_name": {
+            "title": "Plugin Name",
+            "type": "string"
+          },
+          "skill_name": {
+            "title": "Skill Name",
+            "type": "string"
+          },
+          "total_chars": {
+            "title": "Total Chars",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "marketplace_id",
+          "plugin_name",
+          "skill_name",
+          "name",
+          "body",
+          "content_hash",
+          "total_chars"
+        ],
+        "title": "SkillReadResponse",
+        "type": "object"
+      },
       "SkillUsageRow": {
         "properties": {
           "author": {
@@ -253688,6 +253753,109 @@
         "summary": "Catalog",
         "tags": [
           "v2"
+        ]
+      }
+    },
+    "/api/v2/marketplace/skill": {
+      "get": {
+        "description": "Return one skill's full SKILL.md body (frontmatter stripped) with its sha256 ``content_hash``.\n\nThe skill is resolved by its directory name among the plugins the caller may\nread, with the same access rules as ``GET /api/v2/marketplace/skills``. A\nskill that does not exist or is not readable answers the same 404; a name\nreadable in more than one plugin answers 409 ``ambiguous`` with the\ncandidates, so the caller can pass ``plugin`` and ``marketplace``. Only\navailable while the ``mcp_skill_read`` switch is on.",
+        "operationId": "read_skill_api_v2_marketplace_skill_get",
+        "parameters": [
+          {
+            "description": "Skill directory name, as `skill_name` in the skills listing.",
+            "in": "query",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "description": "Skill directory name, as `skill_name` in the skills listing.",
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Plugin name; omitted means any plugin.",
+            "in": "query",
+            "name": "plugin",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Plugin name; omitted means any plugin.",
+              "title": "Plugin"
+            }
+          },
+          {
+            "description": "Marketplace id; omitted means any marketplace.",
+            "in": "query",
+            "name": "marketplace",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Marketplace id; omitted means any marketplace.",
+              "title": "Marketplace"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillReadResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Skill",
+        "tags": [
+          "marketplace-v2"
         ]
       }
     },

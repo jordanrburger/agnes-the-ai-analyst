@@ -9987,6 +9987,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "what a proposal produced). ON by default. Takes effect on the next page load."
             ),
         },
+        "mcp_skill_read": {
+            "kind": "bool",
+            "default": _flag_default("features", "mcp_skill_read", False),
+            "hint": (
+                "MCP clients can read one marketplace skill's full instructions in parts with the "
+                "skill_read tool, and the MCP server instructions point them at it. OFF by default. "
+                "Takes effect on the next call; a connected client sees the new server instructions "
+                "after it reconnects."
+            ),
+        },
         "mcp_passthrough_cap": {
             "kind": "bool",
             "default": _flag_default("features", "mcp_passthrough_cap", False),

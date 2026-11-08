@@ -828,6 +828,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="mcp_skill_read",
+        purpose="rollout",
+        issue=6910,
+        introduced="2026-11-08",
+        config_keys=("features", "mcp_skill_read"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "An MCP client can read one marketplace skill's full instructions with the skill_read tool, "
+            "in parts that fit the tool output budget, and the MCP server instructions tell it to load a "
+            "matching skill before acting; agnes marketplace skill read prints the same text. Off: the "
+            "single-skill read answers 404, the tool is not listed and the server instructions do not "
+            "mention it; the skills tool is unchanged."
+        ),
+    ),
+    Switch(
         name="mcp_passthrough_cap",
         purpose="rollout",
         issue=4458,
