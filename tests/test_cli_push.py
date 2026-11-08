@@ -770,6 +770,35 @@ def test_push_scans_worktree_sessions_and_accepts_them_as_transcripts(tmp_path, 
     assert set(read_uploaded(workspace)) == {"own-sid", "side-sid"}
 
 
+def _configured_workspace(monkeypatch, tmp_path):
+    import httpx
+
+    from cli.config import save_config, save_token
+
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path / "agnes-config"))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cc"))
+    monkeypatch.delenv("AGNES_SERVER", raising=False)
+    monkeypatch.delenv("AGNES_TOKEN", raising=False)
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    save_config({"server": "http://agnes.test", "workspace_root": str(workspace)})
+    save_token("test-pat", "analyst@agnes.test", server="http://agnes.test")
+    write_policy(workspace, enabled=True, recorded_by="test")
+    uploaded: list[str] = []
+
+    def _server(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/upload/sessions":
+            body = request.read()
+            uploaded.append(body.split(b'filename="', 1)[1].split(b'"', 1)[0].decode())
+            return httpx.Response(200, json={"status": "ok"})
+        return httpx.Response(200, json={})
+
+    real_client = httpx.Client
+    monkeypatch.setattr(httpx, "Client", lambda **kw: real_client(transport=httpx.MockTransport(_server), **kw))
+    return workspace, uploaded
+
+
 @pytest.mark.parametrize("scoped", [True, False], ids=["one-transcript", "whole-client"])
 def test_push_waits_for_a_held_lock_and_then_uploads(tmp_path, monkeypatch, scoped):
     import threading
@@ -779,11 +808,7 @@ def test_push_waits_for_a_held_lock_and_then_uploads(tmp_path, monkeypatch, scop
     from cli.lib.push_lock import lock_path
     from cli.lib.session_paths import session_dir
 
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cc"))
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
-    _stub_config(monkeypatch, workspace)
-    calls = _record_uploads(monkeypatch)
+    workspace, uploaded = _configured_workspace(monkeypatch, tmp_path)
     monkeypatch.setattr("cli.commands.push._PUSH_LOCK_WAIT_S", 10.0)
     ended = _make_jsonl(_folder(session_dir(workspace)), "second-sid.jsonl")
     held = threading.Event()
@@ -813,8 +838,8 @@ def test_push_waits_for_a_held_lock_and_then_uploads(tmp_path, monkeypatch, scop
         holder.join()
 
     assert observed == [True], "the push must have met the held lock"
-    assert result.exit_code == 0
-    assert _uploaded_names(calls) == ["second-sid.jsonl"]
+    assert result.exit_code == 0, result.output
+    assert uploaded == ["second-sid.jsonl"]
 
 
 def test_push_rereads_the_export_policy_after_waiting_for_the_lock(tmp_path, monkeypatch):
@@ -825,11 +850,9 @@ def test_push_rereads_the_export_policy_after_waiting_for_the_lock(tmp_path, mon
     from cli.lib.push_lock import lock_path
     from cli.lib.session_paths import session_dir
 
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cc"))
-    _stub_config(monkeypatch, tmp_path)
-    calls = _record_uploads(monkeypatch)
+    workspace, uploaded = _configured_workspace(monkeypatch, tmp_path)
     monkeypatch.setattr("cli.commands.push._PUSH_LOCK_WAIT_S", 10.0)
-    _make_jsonl(_folder(session_dir(tmp_path)), "late-sid.jsonl")
+    _make_jsonl(_folder(session_dir(workspace)), "late-sid.jsonl")
     held = threading.Event()
     contended = threading.Event()
     observed: list[bool] = []
@@ -843,19 +866,20 @@ def test_push_rereads_the_export_policy_after_waiting_for_the_lock(tmp_path, mon
     monkeypatch.setattr("cli.lib.push_lock.FileLock", _ReportsContention)
 
     def _withdraw_consent_while_holding():
-        with FileLock(str(lock_path(tmp_path))):
+        with FileLock(str(lock_path(workspace))):
             held.set()
             observed.append(contended.wait(10))
-            write_policy(tmp_path, enabled=False, recorded_by="test")
+            write_policy(workspace, enabled=False, recorded_by="test")
 
     holder = threading.Thread(target=_withdraw_consent_while_holding)
     holder.start()
     assert held.wait(10)
     try:
-        result = runner.invoke(push_app, ["--quiet"])
+        result = runner.invoke(push_app, ["--json"])
     finally:
         holder.join()
 
     assert observed == [True], "the push must have met the held lock"
-    assert result.exit_code == 0
-    assert _uploaded_names(calls) == []
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output.strip().splitlines()[-1])["content_export"]["enabled"] is False
+    assert uploaded == []
