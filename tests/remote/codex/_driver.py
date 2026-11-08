@@ -251,6 +251,7 @@ class _AppServer:
         self.ready: set[str] = set()
         self.messages: list[dict] = []
         self._ids = itertools.count(1)
+        self._unread = b""
 
     def send(self, message: dict) -> None:
         self.proc.stdin.write(json.dumps(message) + "\n")
@@ -264,17 +265,28 @@ class _AppServer:
         self.send({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
         return self.pump(lambda m: bool(m) and m.get("id") == request_id and "method" not in m, seconds)
 
+    def _next_line(self, wait: float) -> str | None:
+        while b"\n" not in self._unread:
+            readable, _, _ = select.select([self.proc.stdout], [], [], wait)
+            if not readable:
+                return ""
+            chunk = os.read(self.proc.stdout.fileno(), 65536)
+            if not chunk:
+                return None
+            self._unread += chunk
+        line, self._unread = self._unread.split(b"\n", 1)
+        return line.decode() + "\n"
+
     def pump(self, done, seconds: float):
         deadline = time.time() + seconds
         while time.time() < deadline:
-            readable, _, _ = select.select([self.proc.stdout], [], [], 0.3)
-            if not readable:
+            line = self._next_line(0.3)
+            if line is None:
+                return None
+            if not line:
                 if done(None):
                     return True
                 continue
-            line = self.proc.stdout.readline()
-            if not line:
-                return None
             try:
                 message = json.loads(line)
             except ValueError:
