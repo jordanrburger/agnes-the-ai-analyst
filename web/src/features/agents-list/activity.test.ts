@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { activityByAgent, latestActivity, needsYouMark, simpleListOrder } from './activity'
+import {
+  activityByAgent,
+  latestActivity,
+  mainSessionByAgent,
+  needsYouMark,
+  panelSessionFor,
+  simpleListOrder,
+} from './activity'
 import type { AgentIndexRow } from './model'
 
 const agent = (id: string, over: Partial<AgentIndexRow> = {}): AgentIndexRow => ({
@@ -86,5 +93,33 @@ describe('needsYouMark', () => {
     expect(needsYouMark(agent('b', { failed: true }))?.tone).toBe('failed')
     expect(needsYouMark(agent('c', { running: true }))).toBeNull()
     expect(needsYouMark(agent('d', { status: 'draft' }))).toBeNull()
+  })
+})
+
+describe('panelSessionFor', () => {
+  const main = mainSessionByAgent([
+    { agent_id: 'agnes', session_id: 's-main' },
+    { agent_id: 'other', session_id: 's-other' },
+  ])
+
+  it('reads Agnes’s main conversation before the chat reports one', () => {
+    expect(panelSessionFor('agnes', null, undefined, main)).toBe('s-main')
+    expect(panelSessionFor('agnes', { agentId: 'other', sessionId: 's-x' }, undefined, main)).toBe(
+      's-main',
+    )
+  })
+
+  it('prefers what the chat shows, then the session in the address', () => {
+    expect(panelSessionFor('agnes', { agentId: 'agnes', sessionId: 's-new' }, 's-url', main)).toBe(
+      's-new',
+    )
+    expect(
+      panelSessionFor('agnes', { agentId: 'agnes', sessionId: null }, 's-url', main),
+    ).toBeNull()
+    expect(panelSessionFor('agnes', null, 's-url', main)).toBe('s-url')
+  })
+
+  it('has no session for an agent without a conversation', () => {
+    expect(panelSessionFor('new', null, undefined, main)).toBeNull()
   })
 })

@@ -50,7 +50,11 @@ import { COMPACT_DOCK_QUERY } from '../../features/agent-panel-compact/model'
 import { AgentsList } from '../../features/agents-list/AgentsList'
 import { SimpleAgentsList } from '../../features/agents-list/SimpleAgentsList'
 import { NewAgentDialog } from '../../features/agents-list/NewAgentDialog'
-import { latestActivity, simpleListOrder } from '../../features/agents-list/activity'
+import {
+  latestActivity,
+  panelSessionFor,
+  simpleListOrder,
+} from '../../features/agents-list/activity'
 import { useAgentActivity } from '../../features/agents-list/useAgentActivity'
 import { TopicTree } from '../../features/agents-list/TopicTree'
 import { conversationApi } from '../../features/agent-conversation/api'
@@ -373,7 +377,10 @@ function AgentsRoute() {
     [index.data, pendingAcks, schedulesByAgent],
   )
   const rows = useMemo(() => orderAgents(agents ?? [], ordering, brand), [agents, ordering, brand])
-  const { activity, conversations } = useAgentActivity(api, simpleList)
+  const { activity, mainSessions, conversations } = useAgentActivity(
+    api,
+    simpleList || (bootstrap.switches?.compact_agent_panel ?? false),
+  )
   const agnesHere = simpleList && conversations === true
   const agnesPending = simpleList && conversations === undefined
   const runActivity = useMemo(
@@ -795,8 +802,9 @@ function AgentsRoute() {
   const [reported, setReported] = useState<{ agentId: string; sessionId: string | null } | null>(
     null,
   )
-  const panelSession =
-    openAgent && reported?.agentId === openAgent.id ? reported.sessionId : (search.session ?? null)
+  const panelSession = openAgent
+    ? panelSessionFor(openAgent.id, reported, search.session, mainSessions)
+    : (search.session ?? null)
   const [shownConversation, setShownConversation] = useState<
     (PanelConversation & { agentId: string }) | null
   >(null)
