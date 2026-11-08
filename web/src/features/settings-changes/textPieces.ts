@@ -1,7 +1,6 @@
 import { type DiffLine, lineDiff, wordDiff } from '../../patterns/lineDiff'
 
 export type TextPiece =
-  | { kind: 'gap' }
   | { kind: 'added' | 'removed'; text: string }
   | { kind: 'edited'; parts: DiffLine[] }
 
@@ -80,11 +79,8 @@ export function textChanges(before: string, after: string): TextPiece[] | null {
   const out: TextPiece[] = []
   let removed: string[] = []
   let added: string[] = []
-  let skipped = false
   const flush = () => {
     if (removed.length === 0 && added.length === 0) return
-    if (skipped) out.push({ kind: 'gap' })
-    skipped = false
     out.push(...pairUp(removed, added))
     removed = []
     added = []
@@ -93,7 +89,6 @@ export function textChanges(before: string, after: string): TextPiece[] | null {
     if (blank(line)) continue
     if (line.kind === 'same') {
       flush()
-      skipped = true
     } else if (line.kind === 'removed') {
       if (added.length > 0) flush()
       removed.push(line.text)
@@ -102,6 +97,5 @@ export function textChanges(before: string, after: string): TextPiece[] | null {
     }
   }
   flush()
-  if (skipped && out.length > 0) out.push({ kind: 'gap' })
   return out
 }
