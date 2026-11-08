@@ -34,7 +34,7 @@ def sig(**kw):
         ("medium", 1, sig(mem_used_pct=10.0, cpu_used_pct=5.0), POLICY, a.ACTION_NONE, None, a.CLASS_OVERSIZED),
         ("medium", 1, sig(mem_used_pct=10.0, cpu_used_pct=5.0), a.Policy(allow_scale_down=True), a.ACTION_SCALE_DOWN, "small", "oversized"),
         ("xsmall", 1, sig(mem_used_pct=10.0, cpu_used_pct=5.0), a.Policy(allow_scale_down=True), a.ACTION_NONE, None, a.CLASS_OVERSIZED),
-        ("small", 9, sig(oom_kills=1), POLICY, a.ACTION_SCALE_UP, "medium", a.CLASS_MEMORY_PRESSURE),
+        ("xsmall", 9, sig(oom_kills=1), POLICY, a.ACTION_SCALE_UP, "small", a.CLASS_MEMORY_PRESSURE),
     ],
 )
 def test_decide(size, crit, signals, policy, action, target, reason):
