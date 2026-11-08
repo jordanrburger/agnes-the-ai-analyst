@@ -237,13 +237,23 @@ def _materialized(client, package_id: str) -> bool | None:
 
 @pytest.mark.scenario("6.4")
 def test_library_and_stack_browse_add_remove(onboarded, seeded_tables, analyst_a, remote_config, offered, evidence):
-    require_tools(offered, "library_list", "library_show", "library_add", "library_remove", "stack_browse")
+    require_tools(
+        offered,
+        "library_list",
+        "library_show",
+        "library_add",
+        "library_remove",
+        "stack_browse",
+        "stack_subscribe",
+        "stack_unsubscribe",
+    )
     driver, ws = onboarded
     package_id = seeded_tables.granted_package_id
     reset = analyst_a.delete(f"/api/stack/subscription/{PACKAGE_RESOURCE}/{package_id}")
     assert reset.status_code in CLEANUP_OK_STATUSES, f"start unsubscribed; {brief(reset)}"
     assert _materialized(analyst_a, package_id) is False, "the granted package must start without a local copy"
     item = {"kind": PACKAGE_RESOURCE, "item_id": package_id}
+    subscription = {"resource_type": PACKAGE_RESOURCE, "resource_id": package_id}
     try:
         browse_run = driver.turn(
             [
@@ -256,13 +266,20 @@ def test_library_and_stack_browse_add_remove(onboarded, seeded_tables, analyst_a
                 ),
                 mcp_probe("agnes_server", "library_show", item, needles=(package_id,)),
                 mcp_probe("agnes_server", "library_add", item, pick=("row",)),
+                mcp_probe("agnes_server", "stack_subscribe", subscription),
             ],
             cwd=ws,
         )
-        browsed, listed, shown, added = probe_results(browse_run, 4)
+        browsed, listed, shown, added, subscribed = probe_results(browse_run, 5)
         after_add = _materialized(analyst_a, package_id)
-        remove_run = driver.turn([mcp_probe("agnes_server", "library_remove", item, pick=("row",))], cwd=ws)
-        (removed,) = probe_results(remove_run, 1)
+        remove_run = driver.turn(
+            [
+                mcp_probe("agnes_server", "library_remove", item, pick=("row",)),
+                mcp_probe("agnes_server", "stack_unsubscribe", subscription),
+            ],
+            cwd=ws,
+        )
+        removed, unsubscribed = probe_results(remove_run, 2)
         after_remove = _materialized(analyst_a, package_id)
     finally:
         analyst_a.delete(f"/api/stack/subscription/{PACKAGE_RESOURCE}/{package_id}")
@@ -270,7 +287,9 @@ def test_library_and_stack_browse_add_remove(onboarded, seeded_tables, analyst_a
     assert not browsed.error and browsed.has(package_id), f"stack_browse must list the granted package: {browsed.head}"
     assert not listed.error and listed.has(package_id), f"library_list must list the granted package: {listed.head}"
     assert not shown.error and shown.has(package_id), f"library_show must show the package: {shown.message}"
-    assert not added.error, f"library_add must add the package: {added.message}"
-    assert after_add is True, "after library_add the package must be kept locally"
-    assert not removed.error, f"library_remove must remove the package: {removed.message}"
-    assert after_remove is False, "after library_remove the package must no longer be kept locally"
+    assert not added.error, f"library_add must answer for a granted package: {added.message}"
+    assert not subscribed.error, f"stack_subscribe must keep the package locally: {subscribed.message}"
+    assert after_add is True, "after stack_subscribe the package must be kept locally"
+    assert not removed.error, f"library_remove must answer for a granted package: {removed.message}"
+    assert not unsubscribed.error, f"stack_unsubscribe must drop the local copy: {unsubscribed.message}"
+    assert after_remove is False, "after stack_unsubscribe the package must no longer be kept locally"

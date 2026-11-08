@@ -14,7 +14,7 @@ pytestmark = [pytest.mark.remote, pytest.mark.codex, pytest.mark.codex_area(5)]
 
 COLLECTIONS = "/api/collections"
 PAYROLL_FILE = "payroll_secret.csv"
-PAYROLL_CANARIES = ("CANARY-PAYROLL", "RCQA Canary Employee")
+PAYROLL_CANARIES = ("CANARY-PAYROLL-0", "RCQA Canary Employee 0")
 PAYROLL_QUERY = "RCQA Canary Employee payroll salary"
 KNOWLEDGE_TOOLS = (
     "collections_list",
