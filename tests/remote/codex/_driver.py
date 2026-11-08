@@ -266,7 +266,7 @@ class _AppServer:
         return self.pump(lambda m: bool(m) and m.get("id") == request_id and "method" not in m, seconds)
 
     def _next_line(self, wait: float) -> str | None:
-        while b"\n" not in self._unread:
+        if b"\n" not in self._unread:
             readable, _, _ = select.select([self.proc.stdout], [], [], wait)
             if not readable:
                 return ""
@@ -275,6 +275,8 @@ class _AppServer:
                 rest, self._unread = self._unread, b""
                 return rest.decode() or None
             self._unread += chunk
+            if b"\n" not in self._unread:
+                return ""
         line, self._unread = self._unread.split(b"\n", 1)
         return line.decode() + "\n"
 
