@@ -2,15 +2,16 @@ from __future__ import annotations
 
 import http.server
 import json
+import os
 import subprocess
-import sys
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
 from tests.remote.codex._cli_install import CliInstall, CliUnavailable, install_cli
-from tests.remote.codex._driver import CodexDriver, _AppServer, _kill, parse_exec
+from tests.remote.codex._driver import CodexDriver, _AppServer, parse_exec
 from tests.remote.codex._env import isolated_env, read_invocations, write_logging_launcher
 from tests.remote.codex.conftest import find_codex
 
@@ -183,14 +184,12 @@ def test_results_plugin_marks_a_teardown_failure_and_writes_an_empty_selected_ru
 
 
 def test_app_server_reader_sees_every_line_of_one_write():
-    lines = '{"method": "thread/status/changed"}\n{"method": "turn/completed"}\n'
-    script = f"import sys, time; sys.stdout.write({lines!r}); sys.stdout.flush(); time.sleep(30)"
-    proc = subprocess.Popen(
-        [sys.executable, "-c", script], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, start_new_session=True
-    )
-    try:
-        session = _AppServer(proc)
-        finished = session.pump(lambda m: bool(m) and m.get("method") == "turn/completed", 5)
-    finally:
-        _kill(proc)
+    read_end, write_end = os.pipe()
+    os.write(write_end, b'{"method": "thread/status/changed"}\n{"method": "turn/completed"}\n')
+    with os.fdopen(read_end) as stdout:
+        try:
+            session = _AppServer(SimpleNamespace(stdout=stdout))
+            finished = session.pump(lambda m: bool(m) and m.get("method") == "turn/completed", 5)
+        finally:
+            os.close(write_end)
     assert finished == {"method": "turn/completed"}

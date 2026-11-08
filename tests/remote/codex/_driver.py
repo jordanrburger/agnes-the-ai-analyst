@@ -272,7 +272,8 @@ class _AppServer:
                 return ""
             chunk = os.read(self.proc.stdout.fileno(), 65536)
             if not chunk:
-                return None
+                rest, self._unread = self._unread, b""
+                return rest.decode() or None
             self._unread += chunk
         line, self._unread = self._unread.split(b"\n", 1)
         return line.decode() + "\n"
