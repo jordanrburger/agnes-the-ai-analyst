@@ -480,16 +480,31 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="data_app_autoscaling",
-        purpose="rollout",
-        introduced="2026-11-05",
-        issue=6648,
-        config_keys=("features", "data_app_autoscaling_enabled"),
         name="mcp_edge_identity",
         purpose="rollout",
         issue=6723,
         introduced="2026-11-06",
         config_keys=("features", "mcp_edge_identity"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The streamable MCP endpoint trusts a signed identity assertion from an identity-aware edge proxy "
+            "(for example Cloudflare Access): a request carrying an assertion for the configured "
+            "mcp_edge_identity audience runs as the matching active user, through a short-lived token of the "
+            "edge client, which sees only allowlisted read-only tools; every call is audited. Off: the "
+            "assertion header is ignored and the endpoint accepts only its own OAuth tokens and PATs."
+        ),
+    ),
+    Switch(
+        name="data_app_autoscaling",
+        purpose="rollout",
+        introduced="2026-11-05",
+        issue=6648,
+        config_keys=("features", "data_app_autoscaling_enabled"),
         env_var="",
         kind="bool",
         default=False,
@@ -563,11 +578,6 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Most resizes the agent makes to one app per day (1-10). Read on every run. Used only while data_app_autoscaling_enabled is on."
-            "The streamable MCP endpoint trusts a signed identity assertion from an identity-aware edge proxy "
-            "(for example Cloudflare Access): a request carrying an assertion for the configured "
-            "mcp_edge_identity audience runs as the matching active user, through a short-lived token of the "
-            "edge client, which sees only allowlisted read-only tools; every call is audited. Off: the "
-            "assertion header is ignored and the endpoint accepts only its own OAuth tokens and PATs."
         ),
     ),
     Switch(

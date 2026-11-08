@@ -1516,6 +1516,7 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/data-apps/autoscaling/run": (
         "the scheduler's trigger for the autoscaling pass, fired by the scheduler sidecar on the instance's own "
         "interval; an agent or person reads its outcome in the decisions and the admin notification, not by running it"
+    ),
     "/api/v1/agent-handoffs/{handoff_id}/allow": (
         "the person's one-time permission for one agent to hand work to another, answered in the chat card. No CLI "
         "or MCP analogue by design: an agent must never be able to grant its own permission"

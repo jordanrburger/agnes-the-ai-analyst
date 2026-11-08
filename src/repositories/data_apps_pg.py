@@ -523,7 +523,7 @@ class DataAppsPgRepository:
 
     def set_criticality(self, slug: str, value: int) -> bool:
         """Set ``criticality`` (1 most critical, 3 default) on a row —
-        Postgres-only column (revision 0497); the DuckDB sibling raises
+        Postgres-only column (revision 0509); the DuckDB sibling raises
         ``RequiresPostgresBackend``. Returns False if the slug does not
         exist. ``ValueError`` outside 1-3."""
         if value not in (1, 2, 3):
