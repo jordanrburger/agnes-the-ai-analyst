@@ -45,10 +45,14 @@ def acquire_path_or_skip(lock_file: Path, wait_s: float = 0) -> Iterator[FileLoc
         return
     lock = FileLock(str(lock_file))
     try:
-        with lock.acquire(timeout=wait_s):
-            yield lock
+        lock.acquire(timeout=wait_s)
     except (Timeout, OSError):
         yield None
+        return
+    try:
+        yield lock
+    finally:
+        lock.release()
 
 
 @contextmanager
