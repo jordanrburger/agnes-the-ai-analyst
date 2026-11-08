@@ -420,6 +420,16 @@ describe('AgentPanel · Files', () => {
     expect(seen).toContain('/api/chat/sessions/s-found/files')
   })
 
+  it('never asks for Agnes’s conversations, and shows no error before her first one', async () => {
+    const seen = stubFetch({})
+    mount({ agent: { ...AGENT, is_default: true } })
+    await openFiles()
+    expect(
+      await screen.findByText('No files yet. Files you upload or the agent creates show up here.'),
+    ).toBeInTheDocument()
+    expect(seen).toEqual([])
+  })
+
   it('lists the chat artifacts first and hands file actions to the chat', async () => {
     stubFetch({
       '/api/chat/sessions/s-live/files': FILES,

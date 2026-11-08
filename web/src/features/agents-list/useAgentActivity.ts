@@ -2,7 +2,13 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo } from 'react'
 import type { ApiClient } from '../../api/client'
 import { AGENT_CONVERSATIONS_UPDATED } from '../chat/railBridge'
-import { activityByAgent, type ActivityByAgent, type ConversationActivity } from './activity'
+import {
+  activityByAgent,
+  mainSessionByAgent,
+  type ActivityByAgent,
+  type ConversationActivity,
+  type MainSessionByAgent,
+} from './activity'
 
 const ACTIVITY_KEY = ['agents-activity'] as const
 const REFRESH_MS = 30_000
@@ -11,6 +17,7 @@ const CONVERSATIONS_OFF: ReadonlySet<number> = new Set([409, 501])
 
 export interface AgentActivity {
   activity: ActivityByAgent
+  mainSessions: MainSessionByAgent
   conversations: boolean | undefined
 }
 
@@ -55,6 +62,7 @@ export function useAgentActivity(api: ApiClient, enabled: boolean): AgentActivit
   }, [enabled, queryClient])
   const rows = query.data?.rows ?? NONE
   const activity = useMemo(() => activityByAgent(rows), [rows])
+  const mainSessions = useMemo(() => mainSessionByAgent(rows), [rows])
   const conversations = query.data?.ok ?? (query.isError ? true : undefined)
-  return { activity, conversations }
+  return { activity, mainSessions, conversations }
 }
