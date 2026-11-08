@@ -37,13 +37,14 @@ def mode() -> str:
 
 
 def interval_minutes() -> int:
-    return _int_setting("data_app_autoscaling_interval_minutes", 60, 5, 1440)
+    return _int_setting("data_app_autoscaling_interval_minutes", 1440, 5, 1440)
 
 
 def policy() -> autoscaling.Policy:
     return autoscaling.Policy(
         cooldown_seconds=_int_setting("data_app_autoscaling_cooldown_minutes", 60, 0, 1440) * 60,
         daily_cap=_int_setting("data_app_autoscaling_daily_cap", 2, 1, 10),
+        allow_scale_down=True,
     )
 
 

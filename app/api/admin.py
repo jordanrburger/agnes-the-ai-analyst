@@ -9171,7 +9171,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "data_app_autoscaling_interval_minutes": {
             "kind": "int",
-            "default": 60,
+            "default": 1440,
             "hint": (
                 "Minutes between autoscaling runs (5-1440). Read by the scheduler on every tick. Used only while data_app_autoscaling_enabled is on."
             ),
