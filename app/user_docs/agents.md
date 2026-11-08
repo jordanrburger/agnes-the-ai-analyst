@@ -43,7 +43,9 @@ Two rules hold for every agent:
 {{ brand }} itself is the ordinary chat: every conversation starts with it, it
 uses everything you can reach, and it cannot be deleted. It is not listed on
 [Agents](/agents), which shows only the agents you build and the ones shared
-with you. In the chat's agent picker it comes first, above **Your agents**.
+with you, unless your administrator has switched on the simple agents list
+(see [The simple agents list](#the-simple-agents-list)). In the chat's agent
+picker it comes first, above **Your agents**.
 
 With no agents yet, [Agents](/agents) explains what they are. Describe a job
 in a sentence and **Build it** opens the builder with your sentence ready
@@ -64,7 +66,8 @@ or pick a template. Templates are grouped as **From your team**, **Yours** and
 were made from it. Selecting one shows what you get (its role and
 instructions) and what you still choose (the data, files and connections it
 can use, and when it runs); **Use template** creates your own agent from it.
-**Start blank** sets one up from scratch. You get a copy: later changes to the
+**Start blank** sets one up from scratch. With the simple agents list on,
+**+** asks only for a name instead. You get a copy: later changes to the
 template don't change your agent. Nothing is saved until you choose **Save
 draft** or **Mark ready**, preview it, or send the builder a message, so
 leaving before then keeps nothing and asks nothing unless you typed something.
@@ -566,6 +569,26 @@ is used for everyone, whatever you choose, though each person still gets only
 the tools their own groups may use. From the command line:
 `agnes agent sign-ins <agent> --mine <connection>`, `--only-me <connection>`
 or `--each-person <connection>`.
+
+## The simple agents list
+
+Where your administrator has switched on the simple agents list, the list on
+[Agents](/agents) starts with Agnes, on her own above the others with a star
+on her picture, because she is your default agent. Opening her shows your one lasting
+conversation with her in the middle of the page; it stays there and never
+shows among **Chats**. Below her are your other agents in one list, ordered by
+the newest message from you or another agent, or the newest finished run: an
+agent that just received work, such as a handoff, moves up under Agnes.
+Changing an agent's settings doesn't move it. Each row shows the agent's
+picture, name and a one-line preview of its last message. A dot and a bold
+name mean it posted something you haven't read yet; opening the agent clears
+it. A separate mark shows when it needs you: a question, a failed run or one
+running too long. The **⋯** menu, or a right-click on the row, has **Mark as
+unread** (**Mark as read** while it is unread) and, on your own agents,
+**Rename** and **Delete**. **+** asks for a name, and Enter creates the agent
+and opens its chat; with no name it gets one. The magnifier next to **+**
+opens a search box. The list shows no hint about **Admin → Agents** to
+admins.
 
 ## One lasting conversation
 

@@ -1316,6 +1316,12 @@ def get_agent_first_prompts_enabled() -> bool:
     return bool(switch_value("agent_first_prompts"))
 
 
+def get_simple_agents_list_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("simple_agents_list"))
+
+
 def get_inline_agent_output_enabled() -> bool:
     from app.switches import switch_value
 

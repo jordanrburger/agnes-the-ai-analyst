@@ -9778,6 +9778,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Runs tab. OFF by default. Takes effect on the next page load."
             ),
         },
+        "simple_agents_list": {
+            "kind": "bool",
+            "default": _flag_default("features", "simple_agents_list", False),
+            "hint": (
+                "Simple agents list: Agnes first with her own conversation, then your agents by recent activity, "
+                "rename and delete in a row menu. OFF by default. Takes effect on the next page load."
+            ),
+        },
         "agent_first_prompts": {
             "kind": "bool",
             "default": _flag_default("features", "agent_first_prompts", False),

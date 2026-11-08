@@ -68,6 +68,7 @@ from app.instance_config import (
     get_contribute_skill_enabled,
     get_data_app_discuss_chat_enabled,
     get_inline_agent_output_enabled,
+    get_simple_agents_list_enabled,
     get_instance_brand,
     get_instance_brand_short,
     get_instance_logo_svg,
@@ -2137,6 +2138,7 @@ def build_bootstrap(
         "watch_channel_edit": get_watch_channel_edit_enabled(),
         "inline_agent_output": get_inline_agent_output_enabled(),
         "agent_first_prompts": get_agent_first_prompts_enabled(),
+        "simple_agents_list": get_simple_agents_list_enabled(),
         "mcp_display_names": bool(switch_value("mcp_display_names")),
     }
     if any(switches.values()):

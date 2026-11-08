@@ -1689,6 +1689,7 @@ export const ChatPage = ({
           <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-y-auto">
             <AgentFirstPrompts
               agentId={firstPromptsAgent.id}
+              isDefault={firstPromptsAgent.is_default === true}
               intro={firstPromptsAgent.greeting?.trim() || firstPromptsAgent.role?.trim() || null}
               row={landing.view.starters}
               loading={landing.view.loading}

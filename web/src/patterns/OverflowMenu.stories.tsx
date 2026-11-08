@@ -60,3 +60,40 @@ function MenuThatOpensADialog() {
 export const OpensADialog: Story = {
   render: () => <MenuThatOpensADialog />,
 }
+
+function RightClickBox() {
+  const [open, setOpen] = useState(false)
+  return (
+    <div
+      style={{ display: 'flex', alignItems: 'center', gap: 12, padding: 12, maxWidth: 320 }}
+      onContextMenu={(event) => {
+        event.preventDefault()
+        setOpen(true)
+      }}
+    >
+      <span style={{ flex: 1 }}>Right-click this row</span>
+      <OverflowMenu
+        label="More for Sales Watch"
+        open={open}
+        onOpenChange={setOpen}
+        items={[
+          { label: 'Mark as unread', onSelect: () => setOpen(false) },
+          { label: 'Rename', onSelect: () => setOpen(false) },
+          { label: 'Delete…', danger: true, onSelect: () => setOpen(false) },
+        ]}
+      />
+    </div>
+  )
+}
+
+export const ControlledOpen: Story = {
+  parameters: {
+    docs: {
+      description: {
+        story:
+          '`open` + `onOpenChange` let a row open the same menu from outside, such as on right-click; the menu stays anchored to its ⋯ button. Items keep the menu open on select, so a controlled menu closes itself in `onSelect`.',
+      },
+    },
+  },
+  render: () => <RightClickBox />,
+}

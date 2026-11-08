@@ -22,7 +22,8 @@ user sees there, and when to send them.
   search with no matches on one tab lists the tabs that have matches, plus
   Definitions and Plugins. A row opens a details panel beside the list. Skills, plugins and
   connections are on `/plugins`, hosted apps on `/apps`, agent templates in
-  the Agents page's *Templates* view. What the Library holds depends
+  the Agents page's *Templates* view (with the simple agents list on: **+**,
+  then **Start from a template**). What the Library holds depends
   on the instance's `named_browse_destinations` switch. **Switch off
   (default):** everything above, and an old `/library?view=skills`,
   `?view=connections` or `?section=skill|plugin|mcp_source` link forwards to
@@ -107,7 +108,14 @@ user sees there, and when to send them.
   each with Run now, and its run history, filterable by schedule; a run opens
   there with what happened and its transcript. A run stuck for over an hour
   can be stopped on the agent or dismissed on the run. Run outcomes need the
-  Postgres app-state backend.
+  Postgres app-state backend. Where the admin switched on the simple agents
+  list (`simple_agents_list`), there are no views or Templates tab: the list
+  starts with Agnes (her own lasting conversation, never among Chats), then
+  the user's agents by their newest message or finished run (a settings
+  change doesn't move one), each with a one-line preview of its last
+  message, an unread dot until it is opened, and a separate mark when it
+  needs them; the ⋯ menu or a right-click holds Mark as unread, Rename and
+  Delete, **+** asks only for a name, and a magnifier opens search.
 - `/agents/build` — the agent builder: create a named, scoped agent over the
   user's own stack — identity, knowledge, capabilities, surfaces,
   schedules, boundaries. The model and other boundaries are admin-set
