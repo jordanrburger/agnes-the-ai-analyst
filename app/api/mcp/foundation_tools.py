@@ -2224,7 +2224,7 @@ def _ambiguous_answer(candidates: list, omitted: int) -> dict:
     while budget > 0 and candidates and wire_size(answer()) > budget:
         candidates = candidates[:-1]
         omitted += 1
-    if budget > 0 and wire_size(answer()) > budget:
+    if budget > 0 and (not candidates or wire_size(answer()) > budget):
         return {
             "error": "budget_too_small",
             "message": f"The {budget:,}-character tool output budget ({SEARCH_MAX_CHARS_ENV}) is too small to "

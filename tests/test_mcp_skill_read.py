@@ -395,6 +395,18 @@ def test_an_ambiguity_answer_drops_candidates_until_it_fits_the_budget(env, monk
     assert len(result["candidates"]) + result["omitted"] == 20
 
 
+def test_an_ambiguity_answer_with_no_room_for_one_candidate_says_the_budget_is_too_small(env, monkeypatch):
+    monkeypatch.setenv("AGNES_MCP_SEARCH_MAX_CHARS", "200")
+    _marketplace(
+        env["data_dir"], "mk", {"a": {"guide": _skill_text("Guide", "x")}, "b": {"guide": _skill_text("Guide", "y")}}
+    )
+
+    result = env["call_tool"](env["admin_token"], skill_name="guide")
+
+    assert result["error"] == "budget_too_small"
+    assert "AGNES_MCP_SEARCH_MAX_CHARS" in result["message"]
+
+
 def _audit_rows() -> list[dict]:
     from src.repositories import audit_repo
 
