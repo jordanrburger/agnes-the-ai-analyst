@@ -14,7 +14,8 @@ Every command runs from a checkout of this repository with its virtualenv active
   variable (`--api-key-env`).
 - **No paid run starts without spend approval.** A run prints its estimate and answer count before its first call.
   `--max-usd` refuses a run whose estimate is over it and stops a running arm on real spend, though it can pass the cap by
-  what the last answers cost (see [Running a check](#running-a-check)). Paid runs go to Jordan through the brain coordinator
+  what the last answers cost (see [Running a check](#running-a-check)). `wide_company answer` differs: over its estimate it
+  warns and starts anyway, then stops at the cap with its answers kept. Paid runs go to Jordan through the brain coordinator
   first. `--provider scripted` replaces the judge only: the answers still come from the stack, so a run is free only on a
   stack whose chat engine is the model-free stub (`services/kai_engine_stub`). On a stack with a real model, a `--max-usd 0`
   run stops once the stack reports its first spend, about 35 s after the first answer.
