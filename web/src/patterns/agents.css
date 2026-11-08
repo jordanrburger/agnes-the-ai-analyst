@@ -1806,3 +1806,19 @@
   align-items: center;
   gap: 6px;
 }
+
+.agents-simple__unread {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-primary);
+}
+
+.agents-simple .list-row[data-strong] .list-row__title {
+  font-weight: var(--fw-650, 650);
+}
+
+.agents-simple .list-row[data-strong] .list-row__sub {
+  color: var(--ds-text-primary);
+}

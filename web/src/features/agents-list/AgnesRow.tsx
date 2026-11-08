@@ -52,7 +52,7 @@ export function AgnesRow({
           mark || unread ? (
             <span className="agents-simple__marks">
               {mark ? <StatusMark tone={mark.tone} label={mark.label} compact /> : null}
-              {unread ? <StatusMark tone="found" label="Unread" bare /> : null}
+              {unread ? <span className="agents-simple__unread" aria-hidden /> : null}
             </span>
           ) : undefined
         }

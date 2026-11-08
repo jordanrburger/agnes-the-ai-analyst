@@ -78,7 +78,7 @@ function RowMarks({ state }: { state: RowState }) {
       {state.needsYou ? (
         <StatusMark tone={state.needsYou.tone} label={state.needsYou.label} compact />
       ) : null}
-      {state.unread ? <StatusMark tone="found" label="Unread" bare /> : null}
+      {state.unread ? <span className="agents-simple__unread" aria-hidden /> : null}
     </span>
   )
 }
@@ -98,6 +98,13 @@ export function SimpleAgentRow({
   if (renaming)
     return <RenameField agent={agent} brand={brand} onRename={onRename} onDone={onRenameDone} />
   const name = agentDisplayName(agent, brand)
+  const items = menu.map((item) => ({
+    ...item,
+    onSelect: () => {
+      setMenuOpen(false)
+      item.onSelect?.()
+    },
+  }))
   return (
     <div
       className="agents-simple__row"
@@ -130,7 +137,7 @@ export function SimpleAgentRow({
           menu.length > 0 ? (
             <OverflowMenu
               label={`More for ${name}`}
-              items={menu}
+              items={items}
               open={menuOpen}
               onOpenChange={setMenuOpen}
             />
