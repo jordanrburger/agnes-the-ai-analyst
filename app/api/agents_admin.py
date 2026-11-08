@@ -2052,6 +2052,7 @@ class ActionToolsResponse(BaseModel):
 def action_tools_of(agent: dict[str, Any]) -> list[dict[str, Any]]:
     from app.api.agent_tool_approvals import _reachable_passthrough_tools
     from app.api.mcp_policy import uses_personal_login
+    from src.mcp_catalog import own_display_name
     from src.wallet.access_classify import without_purchased
 
     sources = {s["id"]: s for s in without_purchased(mcp_sources_repo().list_all(enabled_only=True))}
@@ -2060,7 +2061,7 @@ def action_tools_of(agent: dict[str, Any]) -> list[dict[str, Any]]:
         source = sources.get(tool.get("source_id"))
         if source is None:
             continue
-        source_name = source.get("name") or source["id"]
+        source_name = own_display_name(source) or source.get("name") or source["id"]
         schema = tool.get("input_schema")
         tools.append(
             {

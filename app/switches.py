@@ -2617,7 +2617,7 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Microsoft Teams bot (being built): the Teams card in the integrations settings, where an admin "
             "stores the bot's app password and copies its messaging endpoint, and the Teams app ID, tenant ID "
-            "and app type settings. The bot does not answer in Teams yet. Off: the Teams endpoints answer 404 "
+            "and app type settings, and the messaging endpoint, which sends a person who has not linked their Teams account a one-time link. The bot does not chat yet. Off: the Teams endpoints answer 404 "
             "and the Teams card is hidden. Read on every request."
         ),
     ),
@@ -5082,6 +5082,26 @@ SWITCHES: tuple[Switch, ...] = (
             "the suggested next steps as buttons that send the step as the next message. The reply appears as the "
             "agent writes it and is updated in place, and the card keeps only the final answer. Off: a reply is "
             "posted once, as plain text. Read on every reply."
+        ),
+    ),
+    Switch(
+        name="mcp_display_names",
+        purpose="rollout",
+        issue=6907,
+        introduced="2026-11-08",
+        config_keys=("features", "mcp_display_names"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "An MCP source has a display name people see (free text such as Keboola CRM) apart from its technical "
+            "name. Adding a source asks only for the display name and derives the technical name from it, with a "
+            "number added when it is taken; the technical name cannot be changed in the web app afterwards, and "
+            "renaming the display name never changes it. Off: the technical name is the source's only name, typed "
+            "by hand. Read on every request."
         ),
     ),
 )
