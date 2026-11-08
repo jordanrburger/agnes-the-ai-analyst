@@ -41022,6 +41022,11 @@ export interface components {
             /** Attention Reason */
             attention_reason?: string | null;
             /**
+             * Awaits
+             * @description What a running run waits for from the person in its conversation: an answer to its question or an OK for a tool. Null otherwise.
+             */
+            awaits?: ("answer" | "approval") | null;
+            /**
              * Can Cancel
              * @default false
              */
@@ -41178,6 +41183,11 @@ export interface components {
             asks_owner: boolean;
             /** Attention Reason */
             attention_reason?: string | null;
+            /**
+             * Awaits
+             * @description What a running run waits for from the person in its conversation: an answer to its question or an OK for a tool. Null otherwise.
+             */
+            awaits?: ("answer" | "approval") | null;
             /**
              * Can Cancel
              * @default false
@@ -72684,6 +72694,11 @@ export interface components {
             asks_owner: boolean;
             /** Attention Reason */
             attention_reason?: string | null;
+            /**
+             * Awaits
+             * @description What a running run waits for from the person in its conversation: an answer to its question or an OK for a tool. Null otherwise.
+             */
+            awaits?: ("answer" | "approval") | null;
             /**
              * Can Cancel
              * @default false

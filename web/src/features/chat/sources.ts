@@ -69,22 +69,12 @@ export const assumptionsOf = (claims: readonly SourceClaim[]) => claims.filter(i
 export const judgedCount = (assumptions: readonly SourceClaim[]) =>
   assumptions.filter((c) => c.origin === 'judgment').length
 
-const FIGURE = /^\s*\|.*\|\s*$|!\[[^\]]*\]\([^)]*\)|```mermaid|<svg\b/im
-
-export const hasFigure = (markdown: string) => FIGURE.test(markdown)
-
 export const showsSourcesRow = (
-  sources: { declared: boolean; claims: readonly SourceClaim[] },
-  text: string,
-): { sources: boolean; assumptions: boolean } => {
-  const provenance = provenanceOf(sources.claims)
-  const assumptions = assumptionsOf(sources.claims).length > 0
-  const figure = hasFigure(text)
-  if (!sources.declared && sources.claims.length === 0 && !figure) {
-    return { sources: false, assumptions: false }
-  }
-  return { sources: provenance.length > 0 || figure, assumptions }
-}
+  claims: readonly SourceClaim[],
+): { sources: boolean; assumptions: boolean } => ({
+  sources: provenanceOf(claims).length > 0,
+  assumptions: assumptionsOf(claims).length > 0,
+})
 
 export const httpHref = (url: string | null | undefined): string =>
   typeof url === 'string' && /^https?:\/\//.test(url) ? url : ''
