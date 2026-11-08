@@ -286,10 +286,10 @@ def _collaborative_sessions_available() -> bool:
     return get_agent_profiles_enabled() and channels_enabled() and collaborative_sessions_enabled()
 
 
-def _agent_handoffs_available() -> bool:
-    from src.agent_handoffs.settings import enabled
+def _agent_handoff_chains_available() -> bool:
+    from src.agent_handoffs.settings import chains_enabled
 
-    return get_agent_profiles_enabled() and enabled()
+    return get_agent_profiles_enabled() and chains_enabled()
 
 
 def _teams_bot_enabled() -> bool:
@@ -327,7 +327,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "sharepoint": _sharepoint_available,
     "chat_channels": _chat_channels_available,
     "collaborative_sessions": _collaborative_sessions_available,
-    "agent_handoffs": _agent_handoffs_available,
+    "agent_handoff_chains": _agent_handoff_chains_available,
     "agent_workflows": workflows_available,
     "telemetry_health": _telemetry_health_enabled,
     "open_counts": _open_counts_enabled,
