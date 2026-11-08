@@ -46,16 +46,20 @@ import type { PanelConversation, PanelFileAction } from '../../features/agent-co
 import { useAgentPanel } from '../../features/agent-conversation/useAgentPanel'
 import { compactPanelApi } from '../../features/agent-panel-compact/api'
 import { CompactAgentPanel } from '../../features/agent-panel-compact/CompactAgentPanel'
+import { refreshAbout } from '../../features/agent-panel-compact/useSettingsSave'
 import { COMPACT_DOCK_QUERY } from '../../features/agent-panel-compact/model'
 import { AgentsList } from '../../features/agents-list/AgentsList'
 import { SimpleAgentsList } from '../../features/agents-list/SimpleAgentsList'
 import { NewAgentDialog } from '../../features/agents-list/NewAgentDialog'
 import {
+  finishedRunActivity,
   latestActivity,
   panelSessionFor,
+  rowState,
   simpleListOrder,
 } from '../../features/agents-list/activity'
 import { useAgentActivity } from '../../features/agents-list/useAgentActivity'
+import { useReadOnOpen } from '../../features/agents-list/useReadOnOpen'
 import { TopicTree } from '../../features/agents-list/TopicTree'
 import { conversationApi } from '../../features/agent-conversation/api'
 import type { TopicItem } from '../../features/agent-conversation/model'
@@ -228,7 +232,8 @@ function AgentsRoute() {
     }
   }
   const client = useMemo(() => agentsListApi(api), [api])
-  const handoffs = useMemo(() => handoffsApi(api), [api])
+  const handoffsOn = bootstrap.flags?.guards.agent_handoff_chains === true
+  const handoffs = useMemo(() => (handoffsOn ? handoffsApi(api) : undefined), [api, handoffsOn])
   const queryClient = useQueryClient()
   const brand = bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'
   const userId = bootstrap.user.id ?? bootstrap.user.email ?? ''
@@ -377,7 +382,7 @@ function AgentsRoute() {
     [index.data, pendingAcks, schedulesByAgent],
   )
   const rows = useMemo(() => orderAgents(agents ?? [], ordering, brand), [agents, ordering, brand])
-  const { activity, mainSessions, conversations } = useAgentActivity(
+  const { activity, mainSessions, byAgent, conversations, markRead, markUnread } = useAgentActivity(
     api,
     simpleList || (bootstrap.switches?.compact_agent_panel ?? false),
   )
@@ -385,13 +390,9 @@ function AgentsRoute() {
   const agnesPending = simpleList && conversations === undefined
   const runActivity = useMemo(
     () =>
-      latestActivity(
-        ...[...schedulesByAgent].flatMap(([agentId, rows]) =>
-          rows.flatMap((row) =>
-            [row.last_run_at, row.last_run?.started_at, row.last_run?.finished_at].flatMap((at) =>
-              at ? [new Map([[agentId, at]])] : [],
-            ),
-          ),
+      finishedRunActivity(
+        new Map(
+          [...schedulesByAgent].map(([agentId, rows]) => [agentId, rows.map((r) => r.last_run)]),
         ),
       ),
     [schedulesByAgent],
@@ -653,11 +654,28 @@ function AgentsRoute() {
     },
     onSettled: () => void queryClient.invalidateQueries({ queryKey: QUERY_KEY }),
   })
-  const simpleMenuFor = (agent: AgentIndexRow): OverflowMenuItem[] => {
-    if (!agent.mine || agent.ownership.kind !== 'mine') return []
+  const readItems = (agent: AgentIndexRow): OverflowMenuItem[] => {
+    const conversation = byAgent.get(agent.id)
+    if (!conversation) return []
+    const unread = conversation.unread === true
     return [
-      ...(agent.editable ? [{ label: 'Rename', onSelect: () => setRenamingId(agent.id) }] : []),
-      ...(agent.deletable
+      {
+        label: unread ? 'Mark as read' : 'Mark as unread',
+        onSelect: () =>
+          void (unread ? markRead(agent.id) : markUnread(agent.id)).catch((e: Error) =>
+            toast('Could not change the unread mark: ' + humanError(e), 'error'),
+          ),
+      },
+    ]
+  }
+  const simpleMenuFor = (agent: AgentIndexRow): OverflowMenuItem[] => {
+    const own = agent.mine && agent.ownership.kind === 'mine'
+    return [
+      ...readItems(agent),
+      ...(own && agent.editable
+        ? [{ label: 'Rename', onSelect: () => setRenamingId(agent.id) }]
+        : []),
+      ...(own && agent.deletable
         ? [{ label: 'Delete…', danger: true, onSelect: () => openDelete(agent) }]
         : []),
     ]
@@ -772,6 +790,11 @@ function AgentsRoute() {
           search.open === a.slug ||
           scheduleAgent === a.id),
     ) ?? null
+  useReadOnOpen(
+    simpleList ? openAgent?.id : undefined,
+    openAgent ? byAgent.get(openAgent.id) : undefined,
+    markRead,
+  )
   const close = () => {
     const from = search.open
     landingHeld.current = true
@@ -1213,6 +1236,7 @@ function AgentsRoute() {
       term={search.q ?? ''}
       onTerm={(q) => setSearch({ q: q || undefined })}
       menuFor={simpleMenuFor}
+      stateFor={(agent) => rowState(agent, byAgent.get(agent.id))}
       onRetry={() => void index.refetch()}
       onNew={startNew}
       onOpen={(agent) => {
@@ -1415,6 +1439,7 @@ function AgentsRoute() {
         onSchedulesChanged={() => {
           void queryClient.invalidateQueries({ queryKey: SCHEDULES_KEY })
           void queryClient.invalidateQueries({ queryKey: QUERY_KEY })
+          void refreshAbout(queryClient, openAgent.id)
         }}
       />
     )
@@ -1656,11 +1681,6 @@ function AgentsRoute() {
           create.reset()
         }}
         onCreate={(name) => create.mutate(name)}
-        onTemplates={() => {
-          setNaming(false)
-          create.reset()
-          openGallery()
-        }}
       />
       <NewAgentGallery
         open={picking}

@@ -9,14 +9,21 @@ import {
   type Facet,
   type RunReportKind,
 } from '../../patterns'
+import { plainPreview } from './plainPreview'
 
 export type ReportKind = RunReportKind
 export type IndexRun = AgentRun & { headline?: string | null; report_kind?: ReportKind | null }
 
+const awaitsPerson = (run: IndexRun) => run.status === 'running' && Boolean(run.awaits)
+
+const AWAITS_WORDS = { answer: 'Needs your answer', approval: 'Needs your OK' } as const
+
 export const runTone = (run: IndexRun) =>
-  runStuck(run)
-    ? { tone: 'stuck' as const, label: STATUS_WORDS.stuck }
-    : runStatus(run.status, run.report_kind, run.end_reason)
+  awaitsPerson(run)
+    ? { tone: 'needs-you' as const, label: STATUS_WORDS['needs-you'] }
+    : runStuck(run)
+      ? { tone: 'stuck' as const, label: STATUS_WORDS.stuck }
+      : runStatus(run.status, run.report_kind, run.end_reason)
 
 const FILTER_WORDS: readonly string[] = [...RUN_FILTER_WORDS, FINISHED_WORD]
 
@@ -51,7 +58,7 @@ export function runFacets(
 export const RUN_FACETS: Facet<IndexRun>[] = runFacets([], () => undefined)
 
 const firstSentence = (text: string) => {
-  const flat = text.replace(/\s+/g, ' ').trim()
+  const flat = plainPreview(text)
   const end = flat.search(/[.!?](\s|$)/)
   return end === -1 ? flat : flat.slice(0, end + 1)
 }
@@ -61,11 +68,13 @@ export function failureReason(run: Pick<AgentRun, 'error_message' | 'error_code'
 }
 
 export function runHeadline(run: IndexRun): string {
+  if (run.status === 'running' && run.awaits) return AWAITS_WORDS[run.awaits]
   if (runStuck(run)) return STATUS_WORDS.stuck
   if (run.status === 'cancelled') return 'Stopped'
   if (isFailed(run.status)) return failureReason(run)
-  if (run.headline) return run.headline
-  if (run.status === 'needs_input' && run.attention_reason) return run.attention_reason
+  if (run.headline) return plainPreview(run.headline)
+  if (run.status === 'needs_input' && run.attention_reason)
+    return plainPreview(run.attention_reason)
   if (run.summary) return firstSentence(run.summary)
   if (run.status === 'running' || run.status === 'queued') return 'Working on it'
   if (run.report_kind === 'none') return 'Nothing new'

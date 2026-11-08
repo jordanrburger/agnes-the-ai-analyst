@@ -111,9 +111,11 @@ user sees there, and when to send them.
   Postgres app-state backend. Where the admin switched on the simple agents
   list (`simple_agents_list`), there are no views or Templates tab: the list
   starts with Agnes (her own lasting conversation, never among Chats), then
-  the user's agents by recent activity, with a mark only on one that needs
-  them; Rename and Delete are in each row's ⋯ menu, **+** asks for a name,
-  and templates open from **Start from a template** there.
+  the user's agents by their newest message or finished run (a settings
+  change doesn't move one), each with a one-line preview of its last
+  message, an unread dot until it is opened, and a separate mark when it
+  needs them; the ⋯ menu or a right-click holds Mark as unread, Rename and
+  Delete, **+** asks only for a name, and a magnifier opens search.
 - `/agents/build` — the agent builder: create a named, scoped agent over the
   user's own stack — identity, knowledge, capabilities, surfaces,
   schedules, boundaries. The model and other boundaries are admin-set
@@ -304,3 +306,9 @@ user sees there, and when to send them.
   docs show <slug>`) before answering from it, and link the page.
 - `/documentation/api` — the REST API guide; interactive Swagger lives at
   `/docs` and the reference at `/redoc`.
+- `/teams/bind` — confirms linking the user's Microsoft Teams account to
+  their account here, from the one-time link the Teams bot sends in a Teams
+  chat: it names the Teams account and links it on "Link my Teams account".
+  A link works once and for 10 minutes; for a used or expired one, send the
+  user back to the Teams chat for a new link. Exists only where the Teams bot
+  is turned on.

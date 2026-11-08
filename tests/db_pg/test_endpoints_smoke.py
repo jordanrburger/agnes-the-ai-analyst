@@ -262,6 +262,65 @@ class TestVoiceSecretsSmoke:
             _reset_ephemeral_key_for_tests()
 
 
+class TestTeamsSecretsSmoke:
+    def test_round_trip_behind_the_switch(self, seeded_app_both, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        assert c.get("/api/admin/teams-secrets", headers=h).status_code == 404
+        switch_on = {"sections": {"teams": {"enabled": True}}}
+        assert c.post("/api/admin/server-config", json=switch_on, headers=h).status_code == 200
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            path = "/api/admin/teams-secrets/app_password"
+            assert c.put(path, json={"value": "p" * 40}, headers=h).status_code == 200
+            r = c.get("/api/admin/teams-secrets", headers=h)
+            assert r.status_code == 200, r.text
+            body = r.json()
+            assert body["secrets"] == [{"name": "app_password", "source": "vault", "has_value": True, "usable": True}]
+            assert body["messaging_endpoint"].endswith("/api/teams/messages")
+            assert "p" * 40 not in r.text
+            assert c.delete(path, headers=h).status_code == 204
+            assert c.put("/api/admin/teams-secrets/other", json={"value": "x"}, headers=h).status_code == 400
+        finally:
+            _reset_ephemeral_key_for_tests()
+
+
+class TestTeamsBindSmoke:
+    def test_link_round_trip(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        assert c.post("/api/teams/bind/preview", json={"code": "x"}, headers=h).status_code == 404
+        switch_on = {"sections": {"teams": {"enabled": True}}}
+        assert (
+            c.post("/api/admin/server-config", json=switch_on, headers=_admin_headers(seeded_app_both)).status_code
+            == 200
+        )
+        if seeded_app_both["backend"] == "duckdb":
+            for path in ("/api/teams/bind/preview", "/api/teams/bind"):
+                r = c.post(path, json={"code": "x"}, headers=h)
+                assert r.status_code == 501, r.text
+                assert r.json()["error"] == "requires_postgres_backend"
+            return
+        from services.teams_bot import binding
+
+        account = binding.TeamsAccount(tenant_id="t-1", aad_object_id="aad-1", display_name="Dana Teams")
+        code = binding.issue_code(account)
+        pat = TestCliAuthRescopeSmoke._mint_pat("analyst1", "analyst@test.com", surface="all")
+        refused = c.post("/api/teams/bind", json={"code": code}, headers={"Authorization": f"Bearer {pat}"})
+        assert refused.status_code == 403, refused.text
+        preview = c.post("/api/teams/bind/preview", json={"code": code}, headers=h)
+        assert preview.status_code == 200, preview.text
+        assert preview.json() == {"display_name": "Dana Teams"}
+        linked = c.post("/api/teams/bind", json={"code": code}, headers=h)
+        assert linked.status_code == 201, linked.text
+        assert binding.user_id_for("t-1", "aad-1") == "analyst1"
+        assert c.post("/api/teams/bind", json={"code": code}, headers=h).status_code == 400
+        assert c.post("/api/teams/bind/preview", json={"code": "nope"}, headers=h).status_code == 400
+
+
 class TestPhoneNumbersSmoke:
     def test_status_shapes(self, seeded_app_both):
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
@@ -3400,6 +3459,18 @@ class TestMarketplacesSmoke:
         )
         assert r.status_code == 404, r.text
         assert r.json()["detail"] == "plugin_not_found"
+
+    def test_marketplace_skill_read_missing(self, seeded_app_both, monkeypatch):
+        from app import switches
+
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: name == "mcp_skill_read" or real(name))
+        r = seeded_app_both["client"].get(
+            "/api/v2/marketplace/skill?name=nonexistent-skill",
+            headers=_admin_headers(seeded_app_both),
+        )
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"]["error"] == "skill_not_found"
 
     def test_marketplace_flea_detail_missing(self, seeded_app_both):
         r = seeded_app_both["client"].get(

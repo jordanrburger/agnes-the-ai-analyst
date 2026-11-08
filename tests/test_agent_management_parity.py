@@ -108,7 +108,6 @@ NOT_IN_CHAT = {
     "description": "the role line is what chat sets",
     "system_prompt": "the same column as instructions, which chat takes",
     "model": "spend control: web app or a full-surface token",
-    "token_budget_monthly": "spend control: web app or a full-surface token",
     "graph_mode": "the builder does not edit it",
     "plugins_mode": "scope modes are derived from the lists chat sets",
     "connections_mode": "scope modes are derived from the lists chat sets",
@@ -120,12 +119,13 @@ NOT_IN_CHAT = {
 
 def test_chat_settings_take_the_same_fields_as_the_agent_update():
     from app.api.agent_settings_changes import AGENT_FIELDS, AgentSettingsPatch
+    from app.api.agent_settings_fields import SETTINGS
 
     chat = set(AgentSettingsPatch.model_fields)
     rest = set(UpdateAgentRequest.model_fields)
     assert chat - rest - set(CHAT_ONLY) == set(), "chat sends a field the agent update does not accept"
     assert rest - chat - set(NOT_IN_CHAT) == set(), "an agent field has no chat parameter and no recorded reason"
-    assert set(AGENT_FIELDS) == chat & rest, "chat applies a field outside the agent update path"
+    assert set(AGENT_FIELDS) == chat & rest - set(SETTINGS), "chat applies a field outside the agent update path"
     assert _mcp_fields("agent_settings_update") == chat, "the MCP tool and the REST patch drifted"
 
 

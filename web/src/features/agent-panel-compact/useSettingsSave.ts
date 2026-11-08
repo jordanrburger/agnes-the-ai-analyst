@@ -1,30 +1,25 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { type QueryClient, useMutation, useQueryClient } from '@tanstack/react-query'
 import { humanError } from '../../api/errorMessages'
 import { toast } from '../../patterns/toast'
-import type { AgentSettings, CompactPanelApi, SettingsPatch } from './api'
-
-export type SettingField = 'instructions' | 'tokenCap'
+import type { AgentSettings, CompactPanelApi, SettingField } from './api'
 
 export const settingsKey = (agentId: string) => ['agent-panel-settings', agentId]
 
-const SAVED: Record<SettingField, string> = {
-  instructions: 'Instructions saved',
-  tokenCap: 'Monthly token cap saved',
-}
+export const refreshAbout = (queryClient: QueryClient, agentId: string) =>
+  queryClient.invalidateQueries({ queryKey: settingsKey(agentId) })
 
-const patchOf = (field: SettingField, settings: AgentSettings): SettingsPatch =>
-  field === 'instructions'
-    ? { instructions: settings.instructions }
-    : { token_budget_monthly: settings.tokenCap }
+const SAVED: Record<SettingField, string> = {
+  name: 'Name saved',
+  role: 'What I do saved',
+  instructions: 'Instructions saved',
+  asksBefore: 'Asks before saved',
+}
 
 const withField = (
   current: AgentSettings,
   field: SettingField,
   from: AgentSettings,
-): AgentSettings =>
-  field === 'instructions'
-    ? { ...current, instructions: from.instructions }
-    : { ...current, tokenCap: from.tokenCap }
+): AgentSettings => ({ ...current, [field]: from[field] })
 
 interface Write {
   field: SettingField
@@ -35,15 +30,14 @@ export function useSettingsSave(api: CompactPanelApi, agentId: string, onRestore
   const queryClient = useQueryClient()
   const key = settingsKey(agentId)
   const scope = { id: `agent-panel-settings-${agentId}` }
-  const keep = (field: SettingField, saved: AgentSettings) =>
+  const write = ({ field, value }: Write) => api.saveSetting(agentId, field, value)
+  const settled = (field: SettingField, saved: AgentSettings) => {
     queryClient.setQueryData<AgentSettings>(key, (current) =>
       current ? withField(current, field, saved) : saved,
     )
-  const write = (variables: Write) =>
-    api.saveSettings(agentId, patchOf(variables.field, variables.value))
-  const settled = (field: SettingField, saved: AgentSettings) => {
-    keep(field, saved)
     void queryClient.invalidateQueries({ queryKey: ['agent-instructions', agentId] })
+    if (field === 'name' || field === 'role')
+      void queryClient.invalidateQueries({ queryKey: ['agents-index'] })
   }
   const restore = useMutation({
     scope,

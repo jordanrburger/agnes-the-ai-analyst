@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Optional
+from urllib.parse import urlencode
 
 import typer
 
@@ -188,6 +189,54 @@ def remove(
         _handle_install_error(e)
         raise typer.Exit(1)
     typer.echo("Removed from your stack. Run /update-agnes-plugins in Claude Code to apply.")
+
+
+skill_app = typer.Typer(help="Read the skills in the marketplace plugins you can use.")
+marketplace_app.add_typer(skill_app, name="skill")
+
+
+@skill_app.command("read")
+def skill_read(
+    name: str = typer.Argument(..., help="Skill directory name, as listed for the plugin"),
+    plugin: str | None = typer.Option(None, "--plugin", help="Plugin that holds the skill"),
+    marketplace: str | None = typer.Option(None, "--marketplace", help="Marketplace that holds the plugin"),
+    json_out: bool = typer.Option(False, "--json"),
+):
+    """Print one skill's full instructions.
+
+    Server-only: skills are read from the marketplaces on the Agnes server,
+    never from a local copy. Prints the instructions, then "source: server"
+    on stderr; --json prints the whole response, with its content hash.
+    Needs skill reading to be turned on on the server.
+    """
+    params = {"name": name}
+    if plugin is not None:
+        params["plugin"] = plugin
+    if marketplace is not None:
+        params["marketplace"] = marketplace
+    try:
+        body = api_get_json(f"/api/v2/marketplace/skill?{urlencode(params)}")
+    except V2ClientError as e:
+        if e.status_code == 404:
+            typer.echo(
+                f"No readable skill named {name!r}, or skill reading is not turned on on this server. "
+                "Check the name with `agnes marketplace detail <marketplace_id>/<plugin_name>`.",
+                err=True,
+            )
+        elif e.status_code == 409:
+            detail = e.body.get("detail") if isinstance(e.body, dict) else None
+            candidates = detail.get("candidates", []) if isinstance(detail, dict) else []
+            typer.echo(f"More than one plugin has a skill named {name!r}; pass --plugin and --marketplace:", err=True)
+            for c in candidates:
+                typer.echo(f"  --marketplace {c.get('marketplace_id')} --plugin {c.get('plugin_name')}", err=True)
+        else:
+            typer.echo(str(e), err=True)
+        raise typer.Exit(1)
+    if json_out:
+        typer.echo(json.dumps(body, indent=2, ensure_ascii=False))
+        return
+    typer.echo(body.get("body", ""), nl=False)
+    typer.echo(f"\nsource: server ({body.get('marketplace_id')}/{body.get('plugin_name')})", err=True)
 
 
 def _handle_install_error(e: V2ClientError) -> None:

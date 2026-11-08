@@ -2062,7 +2062,7 @@ def test_every_tool_gets_a_plain_sentence_with_the_raw_call_kept(tmp_path, monke
         },
     )
     sentence = _sentence(card)
-    assert sentence.startswith("Send a Slack message to #sales: “Q3 numbers are in. ↵ xxx")
+    assert sentence.startswith("Send a Slack message to #sales: “Q3 numbers are in. xxx")
     assert "\n" not in sentence and "xoxb-secret" not in sentence
     assert max(len(p["text"]) for p in card["preview"]["sentence"]) <= VALUE_MAX_CHARS
     assert card["command"] and "arguments" not in card

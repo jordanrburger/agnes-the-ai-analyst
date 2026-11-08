@@ -440,6 +440,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "semantic_model_get",
         "semantic_model_search",
         "server_info",
+        "skill_read",
         "skills",
         "source_credentials_status",
         "stack_artefacts_candidates",

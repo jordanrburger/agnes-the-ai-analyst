@@ -53,7 +53,7 @@ def _one_line(value: str) -> str:
 
     masked = mask_secret_headers(value)
     text = masked if isinstance(masked, str) else value
-    return " ".join(_LINE_BREAK.sub(" ↵ ", text).split())
+    return " ".join(_LINE_BREAK.sub(" ", text).split())
 
 
 def _bounded(value: str, limit: int = VALUE_MAX_CHARS) -> str:

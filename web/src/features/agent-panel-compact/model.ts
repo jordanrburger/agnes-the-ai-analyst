@@ -8,9 +8,8 @@ export type CardKey =
   | 'outputs'
   | 'schedule'
   | 'budget'
-  | 'settings'
+  | 'about'
 
-const CLOSED_BY_DEFAULT: ReadonlySet<CardKey> = new Set(['settings'])
 const CARDS_KEY = 'agnes:agent-panel-cards'
 
 export const COMPACT_DOCK_QUERY = '(min-width: 1024px)'
@@ -18,13 +17,13 @@ export const COMPACT_DOCK_QUERY = '(min-width: 1024px)'
 export const REFRESH_MS = 30_000
 
 const CARD_KEYS: readonly CardKey[] = [
+  'about',
   'works',
   'activity',
   'progress',
   'outputs',
   'schedule',
   'budget',
-  'settings',
 ]
 
 const readCards = (): Partial<Record<CardKey, boolean>> => {
@@ -42,7 +41,7 @@ const readCards = (): Partial<Record<CardKey, boolean>> => {
   }
 }
 
-export const cardOpen = (key: CardKey): boolean => readCards()[key] ?? !CLOSED_BY_DEFAULT.has(key)
+export const cardOpen = (key: CardKey): boolean => readCards()[key] ?? true
 
 export const rememberCard = (key: CardKey, open: boolean) => {
   try {
@@ -80,14 +79,4 @@ export function budgetFigures(budget: BudgetUsage): BudgetFigures {
     spentShare: amount > 0 ? Math.min(100, (spent / amount) * 100) : 0,
     label: `${formatUsd(spent)} of ${formatUsd(amount)}${window}`,
   }
-}
-
-export type TokenCap = { ok: true; value: number | null } | { ok: false }
-
-export function parseTokenCap(raw: string): TokenCap {
-  const cleaned = raw.replace(/[\s,_]/g, '')
-  if (cleaned === '' || cleaned === '0') return { ok: true, value: null }
-  if (!/^\d+$/.test(cleaned)) return { ok: false }
-  const value = Number(cleaned)
-  return Number.isSafeInteger(value) ? { ok: true, value } : { ok: false }
 }

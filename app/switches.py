@@ -292,8 +292,8 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "The agent's side panel on the Agents page becomes a narrow column of small cards you can collapse, "
-            "each shown only once it has something in it: what the agent works with, its activity, work in "
-            "progress, outputs, schedule, spending and settings. Settings save as you leave the field, with Undo. "
+            "each shown only once it has something in it: about the agent, what it works with, its activity, work "
+            "in progress, outputs, schedule and spending. About fields save as you leave them, with Undo. "
             "Off: the wider tabbed panel. Read on every page load."
         ),
     ),
@@ -382,7 +382,7 @@ SWITCHES: tuple[Switch, ...] = (
             "(`POST /api/v1/agent-settings-changes`): applied at once with an Undo in their own live turn, a proposal "
             "they confirm on a card otherwise and for a critical change; `my_settings_update` and `my_schedule_set` "
             "outside the owner's turn also become proposals. Every setting the agent builder edits has this chat path "
-            "(status, artifact instructions, team channels, run limits, runtime and review, triggers, unattended tools, "
+            "(status, artifact instructions, team channels, run limits, monthly token cap, runtime and review, triggers, unattended tools, "
             "sharing, spending, voice calls, approval level, pause, copy, template, delete; `agent_settings_get` reads "
             "them), and `agent_secret_offer` shows a card whose secure form takes the agent's tokens and secrets "
             "outside the chat."
@@ -863,6 +863,26 @@ SWITCHES: tuple[Switch, ...] = (
             "access_policies.native_preview_max_personas. Off: previews of such a table run on "
             "the server's local DuckDB connection, which reads the table through the BigQuery "
             "extension."
+        ),
+    ),
+    Switch(
+        name="mcp_skill_read",
+        purpose="rollout",
+        issue=6910,
+        introduced="2026-11-08",
+        config_keys=("features", "mcp_skill_read"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "An MCP client can read one marketplace skill's full instructions with the skill_read tool, "
+            "in parts that fit the tool output budget, and the MCP server instructions tell it to load a "
+            "matching skill before acting; agnes marketplace skill read prints the same text. Off: the "
+            "single-skill read answers 404, the tool is not listed and the server instructions do not "
+            "mention it; the skills tool is unchanged."
         ),
     ),
     Switch(
@@ -2599,6 +2619,25 @@ SWITCHES: tuple[Switch, ...] = (
             "Before an Agent Wallet purchase is signed, a model compares the purchase "
             "with the Spending Mandate's task and refuses a mismatch. On by default; "
             "turn off only where the extra model call is unwanted."
+        ),
+    ),
+    Switch(
+        name="teams_bot",
+        purpose="rollout",
+        issue=686,
+        introduced="2026-11-08",
+        config_keys=("teams", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Microsoft Teams bot (being built): the Teams card in the integrations settings, where an admin "
+            "stores the bot's app password and copies its messaging endpoint, and the Teams app ID, tenant ID "
+            "and app type settings. The bot does not answer in Teams yet. Off: the Teams endpoints answer 404 "
+            "and the Teams card is hidden. Read on every request."
         ),
     ),
     Switch(

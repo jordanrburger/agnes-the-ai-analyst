@@ -3,12 +3,13 @@ import { PlusIcon } from '@keboola/design/icons'
 import type { ReactNode } from 'react'
 import { StateView, type OverflowMenuItem } from '../../patterns'
 import { ListPaneHeader } from '../../patterns/ListPaneHeader'
-import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
+import { matchesAllTerms } from '../../patterns/quickFilter'
 import { PHONE_QUERY, useNarrow } from '../../patterns/useNarrow'
 import { onListKeys } from './AgentRow'
 import { AgnesRow } from './AgnesRow'
 import { NoMatches } from './NoMatches'
 import { SimpleAgentRow } from './SimpleAgentRow'
+import type { RowState } from './activity'
 import { searchText, type AgentIndexRow } from './model'
 
 export interface SimpleAgentsListProps {
@@ -21,6 +22,7 @@ export interface SimpleAgentsListProps {
   term: string
   onTerm: (term: string) => void
   menuFor: (agent: AgentIndexRow) => OverflowMenuItem[]
+  stateFor: (agent: AgentIndexRow) => RowState
   onRetry: () => void
   onNew: () => void
   onOpen: (agent: AgentIndexRow) => void
@@ -39,6 +41,7 @@ export function SimpleAgentsList({
   term,
   onTerm,
   menuFor,
+  stateFor,
   onRetry,
   onNew,
   onOpen,
@@ -47,8 +50,8 @@ export function SimpleAgentsList({
   onRenameDone,
 }: SimpleAgentsListProps) {
   const phone = useNarrow(PHONE_QUERY)
-  const searchable = agents.length > QUICK_FILTER_THRESHOLD || term.trim() !== ''
-  const shown = searchable
+  const searching = term.trim() !== ''
+  const shown = searching
     ? agents.filter((a) => matchesAllTerms(searchText(a, brand), term))
     : agents
   const newAgent = (
@@ -67,6 +70,7 @@ export function SimpleAgentsList({
               agent={agent}
               brand={brand}
               open={agent.id === openId}
+              state={stateFor(agent)}
               renaming={agent.id === renamingId}
               menu={menuFor(agent)}
               onOpen={onOpen}
@@ -76,7 +80,7 @@ export function SimpleAgentsList({
           ))}
         </section>
       )
-    if (searchable && term) return <NoMatches term={term} onClear={() => onTerm('')} />
+    if (searching) return <NoMatches term={term} onClear={() => onTerm('')} />
     return (
       <StateView
         state="empty"
@@ -103,7 +107,13 @@ export function SimpleAgentsList({
     return (
       <>
         {agnes ? (
-          <AgnesRow agent={agnes} brand={brand} open={agnes.id === openId} onOpen={onOpen} />
+          <AgnesRow
+            agent={agnes}
+            brand={brand}
+            open={agnes.id === openId}
+            unread={stateFor(agnes).unread}
+            onOpen={onOpen}
+          />
         ) : null}
         {rows()}
       </>
@@ -128,16 +138,13 @@ export function SimpleAgentsList({
             </Button>
           </Tooltip>
         }
-        search={
-          searchable
-            ? {
-                label: 'Search agents',
-                placeholder: 'Search agents…',
-                value: term,
-                onChange: onTerm,
-              }
-            : undefined
-        }
+        search={{
+          label: 'Search agents',
+          placeholder: 'Search agents…',
+          value: term,
+          onChange: onTerm,
+          collapsible: true,
+        }}
       />
       {notices ? <div className="agents-split__notes">{notices}</div> : null}
       <div className="agents-split__scroll agents-simple" onKeyDown={onListKeys}>

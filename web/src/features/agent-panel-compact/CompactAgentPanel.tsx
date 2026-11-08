@@ -12,13 +12,13 @@ import {
 } from '../agents-list/model'
 import type { PanelConversation, PanelFileAction } from '../agent-conversation/model'
 import { RunDetail } from '../agent-conversation/RunDetail'
+import { AboutCard } from './AboutCard'
 import { ActivityCard } from './ActivityCard'
 import type { CompactPanelApi } from './api'
 import { BudgetCard } from './BudgetCard'
 import { InProgressCard } from './InProgressCard'
 import { OutputsCard } from './OutputsCard'
 import { ScheduleCard } from './ScheduleCard'
-import { SettingsCard } from './SettingsCard'
 import { WorksWithCard } from './WorksWithCard'
 
 export function CompactAgentPanel({
@@ -111,6 +111,7 @@ export function CompactAgentPanel({
         )
       ) : (
         <div className="agent-panel-compact">
+          <AboutCard agent={agent} api={panelApi} />
           <WorksWithCard agent={agent} client={client} />
           <ActivityCard
             agent={agent}
@@ -127,7 +128,6 @@ export function CompactAgentPanel({
             />
           )}
           <BudgetCard api={panelApi} agentId={agent.id} />
-          <SettingsCard agent={agent} api={panelApi} />
         </div>
       )}
     </SidePanel>
