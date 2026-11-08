@@ -120,6 +120,20 @@ def test_every_shard_has_its_own_run_id_with_role_and_shard():
     assert _jobs()["rerun"]["env"]["AGNES_RC_RUN_ID"].endswith("-rerun")
 
 
+def test_each_rerun_pass_seeds_under_its_own_run_id_and_the_purge_clears_both():
+    steps = {step.get("id"): step for step in _steps("rerun")}
+    assert steps["pass1"]["env"]["AGNES_RC_RUN_ID"] == "${{ env.AGNES_RC_RUN_ID }}1"
+    assert steps["pass2"]["env"]["AGNES_RC_RUN_ID"] == "${{ env.AGNES_RC_RUN_ID }}2"
+    purge = next(step for step in _steps("rerun") if step.get("name") == "Remove what the re-run left on the instance")
+    assert "for pass in 1 2" in purge["run"]
+    assert 'AGNES_RC_RUN_ID="${AGNES_RC_RUN_ID}${pass}"' in purge["run"]
+
+
+def test_the_second_rerun_pass_needs_a_first_pass_that_finished():
+    pass2 = next(step for step in _steps("rerun") if step.get("id") == "pass2")
+    assert pass2["if"].startswith("steps.pass1.outcome == 'success' && ")
+
+
 def test_the_candidate_is_run_with_the_final_scope():
     for job in ("suite", "suite-exclusive"):
         pytest_step = next(step for step in _steps(job) if step.get("id") == "pytest")

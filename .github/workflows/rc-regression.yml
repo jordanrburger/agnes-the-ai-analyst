@@ -830,6 +830,7 @@ jobs:
         timeout-minutes: ${{ fromJSON(env.RC_TEST_TIMEOUT_MINUTES) }}
         working-directory: candidate
         env:
+          AGNES_RC_RUN_ID: ${{ env.AGNES_RC_RUN_ID }}1
           AGNES_RC_TOKEN: ${{ matrix.instance == 'candidate' && secrets.RC_QA_ADMIN_PAT || secrets.RC_BASELINE_ADMIN_PAT }}
           AGNES_RC_LLM: ${{ env.RC_LLM }}
           AGNES_RC_VOLUME: ${{ env.RC_VOLUME }}
@@ -845,11 +846,12 @@ jobs:
 
       - name: Run the failures, second pass
         id: pass2
-        if: steps.pass1.outputs.exit == '0' || steps.pass1.outputs.exit == '1'
+        if: steps.pass1.outcome == 'success' && (steps.pass1.outputs.exit == '0' || steps.pass1.outputs.exit == '1')
         continue-on-error: true
         timeout-minutes: ${{ fromJSON(env.RC_TEST_TIMEOUT_MINUTES) }}
         working-directory: candidate
         env:
+          AGNES_RC_RUN_ID: ${{ env.AGNES_RC_RUN_ID }}2
           AGNES_RC_TOKEN: ${{ matrix.instance == 'candidate' && secrets.RC_QA_ADMIN_PAT || secrets.RC_BASELINE_ADMIN_PAT }}
           AGNES_RC_LLM: ${{ env.RC_LLM }}
           AGNES_RC_VOLUME: ${{ env.RC_VOLUME }}
@@ -888,7 +890,11 @@ jobs:
           AGNES_RC_TOKEN: ${{ matrix.instance == 'candidate' && secrets.RC_QA_ADMIN_PAT || secrets.RC_BASELINE_ADMIN_PAT }}
         run: |
           set -euo pipefail
-          python -m tests.remote._purge || { echo "::warning::the purge left objects of ${AGNES_RC_RUN_ID} on the instance"; exit 1; }
+          left=0
+          for pass in 1 2; do
+            AGNES_RC_RUN_ID="${AGNES_RC_RUN_ID}${pass}" python -m tests.remote._purge || { echo "::warning::the purge left objects of ${AGNES_RC_RUN_ID}${pass} on the instance"; left=1; }
+          done
+          exit "${left}"
 
       - name: Redact the report and delete it when it cannot be cleared
         id: scan
