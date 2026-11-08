@@ -35,6 +35,7 @@ import asyncio
 import logging
 import os
 import re
+import unicodedata
 import uuid
 from collections.abc import Callable
 from functools import partial
@@ -234,6 +235,7 @@ class MCPToolCreated(BaseModel):
 
 
 _DISPLAY_NAME_MAX = 120
+_DERIVED_NAME_ATTEMPTS = 5
 
 
 def _clean_display_name(v: str | None) -> str | None:
@@ -1056,7 +1058,7 @@ def _merge_source_patch(existing: dict[str, Any], patch: UpdateMCPSourceRequest)
         ),
         "scope": data.get("scope", existing.get("scope")),
         "connect_hint": data.get("connect_hint", existing.get("connect_hint")),
-        "display_name": data.get("display_name") or existing.get("display_name"),
+        "display_name": data["display_name"] if "display_name" in data else existing.get("display_name"),
     }
     # Explicit-null semantics, and why they differ per field (asked on #1124):
     # null means CLEAR for the nullable columns (`url`, `command`, `args`,
@@ -1187,7 +1189,8 @@ def _require_safe_source_name(name: str) -> None:
 
 
 def _identifier_from_display_name(display_name: str, taken: Callable[[str], bool]) -> str:
-    base = re.sub(r"[^a-z0-9]+", "_", display_name.lower()).strip("_") or "mcp_source"
+    ascii_text = "".join(c for c in unicodedata.normalize("NFKD", display_name) if not unicodedata.combining(c))
+    base = re.sub(r"[^a-z0-9]+", "_", ascii_text.lower()).strip("_") or "mcp_source"
     if base[0].isdigit():
         base = f"mcp_{base}"
     base = base[:MAX_IDENTIFIER_CHARS].rstrip("_")
@@ -1344,8 +1347,9 @@ async def create_mcp_source(
     )
     name = (payload.name or "").strip()
     repo = mcp_sources_repo()
-    if not name and payload.display_name and switch_value("mcp_display_names"):
-        name = _identifier_from_display_name(payload.display_name, lambda n: repo.get_by_name(n) is not None)
+    derived_from = payload.display_name if not name and switch_value("mcp_display_names") else None
+    if derived_from:
+        name = _identifier_from_display_name(derived_from, lambda n: repo.get_by_name(n) is not None)
     if not name:
         raise HTTPException(status_code=400, detail="name is required")
     _require_safe_source_name(name)
@@ -1358,28 +1362,31 @@ async def create_mcp_source(
     )
     member_access_groups = _resolve_member_access_groups(payload.member_access_group_ids)
     source_id = str(uuid.uuid4())
-    try:
-        repo.upsert(
-            id=source_id,
-            name=name,
-            transport=payload.transport,
-            command=payload.command,
-            args=payload.args,
-            env=payload.env,
-            url=payload.url,
-            auth_method=payload.auth_method,
-            auth_secret_env=payload.auth_secret_env,
-            enabled=payload.enabled,
-            scope=payload.scope or "shared",
-            connect_hint=payload.connect_hint,
-            display_name=payload.display_name,
-        )
-    except ValueError as exc:
-        # transport/command/url validation errors from the repo
-        raise HTTPException(status_code=400, detail=str(exc))
-    except (duckdb.ConstraintException, sa_exc.IntegrityError):
-        # Same duplicate name, same 409, either backend — see update_mcp_source.
-        raise HTTPException(status_code=409, detail="name_exists")
+    attempts = _DERIVED_NAME_ATTEMPTS if derived_from else 1
+    for attempt in range(attempts):
+        try:
+            repo.upsert(
+                id=source_id,
+                name=name,
+                transport=payload.transport,
+                command=payload.command,
+                args=payload.args,
+                env=payload.env,
+                url=payload.url,
+                auth_method=payload.auth_method,
+                auth_secret_env=payload.auth_secret_env,
+                enabled=payload.enabled,
+                scope=payload.scope or "shared",
+                connect_hint=payload.connect_hint,
+                display_name=payload.display_name,
+            )
+            break
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except (duckdb.ConstraintException, sa_exc.IntegrityError):
+            if not derived_from or attempt == attempts - 1:
+                raise HTTPException(status_code=409, detail="name_exists")
+            name = _identifier_from_display_name(derived_from, lambda n: repo.get_by_name(n) is not None)
     mcp_source_health.record_creator(source_id, "user", user["id"])
     # TCRD-236: a freshly registered source defaults to visible-to-everyone —
     # "works like today" — under the new ResourceType.MCP_SOURCE gate; an

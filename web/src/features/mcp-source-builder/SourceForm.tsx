@@ -107,8 +107,12 @@ function ConnectionSection({
     >
       <Field
         id="mcp-name"
-        label="Name"
-        hint={displayNames ? 'what people see in Agnes' : 'what it is called in the source list'}
+        label={displayNames ? 'Display name' : 'Name'}
+        hint={
+          displayNames
+            ? 'what people see in Agnes; the technical name is made from it when the source is added'
+            : 'what it is called in the source list'
+        }
       >
         <TextInput
           id="mcp-name"

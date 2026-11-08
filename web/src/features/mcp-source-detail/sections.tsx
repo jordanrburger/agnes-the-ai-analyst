@@ -620,7 +620,7 @@ function nameFields(source: MCPSourceDetail): FormSection['fields'] {
     {
       kind: 'readonly',
       name: 'identifier',
-      label: 'Identifier',
+      label: 'Technical name',
       value: source.name ?? source.id,
       help: 'Names the source’s tables and tools. It does not change when you rename the source.',
     },

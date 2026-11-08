@@ -3284,8 +3284,8 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "MCP access",
         "tier": "advanced",
-        "help": "An MCP source gets a display name people see, and adding one derives its identifier from that "
-        "name. Off, the identifier is the source's only name and is typed as one.",
+        "help": "An MCP source gets a display name people see, and adding one derives its technical name from that "
+        "name. Off, the technical name is the source's only name and is typed as one.",
         "control": "toggle",
     },
     "features.activity_skills": {

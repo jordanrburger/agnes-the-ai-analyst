@@ -48,6 +48,8 @@ export function isValidName(name: string): boolean {
 
 export function toIdentifier(text: string): string {
   let out = text
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '')

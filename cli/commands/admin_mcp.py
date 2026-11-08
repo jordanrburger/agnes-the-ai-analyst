@@ -334,8 +334,8 @@ def source_add(
     name: Optional[str] = typer.Argument(
         None,
         help=(
-            "Source identifier: letters, digits and underscores, not starting with a digit, max 64 chars "
-            "(e.g. 'crm_internal'). Optional with --display-name: the server derives it from the display name."
+            "Source technical name: letters, digits and underscores, not starting with a digit, max 64 chars "
+            "(e.g. 'crm_internal'). Optional with --display-name: the server makes it from the display name."
         ),
     ),
     display_name: Optional[str] = typer.Option(

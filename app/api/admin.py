@@ -9086,8 +9086,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "mcp_display_names", False),
             "hint": (
-                "MCP sources get a display name people see, and adding one derives its identifier from that name. "
-                "OFF keeps the identifier as the only name, typed as an identifier."
+                "MCP sources get a display name people see, and adding one derives its technical name from it. "
+                "OFF keeps the technical name as the only name, typed by hand."
             ),
         },
         "open_counts": {

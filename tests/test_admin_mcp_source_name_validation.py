@@ -146,10 +146,12 @@ def test_create_derives_identifier_from_display_name(seeded_app, monkeypatch):
     first = _create_display(seeded_app, "  Derive Probe: CRM!  ")
     second = _create_display(seeded_app, "Derive Probe CRM")
     digit = _create_display(seeded_app, "2026 Derive Probe")
-    assert (first.status_code, second.status_code, digit.status_code) == (201, 201, 201)
+    accented = _create_display(seeded_app, "Účetnictví")
+    assert (first.status_code, second.status_code, digit.status_code, accented.status_code) == (201, 201, 201, 201)
     assert first.json()["name"] == "derive_probe_crm"
     assert second.json()["name"] == "derive_probe_crm_2"
     assert digit.json()["name"] == "mcp_2026_derive_probe"
+    assert accented.json()["name"] == "ucetnictvi"
 
 
 def test_renaming_display_name_keeps_identifier(seeded_app, monkeypatch):
@@ -164,5 +166,7 @@ def test_renaming_display_name_keeps_identifier(seeded_app, monkeypatch):
         json={"display_name": "Rename Probe, Renamed"},
     )
     assert r.status_code == 200
+    cleared = client.put(f"/api/admin/mcp-sources/{source_id}", headers=_auth(seeded_app), json={"display_name": None})
+    assert cleared.status_code == 200
     g = client.get(f"/api/admin/mcp-sources/{source_id}", headers=_auth(seeded_app))
     assert g.json()["name"] == "rename_probe"

@@ -382,9 +382,9 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   64 characters (`crm_internal`, not `crm-internal`). With **Display names
   for MCP sources** turned on in [Instance settings](/admin/server-config), a
   source also has a **display name** people see, such as `Keboola CRM`:
-  adding a source asks only for that name and makes the identifier from it
+  adding a source asks only for that name and makes the technical name from it
   (`keboola_crm`, or `keboola_crm_2` when taken), and `agnes admin mcp source
-  add --display-name "Keboola CRM"` does the same. The identifier names the
+  add --display-name "Keboola CRM"` does the same. The technical name names the
   source's tables and tools and stays as it is when you rename the source
   under **Advanced settings**. To register one tool
   by hand, `agnes admin mcp tool register` takes the tool's argument schema

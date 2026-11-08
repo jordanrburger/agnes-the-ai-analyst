@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from src.repositories.mcp_sources import validate_source_fields
+from src.repositories.mcp_sources import KEEP_DISPLAY_NAME, _KeepDisplayName, validate_source_fields
 
 
 class MCPSourcePgRepository:
@@ -45,7 +45,7 @@ class MCPSourcePgRepository:
         enabled: bool = True,
         scope: str = "shared",
         connect_hint: Optional[str] = None,
-        display_name: Optional[str] = None,
+        display_name: Optional[str] | _KeepDisplayName = KEEP_DISPLAY_NAME,
     ) -> None:
         validate_source_fields(
             transport=transport,
@@ -55,13 +55,15 @@ class MCPSourcePgRepository:
             scope=scope,
         )
 
+        keep_display_name = isinstance(display_name, _KeepDisplayName)
+        display_name_update = "mcp_sources.display_name" if keep_display_name else "EXCLUDED.display_name"
         now = datetime.now(timezone.utc)
         args_json = json.dumps(args) if args is not None else None
         env_json = json.dumps(env) if env is not None else None
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
-                    """INSERT INTO mcp_sources
+                    f"""INSERT INTO mcp_sources
                        (id, name, transport, command, args, env, url, auth_method,
                         auth_secret_env, enabled, scope, connect_hint, display_name,
                         created_at, updated_at)
@@ -80,7 +82,7 @@ class MCPSourcePgRepository:
                            enabled         = EXCLUDED.enabled,
                            scope           = EXCLUDED.scope,
                            connect_hint    = EXCLUDED.connect_hint,
-                           display_name    = COALESCE(EXCLUDED.display_name, mcp_sources.display_name),
+                           display_name    = {display_name_update},
                            updated_at      = EXCLUDED.updated_at"""
                 ),
                 {
@@ -96,7 +98,7 @@ class MCPSourcePgRepository:
                     "enabled": enabled,
                     "scope": scope,
                     "connect_hint": connect_hint,
-                    "display_name": display_name,
+                    "display_name": None if keep_display_name else display_name,
                     "now": now,
                 },
             )

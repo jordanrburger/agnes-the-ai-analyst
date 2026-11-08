@@ -84,14 +84,20 @@ function authMethod(value: string): string | null {
   return value && value !== NO_AUTH ? value : null
 }
 
-function nameRequest(values: FormValues, displayNames: boolean): UpdateMCPSourceRequest {
+function nameRequest(
+  values: FormValues,
+  stored: string | null,
+  displayNames: boolean,
+): UpdateMCPSourceRequest {
   if (!displayNames) return { name: text(values, 'name') }
   const displayName = text(values, 'display_name')
-  return displayName ? { display_name: displayName } : {}
+  if (displayName) return { display_name: displayName }
+  return stored ? { display_name: null } : {}
 }
 
 export function settingsRequest(
   values: FormValues,
+  stored: string | null = null,
   displayNames: boolean = mcpDisplayNamesOn(),
 ): UpdateMCPSourceRequest {
   const stale = staleAuthMessage(values)
@@ -99,7 +105,7 @@ export function settingsRequest(
   const transport = text(values, 'transport') || 'stdio'
   const stdio = transport === 'stdio'
   return {
-    ...nameRequest(values, displayNames),
+    ...nameRequest(values, stored, displayNames),
     transport,
     auth_method: authMethod(text(values, 'auth_method')),
     auth_secret_env: text(values, 'auth_secret_env') || null,

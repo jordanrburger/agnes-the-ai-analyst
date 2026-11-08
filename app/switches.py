@@ -5058,11 +5058,11 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "An MCP source has a display name people see (free text such as Keboola CRM) apart from its identifier. "
-            "Adding a source asks only for the display name and derives the identifier from it, with a number "
-            "added when it is taken; the identifier cannot be changed in the web app afterwards, and renaming the "
-            "display name never changes it. Off: the source's name is its identifier, typed as one, and pages show "
-            "it with underscores as spaces. Read on every request."
+            "An MCP source has a display name people see (free text such as Keboola CRM) apart from its technical "
+            "name. Adding a source asks only for the display name and derives the technical name from it, with a "
+            "number added when it is taken; the technical name cannot be changed in the web app afterwards, and "
+            "renaming the display name never changes it. Off: the technical name is the source's only name, typed "
+            "by hand. Read on every request."
         ),
     ),
 )

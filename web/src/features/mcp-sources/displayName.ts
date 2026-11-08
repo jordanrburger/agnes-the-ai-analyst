@@ -1,3 +1,5 @@
+import { readBootstrap } from '../../bootstrap'
+
 let seen: string | null = null
 let on = false
 
@@ -7,10 +9,7 @@ export function mcpDisplayNamesOn(): boolean {
   if (text === seen) return on
   seen = text
   try {
-    const parsed = text
-      ? (JSON.parse(text) as { switches?: { mcp_display_names?: unknown } })
-      : null
-    on = parsed?.switches?.mcp_display_names === true
+    on = readBootstrap().switches?.mcp_display_names === true
   } catch {
     on = false
   }

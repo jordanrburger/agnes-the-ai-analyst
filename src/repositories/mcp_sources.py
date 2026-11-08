@@ -60,6 +60,14 @@ def validate_source_fields(
     validate_oauth_scope_coupling(auth_method, transport, scope)
 
 
+class _KeepDisplayName:
+    def __repr__(self) -> str:
+        return "KEEP_DISPLAY_NAME"
+
+
+KEEP_DISPLAY_NAME = _KeepDisplayName()
+
+
 class MCPSourceRepository:
     def __init__(self, conn: duckdb.DuckDBPyConnection):
         self.conn = conn
@@ -91,7 +99,7 @@ class MCPSourceRepository:
         enabled: bool = True,
         scope: str = "shared",
         connect_hint: Optional[str] = None,
-        display_name: Optional[str] = None,
+        display_name: Optional[str] | _KeepDisplayName = KEEP_DISPLAY_NAME,
     ) -> None:
         validate_source_fields(
             transport=transport,

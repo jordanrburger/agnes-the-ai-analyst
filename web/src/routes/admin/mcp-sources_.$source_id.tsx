@@ -335,7 +335,7 @@ function McpSourceDetailRoute() {
             await refresh()
           },
           onSaveSettings: async (values) => {
-            await client.update(source_id, settingsRequest(values))
+            await client.update(source_id, settingsRequest(values, d.display_name ?? null))
             toast('Config saved', 'success')
             await refresh()
           },
