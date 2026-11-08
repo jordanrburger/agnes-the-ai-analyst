@@ -293,6 +293,7 @@ class OrganisationReviewResult(BaseModel):
     ambiguous: List[AmbiguousOrganisation]
     names_seen: List[OrganisationNameSeen]
     proposed_merges: List[ProposedOrganisationMerge]
+    truncated: bool
 
 
 @router.get("/organisations/review", response_model=OrganisationReviewResult)
@@ -303,11 +304,17 @@ def graph_organisations_review(
 ) -> OrganisationReviewResult:
     """What the Entity List could not settle: names that match two or more rows (linked to neither), Organisations
     from other evidence whose name matches no row, and those that match exactly one row, as merge entries for
-    `POST /api/admin/graph/merges/apply`. Nothing is written."""
-    from src.organisation_list import OrganisationListUnreadable
+    `POST /api/admin/graph/merges/apply`. Answers for the caller: it needs the list table, and shows only the names
+    and mentioning sources they may read. Nothing is written."""
+    from src.organisation_list import CallerCannotReadOrganisationList, OrganisationListUnreadable
 
     try:
-        return OrganisationReviewResult(**organisation_review(limit=limit))
+        return OrganisationReviewResult(**organisation_review(user, limit=limit))
+    except CallerCannotReadOrganisationList:
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "organisation_list_not_readable", "hint": "You need read access to the Entity List table."},
+        )
     except OrganisationListUnreadable as exc:
         raise HTTPException(
             status_code=409,

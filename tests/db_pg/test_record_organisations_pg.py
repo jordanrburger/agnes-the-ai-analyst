@@ -120,7 +120,7 @@ def test_two_rows_with_one_name_stay_apart_and_a_mention_matching_both_links_to_
     }
     from src.record_route import organisation_review
 
-    review = organisation_review()
+    review = organisation_review(_user(ADMIN, is_admin=True))
     assert review["ambiguous"] == [
         {"name": "Acme Ltd", "row_ids": ["acct-0001", "acct-0002"], "mentioned_by": ["memory:mem_acme"]}
     ]
@@ -286,7 +286,7 @@ def test_a_name_from_other_evidence_is_seen_or_proposed_for_a_reviewed_merge(rep
         )
     from src.record_route import organisation_review
 
-    review = organisation_review()
+    review = organisation_review(_user(ADMIN, is_admin=True))
     assert review["proposed_merges"] == [
         {"canonical_id": _node("organisation", "acct-0003"), "merged_id": nodes["organisation:corundum-foods"]}
     ]
@@ -389,10 +389,12 @@ def test_question_four_answers_across_sources_and_keeps_a_customer_apart_from_a_
         ("organisation:corundum-foods", "Corundum Foods named a new data lead."),
     ):
         documents[key] = repo.create_node(type="organisation", natural_key=key, corpus_id=corpus_id)
-        repo.add_claim(fact_id=documents[key], corpus_file_id=file_id, corpus_id=corpus_id, file_sha256="doc-sha", quote=quote)
+        repo.add_claim(
+            fact_id=documents[key], corpus_file_id=file_id, corpus_id=corpus_id, file_sha256="doc-sha", quote=quote
+        )
 
     customer, vendor, other = (_node("organisation", r) for r in ("acct-c1", "acct-v1", "acct-c2"))
-    review = organisation_review()
+    review = organisation_review(_user(ADMIN, is_admin=True))
     assert review["proposed_merges"] == [{"canonical_id": other, "merged_id": documents["organisation:corundum-foods"]}]
     assert {tuple(e["row_ids"]) for e in review["ambiguous"]} == {("acct-c1", "acct-v1")}
     merges = graph_merge_repo()
@@ -419,7 +421,9 @@ def test_question_four_answers_across_sources_and_keeps_a_customer_apart_from_a_
     assert not customer_quotes & vendor_quotes
     cited = [c.get("source_record") for c in repo.claims(scope, customer)["claims"] if c.get("source_record")]
     assert cited == [{"kind": "organisation", "id": LIST, "url": f"/catalog/t/{LIST}", "label": "record"}]
-    assert [e["mentioned_by"] for e in organisation_review()["ambiguous"] if e.get("name")] == [["memory:mem_both"]]
+    assert [
+        e["mentioned_by"] for e in organisation_review(_user(ADMIN, is_admin=True))["ambiguous"] if e.get("name")
+    ] == [["memory:mem_both"]]
 
 
 def test_a_mention_swept_before_its_row_has_a_record_creates_no_node_and_links_on_the_next_sweep(repo, stranger):
@@ -489,9 +493,79 @@ def test_switched_off_records_keep_admins_on_the_slow_path_until_removed(repo):
     assert _scope(ADMIN, is_admin=True).anchors.reads.every_kind_all is False
     assert remove_records("organisation")["anchors_removed"] == 4
     with _engine().connect() as conn:
-        assert conn.execute(sa.text("SELECT count(*) FROM claims WHERE corpus_id = 'anchor_organisation'")).scalar() == 0
+        assert (
+            conn.execute(sa.text("SELECT count(*) FROM claims WHERE corpus_id = 'anchor_organisation'")).scalar() == 0
+        )
     assert remove_records("organisation")["anchors_removed"] == 0
 
     _on()
     assert _sweep()["organisation"]["created"] == 4
     assert len(_organisations(repo, READER)) == 4
+
+
+def test_switching_the_list_table_repoints_citations_and_keeps_the_nodes(repo):
+    _seed(repo)
+    node = _node("organisation", "acct-0003")
+    second = _list(table="crm_second")
+    _grant_table(second, READER)
+    _on(table=second)
+
+    assert _sweep()["organisation"]["updated"] == 4
+    assert _node("organisation", "acct-0003") == node
+    cited = [c["source_record"] for c in repo.claims(_scope(READER), node)["claims"] if c.get("source_record")]
+    assert [c["id"] for c in cited] == [second]
+
+
+def _document_organisations(repo, *names: str) -> tuple[str, dict[str, str]]:
+    corpus_id, file_id = _document_collection()
+    nodes = {}
+    for name in names:
+        nodes[name] = repo.create_node(type="organisation", natural_key=f"organisation:{name}", corpus_id=corpus_id)
+        repo.add_claim(fact_id=nodes[name], corpus_file_id=file_id, corpus_id=corpus_id, file_sha256="doc-sha", quote=name)
+    return corpus_id, nodes
+
+
+def test_the_review_refuses_a_caller_without_the_list_including_a_narrowed_admin(repo, stranger):
+    from src.organisation_list import CallerCannotReadOrganisationList
+    from src.record_route import organisation_review
+
+    _seed(repo)
+    with pytest.raises(CallerCannotReadOrganisationList):
+        organisation_review(_user(OTHER))
+    admin = _user(ADMIN, is_admin=True)
+    assert organisation_review(admin)["rows"] == 4
+    with pytest.raises(CallerCannotReadOrganisationList):
+        organisation_review({**admin, "credential_surface": "stack"})
+
+
+def test_the_review_shows_only_names_and_sources_the_caller_may_read(repo, stranger):
+    from src.record_route import organisation_review
+    from tests.db_pg.test_record_skills_memory_pg import _group_with
+
+    _seed(repo)
+    _item("mem_group", scope=f"group:{_group_with(OTHER)}", statement="Acme Ltd asked for terms.", title="Terms")
+    corpus_id, _nodes = _document_organisations(repo, "globex", "corundum-foods")
+
+    reader = organisation_review(_user(READER))
+    assert reader["names_seen"] == [] and reader["proposed_merges"] == []
+    assert [e["mentioned_by"] for e in reader["ambiguous"]] == [["memory:mem_acme"]]
+    assert "globex" not in str(reader)
+
+    anchor_tests._grant_collection(corpus_id, READER)
+    granted = organisation_review(_user(READER))
+    assert [e["names"] for e in granted["names_seen"]] == [["organisation:globex"]]
+    assert len(granted["proposed_merges"]) == 1
+
+
+def test_a_full_page_of_merges_does_not_hide_a_name_seen(repo):
+    from src.record_route import organisation_review
+
+    _on()
+    _list([(f"acct-{n}", f"Partner Number {n}", n) for n in range(4)])
+    _sweep()
+    _document_organisations(repo, *[f"partner-number-{n}" for n in range(4)], "globex")
+
+    review = organisation_review(_user(ADMIN, is_admin=True), limit=2)
+    assert len(review["proposed_merges"]) == 2
+    assert [e["names"] for e in review["names_seen"]] == [["organisation:globex"]]
+    assert review["truncated"] is True

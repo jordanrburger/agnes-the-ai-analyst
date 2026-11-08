@@ -335,10 +335,10 @@ EXEMPT_WITH_REASON: dict[str, str] = {
         "table ids only and reads no row, column or value. A table anchor says only 'may read this table': table "
         "rows stay out of the graph, so a row filter or column mask has nothing to apply to"
     ),
-    "src/organisation_list.py::list_readable_by": (
-        "answers one yes or no for the whole Entity List: whether the caller may read the list table, and no while "
-        "the table carries an access policy or is internal, so no row filter or column mask is ever bypassed; it "
-        "returns no row, column or value"
+    "src/organisation_list.py::may_read_table": (
+        "answers one yes or no for the whole Entity List: whether the caller may read the list table. Its callers "
+        "refuse a table that carries an access policy or is internal first, so no row filter or column mask is ever "
+        "bypassed; it returns no row, column or value"
     ),
     "src/source_anchors.py::_metric_reader": (
         "mirrors the metric API's rule from the caller's accessible table ids and each metric's declared table names: "

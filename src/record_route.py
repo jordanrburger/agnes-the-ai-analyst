@@ -14,23 +14,28 @@ from typing import Any
 import sqlalchemy as sa
 
 from src.organisation_list import (
+    ORGANISATION,
+    CallerCannotReadOrganisationList,
     OrganisationIndex,
     core_of,
     list_config,
     list_rows,
     list_table_refusal,
     load_index,
+    may_read_table,
     organisations_enabled,
 )
 from src.record_mentions import MentionIndex
 from src.source_anchors import (
     CORE_NODE_TYPES,
+    SKILLS_AND_MEMORY,
     RecordEdge,
     anchors_enabled,
     is_organisational_scope,
     memory_record_name,
     plugin_skill_prefix,
     plugin_skill_source_id,
+    read_kind,
     skills_and_memory_enabled,
     store_skill_source_id,
 )
@@ -45,6 +50,7 @@ MIN_NAME_LENGTH = 2
 MAX_SKILL_BYTES = 1_000_000
 STORE_PAGE = 500
 REVIEW_LIMIT = 200
+REVIEW_SCAN_LIMIT = 50_000
 PURGING_REFUSALS = frozenset({"access_policy_attached", "internal_table"})
 _LETTER_OR_DIGIT = re.compile(r"[^\W_]")
 
@@ -74,6 +80,7 @@ class SourceRecord:
     document_date: date | None = None
     edges: tuple[RecordEdge, ...] = ()
     quote: str | None = None
+    location: str | None = None
 
     @property
     def source_hash(self) -> str:
@@ -84,6 +91,8 @@ class SourceRecord:
         }
         if self.quote is not None:
             fields["quote"] = self.quote
+        if self.location is not None:
+            fields["location"] = self.location
         return hashlib.sha256(json.dumps(fields, sort_keys=True).encode("utf-8")).hexdigest()
 
 
@@ -201,7 +210,7 @@ def _collect_organisations() -> Collected:
         if not row_id or row_id.startswith("graph:"):
             collected.below_floor += 1
             continue
-        collected.add(SourceRecord(row_id, name))
+        collected.add(SourceRecord(row_id, name, location=config.table))
     return collected
 
 
@@ -442,9 +451,18 @@ def _named_rows(index: OrganisationIndex, core: tuple[str, ...]) -> dict[str, An
     return {"name": index.names[core], "row_ids": sorted(index.rows[core])}
 
 
-def organisation_review(*, limit: int = REVIEW_LIMIT) -> dict[str, Any]:
+def _readable_mention(source: str, readable: dict[str, frozenset[str] | None]) -> bool:
+    kind, _, source_id = source.partition(":")
+    if kind not in readable:
+        return False
+    answer = readable[kind]
+    return answer is None or source_id in answer
+
+
+def organisation_review(principal: Any, *, limit: int = REVIEW_LIMIT) -> dict[str, Any]:
     from src.corporate_memory.delivery import delivery_enabled
     from src.repositories import source_anchors_repo, table_registry_repo
+    from src.sharepoint_access.scope import read_scope_for_user
 
     config = list_config()
     refusal = None if config is None else list_table_refusal(config.table, table_registry_repo().get(config.table))
@@ -457,37 +475,57 @@ def organisation_review(*, limit: int = REVIEW_LIMIT) -> dict[str, Any]:
         "ambiguous": [],
         "names_seen": [],
         "proposed_merges": [],
+        "truncated": False,
     }
     if config is None or refusal is not None:
         return report
+    if not may_read_table(principal, config.table):
+        raise CallerCannotReadOrganisationList(config.table)
     index = OrganisationIndex.from_rows(list_rows(config))
+    anchors = source_anchors_repo()
     report["rows"] = sum(len(ids) for ids in index.rows.values()) + index.too_short
     report["names_too_short"] = index.too_short
-    mentions = MentionIndex(
-        organisations=index, linkable_organisations=frozenset(source_anchors_repo().anchor_hashes("organisation"))
-    )
+    mentions = MentionIndex(organisations=index, linkable_organisations=frozenset(anchors.anchor_hashes(ORGANISATION)))
     if skills_and_memory_enabled():
         _collect_plugin_skills(Collected(), mentions)
         _collect_store_skills(Collected(), mentions)
         if delivery_enabled():
             _collect_memory_into(Collected(), mentions)
-    report["ambiguous"] = [
-        {**_named_rows(index, core), "mentioned_by": sorted(sources)[:limit]}
-        for core, sources in sorted(mentions.ambiguous.items())[:limit]
-    ]
-    for node in source_anchors_repo().organisation_nodes_off_list(limit=limit):
-        cores = {core_of(name.partition(":")[2]) for name in node["names"]}
-        matched = sorted({row for core in cores for row in index.rows.get(core, ())})
-        if len(matched) == 1:
-            listed = source_anchors_repo().listed_organisation_node(matched[0])
-            if listed is not None:
-                report["proposed_merges"].append({"canonical_id": listed, "merged_id": node["node_id"]})
-                continue
-        entry = {"node_id": node["node_id"], "names": node["names"]}
-        if len(matched) > 1:
-            report["ambiguous"].append({**entry, "row_ids": matched})
+    readable = {kind: read_kind(kind, principal) for kind in SKILLS_AND_MEMORY}
+    ambiguous: list[dict[str, Any]] = []
+    for core, sources in sorted(mentions.ambiguous.items()):
+        shown = sorted(source for source in sources if _readable_mention(source, readable))
+        if shown:
+            ambiguous.append({**_named_rows(index, core), "mentioned_by": shown[:limit]})
+    nodes = anchors.organisation_nodes_off_list(scope=read_scope_for_user(principal), limit=REVIEW_SCAN_LIMIT)
+    matches = {
+        node["node_id"]: sorted(
+            {
+                row
+                for core in {core_of(name.partition(":")[2]) for name in node["names"]}
+                for row in index.rows.get(core, ())
+            }
+        )
+        for node in nodes
+    }
+    listed = anchors.listed_organisation_nodes(sorted({m[0] for m in matches.values() if len(m) == 1}))
+    names_seen: list[dict[str, Any]] = []
+    proposed: list[dict[str, str]] = []
+    for node in nodes:
+        matched = matches[node["node_id"]]
+        canonical = listed.get(matched[0]) if len(matched) == 1 else None
+        if canonical is not None:
+            proposed.append({"canonical_id": canonical, "merged_id": node["node_id"]})
+        elif len(matched) > 1:
+            ambiguous.append({"node_id": node["node_id"], "names": node["names"], "row_ids": matched})
         else:
-            report["names_seen"].append(entry)
+            names_seen.append({"node_id": node["node_id"], "names": node["names"]})
+    report["ambiguous"], report["names_seen"], report["proposed_merges"] = (
+        ambiguous[:limit],
+        names_seen[:limit],
+        proposed[:limit],
+    )
+    report["truncated"] = len(nodes) >= REVIEW_SCAN_LIMIT or max(len(ambiguous), len(names_seen), len(proposed)) > limit
     return report
 
 

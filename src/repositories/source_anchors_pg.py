@@ -86,24 +86,32 @@ class SourceAnchorsPgRepository:
         with self._engine.begin() as conn:
             return _ensure_node(conn, kind, corpus_id, source_id, name, corpus_file_id)
 
-    def organisation_nodes_off_list(self, *, limit: int) -> list[dict[str, Any]]:
+    def organisation_nodes_off_list(self, *, scope: Any, limit: int) -> list[dict[str, Any]]:
+        scope.prepare_source_anchors()
+        visible = scope.alias_visible("a", "FALSE")
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT fact_id, array_agg(natural_key ORDER BY natural_key) AS names FROM node_aliases "
-                    "WHERE type = 'organisation' GROUP BY fact_id "
-                    "HAVING NOT bool_or(starts_with(natural_key, :listed)) ORDER BY fact_id LIMIT :limit"
+                    f"SELECT a.fact_id, array_agg(a.natural_key ORDER BY a.natural_key) FILTER (WHERE {visible}) AS names "
+                    "FROM node_aliases a WHERE a.type = 'organisation' GROUP BY a.fact_id "
+                    f"HAVING NOT bool_or(starts_with(a.natural_key, :listed)) AND bool_or({visible}) "
+                    "ORDER BY a.fact_id LIMIT :limit"
                 ),
-                {"listed": source_node_key("organisation", ""), "limit": limit},
+                {"listed": source_node_key("organisation", ""), "limit": limit, **visible.params},
             ).all()
         return [{"node_id": row.fact_id, "names": list(row.names)} for row in rows]
 
-    def listed_organisation_node(self, row_id: str) -> str | None:
+    def listed_organisation_nodes(self, row_ids: list[str]) -> dict[str, str]:
+        keys = {source_node_key("organisation", row_id): row_id for row_id in row_ids}
         with self._engine.connect() as conn:
-            return conn.execute(
-                sa.text("SELECT fact_id FROM node_aliases WHERE type = 'organisation' AND natural_key = :key"),
-                {"key": source_node_key("organisation", row_id)},
-            ).scalar()
+            rows = conn.execute(
+                sa.text(
+                    "SELECT natural_key, fact_id FROM node_aliases WHERE type = 'organisation' "
+                    "AND natural_key = ANY(:keys)"
+                ),
+                {"keys": list(keys)},
+            ).all()
+        return {keys[row.natural_key]: row.fact_id for row in rows}
 
     def anchor_hashes(self, kind: str) -> dict[str, str]:
         corpus_id = anchor_collection_id(kind)

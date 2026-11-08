@@ -156,6 +156,9 @@ def organisations_review(
     links. An Organisation from other evidence whose name matches no row is a name seen but not on the list. One
     that matches exactly one row is proposed as a merge; `--plan-out` writes those as a plan to review and pass to
     `agnes admin graph merge --plan`.
+
+    This reads the server only: the graph and its review are server app-state, never pulled locally. It answers for
+    you, so it needs read access to the list table and shows only the names and sources you may read.
     """
     resp = api_get("/api/admin/graph/organisations/review", params={"limit": limit}, timeout=600.0)
     if resp.status_code != 200:
@@ -178,6 +181,7 @@ def organisations_review(
         return
     if data["refusal"]:
         typer.echo(f"Entity List: {data['table'] or 'none'} is refused ({data['refusal']}); nothing is linked.")
+        typer.echo("source: server")
         return
     state = "on" if data["enabled"] else "off (graph.record_organisations)"
     typer.echo(f"Entity List {data['table']}: {data['rows']} rows, sweep {state}.")
@@ -193,6 +197,9 @@ def organisations_review(
     typer.echo(f"Proposed merges ({len(data['proposed_merges'])}):")
     for entry in data["proposed_merges"]:
         typer.echo(f"  {entry['merged_id']} -> {entry['canonical_id']}")
+    if data["truncated"]:
+        typer.echo(f"Some lists are cut at {limit} entries; rerun with a larger --limit to see the rest.")
+    typer.echo("source: server")
 
 
 alias_provenance_app = typer.Typer(help="Record which document each Knowledge Graph alias came from.")

@@ -85194,6 +85194,10 @@
               }
             ],
             "title": "Table"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
           }
         },
         "required": [
@@ -85204,7 +85208,8 @@
           "names_too_short",
           "ambiguous",
           "names_seen",
-          "proposed_merges"
+          "proposed_merges",
+          "truncated"
         ],
         "title": "OrganisationReviewResult",
         "type": "object"
@@ -146828,7 +146833,7 @@
     },
     "/api/admin/graph/organisations/review": {
       "get": {
-        "description": "What the Entity List could not settle: names that match two or more rows (linked to neither), Organisations\nfrom other evidence whose name matches no row, and those that match exactly one row, as merge entries for\n`POST /api/admin/graph/merges/apply`. Nothing is written.",
+        "description": "What the Entity List could not settle: names that match two or more rows (linked to neither), Organisations\nfrom other evidence whose name matches no row, and those that match exactly one row, as merge entries for\n`POST /api/admin/graph/merges/apply`. Answers for the caller: it needs the list table, and shows only the names\nand mentioning sources they may read. Nothing is written.",
         "operationId": "graph_organisations_review_api_admin_graph_organisations_review_get",
         "parameters": [
           {

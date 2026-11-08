@@ -3177,7 +3177,8 @@ export interface paths {
          * Graph Organisations Review
          * @description What the Entity List could not settle: names that match two or more rows (linked to neither), Organisations
          *     from other evidence whose name matches no row, and those that match exactly one row, as merge entries for
-         *     `POST /api/admin/graph/merges/apply`. Nothing is written.
+         *     `POST /api/admin/graph/merges/apply`. Answers for the caller: it needs the list table, and shows only the names
+         *     and mentioning sources they may read. Nothing is written.
          */
         get: operations["graph_organisations_review_api_admin_graph_organisations_review_get"];
         put?: never;
@@ -67335,6 +67336,8 @@ export interface components {
             rows: number;
             /** Table */
             table: string | null;
+            /** Truncated */
+            truncated: boolean;
         };
         /** OriginSourceOut */
         OriginSourceOut: {

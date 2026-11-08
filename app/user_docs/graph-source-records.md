@@ -81,7 +81,9 @@ Pick a registered table that holds one row per organisation, such as your CRM's 
   incomplete answer. A wrong link would give one that's wrong.
 - **To fix a link, correct the row.** The next sweep links mentions again from the corrected list.
 
-Run `agnes admin graph organisations review` to see what the list couldn't settle. It writes nothing:
+Run `agnes admin graph organisations review` to see what the list couldn't settle. It writes nothing. It answers
+for you, so you need read access to the list table, and it shows only the names, skills and memory items you
+may read:
 
 - names that match several rows, with the skills and memory items that mention them
 - organisations from documents whose name isn't on the list

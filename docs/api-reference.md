@@ -8088,7 +8088,10 @@ MCP-exposed.
 
 `GET /api/admin/graph/organisations/review` (admin) shows what the Entity List could not settle, and
 writes nothing. Returns `{"enabled", "table", "refusal", "rows", "names_too_short", "ambiguous": [...],
-"names_seen": [...], "proposed_merges": [{"canonical_id", "merged_id"}]}`. `refusal` is `not_configured`,
+"names_seen": [...], "proposed_merges": [{"canonical_id", "merged_id"}], "truncated": bool}`. It answers for
+the caller: `403 organisation_list_not_readable` without read access to the list table, and only the names and
+mentioning skills and memory items the caller may read are shown. `truncated` says a list was cut at `limit`.
+`refusal` is `not_configured`,
 `not_registered`, `internal_table` or `access_policy_attached`, and nothing is linked while it is set.
 `ambiguous` lists names matching two or more rows (`name`, `row_ids`, and the skills and memory items that
 mention it as `mentioned_by`), and organisations from other evidence matching several rows (`node_id`,

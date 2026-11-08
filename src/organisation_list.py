@@ -25,6 +25,10 @@ class OrganisationListUnreadable(RuntimeError):
     pass
 
 
+class CallerCannotReadOrganisationList(PermissionError):
+    pass
+
+
 @dataclass(frozen=True)
 class ListConfig:
     table: str
@@ -78,23 +82,22 @@ def usable_list() -> ListConfig | None:
     return config
 
 
-def list_readable_by(principal: Any) -> bool:
+def may_read_table(principal: Any, table: str) -> bool:
     from src.rbac import get_accessible_tables
 
-    config = usable_list()
-    if config is None:
-        return False
     tables = get_accessible_tables(principal)
-    return tables is None or config.table in tables
+    return tables is None or table in tables
 
 
-def _quoted(identifier: str) -> str:
-    return '"' + identifier.replace('"', '""') + '"'
+def list_readable_by(principal: Any) -> bool:
+    config = usable_list()
+    return config is not None and may_read_table(principal, config.table)
 
 
 def list_rows(config: ListConfig) -> list[tuple[str, str]]:
     from src.access_policy import policied_relation
     from src.db import get_analytics_db_readonly
+    from src.sql_ident import quote_ident
 
     refusal = list_table_refusal(config.table, _registry_row(config.table))
     if refusal is not None:
@@ -103,7 +106,7 @@ def list_rows(config: ListConfig) -> list[tuple[str, str]]:
     if relation.policied:
         raise OrganisationListUnreadable("access_policy_attached")
     query = (
-        f"SELECT CAST({_quoted(config.id_column)} AS VARCHAR), CAST({_quoted(config.name_column)} AS VARCHAR) "
+        f"SELECT CAST({quote_ident(config.id_column)} AS VARCHAR), CAST({quote_ident(config.name_column)} AS VARCHAR) "
         f"FROM ({relation.relation_sql}) AS organisation_list LIMIT {MAX_LIST_ROWS + 1}"
     )
     conn = get_analytics_db_readonly()
