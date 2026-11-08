@@ -2819,7 +2819,10 @@ def chat_conversation_unread(
     slug: str = typer.Argument(..., help="Agent slug"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    """Mark your main conversation with an agent unread again, so the Agents list shows its dot until you open it; needs the simple agents list."""
+    """Mark your main conversation with an agent unread again.
+
+    The Agents list then shows its dot until you open it. Needs the simple agents list.
+    """
     try:
         body = _for_agent(
             slug, lambda ref: api_post_json(f"/api/v1/agents/{encode_segment(ref)}/conversation/unread", {})
