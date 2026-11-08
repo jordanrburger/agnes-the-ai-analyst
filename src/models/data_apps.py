@@ -76,6 +76,7 @@ class DataApp(Base):
     size: Mapped[str | None] = mapped_column(String, nullable=True)
     usage_tracking: Mapped[bool] = mapped_column(Boolean, server_default=text("false"), nullable=False)
     files_cache_ttl_s: Mapped[int] = mapped_column(Integer, server_default=text("0"), nullable=False)
+    criticality: Mapped[int] = mapped_column(Integer, server_default=text("3"), nullable=False)
     # Neither the DuckDB DDL nor the alembic migration marks these NOT NULL
     # (both rely on the default) — mirror that exactly so autogenerate
     # doesn't see a constraint the applied migration never creates.
