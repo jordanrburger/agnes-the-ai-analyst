@@ -42,6 +42,11 @@ def failed_node_ids(paths: Sequence[Path]) -> list[str]:
     return node_ids_with(paths, "failed")
 
 
+def baseline_failed_node_ids(paths: Sequence[Path]) -> list[str]:
+    outcomes = summ.baseline_outcomes(summ.parse_junit_files(paths))
+    return [TESTS_PREFIX + node_id for node_id, outcome in outcomes.items() if outcome == "failed"]
+
+
 def merge(paths: Sequence[Path], out: Path) -> int:
     suite = ET.Element("testsuite", {"name": "rc-regression"})
     count = 0
@@ -65,7 +70,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         description=(
             "Helpers over pytest junit files. 'failed' prints the pytest node id (tests/remote/...) of every "
             "failed or errored test, one per line, without repeats; 'with-outcome --outcome X' does the same for "
-            "the tests with outcome X. 'merge' writes the test cases of every "
+            "the tests with outcome X; 'baseline-failed' does it for the tests the semaphore counts as failed on the "
+            "baseline. 'merge' writes the test cases of every "
             "input into one junit file. Exit 2 when an input is unreadable."
         )
     )
@@ -75,12 +81,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     with_outcome = sub.add_parser("with-outcome")
     with_outcome.add_argument("--outcome", required=True, choices=OUTCOMES)
     with_outcome.add_argument("junit", nargs="+", type=Path)
+    baseline_failed = sub.add_parser("baseline-failed")
+    baseline_failed.add_argument("junit", nargs="+", type=Path)
     merged = sub.add_parser("merge")
     merged.add_argument("--out", required=True, type=Path)
     merged.add_argument("junit", nargs="+", type=Path)
     args = parser.parse_args(argv)
     try:
-        if args.command in ("failed", "with-outcome"):
+        if args.command == "baseline-failed":
+            for node_id in baseline_failed_node_ids(args.junit):
+                print(node_id)
+        elif args.command in ("failed", "with-outcome"):
             outcome = "failed" if args.command == "failed" else args.outcome
             for node_id in node_ids_with(args.junit, outcome):
                 print(node_id)

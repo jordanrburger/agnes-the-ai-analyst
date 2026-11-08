@@ -805,7 +805,7 @@ jobs:
             python3 scripts/rc/junit_tools.py failed "${report}" > failed-nodes.txt
           fi
           if [ "${INSTANCE}" = "baseline" ] && [ -f "${baseline_report}" ]; then
-            python3 scripts/rc/junit_tools.py failed "${baseline_report}" > settled-nodes.txt
+            python3 scripts/rc/junit_tools.py baseline-failed "${baseline_report}" > settled-nodes.txt
           fi
           grep -vxFf settled-nodes.txt failed-nodes.txt > rerun-nodes.txt || [ "$?" -eq 1 ]
           mv rerun-nodes.txt failed-nodes.txt
@@ -890,10 +890,7 @@ jobs:
           python "${GITHUB_WORKSPACE}/scripts/rc/junit_tools.py" with-outcome --outcome "${settled_outcome}" \
             "${GITHUB_WORKSPACE}/passes/pass-1.xml" > "${GITHUB_WORKSPACE}/pass-1-settled.txt" || exit 1
           grep -vxFf "${GITHUB_WORKSPACE}/pass-1-settled.txt" "${GITHUB_WORKSPACE}/failed-nodes.txt" \
-            > "${GITHUB_WORKSPACE}/pass-2-nodes.txt"
-          if [ "$?" -gt 1 ]; then
-            exit 1
-          fi
+            > "${GITHUB_WORKSPACE}/pass-2-nodes.txt" || [ "$?" -eq 1 ]
           mapfile -t ids < "${GITHUB_WORKSPACE}/pass-2-nodes.txt"
           code=0
           if [ "${#ids[@]}" -gt 0 ]; then
@@ -962,7 +959,7 @@ jobs:
           SCAN: ${{ steps.scan.outputs.status }}
         run: |
           set -euo pipefail
-          echo "S4 rerun on ${INSTANCE} ${SHARD}: ${COUNT:-0} failure(s) of the candidate re-run twice, report ${SCAN}" >> "${GITHUB_STEP_SUMMARY}"
+          echo "S4 rerun on ${INSTANCE} ${SHARD}: ${COUNT:-0} failure(s) of the candidate left to re-run (up to twice, skipping outcomes already settled), report ${SCAN}" >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Keep the re-run results
         if: always()
@@ -1059,7 +1056,7 @@ jobs:
             python3 scripts/rc/junit_tools.py failed "${report}" > failed-nodes.txt
           fi
           if [ "${INSTANCE}" = "baseline" ] && [ -f "${baseline_report}" ]; then
-            python3 scripts/rc/junit_tools.py failed "${baseline_report}" > settled-nodes.txt
+            python3 scripts/rc/junit_tools.py baseline-failed "${baseline_report}" > settled-nodes.txt
           fi
           grep -vxFf settled-nodes.txt failed-nodes.txt > rerun-nodes.txt || [ "$?" -eq 1 ]
           mv rerun-nodes.txt failed-nodes.txt
@@ -1144,10 +1141,7 @@ jobs:
           python "${GITHUB_WORKSPACE}/scripts/rc/junit_tools.py" with-outcome --outcome "${settled_outcome}" \
             "${GITHUB_WORKSPACE}/passes/pass-1.xml" > "${GITHUB_WORKSPACE}/pass-1-settled.txt" || exit 1
           grep -vxFf "${GITHUB_WORKSPACE}/pass-1-settled.txt" "${GITHUB_WORKSPACE}/failed-nodes.txt" \
-            > "${GITHUB_WORKSPACE}/pass-2-nodes.txt"
-          if [ "$?" -gt 1 ]; then
-            exit 1
-          fi
+            > "${GITHUB_WORKSPACE}/pass-2-nodes.txt" || [ "$?" -eq 1 ]
           mapfile -t ids < "${GITHUB_WORKSPACE}/pass-2-nodes.txt"
           code=0
           if [ "${#ids[@]}" -gt 0 ]; then
@@ -1216,7 +1210,7 @@ jobs:
           SCAN: ${{ steps.scan.outputs.status }}
         run: |
           set -euo pipefail
-          echo "S4 rerun on ${INSTANCE} ${SHARD}: ${COUNT:-0} failure(s) of the candidate re-run twice, report ${SCAN}" >> "${GITHUB_STEP_SUMMARY}"
+          echo "S4 rerun on ${INSTANCE} ${SHARD}: ${COUNT:-0} failure(s) of the candidate left to re-run (up to twice, skipping outcomes already settled), report ${SCAN}" >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Keep the re-run results
         if: always()

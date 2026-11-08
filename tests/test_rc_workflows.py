@@ -478,3 +478,15 @@ def test_reruns_skip_the_nodes_whose_outcome_is_already_settled(tmp_path, job, i
     assert (tmp_path / "pytest-args.txt").read_text().split()[: len(second_pass)] == [
         f"tests/remote/test_x.py::{name}" for name in second_pass
     ]
+
+
+@pytest.mark.parametrize("job", ["rerun", "rerun-exclusive"])
+@pytest.mark.parametrize(("instance", "settled"), [("candidate", "passed"), ("baseline", "failed")])
+def test_a_first_pass_that_settles_everything_skips_the_second_and_still_finishes(tmp_path, job, instance, settled):
+    (tmp_path / "scripts").symlink_to(ROOT / "scripts")
+    _rerun_junit(tmp_path / "shard-results" / "s3" / "candidate" / "api" / "junit.xml", {"test_a": "failed"})
+    _run_step(job, "failed", tmp_path, instance)
+    _rerun_junit(tmp_path / "passes" / "pass-1.xml", {"test_a": settled})
+    assert "exit=0" in _run_step(job, "pass2", tmp_path, instance)
+    assert not (tmp_path / "pytest-args.txt").exists()
+    assert not (tmp_path / "passes" / "pass-2.xml").exists()
