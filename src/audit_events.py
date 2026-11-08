@@ -2707,6 +2707,9 @@ CATALOG: dict[str, AuditEvent] = {
     "slack.event_received": AuditEvent(
         "slack.event_received", "system", "A Slack Events API callback was received and dispatched."
     ),
+    "teams.activity_received": AuditEvent(
+        "teams.activity_received", "system", "A Microsoft Teams activity was received and dispatched."
+    ),
     "library.membership_added": AuditEvent(
         "library.membership_added",
         "mutation",

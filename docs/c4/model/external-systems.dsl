@@ -130,6 +130,10 @@ slack = softwareSystem "Slack" "Events over HTTP or Socket Mode, threaded replie
     tags "Vendor" "Messaging"
 }
 
+msTeams = softwareSystem "Microsoft Teams" "Bot Framework Connector: signed activities from 1:1 chats with the Teams bot, and the bot's replies." {
+    tags "Vendor" "Messaging"
+}
+
 telegram = softwareSystem "Telegram" "Bot API: verification codes, notifications and watch digests." {
     tags "Vendor" "Messaging"
 }

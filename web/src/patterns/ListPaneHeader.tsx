@@ -137,13 +137,14 @@ function SearchField({
 }: {
   search: ListPaneSearch
   autoFocus: boolean
-  onCollapse?: () => void
+  onCollapse?: (returnFocus: boolean) => void
 }) {
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === 'Escape' && search.value === '' && onCollapse) {
-      event.preventDefault()
-      onCollapse()
-    }
+    if (event.key !== 'Escape' || !onCollapse) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (search.value === '') onCollapse(true)
+    else search.onChange('')
   }
   return (
     <div className="list-pane-header__search">
@@ -159,7 +160,7 @@ function SearchField({
         onValueChange={search.onChange}
         onKeyDown={onKeyDown}
         onBlur={() => {
-          if (search.value === '') onCollapse?.()
+          if (search.value === '') onCollapse?.(false)
         }}
       />
     </div>
@@ -203,15 +204,17 @@ export function ListPaneHeader({
 }: ListPaneHeaderProps) {
   const [expanded, setExpanded] = useState(false)
   const toggle = useRef<HTMLDivElement>(null)
+  const root = useRef<HTMLDivElement>(null)
   const collapsible = search?.collapsible === true
   const searchShown = search != null && (!collapsible || expanded || search.value !== '')
-  const collapse = () => {
+  const collapse = (returnFocus: boolean) => {
     setExpanded(false)
-    toggle.current?.querySelector<HTMLButtonElement>('[data-search-toggle]')?.focus()
+    if (returnFocus)
+      toggle.current?.querySelector<HTMLButtonElement>('[data-search-toggle]')?.focus()
   }
   return (
     <TooltipProvider>
-      <div className="list-pane-header" data-phone={phone || undefined}>
+      <div className="list-pane-header" data-phone={phone || undefined} ref={root}>
         <div className="list-pane-header__bar" data-list-header data-phone={phone || undefined}>
           <h1 className="list-pane-header__title">{title}</h1>
           {menu}
@@ -223,7 +226,9 @@ export function ListPaneHeader({
                   expanded={searchShown}
                   onToggle={() => {
                     if (!searchShown) setExpanded(true)
-                    else if (search.value === '') collapse()
+                    else if (search.value === '') collapse(true)
+                    else
+                      root.current?.querySelector<HTMLInputElement>('input[type=search]')?.focus()
                   }}
                 />
               ) : null}

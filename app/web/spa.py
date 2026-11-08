@@ -2119,6 +2119,7 @@ def build_bootstrap(
     from app.chat.copilot_background_runs import enabled as background_runs_enabled
     from app.chat.copilot_policy import copilot_enabled
     from app.chat.early_admission import enabled as early_admission_enabled
+    from app.switches import switch_value
 
     chat_config = getattr(request.app.state, "chat_config", None) if request is not None else None
     copilot = copilot_enabled(chat_config)
@@ -2140,6 +2141,7 @@ def build_bootstrap(
         "agent_first_prompts": get_agent_first_prompts_enabled(),
         "simple_agents_list": get_simple_agents_list_enabled(),
         "compact_agent_panel": get_compact_agent_panel_enabled(),
+        "mcp_display_names": bool(switch_value("mcp_display_names")),
     }
     if any(switches.values()):
         bootstrap["switches"] = switches

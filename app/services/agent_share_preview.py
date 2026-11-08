@@ -344,6 +344,10 @@ def compute_severity(facts: ShareFacts) -> tuple[Severity, list[str], str]:
     return severity, reasons, why[:1].upper() + why[1:]
 
 
+def _source_label(source: dict[str, Any], source_id: str) -> str:
+    return str(mcp_catalog.own_display_name(source) or source.get("name") or source_id)
+
+
 def humanise_tool(name: str, source_name: str) -> str:
     """``update_deal_stage`` -> ``update deal stage``; a leading source name is dropped."""
     import re
@@ -617,7 +621,7 @@ def build_share_preview(
     resolved["connection"] = []
     for source_id in candidates:
         if sign_in is not None and _personal(source_id) and sign_in.get(source_id) == "owner_only":
-            owner_only.append(str((lk.sources.get(source_id) or {}).get("name") or source_id))
+            owner_only.append(_source_label(lk.sources.get(source_id) or {}, source_id))
         else:
             resolved["connection"].append(source_id)
 
@@ -797,7 +801,7 @@ def build_share_preview(
     )
 
     def _name(source_id: str) -> str:
-        return str((lk.sources.get(source_id) or {}).get("name") or source_id)
+        return _source_label(lk.sources.get(source_id) or {}, source_id)
 
     owner_connections = [_name(c) for c in resolved["connection"] if _acts_as_owner(c)]
     write_as_owner = [_name(c) for c in resolved["connection"] if _acts_as_owner(c) and c in mutating_sources]

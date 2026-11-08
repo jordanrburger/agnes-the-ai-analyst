@@ -7087,6 +7087,23 @@ button.resource-chip:active {
   gap: 4px;
 }
 
+.list-row__unread {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  margin-inline-start: 2px;
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-primary);
+}
+
+.list-row[data-unread] .list-row__title {
+  font-weight: var(--fw-650, 650);
+}
+
+.list-row[data-unread] .list-row__sub {
+  color: var(--ds-text-primary);
+}
+
 .list-row__meta {
   color: var(--ds-text-muted);
   font-size: var(--fs-12, 12px);
