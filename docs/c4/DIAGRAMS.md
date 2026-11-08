@@ -49,6 +49,7 @@ flowchart TB
   e_packageIndex["Python package index<br/>[Software System]"]
   e_externalMcpServers["Upstream MCP servers<br/>[Software System]"]
   e_slack["Slack<br/>[Software System]"]
+  e_msTeams["Microsoft Teams<br/>[Software System]"]
   e_telegram["Telegram<br/>[Software System]"]
   e_twilio["Twilio<br/>[Software System]"]
   e_apns["Apple Push Notification service<br/>[Software System]"]
@@ -106,6 +107,7 @@ flowchart TB
   e_agnes -->|"Installs DuckDB extensions"| e_duckdbExtensions
   e_agnes -->|"Materializes and passes through upstream MCP tools"| e_externalMcpServers
   e_agnes -->|"Socket Mode connection; threaded replies and digests"| e_slack
+  e_agnes -->|"Replies in 1:1 chats through the Bot Framework Connector"| e_msTeams
   e_agnes -->|"Notifications and verification codes"| e_telegram
   e_agnes -->|"Enrolment calls and workflow phone calls"| e_twilio
   e_agnes -->|"Push notifications to the iPhone app"| e_apns
@@ -120,6 +122,7 @@ flowchart TB
   e_agnes -->|"Buys access over x402"| e_x402Network
   e_agnes -->|"kai-agent sandboxes"| e_e2b
   e_slack -->|"Delivers signed events, slash commands and interactivity over HTTP"| e_agnes
+  e_msTeams -->|"Delivers Bot Framework-signed activities from 1:1 chats over HTTP"| e_agnes
   e_sharepoint -->|"Graph change notifications for subscribed drives"| e_agnes
   e_agnes -->|"Fetches the pinned keboola-mcp-server for Keboola MCP tools"| e_packageIndex
   e_agnes -->|"Obtains TLS certificates"| e_acmeCa
@@ -129,7 +132,7 @@ flowchart TB
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef person fill:#08427b,stroke:#052e56,color:#ffffff
   classDef system fill:#1168bd,stroke:#0b4884,color:#ffffff
-  class e_aws,e_azure,e_gcp,e_keboola,e_bigquery,e_databricks,e_snowflake,e_jira,e_sharepoint,e_entra,e_googleWorkspace,e_oidcIdp,e_anthropic,e_vertex,e_geminiApi,e_openaiApi,e_openaiCompat,e_searchModels,e_llmDispatcher,e_llmGateway,e_geminiLive,e_objectStore,e_marketplaceRepos,e_gitHosts,e_duckdbExtensions,e_acmeCa,e_cdnjs,e_gravatar,e_huggingFaceHub,e_packageIndex,e_externalMcpServers,e_slack,e_telegram,e_twilio,e_apns,e_smtpRelay,e_publicWeb,e_replyMailbox,e_webhookReceivers,e_supportTracker,e_otlpCollector,e_usageReceiver,e_evmChain,e_x402Network,e_e2b,e_clientApp,e_mcpClients external
+  class e_aws,e_azure,e_gcp,e_keboola,e_bigquery,e_databricks,e_snowflake,e_jira,e_sharepoint,e_entra,e_googleWorkspace,e_oidcIdp,e_anthropic,e_vertex,e_geminiApi,e_openaiApi,e_openaiCompat,e_searchModels,e_llmDispatcher,e_llmGateway,e_geminiLive,e_objectStore,e_marketplaceRepos,e_gitHosts,e_duckdbExtensions,e_acmeCa,e_cdnjs,e_gravatar,e_huggingFaceHub,e_packageIndex,e_externalMcpServers,e_slack,e_msTeams,e_telegram,e_twilio,e_apns,e_smtpRelay,e_publicWeb,e_replyMailbox,e_webhookReceivers,e_supportTracker,e_otlpCollector,e_usageReceiver,e_evmChain,e_x402Network,e_e2b,e_clientApp,e_mcpClients external
   class e_analyst,e_businessUser,e_administrator person
   class e_agnes,e_workstation system
 ```
@@ -189,7 +192,7 @@ flowchart TB
   e_codex -->|"Hooks shell out to it"| e_cli
   e_codex -->|"MCP and OTLP telemetry [HTTPS]"| e_caddy
   e_caddy -->|"REST, web, MCP, artifacts host and /apps/#lt;slug#gt; [HTTP]"| e_api
-  e_caddy -->|"/api/chat/*, /api/notifications/ws, /api/slack/* [HTTP]"| e_gateway
+  e_caddy -->|"/api/chat/*, /api/notifications/ws, /api/slack/*, /api/teams/messages [HTTP]"| e_gateway
   e_caddy -->|"Reads the TLS certificate and key in cert-file mode, the default [File]"| e_stateDisk
   e_caddy -->|"Serves whole-table parquet downloads straight from the extracts tree after…"| e_extracts
   e_api -->|"RBAC-checked proxy to /apps/#lt;slug#gt; [HTTP / WebSocket]"| e_dataApp
@@ -2735,6 +2738,7 @@ Components of `gateway` in the group Surfaces.
 ```mermaid
 flowchart LR
   e_slack["Slack<br/>[Software System]"]
+  e_msTeams["Microsoft Teams<br/>[Software System]"]
   e_twilio["Twilio<br/>[Software System]"]
   e_apiVoice["Voice calls<br/>[Component in role: api: Python]"]
   e_apiChatClient["Chat browser client<br/>[Component in role: api: TypeScript (React)]"]
@@ -2752,6 +2756,7 @@ flowchart LR
   end
   e_twilio -->|"Call webhooks and media streams [HTTPS + WSS, signed]"| e_gwVoice
   e_slack -->|"Signed events, slash commands and interactivity [HTTPS]"| e_gwSlackBot
+  e_msTeams -->|"Bot Framework-signed activities on /api/teams/messages [HTTPS]"| e_gwSlackBot
   e_apiChatClient -->|"Voice call WebSocket [WebSocket]"| e_gwVoice
   e_gwChatApi -->|"Hands signature-verified Slack events, commands and interactivity over…"| e_gwSlackBot
   e_gwChatManager -->|"Streams a Slack-started turn back through SlackSinkBridge [in-process]"| e_gwSlackBot
@@ -2760,6 +2765,7 @@ flowchart LR
   e_gwSlackBot -->|"Receives events over Socket Mode [WebSocket]"| e_slack
   e_gwSlackBot -->|"Slack binding codes and audit rows [SQL]"| e_appState
   e_gwSlackBot -->|"Stores and atomically claims Slack binding codes [Redis]"| e_coordination
+  e_gwSlackBot -->|"Teams replies through the Bot Framework Connector; Bot Framework signing keys…"| e_msTeams
   e_gwVoice -->|"Bridges the call to a voice session [in-process]"| e_apiVoice
   e_gwVoice -->|"Voice tickets and call leases [Redis]"| e_coordination
   e_gwVoice -->|"voice_calls rows [SQL]"| e_appState
@@ -2769,7 +2775,7 @@ flowchart LR
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
   class e_apiVoice,e_apiChatClient,e_gwChatApi,e_gwChatManager,e_gwSlackBot,e_gwVoice component
   class e_appState datastore
-  class e_slack,e_twilio external
+  class e_slack,e_msTeams,e_twilio external
   class e_coordination infra
 ```
 

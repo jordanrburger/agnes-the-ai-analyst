@@ -1054,6 +1054,7 @@ POSTURE: dict[str, str] = {
     "POST /api/slack/bind": "slack.bind",
     "POST /api/teams/bind": "teams.bind",
     "POST /api/teams/bind/preview": "teams.bind_code.read",
+    "POST /api/teams/messages": "teams.activity_received",
     "POST /api/slack/commands": "slack.command_received",
     "POST /api/slack/events": "slack.event_received",
     "POST /api/slack/interactivity": "slack_share",

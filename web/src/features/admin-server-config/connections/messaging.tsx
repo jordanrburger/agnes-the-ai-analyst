@@ -344,7 +344,8 @@ function teamsService(api: ApiClient): ServiceSpec {
   return {
     cardId: 'teams-secrets-section',
     title: 'Microsoft Teams bot',
-    about: 'Connects your Microsoft Teams bot to Agnes. The bot does not answer in Teams yet.',
+    about:
+      'Connects your Microsoft Teams bot to Agnes. The bot answers only with a link for linking a Teams account; it does not chat yet.',
     queryKey: 'teams-secrets',
     what: 'Teams settings',
     envLocks: false,

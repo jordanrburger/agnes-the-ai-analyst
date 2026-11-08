@@ -29312,6 +29312,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/teams/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Teams Messages
+         * @description Receive a Microsoft Teams activity from the Bot Framework Connector, signed with a Bot Framework token.
+         */
+        post: operations["teams_messages_api_teams_messages_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/telegram/status": {
         parameters: {
             query?: never;
@@ -79946,6 +79966,14 @@ export interface components {
              * Format: date-time
              */
             until: string;
+        };
+        /**
+         * TeamsActivityAck
+         * @description The Teams activity was accepted; any reply is sent to Teams separately.
+         */
+        TeamsActivityAck: {
+            /** Ok */
+            ok: boolean;
         };
         /** TeamsBindBody */
         TeamsBindBody: {
@@ -146704,6 +146732,40 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+        };
+    };
+    teams_messages_api_teams_messages_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamsActivityAck"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

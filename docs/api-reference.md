@@ -11022,8 +11022,26 @@ browser page is `/teams/bind`; there is no CLI or MCP surface, because the
 code only reaches a person through the Teams chat and is confirmed in the
 browser.
 
+`POST /api/teams/messages` is the bot's messaging endpoint, the URL set on the
+Azure Bot resource. The Bot Framework Connector calls it with each Teams
+activity, signed with a Bot Framework token: the route checks the token's
+signature, audience (the configured app ID), issuer, expiry, the signing key's
+channel endorsement and that its `serviceurl` claim matches the activity's
+`serviceUrl`, and answers 401 `bad_token` otherwise. It answers 503
+`{"kind": "teams_bot_not_configured"}` until the app ID and tenant ID are set
+and, for a verified activity, until the app password is stored, so Microsoft
+sees the bot cannot answer instead of a silent success; 413 for a body over 256 KB and 400 `invalid_activity` for a body that is not a
+JSON object. A verified activity is accepted with 202 `{ok: true}` and handled
+afterwards: only personal (1:1) chats in Teams are served, and with the app type
+`SingleTenant` only people of the configured tenant. A person whose Teams
+account is not linked gets a binding link back in the chat. Each verified
+activity writes a system audit row `teams.activity_received` (client kind
+`teams`, a hash of the conversation ID, the activity type and whether it was
+handled).
+
 - /api/teams/bind
 - /api/teams/bind/preview
+- /api/teams/messages
 
 ### `/api/source-credentials` — Your own source accounts
 
