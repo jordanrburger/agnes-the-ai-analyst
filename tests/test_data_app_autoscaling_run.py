@@ -85,7 +85,7 @@ def test_dry_run_records_and_notifies_without_resizing(world, monkeypatch):
 
 
 def test_auto_applies_one_step_and_redeploys(world, monkeypatch):
-    apps, decisions, inbox, runner = world
+    apps, decisions, _inbox, runner = world
     monkeypatch.setattr(run, "mode", lambda: run.MODE_AUTO)
     monkeypatch.setattr(run, "_apply", lambda row, target: (apps.set_size(row["slug"], target) or True, "applied"))
     result = run.run_once(runner)
@@ -95,7 +95,7 @@ def test_auto_applies_one_step_and_redeploys(world, monkeypatch):
 
 
 def test_disabled_does_nothing(world, monkeypatch):
-    apps, decisions, inbox, runner = world
+    _apps, decisions, _inbox, runner = world
     monkeypatch.setattr(run, "enabled", lambda: False)
     assert run.run_once(runner) == {"ran": False, "reason": "disabled"}
     assert decisions.added == []
