@@ -99,6 +99,18 @@ export const PageNothingSelected: Story = {
   },
 }
 
+export const KeyHintsUnderACard: Story = {
+  render: () => (
+    <KeyHints
+      align="start"
+      hints={[
+        { keys: ['1'], label: 'Run' },
+        { keys: ['2', 'Esc'], label: "Don't run" },
+      ]}
+    />
+  ),
+}
+
 export const PageNothingFound: Story = {
   args: {
     state: 'nothing_found',

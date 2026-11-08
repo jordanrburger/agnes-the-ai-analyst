@@ -127,6 +127,13 @@ describe('/admin/access/resources', () => {
     expect(within(ops).getByText('Granted to nobody')).toBeInTheDocument()
   })
 
+  it('keeps a digits-only search typed into the address', async () => {
+    mount('/admin/access/resources?q=2025')
+    expect(
+      await screen.findByRole('searchbox', { name: 'Search everything that can be granted' }),
+    ).toHaveValue('2025')
+  })
+
   it('opens a resource beside the list and saves a tier change at once', async () => {
     const user = userEvent.setup()
     const { history } = mount()

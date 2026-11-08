@@ -39,9 +39,17 @@ _VALIDATION_STUB_CONTEXT = {
     "data_source": {"type": "keboola", "source_types": ["keboola"]},
     "tables": [{"name": "orders", "description": "Sample orders", "query_mode": "local", "source_type": "keboola"}],
     "metrics": {"count": 3, "categories": ["revenue", "growth"]},
-    "semantic_layer": {"has_models": True},
+    "semantic_layer": {
+        "has_models": True,
+        "models": [{"slug": "sales", "name": "Sales", "description": "Sample model", "instructions": ""}],
+        "cache_ttl_hours": 24,
+    },
     "graph": {"enabled": True},
     "cant_answer_reports": {"enabled": True},
+    "short_answers": {"enabled": True},
+    "answer_card": {"enabled": True},
+    "quick_choices": {"enabled": True},
+    "agent_chat_setup": {"enabled": True},
     "chief_of_staff": {"enabled": True},
     "collections": {
         "entries": [

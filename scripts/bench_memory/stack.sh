@@ -5,12 +5,16 @@ REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 STATE="$REPO/.bench-runs/instance"
 UI_COMMIT="2724da194d"
 SANDBOX_COMMIT="759ee77"
-AGNES_PORT=8765
-PG_PORT=5435
-NET=agnes-bench-kaisbx
+PREFIX="${BENCH_PREFIX:-agnes-bench}"
+AGNES_PORT="${BENCH_AGNES_PORT:-8765}"
+PG_PORT="${BENCH_PG_PORT:-5435}"
+GATEWAY_PORT="${BENCH_GATEWAY_PORT:-8600}"
+ENGINE_PORT="${BENCH_ENGINE_PORT:-3000}"
+NET="$PREFIX-kaisbx"
 SIDE_MODEL="claude-haiku-5-5"
 
 usage() {
+  echo "env: BENCH_PREFIX (agnes-bench), BENCH_AGNES_PORT (8765), BENCH_PG_PORT (5435), BENCH_GATEWAY_PORT (8600), BENCH_ENGINE_PORT (3000); a second stack needs its own prefix and ports"
   echo "usage: $0 up --key-from <file with ANTHROPIC_API_KEY=...> --ui-repo <path to keboola/ui checkout> --engine-model <model id>"
   echo "       $0 reset"
   echo "       $0 down"
@@ -42,10 +46,14 @@ owned_here() {
 }
 
 require_own_stack() {
-  owned_here agnes-bench-pg /run/bench/pg.secret "$STATE/pg.secret" "$1" \
-    && owned_here agnes-bench-gateway /src "$REPO" "$1" \
-    && owned_here agnes-bench-engine /ui "$REPO/.bench-runs/ui-engine" "$1" \
+  owned_here "$PREFIX-pg" /run/bench/pg.secret "$STATE/pg.secret" "$1" \
+    && owned_here "$PREFIX-gateway" /src "$REPO" "$1" \
+    && owned_here "$PREFIX-engine" /ui "$REPO/.bench-runs/ui-engine" "$1" \
     || exit 1
+}
+
+instance_yaml() {
+  sed "s#http://127.0.0.1:3000#http://127.0.0.1:$ENGINE_PORT#" "$REPO/scripts/bench_memory/instance.yaml" > "$1"
 }
 
 secrets() {
@@ -58,8 +66,8 @@ secrets() {
   [ -f "$STATE/gateway.key" ] || echo "e2b_$(openssl rand -hex 20)" > "$STATE/gateway.key"
   [ -f "$STATE/apps_runner.token" ] || openssl rand -hex 24 > "$STATE/apps_runner.token"
   [ -f "$STATE/pg.secret" ] || openssl rand -hex 24 > "$STATE/pg.secret"
-  cp "$REPO/scripts/bench_memory/instance.yaml" "$STATE/config/instance.yaml"
-  cp "$REPO/scripts/bench_memory/instance.yaml" "$STATE/data/state/instance.yaml"
+  instance_yaml "$STATE/config/instance.yaml"
+  instance_yaml "$STATE/data/state/instance.yaml"
   {
     echo "DATA_DIR=$STATE/data"
     echo "SESSION_DATA_DIR=$STATE/data/user_sessions"
@@ -76,26 +84,26 @@ secrets() {
 }
 
 postgres() {
-  if ! docker ps -a --format '{{.Names}}' | grep -qx agnes-bench-pg; then
-    docker run -d --name agnes-bench-pg -e POSTGRES_USER=bench -e POSTGRES_PASSWORD_FILE=/run/bench/pg.secret \
+  if ! docker ps -a --format '{{.Names}}' | grep -qx "$PREFIX-pg"; then
+    docker run -d --name $PREFIX-pg -e POSTGRES_USER=bench -e POSTGRES_PASSWORD_FILE=/run/bench/pg.secret \
       -v "$STATE/pg.secret":/run/bench/pg.secret:ro \
       -p "127.0.0.1:$PG_PORT:5432" postgres:16 >/dev/null
   fi
-  docker start agnes-bench-pg >/dev/null
+  docker start $PREFIX-pg >/dev/null
   for _ in $(seq 1 60); do
-    docker exec agnes-bench-pg pg_isready -h 127.0.0.1 -U bench >/dev/null 2>&1 && break
+    docker exec $PREFIX-pg pg_isready -h 127.0.0.1 -U bench >/dev/null 2>&1 && break
     sleep 2
   done
   for db in agnes_bench kai_agent_db; do
     for _ in $(seq 1 15); do
-      if docker exec agnes-bench-pg psql -U bench -tAc "SELECT 1 FROM pg_database WHERE datname='$db'" 2>/dev/null \
+      if docker exec $PREFIX-pg psql -U bench -tAc "SELECT 1 FROM pg_database WHERE datname='$db'" 2>/dev/null \
         | grep -q 1; then
         break
       fi
-      docker exec agnes-bench-pg psql -U bench -c "CREATE DATABASE $db" >/dev/null 2>&1 || sleep 2
+      docker exec $PREFIX-pg psql -U bench -c "CREATE DATABASE $db" >/dev/null 2>&1 || sleep 2
     done
-    docker exec agnes-bench-pg psql -U bench -tAc "SELECT 1 FROM pg_database WHERE datname='$db'" | grep -q 1 \
-      || { echo "could not create database $db; see: docker logs agnes-bench-pg" >&2; return 1; }
+    docker exec $PREFIX-pg psql -U bench -tAc "SELECT 1 FROM pg_database WHERE datname='$db'" | grep -q 1 \
+      || { echo "could not create database $db; see: docker logs $PREFIX-pg" >&2; return 1; }
   done
 }
 
@@ -110,25 +118,25 @@ sandbox_image() {
 
 gateway() {
   docker network inspect "$NET" >/dev/null 2>&1 || docker network create "$NET" >/dev/null
-  docker rm -f agnes-bench-gateway >/dev/null 2>&1 || true
+  docker rm -f $PREFIX-gateway >/dev/null 2>&1 || true
   umask 077
   {
     echo "APPS_RUNNER_TOKEN=$(cat "$STATE/apps_runner.token")"
     echo "KAI_SANDBOX_GATEWAY_KEY=$(cat "$STATE/gateway.key")"
   } > "$STATE/gateway.env"
-  docker run -d --name agnes-bench-gateway --network "$NET" -p 127.0.0.1:8600:8600 \
-    -v /var/run/docker.sock:/var/run/docker.sock -v "$REPO":/src:ro -v agnes-bench-kaisbx-state:/data -w /src \
+  docker run -d --name $PREFIX-gateway --network "$NET" -p 127.0.0.1:$GATEWAY_PORT:8600 \
+    -v /var/run/docker.sock:/var/run/docker.sock -v "$REPO":/src:ro -v $PREFIX-kaisbx-state:/data -w /src \
     -e PYTHONPATH=/src --env-file "$STATE/gateway.env" -e KAI_SANDBOX_IMAGE=kai-sandbox:bench \
     -e KAI_SANDBOX_NETWORK="$NET" -e CHAT_SANDBOX_IMAGE_PREFIX=agnes-chat-sandbox -e KAI_SANDBOX_PAUSED_MAX_AGE_S=60 \
     python:3.12-slim sh -c "pip install -q --root-user-action=ignore fastapi==0.136.3 uvicorn==0.54.0 \
       httpx==0.28.1 docker==7.2.0 cryptography==50.0.2 starlette==1.7.0 pydantic==2.13.5 PyYAML==6.0.3 \
       && exec python -m services.apps_runner" >/dev/null
   for _ in $(seq 1 40); do
-    curl -s http://127.0.0.1:8600/e2b/readyz -H @<(printf 'X-API-KEY: %s\n' "$(cat "$STATE/gateway.key")") \
+    curl -s http://127.0.0.1:$GATEWAY_PORT/e2b/readyz -H @<(printf 'X-API-KEY: %s\n' "$(cat "$STATE/gateway.key")") \
       | grep -q '"ready":true' && return 0
     sleep 3
   done
-  echo "sandbox gateway did not become ready; see: docker logs agnes-bench-gateway" >&2
+  echo "sandbox gateway did not become ready; see: docker logs $PREFIX-gateway" >&2
   return 1
 }
 
@@ -153,8 +161,8 @@ engine() {
     echo "CLOUD_LLM_PROVIDER=anthropic"
     echo "ANTHROPIC_UPSTREAM_URL=https://api.anthropic.com"
     echo "SANDBOX_BACKEND_DEFAULT=keboola"
-    echo "SANDBOX_KEBOOLA_API_URL=http://agnes-bench-gateway:8600/e2b"
-    echo "SANDBOX_KEBOOLA_SANDBOX_URL=http://agnes-bench-gateway:8600/e2b"
+    echo "SANDBOX_KEBOOLA_API_URL=http://$PREFIX-gateway:8600/e2b"
+    echo "SANDBOX_KEBOOLA_SANDBOX_URL=http://$PREFIX-gateway:8600/e2b"
     echo "SANDBOX_KEBOOLA_TEMPLATE=kai"
     echo "LLM_MODEL_NAME=$ENGINE_MODEL"
     echo "TITLE_MODEL_NAME=$SIDE_MODEL"
@@ -165,8 +173,8 @@ engine() {
     sed -n 's/^ANTHROPIC_API_KEY=/ANTHROPIC_UPSTREAM_API_KEY=/p' "$KEY_FROM"
   } > "$ui/apps/kai-agent/.env.agnes"
   printf '%s\n' "$ENGINE_MODEL" > "$STATE/engine.model"
-  docker rm -f agnes-bench-engine >/dev/null 2>&1 || true
-  docker run -d --name agnes-bench-engine --network "$NET" -p 127.0.0.1:3000:3000 \
+  docker rm -f $PREFIX-engine >/dev/null 2>&1 || true
+  docker run -d --name $PREFIX-engine --network "$NET" -p 127.0.0.1:$ENGINE_PORT:3000 \
     -v "$ui":/ui -v agnes-bench-pnpm-store:/pnpm-store -w /ui \
     -e COREPACK_ENABLE_DOWNLOAD_PROMPT=0 -e CI=true node:24-trixie sh -c "corepack enable \
       && pnpm config set store-dir /pnpm-store \
@@ -174,7 +182,7 @@ engine() {
       && pnpm exec turbo run build --filter='@keboola/kai-agent^...' \
       && cd apps/kai-agent && node --import tsx --env-file=.env.agnes src/db/migrate.ts \
       && exec pnpm exec tsx --env-file=.env.agnes src/index.ts" >/dev/null
-  wait_http http://127.0.0.1:3000/health 120
+  wait_http http://127.0.0.1:$ENGINE_PORT/health 120
 }
 
 stop_agnes() {
@@ -226,18 +234,18 @@ bootstrap() {
 }
 
 status() {
-  docker ps --filter name=agnes-bench --format '{{.Names}}\t{{.Status}}'
+  docker ps --filter "name=^$PREFIX-" --format '{{.Names}}\t{{.Status}}'
   curl -s -o /dev/null -w "agnes  %{http_code}\n" "http://127.0.0.1:$AGNES_PORT/api/version" || true
-  curl -s -o /dev/null -w "engine %{http_code}\n" http://127.0.0.1:3000/health || true
+  curl -s -o /dev/null -w "engine %{http_code}\n" http://127.0.0.1:$ENGINE_PORT/health || true
 }
 
 reset() {
   stop_agnes
-  docker exec agnes-bench-pg psql -U bench -c "DROP DATABASE IF EXISTS agnes_bench WITH (FORCE)" >/dev/null
-  docker exec agnes-bench-pg psql -U bench -c "CREATE DATABASE agnes_bench" >/dev/null
+  docker exec $PREFIX-pg psql -U bench -c "DROP DATABASE IF EXISTS agnes_bench WITH (FORCE)" >/dev/null
+  docker exec $PREFIX-pg psql -U bench -c "CREATE DATABASE agnes_bench" >/dev/null
   rm -rf "$STATE/data" "$STATE/pat" "$STATE/users.json" "$STATE/cbb_people.json"
   mkdir -p "$STATE/data/state"
-  cp "$REPO/scripts/bench_memory/instance.yaml" "$STATE/data/state/instance.yaml"
+  instance_yaml "$STATE/data/state/instance.yaml"
   agnes
   bootstrap
   status
@@ -245,10 +253,10 @@ reset() {
 
 down() {
   stop_agnes
-  for id in $(docker ps -aq --filter name=agnes-kaisbx-); do docker rm -f "$id" >/dev/null; done
-  docker rm -f agnes-bench-engine agnes-bench-gateway agnes-bench-pg >/dev/null 2>&1 || true
+  for id in $(docker ps -aq --filter "network=$NET"); do docker rm -f "$id" >/dev/null; done
+  docker rm -f $PREFIX-engine $PREFIX-gateway $PREFIX-pg >/dev/null 2>&1 || true
   docker network rm "$NET" >/dev/null 2>&1 || true
-  docker volume rm agnes-bench-kaisbx-state >/dev/null 2>&1 || true
+  docker volume rm $PREFIX-kaisbx-state >/dev/null 2>&1 || true
   rm -rf "$STATE"
   echo "stopped; the kai-sandbox:bench image, the pnpm store volume and .bench-runs/ui-engine are kept"
 }

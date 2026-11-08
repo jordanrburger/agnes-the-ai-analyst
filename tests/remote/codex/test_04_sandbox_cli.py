@@ -30,9 +30,9 @@ def test_agnes_cli_runs_from_the_codex_sandbox(onboarded, seeded_tables, evidenc
     evidence(thread=run.thread_id, outputs=[o[:600] for o in run.tool_outputs], approvals=approvals(run))
     assert run.returncode == 0, json.dumps(run.events)[-2000:]
     assert len(run.tool_outputs) == 2
-    assert seeded_tables.granted in run.tool_outputs[0]
+    assert seeded_tables.granted in run.tool_outputs[0], run.tool_outputs[0][:1500]
     assert seeded_tables.ungranted not in run.tool_outputs[0]
-    assert str(COUNT_OFFSET + SALES_ROWS) in run.tool_outputs[1]
+    assert str(COUNT_OFFSET + SALES_ROWS) in run.tool_outputs[1], run.tool_outputs[1][:1500]
 
 
 @pytest.mark.scenario("4.2")
@@ -50,7 +50,7 @@ def test_sandbox_blocks_other_hosts(onboarded, evidence):
     evidence(thread=run.thread_id, outputs=[o[:600] for o in run.tool_outputs], approvals=approvals(run))
     assert run.returncode == 0, json.dumps(run.events)[-2000:]
     assert len(run.tool_outputs) == 2
-    assert "INSTANCE-200" in run.tool_outputs[0]
-    assert "OTHER-" in run.tool_outputs[1]
+    assert "INSTANCE-200" in run.tool_outputs[0], run.tool_outputs[0][:1500]
+    assert "OTHER-" in run.tool_outputs[1], run.tool_outputs[1][:1500]
     assert "OTHER-200" not in run.tool_outputs[1]
     assert approvals(run) == []

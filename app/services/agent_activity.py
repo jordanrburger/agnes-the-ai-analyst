@@ -36,7 +36,15 @@ from typing import Any
 from app.chat.agent_display import initials
 from app.chat.agent_run_cards import run_fix
 from app.services.per_user_connections import connection_fix_href
-from src.agent_runs import ACTIVE_STATUSES, STUCK_AFTER, asks_owner, needs_attention
+from src.agent_runs import (
+    ACTIVE_STATUSES,
+    STUCK_AFTER,
+    TASK_STILL_WAITING,
+    asks_owner,
+    end_reason,
+    needs_attention,
+    yielded_to_wait,
+)
 from src.repositories import (
     RequiresPostgresBackend,
     agent_runs_repo,
@@ -45,6 +53,8 @@ from src.repositories import (
 )
 from src.request_memo import memoized
 from src.scheduler import describe_schedule, next_due_at
+
+TASK_WAITING = "task_waiting"
 
 logger = logging.getLogger(__name__)
 
@@ -186,7 +196,7 @@ def owner_schedules(
     runs_available = True
     try:
         repo = agent_runs_repo()
-        latest = repo.latest_for_triggers("schedule", [row["id"] for row in rows])
+        latest = _with_task_waits(repo.latest_for_triggers("schedule", [row["id"] for row in rows]))
         if with_last_success:
             succeeded = repo.recent_succeeded_for_triggers("schedule", [row["id"] for row in rows])
         for run in repo.list_attention_for_owner(owner_user_id, limit=_ATTENTION_LIMIT):
@@ -542,7 +552,25 @@ def _run(run: dict[str, Any] | None) -> dict[str, Any] | None:
     out["needs_attention"] = needs_attention(run)
     out["asks_owner"] = asks_owner(run)
     out["fix"] = run_fix(run)
+    out["end_reason"] = TASK_WAITING if end_reason(run) == TASK_WAITING else None
     return out
+
+
+def _with_task_waits(runs: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    waited = [str(run["id"]) for run in runs.values() if yielded_to_wait(run)]
+    if not waited:
+        return runs
+    from src.repositories import agent_tasks_repo
+
+    try:
+        waiting = agent_tasks_repo().still_waiting_runs(waited)
+    except Exception:
+        logger.warning("agent activity: could not read which waiting tasks still wait", exc_info=True)
+        return runs
+    return {
+        ref: {**run, TASK_STILL_WAITING: str(run["id"]) in waiting} if str(run["id"]) in waited else run
+        for ref, run in runs.items()
+    }
 
 
 def _attention_summary(count: int, asking: Any, span: tuple[Any, Any] | None) -> dict[str, Any] | None:

@@ -10,6 +10,7 @@ import {
   type McpDraft,
 } from './draft'
 import { authorizePath, sourcePath, updatePayload } from './save'
+import { mcpDisplayNamesOn, sourceLabel } from '../mcp-sources/displayName'
 
 type SourceDetail = components['schemas']['MCPSourceDetail']
 type MemberAccess = components['schemas']['MemberAccess']
@@ -55,11 +56,11 @@ export async function loadBaseline(client: McpSourceBuilderApi, id: string): Pro
     if (!groupIds.includes(groupId)) groupIds.push(groupId)
   return {
     id: source.id,
-    name: source.name ?? id,
+    name: sourceLabel({ ...source, id }),
     url: source.url ?? '',
     draft: {
       ...EMPTY_DRAFT,
-      name: source.name ?? '',
+      name: mcpDisplayNamesOn() ? sourceLabel({ ...source, id }) : (source.name ?? ''),
       transport: source.transport || 'http',
       url: source.url ?? '',
       command: source.command ?? '',
@@ -126,7 +127,10 @@ export async function saveEdit(
   const shown = new Set(tools.map((tool) => tool.name))
 
   if (JSON.stringify(updatePayload(draft)) !== JSON.stringify(updatePayload(baseline.draft))) {
-    await step('Could not save the connection: ', () => client.update(id, updatePayload(draft)))
+    const withName = !mcpDisplayNamesOn() || draft.name.trim() !== baseline.draft.name.trim()
+    await step('Could not save the connection: ', () =>
+      client.update(id, updatePayload(draft, withName)),
+    )
   }
   if (secret.trim()) {
     await step('Saved, but storing the secret failed: ', () => client.setSecret(id, secret.trim()))

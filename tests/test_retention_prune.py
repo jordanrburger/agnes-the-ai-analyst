@@ -149,7 +149,14 @@ class TestRunRetentionPruneEndpoint:
         body = resp.json()
         assert body["ok"] is True
         for trail, trail_result in body["details"].items():
-            if trail in ("web_journeys", "artifact_visits", "telemetry_batches", "otlp_inbox", "notifications"):
+            if trail in (
+                "web_journeys",
+                "artifact_visits",
+                "telemetry_batches",
+                "otlp_inbox",
+                "session_analysis_orphans",
+                "notifications",
+            ):
                 assert trail_result == {"pruned": 0, "skipped": False}
             else:
                 assert trail_result == {"pruned": 0, "skipped": True}

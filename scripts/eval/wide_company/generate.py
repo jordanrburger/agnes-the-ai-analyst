@@ -23,7 +23,8 @@ from scripts.eval.wide_company.world import SEED, Fact, World, build_world, writ
 GENERATED = "generated"
 DOCUMENTS_DIR = f"{GENERATED}/documents"
 LOCK_NAME = "protocol.lock"
-VERSION = "outfitters-wide-1"
+VERSION = "outfitters-wide-2"
+EXTRACTION_TABLE_PARTS = {"max_rows": 50, "max_chars": 10000}
 ANSWER_TIME_LIMIT_S = 900
 TEST_B_THRESHOLDS = {"yes_gap": 0.15, "no_below": 0.20, "room_check": 0.70, "narrow_guard": 0.10}
 SCORE_ESTIMATE = {"score_input_tokens": 2000, "score_output_tokens": 600}
@@ -125,6 +126,7 @@ def _lock_settings() -> dict[str, Any]:
         "answer_time_limit_s": ANSWER_TIME_LIMIT_S,
         "thresholds": {**thresholds, "test_b": TEST_B_THRESHOLDS},
         "estimate": {**LOCK_SETTINGS["estimate"], **SCORE_ESTIMATE},
+        "extraction_table_parts": EXTRACTION_TABLE_PARTS,
     }
 
 

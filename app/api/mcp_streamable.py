@@ -56,7 +56,25 @@ from starlette.responses import Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.api.mcp.client_name_capture import McpClientNameCapture
-from app.api.mcp.foundation_tools import MCP_MAX_REQUEST_BODY_SIZE, SERVER_INSTRUCTIONS, register_foundation_tools
+from app.api.mcp.foundation_tools import (
+    MCP_MAX_REQUEST_BODY_SIZE,
+    SERVER_INSTRUCTIONS,
+    attach_server_instructions,
+    register_foundation_tools,
+)
+from app.auth.mcp_edge_identity import (
+    MAX_ASSERTION_BYTES,
+    EdgeAssertionError,
+    EdgeIdentity,
+    NoActiveAccount,
+    audit_refusal,
+    is_edge_client,
+    mint_edge_token,
+    user_for_claims,
+    verify_assertion,
+)
+from app.auth.mcp_edge_identity import STATE_KEY as EDGE_STATE_KEY
+from app.auth.mcp_edge_identity import active_config as edge_active_config
 from app.auth.mcp_oauth import MCP_OAUTH_DEFAULT_SCOPES, AgnesMCPOAuthProvider
 from app.auth.public_url import (
     alias_hosts,
@@ -129,6 +147,8 @@ def _transport_label() -> str:
         return "kai"
     if client_id == NATIVE_SANDBOX_BROKER_CLIENT_ID:
         return "native"
+    if is_edge_client(client_id):
+        return "edge"
     return "mcp_streamable"
 
 
@@ -136,7 +156,68 @@ def _admin_gate_closed() -> bool:
     from app.auth.mcp_oauth import NATIVE_SANDBOX_BROKER_CLIENT_ID
 
     access = get_access_token()
-    return getattr(access, "client_id", None) == NATIVE_SANDBOX_BROKER_CLIENT_ID
+    client_id = getattr(access, "client_id", None)
+    return client_id == NATIVE_SANDBOX_BROKER_CLIENT_ID or is_edge_client(client_id)
+
+
+class _EdgeIdentityMiddleware:
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+        state = getattr(app, "state", None)
+        if state is not None:
+            self.state = state
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        cfg = edge_active_config()
+        if cfg is None:
+            await self.app(scope, receive, send)
+            return
+        wanted = cfg.header.lower().encode("latin-1")
+        assertions = [v for k, v in scope["headers"] if k.lower() == wanted]
+        if not assertions:
+            await self.app(scope, receive, send)
+            return
+        from starlette.concurrency import run_in_threadpool
+        from starlette.responses import JSONResponse
+
+        request_id_header = cfg.request_id_header.lower().encode("latin-1")
+        request_id = next(
+            (v.decode("latin-1") for k, v in scope["headers"] if request_id_header and k.lower() == request_id_header),
+            "",
+        )[:128]
+
+        async def refuse(reason: str, subject: str, error: str, status_code: int) -> None:
+            logger.warning("edge identity refused: %s", reason)
+            await run_in_threadpool(audit_refusal, scope, reason, subject, request_id)
+            await JSONResponse({"error": error}, status_code=status_code)(scope, receive, send)
+
+        if len(assertions) > 1 or len(assertions[0]) > MAX_ASSERTION_BYTES:
+            await refuse("malformed_header", "", "invalid_edge_assertion", 401)
+            return
+        try:
+            claims = await run_in_threadpool(verify_assertion, assertions[0].decode("latin-1").strip(), cfg)
+        except EdgeAssertionError as exc:
+            await refuse(str(exc), "", "invalid_edge_assertion", 401)
+            return
+        if claims is None:
+            await self.app(scope, receive, send)
+            return
+        try:
+            user = await run_in_threadpool(user_for_claims, claims, cfg)
+        except NoActiveAccount as exc:
+            await refuse(str(exc), str(claims["sub"])[:256], "no_active_account", 403)
+            return
+        token = await run_in_threadpool(mint_edge_token, user)
+        headers = [(k, v) for k, v in scope["headers"] if k.lower() != b"authorization"]
+        headers.append((b"authorization", f"Bearer {token}".encode("latin-1")))
+        state = dict(scope.get("state") or {})
+        state[EDGE_STATE_KEY] = EdgeIdentity(
+            subject=str(claims["sub"]), email=str(claims["email"]), user_id=user["id"], request_id=request_id
+        )
+        await self.app({**scope, "headers": headers, "state": state}, receive, send)
 
 
 def _current_caller_id() -> str | None:
@@ -754,6 +835,7 @@ def _make_streamable_app() -> ASGIApp:
         auth=auth,
         auth_server_provider=provider,
     )
+    attach_server_instructions(mcp)
     surface_tool_failure_reasons(mcp)
 
     # ── tools ─────────────────────────────────────────────────────────────
@@ -787,7 +869,7 @@ def _make_streamable_app() -> ASGIApp:
     patched.state = inner.state  # type: ignore[attr-defined]
     discovery = _UnpinnedDiscoveryFromRequestMiddleware(patched)
     discovery.state = inner.state  # type: ignore[attr-defined]
-    return McpClientNameCapture(discovery)
+    return _EdgeIdentityMiddleware(McpClientNameCapture(discovery))
 
 
 def _caller_graph_disabled() -> bool:
@@ -797,6 +879,13 @@ def _caller_graph_disabled() -> bool:
     from app.auth.access import token_graph_disabled
 
     return token_graph_disabled(access.token)
+
+
+def _caller_is_person() -> bool:
+    from app.auth.agent_management import is_person_agent_token
+
+    access = get_access_token()
+    return access is not None and is_person_agent_token(access.token)
 
 
 def _register_dynamic_tools(mcp: MCPServer) -> None:
@@ -818,6 +907,7 @@ def _register_dynamic_tools(mcp: MCPServer) -> None:
             caller_may_search_fn=_caller_may_search_conversations,
             caller_may_read_repository_fn=_caller_may_read_repository,
             caller_has_shared_notes_fn=_caller_has_shared_notes,
+            caller_is_person_fn=_caller_is_person,
         )
     except Exception:
         logger.exception("Streamable MCP: passthrough tool serving install failed")

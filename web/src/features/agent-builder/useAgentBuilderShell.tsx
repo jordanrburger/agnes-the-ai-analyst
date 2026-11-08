@@ -49,6 +49,7 @@ import { useAutonomy, type AutonomyTarget } from './useAutonomy'
 import { useHiddenSection } from './useHiddenSection'
 import { ActionPolicySection } from './ActionPolicySection'
 import { InstructionsArtifactSection, instructionsHidden } from './InstructionsArtifactSection'
+import { SharedApprovalsSection } from './SharedApprovalsSection'
 import { SpendingSection } from './SpendingSection'
 import { VoiceSection } from './VoiceSection'
 import { moreKey, useMoreWork } from './useMoreWork'
@@ -515,6 +516,8 @@ export function useAgentBuilderShell(
   const firstMore = firstIngredient + 4
   const ownerSpending = !!target && mineOwner && !!context.wallet
   const recipientSpending = !isNew && !!context.wallet && row?.ownership.kind === 'shared'
+  const recipientApprovals =
+    !isNew && !!context.switches.approval_levels && row?.ownership.kind === 'shared'
   const spendingAgent = {
     id: agent.id,
     slug: agent.slug ?? '',
@@ -530,7 +533,8 @@ export function useAgentBuilderShell(
   const voiceStart =
     firstMore +
     (target ? AUTONOMY_KEYS.length + (ownerSpending ? 1 : 0) : 0) +
-    (recipientSpending ? 1 : 0)
+    (recipientSpending ? 1 : 0) +
+    (recipientApprovals ? 1 : 0)
   const instructionsShown = mineOwner && voiceOn && !instructionsGone
   const voiceShown = mineOwner && voiceOn && !more.voice.hidden
   const policyNumber = voiceStart + (instructionsShown ? 1 : 0) + (voiceShown ? 1 : 0)
@@ -618,6 +622,14 @@ export function useAgentBuilderShell(
                   client={more.client}
                   agent={spendingAgent}
                   wallet={context.wallet}
+                />
+              )}
+              {recipientApprovals && (
+                <SharedApprovalsSection
+                  key={`approvals-${agent.id}`}
+                  chrome={chrome('approvals', firstMore + (recipientSpending ? 1 : 0))}
+                  agentId={agent.id}
+                  client={autonomy.client}
                 />
               )}
               {instructionsShown && (

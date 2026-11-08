@@ -14,6 +14,29 @@ while to start, the waiting dots carry a short word saying what {{ brand }} is
 doing: **Getting the agent ready…** while the agent starts up, **Thinking…**,
 or the kind of step it is preparing.
 
+When enabled, opening a new chat starts preparing it while you write. A subtle
+pulse around the message field shows preparation in progress. You can keep typing
+and send your question straight away. The field stays in place while available
+data and suggested questions load.
+
+When **Update current answer** appears while your agent is working, type a
+change and choose it to send the change into that answer. **Update requested**
+means the agent has not confirmed delivery yet; **Update delivered** means it
+received the change. Work it already started may still finish. Sending with
+**Enter** keeps your message as a separate follow-up. Updating the current
+answer is available only in supported conversations with your own agent;
+attachments and selected context go in a follow-up.
+
+The update’s delivery note stays with its message when you reload the chat.
+**Update not delivered** means the change was refused; send it as a new
+follow-up if needed. **Delivery not confirmed** means its acceptance is
+unknown, so check the answer before sending it again. Requested, refused and
+unconfirmed updates are not replayed as instructions when the agent restarts.
+
+You can also ask your agent to create an agent for a lasting responsibility.
+Once it has been saved, the reply links to the new agent’s conversation.
+Open it to continue there; the agent also appears in your agent list.
+
 An answer you stop keeps what {{ brand }} had written so far and ends with the
 note **This answer was stopped.** The note stays in place when you reload the
 page. When the same conversation is open in two browser tabs, a question you
@@ -74,7 +97,57 @@ message tells you it was started before the upgrade and can't continue yet.
 Its history stays readable, and your message is not lost: start a new
 conversation and ask there.
 
+### Automatic model choice
+
+When your administrator enables automatic model choice, {{ brand }} can use
+a smaller model for routine steps and a stronger one for difficult reasoning
+while continuing the same answer. You do not need to switch models or start
+a new conversation. A model explicitly chosen for an agent takes precedence.
+
+Routine lookups and totals use the smaller tier. The selection policy asks
+for stronger reasoning before proofs, counterexamples or an independent
+correctness review, and keeps that review's conclusion before returning to
+routine work. If that escalation is unavailable, the conclusion is marked
+unverified.
+
+With the Copilot engine enabled, eligible new private web chats, agent
+conversations and topics with an agent you own use a lightweight conversation.
+These conversations keep the smaller model throughout an answer, including
+follow-up questions; they do not switch
+to a stronger tier within that answer. An explicitly chosen agent model takes
+precedence. Shared conversations and unattended work use their existing model
+selection.
+
+Where preparation is available, a fresh conversation gets ready while you
+compose. You can still choose the agent and whether to use personal memory
+before sending. Nothing is sent as a question until you press Send, and
+preparation makes no paid model call. Your first question uses the prepared
+connection when it is still available.
+
+Where enabled, the same agent can do
+[background work](/documentation/background-runs) while you continue the
+conversation. Its task, updates, result and Stop control belong to that run.
+
+If a model or runtime setting makes the selected mode unavailable,
+{{ brand }} first stops the previous executor before continuing in the same
+topic. Your history stays in that topic. If it cannot confirm the previous
+executor has stopped, it explains the problem and waits rather than starting
+another answer alongside it.
+
+Recorded cost follows the models actually used. If some call records are
+missing, the cost is marked partial or unavailable. In a terminal,
+`agnes chat cost <conversation id>` shows the cost of your own conversation.
+
+If the agent reaches its monthly token cap or the conversation's run budget,
+the chat explains which budget was reached. The agent's owner can adjust it
+in the agent's boundaries or execution settings. An earlier partial answer
+does not mean the remaining work finished.
+
 ### Following what {{ brand }} is doing
+
+An answer can start with a short sentence explaining what {{ brand }} will
+check next. It continues working without waiting for another message; any
+required approvals still appear for you to confirm.
 
 While {{ brand }} works, a single line under its message says what it is
 doing right now, such as "Querying orders", with a timer once a step takes a
@@ -86,6 +159,11 @@ data, definitions, documents, files, artifacts, apps, agents,
 skills, the web, a plan, a command, or a plug for a connected tool. If a step needed a
 connection you don't have yet, a line under the steps says which one and
 links to where you can connect it.
+
+Where your admin has switched on agent work in the main chat, the line names
+the step in plain words while it runs, such as "Querying orders…", and folds
+into a one-line summary such as "Queried data 3 times · 2 more steps" when the
+answer is done. It does not open into a list of steps.
 
 ### Commands {{ brand }} will not run
 
@@ -160,8 +238,15 @@ card says one is set. The raw call stays behind **Technical details**.
 The same card appears in the preview conversation when you build an
 [agent](/documentation/agents).
 
-If your connection drops while you send, the message is marked **Not sent**
-with a **Resend** button, so nothing you typed is lost. A message
+Some instances save your question while the agent is still starting. Once saved,
+it stays in this conversation even if the connection drops; it is not sent again
+automatically. **Stop** can cancel a question that is still waiting to start,
+including after you reload the conversation.
+If the page is checking whether your question was saved, wait for that check
+before sending the same question again.
+
+If your question was not saved before the connection dropped, it is marked
+**Not sent** with a **Resend** button, so nothing you typed is lost. A message
 {{ brand }} refuses before it is sent — an attached artifact you cannot
 read, for example — is marked **Not sent** with a **Restore** button: press
 it to put the message, its attachments and its artifacts back into the box,
@@ -204,6 +289,16 @@ with {{ brand }} every twenty seconds. If the connection stops answering, or it
 answers but the answer you are waiting for has already finished, the page
 reconnects by itself and shows the answer as it stands; you do not need to
 reload. A long step that is still running is left alone.
+
+Temporary network outages and server restarts are retried automatically for a
+bounded period. A question the server has already accepted is not sent again
+during reconnect. A connection problem after an answer finishes does not mark
+that completed answer as failed; its saved content and answer actions remain
+available. If the connection cannot recover, reload the page to reconnect.
+
+If the chat engine recovers automatically between answers, the page shows a
+temporary reconnecting status until the engine is ready. Your completed answer
+and its actions stay available.
 
 ### If a conversation's earlier messages don't load
 
@@ -254,6 +349,13 @@ the stopped answer are marked "Not answered — send again". If {{ brand }} cann
 get that proof after several tries, the page says "Stop not confirmed" and the
 answer may still be running; it never claims the answer stopped. Proof that
 arrives later still turns it into "Stopped". In a terminal, `agnes chat stop <conversation id>` does the same.
+
+Stopping does not undo work already done: saved files and completed changes
+remain. An interrupted step may already have done some work even when it did
+not return a result. Completed tool results are kept; unfinished Copilot steps
+record the interruption when the executor confirms it has stopped. A stopped
+Copilot answer keeps that outcome after you reload; an answer that finished
+before Stop keeps its completed result.
 
 Without durable answers, Stop goes over the page's live connection. If that
 connection has dropped, or the server does not answer within a few seconds,
@@ -314,6 +416,10 @@ should start conversations one at a time and retry a refused start with a
 backoff, not a fixed delay.
 
 ## What an answer shows you
+
+### An answer with one number
+
+Where your administrator has turned on the answer card, an answer whose result is one number shows it as a card: the answer in one sentence, the number as a tile with its period and how it changed against the comparison, the bullets that explain it, and **Based on**: the period, the comparison, each filter and when the data was last refreshed. A filter the agent chose on its own judgment, rather than one your question asked for, gets its own chip ("{{ brand }} chose: …"), so you can see what to correct. Where it came from stays in the **Sources** row, and a bullet that rests on one source ends in a link to it; select it to read that source beside the conversation. A table, a breakdown, a trend or an answer without a figure stays ordinary text.
 
 ### What the answer rests on
 
@@ -622,6 +728,30 @@ questions there too:
    the answer. When a channel is connected to an agent, the agent answers,
    using your own access; each person who mentions it in a thread gets their
    own conversation with it.
+
+### Answers as cards in Slack
+
+Where your admin turned on rich replies in Slack, an answer arrives as a
+card instead of plain text, and it fills in while {{ brand }} writes it:
+
+- Headings, bold text and links look the way they do on the web.
+- A list of values, such as "**Total:** 1.2M", shows as labelled fields.
+- Each table of an answer is a Slack data table you can search, page through
+  and open full size. Links in it stay clickable, a change such as "+12 %" or
+  "-$40K" shows as a green or red chip, and a short repeated value such as a
+  region shows as a tag. A very large answer shows its later tables as aligned
+  text, and a table over 200 rows or 20 columns says how much more is in the
+  web chat.
+- A chart shows as a picture: bars for a ranking, a line or area for a trend,
+  a ring for shares, with the chart's title above it. While the answer is
+  still being written you see Slack's own chart in its place. Where the
+  Slack app cannot upload images, the chart stays Slack's own chart. Open the
+  conversation on the web for the interactive chart.
+- Only the final answer is shown in the card. What {{ brand }} wrote while it
+  was still looking things up is in the web chat.
+- The suggested next steps are buttons. Clicking one sends that step as your
+  next message, in the same conversation. Only the person whose conversation
+  it is can use them.
 
 Slack conversations appear in [Chats](/chats), labelled **Slack DM** or
 **Slack thread**. Some things — approving an action, for example — need the

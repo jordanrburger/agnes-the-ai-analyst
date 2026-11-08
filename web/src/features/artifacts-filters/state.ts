@@ -1,5 +1,6 @@
 import type { FacetSelection } from '../../patterns/facets'
 import type { ArtifactRowData, FacetQuery, ListQuery } from './types'
+import { searchFlag } from '../../searchParams'
 
 export type Scope = 'all' | 'mine' | 'shared' | 'instance'
 export type Sort = 'updated' | 'created' | 'title' | 'opens' | 'relevance'
@@ -116,10 +117,6 @@ function topicOf(raw: unknown): string | undefined {
   return text(raw)?.toLowerCase().split(/\s+/).join(' ')
 }
 
-function flag(raw: unknown): boolean {
-  return raw === true || raw === 'true' || raw === '1' || raw === 1
-}
-
 function splitEscaped(joined: string): string[] {
   const parts: string[] = []
   let current = ''
@@ -192,7 +189,7 @@ export function validateSearch(raw: Record<string, unknown>): FiltersSearch {
             : raw.status === 'final'
               ? FINAL
               : undefined
-          : key === 'data' && flag(raw.live)
+          : key === 'data' && searchFlag(raw.live)
             ? LIVE_DATA
             : key === 'topic'
               ? topicOf(raw.keyword)
@@ -214,7 +211,7 @@ export function validateSearch(raw: Record<string, unknown>): FiltersSearch {
   if (v) out.v = v
   const sel = text(raw.sel)
   if (sel) out.sel = sel
-  if (flag(raw.watching)) out.watching = true
+  if (searchFlag(raw.watching)) out.watching = true
   const sort = SORTS.find((s) => s === raw.sort)
   if (sort && (sort !== 'relevance' || out.q)) out.sort = sort
   if (out.status === 'trashed') {

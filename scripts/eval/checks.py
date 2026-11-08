@@ -20,12 +20,23 @@ from scripts.bench_memory import agnes
 from scripts.bench_memory.budget import Budget, BudgetExceeded
 from scripts.bench_memory.cbb_agnes import Driver
 from scripts.bench_memory.cost import GenerationLedger
+from scripts.bench_memory.env import default_base_url
 from scripts.eval.a3r import evidence_block
-from scripts.eval.arms import AnthropicArm, ArmExecutionError, AskTimeLimit, ChatSurface
+from scripts.eval.arms import AnthropicArm, ArmExecutionError, AskTimeLimit, ChatSurface, InteractiveChatSurface
+from scripts.eval.card_format import CardAnswer, card_format, card_line
 from scripts.eval.company_build import BuildRefused, load_fixture, require_built_graph, require_graph_on
 from scripts.eval.extraction_score import score_extraction, score_markdown
+from scripts.eval.length import answer_length, length_line
 from scripts.eval.lock import Lock, LockMismatch, load_lock, tree_digest, verify_lock
 from scripts.eval.prompts import Prompt
+from scripts.eval.question_choice import (
+    ASK_TAGS,
+    ChoiceAnswer,
+    asked_questions,
+    choices_line,
+    question_choices,
+    scripted_answers,
+)
 from scripts.eval.records import RunRecord, TokenCounts, Turn
 from scripts.eval.spend import AgnesLedger, StackMeter, anthropic_cost_usd, round_lock, stack_spend
 from scripts.eval.tool_chain import bare_name
@@ -64,7 +75,7 @@ NEXT_TESTS = {
     "platform": "double the case count, as a new lock version",
     "graph": "double the join and aggregation cases, as a new lock version",
 }
-DEFAULT_BASE_URL = "http://127.0.0.1:8765"
+DEFAULT_BASE_URL = default_base_url()
 DEFAULT_INSTANCE_DIR = Path(".bench-runs/instance")
 DEFAULT_CACHE_DIR = Path(".eval-cache")
 ASK_TIMEOUT_S = 300.0
@@ -206,6 +217,9 @@ class Case:
     audience: tuple[str, ...] = ()
     template: str | None = None
     source_docs: tuple[str, ...] = ()
+    figure: str | None = None
+    ask: str | None = None
+    expected_choice: str | None = None
 
 
 @dataclass(frozen=True)
@@ -257,6 +271,9 @@ class CheckResult:
     notes: tuple[str, ...] = ()
     graph_tool_use: dict[str, Any] | None = None
     extraction_score: dict[str, Any] | None = None
+    answer_length: dict[str, Any] | None = None
+    card_format: dict[str, Any] | None = None
+    question_choices: dict[str, Any] | None = None
 
     def to_json(self) -> dict[str, Any]:
         return asdict(self)
@@ -364,6 +381,12 @@ def _case(row: Mapping[str, Any], path: Path) -> Case:
             raise ValueError(f"{path.name}: case {case_id} has no {key}")
     if row["role"] not in (ROLE_PROPOSAL, ROLE_REGRESSION):
         raise ValueError(f"{path.name}: case {case_id} role {row['role']!r} is not proposal or regression")
+    ask_tag = str(row["ask"]) if row.get("ask") is not None else None
+    if ask_tag is not None and ask_tag not in ASK_TAGS:
+        raise ValueError(f"{path.name}: case {case_id} ask {ask_tag!r} is not {' or '.join(ASK_TAGS)}")
+    expected_choice = str(row["expected_choice"]) if row.get("expected_choice") is not None else None
+    if expected_choice is not None and ask_tag is None:
+        raise ValueError(f"{path.name}: case {case_id} has an expected_choice but no ask tag")
     return Case(
         id=case_id,
         question=str(row["question"]),
@@ -375,6 +398,9 @@ def _case(row: Mapping[str, Any], path: Path) -> Case:
         audience=_audience(row.get("audience"), case_id),
         template=str(row["template"]) if row.get("template") else None,
         source_docs=_strings(row.get("source_docs"), "source_docs", case_id),
+        figure=str(row["figure"]) if row.get("figure") is not None else None,
+        ask=ask_tag,
+        expected_choice=expected_choice,
     )
 
 
@@ -510,6 +536,10 @@ def case_sha256(case: Case) -> str:
         "source_docs": list(case.source_docs),
         "leak_probe": case.leak_probe,
     }
+    if case.ask is not None:
+        identity["ask"] = case.ask
+    if case.expected_choice is not None:
+        identity["expected_choice"] = case.expected_choice
     return hashlib.sha256(_canonical(identity).encode()).hexdigest()
 
 
@@ -891,6 +921,15 @@ def _record(answer: Answer, question: str, asker: str) -> RunRecord:
     )
 
 
+def _surface(base_url: str, agent_id: str, case: Case, transport: httpx.BaseTransport | None) -> ChatSurface:
+    if case.ask is None:
+        return ChatSurface(base_url, agent_id, transport=transport)
+    expected = case.expected_choice
+    return InteractiveChatSurface(
+        base_url, agent_id, responder=lambda questions: scripted_answers(questions, expected), transport=transport
+    )
+
+
 def ask(
     driver: Driver,
     tokens: Mapping[str, str],
@@ -908,7 +947,7 @@ def ask(
     def elapsed() -> float:
         return round(time.monotonic() - began, 3)
 
-    surface = ChatSurface(driver.admin.base_url, agent_id, transport=transport)
+    surface = _surface(driver.admin.base_url, agent_id, case, transport)
     token = tokens[case.asker]
     empty = Answer(case.id, arm, run_index, "", created_at=started)
     try:
@@ -1377,7 +1416,9 @@ def _arm_graph_use(answers: Sequence[Answer]) -> dict[str, Any]:
         a
         for a in done
         if any(
-            _is_graph_call(str(r.get("tool") or "")) and not r.get("is_error") and _graph_payload_has_content(r.get("content"))
+            _is_graph_call(str(r.get("tool") or ""))
+            and not r.get("is_error")
+            and _graph_payload_has_content(r.get("content"))
             for r in a.tool_results
         )
     ]
@@ -1389,13 +1430,17 @@ def _arm_graph_use(answers: Sequence[Answer]) -> dict[str, Any]:
     }
 
 
-def graph_tool_use(baseline: Sequence[Answer], candidate: Sequence[Answer], *, min_candidate_share: float) -> dict[str, Any]:
+def graph_tool_use(
+    baseline: Sequence[Answer], candidate: Sequence[Answer], *, min_candidate_share: float
+) -> dict[str, Any]:
     off, on = _arm_graph_use(baseline), _arm_graph_use(candidate)
     finding = GRAPH_USE_OK
     reading = "both arms behaved as designed: graph-off made no graph call and graph-on used the graph"
     if off["called_graph_tool"]:
         finding = GRAPH_USE_OFF_ARM
-        reading = f"the graph-off arm called a graph tool in {off['called_graph_tool']} answers, so the arms are not distinct"
+        reading = (
+            f"the graph-off arm called a graph tool in {off['called_graph_tool']} answers, so the arms are not distinct"
+        )
     elif not on["answers"] or (on["share_got_graph_result"] or 0.0) < min_candidate_share:
         finding = GRAPH_USE_RARE
         reading = (
@@ -1440,6 +1485,9 @@ def summary_markdown(result: CheckResult) -> str:
         f"- **Judge agreement:** {result.judge_agreement}",
         *([standing_line(result.test)] if result.test else []),
         *([graph_use_line(result.graph_tool_use)] if result.graph_tool_use else []),
+        *([length_line(result.answer_length)] if result.answer_length else []),
+        *([card_line(result.card_format)] if result.card_format else []),
+        *([choices_line(result.question_choices)] if result.question_choices else []),
         f"- **Grounded:** {result.grounded}",
         (
             f"- **Answers:** {result.candidate_asked} candidate, {result.baseline_asked} baseline asked, "
@@ -1455,6 +1503,44 @@ def summary_markdown(result: CheckResult) -> str:
     if result.extraction_score:
         text += "\n" + score_markdown(result.extraction_score)
     return text
+
+
+def _card_answers(cases: Mapping[str, Case], answers: Iterable[Answer]) -> list[CardAnswer]:
+    return [
+        CardAnswer(cases[a.case_id].figure, a.answer, a.graded.passed if a.graded else None, failed=bool(a.error))
+        for a in answers
+        if a.case_id in cases
+    ]
+
+
+def _card_block(
+    cases: Mapping[str, Case], baseline: Sequence[Answer], candidate: Sequence[Answer], *, drop_bar: float
+) -> dict[str, Any] | None:
+    if not any(c.figure for c in cases.values()):
+        return None
+    return card_format(_card_answers(cases, baseline), _card_answers(cases, candidate), drop_bar=drop_bar)
+
+
+def _choice_answers(cases: Mapping[str, Case], answers: Iterable[Answer]) -> list[ChoiceAnswer]:
+    return [
+        ChoiceAnswer(
+            tag=str(cases[a.case_id].ask),
+            expected=cases[a.case_id].expected_choice,
+            questions=asked_questions(a.tool_calls),
+            passed=a.graded.passed if a.graded else None,
+            failed=bool(a.error),
+        )
+        for a in answers
+        if a.case_id in cases and cases[a.case_id].ask is not None
+    ]
+
+
+def _choice_block(
+    cases: Mapping[str, Case], baseline: Sequence[Answer], candidate: Sequence[Answer]
+) -> dict[str, Any] | None:
+    if not any(c.ask for c in cases.values()):
+        return None
+    return question_choices(_choice_answers(cases, baseline), _choice_answers(cases, candidate))
 
 
 def write_outputs(out: Path, result: CheckResult, answers: Sequence[Answer]) -> None:
@@ -1876,6 +1962,11 @@ def _run_check(
         notes=tuple(notes),
         graph_tool_use=tool_use,
         extraction_score=extraction_block,
+        answer_length=answer_length(
+            (a.answer for a in baseline if not a.error), (a.answer for a in candidate if not a.error)
+        ),
+        card_format=_card_block(cases, baseline, candidate, drop_bar=settings.drop_bar),
+        question_choices=_choice_block(cases, baseline, candidate),
     )
     if request.out is not None:
         write_outputs(request.out, result, answers)

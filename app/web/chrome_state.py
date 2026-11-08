@@ -18,6 +18,7 @@ from app.web.nav_availability import (
 )
 from src.repositories import metric_repo, table_registry_repo
 from src.request_memo import memoized
+from src.semantic.metric_names import metric_reader_name
 
 logger = logging.getLogger(__name__)
 
@@ -429,7 +430,7 @@ def chat_metric_rank(m: dict) -> int:
 
 
 def chat_metric_questions(m: dict) -> list[str]:
-    name = (m.get("display_name") or m.get("name") or "").strip()
+    name = metric_reader_name(m)
     if not name:
         return []
     grain = str(m.get("grain") or "").strip().lower()
@@ -471,7 +472,7 @@ def chat_agent_metric_starters(
             return []
         pools: list[tuple[int, int, str, list[str]]] = []
         for index, m in enumerate(metrics):
-            name = (m.get("display_name") or m.get("name") or m.get("id") or "").strip()
+            name = metric_reader_name(m)
             if not name:
                 continue
             if _first_inaccessible_table(m, allowed) is not None:
@@ -637,7 +638,7 @@ def chat_default_starters(
         pools: list[tuple[int, int, str, list[str]]] = []
         reachable_metrics: list[str] = []
         for index, m in enumerate(memoized(("metric_definitions_list",), lambda: list(metric_repo().list() or []))):
-            name = (m.get("display_name") or m.get("name") or m.get("id") or "").strip()
+            name = metric_reader_name(m)
             if not name:
                 continue
             if _first_inaccessible_table(m, _allowed_tables) is not None:

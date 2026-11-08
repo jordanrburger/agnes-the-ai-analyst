@@ -179,6 +179,64 @@
         "title": "AccessCallResponse",
         "type": "object"
       },
+      "AccessDecisionBody": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "enum": [
+              "approve",
+              "decline"
+            ],
+            "title": "Decision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision"
+        ],
+        "title": "AccessDecisionBody",
+        "type": "object"
+      },
+      "AccessDecisionOut": {
+        "properties": {
+          "group_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
+          },
+          "group_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Name"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status"
+        ],
+        "title": "AccessDecisionOut",
+        "type": "object"
+      },
       "AccessDriveStatus": {
         "properties": {
           "acl_gap_since": {
@@ -1071,6 +1129,34 @@
         "title": "AccessReadiness",
         "type": "object"
       },
+      "AccessRequestBody": {
+        "additionalProperties": false,
+        "properties": {
+          "session_id": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "source_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Source Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_id"
+        ],
+        "title": "AccessRequestBody",
+        "type": "object"
+      },
       "AccessRequestCreate": {
         "properties": {
           "message": {
@@ -1322,6 +1408,34 @@
           "state"
         ],
         "title": "AccessRequestMine",
+        "type": "object"
+      },
+      "AccessRequestOut": {
+        "properties": {
+          "created": {
+            "title": "Created",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "source_id": {
+            "title": "Source Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "source_id",
+          "status",
+          "created"
+        ],
+        "title": "AccessRequestOut",
         "type": "object"
       },
       "AccessRequestRef": {
@@ -5271,6 +5385,69 @@
         "title": "AdoptionUserTopToolsResponse",
         "type": "object"
       },
+      "AgentApprovalLevel": {
+        "description": "Your approval level for one agent: `level` is your override (null uses your default), `effective` is what applies.",
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "effective": {
+            "enum": [
+              "ask",
+              "except_critical",
+              "everything"
+            ],
+            "title": "Effective",
+            "type": "string"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ask",
+                  "except_critical",
+                  "everything"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level"
+          }
+        },
+        "required": [
+          "agent_id",
+          "effective"
+        ],
+        "title": "AgentApprovalLevel",
+        "type": "object"
+      },
+      "AgentApprovalLevelUpdate": {
+        "description": "Set or clear your approval level for one agent; null goes back to your default.",
+        "properties": {
+          "level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ask",
+                  "except_critical",
+                  "everything"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level"
+          }
+        },
+        "title": "AgentApprovalLevelUpdate",
+        "type": "object"
+      },
       "AgentAvatarLook": {
         "properties": {
           "accessory": {
@@ -5680,6 +5857,120 @@
           "editable"
         ],
         "title": "AgentFindingRules",
+        "type": "object"
+      },
+      "AgentHandoffCard": {
+        "description": "A permission request or the chain line a handoff post carries.",
+        "properties": {
+          "chain": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentHandoffChain"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "handoff_id": {
+            "title": "Handoff Id",
+            "type": "string"
+          },
+          "permission": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentHandoffPermission"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "handoff_id"
+        ],
+        "title": "AgentHandoffCard",
+        "type": "object"
+      },
+      "AgentHandoffChain": {
+        "description": "The agents a piece of work passed through, in order, and where it stands.",
+        "properties": {
+          "agents": {
+            "items": {
+              "$ref": "#/components/schemas/AgentHandoffChainAgent"
+            },
+            "title": "Agents",
+            "type": "array"
+          },
+          "chain_id": {
+            "title": "Chain Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "stoppable": {
+            "title": "Stoppable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "chain_id",
+          "agents",
+          "status",
+          "stoppable"
+        ],
+        "title": "AgentHandoffChain",
+        "type": "object"
+      },
+      "AgentHandoffChainAgent": {
+        "description": "One agent in a chain of handed-off work; ``openable`` is false for one this reader cannot open.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "openable": {
+            "title": "Openable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "openable"
+        ],
+        "title": "AgentHandoffChainAgent",
+        "type": "object"
+      },
+      "AgentHandoffPermission": {
+        "description": "Whether this reader allowed one agent to hand work to another.",
+        "properties": {
+          "from_agent": {
+            "title": "From Agent",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "to_agent": {
+            "title": "To Agent",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "from_agent",
+          "to_agent"
+        ],
+        "title": "AgentHandoffPermission",
         "type": "object"
       },
       "AgentIndexCounts": {
@@ -6106,7 +6397,8 @@
               "enum": [
                 "about",
                 "schedules",
-                "instructions"
+                "instructions",
+                "handoffs"
               ],
               "type": "string"
             },
@@ -6861,6 +7153,22 @@
             ],
             "title": "Attention Reason"
           },
+          "awaits": {
+            "anyOf": [
+              {
+                "enum": [
+                  "answer",
+                  "approval"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What a running run waits for from the person in its conversation: an answer to its question or an OK for a tool. Null otherwise.",
+            "title": "Awaits"
+          },
           "can_cancel": {
             "default": false,
             "title": "Can Cancel",
@@ -6912,6 +7220,35 @@
             "title": "Content Withheld",
             "type": "boolean"
           },
+          "cost_accounting": {
+            "anyOf": [
+              {
+                "enum": [
+                  "recorded",
+                  "partial",
+                  "unavailable"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Recorded sums committed call prices; partial is only the measured portion; unavailable has no measured cost and cost_usd is null. Null preserves legacy accounting. These are estimates, not invoices.",
+            "title": "Cost Accounting"
+          },
+          "cost_complete": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether every selected model call has complete priced usage. Null for legacy accounting; a stopped run can still have incomplete cost.",
+            "title": "Cost Complete"
+          },
           "cost_usd": {
             "anyOf": [
               {
@@ -6960,6 +7297,8 @@
                   "refused",
                   "interrupted",
                   "background_wait",
+                  "task_waiting",
+                  "task_waited",
                   "completed",
                   "unknown"
                 ],
@@ -7243,6 +7582,7 @@
               {
                 "enum": [
                   "claude-code",
+                  "copilot",
                   "kai-agent",
                   "agnes-tools"
                 ],
@@ -7438,6 +7778,22 @@
             ],
             "title": "Attention Reason"
           },
+          "awaits": {
+            "anyOf": [
+              {
+                "enum": [
+                  "answer",
+                  "approval"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What a running run waits for from the person in its conversation: an answer to its question or an OK for a tool. Null otherwise.",
+            "title": "Awaits"
+          },
           "can_cancel": {
             "default": false,
             "title": "Can Cancel",
@@ -7489,6 +7845,35 @@
             "title": "Content Withheld",
             "type": "boolean"
           },
+          "cost_accounting": {
+            "anyOf": [
+              {
+                "enum": [
+                  "recorded",
+                  "partial",
+                  "unavailable"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Recorded sums committed call prices; partial is only the measured portion; unavailable has no measured cost and cost_usd is null. Null preserves legacy accounting. These are estimates, not invoices.",
+            "title": "Cost Accounting"
+          },
+          "cost_complete": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether every selected model call has complete priced usage. Null for legacy accounting; a stopped run can still have incomplete cost.",
+            "title": "Cost Complete"
+          },
           "cost_usd": {
             "anyOf": [
               {
@@ -7537,6 +7922,8 @@
                   "refused",
                   "interrupted",
                   "background_wait",
+                  "task_waiting",
+                  "task_waited",
                   "completed",
                   "unknown"
                 ],
@@ -8309,6 +8696,587 @@
         "title": "AgentSchedulesOut",
         "type": "object"
       },
+      "AgentSettingsChangeOut": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Name"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/SettingChangeOut"
+            },
+            "title": "Changes",
+            "type": "array"
+          },
+          "confirm_in_chat": {
+            "default": true,
+            "title": "Confirm In Chat",
+            "type": "boolean"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "critical": {
+            "title": "Critical",
+            "type": "boolean"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "ignored": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Ignored",
+            "type": "array"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "revealed": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/RevealedItem"
+            },
+            "title": "Revealed",
+            "type": "array"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "undoable": {
+            "default": true,
+            "title": "Undoable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "agent_id",
+          "status",
+          "origin",
+          "critical",
+          "changes",
+          "created_at"
+        ],
+        "title": "AgentSettingsChangeOut",
+        "type": "object"
+      },
+      "AgentSettingsChangeRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Id"
+          },
+          "patch": {
+            "$ref": "#/components/schemas/AgentSettingsPatch"
+          }
+        },
+        "required": [
+          "patch"
+        ],
+        "title": "AgentSettingsChangeRequest",
+        "type": "object"
+      },
+      "AgentSettingsPatch": {
+        "additionalProperties": false,
+        "properties": {
+          "action_policy": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": true,
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Policy"
+          },
+          "channels_allowed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Channels Allowed"
+          },
+          "check_before": {
+            "anyOf": [
+              {
+                "enum": [
+                  "writes",
+                  "outside",
+                  "deletes",
+                  "every_step"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check Before"
+          },
+          "connections": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connections"
+          },
+          "execution_profile": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExecutionProfilePatch"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "greeting": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Greeting"
+          },
+          "instructions": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instructions"
+          },
+          "instructions_artifact": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instructions Artifact"
+          },
+          "knowledge": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Knowledge"
+          },
+          "lifecycle": {
+            "anyOf": [
+              {
+                "enum": [
+                  "duplicate",
+                  "save_as_template",
+                  "delete"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lifecycle"
+          },
+          "my_approval_level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "My Approval Level"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "paused": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paused"
+          },
+          "plugins": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plugins"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          },
+          "run_review": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Review"
+          },
+          "runtime": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runtime"
+          },
+          "schedules": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/AgentSettingsScheduleItem"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedules"
+          },
+          "sharing": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sharing"
+          },
+          "sign_in_modes": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sign In Modes"
+          },
+          "spending": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpendingPatch"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "draft",
+                  "ready"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "surfaces": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "boolean"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Surfaces"
+          },
+          "template_description": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Description"
+          },
+          "template_name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Name"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          },
+          "token_budget_monthly": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Budget Monthly"
+          },
+          "tone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tone"
+          },
+          "triggers": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/TriggerPatch"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Triggers"
+          },
+          "unattended_tools": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 200,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unattended Tools"
+          },
+          "voice": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VoicePatch"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "AgentSettingsPatch",
+        "type": "object"
+      },
+      "AgentSettingsScheduleItem": {
+        "properties": {
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "prompt": {
+            "title": "Prompt",
+            "type": "string"
+          },
+          "schedule_local": {
+            "title": "Schedule Local",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "schedule_local",
+          "prompt"
+        ],
+        "title": "AgentSettingsScheduleItem",
+        "type": "object"
+      },
       "AgentShareEvent": {
         "properties": {
           "actor": {
@@ -8906,7 +9874,7 @@
           },
           "run_cancel_enabled": {
             "default": false,
-            "description": "Whether a running agent run can be stopped on this instance (the `agent_run_cancel` switch).",
+            "description": "Whether a running agent run can be stopped on this instance.",
             "title": "Run Cancel Enabled",
             "type": "boolean"
           }
@@ -9394,6 +10362,81 @@
           "text"
         ],
         "title": "AnswerBody",
+        "type": "object"
+      },
+      "AnswerCard": {
+        "properties": {
+          "change": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change"
+          },
+          "compare": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compare"
+          },
+          "data_as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data As Of"
+          },
+          "filters": {
+            "items": {
+              "$ref": "#/components/schemas/CardFilter"
+            },
+            "title": "Filters",
+            "type": "array"
+          },
+          "headline": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headline"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "period": {
+            "title": "Period",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "value",
+          "period",
+          "filters"
+        ],
+        "title": "AnswerCard",
         "type": "object"
       },
       "AnswerOut": {
@@ -10124,6 +11167,25 @@
           "created_at"
         ],
         "title": "ApprovalItem",
+        "type": "object"
+      },
+      "ApprovalLevel": {
+        "description": "How much your agents may do without asking: `ask` (every action asks), `except_critical` (everything you ask for in a chat runs at once; critical actions still ask) or `everything` (also what agents do on their own and in unattended runs). Deleting an agent, sharing with everyone and plans always ask; spending over a wallet budget is refused by the wallet.",
+        "properties": {
+          "level": {
+            "enum": [
+              "ask",
+              "except_critical",
+              "everything"
+            ],
+            "title": "Level",
+            "type": "string"
+          }
+        },
+        "required": [
+          "level"
+        ],
+        "title": "ApprovalLevel",
         "type": "object"
       },
       "ApprovalList": {
@@ -23580,6 +24642,11 @@
             "title": "Agent Panel",
             "type": "boolean"
           },
+          "approval_levels": {
+            "default": false,
+            "title": "Approval Levels",
+            "type": "boolean"
+          },
           "artifact_reach": {
             "title": "Artifact Reach",
             "type": "boolean"
@@ -24147,6 +25214,19 @@
         "title": "CantAnswerReportView",
         "type": "object"
       },
+      "CantHelp": {
+        "properties": {
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "CantHelp",
+        "type": "object"
+      },
       "CaptureBody": {
         "properties": {
           "message_id": {
@@ -24387,6 +25467,30 @@
           "waiting_notes"
         ],
         "title": "CaptureProgress",
+        "type": "object"
+      },
+      "CardFilter": {
+        "properties": {
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "CardFilter",
         "type": "object"
       },
       "CatalogParentPackage": {
@@ -26314,6 +27418,45 @@
         "title": "CertifiedQueryUpdateBody",
         "type": "object"
       },
+      "ChainAgent": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "openable": {
+            "title": "Openable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "openable"
+        ],
+        "title": "ChainAgent",
+        "type": "object"
+      },
+      "ChainListOut": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ChainOut"
+            },
+            "title": "Data",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "ChainListOut",
+        "type": "object"
+      },
       "ChainObservation": {
         "properties": {
           "balance_usd": {
@@ -26362,6 +27505,120 @@
           "observed_at"
         ],
         "title": "ChainObservation",
+        "type": "object"
+      },
+      "ChainOut": {
+        "properties": {
+          "agents": {
+            "items": {
+              "$ref": "#/components/schemas/ChainAgent"
+            },
+            "title": "Agents",
+            "type": "array"
+          },
+          "chain_id": {
+            "title": "Chain Id",
+            "type": "string"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "status": {
+            "enum": [
+              "working",
+              "waiting_for_permission",
+              "done",
+              "failed",
+              "denied",
+              "stopped",
+              "queued"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/ChainStep"
+            },
+            "title": "Steps",
+            "type": "array"
+          },
+          "stoppable": {
+            "title": "Stoppable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "chain_id",
+          "agents",
+          "status",
+          "stoppable",
+          "steps"
+        ],
+        "title": "ChainOut",
+        "type": "object"
+      },
+      "ChainStep": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "from_agent": {
+            "title": "From Agent",
+            "type": "string"
+          },
+          "goal": {
+            "title": "Goal",
+            "type": "string"
+          },
+          "handoff_id": {
+            "title": "Handoff Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "to_agent": {
+            "title": "To Agent",
+            "type": "string"
+          }
+        },
+        "required": [
+          "handoff_id",
+          "from_agent",
+          "to_agent",
+          "goal",
+          "status"
+        ],
+        "title": "ChainStep",
         "type": "object"
       },
       "ChangesOut": {
@@ -28474,9 +29731,40 @@
             "title": "Cache Recorded Messages",
             "type": "integer"
           },
+          "cost_accounting": {
+            "default": "recorded",
+            "enum": [
+              "unavailable",
+              "partial",
+              "recorded"
+            ],
+            "title": "Cost Accounting",
+            "type": "string"
+          },
+          "cost_complete": {
+            "default": true,
+            "title": "Cost Complete",
+            "type": "boolean"
+          },
+          "cost_source": {
+            "default": "message_tokens",
+            "enum": [
+              "call_ledger",
+              "message_tokens"
+            ],
+            "title": "Cost Source",
+            "type": "string"
+          },
           "cost_usd": {
-            "title": "Cost Usd",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
           },
           "input_tokens": {
             "title": "Input Tokens",
@@ -28524,12 +29812,27 @@
             ],
             "title": "Model"
           },
+          "models": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Models",
+            "type": "array"
+          },
           "output_tokens": {
             "title": "Output Tokens",
             "type": "integer"
           },
           "priced_as": {
-            "$ref": "#/components/schemas/ChatCostPricedAs"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatCostPricedAs"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "session_id": {
             "anyOf": [
@@ -28568,7 +29871,6 @@
           }
         },
         "required": [
-          "priced_as",
           "messages",
           "cache_recorded_messages",
           "cache_accounting",
@@ -28633,9 +29935,31 @@
             ],
             "title": "Cached Input Share"
           },
+          "cost_accounting": {
+            "default": "recorded",
+            "enum": [
+              "unavailable",
+              "partial",
+              "recorded"
+            ],
+            "title": "Cost Accounting",
+            "type": "string"
+          },
+          "cost_complete": {
+            "default": true,
+            "title": "Cost Complete",
+            "type": "boolean"
+          },
           "cost_usd": {
-            "title": "Cost Usd",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
           },
           "input_tokens": {
             "title": "Input Tokens",
@@ -28734,6 +30058,25 @@
           "n"
         ],
         "title": "ChatFacetOption",
+        "type": "object"
+      },
+      "ChatGatewayKeyStatus": {
+        "description": "Whether chat's LLM gateway has its key saved, and whether `chat.llm.provider` is `gateway`. Never the key\nitself.",
+        "properties": {
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "set": {
+            "title": "Set",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "set",
+          "configured"
+        ],
+        "title": "ChatGatewayKeyStatus",
         "type": "object"
       },
       "ChatGenerationOut": {
@@ -28870,6 +30213,16 @@
       "ChatMessage": {
         "description": "One persisted message; ``sources``, ``files`` and ``artifacts`` ride assistant rows only.",
         "properties": {
+          "agent_handoff": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentHandoffCard"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "agent_question": {
             "anyOf": [
               {
@@ -29123,6 +30476,10 @@
             "title": "Pin To Home",
             "type": "boolean"
           },
+          "quick_choices": {
+            "title": "Quick Choices",
+            "type": "boolean"
+          },
           "stream_block_sealing": {
             "title": "Stream Block Sealing",
             "type": "boolean"
@@ -29147,7 +30504,8 @@
           "pin_to_home",
           "voice",
           "stream_block_sealing",
-          "merge_follow_ups"
+          "merge_follow_ups",
+          "quick_choices"
         ],
         "title": "ChatPageData",
         "type": "object"
@@ -33858,6 +35216,102 @@
         "title": "ConnectionBucket",
         "type": "object"
       },
+      "ConnectionCard": {
+        "properties": {
+          "admin": {
+            "default": false,
+            "title": "Admin",
+            "type": "boolean"
+          },
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Id"
+          },
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Name"
+          },
+          "attach": {
+            "default": false,
+            "title": "Attach",
+            "type": "boolean"
+          },
+          "href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Href"
+          },
+          "kind": {
+            "enum": [
+              "connect",
+              "attach",
+              "ready",
+              "not_in_agent",
+              "request_access",
+              "requested",
+              "not_registered"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "owner": {
+            "default": false,
+            "title": "Owner",
+            "type": "boolean"
+          },
+          "redirect": {
+            "default": false,
+            "title": "Redirect",
+            "type": "boolean"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "source_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Id"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "session_id"
+        ],
+        "title": "ConnectionCard",
+        "type": "object"
+      },
       "ConnectionIssueOut": {
         "description": "A per-user connection a schedule's agent reaches that would not pass\n`enforce_per_user_credential` right now, and the card that fixes it.",
         "properties": {
@@ -33896,6 +35350,87 @@
           "href"
         ],
         "title": "ConnectionIssueOut",
+        "type": "object"
+      },
+      "ConnectionOffer": {
+        "properties": {
+          "attached": {
+            "title": "Attached",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "sign_in": {
+            "enum": [
+              "oauth",
+              "secret",
+              "none"
+            ],
+            "title": "Sign In",
+            "type": "string"
+          },
+          "source_id": {
+            "title": "Source Id",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "connected",
+              "sign_in_needed",
+              "no_access",
+              "requested"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_id",
+          "name",
+          "state",
+          "sign_in",
+          "attached"
+        ],
+        "title": "ConnectionOffer",
+        "type": "object"
+      },
+      "ConnectionOffers": {
+        "properties": {
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Name"
+          },
+          "can_register": {
+            "title": "Can Register",
+            "type": "boolean"
+          },
+          "connections": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectionOffer"
+            },
+            "title": "Connections",
+            "type": "array"
+          },
+          "register_href": {
+            "title": "Register Href",
+            "type": "string"
+          }
+        },
+        "required": [
+          "connections",
+          "can_register",
+          "register_href"
+        ],
+        "title": "ConnectionOffers",
         "type": "object"
       },
       "ConnectionTable": {
@@ -36134,6 +37669,167 @@
         "title": "ConversationSession",
         "type": "object"
       },
+      "ConversationalAgentOut": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "conversation_id": {
+            "title": "Conversation Id",
+            "type": "string"
+          },
+          "created": {
+            "title": "Created",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "web_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Web Url"
+          }
+        },
+        "required": [
+          "agent_id",
+          "slug",
+          "name",
+          "conversation_id",
+          "url",
+          "created"
+        ],
+        "title": "ConversationalAgentOut",
+        "type": "object"
+      },
+      "ConversationalAgentRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "connections": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Connections",
+            "type": "array"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "instructions": {
+            "anyOf": [
+              {
+                "maxLength": 20000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instructions"
+          },
+          "key": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-zA-Z0-9_-]+$",
+            "title": "Key",
+            "type": "string"
+          },
+          "knowledge": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Knowledge",
+            "type": "array"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "plugins": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Plugins",
+            "type": "array"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          },
+          "template_entity_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Entity Id"
+          },
+          "tone": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tone"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "title": "ConversationalAgentRequest",
+        "type": "object"
+      },
       "CopyContributionsBody": {
         "properties": {
           "consent": {
@@ -36556,6 +38252,7 @@
             "title": "Model"
           },
           "name": {
+            "default": "",
             "title": "Name",
             "type": "string"
           },
@@ -36703,9 +38400,6 @@
             "title": "Tone"
           }
         },
-        "required": [
-          "name"
-        ],
         "title": "CreateAgentRequest",
         "type": "object"
       },
@@ -37562,6 +39256,17 @@
             ],
             "title": "Connect Hint"
           },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
           "enabled": {
             "default": true,
             "title": "Enabled",
@@ -37598,8 +39303,15 @@
             "title": "Member Access Group Ids"
           },
           "name": {
-            "title": "Name",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
           },
           "scope": {
             "anyOf": [
@@ -37629,7 +39341,6 @@
           }
         },
         "required": [
-          "name",
           "transport"
         ],
         "title": "CreateMCPSourceRequest",
@@ -38835,6 +40546,42 @@
           "enabled"
         ],
         "title": "CuratedPlugin",
+        "type": "object"
+      },
+      "CurrentAgentSettingsOut": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Name"
+          },
+          "choices": {
+            "additionalProperties": true,
+            "title": "Choices",
+            "type": "object"
+          },
+          "settings": {
+            "additionalProperties": true,
+            "title": "Settings",
+            "type": "object"
+          }
+        },
+        "required": [
+          "agent_id",
+          "settings",
+          "choices"
+        ],
+        "title": "CurrentAgentSettingsOut",
         "type": "object"
       },
       "CurrentCallResponse": {
@@ -50100,6 +51847,83 @@
         "title": "ExecutionProfileBody",
         "type": "object"
       },
+      "ExecutionProfilePatch": {
+        "additionalProperties": false,
+        "properties": {
+          "egress_allow": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Egress Allow"
+          },
+          "max_run_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Run Minutes"
+          },
+          "max_turns": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Turns"
+          },
+          "run_budget_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Budget Usd"
+          },
+          "sandbox_template": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sandbox Template"
+          },
+          "tool_timeout_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Timeout S"
+          }
+        },
+        "title": "ExecutionProfilePatch",
+        "type": "object"
+      },
       "ExecutionProfileResponse": {
         "properties": {
           "agent_id": {
@@ -53559,6 +55383,20 @@
             ],
             "title": "Comment"
           },
+          "reasons": {
+            "items": {
+              "enum": [
+                "wrong_number",
+                "wrong_data",
+                "misread_question",
+                "hard_to_read"
+              ],
+              "type": "string"
+            },
+            "maxItems": 4,
+            "title": "Reasons",
+            "type": "array"
+          },
           "turn_id": {
             "maxLength": 64,
             "minLength": 1,
@@ -53711,6 +55549,20 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "reasons": {
+            "default": [],
+            "items": {
+              "enum": [
+                "wrong_number",
+                "wrong_data",
+                "misread_question",
+                "hard_to_read"
+              ],
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
           },
           "turn_id": {
             "title": "Turn Id",
@@ -58586,7 +60438,10 @@
             "type": "string"
           },
           "status": {
-            "const": "handed_off",
+            "enum": [
+              "handed_off",
+              "needs_permission"
+            ],
             "title": "Status",
             "type": "string"
           },
@@ -58679,7 +60534,9 @@
               "working",
               "retrying",
               "done",
-              "failed"
+              "failed",
+              "waiting_for_permission",
+              "denied"
             ],
             "title": "Status",
             "type": "string"
@@ -68914,6 +70771,17 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
           }
         },
         "required": [
@@ -69080,6 +70948,17 @@
                 "type": "null"
               }
             ]
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
           },
           "editable": {
             "default": true,
@@ -69677,6 +71556,17 @@
                 "type": "null"
               }
             ]
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
           },
           "editable": {
             "default": true,
@@ -78360,6 +80250,26 @@
       },
       "MessageSources": {
         "properties": {
+          "cant_help": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CantHelp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "card": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnswerCard"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "claims": {
             "items": {
               "$ref": "#/components/schemas/SourceClaim"
@@ -78382,6 +80292,16 @@
       "MessageTextPart": {
         "additionalProperties": true,
         "properties": {
+          "steering": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SteeringOutcome"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "text": {
             "title": "Text",
             "type": "string"
@@ -86819,6 +88739,29 @@
         "title": "PerUserSecretCoverage",
         "type": "object"
       },
+      "PermissionDecisionOut": {
+        "properties": {
+          "changed": {
+            "title": "Changed",
+            "type": "boolean"
+          },
+          "handoff_id": {
+            "title": "Handoff Id",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "handoff_id",
+          "state",
+          "changed"
+        ],
+        "title": "PermissionDecisionOut",
+        "type": "object"
+      },
       "PermissionRefreshJob": {
         "properties": {
           "deduped": {
@@ -90128,6 +92071,22 @@
           "account": {
             "$ref": "#/components/schemas/ProfileAccount"
           },
+          "approval_level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ask",
+                  "except_critical",
+                  "everything"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval Level"
+          },
           "artifact_comment_emails": {
             "anyOf": [
               {
@@ -92081,6 +94040,18 @@
             "title": "Is Personal Agent",
             "type": "boolean"
           },
+          "last_inbound_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Inbound At"
+          },
           "last_message_at": {
             "anyOf": [
               {
@@ -92092,6 +94063,32 @@
               }
             ],
             "title": "Last Message At"
+          },
+          "last_message_preview": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Message Preview"
+          },
+          "last_message_role": {
+            "anyOf": [
+              {
+                "enum": [
+                  "user",
+                  "assistant"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Message Role"
           },
           "read_seq": {
             "title": "Read Seq",
@@ -96537,6 +98534,41 @@
         "title": "ResumeScanBody",
         "type": "object"
       },
+      "RevealedItem": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "secret": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secret"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "title": "RevealedItem",
+        "type": "object"
+      },
       "RevisionDetail": {
         "description": "One version of an agent's instructions, with its full text.",
         "properties": {
@@ -97471,6 +99503,13 @@
       },
       "RunCard": {
         "properties": {
+          "background_updates": {
+            "items": {
+              "$ref": "#/components/schemas/RunCardBackgroundUpdate"
+            },
+            "title": "Background Updates",
+            "type": "array"
+          },
           "body": {
             "anyOf": [
               {
@@ -97654,6 +99693,75 @@
           "files"
         ],
         "title": "RunCard",
+        "type": "object"
+      },
+      "RunCardBackgroundUpdate": {
+        "properties": {
+          "child_turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Child Turn Id"
+          },
+          "phase": {
+            "enum": [
+              "queued",
+              "initial",
+              "running"
+            ],
+            "title": "Phase",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "too_late",
+                  "owner_changed",
+                  "delivery_unconfirmed",
+                  "unavailable",
+                  "outcome_not_recorded",
+                  "update_stopped"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "requested",
+              "delivered",
+              "rejected",
+              "unconfirmed"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "update_id": {
+            "title": "Update Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "update_id",
+          "run_id",
+          "state",
+          "phase"
+        ],
+        "title": "RunCardBackgroundUpdate",
         "type": "object"
       },
       "RunCardError": {
@@ -98598,6 +100706,22 @@
             ],
             "title": "Attention Reason"
           },
+          "awaits": {
+            "anyOf": [
+              {
+                "enum": [
+                  "answer",
+                  "approval"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What a running run waits for from the person in its conversation: an answer to its question or an OK for a tool. Null otherwise.",
+            "title": "Awaits"
+          },
           "can_cancel": {
             "default": false,
             "title": "Can Cancel",
@@ -98649,6 +100773,35 @@
             "title": "Content Withheld",
             "type": "boolean"
           },
+          "cost_accounting": {
+            "anyOf": [
+              {
+                "enum": [
+                  "recorded",
+                  "partial",
+                  "unavailable"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Recorded sums committed call prices; partial is only the measured portion; unavailable has no measured cost and cost_usd is null. Null preserves legacy accounting. These are estimates, not invoices.",
+            "title": "Cost Accounting"
+          },
+          "cost_complete": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether every selected model call has complete priced usage. Null for legacy accounting; a stopped run can still have incomplete cost.",
+            "title": "Cost Complete"
+          },
           "cost_usd": {
             "anyOf": [
               {
@@ -98697,6 +100850,8 @@
                   "refused",
                   "interrupted",
                   "background_wait",
+                  "task_waiting",
+                  "task_waited",
                   "completed",
                   "unknown"
                 ],
@@ -100048,6 +102203,35 @@
             ],
             "title": "Duration Ms"
           },
+          "end_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "not_started",
+                  "waiting_for_input",
+                  "cancelled",
+                  "timed_out",
+                  "budget_exhausted",
+                  "max_turns",
+                  "context_exhausted",
+                  "error",
+                  "output_truncated",
+                  "refused",
+                  "interrupted",
+                  "background_wait",
+                  "task_waiting",
+                  "task_waited",
+                  "completed",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Reason"
+          },
           "error_code": {
             "anyOf": [
               {
@@ -100757,6 +102941,89 @@
           "reason"
         ],
         "title": "SeatUnusableOut",
+        "type": "object"
+      },
+      "SecretCardOut": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Name"
+          },
+          "agent_slug": {
+            "title": "Agent Slug",
+            "type": "string"
+          },
+          "binding": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Binding"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          },
+          "stored": {
+            "default": false,
+            "title": "Stored",
+            "type": "boolean"
+          },
+          "trigger_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trigger Id"
+          }
+        },
+        "required": [
+          "kind",
+          "agent_id",
+          "agent_slug",
+          "ref",
+          "label"
+        ],
+        "title": "SecretCardOut",
+        "type": "object"
+      },
+      "SecretCardResponse": {
+        "properties": {
+          "secret_card": {
+            "$ref": "#/components/schemas/SecretCardOut"
+          }
+        },
+        "required": [
+          "secret_card"
+        ],
+        "title": "SecretCardResponse",
         "type": "object"
       },
       "SecretValueBody": {
@@ -105312,7 +107579,7 @@
         "properties": {
           "acknowledge_subprocessor": {
             "default": false,
-            "description": "Must be true to save named providers (ai.providers) whose company or host this instance does not use yet, each a new subprocessor for customer data (see 409 ai_provider_needs_acknowledgement)",
+            "description": "Must be true to save named providers (ai.providers) or a chat LLM gateway (chat.llm.gateway.base_url) whose company or host this instance does not use yet, each a new subprocessor for customer data (see 409 ai_provider_needs_acknowledgement)",
             "title": "Acknowledge Subprocessor",
             "type": "boolean"
           },
@@ -105688,9 +107955,31 @@
             "title": "Model",
             "type": "string"
           },
+          "oldest_waiting_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest Waiting At"
+          },
           "telemetry_sessions": {
             "title": "Telemetry Sessions",
             "type": "boolean"
+          },
+          "waiting_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Waiting Count"
           }
         },
         "required": [
@@ -108483,6 +110772,18 @@
             "title": "Confirm Broad Share",
             "type": "boolean"
           },
+          "expected_share_generation": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Artifacts only: the share_generation this change was computed from. When it no longer matches, nothing is written and the request answers 409 share_changed_since. Omitted: no check. Ignored for every other resource type.",
+            "title": "Expected Share Generation"
+          },
           "group_ids": {
             "anyOf": [
               {
@@ -108545,6 +110846,58 @@
           }
         },
         "title": "SetSharesRequest",
+        "type": "object"
+      },
+      "SettingChangeOut": {
+        "properties": {
+          "added": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Added"
+          },
+          "after": {
+            "title": "After"
+          },
+          "before": {
+            "title": "Before"
+          },
+          "field": {
+            "title": "Field",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "removed": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Removed"
+          }
+        },
+        "required": [
+          "field",
+          "label"
+        ],
+        "title": "SettingChangeOut",
         "type": "object"
       },
       "SettingEntry": {
@@ -110445,6 +112798,18 @@
             "title": "Resource Type",
             "type": "string"
           },
+          "share_generation": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Artifacts only: moves on every sharing change; pass it back as expected_share_generation",
+            "title": "Share Generation"
+          },
           "users": {
             "anyOf": [
               {
@@ -111370,6 +113735,71 @@
           "kind"
         ],
         "title": "SkillProposalTargetOut",
+        "type": "object"
+      },
+      "SkillReadResponse": {
+        "properties": {
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "content_hash": {
+            "title": "Content Hash",
+            "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "invocation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invocation"
+          },
+          "marketplace_id": {
+            "title": "Marketplace Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "plugin_name": {
+            "title": "Plugin Name",
+            "type": "string"
+          },
+          "skill_name": {
+            "title": "Skill Name",
+            "type": "string"
+          },
+          "total_chars": {
+            "title": "Total Chars",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "marketplace_id",
+          "plugin_name",
+          "skill_name",
+          "name",
+          "body",
+          "content_hash",
+          "total_chars"
+        ],
+        "title": "SkillReadResponse",
         "type": "object"
       },
       "SkillUsageRow": {
@@ -112323,6 +114753,17 @@
               }
             ],
             "title": "Catalog Slug"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
           },
           "id": {
             "title": "Id",
@@ -114177,6 +116618,80 @@
         "title": "SpenderView",
         "type": "object"
       },
+      "SpendingPatch": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount Usd"
+          },
+          "expires_in_days": {
+            "anyOf": [
+              {
+                "maximum": 3650.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires In Days"
+          },
+          "per_purchase_cap_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Per Purchase Cap Usd"
+          },
+          "period": {
+            "anyOf": [
+              {
+                "enum": [
+                  "none",
+                  "monthly"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period"
+          },
+          "revoke": {
+            "default": false,
+            "title": "Revoke",
+            "type": "boolean"
+          },
+          "task": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task"
+          }
+        },
+        "title": "SpendingPatch",
+        "type": "object"
+      },
       "SplitApplyBody": {
         "description": "``POST \u2026/splits`` \u2014 how many sibling connections to create and, for\neach, the per-connection extraction knobs a split usually wants set from\nthe start (see :func:`apply_split`). ``n`` is capped at\n:data:`_SPLIT_MAX_N` \u2014 this endpoint fans out ``n`` Graph Search calls\nper top-level folder plus ``n`` connection creates; nothing here needs\nmore than a few dozen even on a genuinely huge site.",
         "properties": {
@@ -115099,6 +117614,47 @@
         "title": "StatusStreamTicket",
         "type": "object"
       },
+      "SteeringOutcome": {
+        "additionalProperties": false,
+        "properties": {
+          "client_msg_id": {
+            "title": "Client Msg Id",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "enum": [
+              "requested",
+              "delivered",
+              "rejected",
+              "unconfirmed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "turn_id": {
+            "title": "Turn Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "turn_id",
+          "client_msg_id",
+          "status"
+        ],
+        "title": "SteeringOutcome",
+        "type": "object"
+      },
       "StoreCredentialsBody": {
         "properties": {
           "access_key": {
@@ -115453,6 +118009,11 @@
           "invocation_name": {
             "title": "Invocation Name",
             "type": "string"
+          },
+          "is_required": {
+            "default": false,
+            "title": "Is Required",
+            "type": "boolean"
           },
           "name": {
             "title": "Name",
@@ -119670,6 +122231,176 @@
           "success_rate"
         ],
         "title": "TaxonomyTrendPoint",
+        "type": "object"
+      },
+      "TeamsActivityAck": {
+        "description": "The Teams activity was accepted; any reply is sent to Teams separately.",
+        "properties": {
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "TeamsActivityAck",
+        "type": "object"
+      },
+      "TeamsBindBody": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "TeamsBindBody",
+        "type": "object"
+      },
+      "TeamsBindPreview": {
+        "description": "The Teams account a binding link would link to the signed-in Agnes account.",
+        "properties": {
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          }
+        },
+        "required": [
+          "display_name"
+        ],
+        "title": "TeamsBindPreview",
+        "type": "object"
+      },
+      "TeamsBindResult": {
+        "description": "The Teams account now linked to the signed-in Agnes account.",
+        "properties": {
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "display_name"
+        ],
+        "title": "TeamsBindResult",
+        "type": "object"
+      },
+      "TeamsSecretBody": {
+        "properties": {
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "TeamsSecretBody",
+        "type": "object"
+      },
+      "TeamsSecretStatus": {
+        "description": "One Teams secret's presence. Never its value.",
+        "properties": {
+          "has_value": {
+            "title": "Has Value",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "usable": {
+            "title": "Usable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "source",
+          "has_value",
+          "usable"
+        ],
+        "title": "TeamsSecretStatus",
+        "type": "object"
+      },
+      "TeamsSecretsStatus": {
+        "description": "What `GET /api/admin/teams-secrets` answers.",
+        "properties": {
+          "app_type": {
+            "title": "App Type",
+            "type": "string"
+          },
+          "messaging_endpoint": {
+            "title": "Messaging Endpoint",
+            "type": "string"
+          },
+          "secrets": {
+            "items": {
+              "$ref": "#/components/schemas/TeamsSecretStatus"
+            },
+            "title": "Secrets",
+            "type": "array"
+          },
+          "settings": {
+            "items": {
+              "$ref": "#/components/schemas/TeamsSettingStatus"
+            },
+            "title": "Settings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "secrets",
+          "settings",
+          "app_type",
+          "messaging_endpoint"
+        ],
+        "title": "TeamsSecretsStatus",
+        "type": "object"
+      },
+      "TeamsSettingStatus": {
+        "description": "Whether one Teams setting is filled in `instance.yaml`.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "source"
+        ],
+        "title": "TeamsSettingStatus",
         "type": "object"
       },
       "TelegramStatusResponse": {
@@ -123991,6 +126722,86 @@
         "title": "TriggerOut",
         "type": "object"
       },
+      "TriggerPatch": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          },
+          "event_filter": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Filter"
+          },
+          "payload_filter": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payload Filter"
+          },
+          "prompt_template": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Template"
+          },
+          "rate_limit_per_hour": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate Limit Per Hour"
+          },
+          "verifier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verifier"
+          }
+        },
+        "title": "TriggerPatch",
+        "type": "object"
+      },
       "TriggerSyncResponse": {
         "description": "``POST /api/sync/trigger``'s success shape (a new job was enqueued).",
         "properties": {
@@ -124235,7 +127046,7 @@
         "type": "object"
       },
       "TurnRecordResponse": {
-        "description": "One tracked turn of a conversation when durable chat turns are on.\n`state` is `queued`, `running`, `stale` (its owner stopped renewing),\n`quiescing` (its sandbox is being stopped before input is accepted) or the\nturn's outcome (`completed`, `failed`, `interrupted`, `not_answered`);\n`exec_state` and `evidence` are the execution lifecycle and completion\nproof that the outcome is separate from. `stop` is `requested` once a Stop\nwas asked for, `confirmed` only when the turn's execution is proven over and\n`unconfirmed` once the bounded retries ran out without proof (later proof can\nstill confirm it).",
+        "description": "One tracked turn of a conversation when durable chat turns are on.\n`state` is `queued`, `running`, `stale` (its owner stopped renewing),\n`quiescing` (its sandbox is being stopped before input is accepted) or the\nturn's outcome (`completed`, `stopped`, `failed`, `interrupted`, `not_answered`);\n`exec_state` and `evidence` are the execution lifecycle and completion\nproof that the outcome is separate from. `stop` is `requested` once a Stop\nwas asked for, `confirmed` only when the turn's execution is proven over and\n`unconfirmed` once the bounded retries ran out without proof (later proof can\nstill confirm it).",
         "properties": {
           "evidence": {
             "title": "Evidence",
@@ -125624,6 +128435,17 @@
               }
             ],
             "title": "Connect Hint"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
           },
           "enabled": {
             "anyOf": [
@@ -128377,6 +131199,68 @@
           "max_call_minutes"
         ],
         "title": "VoiceLimits",
+        "type": "object"
+      },
+      "VoicePatch": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          },
+          "language_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language Hint"
+          },
+          "require_pin": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Require Pin"
+          },
+          "twilio_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Twilio Number"
+          },
+          "voice_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Name"
+          }
+        },
+        "title": "VoicePatch",
         "type": "object"
       },
       "VoiceSecretBody": {
@@ -135287,7 +138171,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.45.0"
+    "version": "1.3.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -135614,7 +138498,7 @@
     },
     "/admin/chat/secrets/test": {
       "post": {
-        "description": "Live-probe the currently-configured credentials. Per-key ``{ok, detail}``.\n\nThe ``anthropic_api_key`` slot probes whatever the LLM provider/auth mode\nactually uses: the static key in ``api_key`` mode, the workload-identity\nfederation (mint a token + confirm the API accepts it) in\n``workload_identity`` mode, or Google ADC + a Vertex completion when\n``chat.llm.provider`` is ``vertex`` \u2014 so the admin \"test connection\"\nsurface works in every mode. The slot name stays ``anthropic_api_key``\nfor UI compatibility; the detail string identifies which probe ran.\n\nThe sandbox slot is provider-aware: ``docker_sandbox`` (sidecar + daemon +\nimage, via the apps-runner probe) on a docker deployment; a kai-agent\ndeployment gets only the anthropic probe \u2014 the engine owns its own sandbox\nbacking, and a red row for a credential the instance will never use is\nnoise, not a signal.",
+        "description": "Live-probe the currently-configured credentials. Per-key ``{ok, detail}``.\n\nThe ``anthropic_api_key`` slot probes whatever the LLM provider/auth mode\nactually uses: the static key in ``api_key`` mode, the workload-identity\nfederation (mint a token + confirm the API accepts it) in\n``workload_identity`` mode, Google ADC + a Vertex completion when\n``chat.llm.provider`` is ``vertex``, or a completion through the chat LLM\ngateway with its vault key when it is ``gateway`` \u2014 so the admin \"test connection\"\nsurface works in every mode. The slot name stays ``anthropic_api_key``\nfor UI compatibility; the detail string identifies which probe ran.\n\nThe sandbox slot is provider-aware: ``docker_sandbox`` (sidecar + daemon +\nimage, via the apps-runner probe) on a docker deployment; a kai-agent\ndeployment gets only the anthropic probe \u2014 the engine owns its own sandbox\nbacking, and a red row for a credential the instance will never use is\nnoise, not a signal.",
         "operationId": "test_chat_secrets_admin_chat_secrets_test_post",
         "parameters": [
           {
@@ -138242,6 +141126,166 @@
         ]
       }
     },
+    "/api/admin/ai/chat-gateway/key": {
+      "delete": {
+        "description": "Remove the chat gateway's key. Chat on the gateway fails until a key is set again; it never falls back to\nanother key. Only while the chat_llm_gateway switch is on.",
+        "operationId": "remove_chat_gateway_key_api_admin_ai_chat_gateway_key_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Chat Gateway Key",
+        "tags": [
+          "admin"
+        ]
+      },
+      "get": {
+        "description": "Whether chat's LLM gateway (`chat.llm.provider: gateway`) has its key saved, and whether the configuration\nuses the gateway. Only while the chat_llm_gateway switch is on.",
+        "operationId": "chat_gateway_key_status_api_admin_ai_chat_gateway_key_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatGatewayKeyStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Chat Gateway Key Status",
+        "tags": [
+          "admin"
+        ]
+      },
+      "put": {
+        "description": "Store the key chat sends to its LLM gateway. Chat uses it on its next call, and no other AI provider ever\ndoes. Only while the chat_llm_gateway switch is on.",
+        "operationId": "set_chat_gateway_key_api_admin_ai_chat_gateway_key_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiKeyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Chat Gateway Key",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/admin/ai/key": {
       "delete": {
         "description": "Remove the AI key saved from the admin page. The `ai.api_key` in the configuration, if any,\ntakes over.",
@@ -140775,6 +143819,81 @@
         "summary": "Configure Instance",
         "tags": [
           "admin"
+        ]
+      }
+    },
+    "/api/admin/connection-access-requests/{request_id}": {
+      "patch": {
+        "description": "Approve or decline a connection access request. The first decision wins: approving claims the request,\ngrants access, then marks it approved, and a failure puts it back to pending (an approval left by a crash can be\ntaken over by another approval after two minutes). Approve adds the person to the\ngroup `Connection: <name> (<source id>)` and that group to the source's member access, so they get exactly\nwhat member access gives and an admin removes it there. `409 member_access_required` when the source has no\nmember access or no enabled tools; the request then stays pending. The person gets an Inbox notice that links back to their chat. `404` when missing or already decided.",
+        "operationId": "decide_connection_access_request_api_admin_connection_access_requests__request_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccessDecisionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDecisionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decide Connection Access Request",
+        "tags": [
+          "agents"
         ]
       }
     },
@@ -157685,7 +160804,7 @@
     },
     "/api/admin/run-retention-prune": {
       "post": {
-        "description": "Trigger the opt-in retention sweep for ``sync_history``,\n``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``,\n``web_journeys``, ``artifact_visits``, ``session_transcripts`` (the transcript files of\nthe session store, each removed together with the rows derived from it),\n``client_sessions`` (sessions received over OTLP or uploaded, with their\nevents), ``telemetry_batches`` (raw OTLP request bodies), ``otlp_inbox``\n(OTLP request bodies the worker failed to process, fixed at 7 days) and\n``notifications`` (the notification inbox, fixed at 90 days, Postgres-only).\n\nWraps :func:`src.audit_retention.run_retention_sweep`. The scheduler\nservice hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as\n``run-audit-prune``); admins can also run it on demand.\n\nEvery trail's window comes from ``retention.<trail>_days`` in\n``instance.yaml``, except ``client_sessions``, which follows\n``retention.session_transcripts_days``, and ``telemetry_batches`` and\n``otlp_inbox``, which are fixed at 7 days and always run. A configured\nwindow defaults to 0 (keep forever) \u2014 nothing is pruned until an admin explicitly sets one \u2014 except\n``web_journeys``, which defaults to 90 days: its rows hold only timings,\nnever content or a user id, so a bounded default is the safer one.\n``client_sessions`` and ``telemetry_batches`` are Postgres-only and report\nnothing pruned on a DuckDB-backed instance. ``audit_log`` has its own\nstandalone job (``run-audit-prune`` above, unchanged); ``usage_events``\nkeeps its own standalone job (``POST /api/admin/telemetry/prune``) \u2014 see\n``src/audit_retention.py``'s module docstring for why those two aren't\nfolded into this sweep. ``llm_calls`` is Postgres-only (the LLM\nobservability ledger, design 2026-09-08); its pruner reports nothing\npruned on a DuckDB-backed instance rather than raising.",
+        "description": "Trigger the opt-in retention sweep for ``sync_history``,\n``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``,\n``web_journeys``, ``artifact_visits``, ``session_transcripts`` (the transcript files of\nthe session store, each removed together with the rows derived from it),\n``client_sessions`` (sessions received over OTLP or uploaded, with their\nevents), ``telemetry_batches`` (raw OTLP request bodies), ``otlp_inbox``\n(OTLP request bodies the worker failed to process, fixed at 7 days) and\n``notifications`` (the notification inbox, fixed at 90 days, Postgres-only).\n\nWraps :func:`src.audit_retention.run_retention_sweep`. The scheduler\nservice hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as\n``run-audit-prune``); admins can also run it on demand.\n\nEvery trail's window comes from ``retention.<trail>_days`` in\n``instance.yaml``, except ``client_sessions``, which follows\n``retention.session_transcripts_days``, and ``telemetry_batches`` and\n``otlp_inbox``, which are fixed at 7 days and always run, and\n``session_analysis_orphans``, which always runs and deletes the facets,\nmemory signals and proposal evidence of a store session whose source is\ngone, once that analysis is 7 days old. A configured\nwindow defaults to 0 (keep forever) \u2014 nothing is pruned until an admin explicitly sets one \u2014 except\n``web_journeys``, which defaults to 90 days: its rows hold only timings,\nnever content or a user id, so a bounded default is the safer one.\n``client_sessions`` and ``telemetry_batches`` are Postgres-only and report\nnothing pruned on a DuckDB-backed instance. ``audit_log`` has its own\nstandalone job (``run-audit-prune`` above, unchanged); ``usage_events``\nkeeps its own standalone job (``POST /api/admin/telemetry/prune``) \u2014 see\n``src/audit_retention.py``'s module docstring for why those two aren't\nfolded into this sweep. ``llm_calls`` is Postgres-only (the LLM\nobservability ledger, design 2026-09-08); its pruner reports nothing\npruned on a DuckDB-backed instance rather than raising.",
         "operationId": "run_retention_prune_api_admin_run_retention_prune_post",
         "parameters": [
           {
@@ -171651,6 +174770,193 @@
         "summary": "Get Admin Tables Overview",
         "tags": [
           "admin"
+        ]
+      }
+    },
+    "/api/admin/teams-secrets": {
+      "get": {
+        "description": "Presence of the Teams app password, which Teams settings are filled, and the messaging endpoint to give the Azure Bot. Never a value.",
+        "operationId": "list_teams_secrets_api_admin_teams_secrets_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamsSecretsStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Teams Secrets",
+        "tags": [
+          "admin-teams-secrets"
+        ]
+      }
+    },
+    "/api/admin/teams-secrets/{name}": {
+      "delete": {
+        "description": "Clear the Teams app password from the vault. The bot stops answering until a new one is stored.",
+        "operationId": "delete_teams_secret_api_admin_teams_secrets__name__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Teams Secret",
+        "tags": [
+          "admin-teams-secrets"
+        ]
+      },
+      "put": {
+        "description": "Store or rotate the Teams app password in the vault. Write-only; the next request uses it.",
+        "operationId": "set_teams_secret_api_admin_teams_secrets__name__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamsSecretBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamsSecretStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Teams Secret",
+        "tags": [
+          "admin-teams-secrets"
         ]
       }
     },
@@ -208300,6 +211606,16 @@
             }
           },
           {
+            "in": "query",
+            "name": "session",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Session",
+              "type": "string"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -213130,6 +216446,264 @@
         "summary": "Set Phone Pin",
         "tags": [
           "me-phone-numbers"
+        ]
+      }
+    },
+    "/api/me/preferences/approval-level": {
+      "get": {
+        "description": "Your default approval level for every agent you use. `ask` until you choose otherwise.",
+        "operationId": "get_approval_level_api_me_preferences_approval_level_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalLevel"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Approval Level",
+        "tags": [
+          "me-preferences"
+        ]
+      },
+      "put": {
+        "description": "Choose your default approval level. Only you, signed in, can change it: never an agent or a token.",
+        "operationId": "set_approval_level_api_me_preferences_approval_level_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApprovalLevel"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalLevel"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Approval Level",
+        "tags": [
+          "me-preferences"
+        ]
+      }
+    },
+    "/api/me/preferences/approval-level/agents/{agent_id}": {
+      "get": {
+        "description": "Your approval level for one agent you own or that is shared with you.",
+        "operationId": "get_agent_approval_level_api_me_preferences_approval_level_agents__agent_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApprovalLevel"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Agent Approval Level",
+        "tags": [
+          "me-preferences"
+        ]
+      },
+      "put": {
+        "description": "Set your approval level for one agent, or null to use your default. It applies to you only, also on an agent shared with you.",
+        "operationId": "set_agent_approval_level_api_me_preferences_approval_level_agents__agent_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentApprovalLevelUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApprovalLevel"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Agent Approval Level",
+        "tags": [
+          "me-preferences"
         ]
       }
     },
@@ -225486,6 +229060,166 @@
         ]
       }
     },
+    "/api/teams/bind": {
+      "post": {
+        "description": "Link the Teams account that asked for this binding link to the signed-in Agnes account.",
+        "operationId": "bind_teams_api_teams_bind_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamsBindBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamsBindResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Bind Teams",
+        "tags": [
+          "teams"
+        ]
+      }
+    },
+    "/api/teams/bind/preview": {
+      "post": {
+        "description": "Show which Teams account a binding link from the Teams bot would link, without linking it.",
+        "operationId": "preview_teams_bind_api_teams_bind_preview_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamsBindBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamsBindPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Teams Bind",
+        "tags": [
+          "teams"
+        ]
+      }
+    },
+    "/api/teams/messages": {
+      "post": {
+        "description": "Receive a Microsoft Teams activity from the Bot Framework Connector, signed with a Bot Framework token.",
+        "operationId": "teams_messages_api_teams_messages_post",
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamsActivityAck"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          }
+        },
+        "summary": "Teams Messages",
+        "tags": [
+          "teams"
+        ]
+      }
+    },
     "/api/telegram/status": {
       "get": {
         "description": "Get current Telegram link status.",
@@ -227934,9 +231668,231 @@
         ]
       }
     },
+    "/api/v1/agent-handoff-chains": {
+      "get": {
+        "description": "Your chains of handed-off work, newest first, narrowed to those started in one conversation (`session_id`) or those one agent took part in (`agent_id`): which agents passed the work on (`agents`, in order, with `openable` false for an agent you cannot open), each step and where the chain stands. Needs `agent_handoff_chains`.",
+        "operationId": "list_chains_api_v1_agent_handoff_chains_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "session_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Session Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "agent_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agent Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChainListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Chains",
+        "tags": [
+          "agent-handoffs"
+        ]
+      }
+    },
+    "/api/v1/agent-handoff-chains/{chain_id}": {
+      "get": {
+        "description": "One chain of handed-off work: the agents in order, each step and where it stands. Only the person the chain works for; anyone else gets `404 handoff_chain_not_found`. Needs `agent_handoff_chains`.",
+        "operationId": "get_chain_api_v1_agent_handoff_chains__chain_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chain_id",
+            "required": true,
+            "schema": {
+              "title": "Chain Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChainOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Chain",
+        "tags": [
+          "agent-handoffs"
+        ]
+      }
+    },
+    "/api/v1/agent-handoff-chains/{chain_id}/stop": {
+      "post": {
+        "description": "Stop a whole chain of handed-off work: every agent still working on it or waiting in it stops, handoffs waiting for your permission are dropped, and a note says what was stopped. Only the person the chain works for; anyone else gets `404 handoff_chain_not_found`. Needs `agent_handoff_chains`.",
+        "operationId": "stop_chain_api_v1_agent_handoff_chains__chain_id__stop_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chain_id",
+            "required": true,
+            "schema": {
+              "title": "Chain Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChainOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stop Chain",
+        "tags": [
+          "agent-handoffs"
+        ]
+      }
+    },
     "/api/v1/agent-handoffs": {
       "get": {
-        "description": "Work handed between one person's agents, newest first, with where each stands (`status`: `queued`, `working`, `retrying`, `done` with the `result`, `failed`) and the conversation the result goes to. From an agent's run: the handoffs this agent made or got, for its owner only. With a person's own sign-in: all handoffs between their agents.",
+        "description": "Work handed between one person's agents, newest first, with where each stands (`status`: `queued`, `working`, `retrying`, `done` with the `result`, `failed`, `waiting_for_permission`, `denied`) and the conversation the result goes to. From an agent's run: the handoffs this agent made or got, for its owner only. With a person's own sign-in: all handoffs between their agents.",
         "operationId": "list_handoffs_api_v1_agent_handoffs_get",
         "parameters": [
           {
@@ -228002,7 +231958,7 @@
         ]
       },
       "post": {
-        "description": "Hand work to another agent of the same owner and carry on, from a run of the handing agent. `agent` is the other agent's slug, id or name; `goal` says what to do and what done looks like; `context` is what it needs to know. The other agent works on it in the background as a task, as the owner, and its result is posted into the conversation where it was handed off (the owner's private conversation with the handing agent when that was a channel). From a run that holds a task, or an unattended run, the task waits for the result and continues with it (`waiting: true`): stop the run. Only the owner can hand work off: a turn someone else started is refused (`403 handoff_owner_only`). `404 handoff_agent_not_found` (with `candidates`), `403 handoff_agent_not_yours`, `422 handoff_to_self|goal_required|goal_too_long`, `409 handoff_agent_unavailable|handoff_depth_exceeded|handoff_from_answer_run`, `429 handoff_limit_open|handoff_daily_limit|handoff_budget_exhausted`.",
+        "description": "Hand work to another agent and carry on, from a run of the handing agent. The other agent is one of the same owner, or, with `agent_handoff_chains` on, any agent the person the run works for may use. `agent` is the other agent's slug, id or name; `goal` says what to do and what done looks like; `context` is what it needs to know. The other agent works on it in the background as a task, as the owner, and its result is posted into the conversation where it was handed off (the owner's private conversation with the handing agent when that was a channel). From a run that holds a task, or an unattended run, the task waits for the result and continues with it (`waiting: true`): stop the run. Only the owner can hand work off: a turn someone else started is refused (`403 handoff_owner_only`). `404 handoff_agent_not_found` (with `candidates`), `403 handoff_agent_not_yours`, `422 handoff_to_self|goal_required|goal_too_long`, `409 handoff_agent_unavailable|handoff_depth_exceeded|handoff_from_answer_run`, `429 handoff_limit_open|handoff_daily_limit|handoff_budget_exhausted`. With `agent_handoff_chains` on: the target may be any agent the person may use, handed-off work may be handed on, a first handoff between two agents answers `status: needs_permission` until the person allows it, and `409 handoff_loop|handoff_chain_too_long|handoff_chain_stopped`.",
         "operationId": "hand_off_api_v1_agent_handoffs_post",
         "parameters": [
           {
@@ -228061,6 +232017,136 @@
           }
         },
         "summary": "Hand Off",
+        "tags": [
+          "agent-handoffs"
+        ]
+      }
+    },
+    "/api/v1/agent-handoffs/{handoff_id}/allow": {
+      "post": {
+        "description": "Allow, once, an agent to hand work to another agent you use; this handoff starts now and later ones between the same two agents start without asking. Only the person the handoff works for, with their own sign-in; anyone else gets `404 handoff_not_found`. A handoff already decided answers `changed: false`. `409 handoff_agent_unavailable` when you can no longer use the receiving agent. Needs `agent_handoff_chains`.",
+        "operationId": "allow_handoff_api_v1_agent_handoffs__handoff_id__allow_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "handoff_id",
+            "required": true,
+            "schema": {
+              "title": "Handoff Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PermissionDecisionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Allow Handoff",
+        "tags": [
+          "agent-handoffs"
+        ]
+      }
+    },
+    "/api/v1/agent-handoffs/{handoff_id}/deny": {
+      "post": {
+        "description": "Refuse a handoff that waits for your permission; nothing is handed over, and an agent task waiting for it continues without it. Only the person the handoff works for; anyone else gets `404 handoff_not_found`. Needs `agent_handoff_chains`.",
+        "operationId": "deny_handoff_api_v1_agent_handoffs__handoff_id__deny_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "handoff_id",
+            "required": true,
+            "schema": {
+              "title": "Handoff Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PermissionDecisionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Deny Handoff",
         "tags": [
           "agent-handoffs"
         ]
@@ -228430,7 +232516,7 @@
     },
     "/api/v1/agent-runs/{run_id}/cancel": {
       "post": {
-        "description": "Request a stop of one agent run, by its id.\n\nAllowed for the person who started the run, the agent's owner for runs\nunder the owner's own permissions, and an Admin. Anyone else, and any\nagent credential, gets a uniform `404 run_not_found`. `200 stopped` means\nthe run was never handed to a runner and is closed; `202 requested` means\nit was dispatched and a stop was signalled, confirmed only on evidence (it\nmay stay `requested` on a provider that cannot verify termination);\n`200 already_cancelled` is a repeat after confirmation. A run that already\nfinished on its own verified end of turn answers `409 run_already_finished`;\na chat turn answers `409 run_is_chat_turn` (use Stop in the conversation).\n`payments` lists what the run's turn bought: `paid` (settled),\n`remaining_exposure` (signed, not yet settled), `reserved` and `refused`;\namounts are shown to the person who funded them and to an Admin, counts\nto everyone else. `409 feature_disabled` while the `agent_run_cancel`\nswitch is off; `501` on a DuckDB app-state instance.",
+        "description": "Request a stop of one agent run, by its id.\n\nAllowed for the person who started the run, the agent's owner for runs\nunder the owner's own permissions, and an Admin. Anyone else, and any\nagent credential, gets a uniform `404 run_not_found`. `200 stopped` means\nthe run was never handed to a runner and is closed; `202 requested` means\nit was dispatched and a stop was signalled, confirmed only on evidence (it\nmay stay `requested` on a provider that cannot verify termination);\n`200 already_cancelled` is a repeat after confirmation. A run that already\nfinished on its own verified end of turn answers `409 run_already_finished`;\na chat turn answers `409 run_is_chat_turn` (use Stop in the conversation).\n`payments` lists what the run's turn bought: `paid` (settled),\n`remaining_exposure` (signed, not yet settled), `reserved` and `refused`;\namounts are shown to the person who funded them and to an Admin, counts\nto everyone else. `409 feature_disabled` when run cancellation is disabled\nfor ordinary runs; `501` on a DuckDB app-state instance.",
         "operationId": "cancel_agent_run_api_v1_agent_runs__run_id__cancel_post",
         "parameters": [
           {
@@ -228690,6 +232776,548 @@
         "summary": "List Owner Schedules",
         "tags": [
           "agent-runtime"
+        ]
+      }
+    },
+    "/api/v1/agent-settings-changes": {
+      "post": {
+        "description": "Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `\"\"` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field) and `paused`. A setting switched off on this instance is returned in `ignored`. `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit or another sandbox) and pausing the agent of the calling session. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`.",
+        "operationId": "change_agent_settings_api_v1_agent_settings_changes_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentSettingsChangeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSettingsChangeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Change Agent Settings",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/api/v1/agent-settings-changes/current": {
+      "get": {
+        "description": "Every setting `POST /api/v1/agent-settings-changes` can change, as the agent the person owns has it now (`settings`), and the values each one accepts (`choices`): the grant keys for `unattended_tools`, the tools and their arguments for `action_policy`, the groups for `sharing`, the bounds for `execution_profile`. The person's own knowledge and groups (`choices.knowledge`, `choices.sharing`) are listed only in their live turn. Settings switched off on this instance are left out. `agent_id` defaults to the agent of the calling session. `404 agent_not_found`.",
+        "operationId": "current_agent_settings_api_v1_agent_settings_changes_current_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "agent_id",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CurrentAgentSettingsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Current Agent Settings",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/api/v1/agent-settings-changes/secret-card": {
+      "get": {
+        "description": "A card for the person's chat that opens a secure form for one of the agent's secrets, so the secret never passes through the chat: `connection` (the agent's own token for the MCP source `ref`), `git` (a Git token for host `ref`, default `github.com`), `agent_token` (a new agent token, shown once) or `trigger_secret` (a new secret for the trigger named `ref`, shown once). The person types or reads the secret in the form in their browser. `agent_id` defaults to the agent of the calling session. `404 agent_not_found`, `404 mcp_source_not_found`, `404 trigger_not_found`, `422 unknown_secret_kind`, `422 unknown_git_host`.",
+        "operationId": "secret_card_api_v1_agent_settings_changes_secret_card_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "ref",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Ref",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "agent_id",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretCardResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Secret Card",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/api/v1/agent-settings-changes/{change_id}": {
+      "get": {
+        "description": "One settings change made from chat to an agent the caller owns: what changed (before and after), whether it was applied, is waiting for the owner (`pending`), was declined, undone or `expired`. Anyone but the owner gets `404 change_not_found`.",
+        "operationId": "get_settings_change_api_v1_agent_settings_changes__change_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "change_id",
+            "required": true,
+            "schema": {
+              "title": "Change Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSettingsChangeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Settings Change",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/api/v1/agent-settings-changes/{change_id}/confirm": {
+      "post": {
+        "description": "Apply a proposed settings change, from the owner's own browser session. `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy.",
+        "operationId": "confirm_settings_change_api_v1_agent_settings_changes__change_id__confirm_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "change_id",
+            "required": true,
+            "schema": {
+              "title": "Change Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSettingsChangeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Settings Change",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/api/v1/agent-settings-changes/{change_id}/decline": {
+      "post": {
+        "description": "Decline a proposed settings change; nothing changes. Only the owner's own browser session. `409 change_not_pending` once it was decided or expired.",
+        "operationId": "decline_settings_change_api_v1_agent_settings_changes__change_id__decline_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "change_id",
+            "required": true,
+            "schema": {
+              "title": "Change Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSettingsChangeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decline Settings Change",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/api/v1/agent-settings-changes/{change_id}/undo": {
+      "post": {
+        "description": "Undo an applied settings change from the owner's browser: the changed fields return to their values before it. `409 changed_since` when one of them was changed again afterwards, `409 change_not_applied` for a change that is pending, declined or already undone, `409 change_not_undoable` for a copy, a template or a delete.",
+        "operationId": "undo_settings_change_api_v1_agent_settings_changes__change_id__undo_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "change_id",
+            "required": true,
+            "schema": {
+              "title": "Change Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSettingsChangeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Undo Settings Change",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/api/v1/agent-settings-changes/{change_id}/undo-in-chat": {
+      "post": {
+        "description": "Undo an applied settings change from the owner's live chat, when the person asks for it in this turn: the changed fields return to their values before it. `403 human_turn_required` from a scheduled, triggered or delegated run; `409 changed_since`, `409 change_not_applied`, `409 change_not_undoable`; `409 undo_on_card` when going back would widen what the agent may do (the person undoes it on the change's card).",
+        "operationId": "undo_settings_change_in_chat_api_v1_agent_settings_changes__change_id__undo_in_chat_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "change_id",
+            "required": true,
+            "schema": {
+              "title": "Change Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSettingsChangeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Undo Settings Change In Chat",
+        "tags": [
+          "agents"
         ]
       }
     },
@@ -230840,6 +235468,71 @@
           }
         },
         "summary": "Mark Agent Conversation Read",
+        "tags": [
+          "agent-conversations"
+        ]
+      }
+    },
+    "/api/v1/agents/{agent_id}/conversation/unread": {
+      "post": {
+        "description": "Mark the caller's conversation with this agent unread again, so the Agents list shows its unread dot until the caller opens it.",
+        "operationId": "mark_agent_conversation_unread_api_v1_agents__agent_id__conversation_unread_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mark Agent Conversation Unread",
         "tags": [
           "agent-conversations"
         ]
@@ -239378,6 +244071,309 @@
         ]
       }
     },
+    "/api/v1/chat-connections": {
+      "get": {
+        "description": "Every registered connection for the person of a chat, with its state for them and whether the chat's agent uses it.\n\n`state`: `connected` (usable now), `sign_in_needed` (the person may use it but has not signed in), `no_access`\n(registered, limited by an admin to other groups) or `requested` (an access request is waiting for an admin).\n`attached` is true when the chat's agent already uses it. Called by the `connections_list` tool with the chat\nsession's credential, or from the browser with `?session=<conversation id>`. Behind the `agent_chat_setup`\nswitch (`404 agent_chat_setup_disabled`).",
+        "operationId": "list_chat_connections_api_v1_chat_connections_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Session"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionOffers"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Chat Connections",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/api/v1/chat-connections/card": {
+      "get": {
+        "description": "The card a chat shows for one connection, by `source_id` or by a service name (`service`).\n\n`kind`: `connect` (sign in; `href` starts it and returns to the chat), `attach` (connected, the agent does not\nuse it yet), `ready`, `not_in_agent` (connected, but the agent belongs to someone else and does not use it),\n`request_access` (ask an admin), `requested`, or `not_registered` (no such service;\n`admin` says whether the person can add it at `href`). Called by the `connection_offer` tool and by the\ncard itself in the browser with `?session=`.",
+        "operationId": "chat_connection_card_api_v1_chat_connections_card_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "source_id",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "service",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Service",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Session"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionCard"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Chat Connection Card",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/api/v1/chat-connections/{source_id}/agent": {
+      "delete": {
+        "description": "Undo of the PUT: the chat's agent stops using the connection. Owner only (`403 not_agent_owner`).",
+        "operationId": "detach_chat_connection_api_v1_chat_connections__source_id__agent_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "session",
+            "required": true,
+            "schema": {
+              "title": "Session",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Detach Chat Connection",
+        "tags": [
+          "agents"
+        ]
+      },
+      "put": {
+        "description": "Let the chat's agent use a connection the person can use, at once. The person's click on the card in their\nown browser; only the agent's owner (`403 not_agent_owner`), only a connection they may use (`403 not_granted`).\nUndo with DELETE on the same path.",
+        "operationId": "attach_chat_connection_api_v1_chat_connections__source_id__agent_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "session",
+            "required": true,
+            "schema": {
+              "title": "Session",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionCard"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Attach Chat Connection",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
     "/api/v1/collaborative-sessions": {
       "get": {
         "description": "The caller's Collaborative Sessions (the ones they are a member of, newest first, each with its unread count across the main session and the caller's own member session) and the invitations waiting for them, each with the drafted guard rails and the consent text to show before accepting. `conversation_id` narrows the sessions to the ones promoted from that conversation.",
@@ -240331,6 +245327,148 @@
         "summary": "Find Colleagues",
         "tags": [
           "agent-exchanges"
+        ]
+      }
+    },
+    "/api/v1/connection-access-requests": {
+      "post": {
+        "description": "Ask the admins for access to a registered connection the person may not use yet. Every admin gets an Inbox\nitem to approve or decline; a repeat while one is pending returns it (`200`, `created: false`).\n`409 already_granted` when the person can already use it.",
+        "operationId": "create_connection_access_request_api_v1_connection_access_requests_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccessRequestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessRequestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Connection Access Request",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/api/v1/conversational-agents": {
+      "post": {
+        "description": "Create a ready, selected-scope agent for the original human in their live chat (web, Slack or Teams).\n\nThe server verifies the current human message and refuses unattended, delegated and shared sessions.\n`name` and `instructions` are optional. A request that states the agent's purpose (`instructions`,\n`description` or `role`) without a `name` answers `422 name_from_purpose_required`: the caller names\nthe agent from that purpose. With neither, the agent gets a generated name, the same on retry.\n`key` identifies this creation within that human message; an identical retry returns the same agent\nand main conversation. Changed terms under the same key return `409 idempotency_conflict`.\nRequested resources must be available to both the human and the current agent session.\nNo owner, scope modes, model policy, credentials, approvals or unattended permissions are accepted.",
+        "operationId": "create_from_conversation_api_v1_conversational_agents_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConversationalAgentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationalAgentOut"
+                }
+              }
+            },
+            "description": "An earlier creation under the same key, replayed or resumed"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationalAgentOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create From Conversation",
+        "tags": [
+          "agents"
         ]
       }
     },
@@ -242135,7 +247273,7 @@
         ]
       },
       "put": {
-        "description": "Create or replace one schedule of the agent the calling session belongs to, by name. Clock times in `schedule` (`daily HH:MM`, a numeric cron hour) are read in the owner's time zone, or in `timezone`, and stored in UTC; `every Nm` / `every Nh` need no conversion. `400 invalid_name|invalid_schedule|invalid_prompt|invalid_timezone|schedule_limit`. Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`, `409 own_setup_requires_live_chat` from an unattended run, `409 own_settings_conflict` when it changed at the same moment).",
+        "description": "Create or replace one schedule of the agent the calling session belongs to, by name. Clock times in `schedule` (`daily HH:MM`, a numeric cron hour) are read in the owner's time zone, or in `timezone`, and stored in UTC; `every Nm` / `every Nh` need no conversion. `400 invalid_name|invalid_schedule|invalid_prompt|invalid_timezone|schedule_limit`. Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`, `409 own_setup_requires_live_chat` from an unattended run, `409 own_settings_conflict` when it changed at the same moment). While the agent chat setup switch is on, a call outside the owner's own live turn (a scheduled, triggered or delegated run) changes nothing and answers `202` with a settings-change proposal the owner confirms (`POST /api/v1/agent-settings-changes/{change_id}/confirm`).",
         "operationId": "set_own_schedule_api_v1_own_schedules__name__put",
         "parameters": [
           {
@@ -242184,6 +247322,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSettingsChangeOut"
+                }
+              }
+            },
+            "description": "Accepted"
           },
           "401": {
             "description": "Not authenticated"
@@ -242339,7 +247487,7 @@
         ]
       },
       "patch": {
-        "description": "Change the setup of the agent the calling session belongs to, in one call: any of `instructions`, `tone`, `priorities` (a free text block the agent follows) and `schedules`, a full list of `{name, schedule_local, prompt, enabled}` that replaces the agent's schedules, clock times read in the owner's time zone (or `timezone`) and stored in UTC. Fields left out stay as they are; `instructions`, `tone` or `priorities` sent as JSON `null` is cleared to empty (an empty tone reads as the default tone), and the clear is kept in the settings versions like any other change. The previous version is kept for `POST /api/v1/own-settings/undo`. `400 invalid_instructions|invalid_tone|invalid_priorities|invalid_name|invalid_schedule|invalid_prompt|invalid_timezone|schedule_limit`, `400 nothing_to_change` for an empty patch. Only a session of the agent's owner (`403 own_settings_owner_only`, `409 own_settings_require_agent_session`, `409 own_setup_requires_live_chat` from an unattended run, `409 own_settings_conflict` when another change to its routines ran at the same moment).",
+        "description": "Change the setup of the agent the calling session belongs to, in one call: any of `instructions`, `tone`, `priorities` (a free text block the agent follows) and `schedules`, a full list of `{name, schedule_local, prompt, enabled}` that replaces the agent's schedules, clock times read in the owner's time zone (or `timezone`) and stored in UTC. Fields left out stay as they are; `instructions`, `tone` or `priorities` sent as JSON `null` is cleared to empty (an empty tone reads as the default tone), and the clear is kept in the settings versions like any other change. The previous version is kept for `POST /api/v1/own-settings/undo`. `400 invalid_instructions|invalid_tone|invalid_priorities|invalid_name|invalid_schedule|invalid_prompt|invalid_timezone|schedule_limit`, `400 nothing_to_change` for an empty patch. Only a session of the agent's owner (`403 own_settings_owner_only`, `409 own_settings_require_agent_session`, `409 own_setup_requires_live_chat` from an unattended run, `409 own_settings_conflict` when another change to its routines ran at the same moment). While the agent chat setup switch is on, a call outside the owner's own live turn (a scheduled, triggered or delegated run) changes nothing and answers `202` with a settings-change proposal the owner confirms (`POST /api/v1/agent-settings-changes/{change_id}/confirm`).",
         "operationId": "patch_own_settings_api_v1_own_settings_patch",
         "parameters": [
           {
@@ -242379,6 +247527,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSettingsChangeOut"
+                }
+              }
+            },
+            "description": "Accepted"
           },
           "401": {
             "description": "Not authenticated"
@@ -248977,6 +254135,109 @@
         "summary": "Catalog",
         "tags": [
           "v2"
+        ]
+      }
+    },
+    "/api/v2/marketplace/skill": {
+      "get": {
+        "description": "Return one skill's full SKILL.md body (frontmatter stripped) with its sha256 ``content_hash``.\n\nThe skill is resolved by its directory name among the plugins the caller may\nread, with the same access rules as ``GET /api/v2/marketplace/skills``. A\nskill that does not exist or is not readable answers the same 404; a name\nreadable in more than one plugin answers 409 ``ambiguous`` with the\ncandidates, so the caller can pass ``plugin`` and ``marketplace``. Only\navailable while the ``mcp_skill_read`` switch is on.",
+        "operationId": "read_skill_api_v2_marketplace_skill_get",
+        "parameters": [
+          {
+            "description": "Skill directory name, as `skill_name` in the skills listing.",
+            "in": "query",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "description": "Skill directory name, as `skill_name` in the skills listing.",
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Plugin name; omitted means any plugin.",
+            "in": "query",
+            "name": "plugin",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Plugin name; omitted means any plugin.",
+              "title": "Plugin"
+            }
+          },
+          {
+            "description": "Marketplace id; omitted means any marketplace.",
+            "in": "query",
+            "name": "marketplace",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Marketplace id; omitted means any marketplace.",
+              "title": "Marketplace"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillReadResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Skill",
+        "tags": [
+          "marketplace-v2"
         ]
       }
     },

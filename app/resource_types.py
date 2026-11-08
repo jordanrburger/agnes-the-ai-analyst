@@ -1160,6 +1160,7 @@ def _mcp_source_blocks() -> list[Block]:
     source is still a legitimate action); ``resource_id`` is
     ``mcp_sources.id``.
     """
+    from src.mcp_catalog import own_display_name
     from src.repositories import mcp_sources_repo
     from src.wallet.access_classify import without_purchased
 
@@ -1173,7 +1174,7 @@ def _mcp_source_blocks() -> list[Block]:
             "items": [
                 {
                     "resource_id": r["id"],
-                    "name": r["name"],
+                    "name": own_display_name(r) or r["name"],
                     "category": "mcp_source",
                     "description": r.get("connect_hint"),
                     "transport": r.get("transport"),

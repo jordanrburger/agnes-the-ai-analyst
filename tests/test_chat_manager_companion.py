@@ -33,7 +33,7 @@ import pytest
 from app.chat.config import ChatConfig
 from app.chat.manager import ChatManager, LiveSession, SinkEntry
 from app.chat.persistence import ChatRepository
-from app.chat.types import SessionState, Surface
+from app.chat.types import RELAY_PROTOCOL_VERSION, SessionState, Surface
 from app.coordination.factory import reset_coordination_for_tests
 from tests._system_db import migrated_system_db
 from tests.chat_fakes import FakeHandle, FakeWS, _wait_until
@@ -601,7 +601,9 @@ def test_resume_from_row_refuses_before_reconnecting(manager, world):
     async def _run():
         s = await _companion_session(manager)
         manager._repo.set_sandbox_ref(s.id, sandbox_id="sbx-1", runner_pid=42)
-        manager._known_protocol_sessions.add(s.id)
+        assert manager._repo.confirm_runner_protocol(
+            s.id, sandbox_id="sbx-1", runner_pid=42, version=RELAY_PROTOCOL_VERSION
+        )
         world["level"] = None
         with pytest.raises(CompanionRefused):
             await manager._resume_from_row(manager._repo.get_session(s.id))
@@ -619,7 +621,9 @@ def test_resume_live_refuses_a_paused_companion(manager, world):
         live = _fake_live(manager, s.id, FakeWS())
         live.state = SessionState.PAUSED
         manager._repo.set_sandbox_ref(s.id, sandbox_id="sbx-1", runner_pid=42)
-        manager._known_protocol_sessions.add(s.id)
+        assert manager._repo.confirm_runner_protocol(
+            s.id, sandbox_id="sbx-1", runner_pid=42, version=RELAY_PROTOCOL_VERSION
+        )
         world["artifacts"] = _ArtifactsRepo(_pub(chat_enabled=False))
         with pytest.raises(CompanionRefused):
             await manager._resume_live(live)
@@ -892,7 +896,9 @@ def test_resume_from_row_materializes_the_companion_persona(manager, world, pinn
             world["artifacts"] = _ArtifactsRepo(_pub(chat_agent_id=None))
         s = await _companion_session(manager, binding)
         manager._repo.set_sandbox_ref(s.id, sandbox_id="sbx-1", runner_pid=42)
-        manager._known_protocol_sessions.add(s.id)
+        assert manager._repo.confirm_runner_protocol(
+            s.id, sandbox_id="sbx-1", runner_pid=42, version=RELAY_PROTOCOL_VERSION
+        )
         manager._provider.resume = AsyncMock(return_value=FakeHandle())
         live = await manager._resume_from_row(manager._repo.get_session(s.id))
         try:
@@ -918,7 +924,9 @@ def test_resume_from_row_materializes_the_companion_persona(manager, world, pinn
 
 async def _restart_resume(manager, s):
     manager._repo.set_sandbox_ref(s.id, sandbox_id="sbx-1", runner_pid=42)
-    manager._known_protocol_sessions.add(s.id)
+    assert manager._repo.confirm_runner_protocol(
+        s.id, sandbox_id="sbx-1", runner_pid=42, version=RELAY_PROTOCOL_VERSION
+    )
     manager._provider.resume = AsyncMock(return_value=FakeHandle())
     return await manager._resume_from_row(manager._repo.get_session(s.id))
 
@@ -1027,7 +1035,9 @@ def test_a_rejected_action_workspace_is_never_reattached(manager, tmp_path):
         manager._repo.get_session = Mock(return_value=session)
         manager._revoke_native_tickets = Mock()
         manager._respawn_fresh = AsyncMock()
-        paused = SimpleNamespace(chat_id=session.id, state=SessionState.PAUSED, _resume_lock=asyncio.Lock())
+        paused = SimpleNamespace(
+            chat_id=session.id, state=SessionState.PAUSED, _resume_lock=asyncio.Lock(), owner_generation=None
+        )
         await manager._resume_live(paused)
         assert manager._provider.resume.await_count == 0
         manager._destroy_old_sandbox.assert_awaited_once()

@@ -354,11 +354,16 @@ def summarize_answer(answer: str | None) -> str | None:
     # collapsing whitespace first would erase the newline and run a summary
     # line into the detail beneath it — which is the shape an agent's answer
     # most often has.
-    line = ""
-    for candidate in answer.splitlines():
-        if candidate.strip():
-            line = candidate
-            break
+    lines = [candidate for candidate in answer.splitlines() if candidate.strip()]
+    outside: list[str] = []
+    fenced = False
+    for candidate in lines:
+        if candidate.lstrip().startswith("```"):
+            fenced = not fenced
+        elif not fenced:
+            outside.append(candidate)
+    prose = [candidate for candidate in outside if not candidate.lstrip().startswith("|")]
+    line = (prose or outside or lines or [""])[0]
     text = " ".join(line.split())
     if not text:
         return None
@@ -377,7 +382,9 @@ REPORT_KINDS = ("none", "findings", "question", "problem")
 HEADLINE_MAX_CHARS = 140
 
 RUN_REPORT_DIRECTIVE = (
-    "Nobody is watching this run, so close it with a report of what it found, as a fenced block "
+    "Nobody is watching this run. Everything you write in it is shown to the person afterwards as its result, so "
+    "write only the result: no notes to yourself about what you will do next or how you will word something. "
+    "Close the run with a report of what it found, as a fenced block "
     "labelled run_report holding ONE JSON object: ```run_report\n"
     '{"kind": "none|findings|question|problem", "headline": "<one plain sentence, at most 140 characters>"}\n'
     "```\n"
@@ -439,7 +446,7 @@ def report_for(
     return kind, headline
 
 
-END_DETAIL_ENGINES = frozenset({"claude-code", "kai-agent", "agnes-tools"})
+END_DETAIL_ENGINES = frozenset({"claude-code", "copilot", "kai-agent", "agnes-tools"})
 END_DETAIL_LOCAL_CAUSES = frozenset(
     {
         "human_input_timeout",
@@ -448,6 +455,10 @@ END_DETAIL_LOCAL_CAUSES = frozenset(
         "run_budget_exhausted",
         "turn_crashed",
         "turn_spend_fuse",
+        "idle_timeout",
+        "tool_call_budget",
+        "max_turns",
+        "model_policy_violation",
         "follow_up_merged",
     }
 )
@@ -486,9 +497,31 @@ END_REASONS = (
     "refused",
     "interrupted",
     "background_wait",
+    "task_waiting",
+    "task_waited",
     "completed",
     "unknown",
 )
+
+WAIT_YIELD_KEY = "_agnes_yield"
+WAIT_YIELD = "wait"
+
+
+TASK_STILL_WAITING = "task_still_waiting"
+
+
+def yielded_to_wait(row: Mapping[str, Any]) -> bool:
+    outcome = row.get("outcome_json")
+    return isinstance(outcome, dict) and outcome.get(WAIT_YIELD_KEY) == WAIT_YIELD
+
+
+def with_wait_marker(outcome: Any) -> Any:
+    if outcome is None:
+        return {WAIT_YIELD_KEY: WAIT_YIELD}
+    if isinstance(outcome, dict):
+        return {**outcome, WAIT_YIELD_KEY: WAIT_YIELD}
+    return {"value": outcome, WAIT_YIELD_KEY: WAIT_YIELD}
+
 
 _END_DETAIL_PUBLIC_KEYS = (
     "engine",
@@ -522,6 +555,52 @@ def _bounded_int(value: Any, low: int, high: int) -> int | None:
     return max(low, min(high, int(value)))
 
 
+def coerce_copilot_diagnostics(raw: Any) -> dict[str, int | float] | None:
+    if not isinstance(raw, Mapping):
+        return None
+    limits = {
+        "runner_origin_ns": 2**63 - 1,
+        "runner_pid": 2**31 - 1,
+        "session_resumed": 1,
+        "mcp_agnes_tools_count": 100_000,
+        "mcp_foundation_tools_count": 100_000,
+        "maintenance_failures": 100_000,
+        "maintenance_cancellations": 100_000,
+        "maintenance_uncertainties": 100_000,
+        "executor_retired": 1,
+    }
+    durations = (
+        "wheel_wait_ms",
+        "wheel_install_ms",
+        "relay_start_ms",
+        "workspace_wait_ms",
+        "runner_ready_ms",
+        "native_loop_started_ms",
+        "sdk_start_ms",
+        "session_list_ms",
+        "session_options_ms",
+        "session_open_started_ms",
+        "session_open_ms",
+        "first_model_request_ms",
+        "mcp_agnes_connected_ms",
+        "mcp_agnes_tools_loaded_ms",
+        "mcp_foundation_connected_ms",
+        "mcp_foundation_tools_loaded_ms",
+    )
+    out: dict[str, int | float] = {}
+    for key, limit in {**dict.fromkeys(durations, 86_400_000), **limits}.items():
+        value = raw.get(key)
+        if (
+            not isinstance(value, bool)
+            and isinstance(value, int | float)
+            and 0 <= value <= limit
+            and math.isfinite(value)
+            and (key in durations or isinstance(value, int))
+        ):
+            out[key] = value
+    return out or None
+
+
 def coerce_end_detail(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, Mapping):
         return None
@@ -549,6 +628,10 @@ def coerce_end_detail(raw: Any) -> dict[str, Any] | None:
     out["background_tasks_pending"] = _bounded_int(raw.get("background_tasks_pending"), 0, 1000)
     out["compactions_complete"] = raw.get("compactions_complete") is True
     out["sandbox_restarts"] = _bounded_int(raw.get("sandbox_restarts"), 0, 1000)
+    if engine == "copilot":
+        diagnostics = coerce_copilot_diagnostics(raw.get("copilot_diagnostics"))
+        if diagnostics is not None:
+            out["copilot_diagnostics"] = diagnostics
     review = _review_detail(raw.get("review"))
     if review is not None:
         out["review"] = review
@@ -630,6 +713,8 @@ def end_reason(row: Mapping[str, Any]) -> str | None:
     status = row.get("status")
     if status in ("queued", "running"):
         return None
+    if status == "succeeded" and yielded_to_wait(row):
+        return "task_waited" if row.get(TASK_STILL_WAITING) is False else "task_waiting"
     error_code = row.get("error_code")
     detail = coerce_end_detail(row.get("end_detail")) or {}
     cause = detail.get("local_cause")
@@ -639,18 +724,24 @@ def end_reason(row: Mapping[str, Any]) -> str | None:
         return "waiting_for_input"
     if status == "cancelled" or cause in ("cancel_requested", "follow_up_merged"):
         return "cancelled"
-    if error_code == "wait_exhausted":
+    if error_code == "wait_exhausted" or cause == "idle_timeout":
         return "timed_out"
     if (
         error_code in ("budget_exhausted", "run_budget_exhausted")
-        or cause in ("budget_exhausted", "run_budget_exhausted", "turn_spend_fuse")
+        or cause in ("budget_exhausted", "run_budget_exhausted", "turn_spend_fuse", "tool_call_budget")
         or detail.get("result_subtype") == "error_max_budget_usd"
     ):
         return "budget_exhausted"
-    if detail.get("result_subtype") == "error_max_turns" or detail.get("terminal_reason") == "max_turns":
+    if (
+        cause == "max_turns"
+        or detail.get("result_subtype") == "error_max_turns"
+        or detail.get("terminal_reason") == "max_turns"
+    ):
         return "max_turns"
     if detail.get("context_exhausted") is True:
         return "context_exhausted"
+    if cause == "model_policy_violation":
+        return "refused"
     if (
         status == "failed"
         or detail.get("is_error") is True

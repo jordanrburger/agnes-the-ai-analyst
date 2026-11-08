@@ -662,6 +662,39 @@ describe('Agent panel for the owner', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: /Run history/ })).toBeNull())
   })
 
+  it.each([
+    {
+      cost_usd: 0.015143,
+      cost_complete: false,
+      cost_accounting: 'partial',
+      shown: '$0.0151 recorded so far (partial)',
+    },
+    {
+      cost_usd: null,
+      cost_complete: false,
+      cost_accounting: 'unavailable',
+      shown: 'Cost unavailable',
+    },
+    { cost_usd: 0, cost_complete: true, cost_accounting: 'recorded', shown: '$0.00' },
+    { cost_usd: 0.17, cost_complete: null, cost_accounting: null, shown: '$0.17' },
+    { cost_usd: 0, cost_complete: null, cost_accounting: null, shown: null },
+  ])('qualifies a stopped run’s recorded cost as $cost_accounting', async ({ shown, ...cost }) => {
+    mount({
+      'GET /api/v1/agents/pipeline-digest/runs': () =>
+        json({
+          data: [run({ status: 'cancelled', end_reason: 'cancelled', ...cost })],
+          has_more: false,
+        }),
+      'GET /api/v1/agents/pipeline-digest/runs/r1/transcript': () =>
+        json({ run_id: 'r1', status: 'cancelled', complete: true, messages: [], purchases: [] }),
+    })
+    await userEvent.click(await screen.findByRole('button', { name: 'History' }))
+    await userEvent.click(await screen.findByRole('button', { name: /^Stopped/ }))
+    const drawer = await screen.findByRole('dialog')
+    if (shown === null) expect(drawer).not.toHaveTextContent('$0.00')
+    else expect(drawer).toHaveTextContent(shown)
+  })
+
   it('shows a failed run you started yourself in the note, with Run again, not as needing you', async () => {
     const calls: string[] = []
     mount(

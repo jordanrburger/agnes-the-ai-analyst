@@ -22,6 +22,9 @@ ANALYST_SOURCE = "analyst"
 CHAT_SOURCE = "chat"
 _SESSION_ID_PEEK_LINES = 50
 _BATCH_SIZE = 500
+_ROLLOUT_PREFIX = "rollout-"
+ORPHAN_SWEEP_PAGE = 500
+ORPHAN_SWEEP_PAGES = 20
 
 
 @dataclass
@@ -192,9 +195,11 @@ def purge_user(user_id: str, user_email: str, chat_ids: Sequence[str]) -> PurgeR
     report.agent_scope_snapshots += _attempt(
         report, "agent_scope_snapshots", lambda: agents_repo().scrub_scope_snapshot_caller(user_id)
     )
+    released: list[str] = []
     report.client_sessions += _attempt(
-        report, "client_sessions", lambda: client_sessions_repo().purge_owner(user_id, user_email)
+        report, "client_sessions", lambda: client_sessions_repo().purge_owner(user_id, user_email, removed=released)
     )
+    report.add(purge_released_session_analysis(released))
     report.memory_signals += _attempt(
         report, "memory_signals", lambda: memory_signals_repo().delete_personal_for_owner(user_id)
     )
@@ -247,6 +252,118 @@ def purge_session_analysis(thread_ids: Sequence[str]) -> PurgeReport:
         lambda: improvement_proposals_repo().delete_evidence_for_threads(keys),
     )
     return report
+
+
+def purge_released_session_analysis(client_session_ids: Sequence[str]) -> PurgeReport:
+    report = PurgeReport()
+    ids = [thread_id for thread_id in dict.fromkeys(client_session_ids) if thread_id]
+    if not ids:
+        return report
+    held = _sources_remaining(report, ids)
+    if held is None:
+        return report
+    return report.add(purge_session_analysis([thread_id for thread_id in ids if thread_id not in held]))
+
+
+def purge_orphaned_session_analysis(
+    older_than: datetime, *, page: int = ORPHAN_SWEEP_PAGE, pages: int = ORPHAN_SWEEP_PAGES
+) -> PurgeReport:
+    from src.repositories import session_facets_repo
+
+    report = PurgeReport()
+    try:
+        repo = session_facets_repo()
+    except RequiresPostgresBackend:
+        return report
+    held: set[str] | None = None
+    after = ""
+    for _ in range(pages):
+        orphans = _listing(
+            report,
+            "session_facets",
+            lambda after=after: repo.orphaned_analyst_threads(before=older_than, limit=page, after=after),
+        )
+        if not orphans:
+            break
+        if held is None:
+            held = _visible_disk_ids(report)
+            if held is None:
+                break
+        report.add(purge_session_analysis([thread_id for thread_id in orphans if thread_id not in held]))
+        if len(orphans) < page or report.failed:
+            break
+        after = orphans[-1]
+    return report
+
+
+def _sources_remaining(report: PurgeReport, thread_ids: list[str]) -> set[str] | None:
+    from src.repositories import client_sessions_repo, usage_repo
+
+    on_disk = _visible_disk_ids(report)
+    if on_disk is None:
+        return None
+    try:
+        stored = set(client_sessions_repo().owners_by_client_session_id(thread_ids))
+        summarised = usage_repo().session_ids_claimed_by_other_files(thread_ids, [])
+    except Exception:
+        logger.exception("session purge: could not tell which session ids another transcript still holds")
+        report.failed.append("session_facets")
+        return None
+    return stored | summarised | on_disk
+
+
+def _visible_disk_ids(report: PurgeReport) -> set[str] | None:
+    from src.repositories import session_facets_repo
+
+    try:
+        expected = session_facets_repo().transcript_files_recorded()
+    except Exception:
+        logger.exception("session purge: could not tell whether uploaded transcripts are recorded")
+        expected = True
+    unreadable = [root for root in _configured_roots() if not _readable(root)] if expected else []
+    found = [] if unreadable else _listing(report, "transcript_files", lambda: list(_ids_on_disk()))
+    if report.failed:
+        return None
+    if expected and (unreadable or not found):
+        logger.warning(
+            "session purge: uploaded transcripts are recorded but %s holds none this process can read; "
+            "deleting no analysis",
+            ", ".join(str(root) for root in unreadable or session_roots()),
+        )
+        report.failed.append("transcript_files")
+        return None
+    return set(found)
+
+
+def _configured_roots() -> list[Path]:
+    from src.db import _get_data_dir
+
+    roots = [_get_data_dir() / "user_sessions"]
+    if os.environ.get("SESSION_DATA_DIR"):
+        roots.append(Path(os.environ["SESSION_DATA_DIR"]))
+    return list(dict.fromkeys(root.resolve() for root in roots))
+
+
+def _readable(root: Path) -> bool:
+    try:
+        with os.scandir(root):
+            return True
+    except OSError:
+        return False
+
+
+def _ids_on_disk() -> set[str]:
+    ids: set[str] = set()
+    for root in session_roots():
+        for path in _transcripts_under(root):
+            stem = path.name[: -len(TRANSCRIPT_SUFFIX)]
+            ids.update((_key(path), stem))
+            if stem.startswith(_ROLLOUT_PREFIX):
+                ids.update(stem[i + 1 :] for i, c in enumerate(stem) if c == "-")
+            peeked = _peeked_session_id(path)
+            if peeked:
+                ids.add(peeked)
+    return ids
 
 
 def purge_expired_transcripts(retention_days: int, *, now: datetime | None = None) -> PurgeReport:
@@ -506,14 +623,21 @@ def _unlink_transcript(session_file: str) -> int:
 
 def _peek_session_id(session_file: str) -> str | None:
     for transcript in _transcript_paths(session_file):
-        try:
-            with transcript.open(encoding="utf-8", errors="replace") as handle:
-                for _, line in zip(range(_SESSION_ID_PEEK_LINES), handle):
-                    session_id = _session_id_of(line)
-                    if session_id:
-                        return session_id
-        except OSError:
-            continue
+        session_id = _peeked_session_id(transcript)
+        if session_id:
+            return session_id
+    return None
+
+
+def _peeked_session_id(transcript: Path) -> str | None:
+    try:
+        with transcript.open(encoding="utf-8", errors="replace") as handle:
+            for _, line in zip(range(_SESSION_ID_PEEK_LINES), handle):
+                session_id = _session_id_of(line)
+                if session_id:
+                    return session_id
+    except OSError:
+        return None
     return None
 
 
