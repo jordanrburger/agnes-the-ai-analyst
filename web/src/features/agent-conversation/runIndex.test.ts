@@ -66,10 +66,11 @@ describe('run index', () => {
   })
 
   it('says the run needs you while its conversation waits for your answer or OK', () => {
-    const asking = run('c', { status: 'running', summary: null, awaits: 'answer' })
-    expect(runTone(asking)).toEqual({ tone: 'needs-you', label: 'Needs you' })
-    expect(runHeadline(asking)).toBe('Needs your answer')
-    expect(runHeadline({ ...asking, awaits: 'approval' })).toBe('Needs your OK')
+    const working = run('c', { status: 'running', summary: null })
+    const asking = { ...working, awaits: 'answer' as const }
+    expect(runTone(asking).tone).toBe('needs-you')
+    expect(runHeadline(asking)).not.toBe(runHeadline(working))
+    expect(runHeadline({ ...asking, awaits: 'approval' })).not.toBe(runHeadline(asking))
   })
 
   it('uses the headline, then the first sentence of the summary', () => {

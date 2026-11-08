@@ -1731,6 +1731,7 @@ def _serialize_run(
 
 _WITHHELD_RUN_FIELDS = (
     "trigger_ref",
+    "awaits",
     "triggered_by_user_id",
     "attention_reason",
     "summary",

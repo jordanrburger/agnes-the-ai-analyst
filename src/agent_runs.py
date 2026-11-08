@@ -354,11 +354,16 @@ def summarize_answer(answer: str | None) -> str | None:
     # collapsing whitespace first would erase the newline and run a summary
     # line into the detail beneath it — which is the shape an agent's answer
     # most often has.
-    line = ""
-    for candidate in answer.splitlines():
-        if candidate.strip() and not candidate.lstrip().startswith("|"):
-            line = candidate
-            break
+    lines = [candidate for candidate in answer.splitlines() if candidate.strip()]
+    outside: list[str] = []
+    fenced = False
+    for candidate in lines:
+        if candidate.lstrip().startswith("```"):
+            fenced = not fenced
+        elif not fenced:
+            outside.append(candidate)
+    prose = [candidate for candidate in outside if not candidate.lstrip().startswith("|")]
+    line = (prose or outside or lines or [""])[0]
     text = " ".join(line.split())
     if not text:
         return None
