@@ -54,6 +54,7 @@ import { NewAgentDialog } from '../../features/agents-list/NewAgentDialog'
 import {
   finishedRunActivity,
   latestActivity,
+  mainUnread,
   panelSessionFor,
   rowState,
   simpleListOrder,
@@ -661,7 +662,7 @@ function AgentsRoute() {
   const readItems = (agent: AgentIndexRow): OverflowMenuItem[] => {
     const conversation = byAgent.get(agent.id)
     if (!conversation) return []
-    const unread = conversation.unread === true
+    const unread = mainUnread(conversation)
     return [
       {
         label: unread ? 'Mark as read' : 'Mark as unread',
@@ -673,6 +674,7 @@ function AgentsRoute() {
     ]
   }
   const simpleMenuFor = (agent: AgentIndexRow): OverflowMenuItem[] => {
+    if (agent.is_default) return readItems(agent)
     const own = agent.mine && agent.ownership.kind === 'mine'
     return [
       ...readItems(agent),

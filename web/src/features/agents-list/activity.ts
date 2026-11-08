@@ -6,7 +6,6 @@ export interface ConversationActivity {
   last_inbound_at?: string | null
   last_message_preview?: string | null
   last_message_role?: 'user' | 'assistant' | null
-  unread?: boolean
   agent_post_seq?: number
   read_seq?: number
 }
@@ -32,6 +31,12 @@ const stamp = (value: string | null | undefined) => {
   const at = value ? Date.parse(value) : Number.NaN
   return Number.isNaN(at) ? 0 : at
 }
+
+export const mainUnread = (conversation: ConversationActivity | undefined): boolean =>
+  (conversation?.agent_post_seq ?? 0) > (conversation?.read_seq ?? 0)
+
+export const readMarker = (conversation: ConversationActivity, unread: boolean): number =>
+  unread ? (conversation.agent_post_seq ?? 0) - 1 : (conversation.agent_post_seq ?? 0)
 
 export const conversationsByAgent = (rows: readonly ConversationActivity[]): ConversationsByAgent =>
   new Map(rows.map((row) => [row.agent_id, row]))
@@ -113,7 +118,7 @@ export const rowState = (
 ): RowState => {
   const text = conversation?.last_message_preview?.trim()
   return {
-    unread: conversation?.unread === true,
+    unread: mainUnread(conversation),
     needsYou: needsYouMark(agent),
     preview: text ? (conversation?.last_message_role === 'user' ? `You: ${text}` : text) : null,
   }
