@@ -119,7 +119,25 @@ def test_every_shard_has_its_own_run_id_with_role_and_shard():
         assert "'base'" in run_id
         assert "matrix.shard.shard" in run_id
     for job in ("rerun", "rerun-exclusive"):
-        assert _jobs()[job]["env"]["AGNES_RC_RUN_ID"].endswith("-rerun-${{ matrix.shard.shard }}")
+        assert _jobs()[job]["env"]["AGNES_RC_RUN_ID"].endswith("-rerun${{ matrix.shard.shard }}")
+
+
+@pytest.mark.parametrize("job", ["suite", "suite-exclusive", "rerun", "rerun-exclusive"])
+@pytest.mark.parametrize("instance", ["candidate", "baseline"])
+def test_every_run_id_the_jobs_seed_under_is_one_the_purge_accepts(job, instance):
+    from tests.remote._config import RUN_PREFIX_RE
+
+    role = "cand" if instance == "candidate" else "base"
+    template = _jobs()[job]["env"]["AGNES_RC_RUN_ID"]
+    run_id = (
+        template.replace("${{ github.run_id }}", "42408133883")
+        .replace("${{ github.run_attempt }}", "1")
+        .replace("${{ matrix.instance == 'candidate' && 'cand' || 'base' }}", role)
+        .replace("${{ matrix.shard.shard }}", "content")
+    )
+    passes = ("1", "2") if job.startswith("rerun") else ("",)
+    for suffix in passes:
+        assert RUN_PREFIX_RE.match(f"rcqa-{run_id}{suffix}-"), run_id + suffix
 
 
 def test_the_reruns_follow_the_shards_and_the_exclusive_ones_run_alone_after_them():

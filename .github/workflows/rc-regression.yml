@@ -750,7 +750,7 @@ jobs:
       SHARD: ${{ matrix.shard.shard }}
       RESULT_DIR: rc-out/s4/rerun/${{ matrix.instance }}/${{ matrix.shard.shard }}
       AGNES_RC_URL: ${{ matrix.instance == 'candidate' && vars.RC_QA_URL || vars.RC_BASELINE_URL }}
-      AGNES_RC_RUN_ID: gh-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.instance == 'candidate' && 'cand' || 'base' }}-rerun-${{ matrix.shard.shard }}
+      AGNES_RC_RUN_ID: gh-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.instance == 'candidate' && 'cand' || 'base' }}-rerun${{ matrix.shard.shard }}
     steps:
       - name: Check out the workflow's scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -969,7 +969,7 @@ jobs:
       SHARD: ${{ matrix.shard.shard }}
       RESULT_DIR: rc-out/s4/rerun/${{ matrix.instance }}/${{ matrix.shard.shard }}
       AGNES_RC_URL: ${{ matrix.instance == 'candidate' && vars.RC_QA_URL || vars.RC_BASELINE_URL }}
-      AGNES_RC_RUN_ID: gh-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.instance == 'candidate' && 'cand' || 'base' }}-rerun-${{ matrix.shard.shard }}
+      AGNES_RC_RUN_ID: gh-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.instance == 'candidate' && 'cand' || 'base' }}-rerun${{ matrix.shard.shard }}
     steps:
       - name: Check out the workflow's scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
