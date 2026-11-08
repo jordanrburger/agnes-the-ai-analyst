@@ -4834,6 +4834,15 @@ FIELDS: dict[str, _Field] = {
         "instead of a 0 to 1 rescale per source.",
         "control": "toggle",
     },
+    "features.mcp_skill_read": {
+        "label": "Read skills over MCP",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "An assistant connected over MCP can read one skill's full instructions, in parts, "
+        "and is told to load a matching skill before it acts.",
+        "control": "toggle",
+    },
     "features.mcp_passthrough_cap": {
         "label": "Shorten oversized MCP tool results",
         "area": "integrations",

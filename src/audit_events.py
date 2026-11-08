@@ -1081,6 +1081,9 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "The aggregated marketplace zip (or a single-plugin repackage) was downloaded.",
     ),
+    "marketplace.skill.read": AuditEvent(
+        "marketplace.skill.read", "read", "One marketplace skill's full instructions were read."
+    ),
     "marketplace.git_fetch": AuditEvent(
         "marketplace.git_fetch", "read", "The per-user marketplace bare repo was fetched over git smart-HTTP."
     ),

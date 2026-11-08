@@ -2451,6 +2451,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v2/catalog": "catalog.list",
     # -- app.api.v2_marketplace --
     "GET /api/v2/marketplace/skills": "exempt:ui_support",
+    "GET /api/v2/marketplace/skill": "marketplace.skill.read",
     # -- app.api.v2_sample --
     "GET /api/v2/sample/{table_id}": "catalog.sample",
     # -- app.api.v2_schema --
@@ -3012,6 +3013,7 @@ READ_POSTURE: dict[str, str] = {
 READ_SELF_AUDITING: frozenset[str] = frozenset(
     {
         "GET /api/me/knowledge-repository/search",
+        "GET /api/v2/marketplace/skill",
         "GET /api/me/knowledge-repository/files/{path:path}",
         "GET /api/me/knowledge-repository/links",
         "GET /api/v1/me/shared-knowledge",
@@ -3513,6 +3515,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "effective_access": "exempt:self",
     "skills": "exempt:ui_support",
     "chat_skills": "exempt:ui_support",
+    "skill_read": "marketplace.skill.read",
     # Desktop/web IA parity (spec 2026-09-15): proxies of GET /api/chat/
     # suggestions, GET /api/me and the Library routes -- same posture as the
     # route each one forwards to.

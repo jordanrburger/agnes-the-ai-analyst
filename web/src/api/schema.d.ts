@@ -35721,6 +35721,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/marketplace/skill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Skill
+         * @description Return one skill's full SKILL.md body (frontmatter stripped) with its sha256 ``content_hash``.
+         *
+         *     The skill is resolved by its directory name among the plugins the caller may
+         *     read, with the same access rules as ``GET /api/v2/marketplace/skills``. A
+         *     skill that does not exist or is not readable answers the same 404; a name
+         *     readable in more than one plugin answers 409 ``ambiguous`` with the
+         *     candidates, so the caller can pass ``plugin`` and ``marketplace``. Only
+         *     available while the ``mcp_skill_read`` switch is on.
+         */
+        get: operations["read_skill_api_v2_marketplace_skill_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/marketplace/skills": {
         parameters: {
             query?: never;
@@ -77050,6 +77077,27 @@ export interface components {
              * @description For an update: whether the existing skill is in a curated marketplace or the Store.
              */
             source?: ("marketplace" | "store") | null;
+        };
+        /** SkillReadResponse */
+        SkillReadResponse: {
+            /** Body */
+            body: string;
+            /** Content Hash */
+            content_hash: string;
+            /** Description */
+            description?: string | null;
+            /** Invocation */
+            invocation?: string | null;
+            /** Marketplace Id */
+            marketplace_id: string;
+            /** Name */
+            name: string;
+            /** Plugin Name */
+            plugin_name: string;
+            /** Skill Name */
+            skill_name: string;
+            /** Total Chars */
+            total_chars: number;
         };
         /** SkillUsageRow */
         SkillUsageRow: {
@@ -163273,6 +163321,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_skill_api_v2_marketplace_skill_get: {
+        parameters: {
+            query: {
+                /** @description Skill directory name, as `skill_name` in the skills listing. */
+                name: string;
+                /** @description Plugin name; omitted means any plugin. */
+                plugin?: string | null;
+                /** @description Marketplace id; omitted means any marketplace. */
+                marketplace?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillReadResponse"];
                 };
             };
             /** @description Not authenticated */
