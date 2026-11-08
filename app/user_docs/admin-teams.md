@@ -1,0 +1,58 @@
+---
+title: "Admin guide: setting up the Microsoft Teams bot"
+summary: What to create in your Microsoft tenant for the Teams bot, and where to enter its app ID, tenant ID, app type and app password in {{ brand }}.
+section: For admins
+order: 30
+audience: admin
+requires: teams_bot
+---
+
+The Teams bot lets people chat with {{ brand }} in a 1:1 conversation in
+Microsoft Teams. It is still being built: today you can prepare it, but it
+does not answer in Teams yet.
+
+Every {{ brand }} instance uses its own bot, registered in your own Microsoft
+tenant. Nothing is shared with other instances.
+
+## What to create in Azure
+
+In the Azure portal, someone who can create app registrations in your
+Microsoft Entra tenant creates:
+
+1. **An app registration**, single tenant unless people from other tenants
+   must reach the bot. No Microsoft Graph permissions are needed. Create a
+   client secret for it and copy the value right away; it is shown only once.
+2. **An Azure Bot** that uses this app registration (the same single or multi
+   tenant type), with the **Microsoft Teams** channel turned on. Its
+   **messaging endpoint** is the address the Teams card in {{ brand }} shows,
+   ending in `/api/teams/messages`.
+
+Microsoft must be able to reach that address from the internet. When
+{{ brand }} runs on your own servers without a public address, publish only
+that one path, for example through your reverse proxy; every request on it is
+checked for Microsoft's signature.
+
+## What to enter in {{ brand }}
+
+Open [Instance settings](/admin/server-config/integrations):
+
+- **Teams app ID**: the app registration's Application (client) ID.
+- **Teams tenant ID**: the Directory (tenant) ID.
+- **Teams app type**: single tenant or multi tenant, the same as the app
+  registration.
+- **App password**, on the **Microsoft Teams bot** card: the client secret.
+  It is kept only in the vault and never shown again.
+
+The card also has **Copy messaging endpoint**. Changes apply without a
+restart. The same is available as `agnes admin teams-secret status`, `set`
+and `clear`.
+
+## How people link their Teams account
+
+The bot will answer only people who linked their Teams account to their
+{{ brand }} account. Once the bot answers in Teams, someone who writes to it
+for the first time gets a link that works once and for 10 minutes; they open
+it while signed in to {{ brand }}, check that the Teams account shown is
+theirs and confirm. Each
+{{ brand }} account has one linked Teams account; linking again replaces it.
+Linking needs the Postgres database.

@@ -195,7 +195,7 @@ describe('/admin/improvement/health', () => {
       { isAdmin: true, memoryReview: { curator: true, metric_owner: false, five_tabs: true } },
     )
     await waitFor(() => expect(router.state.location.pathname).toBe('/admin/improvement/health'))
-    expect(router.state.location.search).toMatchObject({ days: 30 })
+    expect(router.state.matches.at(-1)?.search).toMatchObject({ days: 30 })
     expect(router.state.location.hash).toBe('helping')
   })
 })

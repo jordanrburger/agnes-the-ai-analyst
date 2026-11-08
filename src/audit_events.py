@@ -106,6 +106,10 @@ CATALOG: dict[str, AuditEvent] = {
         "A sign-in from another tenant of the bound SSO provider was refused; an admin relinks the identity.",
     ),
     "slack.bind": AuditEvent("slack.bind", "auth", "A Slack account was bound to an Agnes user."),
+    "teams.bind": AuditEvent("teams.bind", "auth", "A Microsoft Teams account was linked to an Agnes user."),
+    "teams.bind_code.read": AuditEvent(
+        "teams.bind_code.read", "read", "The Teams account a Teams binding link would link was looked up."
+    ),
     # -- read: catalog/query/data-access/downloads/observability-self-read -
     "activity.read": AuditEvent("activity.read", "read", "The Activity Center timeline/facets/KPIs were read."),
     "admin.user_activity_read": AuditEvent(
@@ -900,6 +904,15 @@ CATALOG: dict[str, AuditEvent] = {
         "A voice-call secret (Gemini API key or Twilio credential) was cleared from the vault.",
     ),
     "voice.secret.read": AuditEvent("voice.secret.read", "read", "The voice-call secrets' presence status was read."),
+    "teams.secret.set": AuditEvent(
+        "teams.secret.set", "mutation", "The Microsoft Teams app password was set/rotated in the vault."
+    ),
+    "teams.secret.clear": AuditEvent(
+        "teams.secret.clear", "mutation", "The Microsoft Teams app password was cleared from the vault."
+    ),
+    "teams.secret.read": AuditEvent(
+        "teams.secret.read", "read", "The Microsoft Teams bot secrets' presence and settings status was read."
+    ),
     "search.api_key.set": AuditEvent(
         "search.api_key.set", "mutation", "The API key sent to the search models was set/rotated in the vault."
     ),
@@ -1067,6 +1080,9 @@ CATALOG: dict[str, AuditEvent] = {
         "marketplace.bundle_download",
         "read",
         "The aggregated marketplace zip (or a single-plugin repackage) was downloaded.",
+    ),
+    "marketplace.skill.read": AuditEvent(
+        "marketplace.skill.read", "read", "One marketplace skill's full instructions were read."
     ),
     "marketplace.git_fetch": AuditEvent(
         "marketplace.git_fetch", "read", "The per-user marketplace bare repo was fetched over git smart-HTTP."

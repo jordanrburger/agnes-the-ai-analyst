@@ -44,6 +44,7 @@ work — that is worse than not having the flag.
 | `agnes artifact agent-access list` | Agent content grants are server app-state; output labels server origin. |
 | `agnes chat sessions` | conversations are server app-state, never pulled locally; output ends with `source: server`. |
 | `agnes library list` | Library rows are grants, stack membership and registry state — server app-state, never pulled locally. |
+| `agnes marketplace skill read` | a skill is read from the marketplace clones on the server under the caller's access, never from a local copy; the instructions go to stdout and `source: server` with the plugin goes to stderr. |
 | `agnes app labels` | the caller's private labels on apps are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes artifact list` | artifacts, their readership and the caller's tags are server app-state, never pulled locally; output ends with `source: server`. |
 | `agnes artifact knowledge` | the bundle is assembled on the server from an artifact's versions, decisions, comments and links, all server app-state never pulled locally; text output ends with `source: server`. |
@@ -56,6 +57,7 @@ work — that is worse than not having the flag.
 | `agnes chat conversations` | agent conversations, their topics and read marks are per-user server app-state, never pulled locally; output ends with `source: server`. |
 | `agnes chat conversation [show] <agent>` | your one conversation with an agent is per-user server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes wallet discover` | the x402 discovery catalog is mirrored into server app-state on a schedule and searched there, never pulled locally; output names the server searched and the snapshot's refresh time, warns on stderr when the snapshot is stale, and ends with `source: server`. |
+| `agnes admin teams-secret status` | whether the Teams app password is stored and which Teams settings are filled are server state (the vault and `instance.yaml`), never pulled locally; text output ends with `source: server`. |
 | `agnes admin wallet catalog status\|refresh` | the catalog copy and its sync state are server app-state and the refresh is a server job; `status` ends with `source: server`. |
 | `agnes admin memory questions show` | open knowledge questions, their history and their paraphrase groups are corporate memory app-state on the server, never pulled locally; text output ends with `source: server`. |
 | `agnes admin kai e2b-key status` | the key's presence lives in the server's secrets vault and the domain in its config overlay, never pulled locally; output ends with `source: server`. |

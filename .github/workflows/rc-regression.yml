@@ -733,8 +733,8 @@ jobs:
           fi
 
   rerun:
-    name: S4 rerun ${{ matrix.instance }}
-    needs: [align, suite, suite-exclusive]
+    name: S4 rerun ${{ matrix.instance }} ${{ matrix.shard.shard }}
+    needs: [readiness, align, suite, suite-exclusive]
     if: ${{ !cancelled() && needs.align.outputs.aligned == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 270
@@ -744,11 +744,13 @@ jobs:
       fail-fast: false
       matrix:
         instance: [candidate, baseline]
+        shard: ${{ fromJSON(needs.readiness.outputs.shards) }}
     env:
       INSTANCE: ${{ matrix.instance }}
-      RESULT_DIR: rc-out/s4/rerun/${{ matrix.instance }}
+      SHARD: ${{ matrix.shard.shard }}
+      RESULT_DIR: rc-out/s4/rerun/${{ matrix.instance }}/${{ matrix.shard.shard }}
       AGNES_RC_URL: ${{ matrix.instance == 'candidate' && vars.RC_QA_URL || vars.RC_BASELINE_URL }}
-      AGNES_RC_RUN_ID: gh-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.instance == 'candidate' && 'cand' || 'base' }}-rerun
+      AGNES_RC_RUN_ID: gh-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.instance == 'candidate' && 'cand' || 'base' }}-rerun${{ matrix.shard.shard }}
     steps:
       - name: Check out the workflow's scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -764,20 +766,22 @@ jobs:
           set -euo pipefail
           mkdir -p "${RESULT_DIR}"
           python3 scripts/rc/require_config.py --https-var RC_INSTANCE_URL --secret RC_INSTANCE_ADMIN_PAT \
-            --purpose "the ${INSTANCE} re-run"
-
-      - name: Check out the candidate's tests
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.candidate_commit }}
-          path: candidate
-          persist-credentials: false
+            --purpose "the ${INSTANCE} ${SHARD} re-run"
 
       - name: Download the candidate's shard results
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: rc-regression-s3-candidate-*
+          pattern: rc-regression-s3-candidate-${{ matrix.shard.shard }}
+          merge-multiple: true
+          path: shard-results
+
+      - name: Download the baseline's shard results
+        if: matrix.instance == 'baseline'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: rc-regression-s3-baseline-${{ matrix.shard.shard }}
           merge-multiple: true
           path: shard-results
 
@@ -786,27 +790,48 @@ jobs:
         with:
           python-version: "3.13"
 
+      - name: Install PyYAML
+        run: python -m pip install "pyyaml==${RC_PYYAML_VERSION}"
+
+      - name: List the failures of the candidate in this shard
+        id: failed
+        run: |
+          set -euo pipefail
+          report="shard-results/s3/candidate/${SHARD}/junit.xml"
+          baseline_report="shard-results/s3/baseline/${SHARD}/junit.xml"
+          : > failed-nodes.txt
+          : > settled-nodes.txt
+          if [ -f "${report}" ]; then
+            python3 scripts/rc/junit_tools.py failed "${report}" > failed-nodes.txt
+          fi
+          if [ "${INSTANCE}" = "baseline" ] && [ -f "${baseline_report}" ]; then
+            python3 scripts/rc/junit_tools.py baseline-failed "${baseline_report}" > settled-nodes.txt
+          fi
+          grep -vxFf settled-nodes.txt failed-nodes.txt > rerun-nodes.txt || [ "$?" -eq 1 ]
+          mv rerun-nodes.txt failed-nodes.txt
+          {
+            echo "count=$(wc -l < failed-nodes.txt | tr -d ' ')"
+            echo "has_ui=$(grep -c '^tests/remote/ui/' failed-nodes.txt || true)"
+            echo "has_codex=$(grep -c '^tests/remote/codex/' failed-nodes.txt || true)"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Check out the candidate's tests
+        if: steps.failed.outputs.count != '0'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.candidate_commit }}
+          path: candidate
+          persist-credentials: false
+
       - name: Install uv
+        if: steps.failed.outputs.count != '0'
         uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
 
       - name: Install the suite from the candidate's lock
         id: install
+        if: steps.failed.outputs.count != '0'
         working-directory: candidate
         run: scripts/ci/install-from-lock.sh dev server
-
-      - name: List the failures of the candidate
-        id: failed
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          reports=(shard-results/s3/candidate/*/junit.xml)
-          : > failed-nodes.txt
-          if [ "${#reports[@]}" -gt 0 ]; then
-            python3 scripts/rc/junit_tools.py failed "${reports[@]}" > failed-nodes.txt
-          fi
-          echo "count=$(wc -l < failed-nodes.txt | tr -d ' ')" >> "${GITHUB_OUTPUT}"
-          echo "has_ui=$(grep -c '^tests/remote/ui/' failed-nodes.txt || true)" >> "${GITHUB_OUTPUT}"
-          echo "has_codex=$(grep -c '^tests/remote/codex/' failed-nodes.txt || true)" >> "${GITHUB_OUTPUT}"
 
       - name: Install the browsers
         if: steps.failed.outputs.has_ui != '0'
@@ -830,6 +855,7 @@ jobs:
         timeout-minutes: ${{ fromJSON(env.RC_TEST_TIMEOUT_MINUTES) }}
         working-directory: candidate
         env:
+          AGNES_RC_RUN_ID: ${{ env.AGNES_RC_RUN_ID }}1
           AGNES_RC_TOKEN: ${{ matrix.instance == 'candidate' && secrets.RC_QA_ADMIN_PAT || secrets.RC_BASELINE_ADMIN_PAT }}
           AGNES_RC_LLM: ${{ env.RC_LLM }}
           AGNES_RC_VOLUME: ${{ env.RC_VOLUME }}
@@ -845,22 +871,32 @@ jobs:
 
       - name: Run the failures, second pass
         id: pass2
-        if: steps.pass1.outputs.exit == '0' || steps.pass1.outputs.exit == '1'
+        if: steps.pass1.outcome == 'success' && (steps.pass1.outputs.exit == '0' || steps.pass1.outputs.exit == '1')
         continue-on-error: true
         timeout-minutes: ${{ fromJSON(env.RC_TEST_TIMEOUT_MINUTES) }}
         working-directory: candidate
         env:
+          AGNES_RC_RUN_ID: ${{ env.AGNES_RC_RUN_ID }}2
           AGNES_RC_TOKEN: ${{ matrix.instance == 'candidate' && secrets.RC_QA_ADMIN_PAT || secrets.RC_BASELINE_ADMIN_PAT }}
           AGNES_RC_LLM: ${{ env.RC_LLM }}
           AGNES_RC_VOLUME: ${{ env.RC_VOLUME }}
           AGNES_RC_UI_BROWSERS: ${{ env.RC_UI_BROWSERS }}
         run: |
           set -uo pipefail
-          mapfile -t ids < "${GITHUB_WORKSPACE}/failed-nodes.txt"
-          mkdir -p "${GITHUB_WORKSPACE}/passes"
+          settled_outcome=passed
+          if [ "${INSTANCE}" = "baseline" ]; then
+            settled_outcome=failed
+          fi
+          python "${GITHUB_WORKSPACE}/scripts/rc/junit_tools.py" with-outcome --outcome "${settled_outcome}" \
+            "${GITHUB_WORKSPACE}/passes/pass-1.xml" > "${GITHUB_WORKSPACE}/pass-1-settled.txt" || exit 1
+          grep -vxFf "${GITHUB_WORKSPACE}/pass-1-settled.txt" "${GITHUB_WORKSPACE}/failed-nodes.txt" \
+            > "${GITHUB_WORKSPACE}/pass-2-nodes.txt" || [ "$?" -eq 1 ]
+          mapfile -t ids < "${GITHUB_WORKSPACE}/pass-2-nodes.txt"
           code=0
-          pytest "${ids[@]}" -m "" -p no:cacheprovider \
-            --junitxml="${GITHUB_WORKSPACE}/passes/pass-2.xml" || code=$?
+          if [ "${#ids[@]}" -gt 0 ]; then
+            pytest "${ids[@]}" -m "" -p no:cacheprovider \
+              --junitxml="${GITHUB_WORKSPACE}/passes/pass-2.xml" || code=$?
+          fi
           echo "exit=${code}" >> "${GITHUB_OUTPUT}"
 
       - name: Merge the two passes
@@ -875,12 +911,16 @@ jobs:
           if [[ "${PASS1}" =~ ^[01]$ && "${PASS2}" =~ ^[01]$ ]]; then
             finished=1
             mkdir -p "${RESULT_DIR}"
-            python3 scripts/rc/junit_tools.py merge --out "${RESULT_DIR}/junit.xml" passes/pass-1.xml passes/pass-2.xml
+            passes=(passes/pass-1.xml)
+            if [ -f passes/pass-2.xml ]; then
+              passes+=(passes/pass-2.xml)
+            fi
+            python3 scripts/rc/junit_tools.py merge --out "${RESULT_DIR}/junit.xml" "${passes[@]}"
           fi
           echo "finished=${finished}" >> "${GITHUB_OUTPUT}"
 
       - name: Remove what the re-run left on the instance
-        if: always() && steps.config.outcome == 'success'
+        if: always() && steps.config.outcome == 'success' && steps.failed.outputs.count != '0'
         continue-on-error: true
         timeout-minutes: ${{ fromJSON(env.RC_PURGE_TIMEOUT_MINUTES) }}
         working-directory: candidate
@@ -888,7 +928,11 @@ jobs:
           AGNES_RC_TOKEN: ${{ matrix.instance == 'candidate' && secrets.RC_QA_ADMIN_PAT || secrets.RC_BASELINE_ADMIN_PAT }}
         run: |
           set -euo pipefail
-          python -m tests.remote._purge || { echo "::warning::the purge left objects of ${AGNES_RC_RUN_ID} on the instance"; exit 1; }
+          left=0
+          for pass in 1 2; do
+            AGNES_RC_RUN_ID="${AGNES_RC_RUN_ID}${pass}" python -m tests.remote._purge || { echo "::warning::the purge left objects of ${AGNES_RC_RUN_ID}${pass} on the instance"; left=1; }
+          done
+          exit "${left}"
 
       - name: Redact the report and delete it when it cannot be cleared
         id: scan
@@ -915,13 +959,13 @@ jobs:
           SCAN: ${{ steps.scan.outputs.status }}
         run: |
           set -euo pipefail
-          echo "S4 rerun on ${INSTANCE}: ${COUNT:-0} failure(s) of the candidate re-run twice, report ${SCAN}" >> "${GITHUB_STEP_SUMMARY}"
+          echo "S4 rerun on ${INSTANCE} ${SHARD}: ${COUNT:-0} failure(s) of the candidate left to re-run (up to twice, skipping outcomes already settled), report ${SCAN}" >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Keep the re-run results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: rc-regression-s4-${{ matrix.instance }}
+          name: rc-regression-s4-${{ matrix.instance }}-${{ matrix.shard.shard }}
           path: rc-out
           retention-days: ${{ env.RC_ARTIFACT_RETENTION_DAYS }}
           if-no-files-found: ignore
@@ -935,13 +979,264 @@ jobs:
         run: |
           set -euo pipefail
           if [ "${COUNT:-0}" != "0" ] && [ "${FINISHED:-0}" != "1" ]; then
-            echo "::error::the ${INSTANCE} re-run did not finish; the semaphore reports no verdict"
+            echo "::error::the ${INSTANCE} ${SHARD} re-run did not finish; the semaphore reports no verdict"
+            exit 1
+          fi
+
+  rerun-exclusive:
+    name: S4 rerun exclusive ${{ matrix.instance }} ${{ matrix.shard.shard }}
+    needs: [readiness, align, suite, suite-exclusive, rerun]
+    if: ${{ !cancelled() && needs.align.outputs.aligned == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 270
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        instance: [candidate, baseline]
+        shard: ${{ fromJSON(needs.readiness.outputs.exclusive) }}
+    env:
+      INSTANCE: ${{ matrix.instance }}
+      SHARD: ${{ matrix.shard.shard }}
+      RESULT_DIR: rc-out/s4/rerun/${{ matrix.instance }}/${{ matrix.shard.shard }}
+      AGNES_RC_URL: ${{ matrix.instance == 'candidate' && vars.RC_QA_URL || vars.RC_BASELINE_URL }}
+      AGNES_RC_RUN_ID: gh-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.instance == 'candidate' && 'cand' || 'base' }}-rerun${{ matrix.shard.shard }}
+    steps:
+      - name: Check out the workflow's scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Refuse missing configuration
+        id: config
+        env:
+          RC_INSTANCE_URL: ${{ matrix.instance == 'candidate' && vars.RC_QA_URL || vars.RC_BASELINE_URL }}
+          RC_INSTANCE_ADMIN_PAT: ${{ matrix.instance == 'candidate' && secrets.RC_QA_ADMIN_PAT || secrets.RC_BASELINE_ADMIN_PAT }}
+        run: |
+          set -euo pipefail
+          mkdir -p "${RESULT_DIR}"
+          python3 scripts/rc/require_config.py --https-var RC_INSTANCE_URL --secret RC_INSTANCE_ADMIN_PAT \
+            --purpose "the ${INSTANCE} ${SHARD} re-run"
+
+      - name: Download the candidate's shard results
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: rc-regression-s3-candidate-${{ matrix.shard.shard }}
+          merge-multiple: true
+          path: shard-results
+
+      - name: Download the baseline's shard results
+        if: matrix.instance == 'baseline'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: rc-regression-s3-baseline-${{ matrix.shard.shard }}
+          merge-multiple: true
+          path: shard-results
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install PyYAML
+        run: python -m pip install "pyyaml==${RC_PYYAML_VERSION}"
+
+      - name: List the failures of the candidate in this shard
+        id: failed
+        run: |
+          set -euo pipefail
+          report="shard-results/s3/candidate/${SHARD}/junit.xml"
+          baseline_report="shard-results/s3/baseline/${SHARD}/junit.xml"
+          : > failed-nodes.txt
+          : > settled-nodes.txt
+          if [ -f "${report}" ]; then
+            python3 scripts/rc/junit_tools.py failed "${report}" > failed-nodes.txt
+          fi
+          if [ "${INSTANCE}" = "baseline" ] && [ -f "${baseline_report}" ]; then
+            python3 scripts/rc/junit_tools.py baseline-failed "${baseline_report}" > settled-nodes.txt
+          fi
+          grep -vxFf settled-nodes.txt failed-nodes.txt > rerun-nodes.txt || [ "$?" -eq 1 ]
+          mv rerun-nodes.txt failed-nodes.txt
+          {
+            echo "count=$(wc -l < failed-nodes.txt | tr -d ' ')"
+            echo "has_ui=$(grep -c '^tests/remote/ui/' failed-nodes.txt || true)"
+            echo "has_codex=$(grep -c '^tests/remote/codex/' failed-nodes.txt || true)"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Check out the candidate's tests
+        if: steps.failed.outputs.count != '0'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.candidate_commit }}
+          path: candidate
+          persist-credentials: false
+
+      - name: Install uv
+        if: steps.failed.outputs.count != '0'
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+
+      - name: Install the suite from the candidate's lock
+        id: install
+        if: steps.failed.outputs.count != '0'
+        working-directory: candidate
+        run: scripts/ci/install-from-lock.sh dev server
+
+      - name: Install the browsers
+        if: steps.failed.outputs.has_ui != '0'
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC2046
+          python -m playwright install --with-deps $(tr ',' ' ' <<< "${RC_UI_BROWSERS}")
+
+      - name: Install the Codex CLI
+        if: steps.failed.outputs.has_codex != '0'
+        run: |
+          set -euo pipefail
+          npm install --prefix "${RUNNER_TEMP}/codex" "@openai/codex@${RC_CODEX_VERSION}"
+          echo "${RUNNER_TEMP}/codex/node_modules/.bin" >> "${GITHUB_PATH}"
+
+      - name: Run the failures, first pass
+        id: pass1
+        if: steps.failed.outputs.count != '0'
+        continue-on-error: true
+        timeout-minutes: ${{ fromJSON(env.RC_TEST_TIMEOUT_MINUTES) }}
+        working-directory: candidate
+        env:
+          AGNES_RC_RUN_ID: ${{ env.AGNES_RC_RUN_ID }}1
+          AGNES_RC_TOKEN: ${{ matrix.instance == 'candidate' && secrets.RC_QA_ADMIN_PAT || secrets.RC_BASELINE_ADMIN_PAT }}
+          AGNES_RC_LLM: ${{ env.RC_LLM }}
+          AGNES_RC_VOLUME: ${{ env.RC_VOLUME }}
+          AGNES_RC_UI_BROWSERS: ${{ env.RC_UI_BROWSERS }}
+        run: |
+          set -uo pipefail
+          mapfile -t ids < "${GITHUB_WORKSPACE}/failed-nodes.txt"
+          mkdir -p "${GITHUB_WORKSPACE}/passes"
+          code=0
+          pytest "${ids[@]}" -m "" -p no:cacheprovider \
+            --junitxml="${GITHUB_WORKSPACE}/passes/pass-1.xml" || code=$?
+          echo "exit=${code}" >> "${GITHUB_OUTPUT}"
+
+      - name: Run the failures, second pass
+        id: pass2
+        if: steps.pass1.outcome == 'success' && (steps.pass1.outputs.exit == '0' || steps.pass1.outputs.exit == '1')
+        continue-on-error: true
+        timeout-minutes: ${{ fromJSON(env.RC_TEST_TIMEOUT_MINUTES) }}
+        working-directory: candidate
+        env:
+          AGNES_RC_RUN_ID: ${{ env.AGNES_RC_RUN_ID }}2
+          AGNES_RC_TOKEN: ${{ matrix.instance == 'candidate' && secrets.RC_QA_ADMIN_PAT || secrets.RC_BASELINE_ADMIN_PAT }}
+          AGNES_RC_LLM: ${{ env.RC_LLM }}
+          AGNES_RC_VOLUME: ${{ env.RC_VOLUME }}
+          AGNES_RC_UI_BROWSERS: ${{ env.RC_UI_BROWSERS }}
+        run: |
+          set -uo pipefail
+          settled_outcome=passed
+          if [ "${INSTANCE}" = "baseline" ]; then
+            settled_outcome=failed
+          fi
+          python "${GITHUB_WORKSPACE}/scripts/rc/junit_tools.py" with-outcome --outcome "${settled_outcome}" \
+            "${GITHUB_WORKSPACE}/passes/pass-1.xml" > "${GITHUB_WORKSPACE}/pass-1-settled.txt" || exit 1
+          grep -vxFf "${GITHUB_WORKSPACE}/pass-1-settled.txt" "${GITHUB_WORKSPACE}/failed-nodes.txt" \
+            > "${GITHUB_WORKSPACE}/pass-2-nodes.txt" || [ "$?" -eq 1 ]
+          mapfile -t ids < "${GITHUB_WORKSPACE}/pass-2-nodes.txt"
+          code=0
+          if [ "${#ids[@]}" -gt 0 ]; then
+            pytest "${ids[@]}" -m "" -p no:cacheprovider \
+              --junitxml="${GITHUB_WORKSPACE}/passes/pass-2.xml" || code=$?
+          fi
+          echo "exit=${code}" >> "${GITHUB_OUTPUT}"
+
+      - name: Merge the two passes
+        id: pytest
+        if: always() && steps.failed.outputs.count != '0'
+        env:
+          PASS1: ${{ steps.pass1.outputs.exit }}
+          PASS2: ${{ steps.pass2.outputs.exit }}
+        run: |
+          set -euo pipefail
+          finished=0
+          if [[ "${PASS1}" =~ ^[01]$ && "${PASS2}" =~ ^[01]$ ]]; then
+            finished=1
+            mkdir -p "${RESULT_DIR}"
+            passes=(passes/pass-1.xml)
+            if [ -f passes/pass-2.xml ]; then
+              passes+=(passes/pass-2.xml)
+            fi
+            python3 scripts/rc/junit_tools.py merge --out "${RESULT_DIR}/junit.xml" "${passes[@]}"
+          fi
+          echo "finished=${finished}" >> "${GITHUB_OUTPUT}"
+
+      - name: Remove what the re-run left on the instance
+        if: always() && steps.config.outcome == 'success' && steps.failed.outputs.count != '0'
+        continue-on-error: true
+        timeout-minutes: ${{ fromJSON(env.RC_PURGE_TIMEOUT_MINUTES) }}
+        working-directory: candidate
+        env:
+          AGNES_RC_TOKEN: ${{ matrix.instance == 'candidate' && secrets.RC_QA_ADMIN_PAT || secrets.RC_BASELINE_ADMIN_PAT }}
+        run: |
+          set -euo pipefail
+          left=0
+          for pass in 1 2; do
+            AGNES_RC_RUN_ID="${AGNES_RC_RUN_ID}${pass}" python -m tests.remote._purge || { echo "::warning::the purge left objects of ${AGNES_RC_RUN_ID}${pass} on the instance"; left=1; }
+          done
+          exit "${left}"
+
+      - name: Redact the report and delete it when it cannot be cleared
+        id: scan
+        if: always()
+        run: |
+          set -uo pipefail
+          report="${RESULT_DIR}/junit.xml"
+          if [ ! -f "${report}" ]; then
+            echo "status=missing" >> "${GITHUB_OUTPUT}"
+          elif python3 scripts/rc/scan_secrets.py "${report}"; then
+            echo "status=clean" >> "${GITHUB_OUTPUT}"
+          elif python3 scripts/rc/scan_secrets.py --redact-in-place "${report}"; then
+            echo "status=redacted" >> "${GITHUB_OUTPUT}"
+          else
+            echo "::error::junit.xml could not be cleared by the secret scanner; it is deleted and not uploaded"
+            rm -f "${report}"
+            echo "status=leaked" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Record the re-run
+        if: always()
+        env:
+          COUNT: ${{ steps.failed.outputs.count }}
+          SCAN: ${{ steps.scan.outputs.status }}
+        run: |
+          set -euo pipefail
+          echo "S4 rerun on ${INSTANCE} ${SHARD}: ${COUNT:-0} failure(s) of the candidate left to re-run (up to twice, skipping outcomes already settled), report ${SCAN}" >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Keep the re-run results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rc-regression-s4-${{ matrix.instance }}-${{ matrix.shard.shard }}
+          path: rc-out
+          retention-days: ${{ env.RC_ARTIFACT_RETENTION_DAYS }}
+          if-no-files-found: ignore
+          overwrite: true
+
+      - name: Fail the job when the re-run did not finish
+        if: always()
+        env:
+          COUNT: ${{ steps.failed.outputs.count }}
+          FINISHED: ${{ steps.pytest.outputs.finished }}
+        run: |
+          set -euo pipefail
+          if [ "${COUNT:-0}" != "0" ] && [ "${FINISHED:-0}" != "1" ]; then
+            echo "::error::the ${INSTANCE} ${SHARD} re-run did not finish; the semaphore reports no verdict"
             exit 1
           fi
 
   semaphore:
     name: S6 semaphore
-    needs: [readiness, align, suite, suite-exclusive, rerun]
+    needs: [readiness, align, suite, suite-exclusive, rerun, rerun-exclusive]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 15

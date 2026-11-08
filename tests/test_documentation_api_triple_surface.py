@@ -334,6 +334,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/admin/contributed-skills/{name}": ("admin skill delete", "delete_contributed_skill"),
     # Web chat slash-menu catalog (issue #780).
     "/api/chat/skills": ("chat skills", "chat_skills"),
+    "/api/v2/marketplace/skill": ("marketplace skill read", "skill_read"),
     # Chat empty-state "Suggested for you" starters (spec §5.4, desktop/web
     # IA parity task 6) — the same server-side selection
     # (app.chat.suggestions.build_suggestions) the web page now fetches.
@@ -2717,6 +2718,31 @@ _EXEMPT: dict[str, str] = {
     "/api/voice/twilio/pin": (
         "Twilio Gather callback that checks the caller's phone PIN for a PIN-protected "
         "agent - Twilio is the only caller, signed; no human or agent surface"
+    ),
+    "/api/teams/bind/preview": (
+        "read side of the Teams account linking for the browser page /teams/bind, "
+        "same browser-only flow and reason as /api/teams/bind"
+    ),
+    "/api/teams/bind": (
+        "Teams account linking for the browser page /teams/bind - the one-time code "
+        "reaches a person only in their Teams chat with the bot and is confirmed "
+        "while signed in to the browser, the same browser-only flow as "
+        "/api/slack/bind; a CLI or MCP surface would let a token holder link a "
+        "Teams account without the person seeing which account it is"
+    ),
+    "/api/admin/teams-secrets": (
+        "Microsoft Teams bot secret presence and settings status (never a value) - "
+        "CLI-reachable via `agnes admin teams-secret status`, deliberately never "
+        "MCP-exposed per the 'operator security-posture diagnostics' standing "
+        "exemption in CONTRIBUTING.md: it reports which credential the Teams bot "
+        "authenticates to Microsoft with is stored"
+    ),
+    "/api/admin/teams-secrets/{name}": (
+        "Microsoft Teams app password set/rotate/clear (write-only vault write) - "
+        "CLI-reachable via `agnes admin teams-secret set|clear`, deliberately never "
+        "MCP-exposed per the 'admin credential-provisioning writes' standing exemption "
+        "in CONTRIBUTING.md: an agent-invokable tool that stores the credential an "
+        "external provider authenticates with is a privilege-escalation seam"
     ),
     "/api/admin/voice-secrets": (
         "voice-call secrets presence (never a value) - CLI-reachable via "

@@ -56,7 +56,12 @@ from starlette.responses import Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.api.mcp.client_name_capture import McpClientNameCapture
-from app.api.mcp.foundation_tools import MCP_MAX_REQUEST_BODY_SIZE, SERVER_INSTRUCTIONS, register_foundation_tools
+from app.api.mcp.foundation_tools import (
+    MCP_MAX_REQUEST_BODY_SIZE,
+    SERVER_INSTRUCTIONS,
+    attach_server_instructions,
+    register_foundation_tools,
+)
 from app.auth.mcp_edge_identity import (
     MAX_ASSERTION_BYTES,
     EdgeAssertionError,
@@ -830,6 +835,7 @@ def _make_streamable_app() -> ASGIApp:
         auth=auth,
         auth_server_provider=provider,
     )
+    attach_server_instructions(mcp)
     surface_tool_failure_reasons(mcp)
 
     # ── tools ─────────────────────────────────────────────────────────────

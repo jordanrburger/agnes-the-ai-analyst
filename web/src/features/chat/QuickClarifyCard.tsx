@@ -133,7 +133,7 @@ export const QuickClarifyCard = ({
               onChange={write}
               onConfirm={advance}
             />
-            <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+            <div className="tw:sticky tw:bottom-0 tw:z-10 tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:bg-card tw:pb-1 tw:pt-2">
               <div className="tw:flex-1">
                 <KeyHints align="start" hints={clarifyHints(step.options.length, last)} />
               </div>

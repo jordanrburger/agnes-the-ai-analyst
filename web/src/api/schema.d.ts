@@ -12486,6 +12486,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/teams-secrets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Teams Secrets
+         * @description Presence of the Teams app password, which Teams settings are filled, and the messaging endpoint to give the Azure Bot. Never a value.
+         */
+        get: operations["list_teams_secrets_api_admin_teams_secrets_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/teams-secrets/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Teams Secret
+         * @description Store or rotate the Teams app password in the vault. Write-only; the next request uses it.
+         */
+        put: operations["set_teams_secret_api_admin_teams_secrets__name__put"];
+        post?: never;
+        /**
+         * Delete Teams Secret
+         * @description Clear the Teams app password from the vault. The bot stops answering until a new one is stored.
+         */
+        delete: operations["delete_teams_secret_api_admin_teams_secrets__name__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/telemetry/ask": {
         parameters: {
             query?: never;
@@ -29228,6 +29272,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/teams/bind": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bind Teams
+         * @description Link the Teams account that asked for this binding link to the signed-in Agnes account.
+         */
+        post: operations["bind_teams_api_teams_bind_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/teams/bind/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Teams Bind
+         * @description Show which Teams account a binding link from the Teams bot would link, without linking it.
+         */
+        post: operations["preview_teams_bind_api_teams_bind_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/telegram/status": {
         parameters: {
             query?: never;
@@ -35637,6 +35721,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/marketplace/skill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Skill
+         * @description Return one skill's full SKILL.md body (frontmatter stripped) with its sha256 ``content_hash``.
+         *
+         *     The skill is resolved by its directory name among the plugins the caller may
+         *     read, with the same access rules as ``GET /api/v2/marketplace/skills``. A
+         *     skill that does not exist or is not readable answers the same 404; a name
+         *     readable in more than one plugin answers 409 ``ambiguous`` with the
+         *     candidates, so the caller can pass ``plugin`` and ``marketplace``. Only
+         *     available while the ``mcp_skill_read`` switch is on.
+         */
+        get: operations["read_skill_api_v2_marketplace_skill_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/marketplace/skills": {
         parameters: {
             query?: never;
@@ -40978,6 +41089,11 @@ export interface components {
             /** Attention Reason */
             attention_reason?: string | null;
             /**
+             * Awaits
+             * @description What a running run waits for from the person in its conversation: an answer to its question or an OK for a tool. Null otherwise.
+             */
+            awaits?: ("answer" | "approval") | null;
+            /**
              * Can Cancel
              * @default false
              */
@@ -41134,6 +41250,11 @@ export interface components {
             asks_owner: boolean;
             /** Attention Reason */
             attention_reason?: string | null;
+            /**
+             * Awaits
+             * @description What a running run waits for from the person in its conversation: an answer to its question or an OK for a tool. Null otherwise.
+             */
+            awaits?: ("answer" | "approval") | null;
             /**
              * Can Cancel
              * @default false
@@ -41519,6 +41640,8 @@ export interface components {
             template_name?: string | null;
             /** Timezone */
             timezone?: string | null;
+            /** Token Budget Monthly */
+            token_budget_monthly?: number | null;
             /** Tone */
             tone?: string | null;
             /** Triggers */
@@ -72639,6 +72762,11 @@ export interface components {
             /** Attention Reason */
             attention_reason?: string | null;
             /**
+             * Awaits
+             * @description What a running run waits for from the person in its conversation: an answer to its question or an OK for a tool. Null otherwise.
+             */
+            awaits?: ("answer" | "approval") | null;
+            /**
              * Can Cancel
              * @default false
              */
@@ -76950,6 +77078,27 @@ export interface components {
              */
             source?: ("marketplace" | "store") | null;
         };
+        /** SkillReadResponse */
+        SkillReadResponse: {
+            /** Body */
+            body: string;
+            /** Content Hash */
+            content_hash: string;
+            /** Description */
+            description?: string | null;
+            /** Invocation */
+            invocation?: string | null;
+            /** Marketplace Id */
+            marketplace_id: string;
+            /** Name */
+            name: string;
+            /** Plugin Name */
+            plugin_name: string;
+            /** Skill Name */
+            skill_name: string;
+            /** Total Chars */
+            total_chars: number;
+        };
         /** SkillUsageRow */
         SkillUsageRow: {
             /** Author */
@@ -79787,6 +79936,72 @@ export interface components {
              * Format: date-time
              */
             until: string;
+        };
+        /** TeamsBindBody */
+        TeamsBindBody: {
+            /** Code */
+            code: string;
+        };
+        /**
+         * TeamsBindPreview
+         * @description The Teams account a binding link would link to the signed-in Agnes account.
+         */
+        TeamsBindPreview: {
+            /** Display Name */
+            display_name: string | null;
+        };
+        /**
+         * TeamsBindResult
+         * @description The Teams account now linked to the signed-in Agnes account.
+         */
+        TeamsBindResult: {
+            /** Display Name */
+            display_name: string | null;
+            /** Ok */
+            ok: boolean;
+        };
+        /** TeamsSecretBody */
+        TeamsSecretBody: {
+            /** Value */
+            value: string;
+        };
+        /**
+         * TeamsSecretStatus
+         * @description One Teams secret's presence. Never its value.
+         */
+        TeamsSecretStatus: {
+            /** Has Value */
+            has_value: boolean;
+            /** Name */
+            name: string;
+            /** Source */
+            source: string;
+            /** Usable */
+            usable: boolean;
+        };
+        /**
+         * TeamsSecretsStatus
+         * @description What `GET /api/admin/teams-secrets` answers.
+         */
+        TeamsSecretsStatus: {
+            /** App Type */
+            app_type: string;
+            /** Messaging Endpoint */
+            messaging_endpoint: string;
+            /** Secrets */
+            secrets: components["schemas"]["TeamsSecretStatus"][];
+            /** Settings */
+            settings: components["schemas"]["TeamsSettingStatus"][];
+        };
+        /**
+         * TeamsSettingStatus
+         * @description Whether one Teams setting is filled in `instance.yaml`.
+         */
+        TeamsSettingStatus: {
+            /** Name */
+            name: string;
+            /** Source */
+            source: string;
         };
         /** TelegramStatusResponse */
         TelegramStatusResponse: {
@@ -109853,6 +110068,147 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AdminTablesOverview"];
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_teams_secrets_api_admin_teams_secrets_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamsSecretsStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_teams_secret_api_admin_teams_secrets__name__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TeamsSecretBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamsSecretStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_teams_secret_api_admin_teams_secrets__name__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {
@@ -146241,6 +146597,104 @@ export interface operations {
             };
         };
     };
+    bind_teams_api_teams_bind_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TeamsBindBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamsBindResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_teams_bind_api_teams_bind_preview_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TeamsBindBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamsBindPreview"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     telegram_status_api_telegram_status_get: {
         parameters: {
             query?: never;
@@ -162867,6 +163321,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_skill_api_v2_marketplace_skill_get: {
+        parameters: {
+            query: {
+                /** @description Skill directory name, as `skill_name` in the skills listing. */
+                name: string;
+                /** @description Plugin name; omitted means any plugin. */
+                plugin?: string | null;
+                /** @description Marketplace id; omitted means any marketplace. */
+                marketplace?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillReadResponse"];
                 };
             };
             /** @description Not authenticated */

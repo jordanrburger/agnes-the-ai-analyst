@@ -401,6 +401,18 @@ const TOAST_LIBRARIES = [
   },
 ]
 
+const SEARCH_SERIALIZERS = {
+  name: '@tanstack/react-router',
+  importNames: [
+    'defaultParseSearch',
+    'defaultStringifySearch',
+    'parseSearchWith',
+    'stringifySearchWith',
+  ],
+  message:
+    'Search strings go through `parseSearch` / `stringifySearch` from web/src/searchParams, which keep a typed value such as ?q=2025 as text (TEAG-1469).',
+}
+
 const MARKDOWN_LIBRARY = {
   name: '@keboola/design',
   importNames: ['Markdown'],
@@ -438,7 +450,7 @@ export default defineConfig([
       '@typescript-eslint/no-restricted-imports': [
         'error',
         {
-          paths: [...TOAST_LIBRARIES, MARKDOWN_LIBRARY, ...MOTION_LIBRARIES],
+          paths: [...TOAST_LIBRARIES, MARKDOWN_LIBRARY, ...MOTION_LIBRARIES, SEARCH_SERIALIZERS],
         },
       ],
       'no-restricted-properties': [
@@ -469,7 +481,16 @@ export default defineConfig([
     rules: {
       '@typescript-eslint/no-restricted-imports': [
         'error',
-        { paths: [...TOAST_LIBRARIES, MARKDOWN_LIBRARY] },
+        { paths: [...TOAST_LIBRARIES, MARKDOWN_LIBRARY, SEARCH_SERIALIZERS] },
+      ],
+    },
+  },
+  {
+    files: ['src/searchParams.ts'],
+    rules: {
+      '@typescript-eslint/no-restricted-imports': [
+        'error',
+        { paths: [...TOAST_LIBRARIES, MARKDOWN_LIBRARY, ...MOTION_LIBRARIES] },
       ],
     },
   },
@@ -478,7 +499,7 @@ export default defineConfig([
     rules: {
       '@typescript-eslint/no-restricted-imports': [
         'error',
-        { paths: [MARKDOWN_LIBRARY, ...MOTION_LIBRARIES] },
+        { paths: [MARKDOWN_LIBRARY, ...MOTION_LIBRARIES, SEARCH_SERIALIZERS] },
       ],
     },
   },
@@ -487,7 +508,7 @@ export default defineConfig([
     rules: {
       '@typescript-eslint/no-restricted-imports': [
         'error',
-        { paths: [...TOAST_LIBRARIES, ...MOTION_LIBRARIES] },
+        { paths: [...TOAST_LIBRARIES, ...MOTION_LIBRARIES, SEARCH_SERIALIZERS] },
       ],
     },
   },

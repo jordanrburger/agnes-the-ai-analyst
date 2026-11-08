@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import functools
 import logging
 import math
 from pathlib import Path
 from xml.sax.saxutils import escape
+
+from PIL import ImageFont
 
 from app.chat.reply_cards import Chart
 
@@ -33,11 +36,12 @@ HBAR_MAX_ROWS = 20
 LINE_MAX_SERIES = len(SERIES)
 LINE_MAX_POINTS = 120
 SMOOTH_MAX_POINTS = 12
+AXIS_LABEL_GAP = 16
 PIE_MAX_SLICES = len(SLICES)
 LABEL_MAX_CHARS = 26
 TITLE_MAX_CHARS = 60
 SUBTITLE_MAX_CHARS = 40
-CHAR_WIDTH = 0.52
+CHAR_WIDTH = 0.6
 
 
 def _clip(text: str, limit: int) -> str:
@@ -45,8 +49,20 @@ def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
-def _text_width(text: str, size: float) -> float:
-    return len(text) * size * CHAR_WIDTH
+@functools.lru_cache(maxsize=16)
+def _font(size: float, bold: bool) -> ImageFont.FreeTypeFont | None:
+    try:
+        return ImageFont.truetype(str(FONT_FILES[1 if bold else 0]), size)
+    except OSError:
+        logger.warning("chart font not loadable; estimating text widths", exc_info=True)
+        return None
+
+
+def _text_width(text: str, size: float, *, bold: bool = False) -> float:
+    font = _font(size, bold)
+    if font is None:
+        return len(text) * size * CHAR_WIDTH
+    return float(font.getlength(text))
 
 
 def compact_number(value: float, precision: int = 3) -> str:
@@ -145,6 +161,22 @@ def _smooth_path(xs: list[float], ys: list[float]) -> str:
     return " ".join(parts)
 
 
+def _axis_label_boxes(xs: list[float], labels: list[str], recent_from: int) -> list[tuple[float | None, float, float]]:
+    boxes: list[tuple[float, float]] = []
+    for i, (x, label) in enumerate(zip(xs, labels)):
+        width = _text_width(label, 16, bold=i >= recent_from)
+        start = min(max(x - width / 2, PAD), WIDTH - PAD - width)
+        boxes.append((start, start + width))
+    last = len(boxes) - 1
+    chosen = [last]
+    for i in range(last):
+        start, end = boxes[i]
+        if all(end + AXIS_LABEL_GAP <= boxes[j][0] or boxes[j][1] + AXIS_LABEL_GAP <= start for j in chosen):
+            chosen.append(i)
+    keep = set(chosen)
+    return [(xs[i] if i in keep else None, boxes[i][0], boxes[i][1]) for i in range(len(boxes))]
+
+
 def _line_svg(chart: Chart) -> str | None:
     points = len(chart.categories)
     if not chart.series or len(chart.series) > LINE_MAX_SERIES or points < 2 or points > LINE_MAX_POINTS:
@@ -162,7 +194,10 @@ def _line_svg(chart: Chart) -> str | None:
     high += span * 0.15
     if not filled:
         low -= span * 0.15
-    ticks = [high - k * (high - low) / 3 for k in range(4)]
+        if min(every) >= 0:
+            low = max(low, 0.0)
+    ticks = [low + (3 - k) * (high - low) / 3 for k in range(4)]
+    ticks = [0.0 if abs(t) < (high - low) * 1e-9 else t for t in ticks]
     tick_text = tick_labels(ticks)
     left = PAD + max(_text_width(t, 13) for t in tick_text) + 14
     xs = [left + i * (right - left) / (points - 1) for i in range(points)]
@@ -201,7 +236,7 @@ def _line_svg(chart: Chart) -> str | None:
         f'<circle cx="{xs[-1]:.1f}" cy="{end_y:.1f}" r="6" fill="{SERIES[0]}" stroke="{CARD}" stroke-width="3"/>'
     )
     callout = f"{_clip(chart.categories[-1], 16)} · {compact_number(lead.values[-1])}"
-    callout_width = _text_width(callout, 16) + 28
+    callout_width = _text_width(callout, 16, bold=True) + 28
     above = end_y - 52 >= top - 24
     bx = max(left, xs[-1] - callout_width - (14 if above else 20))
     by = end_y - 52 if above else end_y - 17
@@ -211,28 +246,12 @@ def _line_svg(chart: Chart) -> str | None:
     )
     body.append(_text(bx + callout_width / 2, by + 23, callout, size=16, bold=True, anchor="middle"))
     labels = [_clip(c, 12) for c in chart.categories]
-    slot = max(_text_width(lb, 16) for lb in labels) + 18
-    fits = max(2, int((right - left) / slot) + 1)
-    step = max(1, math.ceil((points - 1) / (fits - 1)))
-    shown = list(range(0, points, step))
-    if shown[-1] != points - 1:
-        if (points - 1 - shown[-1]) * (right - left) / (points - 1) < slot:
-            shown.pop()
-        shown.append(points - 1)
-    for i in shown:
-        anchor = "start" if i == 0 else "end" if i == points - 1 else "middle"
-        recent = i >= points - max(1, points // 4)
-        body.append(
-            _text(
-                xs[i],
-                bottom + 34,
-                labels[i],
-                size=16,
-                fill=TEXT if recent else MUTED,
-                bold=recent,
-                anchor=anchor,
-            )
-        )
+    recent_from = points - max(1, points // 4)
+    for i, (placed, start, _end) in enumerate(_axis_label_boxes(xs, labels, recent_from)):
+        if placed is None:
+            continue
+        recent = i >= recent_from
+        body.append(_text(start, bottom + 34, labels[i], size=16, fill=TEXT if recent else MUTED, bold=recent))
     return _card(bottom + 60, chart, "".join(body))
 
 
