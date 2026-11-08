@@ -652,16 +652,14 @@ def _read_instance_shards(
 def _read_reruns(stages_dir: Path, unfinished: list[tuple[str, str]]) -> dict[str, dict[str, list[str]]]:
     reruns: dict[str, dict[str, list[str]]] = {}
     for instance in INSTANCES:
-        path = stages_dir / RERUN_DIR / instance / JUNIT
-        if not path.is_file():
-            unfinished.append((S4, f"{instance}: no re-run report for the failures of the candidate"))
-            reruns[instance] = {}
-            continue
-        try:
-            reruns[instance] = summ.outcomes_by_node(summ.parse_junit(path))
-        except summ.InputError as exc:
-            unfinished.append((S4, f"{instance}: the re-run report is unreadable ({exc})"))
-            reruns[instance] = {}
+        paths = sorted((stages_dir / RERUN_DIR / instance).glob(f"*/{JUNIT}"))
+        cases = []
+        for path in paths:
+            try:
+                cases.extend(summ.parse_junit(path))
+            except summ.InputError as exc:
+                unfinished.append((S4, f"{instance}/{path.parent.name}: the re-run report is unreadable ({exc})"))
+        reruns[instance] = summ.outcomes_by_node(cases)
     return reruns
 
 
@@ -741,11 +739,17 @@ def final_verdict(stages_dir: Path, *, expected_shards: Sequence[str], upgrade_e
     baseline_first = summ.baseline_outcomes(baseline_cases)
     raw: list[tuple[str, Any, str]] = []
     for case in summary.new_failures:
-        if not reruns["candidate"].get(case.node_id):
+        missing = [
+            instance
+            for instance in INSTANCES
+            if not reruns[instance].get(case.node_id)
+            and not (instance == "baseline" and baseline_first.get(case.node_id) == "failed")
+        ]
+        if missing:
             return FinalVerdict(
                 NO_VERDICT,
                 stage_unfinished=S4,
-                unfinished=[f"{S4}: the re-run report has no result for {summ.clean(case.node_id)}"],
+                unfinished=[f"{S4}: the {missing[0]} re-run report has no result for {summ.clean(case.node_id)}"],
                 counts=counts,
                 notes=notes,
             )

@@ -1,34 +1,88 @@
 import type { ApiClient } from '../../api/client'
-import { unwrap } from '../../api/errors'
+import { ApiError, unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
 
 export type AgentBudget = components['schemas']['MandateView']
 
-export interface AgentSettings {
-  instructions: string
-  tokenCap: number | null
-  boundPath: string | null
+type ApprovalLevel = components['schemas']['AgentApprovalLevel']['effective']
+
+export interface AsksBefore {
+  level: ApprovalLevel | null
+  effective: ApprovalLevel
 }
 
-export type SettingsPatch = { instructions: string } | { token_budget_monthly: number | null }
+export interface AgentSettings {
+  name: string
+  role: string
+  instructions: string
+  boundPath: string | null
+  asksBefore: AsksBefore | null
+}
 
-const settingsOf = (row: unknown): AgentSettings => {
+export type SettingField = 'name' | 'role' | 'instructions' | 'asksBefore'
+
+const textOf = (value: unknown): string => (typeof value === 'string' ? value : '')
+
+const agentFieldsOf = (row: unknown): Omit<AgentSettings, 'asksBefore'> => {
   const field = (name: string): unknown =>
     row && typeof row === 'object' ? Reflect.get(row, name) : undefined
-  const instructions = field('instructions')
-  const cap = Number(field('token_budget_monthly'))
   const binding = field('prompt_binding')
   const path: unknown =
     binding && typeof binding === 'object' ? Reflect.get(binding, 'git_path') : null
   return {
-    instructions: typeof instructions === 'string' ? instructions : '',
-    tokenCap: cap > 0 ? cap : null,
+    name: textOf(field('name')),
+    role: textOf(field('role')),
+    instructions: textOf(field('instructions')),
     boundPath: typeof path === 'string' ? path : null,
   }
 }
 
+const asksBeforeOf = ({
+  level,
+  effective,
+}: components['schemas']['AgentApprovalLevel']): AsksBefore => ({
+  level: level ?? null,
+  effective,
+})
+
+const switchedOff = (error: unknown) => error instanceof ApiError && error.status === 404
+
 export function compactPanelApi(api: ApiClient) {
   const agentPath = (agentId: string) => ({ params: { path: { agent_id: agentId } } })
+  const asksBefore = async (agentId: string): Promise<AsksBefore | null> => {
+    try {
+      return asksBeforeOf(
+        await unwrap(
+          api.GET('/api/me/preferences/approval-level/agents/{agent_id}', agentPath(agentId)),
+        ),
+      )
+    } catch (error) {
+      if (switchedOff(error)) return null
+      throw error
+    }
+  }
+  const saveAgentField = async (
+    agentId: string,
+    field: Exclude<SettingField, 'asksBefore'>,
+    value: AgentSettings,
+  ): Promise<AgentSettings> => {
+    const row = await unwrap(
+      api.PUT('/api/v1/agents/{agent_id}', {
+        ...agentPath(agentId),
+        body: { [field]: value[field] },
+      }),
+    )
+    return { ...agentFieldsOf(row), asksBefore: value.asksBefore }
+  }
+  const saveAsksBefore = async (agentId: string, value: AgentSettings): Promise<AgentSettings> => {
+    const saved = await unwrap(
+      api.PUT('/api/me/preferences/approval-level/agents/{agent_id}', {
+        ...agentPath(agentId),
+        body: { level: value.asksBefore?.level ?? null },
+      }),
+    )
+    return { ...value, asksBefore: asksBeforeOf(saved) }
+  }
   return {
     budgets: (agentId: string): Promise<AgentBudget[]> =>
       unwrap(
@@ -36,12 +90,17 @@ export function compactPanelApi(api: ApiClient) {
           params: { query: { status: 'active', agent_id: agentId, usage: true } },
         }),
       ),
-    settings: async (agentId: string): Promise<AgentSettings> =>
-      settingsOf(await unwrap(api.GET('/api/v1/agents/{agent_id}', agentPath(agentId)))),
-    saveSettings: async (agentId: string, body: SettingsPatch): Promise<AgentSettings> =>
-      settingsOf(
-        await unwrap(api.PUT('/api/v1/agents/{agent_id}', { ...agentPath(agentId), body })),
-      ),
+    settings: async (agentId: string): Promise<AgentSettings> => {
+      const [row, asks] = await Promise.all([
+        unwrap(api.GET('/api/v1/agents/{agent_id}', agentPath(agentId))),
+        asksBefore(agentId),
+      ])
+      return { ...agentFieldsOf(row), asksBefore: asks }
+    },
+    saveSetting: (agentId: string, field: SettingField, value: AgentSettings) =>
+      field === 'asksBefore'
+        ? saveAsksBefore(agentId, value)
+        : saveAgentField(agentId, field, value),
   }
 }
 

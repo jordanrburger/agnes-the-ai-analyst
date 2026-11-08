@@ -527,7 +527,8 @@ export const ChatPage = ({
     seed: row?.agent_id ?? railRow?.agent_id ?? embeddedIdentity?.id ?? brand,
     label: isDefault
       ? brand
-      : (row?.agent_name ??
+      : (pageAgent?.name ??
+        row?.agent_name ??
         row?.agent_label ??
         railRow?.agent_name ??
         embeddedIdentity?.name ??

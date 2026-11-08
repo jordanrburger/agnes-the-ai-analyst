@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from fastapi import Depends, HTTPException
@@ -23,6 +24,9 @@ AGENT_POST_MAX_CHARS = 2000
 DEFAULT_PAGE_SIZE = 50
 MAX_PAGE_SIZE = 200
 AGENT_ACCESS_REVOKED = "agent_access_revoked"
+PREVIEW_MAX_CHARS = 160
+_PREVIEW_LINK = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
+_PREVIEW_MARKUP = re.compile(r"(?m)^\s*(?:#{1,6}|>|[-*+]|\d+\.)\s+|\*\*|__|`+|~~")
 
 
 def conversations_enabled() -> bool:
@@ -172,3 +176,9 @@ def ensure_main_for_run(user_email: str, agent_id: str) -> str | None:
     assert_email_may_use(user_email, agent_id)
     session, _ = agent_conversation_repo().ensure_main(user_email=user_email, agent_id=agent_id, session_id=session_id)
     return session.id
+
+
+def message_preview(text: str) -> str:
+    plain = _PREVIEW_MARKUP.sub("", _PREVIEW_LINK.sub(r"\1", text))
+    line = " ".join(to_plain_text(plain).split())
+    return line if len(line) <= PREVIEW_MAX_CHARS else line[: PREVIEW_MAX_CHARS - 1].rstrip() + "\u2026"

@@ -60,6 +60,7 @@ from connectors.snowflake.settings import (
     SF_PRIVATE_KEY_PASSPHRASE_ENV,
     SF_TOKEN_ENV,
 )
+from services.teams_bot.config import TEAMS_APP_TYPES
 from src.audit_helpers import client_kind_from_user, log_safe
 from src.sharepoint_access.graph_aggregate import MAX_CONCURRENT_DEFAULT
 from src.graph_read_bounds import (
@@ -3129,6 +3130,44 @@ def _validate_agents_section(sections: dict[str, dict[str, Any]]) -> None:
         )
 
 
+_TEAMS_SETTING_KEYS = frozenset({"enabled", "app_id", "tenant_id", "app_type"})
+_TEAMS_GUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+
+def _validate_teams_section(sections: dict[str, dict[str, Any]]) -> None:
+    patch = sections.get("teams")
+    if not isinstance(patch, dict):
+        return
+    if "app_password" in patch:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "teams.app_password is not stored in instance.yaml. Store it in the vault "
+                "(PUT /api/admin/teams-secrets/app_password, `agnes admin teams-secret set app_password`)."
+            ),
+        )
+    unknown = sorted(k for k in patch if k not in _TEAMS_SETTING_KEYS)
+    if unknown:
+        raise HTTPException(
+            status_code=422,
+            detail=f"unknown teams key(s): {', '.join(unknown)}. Editable: {', '.join(sorted(_TEAMS_SETTING_KEYS))}",
+        )
+    for key in ("app_id", "tenant_id"):
+        value = patch.get(key)
+        if value is None:
+            continue
+        if not isinstance(value, str):
+            raise HTTPException(status_code=422, detail=f"teams.{key} must be a string")
+        if value.strip() and not _TEAMS_GUID.match(value.strip()):
+            raise HTTPException(
+                status_code=422,
+                detail=f"teams.{key} must be a GUID like 00000000-0000-0000-0000-000000000000",
+            )
+    app_type = patch.get("app_type")
+    if app_type is not None and app_type not in TEAMS_APP_TYPES:
+        raise HTTPException(status_code=422, detail=f"teams.app_type must be one of {', '.join(TEAMS_APP_TYPES)}")
+
+
 def _validate_wallet_section(sections: dict[str, dict[str, Any]]) -> None:
     patch = sections.get("wallet")
     if not isinstance(patch, dict):
@@ -4635,6 +4674,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "access_policies": "live",  # matches its switch
     "wallet": "live",
     "voice": "live",
+    "teams": "live",
     "push": "live",
     "data_apps": "live",
     "agents": "live",
@@ -8195,6 +8235,29 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": "Most device registrations one person can make per hour.",
         },
     },
+    "teams": {
+        "enabled": {
+            "kind": "bool",
+            "default": False,
+            "hint": "Microsoft Teams bot (being built): shows the Teams card for the app password and messaging endpoint. The bot does not answer in Teams yet.",
+        },
+        "app_id": {
+            "kind": "string",
+            "default": "",
+            "hint": "Microsoft App ID of the Azure Bot: the Application (client) ID of its Entra app registration.",
+        },
+        "tenant_id": {
+            "kind": "string",
+            "default": "",
+            "hint": "Directory (tenant) ID of the Entra tenant the app registration lives in.",
+        },
+        "app_type": {
+            "kind": "select",
+            "options": list(TEAMS_APP_TYPES),
+            "default": "SingleTenant",
+            "hint": "Whether the app registration accepts sign-ins from its own tenant only (SingleTenant) or from any tenant (MultiTenant).",
+        },
+    },
     "voice": {
         "enabled": {
             "kind": "bool",
@@ -9938,6 +10001,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Memory review shows what each decision will do (who it reaches, what it retires, "
                 "whether checks are skipped) and records what happened (who retired an item and why, "
                 "what a proposal produced). ON by default. Takes effect on the next page load."
+            ),
+        },
+        "mcp_skill_read": {
+            "kind": "bool",
+            "default": _flag_default("features", "mcp_skill_read", False),
+            "hint": (
+                "MCP clients can read one marketplace skill's full instructions in parts with the "
+                "skill_read tool, and the MCP server instructions point them at it. OFF by default. "
+                "Takes effect on the next call; a connected client sees the new server instructions "
+                "after it reconnects."
             ),
         },
         "mcp_passthrough_cap": {
@@ -12914,6 +12987,7 @@ def update_server_config(
     _validate_observability_section(scrubbed_sections)
     _validate_data_apps_section(scrubbed_sections)
     _validate_voice_switchboard_number(scrubbed_sections)
+    _validate_teams_section(scrubbed_sections)
     _validate_agents_section(scrubbed_sections)
     _validate_wallet_section(scrubbed_sections)
     _validate_artifacts_reports_refs(scrubbed_sections, user)

@@ -5,7 +5,7 @@ import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { ListRow } from '../../patterns/ListRow'
 import { StatusMark } from '../../patterns/StatusMark'
 import { agentListHref } from './AgentRow'
-import { needsYouMark } from './activity'
+import type { RowState } from './activity'
 import { agentDisplayName, agentStatus, faceState, type AgentIndexRow } from './model'
 
 const plainClick = (e: MouseEvent) =>
@@ -15,6 +15,7 @@ export interface SimpleAgentRowProps {
   agent: AgentIndexRow
   brand: string
   open: boolean
+  state: RowState
   renaming: boolean
   menu: OverflowMenuItem[]
   onOpen: (agent: AgentIndexRow) => void
@@ -70,45 +71,78 @@ function RenameField({
   )
 }
 
+function RowMarks({ state }: { state: RowState }) {
+  if (!state.unread && !state.needsYou) return null
+  return (
+    <span className="agents-simple__marks">
+      {state.needsYou ? (
+        <StatusMark tone={state.needsYou.tone} label={state.needsYou.label} compact />
+      ) : null}
+      {state.unread ? <StatusMark tone="found" label="Unread" bare /> : null}
+    </span>
+  )
+}
+
 export function SimpleAgentRow({
   agent,
   brand,
   open,
+  state,
   renaming,
   menu,
   onOpen,
   onRename,
   onRenameDone,
 }: SimpleAgentRowProps) {
+  const [menuOpen, setMenuOpen] = useState(false)
   if (renaming)
     return <RenameField agent={agent} brand={brand} onRename={onRename} onDone={onRenameDone} />
   const name = agentDisplayName(agent, brand)
-  const mark = needsYouMark(agent)
   return (
-    <ListRow
-      href={agentListHref(agent.id)}
-      selected={open}
-      data-agent-row={agent.id}
-      clamp={1}
-      mark={
-        <AgentAvatar
-          seed={agent.id}
-          size={28}
-          state={faceState(agentStatus(agent))}
-          look={agent.avatar}
-        />
-      }
-      title={name}
-      trailing={mark ? <StatusMark tone={mark.tone} label={mark.label} compact /> : undefined}
-      action={
-        menu.length > 0 ? <OverflowMenu label={`More for ${name}`} items={menu} /> : undefined
-      }
-      actionReveal="hover"
-      onClick={(e: MouseEvent<HTMLAnchorElement>) => {
-        if (!plainClick(e)) return
+    <div
+      className="agents-simple__row"
+      data-unread={state.unread || undefined}
+      onContextMenu={(e) => {
+        if (menu.length === 0) return
         e.preventDefault()
-        onOpen(agent)
+        setMenuOpen(true)
       }}
-    />
+    >
+      <ListRow
+        href={agentListHref(agent.id)}
+        selected={open}
+        strong={state.unread}
+        data-agent-row={agent.id}
+        aria-label={state.unread ? `${name}, unread messages` : undefined}
+        clamp={1}
+        mark={
+          <AgentAvatar
+            seed={agent.id}
+            size={28}
+            state={faceState(agentStatus(agent))}
+            look={agent.avatar}
+          />
+        }
+        title={name}
+        sub={state.preview ?? undefined}
+        trailing={<RowMarks state={state} />}
+        action={
+          menu.length > 0 ? (
+            <OverflowMenu
+              label={`More for ${name}`}
+              items={menu}
+              open={menuOpen}
+              onOpenChange={setMenuOpen}
+            />
+          ) : undefined
+        }
+        actionReveal="hover"
+        onClick={(e: MouseEvent<HTMLAnchorElement>) => {
+          if (!plainClick(e)) return
+          e.preventDefault()
+          onOpen(agent)
+        }}
+      />
+    </div>
   )
 }

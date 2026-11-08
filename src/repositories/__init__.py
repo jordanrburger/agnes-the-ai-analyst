@@ -400,6 +400,7 @@ __all__ = [
     "agent_voice_extensions_repo",
     "user_phone_pins_repo",
     "voice_dtmf_failures_repo",
+    "teams_identities_repo",
 ]
 
 
@@ -1512,6 +1513,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "voice_dtmf_failures": {
         PG: ("src.repositories.voice_dtmf_failures_pg", "VoiceDtmfFailuresPgRepository"),
+    },
+    "teams_identities": {
+        PG: ("src.repositories.teams_identities_pg", "TeamsIdentitiesPgRepository"),
     },
 }
 
@@ -2743,6 +2747,10 @@ def user_phone_pins_repo() -> Any:
 
 def voice_dtmf_failures_repo() -> Any:
     return _build("voice_dtmf_failures")
+
+
+def teams_identities_repo() -> Any:
+    return _build("teams_identities")
 
 
 def artifact_pages_repo() -> Any:

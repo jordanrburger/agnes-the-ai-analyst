@@ -1395,7 +1395,7 @@ How a chat answer with one headline number is shown: the answer in one sentence,
 _Avoid_: KPI card, answer tile, business mode
 
 **Approval Level**:
-How much a person's agents may do without showing an approval card: *Always ask*, *Everything except critical* (what the person asks for in a live chat runs at once) or *Everything* (also what an agent does on its own and in scheduled, triggered or delegated runs). Each person sets their own, with an override per agent; on an agent shared with them, their own level counts, never the owner's. Deleting an agent, sharing with everyone and plans always ask, and spending over a wallet budget stays refused by the wallet. It is not the Action Policy, which limits which tools an agent may call at all.
+How much a person's agents may do without showing an approval card: *Always ask*, *Everything except critical* (what the person asks for in a live chat runs at once) or *Everything* (also what an agent does on its own and in scheduled, triggered or delegated runs). Each person sets their own, with an override per agent; on an agent shared with them, their own level counts, never the owner's. Deleting an agent, sharing with everyone and plans always ask, and spending over a wallet budget stays refused by the wallet. It is not the Action Policy, which limits which tools an agent may call at all. The compact agent panel labels the per-agent override *Asks before*.
 _Avoid_: YOLO mode, trust this chat, auto-approve setting
 
 **Chat Sandbox**:
@@ -1602,6 +1602,18 @@ _Avoid_: Task, ticket, assignment, action item
 **Message Between Sessions**:
 A message one session's agent sends into another session of the same Collaborative Session (a Member Session into the Main Session, or into another member's Member Session). It carries which session sent it and on whose behalf; the receiving session's agent answers it once.
 _Avoid_: Mention, notification, hand-off, delegation
+
+**Teams bot**:
+The instance's own bot in Microsoft Teams, through which a person chats with Agnes in a 1:1 Teams conversation. Each instance registers it in its own Microsoft tenant (an Azure Bot with an Entra app registration) and gives Agnes the registration's app ID, tenant ID, app type and app password; Microsoft sends messages to the instance's messaging endpoint, `/api/teams/messages`. Exists only where the `teams_bot` switch is on.
+_Avoid_: Teams app (the package installed in Teams), Teams integration, Copilot, MS bot
+
+**Teams Account Link**:
+The pairing of one Microsoft Teams account (its tenant and Entra object ID) with one Agnes account, made when the person opens the one-time link the Teams bot sends them and confirms it while signed in to Agnes. An Agnes account has at most one, and linking a Teams account again moves it to whoever confirms. The Teams bot answers only a linked Teams account.
+_Avoid_: Binding (the code's word), pairing, Teams identity
+
+**Teams app password**:
+The client secret of the Teams bot's Entra app registration, which Agnes uses to sign in to Microsoft before it sends a message. It is kept only in the vault and is never shown again once saved.
+_Avoid_: Client secret (Microsoft's name, used only when pointing to the Azure portal), Teams token, bot secret
 
 ## Voice
 

@@ -346,6 +346,38 @@ def test_slack_sink_forwards_error_and_cancelled(monkeypatch):
     assert "stopped" in sent[1][2]
 
 
+def test_slack_sink_runner_restart_says_one_sentence_only_for_an_unfinished_turn(monkeypatch):
+    """TEAG-1582: a runner restart after the answer finished stays silent; one
+    that cuts a turn off posts one plain sentence, not the raw kinds, and does
+    not ask for a resend while the respawn may still redeliver the message."""
+    import asyncio
+
+    from services.slack_bot import sink as sink_mod
+
+    sent: list[str] = []
+
+    async def fake_send(ch, ts, text):
+        sent.append(text)
+
+    monkeypatch.setattr(sink_mod, "send_thread_reply", fake_send)
+
+    async def _run():
+        bridge = sink_mod.SlackSinkBridge(channel="C1", thread_ts="1.1")
+        await bridge.send_json({"type": "done", "turn_id": "t1"})
+        await bridge.send_json({"type": "error", "kind": "server_restarting", "auto_respawn": True, "turn_id": "t1"})
+        await bridge.send_json({"type": "error", "kind": "subprocess_crashed", "auto_respawn": False, "turn_id": "t1"})
+        assert sent == []
+        await bridge.send_json({"type": "error", "kind": "server_restarting", "auto_respawn": True, "turn_id": "t2"})
+        await bridge.send_json({"type": "error", "kind": "subprocess_crashed", "auto_respawn": False, "turn_id": "t2"})
+        assert sent == [sink_mod._RUNNER_RETRY_TEXT]
+        await bridge.send_json({"type": "tool_call", "turn_id": "t2"})
+        await bridge.send_json({"type": "error", "kind": "subprocess_crashed", "auto_respawn": False, "turn_id": "t2"})
+        await bridge.close()
+
+    asyncio.run(_run())
+    assert sent == [sink_mod._RUNNER_RETRY_TEXT, sink_mod._RUNNER_GONE_TEXT]
+
+
 def test_slack_sink_nudges_on_confirmation_required_when_unattended(monkeypatch):
     """The runner hit its per-turn tool-call budget and nobody is watching a
     live web client — the Slack thread must get a visible, actionable

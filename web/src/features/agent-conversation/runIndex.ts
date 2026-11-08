@@ -15,10 +15,16 @@ import { TASK_WAITING_END } from '../../patterns/statusWords'
 export type ReportKind = RunReportKind
 export type IndexRun = AgentRun & { headline?: string | null; report_kind?: ReportKind | null }
 
+const awaitsPerson = (run: IndexRun) => run.status === 'running' && Boolean(run.awaits)
+
+const AWAITS_WORDS = { answer: 'Needs your answer', approval: 'Needs your OK' } as const
+
 export const runTone = (run: IndexRun) =>
-  runStuck(run)
-    ? { tone: 'stuck' as const, label: STATUS_WORDS.stuck }
-    : runStatus(run.status, run.report_kind, run.end_reason)
+  awaitsPerson(run)
+    ? { tone: 'needs-you' as const, label: STATUS_WORDS['needs-you'] }
+    : runStuck(run)
+      ? { tone: 'stuck' as const, label: STATUS_WORDS.stuck }
+      : runStatus(run.status, run.report_kind, run.end_reason)
 
 const FILTER_WORDS: readonly string[] = [...RUN_FILTER_WORDS, FINISHED_WORD]
 
@@ -63,6 +69,7 @@ export function failureReason(run: Pick<AgentRun, 'error_message' | 'error_code'
 }
 
 export function runHeadline(run: IndexRun): string {
+  if (run.status === 'running' && run.awaits) return AWAITS_WORDS[run.awaits]
   if (runStuck(run)) return STATUS_WORDS.stuck
   if (run.status === 'cancelled') return 'Stopped'
   if (isFailed(run.status)) return failureReason(run)

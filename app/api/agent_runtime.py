@@ -1564,8 +1564,33 @@ async def _enrich_run_waits(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [{**row, TASK_STILL_WAITING: str(row["id"]) in waiting} if str(row["id"]) in waited else row for row in rows]
 
 
+RUN_AWAITS = "awaits"
+_AWAITS_BY_STATE = {"awaiting_answer": "answer", "awaiting_approval": "approval"}
+
+
+def _run_awaits(row: dict[str, Any]) -> str | None:
+    from app.chat.session_status import read_session_status
+
+    status = read_session_status(str(row["session_id"]))
+    if not status:
+        return None
+    turn = status.get("turn_id")
+    if turn and row.get("turn_id") and turn != row["turn_id"]:
+        return None
+    return _AWAITS_BY_STATE.get(str(status.get("state")))
+
+
+async def _enrich_run_awaits(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out = []
+    for row in rows:
+        if row.get("status") == "running" and row.get("session_id"):
+            row = {**row, RUN_AWAITS: await asyncio.to_thread(_run_awaits, row)}
+        out.append(row)
+    return out
+
+
 async def _enrich_runs(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return await _enrich_run_waits(await _enrich_run_costs(rows))
+    return await _enrich_run_awaits(await _enrich_run_waits(await _enrich_run_costs(rows)))
 
 
 async def _enrich_run_costs(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1693,6 +1718,7 @@ def _serialize_run(
         # The one next step for a failed or waiting run (`src.agent_runs.fix_for`).
         "fix": run_fix(row),
         "end_reason": end_reason(row),
+        "awaits": row.get(RUN_AWAITS),
         "compactions": row.get("compactions"),
         "end_detail": public_end_detail(row.get("end_detail")),
         "review": _shown_review(row),
@@ -1705,6 +1731,7 @@ def _serialize_run(
 
 _WITHHELD_RUN_FIELDS = (
     "trigger_ref",
+    "awaits",
     "triggered_by_user_id",
     "attention_reason",
     "summary",
@@ -1912,6 +1939,10 @@ class AgentRunOut(BaseModel):
     cleared_by: Literal["person", "later_success"] | None = None
     fix: RunFixOut | None = None
     end_reason: EndReasonName | None = None
+    awaits: Literal["answer", "approval"] | None = Field(
+        default=None,
+        description="What a running run waits for from the person in its conversation: an answer to its question or an OK for a tool. Null otherwise.",
+    )
     compactions: int | None = None
     end_detail: AgentRunEndDetailOut | None = None
     review: AgentRunReviewOut | None = None

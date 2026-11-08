@@ -7153,6 +7153,22 @@
             ],
             "title": "Attention Reason"
           },
+          "awaits": {
+            "anyOf": [
+              {
+                "enum": [
+                  "answer",
+                  "approval"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What a running run waits for from the person in its conversation: an answer to its question or an OK for a tool. Null otherwise.",
+            "title": "Awaits"
+          },
           "can_cancel": {
             "default": false,
             "title": "Can Cancel",
@@ -7761,6 +7777,22 @@
               }
             ],
             "title": "Attention Reason"
+          },
+          "awaits": {
+            "anyOf": [
+              {
+                "enum": [
+                  "answer",
+                  "approval"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What a running run waits for from the person in its conversation: an answer to its question or an OK for a tool. Null otherwise.",
+            "title": "Awaits"
           },
           "can_cancel": {
             "default": false,
@@ -93884,6 +93916,18 @@
             "title": "Is Personal Agent",
             "type": "boolean"
           },
+          "last_inbound_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Inbound At"
+          },
           "last_message_at": {
             "anyOf": [
               {
@@ -93895,6 +93939,32 @@
               }
             ],
             "title": "Last Message At"
+          },
+          "last_message_preview": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Message Preview"
+          },
+          "last_message_role": {
+            "anyOf": [
+              {
+                "enum": [
+                  "user",
+                  "assistant"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Message Role"
           },
           "read_seq": {
             "title": "Read Seq",
@@ -100522,6 +100592,22 @@
               }
             ],
             "title": "Attention Reason"
+          },
+          "awaits": {
+            "anyOf": [
+              {
+                "enum": [
+                  "answer",
+                  "approval"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What a running run waits for from the person in its conversation: an answer to its question or an OK for a tool. Null otherwise.",
+            "title": "Awaits"
           },
           "can_cancel": {
             "default": false,
@@ -113538,6 +113624,71 @@
         "title": "SkillProposalTargetOut",
         "type": "object"
       },
+      "SkillReadResponse": {
+        "properties": {
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "content_hash": {
+            "title": "Content Hash",
+            "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "invocation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invocation"
+          },
+          "marketplace_id": {
+            "title": "Marketplace Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "plugin_name": {
+            "title": "Plugin Name",
+            "type": "string"
+          },
+          "skill_name": {
+            "title": "Skill Name",
+            "type": "string"
+          },
+          "total_chars": {
+            "title": "Total Chars",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "marketplace_id",
+          "plugin_name",
+          "skill_name",
+          "name",
+          "body",
+          "content_hash",
+          "total_chars"
+        ],
+        "title": "SkillReadResponse",
+        "type": "object"
+      },
       "SkillUsageRow": {
         "properties": {
           "author": {
@@ -121956,6 +122107,162 @@
           "success_rate"
         ],
         "title": "TaxonomyTrendPoint",
+        "type": "object"
+      },
+      "TeamsBindBody": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "TeamsBindBody",
+        "type": "object"
+      },
+      "TeamsBindPreview": {
+        "description": "The Teams account a binding link would link to the signed-in Agnes account.",
+        "properties": {
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          }
+        },
+        "required": [
+          "display_name"
+        ],
+        "title": "TeamsBindPreview",
+        "type": "object"
+      },
+      "TeamsBindResult": {
+        "description": "The Teams account now linked to the signed-in Agnes account.",
+        "properties": {
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "display_name"
+        ],
+        "title": "TeamsBindResult",
+        "type": "object"
+      },
+      "TeamsSecretBody": {
+        "properties": {
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "TeamsSecretBody",
+        "type": "object"
+      },
+      "TeamsSecretStatus": {
+        "description": "One Teams secret's presence. Never its value.",
+        "properties": {
+          "has_value": {
+            "title": "Has Value",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "usable": {
+            "title": "Usable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "source",
+          "has_value",
+          "usable"
+        ],
+        "title": "TeamsSecretStatus",
+        "type": "object"
+      },
+      "TeamsSecretsStatus": {
+        "description": "What `GET /api/admin/teams-secrets` answers.",
+        "properties": {
+          "app_type": {
+            "title": "App Type",
+            "type": "string"
+          },
+          "messaging_endpoint": {
+            "title": "Messaging Endpoint",
+            "type": "string"
+          },
+          "secrets": {
+            "items": {
+              "$ref": "#/components/schemas/TeamsSecretStatus"
+            },
+            "title": "Secrets",
+            "type": "array"
+          },
+          "settings": {
+            "items": {
+              "$ref": "#/components/schemas/TeamsSettingStatus"
+            },
+            "title": "Settings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "secrets",
+          "settings",
+          "app_type",
+          "messaging_endpoint"
+        ],
+        "title": "TeamsSecretsStatus",
+        "type": "object"
+      },
+      "TeamsSettingStatus": {
+        "description": "Whether one Teams setting is filled in `instance.yaml`.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "source"
+        ],
+        "title": "TeamsSettingStatus",
         "type": "object"
       },
       "TelegramStatusResponse": {
@@ -174259,6 +174566,193 @@
         "summary": "Get Admin Tables Overview",
         "tags": [
           "admin"
+        ]
+      }
+    },
+    "/api/admin/teams-secrets": {
+      "get": {
+        "description": "Presence of the Teams app password, which Teams settings are filled, and the messaging endpoint to give the Azure Bot. Never a value.",
+        "operationId": "list_teams_secrets_api_admin_teams_secrets_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamsSecretsStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Teams Secrets",
+        "tags": [
+          "admin-teams-secrets"
+        ]
+      }
+    },
+    "/api/admin/teams-secrets/{name}": {
+      "delete": {
+        "description": "Clear the Teams app password from the vault. The bot stops answering until a new one is stored.",
+        "operationId": "delete_teams_secret_api_admin_teams_secrets__name__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Teams Secret",
+        "tags": [
+          "admin-teams-secrets"
+        ]
+      },
+      "put": {
+        "description": "Store or rotate the Teams app password in the vault. Write-only; the next request uses it.",
+        "operationId": "set_teams_secret_api_admin_teams_secrets__name__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamsSecretBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamsSecretStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Teams Secret",
+        "tags": [
+          "admin-teams-secrets"
         ]
       }
     },
@@ -228362,6 +228856,138 @@
         ]
       }
     },
+    "/api/teams/bind": {
+      "post": {
+        "description": "Link the Teams account that asked for this binding link to the signed-in Agnes account.",
+        "operationId": "bind_teams_api_teams_bind_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamsBindBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamsBindResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Bind Teams",
+        "tags": [
+          "teams"
+        ]
+      }
+    },
+    "/api/teams/bind/preview": {
+      "post": {
+        "description": "Show which Teams account a binding link from the Teams bot would link, without linking it.",
+        "operationId": "preview_teams_bind_api_teams_bind_preview_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamsBindBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamsBindPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Teams Bind",
+        "tags": [
+          "teams"
+        ]
+      }
+    },
     "/api/telegram/status": {
       "get": {
         "description": "Get current Telegram link status.",
@@ -234610,6 +235236,71 @@
           }
         },
         "summary": "Mark Agent Conversation Read",
+        "tags": [
+          "agent-conversations"
+        ]
+      }
+    },
+    "/api/v1/agents/{agent_id}/conversation/unread": {
+      "post": {
+        "description": "Mark the caller's conversation with this agent unread again, so the Agents list shows its unread dot until the caller opens it.",
+        "operationId": "mark_agent_conversation_unread_api_v1_agents__agent_id__conversation_unread_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mark Agent Conversation Unread",
         "tags": [
           "agent-conversations"
         ]
@@ -253224,6 +253915,109 @@
         "summary": "Catalog",
         "tags": [
           "v2"
+        ]
+      }
+    },
+    "/api/v2/marketplace/skill": {
+      "get": {
+        "description": "Return one skill's full SKILL.md body (frontmatter stripped) with its sha256 ``content_hash``.\n\nThe skill is resolved by its directory name among the plugins the caller may\nread, with the same access rules as ``GET /api/v2/marketplace/skills``. A\nskill that does not exist or is not readable answers the same 404; a name\nreadable in more than one plugin answers 409 ``ambiguous`` with the\ncandidates, so the caller can pass ``plugin`` and ``marketplace``. Only\navailable while the ``mcp_skill_read`` switch is on.",
+        "operationId": "read_skill_api_v2_marketplace_skill_get",
+        "parameters": [
+          {
+            "description": "Skill directory name, as `skill_name` in the skills listing.",
+            "in": "query",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "description": "Skill directory name, as `skill_name` in the skills listing.",
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Plugin name; omitted means any plugin.",
+            "in": "query",
+            "name": "plugin",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Plugin name; omitted means any plugin.",
+              "title": "Plugin"
+            }
+          },
+          {
+            "description": "Marketplace id; omitted means any marketplace.",
+            "in": "query",
+            "name": "marketplace",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Marketplace id; omitted means any marketplace.",
+              "title": "Marketplace"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillReadResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Skill",
+        "tags": [
+          "marketplace-v2"
         ]
       }
     },

@@ -916,6 +916,48 @@ def paginate_text(text: str, offset: int = 0, *, budget: int | None = None) -> d
     }
 
 
+def fit_text_part(
+    text: str,
+    offset: int,
+    build: Callable[[str, int | None], Any],
+    *,
+    budget: int | None = None,
+) -> Any | None:
+    """The longest part of ``text`` from ``offset`` whose BUILT response fits ``budget`` on the wire.
+
+    ``build(part, next_offset)`` assembles the full tool response around one
+    part; ``next_offset`` is ``None`` for the last part. The part is never
+    trimmed or marked, so the parts concatenate to ``text`` exactly. It ends
+    after the last newline that fits, or mid-line when none does, and always
+    holds at least one character. Returns ``None`` when not even one
+    character, or the empty last part, fits a positive budget; a budget of
+    ``0`` or less disables the check and returns the rest of ``text`` in one
+    part.
+    """
+    effective = search_max_chars() if budget is None else budget
+    remaining = len(text) - offset
+    whole = build(text[offset:], None)
+    if effective <= 0 or wire_size(whole) <= effective:
+        return whole
+    if remaining <= 1:
+        return None
+
+    def part(length: int) -> Any:
+        return build(text[offset : offset + length], offset + length)
+
+    if wire_size(part(1)) > effective:
+        return None
+    low, high = 1, min(remaining - 1, effective)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if wire_size(part(middle)) <= effective:
+            low = middle
+        else:
+            high = middle - 1
+    newline = text.rfind("\n", offset, offset + low)
+    return part(newline - offset + 1 if newline >= offset else low)
+
+
 #: Bounded retries for :func:`paginate_text_response` — the overshoot it
 #: corrects for (JSON-escaping plus a small wrapper) is always tiny relative
 #: to the page, so this converges in one or two iterations in practice; the
@@ -1244,6 +1286,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "graph_facets": "List Filterable Entity Values",
     "schema": "Get Table Schema",
     "skills": "List Skills",
+    "skill_read": "Read One Skill In Full, In Parts",
     "chat_skills": "List Chat Skills",
     "chat_suggestions": "List Suggested Chat Starters",
     "whoami": "Get Caller Identity",

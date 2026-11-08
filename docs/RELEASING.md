@@ -1392,8 +1392,12 @@ is one verdict message per candidate, posted at the end.
     `gh-<run>-<attempt>-<cand|base>-<shard>`, purges what it seeded even when it
     failed and redacts its report before it is uploaded (deleting it when the
     redaction cannot clear it).
-  - **S4 rerun.** Every test that failed on the candidate is run twice more on
-    both instances.
+  - **S4 rerun.** Every test that failed on the candidate is run up to twice
+    more on both instances, one job per instance and shard (the exclusive
+    shards after the others). A run that cannot change the verdict is skipped:
+    the baseline does not re-run a test that already failed on it in S3, and
+    the second pass skips a test the first pass settled (passed on the
+    candidate, failed on the baseline).
   - **S6 semaphore.** Reads every stage's artifact (`rc-regression-s0` …
     `rc-regression-s4-*`) and posts the verdict.
 - **Scope.** `remote and not sadpath and not disposable`, with `AGNES_RC_LLM=1`

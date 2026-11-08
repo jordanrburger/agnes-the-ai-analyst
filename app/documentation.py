@@ -410,7 +410,14 @@ def _gate_grok_bot_skills() -> bool:
     return bool(switch_value("grok_bot_skills"))
 
 
+def _gate_teams_bot() -> bool:
+    from services.teams_bot.config import teams_enabled
+
+    return teams_enabled()
+
+
 FEATURE_GATES: dict[str, Callable[[], bool]] = {
+    "teams_bot": _gate_teams_bot,
     "graph_source_anchors": _gate_graph_source_anchors,
     "semantic_drafter_access": _gate_semantic_drafter_access,
     "artifacts": _gate_artifacts,
