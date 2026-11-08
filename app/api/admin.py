@@ -9082,6 +9082,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "and updates the reply in place while the agent writes it. OFF posts each reply once as plain text."
             ),
         },
+        "mcp_display_names": {
+            "kind": "bool",
+            "default": _flag_default("features", "mcp_display_names", False),
+            "hint": (
+                "MCP sources get a display name people see, and adding one derives its technical name from it. "
+                "OFF keeps the technical name as the only name, typed by hand."
+            ),
+        },
         "open_counts": {
             "kind": "bool",
             "default": _flag_default("features", "open_counts", False),

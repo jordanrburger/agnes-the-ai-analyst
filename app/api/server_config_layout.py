@@ -3279,6 +3279,15 @@ FIELDS: dict[str, _Field] = {
         "the files:write scope; without it charts stay Slack's own. Off, each reply is posted once as plain text.",
         "control": "toggle",
     },
+    "features.mcp_display_names": {
+        "label": "Display names for MCP sources",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "An MCP source gets a display name people see, and adding one derives its technical name from that "
+        "name. Off, the technical name is the source's only name and is typed as one.",
+        "control": "toggle",
+    },
     "features.activity_skills": {
         "label": "Show skills on the leaderboard",
         "area": "privacy",

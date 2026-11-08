@@ -51292,6 +51292,8 @@ export interface components {
             command?: string | null;
             /** Connect Hint */
             connect_hint?: string | null;
+            /** Display Name */
+            display_name?: string | null;
             /**
              * Enabled
              * @default true
@@ -51307,7 +51309,7 @@ export interface components {
              */
             member_access_group_ids?: string[] | null;
             /** Name */
-            name: string;
+            name?: string | null;
             /** Scope */
             scope?: string | null;
             /** Transport */
@@ -62488,6 +62490,8 @@ export interface components {
         MCPSourceCreated: {
             /** Id */
             id: string;
+            /** Name */
+            name?: string | null;
         };
         /**
          * MCPSourceCreator
@@ -62531,6 +62535,8 @@ export interface components {
             /** Created At */
             created_at?: string | null;
             created_by?: components["schemas"]["MCPSourceCreator"] | null;
+            /** Display Name */
+            display_name?: string | null;
             /**
              * Editable
              * @default true
@@ -62772,6 +62778,8 @@ export interface components {
             /** Created At */
             created_at?: string | null;
             created_by?: components["schemas"]["MCPSourceCreator"] | null;
+            /** Display Name */
+            display_name?: string | null;
             /**
              * Editable
              * @default true
@@ -77425,6 +77433,8 @@ export interface components {
             catalog_name?: string | null;
             /** Catalog Slug */
             catalog_slug?: string | null;
+            /** Display Name */
+            display_name?: string | null;
             /** Id */
             id: string;
             /** Name */
@@ -81883,6 +81893,8 @@ export interface components {
             command?: string | null;
             /** Connect Hint */
             connect_hint?: string | null;
+            /** Display Name */
+            display_name?: string | null;
             /** Enabled */
             enabled?: boolean | null;
             /** Env */
