@@ -93880,6 +93880,18 @@
             "title": "Is Personal Agent",
             "type": "boolean"
           },
+          "last_inbound_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Inbound At"
+          },
           "last_message_at": {
             "anyOf": [
               {
@@ -93891,6 +93903,32 @@
               }
             ],
             "title": "Last Message At"
+          },
+          "last_message_preview": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Message Preview"
+          },
+          "last_message_role": {
+            "anyOf": [
+              {
+                "enum": [
+                  "user",
+                  "assistant"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Message Role"
           },
           "read_seq": {
             "title": "Read Seq",
@@ -235151,6 +235189,71 @@
           }
         },
         "summary": "Mark Agent Conversation Read",
+        "tags": [
+          "agent-conversations"
+        ]
+      }
+    },
+    "/api/v1/agents/{agent_id}/conversation/unread": {
+      "post": {
+        "description": "Mark the caller's conversation with this agent unread again, so the Agents list shows its unread dot until the caller opens it.",
+        "operationId": "mark_agent_conversation_unread_api_v1_agents__agent_id__conversation_unread_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mark Agent Conversation Unread",
         "tags": [
           "agent-conversations"
         ]

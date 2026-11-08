@@ -523,6 +523,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/v1/agents/{agent_id}/contacts/{email}": "agent.contact.add",
     "DELETE /api/v1/agents/{agent_id}/contacts/{email}": "agent.contact.remove",
     "POST /api/v1/agents/{agent_id}/conversation/read": "exempt:noise",
+    "POST /api/v1/agents/{agent_id}/conversation/unread": "exempt:noise",
     "POST /api/v1/agents/{agent_id}/topics": "agent.topic.create",
     "PATCH /api/v1/agent-threads/{session_id}": "agent.topic.update",
     "POST /api/v1/agent-threads/{session_id}/read": "exempt:noise",

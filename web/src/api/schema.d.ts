@@ -31140,6 +31140,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents/{agent_id}/conversation/unread": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark Agent Conversation Unread
+         * @description Mark the caller's conversation with this agent unread again, so the Agents list shows its unread dot until the caller opens it.
+         */
+        post: operations["mark_agent_conversation_unread_api_v1_agents__agent_id__conversation_unread_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents/{agent_id}/credentials": {
         parameters: {
             query?: never;
@@ -70444,8 +70464,14 @@ export interface components {
             is_default: boolean;
             /** Is Personal Agent */
             is_personal_agent: boolean;
+            /** Last Inbound At */
+            last_inbound_at?: string | null;
             /** Last Message At */
             last_message_at?: string | null;
+            /** Last Message Preview */
+            last_message_preview?: string | null;
+            /** Last Message Role */
+            last_message_role?: ("user" | "assistant") | null;
             /** Read Seq */
             read_seq: number;
             /** Session Id */
@@ -151131,6 +151157,53 @@ export interface operations {
                 "application/json": components["schemas"]["MarkReadBody"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mark_agent_conversation_unread_api_v1_agents__agent_id__conversation_unread_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
