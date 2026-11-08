@@ -17,7 +17,6 @@ const marked = (part: DiffLine, key: number): ReactNode => {
 }
 
 const pieceContent = (piece: TextPiece): ReactNode => {
-  if (piece.kind === 'gap') return <span className="tw:text-muted-foreground">…</span>
   if (piece.kind === 'edited') return piece.parts.map(marked)
   return marked(piece, 0)
 }
@@ -32,16 +31,23 @@ export function TextChange({
   after: string
 }) {
   const pieces = textChanges(before, after)
+  const heading = <span className="tw:font-semibold">{label}: </span>
   return (
-    <div className="tw:flex tw:flex-col tw:gap-1 tw:text-sm">
-      <span className="tw:font-semibold">{label}:</span>
+    <div className="tw:flex tw:flex-col tw:gap-0.5 tw:text-sm">
       {pieces === null ? (
-        <ChangeValue value={after} />
+        <p className="tw:m-0">
+          {heading}
+          <ChangeValue value={after} />
+        </p>
       ) : pieces.length === 0 ? (
-        <span className="tw:text-muted-foreground">Only blank lines or spacing changed.</span>
+        <p className="tw:m-0">
+          {heading}
+          <span className="tw:text-muted-foreground">Only blank lines or spacing changed.</span>
+        </p>
       ) : (
         pieces.map((piece, n) => (
           <p key={n} className="tw:m-0 tw:whitespace-pre-wrap">
+            {n === 0 && heading}
             {pieceContent(piece)}
           </p>
         ))

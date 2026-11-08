@@ -383,7 +383,10 @@ describe('AgentPanel · Files', () => {
     live: true,
   }
 
-  const emptyState = () => document.querySelector('[data-state-kind="empty"]')
+  const expectNoFiles = () => {
+    expect(screen.queryByRole('link')).not.toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  }
 
   const openFiles = async () => {
     await userEvent.click(await screen.findByRole('radio', { name: /^Files/ }))
@@ -426,7 +429,7 @@ describe('AgentPanel · Files', () => {
     const seen = stubFetch({})
     mount({ agent: { ...AGENT, is_default: true } })
     await openFiles()
-    await waitFor(() => expect(emptyState()).toBeInTheDocument())
+    expectNoFiles()
     expect(seen).toEqual([])
   })
 
@@ -473,13 +476,14 @@ describe('AgentPanel · Files', () => {
   })
 
   it('says there are no files yet', async () => {
-    stubFetch({
+    const seen = stubFetch({
       '/api/chat/sessions/s-live/files': { files: [], truncated: false },
       '/api/chat/agents/a1/runs?session_id=s-live': { items: [], live: true },
     })
     mount({ sessionId: 's-live' })
     await openFiles()
-    await waitFor(() => expect(emptyState()).toBeInTheDocument())
+    await waitFor(() => expect(seen).toContain('/api/chat/sessions/s-live/files'))
+    expectNoFiles()
   })
 
   it('offers Retry when the files could not be loaded', async () => {

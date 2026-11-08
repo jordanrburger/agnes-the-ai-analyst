@@ -63,7 +63,9 @@ export interface BudgetUsage {
 
 export interface BudgetFigures {
   spentShare: number
-  label: string
+  spent: number
+  amount: number
+  monthly: boolean
 }
 
 const usd = (raw: string | null | undefined): number => {
@@ -74,9 +76,19 @@ const usd = (raw: string | null | undefined): number => {
 export function budgetFigures(budget: BudgetUsage): BudgetFigures {
   const amount = usd(budget.amount_usd)
   const spent = usd(budget.settled_usd) + usd(budget.pending_usd)
-  const window = budget.period === 'monthly' ? ' this month' : ''
   return {
     spentShare: amount > 0 ? Math.min(100, (spent / amount) * 100) : 0,
-    label: `${formatUsd(spent)} of ${formatUsd(amount)}${window}`,
+    spent,
+    amount,
+    monthly: budget.period === 'monthly',
   }
 }
+
+export const budgetLabel = ({ spent, amount, monthly }: BudgetFigures): string =>
+  `${formatUsd(spent)} of ${formatUsd(amount)}${monthly ? ' this month' : ''}`
+
+export const spendableBudgets = <T extends { status: string; expires_at: string }>(
+  budgets: readonly T[],
+  now: number,
+): T[] =>
+  budgets.filter((budget) => budget.status === 'active' && Date.parse(budget.expires_at) > now)

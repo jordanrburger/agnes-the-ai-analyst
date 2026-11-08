@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from app.api.wallet_finance import control_audit_failed
@@ -125,6 +126,9 @@ class MandateUpdateBody(BaseModel):
         max_length=50,
         description="The full list of allowed spenders; omitted keeps it, an empty list removes everyone.",
     )
+
+
+USAGE_FIELDS = frozenset({"settled_usd", "pending_usd", "remaining_usd"})
 
 
 class MandateView(BaseModel):
@@ -614,7 +618,9 @@ def list_mandates(
     if mandate_id:
         filters["id"] = mandate_id
     views = with_spenders([mandate_view(r) for r in repo.list_mandates(**filters)[:limit]])
-    return _with_usage(views, user["id"]) if usage and get_compact_agent_panel_enabled() else views
+    if usage and get_compact_agent_panel_enabled():
+        return _with_usage(views, user["id"])
+    return JSONResponse([MandateView(**v).model_dump(mode="json", exclude=USAGE_FIELDS) for v in views])
 
 
 def _usage_rows(user_id: str, wanted: set[str]) -> dict[str, dict]:
