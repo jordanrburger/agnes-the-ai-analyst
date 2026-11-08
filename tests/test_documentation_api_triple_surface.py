@@ -1498,6 +1498,10 @@ _COLLAB_SESSIONS_REASON = (
     "guard-rail question, is the lender's approval, which an agent must never give for its person"
 )
 _EXEMPT: dict[str, str] = {
+    "/api/admin/data-apps/autoscaling/run": (
+        "the scheduler's trigger for the autoscaling pass, fired by the scheduler sidecar on the instance's own "
+        "interval; an agent or person reads its outcome in the decisions and the admin notification, not by running it"
+    ),
     "/api/admin/semantic-coverage/drafter-access": (
         "grants the semantic-drafter system group Data Packages; the CLI is `agnes admin semantic coverage "
         "grant-drafter`. No MCP analogue by design: widening data access stays a human-witnessed action"

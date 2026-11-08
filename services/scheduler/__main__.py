@@ -1638,6 +1638,10 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
     # `extraction.enabled`'s own default posture. A `daily …` value is
     # deliberately excluded from the tick-guard `smallest`/env-interval
     # computation, same treatment as `initial-workspace`/`jira-org-refresh`.
+    autoscaling_sched = _autoscaling_schedule()
+    if autoscaling_sched is not None:
+        jobs.append(("data-app-autoscaling", autoscaling_sched, "/api/admin/data-apps/autoscaling/run", "POST", 600))
+
     extraction_sched = _extraction_schedule()
     if extraction_sched is not None:
         jobs.append(
@@ -2643,6 +2647,14 @@ def run():
     logger.info("Scheduler stopping; waiting for in-flight jobs.")
     executor.shutdown(wait=True)
     logger.info("Scheduler stopped.")
+
+
+def _autoscaling_schedule() -> str | None:
+    from src.data_apps import autoscaling_run
+
+    if not autoscaling_run.enabled():
+        return None
+    return _seconds_to_schedule(autoscaling_run.interval_minutes() * 60)
 
 
 def _run_job(

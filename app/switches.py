@@ -300,6 +300,48 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="data_app_autoscaling_interval_minutes",
+        purpose="config",
+        config_keys=("features", "data_app_autoscaling_interval_minutes"),
+        env_var="",
+        kind="int",
+        default=60,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Minutes between autoscaling runs (5-1440). Read by the scheduler on every tick. Used only while data_app_autoscaling_enabled is on."
+        ),
+    ),
+    Switch(
+        name="data_app_autoscaling_cooldown_minutes",
+        purpose="config",
+        config_keys=("features", "data_app_autoscaling_cooldown_minutes"),
+        env_var="",
+        kind="int",
+        default=60,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Minutes an app is left alone after the agent resized it (0-1440). Read on every run. Used only while data_app_autoscaling_enabled is on."
+        ),
+    ),
+    Switch(
+        name="data_app_autoscaling_daily_cap",
+        purpose="config",
+        config_keys=("features", "data_app_autoscaling_daily_cap"),
+        env_var="",
+        kind="int",
+        default=2,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Most resizes the agent makes to one app per day (1-10). Read on every run. Used only while data_app_autoscaling_enabled is on."
+        ),
+    ),
+    Switch(
         name="native_table_definition_push",
         purpose="rollout",
         issue=6089,

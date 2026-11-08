@@ -3335,6 +3335,16 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "The names of a hosted data app's secrets were listed; never the values.",
     ),
+    "data_app.autoscaling_run": AuditEvent(
+        "data_app.autoscaling_run",
+        "mutation",
+        "An autoscaling pass over the hosted data apps ran; it records decisions and may resize backends.",
+    ),
+    "data_app.autoscaled": AuditEvent(
+        "data_app.autoscaled",
+        "mutation",
+        "The autoscaling agent changed a hosted data app's backend size; params carry the old and new size and the run id.",
+    ),
     "data_app.settings_update": AuditEvent(
         "data_app.settings_update",
         "mutation",

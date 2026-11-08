@@ -426,3 +426,23 @@ async def collect_idle_data_apps(
         tables_deleted=tables_deleted,
         tables_kept=tables_kept,
     )
+
+
+class AutoscalingRunResponse(BaseModel):
+    ran: bool
+    reason: str | None = None
+    run_id: str | None = None
+    mode: str | None = None
+    evaluated: int = 0
+    actions: int = 0
+    applied: int = 0
+    notified: int = 0
+
+
+@router.post("/autoscaling/run", response_model=AutoscalingRunResponse)
+async def run_autoscaling(admin: dict = Depends(require_admin)) -> AutoscalingRunResponse:
+    from src.data_apps import autoscaling_run
+
+    _feature_gate()
+    result = await run_in_threadpool(autoscaling_run.run_once)
+    return AutoscalingRunResponse(**result)

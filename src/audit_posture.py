@@ -712,6 +712,7 @@ POSTURE: dict[str, str] = {
     "POST /api/data-apps/reap-idle": "data_app.reap_idle",
     "POST /api/admin/data-apps/{slug}/transfer-ownership": "data_app.transfer_ownership",
     "POST /api/admin/data-apps/gc": "data_app.gc_run",
+    "POST /api/admin/data-apps/autoscaling/run": "data_app.autoscaling_run",
     # apps-runner's own report-back channel (Wave 2 — Task 3): a single route
     # that emits whichever of the three container-lifecycle actions the
     # runner reports (up/stop/resume) — see app/api/data_apps.py's

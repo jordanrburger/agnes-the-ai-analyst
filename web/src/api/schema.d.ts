@@ -2062,6 +2062,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/data-apps/autoscaling/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run Autoscaling */
+        post: operations["run_autoscaling_api_admin_data_apps_autoscaling_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/data-apps/gc": {
         parameters: {
             query?: never;
@@ -44743,6 +44760,37 @@ export interface components {
             /** Id */
             id: string;
         };
+        /** AutoscalingRunResponse */
+        AutoscalingRunResponse: {
+            /**
+             * Actions
+             * @default 0
+             */
+            actions: number;
+            /**
+             * Applied
+             * @default 0
+             */
+            applied: number;
+            /**
+             * Evaluated
+             * @default 0
+             */
+            evaluated: number;
+            /** Mode */
+            mode?: string | null;
+            /**
+             * Notified
+             * @default 0
+             */
+            notified: number;
+            /** Ran */
+            ran: boolean;
+            /** Reason */
+            reason?: string | null;
+            /** Run Id */
+            run_id?: string | null;
+        };
         /** AvatarLooksResponse */
         AvatarLooksResponse: {
             /**
@@ -50752,6 +50800,8 @@ export interface components {
             cpu_limit?: string | null;
             /** Created At */
             created_at?: string | null;
+            /** Criticality */
+            criticality?: number | null;
             /**
              * Data Identity
              * @enum {string}
@@ -51029,6 +51079,8 @@ export interface components {
             cpu_limit?: string | null;
             /** Created At */
             created_at?: string | null;
+            /** Criticality */
+            criticality?: number | null;
             /**
              * Data Identity
              * @enum {string}
@@ -51160,6 +51212,8 @@ export interface components {
             cpu_limit?: string | null;
             /** Created At */
             created_at?: string | null;
+            /** Criticality */
+            criticality?: number | null;
             /**
              * Data Identity
              * @enum {string}
@@ -67234,6 +67288,8 @@ export interface components {
              * @default false
              */
             confirm_broad_share: boolean;
+            /** Criticality */
+            criticality?: number | null;
             /** Data Identity */
             data_identity?: ("owner" | "viewer") | null;
             /** Data Package Ids */
@@ -87914,6 +87970,51 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_autoscaling_api_admin_data_apps_autoscaling_run_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutoscalingRunResponse"];
+                };
             };
             /** @description Not authenticated */
             401: {

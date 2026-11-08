@@ -21777,6 +21777,72 @@
         "title": "AutoNotedMemory",
         "type": "object"
       },
+      "AutoscalingRunResponse": {
+        "properties": {
+          "actions": {
+            "default": 0,
+            "title": "Actions",
+            "type": "integer"
+          },
+          "applied": {
+            "default": 0,
+            "title": "Applied",
+            "type": "integer"
+          },
+          "evaluated": {
+            "default": 0,
+            "title": "Evaluated",
+            "type": "integer"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "notified": {
+            "default": 0,
+            "title": "Notified",
+            "type": "integer"
+          },
+          "ran": {
+            "title": "Ran",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          }
+        },
+        "required": [
+          "ran"
+        ],
+        "title": "AutoscalingRunResponse",
+        "type": "object"
+      },
       "AvatarLooksResponse": {
         "properties": {
           "looks": {
@@ -39419,6 +39485,17 @@
             ],
             "title": "Created At"
           },
+          "criticality": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Criticality"
+          },
           "data_identity": {
             "enum": [
               "owner",
@@ -40319,6 +40396,17 @@
             ],
             "title": "Created At"
           },
+          "criticality": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Criticality"
+          },
           "data_identity": {
             "enum": [
               "owner",
@@ -40786,6 +40874,17 @@
               }
             ],
             "title": "Created At"
+          },
+          "criticality": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Criticality"
           },
           "data_identity": {
             "enum": [
@@ -86423,6 +86522,17 @@
             "default": false,
             "title": "Confirm Broad Share",
             "type": "boolean"
+          },
+          "criticality": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Criticality"
           },
           "data_identity": {
             "anyOf": [
@@ -141361,6 +141471,61 @@
         "summary": "Set Data App Files Secret",
         "tags": [
           "admin-data-app-files-secrets"
+        ]
+      }
+    },
+    "/api/admin/data-apps/autoscaling/run": {
+      "post": {
+        "operationId": "run_autoscaling_api_admin_data_apps_autoscaling_run_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutoscalingRunResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Autoscaling",
+        "tags": [
+          "admin-data-apps"
         ]
       }
     },
