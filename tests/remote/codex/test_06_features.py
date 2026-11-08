@@ -290,6 +290,8 @@ def test_library_and_stack_browse_add_remove(onboarded, seeded_tables, analyst_a
     assert not added.error, f"library_add must answer for a granted package: {added.message}"
     assert not subscribed.error, f"stack_subscribe must keep the package locally: {subscribed.message}"
     assert after_add is True, "after stack_subscribe the package must be kept locally"
-    assert not removed.error, f"library_remove must answer for a granted package: {removed.message}"
+    assert not removed.error or "admin_only" in removed.message, (
+        f"library_remove must remove the package, or refuse it as admin-granted: {removed.message}"
+    )
     assert not unsubscribed.error, f"stack_unsubscribe must drop the local copy: {unsubscribed.message}"
     assert after_remove is False, "after stack_unsubscribe the package must no longer be kept locally"

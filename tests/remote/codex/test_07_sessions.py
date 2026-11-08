@@ -254,10 +254,14 @@ def test_two_concurrent_sessions_upload_once_each_without_double_usage(session_w
     for run in runs:
         assert run.returncode == 0 and run.thread_id, _ok(run)
     keys = [session_key(r.thread_id) for r in runs]
-    by_hooks = wait_for(
-        lambda: all(k in ledger_counts(ws) for k in keys), remote_config.upload_poll_s, remote_config.poll_interval_s
-    )
-    missing = [k for k in keys if k not in ledger_counts(ws)]
+    missing: list[str] = list(keys)
+
+    def _all_uploaded() -> bool:
+        counts = ledger_counts(ws)
+        missing[:] = [k for k in keys if k not in counts]
+        return not missing
+
+    by_hooks = wait_for(_all_uploaded, remote_config.upload_poll_s, remote_config.poll_interval_s)
     assert by_hooks, f"each concurrent session's SessionEnd hook must upload it; not uploaded: {missing}"
 
     rows = ledger_rows(ws)
