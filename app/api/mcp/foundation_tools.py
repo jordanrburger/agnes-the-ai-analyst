@@ -1430,6 +1430,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "data_app_secret_unset",
     "data_app_readiness",
     "data_app_stop",
+    "data_app_trash",
+    "data_app_restore",
     "data_app_delete",
     "data_app_deployments_list",
     "data_app_deployment_get",
@@ -1675,6 +1677,8 @@ DATA_APP_TOOL_NAMES: tuple[str, ...] = (
     "data_app_secret_unset",
     "data_app_readiness",
     "data_app_stop",
+    "data_app_trash",
+    "data_app_restore",
     "data_app_delete",
     "data_app_deployments_list",
     "data_app_deployment_get",
@@ -12050,6 +12054,7 @@ def register_foundation_tools(
         query: str = "",
         view: Literal["mine", "shared", "all", "instance"] = "all",
         label: str = "",
+        trashed: bool = False,
     ) -> dict:
         """List data apps you can see (RBAC-filtered).
 
@@ -12075,8 +12080,9 @@ def register_foundation_tools(
                   ``"shared"`` (reachable through a grant only) or
                   ``"instance"`` (every app, admins only; same as ``all`` for an admin).
             label: Optional one of YOUR private labels (see ``data_app_label``); only apps carrying it.
+            trashed: List the apps in trash instead (yours; an admin sees all); each carries ``trashed_at``.
 
-        Mirrors ``GET /api/data-apps[?kind=&q=&view=&label=]`` and ``agnes app list [SEARCH] [--linked] [--view] [--label]``.
+        Mirrors ``GET /api/data-apps[?kind=&q=&view=&label=&trashed=]`` and ``agnes app list [SEARCH] [--linked] [--view] [--label] [--trashed]``.
         This tool is registered even when ``data_apps.enabled`` is off (the
         static MCP tool list has no per-instance filtering), so it returns a
         friendly ``data_apps_disabled`` payload (not an error) in that case,
@@ -12087,6 +12093,7 @@ def register_foundation_tools(
             **({"q": query} if query else {}),
             **({"view": view} if view != "all" else {}),
             **({"label": label} if label else {}),
+            **({"trashed": "true"} if trashed else {}),
         } or None
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/data-apps", headers=headers_fn(), params=params, timeout=30)
@@ -13300,6 +13307,43 @@ def register_foundation_tools(
         async with _self_call_client() as c:
             r = await c.post(
                 f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/stop", headers=headers_fn(), timeout=120
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, destructive=True, idempotent=True)
+    async def data_app_trash(slug: str) -> dict:
+        """Move a hosted or linked app to trash - owner/Admin only.
+
+        The app is moved to trash and its container is stopped. Its source code stays in the background and its slug stays reserved, so no other app can use it. People it was shared with cannot open it until you restore it. Its drafts are deleted. You can restore it from the trash.
+
+        Args:
+            slug: The app's slug.
+
+        Returns ``{"slug", "trashed_at"}``. Mirrors ``POST /api/data-apps/{slug}/trash`` and ``agnes app trash``.
+        Answers ``data_app_trash_disabled`` while Move to trash is off on this instance.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/trash", headers=headers_fn(), timeout=120
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, idempotent=True)
+    async def data_app_restore(slug: str) -> dict:
+        """Restore an app from trash - owner/Admin only.
+
+        The app comes back with its code, settings, collaborators and sharing, stopped until it is deployed.
+
+        Args:
+            slug: The app's slug.
+
+        Returns ``{"slug", "trashed_at": null}``. Mirrors ``POST /api/data-apps/{slug}/restore`` and ``agnes app restore``.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/restore", headers=headers_fn(), timeout=120
             )
             _raise_for_status_with_detail(r)
             return r.json()
@@ -16678,7 +16722,7 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=False, title="List Or Delete Idle Apps")
-    async def admin_data_apps_gc(idle_days: int = 90, delete: bool = False) -> dict:
+    async def admin_data_apps_gc(idle_days: int = 90, delete: bool = False, trash: bool = False) -> dict:
         """Preview, or delete, hosted apps nobody has used for a while (admin only).
 
         Without ``delete`` this only lists the apps that match (a dry run).
@@ -16690,15 +16734,18 @@ def register_foundation_tools(
         Args:
             idle_days: Apps not used for at least this many days (7 to 3650, default 90).
             delete: Delete the matches instead of listing them.
+            trash: Work on the apps that stayed in trash longer than ``data_apps.trash_retention_days`` instead;
+                   the data they collected is kept.
 
         Returns ``{"dry_run", "idle_days", "candidates", "deleted", "failed"}``.
-        Mirrors ``POST /api/admin/data-apps/gc`` and ``agnes admin apps gc``.
+        Mirrors ``POST /api/admin/data-apps/gc`` and ``agnes admin apps gc [--trash]``.
         """
+        scope = {"trash": True} if trash else {"idle_days": idle_days}
         async with _self_call_client() as c:
             r = await c.post(
                 f"{base_url}/api/admin/data-apps/gc",
                 headers=headers_fn(),
-                json={"idle_days": idle_days, "dry_run": True},
+                json={**scope, "dry_run": True},
                 timeout=300,
             )
             if _is_data_apps_disabled_response(r):
@@ -16711,7 +16758,7 @@ def register_foundation_tools(
                 f"{base_url}/api/admin/data-apps/gc",
                 headers=headers_fn(),
                 json={
-                    "idle_days": idle_days,
+                    **scope,
                     "dry_run": False,
                     "confirm": True,
                     "slugs": [item["slug"] for item in preview["candidates"]],

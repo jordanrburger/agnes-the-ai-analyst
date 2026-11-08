@@ -400,6 +400,8 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 
 Hosted-app credentials expire after 365 days. `data_apps.credential_refresh_days` (default 30) sets the renewal window; `data_apps.credential_expiry_warning_days` (default 14) sets the audit-only warning window for credentials that were not rotated. Both are integers clamped to 1–364 days, read on every call and editable in `/admin/server-config`. Automatic redeploy renews only internal non-draft apps whose `agnes-live` branch still points at the deployed commit; drafts, external-repo and linked apps are excluded.
 
+`data_apps.trash_retention_days` (default 30, `0` = never, read on every run) is how long an app stays in trash before the daily cleanup deletes it permanently and frees its slug; the cleanup never deletes the data the app collected and only runs while `features.data_app_trash_enabled` is on. Change it in the admin server settings, no restart needed. See [`feature-flags.md`](feature-flags.md).
+
 ### Connection ownership (`source_connections` vs `instance.yaml`)
 
 Each of `keboola`/`bigquery`/`snowflake`/`databricks` has a row in the

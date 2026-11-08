@@ -745,6 +745,9 @@ POSTURE: dict[str, str] = {
     "POST /api/data-apps/{slug}/git-credential": "data_app.git_credential",
     "POST /api/data-apps/{slug}/preview-grant": "data_app.preview_grant",
     "POST /api/data-apps/{slug}/stop": "data_app.stop",
+    "POST /api/data-apps/{slug}/trash": "data_app.trash",
+    "POST /api/data-apps/{slug}/restore": "data_app.restore",
+    "POST /api/data-apps/purge-trash": "data_app.trash_cleanup",
     "PUT /api/data-apps/{slug}/collaborators": "data_app.collaborator_add",
     "PUT /api/data-apps/{slug}/labels": "exempt:self",
     "PUT /api/data-apps/{slug}/secrets": "data_app.secrets_update",
@@ -3701,6 +3704,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "data_app_secret_unset": "data_app.secret_unset",
     "data_app_readiness": "exempt:health",
     "data_app_stop": "data_app.stop",
+    "data_app_trash": "data_app.trash",
+    "data_app_restore": "data_app.restore",
     "data_app_delete": "data_app.delete",
     # Placeholder call (empty `url`) makes no server request at all; the
     # live-URL call is the one that mints the preview grant -- named primary.

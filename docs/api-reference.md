@@ -8404,7 +8404,7 @@ Linked rows come from two places, and which one a row came from is the
    project from yet. These rows are refreshed (and retired) by the sync; the
    admin `description` override is the one field it will not clobber.
 
-- /api/data-apps
+- /api/data-apps — `GET [?kind=&q=&view=&label=&trashed=]`; `trashed=true` lists the apps in trash (the caller's own, an admin's all), each with `trashed_at`; `501 postgres_backend_required` on DuckDB app-state. Every app item and detail carries `trashed_at`. CLI `agnes app list --trashed`, MCP `data_apps_list(trashed=true)`.
 - /api/data-apps/labels — `GET` the caller's own private labels on apps with app counts (`404 data_app_labels_disabled` while the `data_app_labels` switch is off). CLI `agnes app labels`.
 - /api/data-apps/{slug}/labels — `PUT {labels?, add?, remove?}` sets the caller's private labels on an app they can view (`404 data_app_not_found` otherwise); labels are trimmed, lower-cased, 1-40 characters, at most 20 per app (`400 invalid_label`). Returns `{slug, labels}`. `GET /api/data-apps?label=` lists only apps carrying that label, and listed apps carry `my_labels`. CLI `agnes app label`, MCP `data_app_label`.
 - /api/admin/data-apps/usage — `GET` (admin; optional `days` 1–365 limits `opens_total`, `opens_unique` and `last_opened_at` to that many UTC days, default all time) → `{apps, total, days}`: every app on the instance with `owner_email`, `state`, `data_identity`, `last_request_at`, `idle_days` and, for tracked apps (every app while the rollout switch `open_counts` is on), `opens_total` and `opens_unique`, longest-idle first. `GET /api/data-apps?view=instance` (admin; `mine | shared | all`) lists the same apps in the ordinary app shape. CLI `agnes admin apps usage`, MCP `admin_data_apps_usage`.
@@ -8433,6 +8433,9 @@ Linked rows come from two places, and which one a row came from is the
 - /api/data-apps/{slug}/secrets
 - /api/data-apps/{slug}/secrets/{name}
 - /api/data-apps/{slug}/stop
+- /api/data-apps/{slug}/trash — `POST` (owner or admin): moves an app to trash. The app is stopped and its credentials revoked, its drafts are deleted, its source code and sharing stay, and its slug stays reserved (a create, link or draft with that slug answers `409 slug_in_trash` to the app's owner and admins, `409 slug_exists` to anyone else). Returns `{slug, trashed_at}`; repeating it is harmless. `404 data_app_trash_disabled` while the `data_app_trash` switch is off, `501 postgres_backend_required` on DuckDB app-state. While the app is in trash everyone but its owner and admins gets `404 data_app_not_found` and its owner and admins get `409 data_app_trashed` on every change. CLI `agnes app trash`, MCP `data_app_trash`.
+- /api/data-apps/{slug}/restore — `POST` (owner or admin): brings an app back from trash, stopped, with its code, settings, collaborators and sharing. Returns `{slug, trashed_at: null}`; `409 data_app_not_trashed` when it is not in trash. Works while the switch is off. CLI `agnes app restore`, MCP `data_app_restore`.
+- /api/data-apps/purge-trash — `POST` (admin, called daily by the scheduler): deletes permanently the apps that stayed in trash longer than `data_apps.trash_retention_days` (default 30, `0` = never) and frees their slugs; the data they collected is kept. Returns `{skipped, retention_days, deleted, failed}`; `skipped` is true while the switch is off or the retention is `0`.
 - /api/data-apps/{slug}/tables
 - /api/data-apps/{slug}/tables/{table}
 - /api/data-apps/{slug}/tables/{table}/rows

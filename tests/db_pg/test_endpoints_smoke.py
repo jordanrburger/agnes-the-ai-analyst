@@ -238,6 +238,54 @@ class TestDataAppLabelsSmoke:
             instance_config._instance_config = None
 
 
+@pytest.mark.pg_only
+class TestDataAppTrashSmoke:
+    def test_trash_hides_reserves_slug_and_restores(self, seeded_app_both, monkeypatch):
+        from app import instance_config
+        from src.repositories import data_apps_repo
+
+        monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
+        instance_config._instance_config = None
+        monkeypatch.setattr("app.instance_config.get_data_app_trash_enabled", lambda: True)
+        try:
+            data_apps_repo().create(slug="binned", name="Binned", owner_user_id="admin1")
+            c, admin, analyst = (
+                seeded_app_both["client"],
+                _admin_headers(seeded_app_both),
+                _analyst_headers(seeded_app_both),
+            )
+            trashed = c.post("/api/data-apps/binned/trash", headers=admin)
+            assert trashed.status_code == 200, trashed.text
+            assert trashed.json()["trashed_at"] is not None
+            assert c.post("/api/data-apps/binned/trash", headers=admin).status_code == 200
+            assert "binned" not in [a["slug"] for a in c.get("/api/data-apps", headers=admin).json()]
+            in_trash = c.get("/api/data-apps", params={"trashed": "true"}, headers=admin).json()
+            assert [a["slug"] for a in in_trash] == ["binned"]
+            assert c.get("/api/data-apps/binned", headers=admin).json()["trashed_at"] is not None
+            assert c.get("/api/data-apps/binned", headers=analyst).status_code == 404
+            assert c.post("/api/data-apps/binned/restore", headers=analyst).status_code == 404
+            changed = c.patch("/api/data-apps/binned", json={"description": "x"}, headers=admin)
+            assert changed.status_code == 409 and changed.json()["detail"]["error"] == "data_app_trashed"
+            taken = c.post("/api/data-apps", json={"slug": "binned", "name": "Other"}, headers=admin)
+            assert taken.status_code == 409 and taken.json()["detail"] == "slug_in_trash"
+
+            monkeypatch.setattr("app.instance_config.get_data_app_trash_enabled", lambda: False)
+            restored = c.post("/api/data-apps/binned/restore", headers=admin)
+            assert restored.status_code == 200 and restored.json()["trashed_at"] is None
+            assert c.post("/api/data-apps/binned/restore", headers=admin).status_code == 409
+            off = c.post("/api/data-apps/binned/trash", headers=admin)
+            assert off.status_code == 404 and off.json()["detail"] == "data_app_trash_disabled"
+            assert c.get("/api/data-apps/binned", headers=admin).json()["trashed_at"] is None
+
+            monkeypatch.setattr("app.instance_config.get_data_app_trash_enabled", lambda: True)
+            assert c.post("/api/data-apps/binned/trash", headers=admin).status_code == 200
+            assert c.delete("/api/data-apps/binned", headers=admin).status_code == 204
+            assert c.get("/api/data-apps/binned", headers=admin).status_code == 404
+            assert data_apps_repo().get_by_slug("binned", include_trashed=True) is None
+        finally:
+            instance_config._instance_config = None
+
+
 class TestVoiceSecretsSmoke:
     def test_round_trip(self, seeded_app_both, monkeypatch):
         from cryptography.fernet import Fernet

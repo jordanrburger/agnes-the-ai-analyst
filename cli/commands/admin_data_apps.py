@@ -44,7 +44,8 @@ def usage(
         opens = "-" if a.get("opens_total") is None else str(a["opens_total"])
         people = "-" if a.get("opens_unique") is None else str(a["opens_unique"])
         idle = "-" if a.get("idle_days") is None else f"{a['idle_days']}d"
-        typer.echo(f"{a['slug']:24s} {a['owner_email']:28s} {a['state']:10s} {idle:>7s} {opens:>6s} {people:>6s}")
+        state = "in trash" if a.get("trashed_at") else a["state"]
+        typer.echo(f"{a['slug']:24s} {a['owner_email']:28s} {state:10s} {idle:>7s} {opens:>6s} {people:>6s}")
     typer.echo(f"{len(apps)} of {body['total']} apps.")
 
 
@@ -99,10 +100,17 @@ def gc(
     delete_tables: bool = typer.Option(
         False, "--delete-tables", help="Also delete the tables the apps collected (kept by default)"
     ),
+    trash: bool = typer.Option(
+        False, "--trash", help="Work on apps that stayed in trash longer than data_apps.trash_retention_days"
+    ),
+    trash_days: int = typer.Option(0, "--trash-days", min=0, help="With --trash: days in trash instead of the setting"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
-    """Preview, or with --delete remove, apps nobody has used for a while."""
-    preview = api_post(f"{_API}/gc", json={"idle_days": unused_days, "dry_run": True})
+    """Preview, or with --delete remove, apps nobody has used for a while, or with --trash apps that stayed in trash."""
+    scope = (
+        {"trash": True, **({"trash_days": trash_days} if trash_days else {})} if trash else {"idle_days": unused_days}
+    )
+    preview = api_post(f"{_API}/gc", json={**scope, "dry_run": True})
     if preview.status_code != 200:
         _fail(preview)
     found = preview.json()
@@ -112,7 +120,11 @@ def gc(
             typer.echo(json.dumps(found, indent=2))
             return
         if not candidates:
-            typer.echo(f"No app has gone unused for {unused_days} days or more.")
+            typer.echo(
+                "No app has stayed in trash that long."
+                if trash
+                else f"No app has gone unused for {unused_days} days or more."
+            )
             return
         typer.echo(f"{'SLUG':24s} {'OWNER':28s} {'STATE':10s} {'UNUSED':>7s}")
         for c in candidates:
@@ -125,7 +137,11 @@ def gc(
         )
         return
     if not candidates:
-        typer.echo(f"No app has gone unused for {unused_days} days or more.")
+        typer.echo(
+            "No app has stayed in trash that long."
+            if trash
+            else f"No app has gone unused for {unused_days} days or more."
+        )
         return
     if not yes:
         kept = sum(c.get("tables", 0) for c in candidates)
@@ -141,7 +157,7 @@ def gc(
     resp = api_post(
         f"{_API}/gc",
         json={
-            "idle_days": unused_days,
+            **scope,
             "dry_run": False,
             "confirm": True,
             "slugs": slugs,

@@ -1266,7 +1266,7 @@ def owned_data_app_ids(user, conn=None, *, admin_sees_all: bool = True):
         # a silent truncation inside an authorization input fails *closed* —
         # the owner of an app past the cap would be denied their own data.
         r["id"]
-        for r in data_apps_repo().list(owner_user_id=user_id, include_drafts=True, limit=100000)
+        for r in data_apps_repo().list(owner_user_id=user_id, include_drafts=True, include_trashed=True, limit=100000)
     }
     return frozenset(owned | _collaborating_data_app_ids(user_id))
 

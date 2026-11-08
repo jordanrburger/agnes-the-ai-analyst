@@ -167,7 +167,7 @@ def _rows_error_status(code: str) -> int:
 @router.get("/{slug}/tables")
 async def list_data_app_tables(slug: str, request: Request, user: Any = Depends(get_current_user)):
     _feature_gate()
-    row = _get_row_or_404(slug)
+    row = _get_row_or_404(slug, user=user)
     _authorize(request, user, row, slug, allow_viewer=False)
     tables_out = await run_in_threadpool(tables_service.list_tables, row["id"])
     return {"tables": tables_out}
@@ -176,7 +176,7 @@ async def list_data_app_tables(slug: str, request: Request, user: Any = Depends(
 @router.get("/{slug}/tables/{table}")
 async def get_data_app_table(slug: str, table: str, request: Request, user: Any = Depends(get_current_user)):
     _feature_gate()
-    row = _get_row_or_404(slug)
+    row = _get_row_or_404(slug, user=user)
     _authorize(request, user, row, slug, allow_viewer=False)
     decl = await run_in_threadpool(tables_service.get_table, row["id"], table)
     if decl is None:
@@ -193,7 +193,7 @@ async def declare_data_app_table(
     user: Any = Depends(get_current_user),
 ):
     _feature_gate()
-    row = _get_row_or_404(slug)
+    row = _get_row_or_404(slug, user=user)
     _via, _submitted_by, actor_id = _authorize(request, user, row, slug, allow_viewer=False)
     limits = tables_service.TableLimits.from_config(_effective_config())
     declaration = {
@@ -238,7 +238,7 @@ async def append_data_app_table_rows(
     user: Any = Depends(get_current_user),
 ):
     _feature_gate()
-    row = _get_row_or_404(slug)
+    row = _get_row_or_404(slug, user=user)
     via, submitted_by, actor_id = _authorize(request, user, row, slug, allow_viewer=True)
 
     limits = tables_service.TableLimits.from_config(_effective_config())

@@ -100,7 +100,7 @@ def list_data_app_files(
     user: Any = Depends(get_current_user),
 ):
     _feature_gate()
-    row = _get_row_or_404(slug)
+    row = _get_row_or_404(slug, user=user)
     _authorize(request, user, row, slug, allow_viewer=False)
     data_app_files_repo()
     try:
@@ -123,7 +123,7 @@ async def put_data_app_file(
     user: Any = Depends(get_current_user),
 ):
     _feature_gate()
-    row = _get_row_or_404(slug)
+    row = _get_row_or_404(slug, user=user)
     via, _submitted_by, actor_id = _authorize(request, user, row, slug, allow_viewer=False)
     await run_in_threadpool(data_app_files_repo)
     limits = files.FileLimits.from_config(_effective_config())
@@ -151,7 +151,7 @@ async def put_data_app_file(
 )
 def delete_data_app_file(slug: str, path: str, request: Request, user: Any = Depends(get_current_user)):
     _feature_gate()
-    row = _get_row_or_404(slug)
+    row = _get_row_or_404(slug, user=user)
     via, _submitted_by, actor_id = _authorize(request, user, row, slug, allow_viewer=False)
     if via == "service_token":
         raise HTTPException(status_code=403, detail="service_token_cannot_delete")

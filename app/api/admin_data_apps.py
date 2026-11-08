@@ -33,6 +33,7 @@ from src.repositories import (
     data_app_tables_repo,
     data_app_usage_repo,
     data_apps_repo,
+    use_pg,
     users_repo,
 )
 from src.service_accounts import HUMAN_KIND
@@ -62,6 +63,8 @@ class AdminAppRow(BaseModel):
     opens_unique: int | None = None
     last_opened_at: datetime | None = None
     tables: int = 0
+    trashed_at: datetime | None = None
+    trashed_by_email: str | None = None
 
 
 class AdminUsageResponse(BaseModel):
@@ -94,6 +97,8 @@ class GcRequest(BaseModel):
     confirm: bool = False
     slugs: list[str] | None = Field(default=None, max_length=MAX_GC_PER_RUN)
     delete_tables: bool = False
+    trash: bool = False
+    trash_days: int | None = Field(default=None, ge=1, le=3650)
 
 
 class GcCandidate(BaseModel):
@@ -190,8 +195,11 @@ def _notify_transfer(app: dict, previous_id: str, new_id: str, admin: dict) -> N
         logger.warning("transfer: notices failed for %s", app.get("slug"), exc_info=True)
 
 
-def _list_apps() -> list[dict]:
-    return [r for r in data_apps_repo().list(include_drafts=False, limit=100000) if r.get("state") != "linked_hidden"]
+def _list_apps(*, include_trashed: bool = False, trashed_only: bool = False) -> list[dict]:
+    rows = data_apps_repo().list(
+        include_drafts=False, include_trashed=include_trashed, trashed_only=trashed_only, limit=100000
+    )
+    return [r for r in rows if r.get("state") != "linked_hidden"]
 
 
 @router.get("/usage", response_model=AdminUsageResponse)
@@ -203,8 +211,9 @@ def admin_data_apps_usage(
     if not switch_value("open_counts"):
         days = None
     since = None if days is None else datetime.now(UTC).date() - timedelta(days=days - 1)
-    rows = _list_apps()
+    rows = _list_apps(include_trashed=True)
     emails = _owner_emails(rows)
+    trasher_emails = users_repo().get_by_ids(list({r["trashed_by"] for r in rows if r.get("trashed_by")}))
     every_open = counts_every_open()
     if every_open:
         counted = {r["id"] for r in rows if r.get("repo_mode") != "linked"}
@@ -236,6 +245,10 @@ def admin_data_apps_usage(
                 opens_unique=None if found is None else found.get("unique", 0),
                 last_opened_at=None if found is None else _aware(found.get("last_opened_at")),
                 tables=table_counts.get(r["id"], 0),
+                trashed_at=_aware(r.get("trashed_at")),
+                trashed_by_email=(trasher_emails.get(r["trashed_by"]) or r["trashed_by"])
+                if r.get("trashed_by")
+                else None,
             )
         )
     apps.sort(key=lambda a: (a.idle_days is None, -(a.idle_days or 0)))
@@ -252,7 +265,7 @@ def transfer_data_app_ownership(
     admin: dict = Depends(require_super_admin_not_agent_token),
 ) -> TransferResponse:
     _feature_gate()
-    row = _get_row_or_404(slug)
+    row = _get_row_or_404(slug, user=admin)
     if row.get("repo_mode") == "linked":
         raise HTTPException(status_code=400, detail="linked_app_has_no_owner_to_transfer")
     if row.get("is_draft"):
@@ -347,16 +360,32 @@ async def collect_idle_data_apps(
     if not payload.dry_run and (not payload.confirm or not payload.slugs):
         raise HTTPException(status_code=400, detail="gc_needs_confirmation")
     now = datetime.now(UTC)
-    rows = await run_in_threadpool(_list_apps)
-    emails = await run_in_threadpool(_owner_emails, rows)
-    cutoff = timedelta(days=payload.idle_days)
+    window_days = payload.idle_days
     stale: list[tuple[dict, int]] = []
-    for r in rows:
-        if r.get("repo_mode") == "linked" or r.get("state") == "deploying":
-            continue
-        basis = _aware(r.get("last_request_at")) or _aware(r.get("last_deploy_at")) or _aware(r.get("created_at"))
-        if basis is not None and now - basis >= cutoff:
-            stale.append((r, (now - basis).days))
+    if payload.trash:
+        if not use_pg():
+            raise HTTPException(status_code=501, detail="postgres_backend_required")
+        from src.data_apps.trash import retention_days
+
+        window_days = payload.trash_days or retention_days()
+        if window_days <= 0:
+            raise HTTPException(status_code=400, detail="trash_retention_off")
+        rows = await run_in_threadpool(lambda: _list_apps(trashed_only=True))
+        cutoff = timedelta(days=window_days)
+        for r in rows:
+            basis = _aware(r.get("trashed_at"))
+            if basis is not None and now - basis >= cutoff:
+                stale.append((r, (now - basis).days))
+    else:
+        rows = await run_in_threadpool(_list_apps)
+        cutoff = timedelta(days=payload.idle_days)
+        for r in rows:
+            if r.get("repo_mode") == "linked" or r.get("state") == "deploying":
+                continue
+            basis = _aware(r.get("last_request_at")) or _aware(r.get("last_deploy_at")) or _aware(r.get("created_at"))
+            if basis is not None and now - basis >= cutoff:
+                stale.append((r, (now - basis).days))
+    emails = await run_in_threadpool(_owner_emails, rows)
     table_counts = _table_counts()
     candidates = [
         GcCandidate(
@@ -405,7 +434,8 @@ async def collect_idle_data_apps(
         action="data_app.gc_run",
         resource="data_app:*",
         params={
-            "idle_days": payload.idle_days,
+            "idle_days": window_days,
+            "trash": payload.trash,
             "dry_run": payload.dry_run,
             "candidates": len(candidates),
             "deleted": deleted,
@@ -416,7 +446,7 @@ async def collect_idle_data_apps(
     )
     return GcResponse(
         dry_run=payload.dry_run,
-        idle_days=payload.idle_days,
+        idle_days=window_days,
         candidates=candidates[:MAX_GC_PER_RUN] if payload.dry_run else candidates,
         deleted=deleted,
         failed=failed,

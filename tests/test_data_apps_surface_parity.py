@@ -26,6 +26,8 @@ CAPABILITIES: dict[str, tuple[str, str, str]] = {
     "delete": ("DELETE /api/data-apps/{slug}", "app delete", "data_app_delete"),
     "deploy": ("POST /api/data-apps/{slug}/deploy", "app deploy", "data_app_deploy"),
     "stop": ("POST /api/data-apps/{slug}/stop", "app stop", "data_app_stop"),
+    "trash": ("POST /api/data-apps/{slug}/trash", "app trash", "data_app_trash"),
+    "restore": ("POST /api/data-apps/{slug}/restore", "app restore", "data_app_restore"),
     "logs": ("GET /api/data-apps/{slug}/logs", "app logs", "data_app_logs"),
     "usage": ("GET /api/data-apps/{slug}/usage", "app usage", "data_app_usage"),
     "query_cost": ("GET /api/data-apps/{slug}/query-cost", "app query-cost", "data_app_query_cost"),
@@ -114,6 +116,8 @@ UI_SURFACE: dict[str, tuple[str, str]] = {
     "delete": ("web/src/routes/apps/detail.$slug.tsx", "dda-delete-btn"),
     "deploy": ("web/src/routes/apps/detail.$slug.tsx", "dda-deploy-btn"),
     "stop": ("web/src/routes/apps/detail.$slug.tsx", "dda-stop-btn"),
+    "trash": ("", "exempt: the web dialog for moving an app to trash arrives with the web step of this feature"),
+    "restore": ("", "exempt: the web restore action arrives with the web step of this feature"),
     "logs": ("web/src/routes/apps/detail.$slug.tsx", "dda-logs"),
     "usage": ("", "exempt: usage is shown in the Usage section of the React app page"),
     "query_cost": ("", "exempt: query cost is shown in the Query cost section of the React app page"),
@@ -149,6 +153,7 @@ UI_SURFACE: dict[str, tuple[str, str]] = {
 
 EXEMPT_ROUTES: dict[str, str] = {
     "POST /api/data-apps/reap-idle": "scheduler-triggered idle reaper, not an operator action",
+    "POST /api/data-apps/purge-trash": "scheduler-triggered daily trash cleanup, not an operator action",
     "POST /api/data-apps/runner-events": "apps-runner sidecar report channel, authenticated by a shared runner token",
     "POST /api/data-apps/compact-tables": "scheduler-triggered app-owned-tables compaction sweep",
     "POST /api/data-apps/rotate-credentials": "scheduler-triggered credential renewal sweep",

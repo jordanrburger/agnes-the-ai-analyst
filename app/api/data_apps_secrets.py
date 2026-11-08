@@ -80,7 +80,7 @@ def _validated_name(name: str) -> str:
 
 def _authorised_row(slug: str, user: dict) -> dict:
     _feature_gate()
-    row = _get_row_or_404(slug)
+    row = _get_row_or_404(slug, user=user)
     _require_app_editor(user, row)
     _reject_linked(row)
     return row

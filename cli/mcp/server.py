@@ -1212,6 +1212,7 @@ def data_apps_list(
     query: str = "",
     view: Literal["mine", "shared", "all", "instance"] = "all",
     label: str = "",
+    trashed: bool = False,
 ) -> dict:
     """List data apps you can see (RBAC-filtered).
 
@@ -1234,8 +1235,9 @@ def data_apps_list(
               ``"shared"`` (reachable through a grant only) or
               ``"instance"`` (every app, admins only; same as ``all`` for an admin).
         label: Optional one of YOUR private labels (see ``data_app_label``); only apps carrying it.
+        trashed: List the apps in trash instead (yours; an admin sees all); each carries ``trashed_at``.
 
-    Mirrors ``GET /api/data-apps[?kind=&q=&view=&label=]`` and ``agnes app list [SEARCH] [--linked] [--view] [--label]``.
+    Mirrors ``GET /api/data-apps[?kind=&q=&view=&label=&trashed=]`` and ``agnes app list [SEARCH] [--linked] [--view] [--label] [--trashed]``.
     Returns a friendly ``data_apps_disabled`` payload (not an error) if data
     apps are disabled on this instance, like the render-directive tools below.
     """
@@ -1246,6 +1248,7 @@ def data_apps_list(
             **({"q": query} if query else {}),
             **({"view": view} if view != "all" else {}),
             **({"label": label} if label else {}),
+            **({"trashed": "true"} if trashed else {}),
         )
     except V2ClientError as exc:
         if _is_data_apps_disabled(exc):
@@ -2167,6 +2170,41 @@ def data_app_stop(slug: str) -> dict:
         return api_post_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/stop", {})
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_stop({slug})", exc)) from exc
+
+
+@tool(read_only=False, destructive=True, idempotent=True)
+def data_app_trash(slug: str) -> dict:
+    """Move a hosted or linked app to trash - owner/Admin only.
+
+    The app is moved to trash and its container is stopped. Its source code stays in the background and its slug stays reserved, so no other app can use it. People it was shared with cannot open it until you restore it. Its drafts are deleted. You can restore it from the trash.
+
+    Args:
+        slug: The app's slug.
+
+    Returns ``{"slug", "trashed_at"}``. Mirrors ``POST /api/data-apps/{slug}/trash`` and ``agnes app trash``.
+    Answers ``data_app_trash_disabled`` while Move to trash is off on this instance.
+    """
+    try:
+        return api_post_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/trash", {})
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_trash({slug})", exc)) from exc
+
+
+@tool(read_only=False, idempotent=True)
+def data_app_restore(slug: str) -> dict:
+    """Restore an app from trash - owner/Admin only.
+
+    The app comes back with its code, settings, collaborators and sharing, stopped until it is deployed.
+
+    Args:
+        slug: The app's slug.
+
+    Returns ``{"slug", "trashed_at": null}``. Mirrors ``POST /api/data-apps/{slug}/restore`` and ``agnes app restore``.
+    """
+    try:
+        return api_post_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/restore", {})
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_restore({slug})", exc)) from exc
 
 
 @tool(read_only=False, destructive=True)

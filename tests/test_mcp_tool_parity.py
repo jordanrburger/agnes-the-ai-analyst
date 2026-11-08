@@ -330,6 +330,8 @@ STDIO_TOOL_NAMES = frozenset(
         "data_app_secret_unset",
         "data_app_readiness",
         "data_app_stop",
+        "data_app_trash",
+        "data_app_restore",
         "data_app_delete",
         "data_app_deployments_list",
         "data_app_deployment_get",

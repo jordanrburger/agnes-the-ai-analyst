@@ -351,7 +351,7 @@ def _derived_owners() -> dict[tuple[str, str], Optional[str]]:
     owners: dict[tuple[str, str], Optional[str]] = {}
     for corpus in file_corpora_repo().list(limit=_OWNER_SCAN_LIMIT):
         owners[("collection", corpus["id"])] = corpus.get("created_by")
-    for app in data_apps_repo().list(include_drafts=True, limit=_OWNER_SCAN_LIMIT):
+    for app in data_apps_repo().list(include_drafts=True, include_trashed=True, limit=_OWNER_SCAN_LIMIT):
         owners[("data_app", app["id"])] = app.get("owner_user_id")
     return owners
 

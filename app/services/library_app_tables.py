@@ -29,7 +29,7 @@ def visible_app_tables(user: Any, conn: Any = None) -> list[dict]:
     if not declared:
         return []
 
-    apps = {a["id"]: a for a in data_apps_repo().list(include_drafts=True, limit=100000)}
+    apps = {a["id"]: a for a in data_apps_repo().list(include_drafts=True, include_trashed=True, limit=100000)}
     own_ids = owned_data_app_ids(user, conn, admin_sees_all=False) or frozenset()
     users = users_repo()
     owner_labels: dict[str, str] = {}

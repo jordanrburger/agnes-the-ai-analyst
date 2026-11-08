@@ -4112,6 +4112,29 @@
             "title": "Tables",
             "type": "integer"
           },
+          "trashed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trashed At"
+          },
+          "trashed_by_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trashed By Email"
+          },
           "usage_tracking": {
             "default": false,
             "title": "Usage Tracking",
@@ -41568,6 +41591,18 @@
             "title": "State Label",
             "type": "string"
           },
+          "trashed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trashed At"
+          },
           "updated_at": {
             "anyOf": [
               {
@@ -42444,6 +42479,18 @@
             "title": "State Label",
             "type": "string"
           },
+          "trashed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trashed At"
+          },
           "updated_at": {
             "anyOf": [
               {
@@ -42883,6 +42930,18 @@
             "title": "State Label",
             "type": "string"
           },
+          "trashed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trashed At"
+          },
           "updated_at": {
             "anyOf": [
               {
@@ -43234,6 +43293,70 @@
           "state"
         ],
         "title": "DataAppStopOut",
+        "type": "object"
+      },
+      "DataAppTrashCleanupOut": {
+        "description": "Body of `POST /api/data-apps/purge-trash`.",
+        "properties": {
+          "deleted": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Deleted",
+            "type": "array"
+          },
+          "failed": {
+            "default": [],
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "title": "Failed",
+            "type": "array"
+          },
+          "retention_days": {
+            "title": "Retention Days",
+            "type": "integer"
+          },
+          "skipped": {
+            "title": "Skipped",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "skipped",
+          "retention_days"
+        ],
+        "title": "DataAppTrashCleanupOut",
+        "type": "object"
+      },
+      "DataAppTrashOut": {
+        "description": "Body of `POST /api/data-apps/{slug}/trash` and `POST /api/data-apps/{slug}/restore`.",
+        "properties": {
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "trashed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trashed At"
+          }
+        },
+        "required": [
+          "slug"
+        ],
+        "title": "DataAppTrashOut",
         "type": "object"
       },
       "DataAppUsageDay": {
@@ -58352,6 +58475,24 @@
               }
             ],
             "title": "Slugs"
+          },
+          "trash": {
+            "default": false,
+            "title": "Trash",
+            "type": "boolean"
+          },
+          "trash_days": {
+            "anyOf": [
+              {
+                "maximum": 3650.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trash Days"
           }
         },
         "title": "GcRequest",
@@ -197710,6 +197851,16 @@
             }
           },
           {
+            "in": "query",
+            "name": "trashed",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Trashed",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -197930,6 +198081,61 @@
           }
         },
         "summary": "List My App Labels",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/purge-trash": {
+      "post": {
+        "operationId": "purge_trashed_data_apps_api_data_apps_purge_trash_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppTrashCleanupOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Purge Trashed Data Apps",
         "tags": [
           "data-apps"
         ]
@@ -199778,6 +199984,70 @@
         ]
       }
     },
+    "/api/data-apps/{slug}/restore": {
+      "post": {
+        "operationId": "restore_data_app_api_data_apps__slug__restore_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppTrashOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Restore Data App",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
     "/api/data-apps/{slug}/secrets": {
       "get": {
         "description": "Names of the secrets stored for an app, never their values \u2014 owner, Admin or collaborator.",
@@ -200485,6 +200755,70 @@
           }
         },
         "summary": "Append Data App Table Rows",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/trash": {
+      "post": {
+        "operationId": "trash_data_app_api_data_apps__slug__trash_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppTrashOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Trash Data App",
         "tags": [
           "data-apps"
         ]

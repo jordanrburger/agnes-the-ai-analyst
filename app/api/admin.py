@@ -3035,6 +3035,7 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
         "host_memory_reserve_bytes": (0, 2**63 - 1),
         "credential_refresh_days": (1, MAX_PAT_TTL_DAYS - 1),
         "credential_expiry_warning_days": (1, MAX_PAT_TTL_DAYS - 1),
+        "trash_retention_days": (0, 3650),
     }
     allowed_top = {"object_store", *bounds, *_DATA_APPS_FILE_LIMIT_KEYS}
     unknown = sorted(k for k in patch if k not in allowed_top)
@@ -3044,7 +3045,8 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
             detail=(
                 f"data_apps.{unknown[0]} cannot be changed here; only data_apps.object_store.*, "
                 "data_apps.deploy_wait_seconds, data_apps.query_cache_seconds, data_apps.credential_refresh_days, "
-                "data_apps.credential_expiry_warning_days, data_apps.files_max_*, data_apps.deployments_keep and "
+                "data_apps.credential_expiry_warning_days, data_apps.files_max_*, data_apps.deployments_keep, "
+                "data_apps.trash_retention_days and "
                 "data_apps.host_memory_reserve_bytes are. "
                 "The rest of data_apps is set in instance.yaml or by the deployment."
             ),
@@ -4106,7 +4108,6 @@ def _validate_extraction_section(sections: dict[str, dict[str, Any]]) -> None:
             ("table_part_rows", 1, 100_000),
             ("table_part_chars", 1, 10_000_000),
         ):
-
             value = facts.get(key)
             if value is None:
                 continue
@@ -4455,6 +4456,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("files_max_files_per_app",),
         ("files_max_total_bytes_per_app",),
         ("deployments_keep",),
+        ("trash_retention_days",),
         ("deploy_wait_seconds",),
         ("query_cache_seconds",),
         ("host_memory_reserve_bytes",),
@@ -5959,6 +5961,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 50,
             "hint": "Deployments kept per app in its history (newest first); older ones are pruned on each new deploy.",
+        },
+        "trash_retention_days": {
+            "kind": "int",
+            "default": 30,
+            "hint": (
+                "Days an app stays in trash before a daily cleanup deletes it permanently (0-3650; 0 = never). "
+                "The cleanup frees the app's slug and never deletes the data the app collected. Only runs "
+                "while Move to trash for apps is on. Read on every run, so a save applies without a restart."
+            ),
         },
     },
     "observability": {

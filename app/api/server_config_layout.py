@@ -4517,6 +4517,15 @@ FIELDS: dict[str, _Field] = {
         "unit": "deployments",
         "help": "How many past deployments one hosted app keeps a history row for.",
     },
+    "data_apps.trash_retention_days": {
+        "label": "Days an app stays in trash",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "How long an app stays in trash before a daily cleanup deletes it permanently, freeing its slug. "
+        "Zero keeps apps in trash until someone deletes them. The cleanup never deletes the data an app collected.",
+    },
     "artifacts.enabled": {
         "label": "Artifacts on",
         "area": "integrations",

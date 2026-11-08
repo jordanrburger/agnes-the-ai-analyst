@@ -198,6 +198,29 @@ own, collaborate on or were granted access to have no mark.
 `agnes app list --view mine` and `--view shared` narrow it to the apps the admin
 owns, collaborates on or was given access to.
 
+## Moving an app to trash
+
+Where your admin has turned it on, **Delete** on an app's page offers two choices.
+**Move to trash** stops the app and keeps its source code and its slug, so nobody
+else can create an app with that slug. People the app was shared with cannot open
+it until you restore it, and its drafts are deleted. **Delete permanently** removes
+the app as described under Collecting data below.
+
+Only the owner and admins see an app in trash, in the Trash view of the Apps list.
+**Restore** brings it back stopped, with its code, settings, collaborators and
+sharing; deploy it to start it again. The tables the app collected stay in the
+catalog and stay readable while it is in trash, but it cannot add rows. An app
+left in trash is deleted permanently after 30 days unless your admin changed
+that in the server settings (`data_apps.trash_retention_days`, 0 keeps apps in
+trash until someone deletes them); the data it collected is never deleted that way.
+
+```bash
+agnes app trash <slug>          # move to trash
+agnes app list --trashed        # what is in trash
+agnes app restore <slug>        # bring it back
+agnes app delete <slug> --yes   # delete permanently, live or in trash
+```
+
 ## Collecting data: app-owned tables
 
 A form or survey app can save what people submit into its own tables.
@@ -469,6 +492,9 @@ agnes app list sales dashboard                  # find apps by name or descripti
 agnes app list --label q3                       # apps you labelled "q3"
 agnes app label <slug> --add q3 --remove old    # your private labels on an app (--clear empties them)
 agnes app labels                                # every label you use, with how many apps carry it
+agnes app trash <slug>                          # move an app to trash (where your admin allows it)
+agnes app list --trashed                        # the apps in trash
+agnes app restore <slug>                        # bring an app back from trash
 agnes app show <slug>                           # state, address, what it is built on
 agnes app open <slug>                           # print the app's address
 agnes app create <slug> "Regional dashboard"    # create a hosted app (needs authoring access)

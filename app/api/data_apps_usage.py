@@ -56,7 +56,7 @@ def get_data_app_usage(
     loading the app's page, counted at most once per person per 15 minutes.
     """
     _feature_gate()
-    row = _get_row_or_404(slug)
+    row = _get_row_or_404(slug, user=user)
     _require_app_editor(user, row)
     _reject_linked(row)
     return usage.build_report(row, days)

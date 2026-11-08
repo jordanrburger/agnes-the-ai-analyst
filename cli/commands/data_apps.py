@@ -171,6 +171,10 @@ _ERROR_MESSAGES = {
     "forbidden": "You don't have access to this data app.",
     "data_app_not_found": "Data app not found.",
     "data_app_labels_disabled": "My labels on apps are not enabled on this instance.",
+    "data_app_trash_disabled": "Move to trash is not enabled on this instance. Use `agnes app delete` to delete the app permanently.",
+    "data_app_trashed": "The app is in trash. Restore it first with `agnes app restore <slug>`.",
+    "data_app_not_trashed": "The app is not in trash.",
+    "slug_in_trash": "That slug is held by an app in trash. Restore or delete that app first.",
     "owner_not_found": "The app's owner account no longer exists on the server.",
     # Wave 3B draft-iteration model (Task 8).
     "parent_is_draft": "This app is itself a draft — drafts can't have their own drafts. Create the draft from the prod app instead.",
@@ -504,11 +508,12 @@ def list_apps(
         "all", "--view", help="mine | shared | all | instance (instance = every app, admins only)"
     ),
     label: str = typer.Option("", "--label", help="Only apps carrying this one of your private labels"),
+    trashed: bool = typer.Option(False, "--trashed", help="Show the apps in trash (yours; an admin sees all)"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """List the apps you can see; an admin sees every app, marked as such.
 
-    You see apps you own, collaborate on or were granted access to.
+    You see apps you own, collaborate on or were granted access to. --trashed lists the apps you moved to trash.
     """
     if view not in ("mine", "shared", "all", "instance"):
         typer.echo("Error: --view must be one of mine, shared, all, instance", err=True)
@@ -518,6 +523,7 @@ def list_apps(
         **({"q": search} if search else {}),
         **({"view": view} if view != "all" else {}),
         **({"label": label} if label else {}),
+        **({"trashed": "true"} if trashed else {}),
     } or None
     resp = api_get("/api/data-apps", params=params)
     if resp.status_code != 200:
@@ -527,6 +533,18 @@ def list_apps(
 
     if json:
         typer.echo(json_lib.dumps(apps, indent=2, default=str))
+        return
+
+    if trashed:
+        if not apps:
+            typer.echo("No apps in trash.")
+            return
+        typer.echo(f"{'SLUG':20s} {'NAME':20s} {'KIND':8s} IN TRASH SINCE")
+        for a in apps:
+            typer.echo(
+                f"{a.get('slug', ''):20s} {a.get('name', ''):20s} {a.get('kind', ''):8s} "
+                f"{str(a.get('trashed_at') or '')[:10]}"
+            )
         return
 
     if not apps:
@@ -1210,6 +1228,46 @@ def stop_app(
         return
 
     typer.echo(f"State: {body.get('state', '')}")
+
+
+@data_apps_app.command("trash", rich_help_panel=_SECTION_APPS)
+def trash_app(
+    slug: str = typer.Argument(..., help="App slug"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Move a data app to trash.
+
+    The app is moved to trash and its container is stopped. Its source code stays in the background and its slug stays reserved, so no other app can use it. People it was shared with cannot open it until you restore it. Its drafts are deleted. You can restore it from the trash.
+    """
+    resp = api_post(f"/api/data-apps/{slug}/trash")
+    if resp.status_code == 404 and _detail(resp, ()) == "Data app not found.":
+        _not_found(slug)
+    if resp.status_code != 200:
+        _fail(resp)
+    if json:
+        typer.echo(json_lib.dumps(resp.json(), indent=2, default=str))
+        return
+    typer.echo(
+        f"Moved to trash: {slug}. Its container is stopped, its source code stays in the background"
+        f" and its slug stays reserved. Its drafts are deleted. Restore it with: agnes app restore {slug}"
+    )
+
+
+@data_apps_app.command("restore", rich_help_panel=_SECTION_APPS)
+def restore_app(
+    slug: str = typer.Argument(..., help="App slug"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Restore a data app from trash. It comes back stopped, with its code, settings, collaborators and sharing."""
+    resp = api_post(f"/api/data-apps/{slug}/restore")
+    if resp.status_code == 404:
+        _not_found(slug)
+    if resp.status_code != 200:
+        _fail(resp)
+    if json:
+        typer.echo(json_lib.dumps(resp.json(), indent=2, default=str))
+        return
+    typer.echo(f"Restored: {slug}. It is stopped until you deploy it.")
 
 
 # ---------------------------------------------------------------------------

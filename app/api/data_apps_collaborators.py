@@ -101,7 +101,7 @@ def list_data_app_collaborators(slug: str, user: dict = Depends(get_current_user
     """The people and groups who can change this app (owner, Admin or a collaborator may read)."""
     _feature_gate()
     _refuse_restricted(user)
-    row = _get_row_or_404(slug)
+    row = _get_row_or_404(slug, user=user)
     _require_app_editor(user, row)
     return {"collaborators": _serialize(data_app_collaborators_repo().list_for_app(row["id"]))}
 
@@ -123,7 +123,7 @@ def set_data_app_collaborators(
     """
     _feature_gate()
     _refuse_restricted(user)
-    row = _get_row_or_404(slug)
+    row = _get_row_or_404(slug, user=user)
     _require_app_editor(user, row)
     if row.get("is_draft"):
         raise HTTPException(status_code=400, detail="draft_has_no_collaborators")

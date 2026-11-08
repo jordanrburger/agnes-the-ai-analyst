@@ -1337,6 +1337,8 @@ TITLE_OVERRIDES: dict[str, str] = {
     "data_app_secret_unset": "Remove Data App Secret",
     "data_app_readiness": "Check Data App Readiness",
     "data_app_stop": "Stop Data App",
+    "data_app_trash": "Move Data App To Trash",
+    "data_app_restore": "Restore Data App From Trash",
     "data_app_file_put": "Upload Data App File",
     "data_app_deployment_rollback": "Deploy Earlier Data App Version (Rollback)",
     "data_app_deployment_approve": "Approve Data App Deployment",
