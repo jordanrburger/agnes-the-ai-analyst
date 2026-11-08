@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import type { ServerFrame } from '../../api/chatFrames'
 import { readOnlyCopy } from './errorCopy'
-import { emptyTranscript, type ChatMessage, type TranscriptState } from './model'
-import { transcriptReducer, type TranscriptAction } from './transcriptReducer'
+import {
+  emptyTranscript,
+  type ChatMessage,
+  type HistoryMessage,
+  type TranscriptState,
+} from './model'
+import { stopProofCandidates, transcriptReducer, type TranscriptAction } from './transcriptReducer'
 
 const run = (actions: TranscriptAction[], from: TranscriptState = emptyTranscript) =>
   actions.reduce(transcriptReducer, from)
@@ -21,6 +26,310 @@ const notices = (state: TranscriptState) =>
   state.items.flatMap((i) => (i.kind === 'notice' ? [i.notice] : []))
 
 describe('transcript reducer', () => {
+  it('settles queued admissions when terminal statuses arrive newest first after lost frames', () => {
+    const state = run([
+      { type: 'send', clientMsgId: 'q1', text: 'First question', at: 'now' },
+      frame({ type: 'user_message_ack', client_msg_id: 'q1', turn_id: 'turn-1', state: 'queued' }),
+      { type: 'send', clientMsgId: 'q2', text: 'Second question', at: 'later' },
+      frame({ type: 'user_message_ack', client_msg_id: 'q2', turn_id: 'turn-2', state: 'queued' }),
+      frame({ type: 'turn_state', turn_id: 'turn-2', outcome: 'completed', exec_state: 'ended' }),
+      frame({ type: 'turn_state', turn_id: 'turn-1', outcome: 'completed', exec_state: 'ended' }),
+    ])
+    expect(state.turnInFlight).toBe(false)
+    expect(state.queuedTurnIds).toEqual([])
+    expect(messages(state).map((message) => message.clientMsgId)).toEqual(['q1', 'q2'])
+  })
+
+  it('adds canonical background results once while preserving the active answer and Stop authority', () => {
+    const active = run([
+      { type: 'send', clientMsgId: 'm1', text: 'Keep working', at: 'now' },
+      frame({ type: 'token', text: 'Current answer', turn_id: 't1' }),
+    ])
+    const post = {
+      id: 'background-post',
+      role: 'assistant',
+      client_msg_id: null,
+      parts: [{ type: 'text', text: 'Result', background_run_result: { v: 1, run_id: 'run_1' } }],
+    } as HistoryMessage
+    const next = transcriptReducer(active, { type: 'canonicalPosts', messages: [post, post] })
+    expect(next.items.filter((i) => i.kind !== 'message' || !i.message.producerRunId)).toEqual(
+      active.items,
+    )
+    expect(next.items[next.items.length - 1]).toBe(active.items[active.items.length - 1])
+    expect(next.turnInFlight).toBe(active.turnInFlight)
+    expect(next.activeTurnId).toBe(active.activeTurnId)
+    expect(next.stopProofs).toBe(active.stopProofs)
+    expect(messages(next).filter((m) => m.producerRunId === 'run_1')).toHaveLength(1)
+    const continued = run([frame({ type: 'token', text: ' continues', turn_id: 't1' })], next)
+    expect(messages(continued).filter((m) => m.streaming)).toHaveLength(1)
+    expect(messages(continued).find((m) => m.streaming)?.parts).toEqual([
+      { type: 'text', text: 'Current answer continues' },
+    ])
+    expect(transcriptReducer(next, { type: 'canonicalPosts', messages: [post] })).toBe(next)
+    expect(
+      transcriptReducer(active, {
+        type: 'canonicalPosts',
+        messages: [{ ...post, client_msg_id: 'agent_post:run:run_other:background-result-v1' }],
+      }),
+    ).toBe(active)
+  })
+  const resultPost: HistoryMessage = {
+    id: 'canonical-result',
+    role: 'assistant',
+    client_msg_id: null,
+    parts: [{ type: 'text', text: '400 USD', scheduled_run_result: { v: 1, run_id: 'run_1' } }],
+  }
+
+  it.each([
+    { name: 'automatic result', row: resultPost, expected: 'run_1' },
+    {
+      name: 'automatic background result with private producer key withheld',
+      row: {
+        ...resultPost,
+        parts: [
+          { type: 'text', text: '400 USD', background_run_result: { v: 1, run_id: 'run_1' } },
+        ],
+      },
+      expected: 'run_1',
+    },
+    {
+      name: 'visible matching background producer',
+      row: {
+        ...resultPost,
+        client_msg_id: 'agent_post:run:run_1:background-result-v1',
+        parts: [
+          { type: 'text', text: '400 USD', background_run_result: { v: 1, run_id: 'run_1' } },
+        ],
+      },
+      expected: 'run_1',
+    },
+    {
+      name: 'conflicting background producer kind',
+      row: {
+        ...resultPost,
+        client_msg_id: 'agent_post:run:run_1:schedule-result-v1',
+        parts: [
+          { type: 'text', text: '400 USD', background_run_result: { v: 1, run_id: 'run_1' } },
+        ],
+      },
+      expected: undefined,
+    },
+    {
+      name: 'mismatched background producer',
+      row: {
+        ...resultPost,
+        client_msg_id: 'agent_post:run:run_2:background-result-v1',
+        parts: [
+          { type: 'text', text: '400 USD', background_run_result: { v: 1, run_id: 'run_1' } },
+        ],
+      },
+      expected: undefined,
+    },
+    {
+      name: 'visible matching producer',
+      row: { ...resultPost, client_msg_id: 'agent_post:run:run_1:schedule-result-v1' },
+      expected: 'run_1',
+    },
+    {
+      name: 'coalesced explicit result',
+      row: { ...resultPost, client_msg_id: 'agent_post:run:run_1:hashed-key' },
+      expected: 'run_1',
+    },
+    {
+      name: 'progress post',
+      row: { ...resultPost, parts: [{ type: 'text', text: 'Working' }] },
+      expected: undefined,
+    },
+    { name: 'user metadata', row: { ...resultPost, role: 'user' }, expected: undefined },
+    {
+      name: 'unrelated origin',
+      row: { ...resultPost, client_msg_id: 'local-post' },
+      expected: undefined,
+    },
+    {
+      name: 'mismatched producer',
+      row: { ...resultPost, client_msg_id: 'agent_post:run:run_2:schedule-result-v1' },
+      expected: undefined,
+    },
+    {
+      name: 'unknown marker version',
+      row: {
+        ...resultPost,
+        parts: [{ type: 'text', text: '400 USD', scheduled_run_result: { v: 2, run_id: 'run_1' } }],
+      },
+      expected: undefined,
+    },
+    {
+      name: 'malformed marker',
+      row: {
+        ...resultPost,
+        parts: [{ type: 'text', text: '400 USD', scheduled_run_result: { v: 1, run_id: 1 } }],
+      },
+      expected: undefined,
+    },
+    {
+      name: 'unsafe run identifier',
+      row: {
+        ...resultPost,
+        parts: [
+          { type: 'text', text: '400 USD', scheduled_run_result: { v: 1, run_id: 'run_1:other' } },
+        ],
+      },
+      expected: undefined,
+    },
+    {
+      name: 'tool metadata',
+      row: {
+        ...resultPost,
+        parts: [
+          {
+            type: 'tool',
+            tool: 'query',
+            tool_use_id: 'q1',
+            args: {},
+            state: 'output-available',
+            scheduled_run_result: { v: 1, run_id: 'run_1' },
+          },
+        ],
+      },
+      expected: undefined,
+    },
+    {
+      name: 'marker in text',
+      row: {
+        ...resultPost,
+        parts: [{ type: 'text', text: '{"scheduled_run_result":{"v":1,"run_id":"run_1"}}' }],
+      },
+      expected: undefined,
+    },
+  ] satisfies { name: string; row: HistoryMessage; expected: string | undefined }[])(
+    'recognizes canonical result provenance only for $name',
+    ({ row, expected }) => {
+      const state = run([{ type: 'history', brand: 'Agnes', messages: [row] }])
+      expect(messages(state)[0]?.producerRunId).toBe(expected)
+      expect(messages(state)[0]?.parts.length).toBe(1)
+    },
+  )
+
+  it('restores steering outcomes and keeps a confirmed result across late uncertain feedback', () => {
+    const state = run([
+      {
+        type: 'history',
+        brand: 'Agnes',
+        messages: [
+          {
+            id: 'rejected-row',
+            role: 'user',
+            content: 'Rejected change',
+            client_msg_id: 'steer:rejected',
+            turn_id: 'turn-1',
+            parts: [
+              {
+                type: 'text',
+                text: 'Rejected change',
+                steering: {
+                  turn_id: 'turn-1',
+                  client_msg_id: 'rejected',
+                  status: 'rejected',
+                  reason: 'too_late',
+                },
+              },
+            ],
+          },
+          {
+            id: 'unknown-row',
+            role: 'user',
+            content: 'Uncertain change',
+            client_msg_id: 'steer:unknown',
+            turn_id: 'turn-1',
+            parts: [
+              {
+                type: 'text',
+                text: 'Uncertain change',
+                steering: {
+                  turn_id: 'turn-1',
+                  client_msg_id: 'unknown',
+                  status: 'unconfirmed',
+                  reason: 'delivery_unconfirmed',
+                },
+              },
+            ],
+          },
+        ],
+      },
+      frame({
+        type: 'steer_result',
+        client_msg_id: 'unknown',
+        turn_id: 'turn-1',
+        status: 'delivered',
+        message_id: 'unknown-row',
+      }),
+      frame({
+        type: 'steer_result',
+        client_msg_id: 'unknown',
+        turn_id: 'turn-1',
+        status: 'unconfirmed',
+        message_id: 'unknown-row',
+      }),
+      frame({
+        type: 'steer_result',
+        client_msg_id: 'rejected',
+        turn_id: 'turn-1',
+        status: 'requested',
+        message_id: 'rejected-row',
+      }),
+    ])
+    expect(
+      messages(state).map((m) => ({
+        text: m.parts,
+        steering: m.steering?.status,
+        delivery: m.status,
+      })),
+    ).toEqual([
+      {
+        text: [{ type: 'text', text: 'Rejected change' }],
+        steering: 'rejected',
+        delivery: undefined,
+      },
+      {
+        text: [{ type: 'text', text: 'Uncertain change' }],
+        steering: 'delivered',
+        delivery: undefined,
+      },
+    ])
+  })
+
+  it('keeps one streaming answer when a persisted amendment targets its current turn', () => {
+    const state = run([
+      { type: 'send', clientMsgId: 'q1', text: 'Review invoices', at: '2026-11-02T12:00:00Z' },
+      frame({ type: 'token', turn_id: 'turn-1', text: 'Reviewing ' }),
+      {
+        type: 'steer',
+        clientMsgId: 'amend-1',
+        text: 'Use euros',
+        turnId: 'turn-1',
+        at: '2026-11-02T12:00:01Z',
+      },
+      frame({
+        type: 'steer_result',
+        client_msg_id: 'amend-1',
+        turn_id: 'turn-1',
+        status: 'requested',
+        message_id: 'saved-amendment',
+      }),
+      frame({ type: 'token', turn_id: 'turn-1', text: 'in euros' }),
+    ])
+    expect(messages(state).filter((m) => m.role === 'assistant')).toMatchObject([
+      { turnId: 'turn-1', streaming: true, parts: [{ type: 'text', text: 'Reviewing in euros' }] },
+    ])
+    expect(messages(state).find((m) => m.clientMsgId === 'steer:amend-1')).toMatchObject({
+      turnId: 'turn-1',
+      persistedId: 'saved-amendment',
+      parts: [{ type: 'text', text: 'Use euros' }],
+    })
+    expect(state.turnInFlight).toBe(true)
+  })
+
   it('sends the question the gap resolver held once, in its own bubble', () => {
     const at = '2026-11-02T12:00:00Z'
     const state = run([
@@ -174,13 +483,114 @@ describe('transcript reducer', () => {
     },
   )
 
-  it('says a stopped answer was stopped', () => {
-    const state = run([frame({ type: 'token', text: 'half' }), frame({ type: 'cancelled' })])
-    expect(notices(state)).toEqual([
-      expect.objectContaining({ tone: 'info', text: 'This answer was stopped.' }),
-    ])
-    expect(state.turnInFlight).toBe(false)
-  })
+  it.each([
+    ['half', false],
+    ['', false],
+    ['half', true],
+  ] as const)(
+    'says a stopped answer was stopped with text "%s" and completed tool %s',
+    (text, withTool) => {
+      const state = run([frame({ type: 'token', text: 'half' }), frame({ type: 'cancelled' })])
+      expect(notices(state)).toEqual([
+        expect.objectContaining({ tone: 'info', text: 'This answer was stopped.' }),
+      ])
+      expect(state.turnInFlight).toBe(false)
+      const completed: HistoryMessage = {
+        id: 'completed-answer',
+        role: 'assistant',
+        turn_id: 'completed-turn',
+        content: 'Completed answer',
+      }
+      const parts = [
+        ...(text ? [{ type: 'text' as const, text }] : []),
+        ...(withTool
+          ? [
+              {
+                type: 'tool' as const,
+                tool_use_id: 'completed-tool',
+                tool: 'Query',
+                args: {},
+                state: 'output-available' as const,
+                result: 'Done',
+              },
+            ]
+          : []),
+      ]
+      const partial: HistoryMessage = {
+        id: 'stopped-answer',
+        role: 'assistant',
+        turn_id: 'stopped-turn',
+        content: text,
+        parts,
+        tool_calls: [{ interrupted: true, reason: 'stopped_by_user' }],
+      }
+      const pending = run([
+        { type: 'history', brand: 'Agnes', messages: [completed] },
+        frame({ type: 'token', turn_id: 'stopped-turn', text }),
+        frame({
+          type: 'assistant_message',
+          turn_id: 'stopped-turn',
+          content: text,
+          parts,
+          interrupted_reason: 'stopped_by_user',
+        }),
+        frame({
+          type: 'turn_state',
+          turn_id: 'stopped-turn',
+          outcome: 'stopped',
+          exec_state: 'ended',
+          evidence: 'unverified',
+          stop: 'requested',
+        }),
+        frame({
+          type: 'turn_state',
+          turn_id: 'completed-turn',
+          outcome: 'stopped',
+          exec_state: 'ended',
+          evidence: 'verified',
+          stop: 'confirmed',
+        }),
+      ])
+      expect(
+        notices(pending).filter((notice) => notice.text === 'This answer was stopped.'),
+      ).toEqual([])
+      const stopped = run(
+        [
+          frame({
+            type: 'turn_state',
+            turn_id: 'stopped-turn',
+            evidence: 'verified',
+            stop: 'confirmed',
+          }),
+        ],
+        pending,
+      )
+      expect(notices(stopped)).toEqual([
+        expect.objectContaining({ tone: 'info', text: 'This answer was stopped.' }),
+      ])
+      expect(stopProofCandidates([partial, completed])).toEqual(['stopped-turn'])
+      const reopened = run(
+        [{ type: 'history', brand: 'Agnes', messages: [partial, completed] }],
+        stopped,
+      )
+      expect(notices(reopened)).toEqual([
+        expect.objectContaining({ tone: 'info', text: 'This answer was stopped.' }),
+      ])
+      expect(messages(reopened)).toHaveLength(2)
+      const answer = messages(reopened).find((message) => message.turnId === 'stopped-turn')
+      expect(answer?.parts.filter((part) => part.type === 'text')).toEqual(
+        text ? [{ type: 'text', text }] : [],
+      )
+      expect(answer?.parts.filter((part) => part.type === 'tool')).toMatchObject(
+        withTool
+          ? [{ tool_use_id: 'completed-tool', state: 'output-available', result: 'Done' }]
+          : [],
+      )
+      expect(
+        messages(reopened).find((message) => message.turnId === 'completed-turn')?.parts,
+      ).toEqual([{ type: 'text', text: 'Completed answer' }])
+    },
+  )
 
   it('drops an answer cut short by a follow-up and keeps only the merged answer', () => {
     const state = run([
@@ -246,6 +656,116 @@ describe('transcript reducer', () => {
     expect(notices(state)).toHaveLength(1)
   })
 
+  it.each([
+    ['subprocess_crashed', undefined],
+    ['engine_error', 't1'],
+  ])('keeps a completed answer successful after a late %s (%s)', (kind, turnId) => {
+    const completed = run([
+      { type: 'send', clientMsgId: 'm1', text: 'hi', at: 'now' },
+      frame({ type: 'token', text: 'The total is 400 USD.', turn_id: 't1' }),
+      frame({ type: 'assistant_message', content: 'The total is 400 USD.', turn_id: 't1' }),
+      frame({ type: 'done', turn_id: 't1' }),
+    ])
+    const state = run(
+      [frame({ type: 'error', kind, message: 'subprocess_crashed', turn_id: turnId })],
+      completed,
+    )
+    expect(messages(state)).toEqual(messages(completed))
+    expect(messages(state).at(-1)?.status).toBeUndefined()
+    expect(state.turnInFlight).toBe(false)
+    expect(notices(state)).toEqual([expect.objectContaining({ tone: 'info', retry: false })])
+  })
+
+  it('leaves an idle answer intact while the server automatically recovers its runner', () => {
+    const completed = run([
+      { type: 'send', clientMsgId: 'm1', text: 'hi', at: 'now' },
+      frame({ type: 'user_message_ack', client_msg_id: 'm1', message_id: 'db-1' }),
+      frame({ type: 'assistant_message', content: '400 USD', turn_id: 't1' }),
+      frame({ type: 'done', turn_id: 't1' }),
+    ])
+    const recovered = run(
+      [
+        frame({ type: 'error', kind: 'subprocess_crashed', auto_respawn: true }),
+        frame({ type: 'ready', turn_in_flight: false }),
+      ],
+      completed,
+    )
+    expect(recovered).toEqual(completed)
+    const failed = run(
+      [frame({ type: 'error', kind: 'subprocess_crashed', auto_respawn: false })],
+      completed,
+    )
+    expect(messages(failed)).toEqual(messages(completed))
+    expect(notices(failed)).toEqual([])
+  })
+
+  it.each(['engine_error', 'subprocess_crashed'])(
+    'fails the active answer on %s but leaves a newer turn running on a stale error',
+    (kind) => {
+      const active = run([
+        { type: 'send', clientMsgId: 'm1', text: 'hi', at: 'now' },
+        frame({ type: 'token', text: 'Working', turn_id: 't1' }),
+      ])
+      const failed = run(
+        [
+          frame({
+            type: 'error',
+            kind,
+            auto_respawn: true,
+            message: 'subprocess_crashed',
+            turn_id: 't1',
+          }),
+        ],
+        active,
+      )
+      expect(failed.turnInFlight).toBe(false)
+      expect(messages(failed).at(-1)).toMatchObject({ status: 'failed', streaming: false })
+      expect(notices(failed)).toEqual([expect.objectContaining({ tone: 'error', retry: true })])
+      const pending = run([{ type: 'send', clientMsgId: 'm2', text: 'next', at: 'now' }], failed)
+      expect(pending.activeTurnId).toBeUndefined()
+      const staleBeforeToken = run(
+        [
+          frame({
+            type: 'error',
+            kind: 'engine_error',
+            message: 'subprocess_crashed',
+            turn_id: 't1',
+          }),
+        ],
+        pending,
+      )
+      expect(staleBeforeToken.turnInFlight).toBe(true)
+      expect(messages(staleBeforeToken)).toEqual(messages(pending))
+      const newer = run([frame({ type: 'token', text: 'New answer', turn_id: 't2' })], pending)
+      expect(newer.activeTurnId).toBe('t2')
+      const stale = run(
+        [
+          frame({
+            type: 'error',
+            kind: 'engine_error',
+            message: 'subprocess_crashed',
+            turn_id: 't1',
+          }),
+        ],
+        newer,
+      )
+      expect(messages(stale)).toEqual(messages(newer))
+      expect(stale.turnInFlight).toBe(true)
+      expect(messages(stale).at(-1)).toMatchObject({ streaming: true })
+      expect(notices(stale).at(-1)).toMatchObject({ tone: 'info', retry: false })
+      const continued = run([frame({ type: 'token', text: ' continues', turn_id: 't2' })], stale)
+      expect(messages(continued).map((message) => message.turnId)).toEqual([
+        undefined,
+        't1',
+        undefined,
+        't2',
+      ])
+      expect(messages(continued).at(-1)?.parts).toEqual([
+        { type: 'text', text: 'New answer continues' },
+      ])
+    },
+  )
+
   it('drops a tool result whose call never arrived', () => {
     const state = run([
       frame({ type: 'token', text: 'working' }),
@@ -263,6 +783,172 @@ describe('transcript reducer', () => {
     const acked = run([frame({ type: 'user_message_ack', client_msg_id: 'm1' })], sending)
     expect(acked.turnInFlight).toBe(true)
     expect(run([{ type: 'connected', inFlight: false }], acked).turnInFlight).toBe(false)
+  })
+
+  it('keeps a saved queued question stoppable until dispatch and preserves real crash errors', () => {
+    const queued = run([
+      { type: 'send', clientMsgId: 'm1', text: 'hi', at: 'now' },
+      frame({
+        type: 'user_message_ack',
+        client_msg_id: 'm1',
+        message_id: 'db-1',
+        turn_id: 't1',
+        state: 'queued',
+      }),
+      frame({ type: 'ready', turn_in_flight: false }),
+      frame({ type: 'error', kind: 'subprocess_crashed', auto_respawn: true }),
+    ])
+    expect(queued.turnInFlight).toBe(true)
+    expect(queued.queuedTurnIds).toEqual(['t1'])
+    expect(messages(queued)[0]).toMatchObject({
+      persistedId: 'db-1',
+      turnId: 't1',
+      status: undefined,
+    })
+    expect(notices(queued)).toEqual([])
+    const active = run(
+      [
+        frame({ type: 'turn_state', turn_id: 't1', exec_state: 'reserved' }),
+        frame({ type: 'token', turn_id: 't1', text: 'Working' }),
+        frame({ type: 'error', kind: 'subprocess_crashed', turn_id: 't1', auto_respawn: true }),
+      ],
+      queued,
+    )
+    expect(active.queuedTurnIds).toEqual([])
+    expect(active.turnInFlight).toBe(false)
+    expect(notices(active)).toHaveLength(1)
+    const stopped = run(
+      [
+        frame({
+          type: 'turn_state',
+          turn_id: 't1',
+          stop: 'confirmed',
+        }),
+      ],
+      queued,
+    )
+    expect(stopped.turnInFlight).toBe(false)
+    expect(stopped.queuedTurnIds).toEqual([])
+  })
+
+  it('keeps a new attempt open across an older late turn outcome before its first token', () => {
+    const sending = run([
+      {
+        type: 'history',
+        brand: 'Agnes',
+        messages: [
+          { id: 'old-user', role: 'user', content: 'Earlier question', turn_id: 'old-turn' },
+          { id: 'old-answer', role: 'assistant', content: 'Earlier answer', turn_id: 'old-turn' },
+        ],
+      },
+      { type: 'send', clientMsgId: 'new-question', text: 'Continue', at: 'now' },
+    ])
+    const late = run(
+      [
+        frame({
+          type: 'turn_state',
+          turn_id: 'old-turn',
+          exec_state: 'ended',
+          outcome: 'completed',
+          late: true,
+        }),
+      ],
+      sending,
+    )
+    expect(late.turnInFlight).toBe(true)
+    expect(messages(late)).toEqual(messages(sending))
+    const active = run([frame({ type: 'token', turn_id: 'new-turn', text: 'New answer' })], late)
+    expect(active.activeTurnId).toBe('new-turn')
+    expect(active.turnInFlight).toBe(true)
+    expect(messages(active).at(-1)?.parts).toEqual([{ type: 'text', text: 'New answer' }])
+    const completed = run(
+      [
+        frame({
+          type: 'turn_state',
+          turn_id: 'new-turn',
+          exec_state: 'ended',
+          outcome: 'completed',
+        }),
+      ],
+      active,
+    )
+    expect(completed.turnInFlight).toBe(false)
+  })
+
+  it('keeps an authoritative terminal turn ahead of its late queued acknowledgement', () => {
+    const state = run([
+      frame({ type: 'admission_ready', protocol: 1 }),
+      { type: 'send', clientMsgId: 'm1', text: 'hi', at: 'now' },
+      frame({ type: 'turn_state', turn_id: 't1', exec_state: 'pending' }),
+      frame({
+        type: 'turn_state',
+        turn_id: 't1',
+        exec_state: 'ended',
+        outcome: 'stopped',
+        stop: 'confirmed',
+      }),
+      frame({
+        type: 'user_message_ack',
+        client_msg_id: 'm1',
+        message_id: 'db-1',
+        turn_id: 't1',
+        state: 'queued',
+      }),
+    ])
+    expect(state.turnInFlight).toBe(false)
+    expect(state.queuedTurnIds).toEqual([])
+    expect(messages(state)[0]).toMatchObject({
+      persistedId: 'db-1',
+      turnId: 't1',
+      status: undefined,
+    })
+    const sending = run([{ type: 'send', clientMsgId: 'm2', text: 'continue', at: 'later' }], state)
+    const late = run(
+      [frame({ type: 'user_message_ack', client_msg_id: 'm1', turn_id: 't1', state: 'stopped' })],
+      sending,
+    )
+    expect(late.turnInFlight).toBe(true)
+    const settled = run(
+      [frame({ type: 'user_message_ack', client_msg_id: 'm2', turn_id: 't2', state: 'completed' })],
+      late,
+    )
+    expect(settled.turnInFlight).toBe(false)
+    const legacy = run(
+      [
+        { type: 'send', clientMsgId: 'legacy', text: 'saved earlier', at: 'later' },
+        frame({
+          type: 'user_message_ack',
+          client_msg_id: 'legacy',
+          message_id: 'old-row',
+          turn_id: 'historical-turn',
+          duplicate: true,
+          state: 'saved',
+        }),
+      ],
+      settled,
+    )
+    expect(legacy.turnInFlight).toBe(false)
+    const active = run(
+      [
+        { type: 'send', clientMsgId: 'current', text: 'new question', at: 'later' },
+        frame({ type: 'token', turn_id: 'current-turn', text: 'answering now' }),
+      ],
+      legacy,
+    )
+    const retained = run(
+      [
+        frame({
+          type: 'user_message_ack',
+          client_msg_id: 'current',
+          turn_id: 'historical-turn',
+          state: 'saved',
+          duplicate: true,
+        }),
+      ],
+      active,
+    )
+    expect(retained.turnInFlight).toBe(true)
+    expect(retained.activeTurnId).toBe('current-turn')
   })
 
   it('ends the turn when the only pending submit is refused', () => {

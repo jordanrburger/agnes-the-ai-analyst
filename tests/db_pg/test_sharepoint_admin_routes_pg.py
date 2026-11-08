@@ -190,7 +190,7 @@ def test_admin_content_routes_filter_sharepoint_for_a_stack_admin(world, reader)
     assert ("upcanary-client" in put_body) is sees_sharepoint
 
 
-def test_collection_mode_answers_are_unchanged(world):
+def test_collection_mode_answers_follow_the_credential_surface(world):
     from app.auth.jwt import create_access_token
     from app.resource_types import ResourceType
     from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo

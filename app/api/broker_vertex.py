@@ -135,6 +135,7 @@ _VERTEX_BETA_VALUES: dict[str, str] = {
     "context-1m-2025-08-07": "context-1m-2025-08-07",
     "context-management-2025-06-27": "context-management-2025-06-27",
     "interleaved-thinking-2025-05-14": "interleaved-thinking-2025-05-14",
+    "thinking-binding-controls-2026-08-01": "thinking-binding-controls-2026-08-01",
     "tool-search-tool-2025-10-19": "tool-search-tool-2025-10-19",
     "web-search-2025-03-05": "web-search-2025-03-05",
 }
@@ -163,14 +164,32 @@ def sanitize_beta_header(value: str) -> tuple[str, tuple[str, ...]]:
     return ", ".join(kept), tuple(dropped)
 
 
-_ADAPTIVE_THINKING_UNSUPPORTED_KEYS = ("display", "block_binding")
+def _valid_thinking_binding(thinking: Any) -> bool:
+    return (
+        isinstance(thinking, dict)
+        and thinking.get("type") == "adaptive"
+        and thinking.get("block_binding")
+        in ({"prefix_mismatch_behavior": "drop_block"}, {"prefix_mismatch_behavior": "error"})
+    )
+
+
+def has_thinking_binding_control(raw_body: bytes) -> bool:
+    try:
+        body = json.loads(raw_body)
+    except (ValueError, TypeError, RecursionError):
+        return False
+    return isinstance(body, dict) and _valid_thinking_binding(body.get("thinking"))
 
 
 def _drop_unsupported_thinking_fields(body: dict[str, Any]) -> bool:
     thinking = body.get("thinking")
     if not isinstance(thinking, dict) or thinking.get("type") != "adaptive":
         return False
-    dropped = [key for key in _ADAPTIVE_THINKING_UNSUPPORTED_KEYS if key in thinking]
+    dropped = [
+        key
+        for key in ("display", "block_binding")
+        if key in thinking and (key == "display" or not _valid_thinking_binding(thinking))
+    ]
     for key in dropped:
         del thinking[key]
     return bool(dropped)

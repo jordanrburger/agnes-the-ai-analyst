@@ -349,6 +349,42 @@ FIELDS: dict[str, _Field] = {
         "help": "Skills people added from the Store show up in chat's / menu.",
         "control": "toggle",
     },
+    "chat.llm.provider": {
+        "label": "Where chat's model calls go",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "The AI platform chat sends its model calls to. A gateway is one your organization runs, such as a "
+        "LiteLLM proxy; nothing then goes to the AI company directly. Choosing a gateway your instance does not use "
+        "yet asks you to confirm it as a new subprocessor. Applies after a restart.",
+        "control": "radio",
+        "option_labels": {
+            "anthropic": ["Anthropic", "The Anthropic API, with the chat key"],
+            "vertex": ["Google Vertex AI", "Claude in your Google Cloud project, set up on the server"],
+            "gateway": ["Your LLM gateway", "The gateway address below, with the gateway's own key"],
+        },
+    },
+    "chat.llm.gateway.base_url": {
+        "label": "LLM gateway address",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "The address chat sends its model calls to when they go to your LLM gateway, the part before "
+        "/v1/messages, for example https://llm-gateway.example.com. Whoever runs the server must allow its host. "
+        "Add the gateway's key on the Chat key card.",
+        "control": "text",
+    },
+    "features.chat_llm_gateway_enabled": {
+        "label": "Chat through your LLM gateway",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Lets chat send its model calls to an LLM gateway your organization runs, such as a LiteLLM proxy, "
+        "instead of the AI company: set chat.llm.provider to gateway and chat.llm.gateway.base_url, and store the "
+        "gateway's key with agnes admin ai-key set --chat-gateway. Whoever runs the server must allow the gateway's "
+        "address. Off by default.",
+        "control": "toggle",
+    },
     "chat.vertex_background_model": {
         "label": "Model for chat background work on Vertex AI",
         "area": "chat",
@@ -2356,6 +2392,32 @@ FIELDS: dict[str, _Field] = {
         "help": "Most fact extraction may spend in one UTC day. At this amount it stops "
         "until the next day or until you raise it.",
     },
+    "extraction.facts.table_parts_enabled": {
+        "label": "Read long tables in parts",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "help": "Reads a long table one table part at a time, each with the table's "
+        "header row, so a long price list keeps its facts.",
+        "control": "toggle",
+    },
+    "extraction.facts.table_part_rows": {
+        "label": "Rows per table part",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "unit": "rows",
+        "help": "Most table rows read in one call while long tables are read in parts.",
+    },
+    "extraction.facts.table_part_chars": {
+        "label": "Characters per table part",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "unit": "characters",
+        "help": "Most characters of table rows read in one call, so wide rows are cut sooner.",
+    },
+
     "extraction.facts.run_timeout_s": {
         "label": "Fact pass time limit",
         "area": "server",
@@ -2704,6 +2766,15 @@ FIELDS: dict[str, _Field] = {
         "the local one. Off by default, so Claude Code uses only the local "
         "server.",
     },
+    "features.grok_bot_skills": {
+        "label": "Skills in Grok Bot",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "On a Grok Bot computer, agnes update copies each person's marketplace skills into the Bot's own "
+        "skill folder and keeps them current. Off by default. Applied on each person's next agnes update.",
+        "control": "toggle",
+    },
     "features.mcp_fast_start_windows": {
         "label": "Fast MCP start on Windows",
         "area": "server",
@@ -2990,6 +3061,75 @@ FIELDS: dict[str, _Field] = {
         "help": "Re-checks an MCP source's address every time it is called with "
         "a credential, not only when saved. On by default.",
     },
+    "features.mcp_edge_identity": {
+        "label": "Trust an edge proxy's identity",
+        "area": "integrations",
+        "group": "Edge identity",
+        "tier": "advanced",
+        "help": "Lets a cloud agent reach MCP through an identity-aware edge proxy, such as "
+        "Cloudflare Access, which signs each request with the person's identity. The agent then "
+        "works as that person with only the read-only tools allowed below. Off by default.",
+    },
+    "mcp_edge_identity.header": {
+        "label": "Assertion header",
+        "area": "integrations",
+        "group": "Edge identity",
+        "tier": "advanced",
+        "control": "text",
+        "help": "Request header in which the edge proxy forwards its signed identity assertion. "
+        "Default Cf-Access-Jwt-Assertion. Authorization, Proxy-Authorization and Cookie are refused.",
+    },
+    "mcp_edge_identity.request_id_header": {
+        "label": "Request id header",
+        "area": "integrations",
+        "group": "Edge identity",
+        "tier": "advanced",
+        "control": "text",
+        "help": "Request header carrying the edge's request id, recorded on each audited tool call. Default Cf-Ray.",
+    },
+    "mcp_edge_identity.jwks_url": {
+        "label": "Signing keys address",
+        "area": "integrations",
+        "group": "Edge identity",
+        "tier": "advanced",
+        "control": "text",
+        "help": "https address where the edge proxy publishes its signing keys. Saving checks that "
+        "it answers with a usable key.",
+    },
+    "mcp_edge_identity.issuer": {
+        "label": "Issuer",
+        "area": "integrations",
+        "group": "Edge identity",
+        "tier": "advanced",
+        "control": "text",
+        "help": "The exact issuer the edge proxy puts in its assertions, an https address without a path.",
+    },
+    "mcp_edge_identity.audience": {
+        "label": "Audience",
+        "area": "integrations",
+        "group": "Edge identity",
+        "tier": "advanced",
+        "control": "text",
+        "help": "The audience tag of the edge proxy's application. Assertions for any other audience are ignored.",
+    },
+    "mcp_edge_identity.allowed_email_domains": {
+        "label": "Allowed email domains",
+        "area": "integrations",
+        "group": "Edge identity",
+        "tier": "advanced",
+        "control": "chips",
+        "help": "Only people whose email address is at one of these domains, and who already have "
+        "an active account, are let in. No account is ever created.",
+    },
+    "mcp_edge_identity.tool_allowlist": {
+        "label": "Tools the agent may use",
+        "area": "integrations",
+        "group": "Edge identity",
+        "tier": "advanced",
+        "control": "chips",
+        "help": "Tool names the agent may list and call. Only read-only tools on this list are "
+        "served; an empty list serves none.",
+    },
     "instance.theme": {
         "label": "Colours",
         "area": "look",
@@ -3129,6 +3269,34 @@ FIELDS: dict[str, _Field] = {
             "groups": ["Groups", "The instance's groups"],
             "directory": ["Directory", "Each person's unit from the imported directory"],
         },
+    },
+    "features.everyone_plugins_automatic": {
+        "label": "Plugins granted to Everyone reach agents",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "A marketplace plugin granted to Everyone is in every account's stack and reaches their agents "
+        "without Agents use it in the Library. Off, an Optional grant to Everyone waits for each person to add it.",
+        "control": "toggle",
+    },
+    "features.slack_rich_replies": {
+        "label": "Rich replies in Slack",
+        "area": "integrations",
+        "group": "Slack",
+        "tier": "advanced",
+        "help": "Agnes answers in Slack as native cards with fields, a searchable data table, charts as images and "
+        "the suggested next steps as buttons, and updates the reply while the agent writes it. Chart images need "
+        "the files:write scope; without it charts stay Slack's own. Off, each reply is posted once as plain text.",
+        "control": "toggle",
+    },
+    "features.mcp_display_names": {
+        "label": "Display names for MCP sources",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "An MCP source gets a display name people see, and adding one derives its technical name from that "
+        "name. Off, the technical name is the source's only name and is typed as one.",
+        "control": "toggle",
     },
     "features.activity_skills": {
         "label": "Show skills on the leaderboard",
@@ -3682,6 +3850,15 @@ FIELDS: dict[str, _Field] = {
         "such as data rooms, and an admin can remove the facts those folders already produced. Off by default.",
         "control": "toggle",
     },
+    "features.memory_defined_term_guard": {
+        "label": "Keep changes to agreed definitions out of automatic approval",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Knowledge naming an agreed metric or glossary term waits for a person, is not proposed to everyone, "
+        "and is offered to the metric's owner as a suggested change. Off by default.",
+        "control": "toggle",
+    },
     "features.memory_group_scoped_knowledge": {
         "label": "Let groups keep their own knowledge",
         "area": "knowledge",
@@ -3798,6 +3975,103 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "requests",
         "help": "How many decision requests one person, or their agents, may file a minute. Between 1 and 120.",
+    },
+    "features.inline_agent_output": {
+        "label": "Agent work in the main chat",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "While an agent works, chat shows one progress line that replaces itself, and finished steps "
+        "collapse into one summary line. The Agents page side panel opens closed and has no Runs tab; run history "
+        "stays on the agent's schedules and in admin. Off by default.",
+        "control": "toggle",
+    },
+    "features.simple_agents_list": {
+        "label": "Simple agents list",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "The Agents page lists Agnes first with her own conversation, then your agents by recent activity, "
+        "with a mark only when one needs you. Rename and delete are in each row's menu. Off by default.",
+        "control": "toggle",
+    },
+    "features.agent_first_prompts": {
+        "label": "First prompts for a new agent chat",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "An agent with no conversation yet shows its greeting and suggested first prompts instead of an "
+        "empty page. Off by default.",
+        "control": "toggle",
+    },
+    "features.answer_card": {
+        "label": "Answer card",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "A chat answer with one headline number declares the number, its period, what it is compared with "
+        "and the filters used, so the chat can show it as a card. An instance with its own saved workspace prompt "
+        "keeps it. Off by default.",
+        "control": "toggle",
+    },
+    "features.short_answers": {
+        "label": "Shorter chat answers",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Chat agents, including agents with their own instructions, lead with the answer and keep it under "
+        "about 120 words unless asked for detail. An instance with its own saved workspace prompt keeps it for the "
+        "default agent. Off by default.",
+        "control": "toggle",
+    },
+    "features.agent_chat_setup": {
+        "label": "Create agents from chat",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "A person can ask an agent in a live chat to create a new agent for them, and it is created at once "
+        "without an approval card, or create and edit agents from Claude and the CLI. The new agent never gets "
+        "more access than the person has. Off by default.",
+        "control": "toggle",
+    },
+    "features.chat_artifact_sharing": {
+        "label": "Share artifacts from chat",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "A person asks the chat to share an artifact with people or groups, and in their own live chat it "
+        "is shared at once with an Undo. Sharing with everyone still asks. Off by default.",
+        "control": "toggle",
+    },
+    "features.approval_levels": {
+        "label": "Choose how much agents may do without asking",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "Each person picks in their settings, with an override per agent: always ask, everything except "
+        "critical, or everything. Deleting an agent, sharing with everyone and plans always ask; spending over a "
+        "wallet budget is refused by the wallet. Off by default.",
+        "control": "toggle",
+    },
+    "features.quick_choices": {
+        "label": "Answer chat cards with the keyboard",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "A question or approval card in chat takes the keyboard while it is open: number keys choose, Enter "
+        "continues and Esc skips the question or denies the action. The agent also asks only when the answer "
+        "changes the result, offers at most three described options, and keeps plans to five steps with a time "
+        "estimate. A saved workspace prompt is unaffected. Off by default.",
+        "control": "toggle",
+    },
+    "features.plain_approval_cards": {
+        "label": "Plain-language approval cards",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Every approval card in chat says in one plain sentence what the agent wants to do, for every tool "
+        "and sandbox command; the raw call stays under Details. Off by default.",
+        "control": "toggle",
     },
     "features.semantic_drafter_access": {
         "label": "Show tables the auto-draft sweep cannot read",
@@ -3985,6 +4259,114 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Which engine runs chat conversations: the built-in agent or Docker. Needs a "
         "restart. Only shows if already set.",
+    },
+    "chat.harness": {
+        "label": "Sandbox chat engine",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Which engine runs inside Docker sandboxes: claude-code or copilot. Copilot requires its "
+        "conversation rollout and durable-run prerequisites on Postgres. Changing the engine needs a restart.",
+    },
+    "chat.copilot.conversation.model": {
+        "label": "Copilot conversation model",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Model for interactive Copilot conversations. Read at each turn; an agent's pinned model wins.",
+    },
+    "chat.copilot.conversation.reasoning_effort": {
+        "label": "Copilot conversation reasoning effort",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Reasoning effort for interactive Copilot conversations: low, medium, high or max. "
+        "Read at each turn; an agent's pinned model determines its effort.",
+    },
+    "chat.copilot.work.model": {
+        "label": "Copilot work model",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Model for unattended and delegated Copilot work. Read at each turn; an agent's pinned model wins.",
+    },
+    "chat.copilot.work.reasoning_effort": {
+        "label": "Copilot work reasoning effort",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Reasoning effort for unattended and delegated Copilot work: low, medium, high or max. "
+        "Read at each turn; an agent's pinned model determines its effort.",
+    },
+    "chat.copilot.background_run_budget_usd": {
+        "label": "Copilot background run budget",
+        "area": "costs",
+        "group": "Chat limits",
+        "tier": "advanced",
+        "unit": "USD",
+        "control": "money",
+        "help": "Observed-spend limit for one conversation background run. Must be positive and finite. "
+        "Read at admission and dispatch; smaller agent and conversation limits still apply. "
+        "Increasing it does not enlarge an admitted run. This is not an invoice guarantee.",
+    },
+    "chat.copilot.routing.max_changes": {
+        "label": "Copilot tier changes per turn",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "control": "number",
+        "help": "Most accepted model-tier requests in one turn, from 1 to 32. Read on every provider attempt.",
+    },
+    "chat.copilot.routing.light.model": {
+        "label": "Copilot light model",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "control": "text",
+        "help": "Model for the light Copilot tier. Read on every provider attempt; an agent's pinned model wins.",
+    },
+    "chat.copilot.routing.light.reasoning_effort": {
+        "label": "Copilot light reasoning effort",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "control": "text",
+        "help": "Reasoning effort for the light Copilot tier: low, medium, high or max. "
+        "Read on every provider attempt; an agent's pinned model determines its effort.",
+    },
+    "chat.copilot.routing.standard.model": {
+        "label": "Copilot standard model",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "control": "text",
+        "help": "Model for the standard Copilot tier. Read on every provider attempt; an agent's pinned model wins.",
+    },
+    "chat.copilot.routing.standard.reasoning_effort": {
+        "label": "Copilot standard reasoning effort",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "control": "text",
+        "help": "Reasoning effort for the standard Copilot tier: low, medium, high or max. "
+        "Read on every provider attempt; an agent's pinned model determines its effort.",
+    },
+    "chat.copilot.routing.heavy.model": {
+        "label": "Copilot heavy model",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "control": "text",
+        "help": "Model for the heavy Copilot tier. Read on every provider attempt; an agent's pinned model wins.",
+    },
+    "chat.copilot.routing.heavy.reasoning_effort": {
+        "label": "Copilot heavy reasoning effort",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "control": "text",
+        "help": "Reasoning effort for the heavy Copilot tier: low, medium, high or max. "
+        "Read on every provider attempt; an agent's pinned model determines its effort.",
     },
     "access_policies.native_preview_enabled": {
         "label": "Preview policies on BigQuery",
@@ -4480,6 +4862,15 @@ FIELDS: dict[str, _Field] = {
         "instead of a 0 to 1 rescale per source.",
         "control": "toggle",
     },
+    "features.mcp_skill_read": {
+        "label": "Read skills over MCP",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "An assistant connected over MCP can read one skill's full instructions, in parts, "
+        "and is told to load a matching skill before it acts.",
+        "control": "toggle",
+    },
     "features.mcp_passthrough_cap": {
         "label": "Shorten oversized MCP tool results",
         "area": "integrations",
@@ -4880,6 +5271,43 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The most times one person's iPhone app can register for push notifications in an hour.",
     },
+    "teams.enabled": {
+        "label": "Microsoft Teams bot",
+        "area": "integrations",
+        "group": "Microsoft Teams",
+        "tier": "advanced",
+        "help": "Shows the Microsoft Teams card, where you store the bot's app password and copy its messaging "
+        "endpoint. The bot answers only with a link for linking a Teams account; it does not chat yet.",
+    },
+    "teams.app_id": {
+        "label": "Teams app ID",
+        "area": "integrations",
+        "group": "Microsoft Teams",
+        "tier": "advanced",
+        "help": "The Microsoft App ID of your Azure Bot: the Application (client) ID of its Entra app registration.",
+        "control": "text",
+    },
+    "teams.tenant_id": {
+        "label": "Teams tenant ID",
+        "area": "integrations",
+        "group": "Microsoft Teams",
+        "tier": "advanced",
+        "help": "The Directory (tenant) ID of the Entra tenant your app registration lives in.",
+        "control": "text",
+    },
+    "teams.app_type": {
+        "label": "Teams app type",
+        "area": "integrations",
+        "group": "Microsoft Teams",
+        "tier": "advanced",
+        "help": "Single tenant when the app registration accepts sign-ins from its own tenant only, "
+        "multi tenant when it accepts any tenant. It must match the app registration.",
+        "control": "radio",
+        "option_labels": {
+            "SingleTenant": ["Single tenant", "Only accounts in your own Microsoft tenant"],
+            "MultiTenant": ["Multi tenant", "Accounts in any Microsoft tenant"],
+        },
+    },
     "voice.enabled": {
         "label": "Voice calls",
         "area": "ai",
@@ -5107,6 +5535,15 @@ FIELDS: dict[str, _Field] = {
         },
         "control": "radio",
         "essential": 32,
+    },
+    "features.copilot_conversations": {
+        "label": "Copilot conversations",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Enables the selected Docker Copilot engine with automatic lightweight replies and independent "
+        "background work. Requires Postgres, durable chat turns, durable agent jobs and run "
+        "cancellation. Turning it off refuses new Copilot model calls while keeping Stop and history available.",
     },
     "features.chat_durable_turns": {
         "label": "Recover answers after a restart",
@@ -5541,6 +5978,13 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "An agent hands work to another of its owner's agents and gets the result back where it handed it off. Off by default.",
     },
+    "features.agent_handoff_chains": {
+        "label": "Let agents pass work along in chains",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "An agent hands work to any agent the person uses and that agent may hand part of it on; the person allows each pair of agents once and can stop a whole chain. Needs agent handoffs. Off by default.",
+    },
     "agent_exchanges.checkin_minutes": {
         "label": "Minutes before an asking agent first reports back",
         "area": "server",
@@ -5589,6 +6033,13 @@ FIELDS: dict[str, _Field] = {
         "group": "AI",
         "tier": "advanced",
         "help": "Handoffs one agent may start in 24 hours.",
+    },
+    "agent_handoffs.max_chain": {
+        "label": "Agents in one handoff chain",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "How many agents one chain of handed-off work may pass through, the first included. At least 2.",
     },
     "agent_handoffs.wait_hours": {
         "label": "Hours a task waits for handed-off work",
@@ -6003,6 +6454,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("knowledge.retrieval.",), {"key": "features.knowledge_search_relevance_floor", "values": [True]}),
     (("search.",), {"key": "features.better_search", "values": [True]}),
     (("wallet.",), {"key": "wallet.enabled", "values": [True]}),
+    (("mcp_edge_identity.",), {"key": "features.mcp_edge_identity", "values": [True]}),
     (("instance.activity_leaderboard_teams",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("features.activity_skills",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("session_telemetry.quiet_after_hours",), {"key": "features.quiet_telemetry", "values": [True]}),
@@ -6013,6 +6465,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     ),
     (("chat.pdf_conversion.",), {"key": "features.chat_pdf_conversion", "values": [True]}),
     (("ai.fallbacks", "ai.prices", "ai.providers"), {"key": "features.llm_model_routing_enabled", "values": [True]}),
+    (("chat.llm.",), {"key": "features.chat_llm_gateway_enabled", "values": [True]}),
     (("chat.tool_search_always_load",), {"key": "features.chat_tool_search", "values": [True]}),
     (
         ("agents.agent_run_cancel_lock_timeout_ms", "agents.agent_run_cancel_teardown_deadline_seconds"),

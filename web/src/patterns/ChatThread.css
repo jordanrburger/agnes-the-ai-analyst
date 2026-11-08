@@ -655,15 +655,6 @@ button.chat-agent-chip:focus-visible {
   font-size: var(--fs-12, 12px);
 }
 
-.chat-foot-toggle--static {
-  cursor: default;
-}
-
-.chat-foot-toggle--static:hover {
-  background: transparent;
-  color: var(--ds-text-secondary);
-}
-
 .chat-foot-toggle__after::before {
   content: '·';
   margin-right: 5px;

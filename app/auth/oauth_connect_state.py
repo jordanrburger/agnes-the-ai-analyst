@@ -32,7 +32,7 @@ _SALT = "mcp-oauth-connect-state"
 
 _REQUIRED_KEYS = ("source_id", "user_id", "nonce")
 
-_VALID_ORIGINS = ("connections", "admin", "library", "home")
+_VALID_ORIGINS = ("connections", "admin", "library", "home", "chat")
 
 
 class ConnectStateInvalid(Exception):
@@ -44,8 +44,13 @@ def _serializer() -> URLSafeTimedSerializer:
     return URLSafeTimedSerializer(get_signing_secret(), salt=_SALT)
 
 
-def sign_connect_state(source_id: str, user_id: str, nonce: str, origin: str = "connections") -> str:
-    return _serializer().dumps({"source_id": source_id, "user_id": user_id, "nonce": nonce, "origin": origin})
+def sign_connect_state(
+    source_id: str, user_id: str, nonce: str, origin: str = "connections", session_id: str = ""
+) -> str:
+    payload = {"source_id": source_id, "user_id": user_id, "nonce": nonce, "origin": origin}
+    if session_id:
+        payload["session_id"] = session_id
+    return _serializer().dumps(payload)
 
 
 def verify_connect_state(state: str) -> dict[str, str]:
@@ -72,4 +77,8 @@ def verify_connect_state(state: str) -> dict[str, str]:
     result = {key: data[key] for key in _REQUIRED_KEYS}
     origin = data.get("origin")
     result["origin"] = origin if origin in _VALID_ORIGINS else "connections"
+    session_id = data.get("session_id")
+    result["session_id"] = session_id if isinstance(session_id, str) else ""
+    if result["origin"] == "chat" and not result["session_id"]:
+        result["origin"] = "connections"
     return result

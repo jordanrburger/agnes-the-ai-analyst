@@ -268,3 +268,43 @@ def test_open_in_full_chat_rescopes_only_uploads_the_source_chat_could_see(monke
 
     src = inspect.getsource(chat_mod.open_in_full_chat)
     assert "rescope_referenced_uploads(" in src and "source_chat_id=chat_id" in src
+
+
+def test_an_already_failed_admission_closes_staged_images_without_blocking_the_gateway(env, monkeypatch):
+    from concurrent.futures import Future
+
+    staging = SelectionImageStaging(EMAIL, "chat-1")
+    _compose(_Repo(), staging=staging)
+    assert len(_files(env)) == 1
+    completed = Future()
+    completed.set_exception(RuntimeError("transaction rejected"))
+    entered = threading.Event()
+    release = threading.Event()
+    closed = threading.Event()
+    real_close = staging.close
+
+    def gated_close():
+        entered.set()
+        try:
+            assert release.wait(3)
+        finally:
+            real_close()
+            closed.set()
+
+    monkeypatch.setattr(staging, "close", gated_close)
+
+    async def run():
+        try:
+            chat_mod._release_selection_after_admission(staging, completed)
+            assert await asyncio.to_thread(entered.wait, 3)
+            assert not closed.is_set()
+            progressed = asyncio.Event()
+            asyncio.get_running_loop().call_soon(progressed.set)
+            await progressed.wait()
+            release.set()
+            assert await asyncio.to_thread(closed.wait, 3)
+        finally:
+            release.set()
+
+    asyncio.run(run())
+    assert _files(env) == [] and env["uploads"].rows == {}

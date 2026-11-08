@@ -58,6 +58,16 @@ _PURGE_LOCK_TIMEOUT_MAX_SECONDS = 600
 _LOCK_NOT_AVAILABLE = "55P03"
 _PURGE_DELETE_CHUNK = 500
 _ROW_KEY = "part = :part and session_id = :session_id and event_key = :event_key"
+_ANALYSIS_PENDING = (
+    "from client_sessions s left join session_processor_state p "
+    "on p.processor_name = :ledger and p.session_file = s.legacy_key "
+    "where s.has_telemetry and s.legacy_key is not null and s.owner_user_id is not null "
+    "and not exists (select 1 from private_client_sessions pc "
+    "where pc.client_session_id = s.client_session_id and pc.user_id = s.owner_user_id) "
+    "and s.last_received_at < :settled and not coalesce("
+    "substring(p.file_hash from '^v[0-9]+:([^#]*)') = ('r' || s.revision || ':' || s.owner_user_id) "
+    "and cast(substring(p.file_hash from '^v([0-9]+):') as integer) >= :version, false) "
+)
 _BEHIND = "revision > coalesce(projected_revision, 0)"
 _REPROJECTION_START_LOCK = "client-session-reprojection-start"
 _PRIVATE_LOCK_NAMESPACE = 7_301_301
@@ -1138,17 +1148,37 @@ class ClientSessionsPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        "select s.id, s.client, s.client_session_id, s.legacy_key, s.owner_user_id, s.revision, "
-                        "s.has_file "
-                        "from client_sessions s left join session_processor_state p "
-                        "on p.processor_name = :ledger and p.session_file = s.legacy_key "
-                        "where s.has_telemetry and s.legacy_key is not null and s.owner_user_id is not null "
-                        "and not exists (select 1 from private_client_sessions pc "
-                        "where pc.client_session_id = s.client_session_id and pc.user_id = s.owner_user_id) "
-                        "and s.last_received_at < :settled and not coalesce("
-                        "substring(p.file_hash from '^v[0-9]+:(.*)$') = ('r' || s.revision || ':' || s.owner_user_id) "
-                        "and cast(substring(p.file_hash from '^v([0-9]+):') as integer) >= :version, false) "
-                        "order by greatest(s.last_received_at, coalesce(p.processed_at, s.last_received_at)), s.id"
+                        "select s.id, s.client, s.client_session_id, s.legacy_key, s.owner_user_id, s.owner_source, "
+                        "s.revision, s.has_file, p.file_hash as analysed_as "
+                        + _ANALYSIS_PENDING
+                        + "order by greatest(s.last_received_at, coalesce(p.processed_at, s.last_received_at)), s.id"
+                    ),
+                    {"settled": settled_before, "ledger": ledger, "version": version},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def analysis_backlog(self, settled_before: datetime, *, ledger: str, version: int) -> dict[str, Any]:
+        with self._engine.connect() as conn:
+            count, oldest = conn.execute(
+                sa.text("select count(*), min(s.last_received_at) " + _ANALYSIS_PENDING),
+                {"settled": settled_before, "ledger": ledger, "version": version},
+            ).one()
+        return {"count": int(count), "oldest": oldest}
+
+    def analysis_backlog_files(self, settled_before: datetime, *, ledger: str, version: int) -> list[dict]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "select s.legacy_key, s.last_received_at "
+                        + _ANALYSIS_PENDING
+                        + "and s.has_file and not coalesce("
+                        "substring(p.file_hash from '^v[0-9]+\\:upload-only:(.*)$') = "
+                        "('r' || s.revision || ':' || s.owner_user_id) "
+                        "and cast(substring(p.file_hash from '^v([0-9]+):') as integer) >= :version, false)"
                     ),
                     {"settled": settled_before, "ledger": ledger, "version": version},
                 )
@@ -1187,6 +1217,26 @@ class ClientSessionsPgRepository:
                 ),
                 {"u": user_id, "ids": ids},
             ).scalar()
+
+    def private_pairs(self, pairs: Sequence[tuple[str, str]]) -> set[tuple[str, str]]:
+        wanted = {(user_id, session_id) for user_id, session_id in pairs if user_id and session_id}
+        if not wanted:
+            return set()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "select user_id, client_session_id from private_client_sessions "
+                    "where user_id = any(:u) and client_session_id = any(:s)"
+                ),
+                {"u": sorted({u for u, _ in wanted}), "s": sorted({s for _, s in wanted})},
+            ).all()
+        return {(row.user_id, row.client_session_id) for row in rows} & wanted
+
+    @contextmanager
+    def private_mark_held(self, client_session_id: str, user_id: str) -> Iterator[bool]:
+        with self._engine.begin() as conn:
+            _lock_private_mark(conn, client_session_id)
+            yield user_id in _private_markers(conn, client_session_id)
 
     def find(self, client: str, client_session_id: str) -> dict | None:
         with self._engine.connect() as conn:
@@ -1939,7 +1989,7 @@ class ClientSessionsPgRepository:
                 ).scalars()
             )
 
-    def purge_owner(self, user_id: str, email: str | None = None) -> int:
+    def purge_owner(self, user_id: str, email: str | None = None, *, removed: list[str] | None = None) -> int:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
@@ -1965,7 +2015,10 @@ class ClientSessionsPgRepository:
                     {"ids": personal},
                 )
             sessions = conn.execute(
-                sa.text("delete from client_sessions where owner_user_id = :u returning id, part, legacy_key"),
+                sa.text(
+                    "delete from client_sessions where owner_user_id = :u "
+                    "returning id, part, legacy_key, client_session_id"
+                ),
                 {"u": user_id},
             ).all()
             _delete_session_events(conn, [(row.id, row.part) for row in sessions])
@@ -1975,9 +2028,13 @@ class ClientSessionsPgRepository:
             conn.execute(sa.text("delete from telemetry_batches where owner_user_id = :u"), {"u": user_id})
             conn.execute(sa.text("delete from otlp_inbox where user_id = :u"), {"u": user_id})
             conn.execute(sa.text("delete from private_client_sessions where user_id = :u"), {"u": user_id})
+        if removed is not None:
+            removed.extend(row.client_session_id for row in sessions)
         return len(sessions)
 
-    def prune_sessions(self, retention_days: int, *, now: datetime | None = None) -> int:
+    def prune_sessions(
+        self, retention_days: int, *, now: datetime | None = None, removed: list[str] | None = None
+    ) -> int:
         if retention_days <= 0:
             return 0
         cutoff = _utc(now) - timedelta(days=retention_days)
@@ -1987,9 +2044,13 @@ class ClientSessionsPgRepository:
                 {"cutoff": cutoff},
             ).scalars()
             parts = list(months)
-        removed = sum(self._prune_month(part, cutoff) for part in parts)
+        pruned: list[str] = []
+        for part in parts:
+            pruned.extend(self._prune_month(part, cutoff))
         self._drop_months_ended_before(cutoff.date())
-        return removed
+        if removed is not None:
+            removed.extend(pruned)
+        return len(pruned)
 
     def drop_batches_before(self, day: date) -> int:
         return sum(
@@ -1998,12 +2059,12 @@ class ClientSessionsPgRepository:
             if lower < day
         )
 
-    def _prune_month(self, part: date, cutoff: datetime) -> int:
+    def _prune_month(self, part: date, cutoff: datetime) -> list[str]:
         with self._engine.begin() as conn:
             deleted = conn.execute(
                 sa.text(
                     "delete from client_sessions where part = :p and last_received_at < :cutoff "
-                    "returning id, legacy_key, has_file"
+                    "returning id, legacy_key, has_file, client_session_id"
                 ),
                 {"p": part, "cutoff": cutoff},
             ).all()
@@ -2018,7 +2079,7 @@ class ClientSessionsPgRepository:
             ).scalar_one()
             if remaining or _month(part)[1] > cutoff.date():
                 _delete_session_events(conn, [(sid, part) for sid in ids])
-        return len(ids)
+        return [row.client_session_id for row in deleted]
 
     def _drop_months_ended_before(self, day: date) -> None:
         for lower in self._partitions("client_session_events"):

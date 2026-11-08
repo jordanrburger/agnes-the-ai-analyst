@@ -228,6 +228,51 @@ class TestArtifactShareTool:
 
         assert client.put.call_args[1]["json"] == {"users": [{"email": "bob@x.com", "level": "manage"}]}
 
+    def test_mcp_share_takes_a_name_that_fits_one_person_and_refuses_several(self):
+        mod = _import_mod()
+        people = {
+            "data": [
+                {"id": "u1", "email": "pavel.d@x.com", "name": "Pavel Doležal"},
+                {"id": "u2", "email": "pavel.n@x.com", "name": "Pavel Novák"},
+            ]
+        }
+        state = {"visibility": "shared", "group_ids": [], "levels": {}, "users": []}
+
+        with (
+            patch("app.api.mcp_http._current_token") as tv,
+            patch("httpx.AsyncClient") as MC,
+            patch("app.chat.share_request.enabled", return_value=True),
+        ):
+            tv.get.return_value = "tok"
+            client = MC.return_value.__aenter__.return_value
+            client.get = AsyncMock(
+                side_effect=[_mock_resp({}, status=404), *[_mock_resp(people)] * 3, _mock_resp(state)]
+            )
+            client.put = AsyncMock(return_value=_mock_resp(state))
+            _run(mod.artifact_share("pub1", users=["Pavel Doležal"]))
+            assert client.put.call_args[1]["json"] == {"users": [{"email": "pavel.d@x.com", "level": "read"}]}
+
+            client.get = AsyncMock(side_effect=[_mock_resp({}, status=404), _mock_resp(people)])
+            with pytest.raises(ValueError, match="fits several people"):
+                _run(mod.artifact_share("pub1", users=["Pavel"]))
+
+            crowd = {
+                "data": [
+                    *people["data"],
+                    *({"id": f"p{i}", "email": f"pavel{i}@x.com", "name": "Pavel"} for i in range(8)),
+                ]
+            }
+            client.get = AsyncMock(
+                side_effect=[
+                    _mock_resp({}, status=404),
+                    _mock_resp(people),
+                    _mock_resp(people),
+                    _mock_resp(crowd),
+                ]
+            )
+            with pytest.raises(ValueError, match="Too many people"):
+                _run(mod.artifact_share("pub1", users=["Pavel Doležal"]))
+
 
 # ── design_system_list / design_system_get ──────────────────────────────────
 
@@ -239,7 +284,6 @@ class TestArtifactShareTool:
 
 
 class TestArtifactQueriesBundle:
-
     def test_update_omits_design_system_when_not_given(self):
         mod = _import_mod()
         with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
@@ -280,7 +324,6 @@ class TestArtifactQueriesBundle:
 
 
 class TestArtifactDataSettingsTool:
-
     def test_public_snapshot_switch_is_forwarded(self):
         """REST accepts ``public_snapshot_allowed``; the MCP tool must too."""
         mod = _import_mod()
@@ -303,7 +346,6 @@ class TestArtifactDataSettingsTool:
 
 
 class TestArtifactWebhookAddTool:
-
     def test_never_returns_the_signing_key(self):
         mod = _import_mod()
         data = {"id": "wh1", "secret": "s3cr3t", "signing_key": "k" * 64}
@@ -339,7 +381,6 @@ LINK = "https://hub.example.com/p/ShareTok_123"
 
 
 class TestArtifactLinkResolution:
-
     def test_a_link_nobody_can_read_raises_instead_of_guessing(self):
         mod = _import_mod()
 

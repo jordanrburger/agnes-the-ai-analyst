@@ -90,7 +90,9 @@ function Cards({ conv }: { conv: BuildConversation }) {
         <ApprovalDecisionView
           card={approval}
           brand={ASSISTANT}
-          onDecide={(decision) => conv.decide(approval.requestId, decision)}
+          onDecide={(decision) =>
+            conv.decide(approval.requestId, decision === 'deny' ? 'deny' : 'allow')
+          }
         />
       )}
     </>

@@ -270,6 +270,7 @@ const AREAS: { name: string; test: (name: string) => boolean }[] = [
       n.startsWith('marketplace_') ||
       [
         'skills',
+        'skill_read',
         'chat_skills',
         'contribute_skill',
         'delete_contributed_skill',

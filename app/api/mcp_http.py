@@ -52,7 +52,12 @@ from starlette.concurrency import run_in_threadpool
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.api.mcp.client_name_capture import McpClientNameCapture
-from app.api.mcp.foundation_tools import MCP_MAX_REQUEST_BODY_SIZE, SERVER_INSTRUCTIONS, register_foundation_tools
+from app.api.mcp.foundation_tools import (
+    MCP_MAX_REQUEST_BODY_SIZE,
+    SERVER_INSTRUCTIONS,
+    attach_server_instructions,
+    register_foundation_tools,
+)
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.middleware.single_response import SingleResponseMiddleware
 from src.mcp_tooling import surface_tool_failure_reasons
@@ -83,6 +88,7 @@ _current_user_id: contextvars.ContextVar[str] = contextvars.ContextVar("_mcp_use
 _BASE = os.environ.get("AGNES_MCP_INTERNAL_URL", "http://localhost:8000").rstrip("/")
 
 mcp = MCPServer("Agnes", instructions=SERVER_INSTRUCTIONS)
+attach_server_instructions(mcp)
 surface_tool_failure_reasons(mcp)
 
 
@@ -347,6 +353,12 @@ def _caller_has_interactive_session() -> bool:
     return non_interactive_token_kind(token) is None
 
 
+def _caller_is_person() -> bool:
+    from app.auth.agent_management import is_person_agent_token
+
+    return is_person_agent_token(_current_token.get() or None)
+
+
 def _register_dynamic_tools() -> None:
     try:
         from app.api.mcp.tools_generator import install_passthrough, install_tool_call_audit
@@ -362,6 +374,7 @@ def _register_dynamic_tools() -> None:
             caller_may_read_repository_fn=_caller_may_read_repository,
             caller_has_interactive_session_fn=_caller_has_interactive_session,
             caller_has_shared_notes_fn=_caller_has_shared_notes,
+            caller_is_person_fn=_caller_is_person,
         )
     except Exception:
         logger.exception("MCP HTTP: passthrough tool serving install failed")

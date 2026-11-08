@@ -16,26 +16,47 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 
 from app.chat import session_file_delivery
+from app.chat.chart_image import chart_png
+from app.chat.reply_cards import (
+    Chart,
+    ReplyCard,
+    answer_after_tools,
+    build_reply_card,
+    parse_elements,
+    streaming_safe,
+    visible_reply,
+)
 from app.chat.sources import strip_block, strip_next_actions_block, strip_run_report_block
 from services.slack_bot.blocks import (
+    ACTION_STOP,
     _slack_text,
     continue_on_web_block,
     file_link_blocks,
     files_note_blocks,
     files_unavailable_blocks,
     new_session_block,
+    stop_actions_block,
     stop_button_blocks,
 )
+from services.slack_bot.cards import card_blocks, fallback_text, plain_blocks, to_mrkdwn
 from services.slack_bot.sender import (
     post_thread_reply_with_blocks,
     send_ephemeral,
     send_thread_reply,
     update_message,
+    upload_image,
 )
 
 logger = logging.getLogger(__name__)
+
+_RUNNER_GONE_KINDS = frozenset({"server_restarting", "subprocess_crashed"})
+_RUNNER_GONE_TEXT = ":warning: Agnes restarted while answering, so this reply stopped here. Send your message again."
+_RUNNER_RETRY_TEXT = (
+    ":warning: Agnes restarted while answering and is trying again. If no answer follows, send your message again."
+)
 
 
 class SlackSinkBridge:
@@ -100,6 +121,17 @@ class SlackSinkBridge:
         self._announced_files: set[tuple[str, str, int]] = set()
         self._file_tasks: set[asyncio.Task] = set()
         self._file_lock = asyncio.Lock()
+        self._stop_msg_blocks: list[dict] = []
+        self._rich_turn: bool | None = None
+        self._live_text = ""
+        self._live_segment_start = 0
+        self._live_closed = False
+        self._live_flushed_at = 0.0
+        self._live_task: asyncio.Task | None = None
+        self._live_waiting = False
+        self._post_lock = asyncio.Lock()
+        self._ended_turn_id: str | None = None
+        self._notified_turn_id: str | None = None
 
     def _turn_blocks(self, content: str) -> list[dict]:
         """Reply section + Stop + Continue-on-web (if web_base) + New-session.
@@ -113,8 +145,191 @@ class SlackSinkBridge:
         blks.append(new_session_block(channel_id=self._channel, owner=self._owner))
         return blks
 
+    def _rich(self) -> bool:
+        if self._rich_turn is None:
+            self._rich_turn = _rich_replies_on()
+        return self._rich_turn
+
+    def _turn_extras(self) -> list[dict]:
+        extras = [stop_actions_block(chat_id=self._chat_id, owner=self._owner)]
+        link = continue_on_web_block(web_base=self._web_base, chat_id=self._chat_id)
+        if link is not None:
+            extras.append(link)
+        extras.append(new_session_block(channel_id=self._channel, owner=self._owner))
+        return extras
+
+    def _card_body(self, card: ReplyCard, *, reserve: int, images: dict[int, str] | None = None) -> list[dict]:
+        return card_blocks(
+            card, chat_id=self._chat_id, owner=self._owner, is_dm=self._is_dm, reserve=reserve, images=images
+        )
+
+    async def _on_token(self, text: str) -> None:
+        if not text or self._live_closed or not self._chat_id or not self._rich():
+            return
+        self._live_text += text
+        if self._live_task is not None and not self._live_task.done():
+            return
+        interval = _LIVE_FIRST_POST_SECONDS if self._stop_msg_ts is None else _LIVE_UPDATE_SECONDS
+        delay = max(0.0, interval - (time.monotonic() - self._live_flushed_at))
+        self._live_waiting = delay > 0
+        self._live_task = asyncio.get_running_loop().create_task(self._flush_live(delay))
+
+    async def _flush_live(self, delay: float = 0.0) -> None:
+        try:
+            if delay > 0:
+                await asyncio.sleep(delay)
+        finally:
+            self._live_waiting = False
+        async with self._post_lock:
+            if self._live_closed:
+                return
+            visible = streaming_safe(self._live_text[self._live_segment_start :])
+            if not visible:
+                return
+            self._live_flushed_at = time.monotonic()
+            extras = self._turn_extras()
+            body = self._card_body(ReplyCard(elements=tuple(parse_elements(visible))), reserve=len(extras) + 1)
+            body.append({"type": "context", "elements": [{"type": "mrkdwn", "text": _WRITING_NOTE}]})
+            text = fallback_text(visible)
+            try:
+                if self._stop_msg_ts is None:
+                    ts = await post_thread_reply_with_blocks(self._channel, self._thread_ts, text, body + extras)
+                    if ts is None:
+                        self._live_closed = True
+                        return
+                    self._stop_msg_ts = ts
+                else:
+                    await update_message(self._channel, self._stop_msg_ts, text, body + extras)
+                self._stop_msg_text = text
+                self._stop_msg_blocks = body[:-1]
+            except Exception:
+                logger.warning("live Slack reply update failed for %s", self._chat_id, exc_info=True)
+
+    async def _settle_live(self) -> None:
+        task = self._live_task
+        self._live_task = None
+        if task is None or task.done():
+            return
+        if self._live_waiting:
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+    async def _chart_images(self, card: ReplyCard) -> dict[int, str]:
+        if not self._chat_id:
+            return {}
+        charts = [(i, e) for i, e in enumerate(card.elements) if isinstance(e, Chart)][:_IMAGE_MAX_CHARTS]
+        if not charts:
+            return {}
+
+        async def one(index: int, chart: Chart) -> tuple[int, str | None]:
+            png = await asyncio.to_thread(chart_png, chart)
+            if png is None:
+                return index, None
+            return index, await upload_image(png, filename=f"chart-{index + 1}.png", title=chart.title or "Chart")
+
+        results = await asyncio.gather(*(one(i, c) for i, c in charts), return_exceptions=True)
+        images: dict[int, str] = {}
+        for result in results:
+            if isinstance(result, BaseException):
+                logger.warning("chart image failed for %s", self._chat_id, exc_info=result)
+            elif result[1]:
+                images[result[0]] = result[1]
+        return images
+
+    async def _send_card(self, live_ts: str | None, text: str, blocks: list[dict], *, wait: bool) -> str | None:
+        attempts = _IMAGE_READY_ATTEMPTS if wait else 1
+        for attempt in range(attempts):
+            if attempt:
+                await asyncio.sleep(_IMAGE_READY_SECONDS)
+            if live_ts is not None:
+                if await update_message(self._channel, live_ts, text, blocks):
+                    return live_ts
+            else:
+                ts = await post_thread_reply_with_blocks(self._channel, self._thread_ts, text, blocks)
+                if ts is not None:
+                    return ts
+        return None
+
+    async def _post_rich_answer(self, raw: str) -> bool:
+        await self._settle_live()
+        async with self._post_lock:
+            live_ts = self._stop_msg_ts if not self._live_closed and self._live_text else None
+            streamed = live_ts is not None
+            self._live_closed = True
+            if self._live_segment_start:
+                raw = answer_after_tools(raw, self._live_text[self._live_segment_start :])
+            card = build_reply_card(raw, with_prompts=bool(self._chat_id))
+            if card.empty:
+                return True
+            text = fallback_text(visible_reply(raw))
+            first = bool(self._chat_id) and (self._stop_msg_ts is None or streamed)
+            extras = self._turn_extras() if first else []
+            images = await self._chart_images(card)
+            body = self._card_body(card, reserve=len(extras), images=images)
+            ts = await self._send_card(live_ts, text, body + extras, wait=bool(images))
+            if ts is None and images:
+                body = self._card_body(card, reserve=len(extras))
+                ts = await self._send_card(live_ts, text, body + extras, wait=False)
+            if ts is None and live_ts is not None:
+                body = plain_blocks(visible_reply(raw))
+                ts = await self._send_card(live_ts, text, body + extras, wait=False)
+                if ts is None:
+                    navigation = [b for b in extras if b.get("elements", [{}])[0].get("action_id") != ACTION_STOP]
+                    if (
+                        await post_thread_reply_with_blocks(self._channel, self._thread_ts, text, body + navigation)
+                        is None
+                    ):
+                        return False
+                    self._stop_msg_text = _ANSWER_BELOW_NOTE
+                    self._stop_msg_blocks = [
+                        {"type": "context", "elements": [{"type": "mrkdwn", "text": _ANSWER_BELOW_NOTE}]}
+                    ]
+                    return True
+            if ts is None:
+                return False
+            if first:
+                self._stop_msg_ts = ts
+                self._stop_msg_text = text
+                self._stop_msg_blocks = body
+            return True
+
+    def _end_live_turn(self) -> None:
+        self._rich_turn = None
+        self._live_text = ""
+        self._live_segment_start = 0
+        self._live_closed = False
+        self._live_flushed_at = 0.0
+        task = self._live_task
+        self._live_task = None
+        if task is not None and not task.done():
+            task.cancel()
+
+    async def _close_live(self) -> None:
+        await self._settle_live()
+        self._live_closed = True
+
     async def send_json(self, data: dict) -> None:
         t = data.get("type")
+        if t in ("token", "tool_call", "assistant_message"):
+            self._notified_turn_id = None
+        if t == "token":
+            await self._on_token(str(data.get("text") or ""))
+            return
+        if t == "tool_call":
+            self._live_segment_start = len(self._live_text)
+            return
+        if t == "assistant_message" and self._rich():
+            raw = str(data.get("content") or "")
+            try:
+                if await self._post_rich_answer(raw):
+                    return
+            except Exception:
+                logger.warning("rich Slack reply failed for %s; posting plain text", self._chat_id, exc_info=True)
+            self._stop_msg_blocks = []
+            content = visible_reply(raw)
+            if content:
+                await send_thread_reply(self._channel, self._thread_ts, to_mrkdwn(content))
+            return
         if t == "assistant_message":
             # Slack has no chips to draw the verdict into and no buttons wired
             # to the follow-up trailer, so both machine-readable fences would
@@ -137,17 +352,32 @@ class SlackSinkBridge:
                 self._stop_msg_text = content
             else:
                 await send_thread_reply(self._channel, self._thread_ts, content)
+        elif t == "error" and data.get("kind") in _RUNNER_GONE_KINDS:
+            turn_id = data.get("turn_id")
+            if not turn_id or turn_id in (self._ended_turn_id, self._notified_turn_id):
+                return
+            self._notified_turn_id = turn_id
+            text = _RUNNER_RETRY_TEXT if data.get("auto_respawn") is True else _RUNNER_GONE_TEXT
+            await self._close_live()
+            await send_thread_reply(self._channel, self._thread_ts, text)
+            await self._strip_stop_button()
+            self._end_live_turn()
         elif t == "error":
             kind = data.get("kind", "")
             msg = data.get("message", "")
             parts = [p for p in (kind, msg) if p]
             detail = ": ".join(parts)
             text = f":warning: {detail}" if detail else ":warning:"
+            await self._close_live()
             await send_thread_reply(self._channel, self._thread_ts, text)
             await self._strip_stop_button()
+            self._end_live_turn()
         elif t == "cancelled":
+            self._ended_turn_id = data.get("turn_id") or self._ended_turn_id
+            await self._close_live()
             await send_thread_reply(self._channel, self._thread_ts, "_(stopped)_")
             await self._strip_stop_button()
+            self._end_live_turn()
         elif t == "approval_request":
             await self._post_approval_request(data)
         elif t == "approval_resolved":
@@ -159,9 +389,11 @@ class SlackSinkBridge:
         elif t == "confirmation_required":
             await self._post_confirmation_required(data)
         elif t == "done":
+            self._ended_turn_id = data.get("turn_id") or self._ended_turn_id
+            await self._close_live()
             await self._strip_stop_button()
+            self._end_live_turn()
             self._schedule_session_files()
-        # ready, runner_ready, token, tool_call, tool_result: silently ignored
 
     async def _post_approval_request(self, data: dict) -> None:
         """Tell the thread a tool call is waiting on a human, with the
@@ -422,10 +654,11 @@ class SlackSinkBridge:
         """
         if self._stop_msg_ts is None:
             return
-        ts, text = self._stop_msg_ts, self._stop_msg_text
+        ts, text, blocks = self._stop_msg_ts, self._stop_msg_text, self._stop_msg_blocks
         self._stop_msg_ts = None
         self._stop_msg_text = ""
-        await update_message(self._channel, ts, text, [])
+        self._stop_msg_blocks = []
+        await update_message(self._channel, ts, text, blocks)
 
     async def receive_json(self) -> dict:
         """The Slack surface is push-only from the manager's POV.
@@ -470,7 +703,11 @@ class EphemeralCommandSink:
             content = strip_run_report_block(strip_next_actions_block(strip_block(data.get("content", ""))))
             if content:
                 self._delivered = True
-                await send_ephemeral(self._response_url, content)
+                if _rich_replies_on():
+                    card = build_reply_card(content, with_prompts=False)
+                    await send_ephemeral(self._response_url, fallback_text(content), card_blocks(card))
+                else:
+                    await send_ephemeral(self._response_url, content)
         elif t == "error":
             from app.chat.manager import SENDER_LIMIT_FRAME_KINDS
 
@@ -503,7 +740,24 @@ class EphemeralCommandSink:
         self._closed.set()
 
 
+def _rich_replies_on() -> bool:
+    from app.switches import switch_value
+
+    try:
+        return bool(switch_value("slack_rich_replies"))
+    except Exception:
+        logger.warning("slack_rich_replies could not be read; posting plain text", exc_info=True)
+        return False
+
+
 _SLACK_FACTS_MAX = 8
+_LIVE_FIRST_POST_SECONDS = 1.0
+_LIVE_UPDATE_SECONDS = 2.0
+_WRITING_NOTE = "_Writing…_"
+_IMAGE_MAX_CHARTS = 4
+_IMAGE_READY_ATTEMPTS = 6
+_IMAGE_READY_SECONDS = 1.0
+_ANSWER_BELOW_NOTE = "_The full answer is in the next message._"
 _ZWSP = "\u200b"
 
 

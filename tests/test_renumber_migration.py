@@ -186,6 +186,30 @@ def test_a_branch_whose_own_revisions_fork_is_refused_untouched(tmp_path):
     assert (repo / "migrations/versions/0003_left.py").exists()
 
 
+def test_a_pushed_repair_excludes_ancestors_applied_before_the_base_reordered_them(tmp_path):
+    repo = _repo(tmp_path)
+    _add_revision(repo, "0003_existing", "0002_tables")
+    _add_revision(repo, "0004_shared", "0003_existing")
+    _commit(repo, "shared chain")
+    _git(repo, "checkout", "-q", "-b", "feature")
+    _add_revision(repo, "0005_mine", "0004_shared")
+    _add_revision(repo, "0006_child", "0005_mine")
+    _commit(repo, "published feature chain")
+    _push(repo, "feature")
+    _git(repo, "checkout", "-q", "main")
+    _add_revision(repo, "0004_shared", "0002_tables")
+    _add_revision(repo, "0003_existing", "0004_shared")
+    _add_revision(repo, "0005_theirs", "0003_existing")
+    _commit(repo, "reordered shared chain and new migration")
+    _git(repo, "checkout", "-q", "feature")
+    _git(repo, "merge", "-q", "main", check=False)
+
+    assert main(["--base", "main", "--repo", str(repo)]) == 0
+
+    assert _repair(repo, "0005_mine") == {"apply": ["0005_theirs"], "stamp": "0006_mine"}
+    assert _repair(repo, "0006_child") == {"apply": ["0005_theirs"], "stamp": "0007_child"}
+
+
 def test_a_repair_follows_the_pushed_copy_and_is_withheld_when_its_lineage_changed(tmp_path, capsys):
     repo = _repo(tmp_path)
     _git(repo, "checkout", "-q", "-b", "feature")

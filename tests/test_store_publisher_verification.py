@@ -544,6 +544,8 @@ def test_required_org_entity_installs_for_group_members_and_locks(fresh_db, monk
     r2 = client.delete("/api/store/entities/e1/install", cookies={"access_token": anna_sess})
     assert r2.status_code == 409
     assert r2.json()["detail"] == "entity_required"
+    stack = client.get("/api/my-stack", cookies={"access_token": anna_sess}).json()
+    assert [e["is_required"] for e in stack["store"] if e["entity_id"] == "e1"] == [True]
 
     def library_row():
         page = client.get("/api/library/page", cookies={"access_token": anna_sess}).json()

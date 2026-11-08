@@ -1315,11 +1315,25 @@ chat:
   # window): pause (default) keeps the session resumable; kill tears the
   # sandbox down immediately.
   # on_detach: pause
-  # Agent harness driving the in-sandbox session. "claude-code" is the
-  # only approved engine today; the id exists as the extension seam
-  # (app/chat/harness.py) so an alternative can plug in behind the same
-  # frame protocol. Unknown values refuse chat at boot.
   harness: "claude-code"
+  copilot:
+    routing:
+      max_changes: 8
+      light:
+        model: "claude-haiku-5-5"
+        reasoning_effort: "low"
+      standard:
+        model: "claude-sonnet-5-5"
+        reasoning_effort: "medium"
+      heavy:
+        model: "claude-opus-5-5"
+        reasoning_effort: "high"
+    conversation:
+      model: "claude-sonnet-5-5"
+      reasoning_effort: "low"
+    work:
+      model: "claude-opus-5-5"
+      reasoning_effort: "high"
   # How many conversations ONE person may have live at once, across every
   # surface. Admin-editable in /admin/server-config → Chat access, and the one
   # chat limit that does NOT need a restart: it is resolved per new
@@ -1405,12 +1419,26 @@ chat:
   #                               accept either model-id spelling
   #                               (claude-…-YYYYMMDD or claude-…@YYYYMMDD) —
   #                               they compare canonically.
+  #   gateway                     an Anthropic-compatible gateway you run
+  #                               (LiteLLM, a corporate AI gateway), behind the
+  #                               chat_llm_gateway switch. Every chat completion
+  #                               and token count goes to gateway.base_url, the
+  #                               address before /v1/messages, whose host must be
+  #                               on AGNES_LLM_BASE_URL_HOST_ALLOWLIST. Its key
+  #                               is the vault row chat/llm_gateway/api_key
+  #                               (`agnes admin ai-key set --chat-gateway`),
+  #                               never this file. Replaces the deprecated
+  #                               LLM_DISPATCHER_URL, which it ignores; boot
+  #                               refuses it next to llm.auth=
+  #                               workload_identity. See docs/llm-routing.md.
   # llm:
   #   auth: api_key
-  #   provider: anthropic         # anthropic (default) | vertex
+  #   provider: anthropic         # anthropic (default) | vertex | gateway
   #   vertex:
   #     project_id: my-gcp-project
   #     region: europe-west1      # or "global"
+  #   gateway:
+  #     base_url: https://llm-gateway.example.internal:4000
 
 # --- Session archive / analyst-sessions bridge (optional) ---
 # Web-chat sessions (`chat_messages`, the `chat:` block above) materialize
@@ -1908,6 +1936,7 @@ extraction:
     # switch); on with no amount caps nothing.
     # spend_cap_enabled: false
     # daily_spend_cap_usd: 50
+
     # Let fact extraction run WHILE a crawl is still going, without an
     # external script: after every N successfully ingested files (and once
     # more when enumeration finishes), the built-in crawler enqueues a
@@ -2772,3 +2801,18 @@ studio:
 # /admin/server-config, read on every call.
 # session_telemetry:
 #   required_for_groups: ["Contractors"]
+
+
+# Identity from an identity-aware edge proxy (e.g. Cloudflare Access) in front
+# of the streamable MCP endpoint. Inert unless the `mcp_edge_identity` switch
+# (features.mcp_edge_identity) is on and jwks_url, issuer, audience and
+# allowed_email_domains are all set. Read on every request. See
+# docs/auth-mcp-edge-identity.md.
+# mcp_edge_identity:
+#   header: Cf-Access-Jwt-Assertion
+#   request_id_header: Cf-Ray
+#   jwks_url: https://<team>.cloudflareaccess.com/cdn-cgi/access/certs
+#   issuer: https://<team>.cloudflareaccess.com
+#   audience: <application AUD tag>
+#   allowed_email_domains: [example.com]
+#   tool_allowlist: [whoami]

@@ -195,6 +195,15 @@ them, while the browser pages still show an admin everything.
   UTC day once it has spent the amount you set, across every connection. Turn
   it on and set an amount: on with no amount caps nothing, and the source says
   so.
+- **Read long tables in parts** in Instance settings (off by default) reads a
+  long table, such as a price list, one table part (a run of rows) at a time. Read in one go,
+  a table of a few hundred rows is cut off halfway and the rest of its rows
+  produce no facts. Each table part starts with the document's opening text and the
+  table's header row, and the facts of all table parts are kept under the one
+  document. **Rows per table part** (50 by default) and **Characters per table
+  part** (10000 by default) set how big a table part is. A document read in parts
+  costs more, mostly because its later rows now produce facts, and it counts as
+  read only when every table part was.
 
 ## Keeping it current
 

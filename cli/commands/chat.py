@@ -59,6 +59,7 @@ from typer.core import TyperGroup
 
 from cli.api_paths import encode_segment
 from cli.auth_errors import AuthError, emit
+from cli.chat_cost_format import format_chat_cost
 from cli.client import AgnesTransportError, ApiSseError, api_get, api_post, api_post_sse
 from cli.client import api_delete as _sandbox_api_delete
 from cli.commands.agent import resolve_agent_ref
@@ -327,7 +328,7 @@ def chat_cost(
     share_str = f"{share:.1%}" if isinstance(share, (int, float)) else "n/a"
     typer.echo(f"Conversation {chat_id} — window {data.get('window', window)}")
     typer.echo(
-        f"  total: ${t.get('cost_usd', 0):.4f}   "
+        f"  total: {format_chat_cost(t)}   "
         f"in {t.get('input_tokens', 0):,}   out {t.get('output_tokens', 0):,}   "
         f"cache read {t.get('cache_read_tokens', 0):,}   cache write {t.get('cache_creation_tokens', 0):,}"
     )
@@ -351,7 +352,7 @@ def chat_cost(
             typer.echo(
                 f"  {str(row.get('model') or '-')[:19]:<20} "
                 f"{row.get('messages', 0):>5} "
-                f"${row.get('cost_usd', 0):>9.4f}  {row.get('cache_accounting', '?')}"
+                f"{format_chat_cost(row, table=True)}  {row.get('cache_accounting', '?')}"
             )
 
     for note in data.get("notes") or []:
@@ -2811,6 +2812,30 @@ def chat_conversation_read(
         )
         return
     _print_read(body, as_json=as_json, what=f"your conversation with {slug}")
+
+
+@conversation_app.command("unread")
+def chat_conversation_unread(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Mark your main conversation with an agent unread again.
+
+    The Agents list then shows its dot until you open it. Needs the simple agents list.
+    """
+    try:
+        body = _for_agent(
+            slug, lambda ref: api_post_json(f"/api/v1/agents/{encode_segment(ref)}/conversation/unread", {})
+        )
+    except (V2ClientError, AuthError) as exc:
+        _render_read_error(
+            exc, as_json=as_json, hint=f"No conversation with {slug} to mark unread. See: agnes chat conversations"
+        )
+        return
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    typer.echo(f"Marked your conversation with {slug} unread.")
 
 
 def _with_link(row: dict, url: str) -> dict:

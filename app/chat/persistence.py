@@ -25,7 +25,6 @@ from typing import Any, Optional
 import duckdb
 
 from app.chat.types import (
-    RELAY_PROTOCOL_VERSION,
     ChatMessage,
     ChatSession,
     ConversationHead,
@@ -116,6 +115,7 @@ _NULL_TS_SENTINEL = datetime(1, 1, 1)  # noqa: DTZ001 — naive, matching this b
 #: which is the canonical one and the only multi-process one, needs no lock:
 #: its conditional delete is one statement.
 _SESSION_LIFECYCLE_LOCK = threading.RLock()
+_STEERING_MUTATION_LOCK = threading.RLock()
 
 _SESSION_GROUP = (
     " GROUP BY s.id, s.user_email, s.surface, s.slack_channel_id, s.slack_thread_ts, "
@@ -692,26 +692,166 @@ class ChatRepository:
     # set_title above). The paused-TTL reaper query is a plain scan — fine at
     # chat-session cardinality.
 
-    def set_sandbox_ref(self, session_id: str, *, sandbox_id: str, runner_pid: int) -> None:
-        """Record the provider sandbox id and runner pid; clear paused_at (live).
-
-        Also stamps ``relay_protocol_version`` with the current
-        ``RELAY_PROTOCOL_VERSION`` (Tier 1, restart-invariant reuse):
-        ``set_sandbox_ref`` is only ever called right after spawning a
-        fresh runner (or reconnecting one this process itself pushed a
-        ticket to), so the row can safely record "this session's sandbox
-        refs point at a current-protocol runner" — the durable fact
-        ``ChatManager._resume_from_row`` / ``_resume_live`` need to decide
-        resume-vs-respawn after a process restart, when the in-memory
-        ``_known_protocol_sessions`` set is empty.
-        """
+    def set_sandbox_ref(self, session_id: str, *, sandbox_id: str, runner_pid: int, fresh_runner: bool = False) -> None:
         if self._sessions_pg is not None:
-            self._sessions_pg.set_sandbox_ref(session_id, sandbox_id=sandbox_id, runner_pid=runner_pid)
+            self._sessions_pg.set_sandbox_ref(
+                session_id, sandbox_id=sandbox_id, runner_pid=runner_pid, fresh_runner=fresh_runner
+            )
             return
         self._conn.execute(
-            "UPDATE chat_sessions SET sandbox_id = ?, runner_pid = ?, sandbox_paused_at = NULL, "
-            "relay_protocol_version = ? WHERE id = ?",
-            [sandbox_id, runner_pid, RELAY_PROTOCOL_VERSION, session_id],
+            "UPDATE chat_sessions SET relay_protocol_version = CASE "
+            "WHEN NOT ? AND sandbox_id = ? AND runner_pid = ? THEN relay_protocol_version ELSE NULL END, "
+            "sandbox_id = ?, runner_pid = ?, sandbox_paused_at = NULL WHERE id = ?",
+            [fresh_runner, sandbox_id, runner_pid, sandbox_id, runner_pid, session_id],
+        )
+
+    def confirm_runner_protocol(
+        self,
+        session_id: str,
+        *,
+        sandbox_id: str,
+        runner_pid: int,
+        version: int,
+        owner_gateway: str | None = None,
+        owner_generation: int | None = None,
+        require_not_quiescing: bool = False,
+    ) -> bool:
+        if self._sessions_pg is not None:
+            return self._sessions_pg.confirm_runner_protocol(
+                session_id,
+                sandbox_id=sandbox_id,
+                runner_pid=runner_pid,
+                version=version,
+                owner_gateway=owner_gateway,
+                owner_generation=owner_generation,
+                require_not_quiescing=require_not_quiescing,
+            )
+        if (
+            owner_gateway is not None
+            or owner_generation is not None
+            or require_not_quiescing
+            or version in (4, 5)
+            or sandbox_id.startswith("copilot-gateway:")
+        ):
+            return False
+        return (
+            self._conn.execute(
+                "UPDATE chat_sessions SET relay_protocol_version = ? "
+                "WHERE id = ? AND sandbox_id = ? AND runner_pid = ? "
+                "AND ? <> 0 AND (relay_protocol_version IS NULL OR relay_protocol_version NOT IN (0, 4, 5) OR ? = 4) "
+                "AND (? <> 4 OR relay_protocol_version IN (0, 4))",
+                [version, session_id, sandbox_id, runner_pid, version, version, version],
+            ).fetchone()[0]
+            == 1
+        )
+
+    def hold_runner_owner(
+        self,
+        session_id: str,
+        *,
+        owner_gateway: str,
+        owner_generation: int,
+        lock_ref: tuple[str, int, int] | None = None,
+        retirement: bool = False,
+        require_expired: bool = False,
+    ) -> Any:
+        if self._sessions_pg is not None:
+            return self._sessions_pg.hold_runner_owner(
+                session_id,
+                owner_gateway=owner_gateway,
+                owner_generation=owner_generation,
+                lock_ref=lock_ref,
+                retirement=retirement,
+                require_expired=require_expired,
+            )
+        return None
+
+    def reserve_gateway_ref(
+        self,
+        session_id: str,
+        *,
+        executor_ref: str,
+        owner_gateway: str,
+        owner_generation: int,
+        expected_ref: tuple[str | None, int | None, int | None],
+        capacity: int,
+    ) -> str:
+        if self._sessions_pg is None:
+            return "fenced"
+        return self._sessions_pg.reserve_gateway_ref(
+            session_id,
+            executor_ref=executor_ref,
+            owner_gateway=owner_gateway,
+            owner_generation=owner_generation,
+            expected_ref=expected_ref,
+            capacity=capacity,
+        )
+
+    def bind_gateway_pid(
+        self,
+        session_id: str,
+        *,
+        executor_ref: str,
+        runner_pid: int,
+        owner_gateway: str,
+        owner_generation: int,
+    ) -> bool:
+        if self._sessions_pg is None:
+            return False
+        return self._sessions_pg.bind_gateway_pid(
+            session_id,
+            executor_ref=executor_ref,
+            runner_pid=runner_pid,
+            owner_gateway=owner_gateway,
+            owner_generation=owner_generation,
+        )
+
+    def compare_and_set_runner_ref(
+        self,
+        session_id: str,
+        *,
+        sandbox_id: str | None,
+        runner_pid: int | None,
+        expected_sandbox_id: str | None,
+        expected_runner_pid: int | None,
+        owner_gateway: str | None = None,
+        owner_generation: int | None = None,
+        expected_protocol_version: int | None = None,
+        new_protocol_version: int | None = None,
+    ) -> bool:
+        if self._sessions_pg is not None:
+            return self._sessions_pg.compare_and_set_runner_ref(
+                session_id,
+                sandbox_id=sandbox_id,
+                runner_pid=runner_pid,
+                expected_sandbox_id=expected_sandbox_id,
+                expected_runner_pid=expected_runner_pid,
+                owner_gateway=owner_gateway,
+                owner_generation=owner_generation,
+                expected_protocol_version=expected_protocol_version,
+                new_protocol_version=new_protocol_version,
+            )
+        if new_protocol_version is not None:
+            if type(new_protocol_version) is not int or new_protocol_version != 0:
+                raise ValueError("Only a pending fast contract may be published with new runner references")
+            return False
+        if owner_gateway is not None or owner_generation is not None:
+            return False
+        return (
+            self._conn.execute(
+                "UPDATE chat_sessions SET sandbox_id = ?, runner_pid = ?, sandbox_paused_at = NULL, "
+                "relay_protocol_version = NULL WHERE id = ? AND sandbox_id IS NOT DISTINCT FROM ? "
+                "AND runner_pid IS NOT DISTINCT FROM ? AND relay_protocol_version IS NOT DISTINCT FROM ?",
+                [
+                    sandbox_id,
+                    runner_pid,
+                    session_id,
+                    expected_sandbox_id,
+                    expected_runner_pid,
+                    expected_protocol_version,
+                ],
+            ).fetchone()[0]
+            == 1
         )
 
     def clear_sandbox_ref(self, session_id: str) -> None:
@@ -1053,6 +1193,31 @@ class ChatRepository:
             created_at=now,
             sender_email=sender_email,
         )
+
+    def update_steering_outcome(
+        self, session_id: str, message_id: str, turn_id: str, client_msg_id: str, status: str, reason: str | None = None
+    ) -> dict[str, Any] | None:
+        if self._messages_pg is not None:
+            return self._messages_pg.update_steering_outcome(
+                session_id, message_id, turn_id, client_msg_id, status, reason
+            )
+        from app.chat.steering_state import transition_steering
+
+        with _STEERING_MUTATION_LOCK:
+            row = self._conn.execute(
+                "SELECT parts FROM chat_messages WHERE session_id = ? AND id = ? AND role = 'user'",
+                [session_id, message_id],
+            ).fetchone()
+            if not row:
+                return None
+            changed = transition_steering(
+                json.loads(row[0]) if row[0] else None, turn_id, client_msg_id, status, reason
+            )
+            if changed is None:
+                return None
+            parts, outcome = changed
+            self._conn.execute("UPDATE chat_messages SET parts = ? WHERE id = ?", [json.dumps(parts), message_id])
+            return outcome
 
     def delete_message(self, session_id: str, message_id: str) -> None:
         if self._messages_pg is not None:
@@ -1481,7 +1646,9 @@ class ChatRepository:
         if self._sessions_pg is not None:
             return self._sessions_pg.list_agent_sessions(user_email, agent_id)
         rows = self._conn.execute(
-            _SESSION_SELECT + " WHERE s.user_email = ? AND s.agent_id = ?" + _SESSION_GROUP
+            _SESSION_SELECT
+            + " WHERE s.user_email = ? AND s.agent_id = ?"
+            + _SESSION_GROUP
             + " ORDER BY s.started_at DESC, s.id DESC",
             [user_email, agent_id],
         ).fetchall()

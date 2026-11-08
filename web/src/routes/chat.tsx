@@ -118,6 +118,8 @@ function ChatRoute() {
       embeddedAgent={framed ? (agent ?? null) : null}
       agentProfiles={bootstrap.flags?.guards.agent_profiles !== false}
       agentConversations={bootstrap.agent_conversations === true}
+      conversationPrewarm={bootstrap.switches?.copilot_conversation_prewarm === true}
+      backgroundRuns={bootstrap.switches?.copilot_conversation_background_runs === true}
       link={search}
       readerOrigin={bootstrap.artifacts?.origin ?? ''}
       publicLinks={bootstrap.artifacts?.public_links ?? true}
@@ -129,6 +131,8 @@ function ChatRoute() {
       sendWhileAnswering={bootstrap.chat_merge_follow_ups === true}
       voice={bootstrap.voice}
       agentPanel={bootstrap.flags?.guards.agent_panel === true}
+      agentFirstPrompts={bootstrap.switches?.agent_first_prompts === true}
+      quickChoices={bootstrap.chat_quick_choices === true}
       onCreated={(id) => void navigate({ search: { session: id, ...paneAgent }, replace: true })}
       onOpen={(id) => void navigate({ search: { session: id, ...paneAgent } })}
       onClearLink={() => void navigate({ search: workflow ? { workflow } : {}, replace: true })}

@@ -4309,6 +4309,9 @@ html[data-ui-layout="rail"] .rail-collapse-toggle-close {
         padding-top: 4px;
         background: var(--ds-surface);
     }
+    html[data-ui-layout="rail"] .agnes-rail-mount {
+        display: contents;
+    }
     html[data-ui-layout="rail"] .rail:not(.is-nav-open) {
         position: sticky;
         top: 0;

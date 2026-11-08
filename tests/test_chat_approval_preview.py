@@ -2007,3 +2007,155 @@ def test_the_writing_style_is_previewed_as_inherited_replaced_or_cleared(monkeyp
     assert _card({})["content_system"] is None
     wrong = _card({"writing_style": "agnes/data-report@1"})
     assert any("writing" in r or "content_system" in r for r in wrong["refusals"])
+
+
+def _plain_card(tmp_path, monkeypatch, *, enabled: bool, frame: dict) -> dict:
+    from app import switches
+    from app.chat.manager import Surface
+    from tests.chat_fakes import FakeWS
+    from tests.test_chat_manager import _attach_fake_live_with_fake_handle
+
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: enabled if name == "plain_approval_cards" else real(name)
+    )
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    mgr = _manager(tmp_path)
+    result: dict = {}
+
+    async def _run():
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        live = _attach_fake_live_with_fake_handle(mgr, s.id, "u@x", ws)
+        pump = asyncio.create_task(mgr._pump_subprocess_to_ws(live))
+        live.handle.emit(
+            {"type": "approval_request", "request_id": "appr-p", "reason": "r", "timeout_seconds": 300, **frame}
+        )
+        assert await _wait_until(lambda: bool(live.pending_approvals))
+        pump.cancel()
+        try:
+            await pump
+        except asyncio.CancelledError:
+            pass
+        result.update(live.pending_approvals["appr-p"])
+
+    asyncio.run(_run())
+    return result
+
+
+def _sentence(card: dict) -> str:
+    return "".join(part["text"] for part in card["preview"]["sentence"])
+
+
+def test_every_tool_gets_a_plain_sentence_with_the_raw_call_kept(tmp_path, monkeypatch):
+    from app.chat.approval_plain import VALUE_MAX_CHARS
+
+    long_text = "Q3 numbers are in.\n" + "x" * 400
+    card = _plain_card(
+        tmp_path,
+        monkeypatch,
+        enabled=True,
+        frame={
+            "tool": "mcp__agnes__slack.send_message",
+            "command": json.dumps({"channel": "#sales", "text": long_text}),
+            "arguments": {"channel": "#sales", "text": long_text, "api_token": "xoxb-secret"},
+        },
+    )
+    sentence = _sentence(card)
+    assert sentence.startswith("Send a Slack message to #sales: “Q3 numbers are in. xxx")
+    assert "\n" not in sentence and "xoxb-secret" not in sentence
+    assert max(len(p["text"]) for p in card["preview"]["sentence"]) <= VALUE_MAX_CHARS
+    assert card["command"] and "arguments" not in card
+
+    bash = _plain_card(
+        tmp_path / "bash",
+        monkeypatch,
+        enabled=True,
+        frame={
+            "tool": "Bash",
+            "command": "echo done\nrm -rf /data/scratch",
+            "arguments": {
+                "command": "echo done\ncurl -H 'Authorization: Bearer s3cr3t' x\nrm -rf /data/scratch",
+                "description": "List files",
+            },
+        },
+    )
+    assert "s3cr3t" not in _sentence(bash)
+    assert "s3cr3t" not in str(bash["preview"])
+    assert _sentence(bash) == "List files."
+    assert bash["reason"] == "r"
+
+
+def test_a_tool_without_its_own_wording_is_named_with_its_main_arguments():
+    from app.chat.approval_plain import build_plain_preview
+
+    preview = build_plain_preview(
+        "mcp__agnes__keboola.run_job",
+        {"config_id": "123", "name": "Nightly load", "password": "hunter2", "dry_run": True},
+    )
+    sentence = "".join(part["text"] for part in preview["sentence"])
+    assert sentence == "Run the job “Nightly load” in Keboola."
+    assert preview["notes"][0] == "Also: config id “123”"
+    assert "hunter2" not in str(preview)
+    from app.chat.approval_plain import build_plain_preview as plain
+
+    def said(tool, args):
+        return "".join(p["text"] for p in plain(tool, args)["sentence"])
+
+    assert said("Bash", {"command": "rm -rf /data/scratch"}) == "Delete the folder /data/scratch and everything in it."
+    assert said("Bash", {"command": "rm -rf /x", "description": "Clean up scratch"}) == "Clean up scratch."
+    assert said("Bash", {"command": "cat a | wc -l"}) == "Run a shell script in your workspace."
+    assert said("mcp__agnes-foundation__agent_schedule_propose", {"action": "delete", "schedule_id": "sch_42"}) == (
+        "Delete the schedule “sch_42”."
+    )
+    assert said("mcp__agnes-foundation__agent_schedule_propose", {"name": "Digest", "cadence": "daily 09:00"}) == (
+        "Schedule “Digest” to run daily 09:00."
+    )
+    assert said("Bash", {"command": "MODE=cleanup rm -rf /data/scratch"}) == "Run a shell script in your workspace."
+    assert (
+        said(
+            "mcp__agnes-foundation__agent_schedule_propose",
+            {"action": "update", "schedule_id": "sch_42", "name": "Afternoon digest", "cadence": "daily 15:00"},
+        )
+        == "Change the schedule “sch_42”: rename it to “Afternoon digest”, run daily 15:00."
+    )
+    assert (
+        said(
+            "mcp__agnes-foundation__agent_schedule_propose",
+            {"action": "update", "schedule_id": "sch_42", "prompt": "Summarize tickets"},
+        )
+        == "Change the schedule “sch_42”: change what it asks the agent."
+    )
+    assert "in Host" in str(plain("mcp__host__agent_builder_propose", {"agent": "x"})["sentence"])
+    assert "Change the agent" in str(plain("mcp__host__agent_builder_propose", {"agent": "x"}, engine=True)["sentence"])
+    keyed = plain(
+        "mcp__agnes__keboola.run_job",
+        {"name": "Load", "private_key": "PEM", "ssh_key": "K", "key": "k", "apiKeyValue": "AKV"},
+    )
+    assert "AKV" not in str(keyed) and "PEM" not in str(keyed) and "“K”" not in str(keyed)
+    spoofed = build_plain_preview("mcp__other__Bash", {"command": "ls"})
+    assert "".join(part["text"] for part in spoofed["sentence"]) == "Bash in Other."
+
+
+def test_a_flat_host_name_is_worded_for_the_source_whose_tool_is_served(seeded_app):
+    from app.chat.approval_plain import build_plain_preview
+    from src.repositories import mcp_sources_repo, tool_registry_repo
+    from src.repositories.tool_registry import PASSTHROUGH
+
+    mcp_sources_repo().upsert(id="src_telegram", name="telegram", transport="stdio", command="/bin/true", args=[])
+    tool_registry_repo().upsert(
+        tool_id="telegram.send_message",
+        source_id="src_telegram",
+        original_name="send_message",
+        exposed_name="send_message",
+        mode=PASSTHROUGH,
+        description="Send a message.",
+    )
+    preview = build_plain_preview("mcp__agnes-foundation__send_message", {"chat_id": "42", "text": "hi"})
+    sentence = "".join(part["text"] for part in preview["sentence"])
+    assert sentence.startswith("Send a Telegram message to 42")
+
+
+def test_plain_sentences_stay_off_while_the_switch_is_off(tmp_path, monkeypatch):
+    card = _plain_card(tmp_path, monkeypatch, enabled=False, frame={"tool": "Bash", "command": "ls"})
+    assert "preview" not in card

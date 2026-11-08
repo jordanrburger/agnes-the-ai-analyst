@@ -11,6 +11,8 @@ export const ALL_CATEGORIES = 'all'
 
 export function toIdentifier(raw: string): string {
   const cleaned = raw
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '')

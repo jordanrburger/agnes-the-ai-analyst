@@ -112,6 +112,8 @@ POSTURE: dict[str, str] = {
     "DELETE /api/admin/ai/key": "ai.key.update",
     "PUT /api/admin/ai/providers/{name}/key": "ai.key.update",
     "DELETE /api/admin/ai/providers/{name}/key": "ai.key.update",
+    "PUT /api/admin/ai/chat-gateway/key": "ai.key.update",
+    "DELETE /api/admin/ai/chat-gateway/key": "ai.key.update",
     # -- app.api.admin_analytics -----------------------------------------------
     "POST /api/admin/analytics/migrate": "analytics.migrate",
     # -- app.api.admin_bigquery_test -------------------------------------------
@@ -392,12 +394,16 @@ POSTURE: dict[str, str] = {
     "PUT /api/admin/search/api-key": "search.api_key.set",
     "DELETE /api/admin/search/api-key": "search.api_key.clear",
     "PUT /api/admin/voice-secrets/{name}": "voice.secret.set",
+    "DELETE /api/admin/teams-secrets/{name}": "teams.secret.clear",
+    "PUT /api/admin/teams-secrets/{name}": "teams.secret.set",
     "POST /api/me/phone-numbers": "phone.enrolment.start",
     "POST /api/me/phone-numbers/{challenge_id}/verify": "phone.enrolment.verify",
     "DELETE /api/me/phone-numbers/{number_id}": "phone.number.delete",
     "POST /api/me/phone-calls/{call_id}/report": "phone.call.report",
     "PUT /api/me/preferences/language": "user.language.update",
     "PUT /api/me/preferences/artifact-comment-emails": "user.artifact_comment_emails.update",
+    "PUT /api/me/preferences/approval-level": "user.approval_level.update",
+    "PUT /api/me/preferences/approval-level/agents/{agent_id}": "user.approval_level.agent_update",
     "POST /api/me/memory/notes": "agent.memory.write",
     "DELETE /api/me/memory/notes/{memory_id}": "agent.memory.archive",
     "PUT /api/me/phone-pin": "phone.pin.set",
@@ -469,6 +475,11 @@ POSTURE: dict[str, str] = {
     "POST /api/v1/own-schedules/{name}/runs": "agent_schedules.self_run",
     "PATCH /api/v1/own-settings": "agent.self_setup.update",
     "POST /api/v1/own-settings/undo": "agent.self_setup.undo",
+    "POST /api/v1/agent-settings-changes": "agent.settings_change.apply",
+    "POST /api/v1/agent-settings-changes/{change_id}/undo": "agent.settings_change.undo",
+    "POST /api/v1/agent-settings-changes/{change_id}/undo-in-chat": "agent.settings_change.undo",
+    "POST /api/v1/agent-settings-changes/{change_id}/confirm": "agent.settings_change.confirm",
+    "POST /api/v1/agent-settings-changes/{change_id}/decline": "agent.settings_change.decline",
     # -- app.api.agent_triggers ------------------------------------------------
     # The handlers write their own log_safe rows (with the agent id the
     # middleware cannot derive); the declared action is what those rows use.
@@ -503,12 +514,16 @@ POSTURE: dict[str, str] = {
     "POST /api/v1/agent-exchanges/{exchange_id}/reply": "agent.exchange.approve",
     "POST /api/v1/agent-exchanges/{exchange_id}/withdraw": "agent.exchange.withdraw",
     "POST /api/v1/agent-handoffs": "agent.handoff.start",
+    "POST /api/v1/agent-handoffs/{handoff_id}/allow": "agent.handoff.allow",
+    "POST /api/v1/agent-handoffs/{handoff_id}/deny": "agent.handoff.deny",
+    "POST /api/v1/agent-handoff-chains/{chain_id}/stop": "agent.handoff.stop",
     "POST /api/v1/agent-thread-waits": "agent.thread.wait",
     "POST /api/v1/agent-tasks/wait": "agent.task.wait",
     "POST /api/v1/agent-questions/{question_id}/answer": "agent.question.answer",
     "PUT /api/v1/agents/{agent_id}/contacts/{email}": "agent.contact.add",
     "DELETE /api/v1/agents/{agent_id}/contacts/{email}": "agent.contact.remove",
     "POST /api/v1/agents/{agent_id}/conversation/read": "exempt:noise",
+    "POST /api/v1/agents/{agent_id}/conversation/unread": "exempt:noise",
     "POST /api/v1/agents/{agent_id}/topics": "agent.topic.create",
     "PATCH /api/v1/agent-threads/{session_id}": "agent.topic.update",
     "POST /api/v1/agent-threads/{session_id}/read": "exempt:noise",
@@ -589,6 +604,11 @@ POSTURE: dict[str, str] = {
     "PATCH /api/v1/agents/{agent_id}/memories/{memory_id}": "agent.memory.dynamic",
     "POST /api/v1/agents/{agent_id}/memories/{memory_id}/promotion-draft": "agent.memory.promotion_draft",
     "POST /api/v1/agents": "agent.create",
+    "POST /api/v1/conversational-agents": "agent.create",
+    "PUT /api/v1/chat-connections/{source_id}/agent": "agent.update",
+    "DELETE /api/v1/chat-connections/{source_id}/agent": "agent.update",
+    "POST /api/v1/connection-access-requests": "connection.access_request.create",
+    "PATCH /api/admin/connection-access-requests/{request_id}": "connection.access_request.decide",
     "POST /api/v1/agents/{agent_id}/duplicate": "agent.duplicate",
     "POST /api/v1/agents/{agent_id}/template": "agent.save_template",
     "PATCH /api/v1/agent-templates/{template_id}": "agent_template.edit",
@@ -632,6 +652,7 @@ POSTURE: dict[str, str] = {
     "POST /api/v2/metadata-cache/refresh": "metadata_cache.refresh_table",
     # -- app.api.broker --------------------------------------------------------
     "POST /api/broker/agnes-api": "broker_admin_route_rejected",
+    "POST /api/broker/copilot-background": "agent.background_run.request",
     "POST /api/broker/agnes-foundation": "broker_ticket_scope_mismatch",
     "POST /api/broker/agnes-mcp": "broker_admin_route_rejected",
     "POST /api/broker/anthropic": "broker_llm_auth_failure",
@@ -1032,6 +1053,9 @@ POSTURE: dict[str, str] = {
     "POST /api/sharing/{resource_type}/{resource_id}/declines/seen": "share_request.acknowledged",
     # -- app.api.slack ---------------------------------------------------------
     "POST /api/slack/bind": "slack.bind",
+    "POST /api/teams/bind": "teams.bind",
+    "POST /api/teams/bind/preview": "teams.bind_code.read",
+    "POST /api/teams/messages": "teams.activity_received",
     "POST /api/slack/commands": "slack.command_received",
     "POST /api/slack/events": "slack.event_received",
     "POST /api/slack/interactivity": "slack_share",
@@ -1694,6 +1718,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/sharepoint/connections/{connection_id}/shard-plan": "sharepoint_connection.shard_plan_read",
     "GET /api/admin/ai/key": "ai.key.read",
     "GET /api/admin/ai/providers/{name}/key": "ai.key.read",
+    "GET /api/admin/ai/chat-gateway/key": "ai.key.read",
     # -- app.api.admin_slack_secrets --
     "GET /api/admin/slack-secrets": "slack.secret.read",
     "GET /api/admin/wallet/secrets": "wallet.secrets.read",
@@ -1752,6 +1777,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.admin_support_secrets --
     "GET /api/admin/support-secrets": "support.secret.read",
     "GET /api/admin/voice-secrets": "voice.secret.read",
+    "GET /api/admin/teams-secrets": "teams.secret.read",
     "GET /api/admin/search/api-key": "search.api_key.read",
     "GET /api/admin/push-secrets": "push.secret.read",
     "GET /api/v1/me/push-devices": "exempt:self",
@@ -1760,6 +1786,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/me/phone-calls": "exempt:self",
     "GET /api/me/preferences/language": "exempt:self",
     "GET /api/me/preferences/artifact-comment-emails": "exempt:self",
+    "GET /api/me/preferences/approval-level": "exempt:self",
+    "GET /api/me/preferences/approval-level/agents/{agent_id}": "exempt:self",
     "GET /api/me/memory/notes": "agent.memory.list",
     "GET /api/me/conversations/search": "chat.past_conversations.search",
     # -- app.api.admin_source_connections --
@@ -1860,6 +1888,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/schedule-proposals/{proposal_id}": "exempt:self",
     "GET /api/v1/own-schedules": "exempt:self",
     "GET /api/v1/own-settings": "exempt:self",
+    "GET /api/v1/agent-settings-changes/{change_id}": "agent.settings_change.read",
     # -- app.api.agent_triggers --
     # The owner's own trigger config (never the secret) and its delivery
     # history (ids + statuses, never payloads).
@@ -1922,6 +1951,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/own-sharing-rules": "exempt:self",
     "GET /api/v1/agent-exchanges": "exempt:self",
     "GET /api/v1/agent-handoffs": "exempt:self",
+    "GET /api/v1/agent-handoff-chains": "exempt:self",
+    "GET /api/v1/agent-handoff-chains/{chain_id}": "exempt:self",
     "GET /api/v1/colleagues": "agent.colleagues.find",
     "GET /api/v1/agent-exchanges/{exchange_id}": "exempt:self",
     "GET /api/v1/agents/{agent_id}/contacts": "exempt:self",
@@ -2363,6 +2394,10 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/settings": "exempt:self",
     # -- app.api.share_requests_admin --
     "GET /api/admin/share-requests": "exempt:ui_support",
+    "GET /api/v1/chat-connections": "exempt:self",
+    "GET /api/v1/chat-connections/card": "exempt:self",
+    "GET /api/v1/agent-settings-changes/current": "exempt:self",
+    "GET /api/v1/agent-settings-changes/secret-card": "agent.settings_change.read",
     # -- app.api.sharing --
     "GET /api/sharing/groups": "exempt:ui_support",
     "GET /api/sharing/{resource_type}/{resource_id}": "exempt:ui_support",
@@ -2418,6 +2453,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v2/catalog": "catalog.list",
     # -- app.api.v2_marketplace --
     "GET /api/v2/marketplace/skills": "exempt:ui_support",
+    "GET /api/v2/marketplace/skill": "marketplace.skill.read",
     # -- app.api.v2_sample --
     "GET /api/v2/sample/{table_id}": "catalog.sample",
     # -- app.api.v2_schema --
@@ -2707,6 +2743,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /setup-advanced": "exempt:ui_support",
     "GET /skills": "exempt:ui_support",
     "GET /slack/bind": "exempt:ui_support",
+    "GET /teams/bind": "exempt:ui_support",
     "GET /stack": "exempt:ui_support",
     "GET /store/examples": "exempt:ui_support",
     "GET /store/new": "exempt:ui_support",
@@ -2978,6 +3015,7 @@ READ_POSTURE: dict[str, str] = {
 READ_SELF_AUDITING: frozenset[str] = frozenset(
     {
         "GET /api/me/knowledge-repository/search",
+        "GET /api/v2/marketplace/skill",
         "GET /api/me/knowledge-repository/files/{path:path}",
         "GET /api/me/knowledge-repository/links",
         "GET /api/v1/me/shared-knowledge",
@@ -3318,6 +3356,7 @@ JOB_POSTURE: dict[str, str] = {
     "sp-membership-part": "job.run",
     "wallet-catalog-sync": "job.run",
     "agent-job-deliveries": "job.run",
+    "agent-schedule-result-post": "agent.thread.post",
     "agent-job-sweep": "job.run",
     "agent_run": "job.run",
     "voice-call-post": "job.run",
@@ -3478,6 +3517,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "effective_access": "exempt:self",
     "skills": "exempt:ui_support",
     "chat_skills": "exempt:ui_support",
+    "skill_read": "marketplace.skill.read",
     # Desktop/web IA parity (spec 2026-09-15): proxies of GET /api/chat/
     # suggestions, GET /api/me and the Library routes -- same posture as the
     # route each one forwards to.
@@ -3522,6 +3562,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "admin_telemetry_identity_unassign": "telemetry.identity.unassign",
     "admin_store_lint_findings": "exempt:ui_support",
     "admin_session_taxonomy": "exempt:ui_support",
+    "admin_session_analysis_status": "exempt:ui_support",
     "admin_store_lint_audit": "run_store_lint_audit",
     "admin_store_lint_dismiss": "dismiss_store_lint_finding",
     "documentation_api": "exempt:static",  # reads a bundled markdown file, no self-call
@@ -3559,6 +3600,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "admin_analytics_migrate": "analytics.migrate",
     "agent_list": "exempt:self",
     "agent_ask": "agent.invoke",
+    "agent_create": "agent.create",
+    "agent_update": "agent.update",
     "agent_builder_propose": "agent.builder_turn",
     # Non-admin owner-scoped job-status/result read — a thin HTTP self-call
     # onto "GET /api/v1/jobs/{job_id}" above, so it reuses that route's
@@ -3596,6 +3639,13 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     # own stack, like the runs tools beside it.
     "agent_schedules": "exempt:self",
     "agent_schedule_propose": "agent_schedule_proposals.create",
+    "create_agent_from_conversation": "agent.create",
+    "agent_settings_update": "agent.settings_change.apply",
+    "agent_settings_undo": "agent.settings_change.undo",
+    "agent_settings_get": "exempt:self",
+    "agent_secret_offer": "exempt:self",
+    "connections_list": "exempt:self",
+    "connection_offer": "exempt:self",
     "agent_schedule_list": "exempt:self",
     "data_apps_list": "exempt:ui_support",
     "data_app_get": "exempt:ui_support",

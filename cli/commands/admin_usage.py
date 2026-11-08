@@ -10,6 +10,7 @@ from urllib.parse import quote
 
 import typer
 
+from cli.chat_cost_format import format_chat_cost
 from cli.client import api_delete, api_get, api_post, api_put, get_client
 
 app = typer.Typer(help="Telemetry export and admin queries.")
@@ -234,7 +235,7 @@ def chat_cost(
     share_str = f"{share:.1%}" if isinstance(share, (int, float)) else "n/a"
     typer.echo(f"Chat cost — window {data.get('window', window)}")
     typer.echo(
-        f"  total: ${t.get('cost_usd', 0):.4f}   "
+        f"  total: {format_chat_cost(t)}   "
         f"in {t.get('input_tokens', 0):,}   out {t.get('output_tokens', 0):,}   "
         f"cache read {t.get('cache_read_tokens', 0):,}   cache write {t.get('cache_creation_tokens', 0):,}"
     )
@@ -263,7 +264,7 @@ def chat_cost(
                 f"  {str(row.get('session_id', ''))[:25]:<26} "
                 f"{str(row.get('model') or '-')[:19]:<20} "
                 f"{row.get('messages', 0):>5} "
-                f"${row.get('cost_usd', 0):>9.4f} "
+                f"{format_chat_cost(row, table=True)} "
                 f"{pct:>8} {_ms(row.get('avg_completion_ms')):>9}  {row.get('cache_accounting', '?')}"
             )
 

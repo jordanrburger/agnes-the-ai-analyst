@@ -103,3 +103,19 @@ def family_member_label(entry: dict[str, Any]) -> str:
 def readable_source_name(name: str) -> str:
     text = re.sub(r"[_-]+", " ", name or "").strip()
     return text[:1].upper() + text[1:]
+
+
+def own_display_name(source: dict[str, Any]) -> str | None:
+    from app.switches import switch_value
+
+    own = str(source.get("display_name") or "").strip()
+    return own if own and switch_value("mcp_display_names") else None
+
+
+def source_display_name(source: dict[str, Any], entry: dict[str, Any] | None) -> str:
+    own = own_display_name(source)
+    if own:
+        return own
+    if entry:
+        return str(entry["name"])
+    return readable_source_name(str(source.get("name") or source.get("id") or ""))

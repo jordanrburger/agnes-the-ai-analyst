@@ -16,6 +16,8 @@ ACTION_STOP = "agnes_stop"
 # never POSTs link clicks, so it deliberately has no action constant here.
 ACTION_SHARE_CHANNEL = "agnes_share_channel"
 ACTION_NEW_SESSION = "agnes_new_session"
+ACTION_PROMPT = "agnes_prompt"
+PROMPTS_BLOCK_ID = "agnes_prompts"
 
 
 def encode_value(data: dict[str, Any]) -> str:
@@ -32,6 +34,21 @@ def decode_value(raw: str) -> dict[str, Any]:
     return parsed if isinstance(parsed, dict) else {}
 
 
+def stop_actions_block(*, chat_id: str, owner: str) -> dict[str, Any]:
+    return {
+        "type": "actions",
+        "elements": [
+            {
+                "type": "button",
+                "action_id": ACTION_STOP,
+                "text": {"type": "plain_text", "text": "Stop"},
+                "style": "danger",
+                "value": encode_value({"chat_id": chat_id, "owner": owner}),
+            }
+        ],
+    }
+
+
 def stop_button_blocks(*, text: str, chat_id: str, owner: str) -> list[dict[str, Any]]:
     """A reply section + a Stop button that cancels the live turn.
 
@@ -40,18 +57,7 @@ def stop_button_blocks(*, text: str, chat_id: str, owner: str) -> list[dict[str,
     """
     return [
         {"type": "section", "text": {"type": "mrkdwn", "text": text or " "}},
-        {
-            "type": "actions",
-            "elements": [
-                {
-                    "type": "button",
-                    "action_id": ACTION_STOP,
-                    "text": {"type": "plain_text", "text": "Stop"},
-                    "style": "danger",
-                    "value": encode_value({"chat_id": chat_id, "owner": owner}),
-                }
-            ],
-        },
+        stop_actions_block(chat_id=chat_id, owner=owner),
     ]
 
 

@@ -55,6 +55,26 @@ class AuditEvent:
 # Append-only past this point — see module docstring.
 # ---------------------------------------------------------------------------
 CATALOG: dict[str, AuditEvent] = {
+    "agent.background_run.request": AuditEvent(
+        "agent.background_run.request",
+        "mutation",
+        "An owned conversation admitted background work or recorded a change to its task.",
+    ),
+    "copilot.model_response": AuditEvent(
+        "copilot.model_response",
+        "system",
+        "Bounded provider response metadata was captured for a routed model attempt.",
+    ),
+    "copilot.model_selected": AuditEvent(
+        "copilot.model_selected",
+        "system",
+        "A broker-authorized model selection was committed before a provider attempt.",
+    ),
+    "copilot.runtime_ready": AuditEvent(
+        "copilot.runtime_ready",
+        "system",
+        "An actual runner readiness frame matched the current persisted runner owner.",
+    ),
     # -- auth: login/session/token/bootstrap/cli-auth/identity-linking -----
     "login_success": AuditEvent("login_success", "auth", "A sign-in completed (any provider)."),
     "login_failed": AuditEvent("login_failed", "auth", "A sign-in attempt was rejected."),
@@ -86,6 +106,10 @@ CATALOG: dict[str, AuditEvent] = {
         "A sign-in from another tenant of the bound SSO provider was refused; an admin relinks the identity.",
     ),
     "slack.bind": AuditEvent("slack.bind", "auth", "A Slack account was bound to an Agnes user."),
+    "teams.bind": AuditEvent("teams.bind", "auth", "A Microsoft Teams account was linked to an Agnes user."),
+    "teams.bind_code.read": AuditEvent(
+        "teams.bind_code.read", "read", "The Teams account a Teams binding link would link was looked up."
+    ),
     # -- read: catalog/query/data-access/downloads/observability-self-read -
     "activity.read": AuditEvent("activity.read", "read", "The Activity Center timeline/facets/KPIs were read."),
     "admin.user_activity_read": AuditEvent(
@@ -880,6 +904,15 @@ CATALOG: dict[str, AuditEvent] = {
         "A voice-call secret (Gemini API key or Twilio credential) was cleared from the vault.",
     ),
     "voice.secret.read": AuditEvent("voice.secret.read", "read", "The voice-call secrets' presence status was read."),
+    "teams.secret.set": AuditEvent(
+        "teams.secret.set", "mutation", "The Microsoft Teams app password was set/rotated in the vault."
+    ),
+    "teams.secret.clear": AuditEvent(
+        "teams.secret.clear", "mutation", "The Microsoft Teams app password was cleared from the vault."
+    ),
+    "teams.secret.read": AuditEvent(
+        "teams.secret.read", "read", "The Microsoft Teams bot secrets' presence and settings status was read."
+    ),
     "search.api_key.set": AuditEvent(
         "search.api_key.set", "mutation", "The API key sent to the search models was set/rotated in the vault."
     ),
@@ -929,6 +962,23 @@ CATALOG: dict[str, AuditEvent] = {
         "user.artifact_comment_emails.update",
         "mutation",
         "A user chose which artifact comments email them: all, mentions only or none.",
+    ),
+    "user.approval_level.update": AuditEvent(
+        "user.approval_level.update",
+        "mutation",
+        "A user chose how much their agents may do without asking: always ask, everything except critical or "
+        "everything.",
+    ),
+    "critical_action.refused": AuditEvent(
+        "critical_action.refused",
+        "mutation",
+        "An agent or sandbox credential tried to share with everyone or make an artifact public without the "
+        "person's OK on an approval card; the server refused it.",
+    ),
+    "user.approval_level.agent_update": AuditEvent(
+        "user.approval_level.agent_update",
+        "mutation",
+        "A user set or cleared their own approval level for one agent.",
     ),
     "phone.call.report": AuditEvent(
         "phone.call.report",
@@ -1030,6 +1080,9 @@ CATALOG: dict[str, AuditEvent] = {
         "marketplace.bundle_download",
         "read",
         "The aggregated marketplace zip (or a single-plugin repackage) was downloaded.",
+    ),
+    "marketplace.skill.read": AuditEvent(
+        "marketplace.skill.read", "read", "One marketplace skill's full instructions were read."
     ),
     "marketplace.git_fetch": AuditEvent(
         "marketplace.git_fetch", "read", "The per-user marketplace bare repo was fetched over git smart-HTTP."
@@ -1133,6 +1186,21 @@ CATALOG: dict[str, AuditEvent] = {
         "agent.handoff.deliver",
         "system",
         "Work one agent handed to another agent of the same owner finished, and the result went back to the first.",
+    ),
+    "agent.handoff.allow": AuditEvent(
+        "agent.handoff.allow",
+        "mutation",
+        "A person allowed one agent to hand work to another agent they use, once for that pair of agents.",
+    ),
+    "agent.handoff.deny": AuditEvent(
+        "agent.handoff.deny",
+        "mutation",
+        "A person refused a handoff from one agent to another that waited for their permission.",
+    ),
+    "agent.handoff.stop": AuditEvent(
+        "agent.handoff.stop",
+        "mutation",
+        "A person stopped a whole chain of work agents had handed to one another.",
     ),
     "broker_exchange_answer_write_rejected": AuditEvent(
         "broker_exchange_answer_write_rejected",
@@ -1245,6 +1313,32 @@ CATALOG: dict[str, AuditEvent] = {
         "agent.self_setup.update",
         "mutation",
         "An agent changed its own setup (instructions, tone, priorities or schedules) from its owner's conversation.",
+    ),
+    "agent.settings_change.apply": AuditEvent(
+        "agent.settings_change.apply",
+        "mutation",
+        "A person changed an agent's settings in a live chat; the change was applied at once and can be undone.",
+    ),
+    "agent.settings_change.propose": AuditEvent(
+        "agent.settings_change.propose",
+        "mutation",
+        "An agent proposed a change to an agent's settings outside its owner's live turn; nothing changed yet.",
+    ),
+    "agent.settings_change.confirm": AuditEvent(
+        "agent.settings_change.confirm", "mutation", "An agent's owner applied a proposed settings change."
+    ),
+    "agent.settings_change.decline": AuditEvent(
+        "agent.settings_change.decline", "mutation", "An agent's owner declined a proposed settings change."
+    ),
+    "agent.settings_change.read": AuditEvent(
+        "agent.settings_change.read",
+        "read",
+        "An agent's owner read a settings change made in chat, with the values before and after it.",
+    ),
+    "agent.settings_change.undo": AuditEvent(
+        "agent.settings_change.undo",
+        "mutation",
+        "An agent's owner undid a settings change made in chat; the changed fields returned to their earlier values.",
     ),
     "agent.self_setup.undo": AuditEvent(
         "agent.self_setup.undo",
@@ -2569,6 +2663,16 @@ CATALOG: dict[str, AuditEvent] = {
     "settings.dataset_update": AuditEvent(
         "settings.dataset_update", "mutation", "A caller's default dataset preference was updated."
     ),
+    "connection.access_request.create": AuditEvent(
+        "connection.access_request.create",
+        "mutation",
+        "A person asked the admins for access to a registered connection.",
+    ),
+    "connection.access_request.decide": AuditEvent(
+        "connection.access_request.decide",
+        "mutation",
+        "An admin approved or declined a request for access to a connection.",
+    ),
     "share_request.decide": AuditEvent(
         "share_request.decide", "mutation", "An admin approved or denied a pending share request."
     ),
@@ -2602,6 +2706,9 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "slack.event_received": AuditEvent(
         "slack.event_received", "system", "A Slack Events API callback was received and dispatched."
+    ),
+    "teams.activity_received": AuditEvent(
+        "teams.activity_received", "system", "A Microsoft Teams activity was received and dispatched."
     ),
     "library.membership_added": AuditEvent(
         "library.membership_added",

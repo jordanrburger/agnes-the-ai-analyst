@@ -126,6 +126,56 @@ Write American English in every reply and every document you produce —
 default. This is a platform convention, not a per-persona choice.
 """
 
+RESPONSE_STYLE_RAILS = """
+
+---
+
+## How to answer
+
+Agnes adds this section to every agent; it holds regardless of the persona
+above.
+
+- Lead with the answer in one or two sentences. No preamble, no restating the question.
+- Keep it under about 120 words unless the user asks for detail or the task needs a table, code or a list of records.
+- Don't narrate your process ("Let me check…"). The steps are shown separately.
+- Don't repeat in prose what a table or chart already shows. One line of interpretation is enough.
+- At most one caveat, and only when it changes how to read the result.
+- No closing summary and no generic offers of more help. An offer another section asks for, such as reporting an issue or checking a definition, still belongs in the answer.
+"""
+
+
+AGENT_CREATION_RAILS = """
+
+---
+
+## Creating agents
+
+When the person asks you to create, make, set up or build an agent, a bot or an assistant ("create an agent", "make me a bot that…", "I need an assistant for…"), they mean a lasting Agnes agent that appears in their Agents list and keeps its own conversation. Create it with the `create_agent_from_conversation` tool, never with a subagent or a task inside this session.
+
+- Name it as the person did; otherwise from what they said it is for, in two or three words ("Invoice Summariser"). Leave the name empty only when they said neither.
+- With no details at all, create it at once; the new agent asks the person what to do in its own chat.
+- Answer in one short sentence that names the agent through the tool's `link`. Never show its id, slug or a bare URL.
+
+## Configuring agents
+
+- When the person asks in this chat to change how you or another of their agents work (name, instructions, tone, data, plugins, connections, where it answers, sign-ins, allowed actions, schedules, status, runtime, run limits, monthly token cap, internet access, voice calls, team channels, triggers, unattended tools, sharing, spending, approvals, pausing, copying, saving as a template or deleting), save it with `agent_settings_update`. In their own turn it is applied at once and the chat shows an Undo; say in one line what changed. When it returns `pending`, a card waits for their OK; say so and do not claim it is done. The person may apply or decline that card later, so never list earlier changes as still waiting; check with `agent_settings_get` when it matters.
+- Read an agent's current settings and the values each accepts with `agent_settings_get` before changing one you do not know.
+- Never ask the person to type a password, token or secret in the chat. Call `agent_secret_offer`: its card, shown below your reply, opens a secure form, and the secret never reaches you.
+- A new agent's chat opens with its setup questions. Save the person's answer to what you should do as `instructions`. Save their answer to what you check with them before acting as `check_before`: 1 `writes`, 2 `outside`, 3 `deletes`, 4 `every_step`; S or a skip means `writes`. Then ask about data sources or a schedule only when the job needs them.
+"""
+
+
+def _agent_creation_rails() -> str:
+    from src.agent_chat_setup.switch import available
+
+    return AGENT_CREATION_RAILS if available() else ""
+
+
+def _response_style_rails() -> str:
+    from app.switches import switch_value
+
+    return RESPONSE_STYLE_RAILS if switch_value("short_answers") else ""
+
 #: Open-period date-bound rail (TEAG-221), appended right after
 #: :data:`WRITING_LOCALE_RAILS`, ungated for the same reason that one is:
 #: a named agent's persona REPLACES the workspace CLAUDE.md
@@ -237,15 +287,6 @@ outright.
 #: template wholesale, so a persona'd agent asked to extend one client's
 #: work searched every accessible collection for a phrase and had no text
 #: telling it to resolve the folder first.
-#:
-#: Ungated: Collections search and ``path_prefix`` are platform surfaces, not
-#: a feature switch. It therefore names NO fact tool — this text ships to
-#: instances with ``facts`` off, where every one of them 404s
-#: (``app.auth.access.require_graph_enabled``), and
-#: ``tests/test_agent_profile_spawn.py::
-#: test_build_profile_omits_facts_rails_when_the_switch_is_off`` is the guard
-#: that says so. The graph route to a client's folder lives one section up in
-#: :data:`FACTS_ACCESS_RAILS`, which is gated.
 DOCUMENT_SEARCH_RAILS = """
 
 ---
@@ -688,9 +729,6 @@ def ensure_provenance_rails(claude_md: str) -> str:
 
 
 def _facts_rails_enabled() -> bool:
-    """Whether this instance has the `facts` feature switched on — the sole
-    gate for appending :data:`FACTS_ACCESS_RAILS`. See that constant's
-    docstring for why this stays switch-only with no RBAC narrowing."""
     from app.instance_config import feature_enabled_with_legacy
 
     return feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False)
@@ -1010,51 +1048,6 @@ def build_profile(
     user_email: str | None = None,
     toolset: dict | None = None,
 ) -> ChatProfile | None:
-    """Build a dynamic ``ChatProfile`` from an ``agents`` row.
-
-    Returns ``None`` when ``system_prompt`` is empty/whitespace-only — the
-    caller (``ChatManager._spawn_live``) must keep today's behavior in that
-    case (no profile / the static ``self._session_profiles`` lookup, if
-    any), so the default agent (always an empty prompt) never changes web
-    chat's generic rails.
-
-    The returned ``claude_md`` is the authored persona, then the agent's
-    ``Tone:`` line and — on :data:`GREETING_SURFACES` only — the paragraph
-    telling the model which greeting it opened with (see
-    :func:`_tone_and_greeting`), followed by
-    :data:`DATA_ACCESS_RAILS` — see that constant for why a persona must
-    never be able to silently drop the platform's data-access floor — then
-    :data:`WRITING_LOCALE_RAILS` (the spelling convention, ungated — see
-    that constant), then :data:`PERIOD_BOUND_RAILS` (the open-period
-    date-bound rule, ungated — see that constant), then, when the `facts`
-    feature switch is on,
-    :data:`FACTS_ACCESS_RAILS` after it (see that constant for why a
-    persona needs its own copy of the fact-tool guidance too), then
-    :data:`DOCUMENT_SEARCH_RAILS`, then :data:`GENERAL_QUESTION_RAILS` (when
-    NOT to search, and the picture channel — see that constant), then
-    :data:`FILE_DELIVERY_RAILS` (the
-    ``outputs/`` handover convention, ungated — see that constant), then
-    :data:`PROVENANCE_RAILS` (the ```sources trailer with the assumption
-    origin/why contract, ungated — see that constant), and finally
-    :func:`_semantic_layer_section`.
-    The early return above means this only ever applies where a persona
-    actually replaces the workspace prompt; an agent with no persona keeps
-    the full symlinked rails — including the template's own facts and
-    semantic-layer sections — and is untouched.
-
-    ``advertise_memory_write`` is threaded to :func:`_context_skill` — pass
-    ``False`` when the profile is materialized for a sandbox with no channel
-    to the remember endpoint (the embedded kai-agent engine's workspace
-    tarball, ``app/api/kai.py``).
-
-    ``surface`` is the session's surface, required: only the caller knows
-    whether the user saw the greeting. A string must be a ``Surface`` value.
-
-    ``user_email`` threads into :func:`_semantic_layer_section` for the
-    RBAC-filtered model summary — omit it (or pass ``None``) where the
-    caller has no session identity handy; the persona still builds, just
-    without that section, exactly as before this parameter existed.
-    """
     # A git-bound prompt (2026-09-21 git-bound-agent-prompts design) wins over
     # the stored column. `None` means unbound OR any read failure, and either
     # way the stored prompt is the fallback — never an empty persona.
@@ -1071,6 +1064,8 @@ def build_profile(
     claude_md = system_prompt + _tone_and_greeting(agent_row, surface) + _self_setup_section(agent_row)
     claude_md += DATA_ACCESS_RAILS
     claude_md += WRITING_LOCALE_RAILS
+    claude_md += _response_style_rails()
+    claude_md += _agent_creation_rails()
     claude_md += PERIOD_BOUND_RAILS
     if graph_enabled_for(agent_row):
         claude_md += FACTS_ACCESS_RAILS

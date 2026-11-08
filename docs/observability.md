@@ -88,6 +88,7 @@ Retention, per trail:
 | `client_sessions`, `client_session_events` and `client_session_projections` (sessions received over OTLP or uploaded into the session store, and the incremental projection's checkpoint, deleted with its session) | `retention.session_transcripts_days`, measured from a session's `last_received_at` | 0 = forever | daily `retention-prune`; an expired session and its events are deleted row by row in any month, the current one included; a month that ended before the window and holds no session any more is dropped as a whole partition |
 | `telemetry_batches` (raw OTLP request bodies) | — | 7 days, fixed | daily `retention-prune` drops whole day partitions older than the window |
 | `otlp_inbox` (OTLP request bodies stored by the store-first receiver; a row is removed when the worker has processed it) | — | failed rows 7 days from receipt, fixed; pending rows are never expired | daily `retention-prune` deletes failed rows older than the window |
+| `session_facets`, `memory_signals`, `memory_signal_captures` and `improvement_proposal_evidence` with `source='analyst'` whose source is gone (no session-store session, no usage summary and no transcript file holds the session id) | — | 7 days after the analysis was written, fixed, on every instance | daily `retention-prune` (trail `session_analysis_orphans`) deletes them, up to 10,000 sessions a run; it catches analysis left behind before account purge and session-store retention deleted it themselves. When a usage summary or the processor ledger records an uploaded transcript but `<DATA_DIR>/user_sessions` (or a set `SESSION_DATA_DIR`) cannot be read, or holds no transcript file, it deletes nothing and reports `failed: ["transcript_files"]`, and so does the account-purge and retention step that deletes a removed session's analysis; an instance that has only telemetry needs no folder |
 
 `sync_state` (current per-table sync status) and the live `agents` table are
 never touched by any prune above — only the trail tables themselves
@@ -117,6 +118,7 @@ person or the conversation. All three paths run the same code
 | `agent_scope_snapshots` | the person who started the session (`caller_user_id`) and what their session could reach (`caller_authority`) removed; the agent's own scope stays | the same for the account's conversations, and the account removed from every other snapshot that names it | own window, `retention.agent_scope_snapshots_days` |
 | `agent_run_shadows` (a shadow run's answer, its reviews and the judge's reasons) | deleted | deleted with the account's conversations | kept (their source is `chat_messages`, which stays) |
 | `client_sessions`, `client_session_events`, `telemetry_batches`, `otlp_inbox`, `client_identities`, `private_client_sessions` | — | sessions the account owns deleted; its private-session marks deleted; raw batches sent with the account's own token deleted, and so are its batches still waiting in the inbox, while batches sent with a shared token age out within 7 days; a client identity carrying the account's e-mail deleted, any other identity assigned to it released | deleted once the last receipt is older than the window (raw batches: after 7 days) |
+| `session_facets` with `source='analyst'`, `memory_signals`, capture state and `improvement_proposal_evidence` of a session-store session | — | deleted with each session the account owns, unless another session, usage summary or transcript file still holds the session id | deleted with the session, with the same exception |
 
 A permanent delete does not write a fresh transcript on its way out: the
 session teardown skips the export it performs for an archive or an idle
@@ -405,7 +407,59 @@ agnes admin telemetry chat-cost --user someone@example.com
 Mirrors `GET /api/admin/telemetry/chat-cost` (admin-only). One row per
 `(session, model)` with uncached input, output, cache reads and cache writes
 reported **separately**, priced by `src/llm_pricing.py` at the rates of the
-model that session actually ran on.
+model actually used for the recorded calls. Automatically routed turns
+use the actual per-call ledger and prices, including utility calls in the
+same session and turn. Their combined usage is never repriced at the
+configured or last model. A complete turn using several models is marked
+`mixed`; incomplete routed accounting is marked `routed`. The `models`
+field lists observed models, not planned ones.
+
+For routed costs, `cost_complete` and `cost_accounting` distinguish recorded,
+partial and unavailable accounting. A partial numeric `cost_usd` is the
+observed subtotal; `null` means no priced subtotal is available. The
+`priced_as` field is also nullable. Missing audit expectations, call rows
+or prices cannot become a zero-cost or single-model fallback. The ledger
+is buffered, so a read immediately after completion may still be partial.
+Known native or broker token usage is retained as a floor when ledger
+coverage is incomplete; that floor is not assigned an invented price.
+Exports and the user and admin CLI preserve these distinctions.
+
+Each automatic or fixed-policy physical attempt has a durable model-call
+intent linked to its distinct call ID before dispatch, alongside the
+`copilot.model_selected` audit event. Audit retention preserves legacy intents
+before deleting events. Intents live with their conversation, independently of
+audit retention; deleting the conversation deletes its intents. Completeness
+includes intents for turns that produced no assistant message. The intent keeps
+the call, conversation and turn identifiers, policy source and creation time.
+The accompanying selection audit names the tier, reason, actual model and
+effort. Neither record contains prompts, answers, tool arguments or private
+reasoning. The ledger supplies the actual observed cost and latency. SDK-internal network
+retries may be aggregated into one recorded call rather than recorded separately.
+Per-attempt latency excludes earlier attempts and retry backoff; turn
+wall time remains a separate measurement.
+
+After a routed response, `copilot.model_response` records bounded metadata
+under that same physical call ID: the provider message ID, observed response
+model, tool-use IDs, and SHA-256 digests and Unicode character counts for
+public text blocks. It never hashes thinking blocks or stores arguments,
+prompts or response text. This metadata stays in the instance audit log and
+is not added to content exports or telemetry. Tool-use IDs can join a saved
+business step to its actual provider call; a public-text digest can identify
+a visible conclusion without retaining another copy of it.
+
+`response_complete`, `provenance_complete`, `response_truncated` and
+`metadata_truncated` qualify that evidence. Missing, malformed, ambiguous or
+cut captures leave the attribution unproved. The post-response audit is
+best-effort because the response may already have been forwarded; its
+failure neither changes metering nor undoes work. The selection intent
+before paid dispatch remains fail-closed.
+
+Combined foreground and background budget checks use the greater of recorded
+spend plus this replica's buffered usage and the shared counter. This is a
+best-effort limit, not a distributed spending reservation. After a shared-counter
+reset, another replica's unflushed usage is temporarily missing. Normal flushing
+reduces that gap; database or counter failures can prolong it. Missing usage is
+never represented as confirmed zero spend.
 
 **Pricing invariant.** `src/llm_pricing.py` is the only place token counts
 become USD. A model resolves by exact id, then by longest known prefix; a
@@ -427,8 +481,9 @@ normal rate, except the part its caller names as tokens of calls that crossed
 (`long_prompt_*_tokens`). Where per-call usage exists it is priced per call: the
 `llm_calls` ledger, a Claude Code transcript's turn costs, and the Activity,
 Tokens and Adoption costs read from `usage_turn_days` (see *Turns per day*).
-A figure with no per-call data behind it (a chat or Codex turn, which is one or
-more calls; a session summary; this readout's per-session rows) prices at the
+A legacy figure with no per-call data behind it (a non-routed chat or Codex
+turn, which is one or more calls; a session summary; legacy per-session rows
+in this readout) prices at the
 normal tier, so a single call above the threshold inside it is underpriced.
 
 **Self-service, for the caller's own conversation.** A user who wants to
@@ -886,14 +941,17 @@ was.
 ### Feedback
 
 `POST /api/chat/sessions/{chat_id}/feedback` (`{turn_id, verdict: "up"|
-"down", comment?}`, gated like the session's other routes — owner or a live
+"down", comment?, reasons?}`, where `reasons` is at most four of
+`wrong_number`, `wrong_data`, `misread_question`, `hard_to_read` and only with
+`down`, stored in `chat_message_feedback.reasons`, gated like the session's other routes — owner or a live
 participant — and only for a turn the session's own messages carry, so a
 caller cannot key feedback on another session's turn) writes one
 `chat_message_feedback` row per `(turn_id,
 user_id)` — a second submit updates it rather than piling up a second
-opinion. Audited as `chat.feedback` (session, turn, verdict — never the
-comment). The web chat renders thumbs on every completed assistant bubble
-(the frame carries `turn_id`) and a short optional comment on thumbs-down;
+opinion. Audited as `chat.feedback` (session, turn, verdict, reasons — never
+the comment). The web chat renders thumbs on every completed assistant bubble
+(the frame carries `turn_id`) and a short optional comment on thumbs-down, or,
+with the `quick_choices` switch on, a "What was wrong?" card with the reasons;
 read the queue with `agnes admin telemetry feedback` (never prints the comment
 text in its table — use `--json` for that). The queue also lists external
 outcomes reported for agent runs (`POST /api/v1/agents/{slug}/runs/{run_id}/outcome`),
@@ -970,6 +1028,12 @@ measurement must never cost the call it observes.
 
 `retention.llm_calls_days` (default `0` = forever), pruned by the same
 daily `retention-prune` job as the other trails above.
+
+Routed dispatch intents follow the lifetime of their conversation, independently
+of audit and physical-call retention. Deleting the conversation cascades to its
+intents; pruning physical call records leaves their intents available to identify
+incomplete accounting. Exports preserve known transcript usage and mark missing
+cost evidence as partial or unavailable instead of replacing it with zero.
 
 ## Web journey metrics — client-measured, no content, no user id
 
@@ -1714,12 +1778,12 @@ One record per session:
 | `llm_run_count` | the session's completed (`ok`) `llm_calls` rows; failed and interrupted calls are not counted |
 | `primary_model`, `provider` | taken from the session's completed calls, and null when every call failed |
 | `total_prompt_tokens`, `total_completion_tokens`, `llm_cache_read_tokens`, `llm_cache_creation_tokens`, `total_cost` | summed over every `llm_calls` row of the session, failed and interrupted ones included; fallback to `chat_messages` token columns when no `llm_calls` row exists |
-| `cost_status` | `ledger` (measured from `llm_calls`), `transcript` (priced from `chat_messages` token columns), or `unavailable` (zeros, never a silent zero) |
+| `cost_status` | `ledger` (complete recorded accounting), `transcript` (legacy message-token pricing), `partial` (only a recorded subtotal is known), or `unavailable` (no priced subtotal is available). For incomplete routed accounting, `total_cost` is nullable and never becomes an assumed zero. Known token counts remain available. |
 | `messages_json` | `[{role, content, turn_id, created_at, parts, by_other_person}]` — complete, tool_use and tool_result blocks included, in order. `by_other_person` is true when someone other than the session's owner wrote the message (a guest's turn copied out of a co-session); it carries no email |
 | `tool_calls_json` | `[{turn_id, tool_name, input, output, is_error, started_at}]` |
 | `first_user_message`, `last_message_role`, `final_assistant_message_complete` | derived |
 | `last_run_status`, `has_error`, `error_types` | the session's `llm_calls` statuses and error frames, plus the transcript's own last word (`interrupted` when the turn was lost, `cancelled` when a person stopped it — the second is not an error) — a call is `ok`, `error` (the upstream refused or was unreachable, or a streamed answer carried an in-band `event: error` frame, in which case `error_type` is the provider's own error type such as `overloaded_error`, `unknown` when it was not a short `[a-z_]` token, never the provider's message) or `incomplete` (a stream that returned HTTP 200 but never reached its stop reason, i.e. a half-delivered answer, whose `error_type` says who ended it: `stream_client_disconnect` when the client went away first, `stream_upstream_ended` when the upstream closed without finishing, `stream_incomplete` when that could not be told). Each cut stream also logs one content-free `broker: streamed completion cut` warning with the provider, model, bytes forwarded, that classification and the provider's error type, and `has_error` counts everything that is not `ok` |
-| `feedback_json` | `[{turn_id, user_id, verdict, comment, created_at, updated_at, source}]` — `source` is `user` (a person's thumb) or `external_outcome` (an agent run's reported outcome, `user_id="external:<run_id>:<kind>"`) |
+| `feedback_json` | `[{turn_id, user_id, verdict, comment, reasons, created_at, updated_at, source}]` — `reasons` is the "What was wrong?" card's ticked reasons (empty when none); `source` is `user` (a person's thumb) or `external_outcome` (an agent run's reported outcome, `user_id="external:<run_id>:<kind>"`) |
 | `memory_writes_json` | `[{memory_id, turn_id, status, content_length}]` — the memory's own content is never included, only its length |
 | `content_mode` | `full` or `pseudonymized` — what this record's text went through |
 | `exported_at` | |
