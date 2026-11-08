@@ -37,6 +37,7 @@ import {
 } from '../../features/mcp-source-detail/tools'
 import type { MCPToolProposal, MCPToolSummary } from '../../features/mcp-source-detail/types'
 import { mcpHeaderMedia } from '../../features/mcp-sources/McpIcon'
+import { sourceLabel } from '../../features/mcp-sources/displayName'
 
 type SourceSearch = { connected?: string; connect_error?: string }
 
@@ -108,7 +109,7 @@ function McpSourceDetailRoute() {
 
   useEffect(() => {
     if (query.data)
-      document.title = `${query.data.name || query.data.id} — MCP source — ${bootstrap.instance.name}`
+      document.title = `${sourceLabel(query.data)} — MCP source — ${bootstrap.instance.name}`
   }, [query.data, bootstrap.instance.name])
 
   const connectResult = query.data?.connect_result
@@ -310,10 +311,10 @@ function McpSourceDetailRoute() {
       query={query}
       header={(d) => ({
         eyebrow: 'MCP source',
-        title: d.name || d.id,
+        title: sourceLabel(d),
         subtitle: subtitleText(d),
         back: { href: '/admin/mcp-sources', label: 'All MCP sources' },
-        media: mcpHeaderMedia(d.catalog_slug, d.catalog_icon_name || d.name || d.id),
+        media: mcpHeaderMedia(d.catalog_slug, d.catalog_icon_name || sourceLabel(d)),
         status: headerStatus(d),
         facts: headerFacts(d),
         primaryAction: (

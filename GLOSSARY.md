@@ -1343,7 +1343,7 @@ The destinations an MCP client may send a person to after browser sign-in. An ad
 _Avoid_: trusted clients, client-name allowlist
 
 **MCP Source**:
-One registered link from this instance to one external MCP server, with the credentials it signs in with and the tools it offers. An admin registers it; people reach its tools through grants, and see the same thing as a connection in the Library and under My connections. Two MCP Sources that point at the same endpoint are flagged as possible duplicates and never merged automatically.
+One registered link from this instance to one external MCP server, with the credentials it signs in with and the tools it offers. An admin registers it; people reach its tools through grants, and see the same thing as a connection in the Library and under My connections. Two MCP Sources that point at the same endpoint are flagged as possible duplicates and never merged automatically. It has a **display name** people see (free text, such as Keboola CRM) and an **identifier** (`keboola_crm`) that names its extract folder, tables and tools; the identifier is made from the display name when the source is added and does not change when the source is renamed.
 _Avoid_: MCP integration, connector, data source
 
 **Per-user MCP Source**:

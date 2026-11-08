@@ -25,6 +25,7 @@ import {
   TRANSPORT_OPTIONS,
 } from './settings'
 import { creatorLabel, sourceStatus } from '../mcp-sources/status'
+import { DISPLAY_NAME_MAX, mcpDisplayNamesOn } from '../mcp-sources/displayName'
 import { listerCandidates } from '../linked-apps/lister'
 import { sourceStatusMark } from '../mcp-sources/columns'
 import {
@@ -605,13 +606,34 @@ function linkedAppsSection(source: MCPSourceDetail): DetailSection {
   }
 }
 
+function nameFields(source: MCPSourceDetail): FormSection['fields'] {
+  if (!mcpDisplayNamesOn()) return [{ kind: 'text', name: 'name', label: 'Display name' }]
+  return [
+    {
+      kind: 'text',
+      name: 'display_name',
+      label: 'Display name',
+      placeholder: (source.name ?? '').replace(/_/g, ' '),
+      maxLength: DISPLAY_NAME_MAX,
+      help: 'What people see in lists, connections and chat.',
+    },
+    {
+      kind: 'readonly',
+      name: 'identifier',
+      label: 'Identifier',
+      value: source.name ?? source.id,
+      help: 'Names the source’s tables and tools. It does not change when you rename the source.',
+    },
+  ]
+}
+
 function settingsSection(source: MCPSourceDetail, ctx: SourceSectionsContext): DetailSection {
   const stdio = (values: FormValues) => values.transport === 'stdio'
   const section: FormSection = {
     id: 'advanced-settings',
     title: 'Advanced settings',
     fields: [
-      { kind: 'text', name: 'name', label: 'Display name' },
+      ...nameFields(source),
       { kind: 'select', name: 'transport', label: 'Transport', options: TRANSPORT_OPTIONS },
       { kind: 'text', name: 'command', label: 'Command', visibleWhen: stdio },
       {

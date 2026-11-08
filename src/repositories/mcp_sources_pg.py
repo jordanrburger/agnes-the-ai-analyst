@@ -45,6 +45,7 @@ class MCPSourcePgRepository:
         enabled: bool = True,
         scope: str = "shared",
         connect_hint: Optional[str] = None,
+        display_name: Optional[str] = None,
     ) -> None:
         validate_source_fields(
             transport=transport,
@@ -62,10 +63,11 @@ class MCPSourcePgRepository:
                 sa.text(
                     """INSERT INTO mcp_sources
                        (id, name, transport, command, args, env, url, auth_method,
-                        auth_secret_env, enabled, scope, connect_hint, created_at, updated_at)
+                        auth_secret_env, enabled, scope, connect_hint, display_name,
+                        created_at, updated_at)
                        VALUES (:id, :name, :transport, :command, :args, :env, :url,
                                :auth_method, :auth_secret_env, :enabled, :scope,
-                               :connect_hint, :now, :now)
+                               :connect_hint, :display_name, :now, :now)
                        ON CONFLICT (id) DO UPDATE SET
                            name            = EXCLUDED.name,
                            transport       = EXCLUDED.transport,
@@ -78,6 +80,7 @@ class MCPSourcePgRepository:
                            enabled         = EXCLUDED.enabled,
                            scope           = EXCLUDED.scope,
                            connect_hint    = EXCLUDED.connect_hint,
+                           display_name    = COALESCE(EXCLUDED.display_name, mcp_sources.display_name),
                            updated_at      = EXCLUDED.updated_at"""
                 ),
                 {
@@ -93,6 +96,7 @@ class MCPSourcePgRepository:
                     "enabled": enabled,
                     "scope": scope,
                     "connect_hint": connect_hint,
+                    "display_name": display_name,
                     "now": now,
                 },
             )

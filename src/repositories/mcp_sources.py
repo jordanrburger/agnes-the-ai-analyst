@@ -91,6 +91,7 @@ class MCPSourceRepository:
         enabled: bool = True,
         scope: str = "shared",
         connect_hint: Optional[str] = None,
+        display_name: Optional[str] = None,
     ) -> None:
         validate_source_fields(
             transport=transport,

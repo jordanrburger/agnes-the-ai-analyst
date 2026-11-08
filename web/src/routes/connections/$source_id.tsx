@@ -40,7 +40,7 @@ function ConnectionDetailRoute() {
 
   useEffect(() => {
     if (query.data) {
-      document.title = `${query.data.name} — Connection — ${bootstrap.instance.name}`
+      document.title = `${query.data.display_name || query.data.name} — Connection — ${bootstrap.instance.name}`
     }
   }, [query.data, bootstrap.instance.name])
 
@@ -49,8 +49,11 @@ function ConnectionDetailRoute() {
       query={query}
       header={(source) => ({
         eyebrow: 'Connection',
-        title: source.name,
-        media: mcpHeaderMedia(source.catalog_slug, source.catalog_name || source.name),
+        title: source.display_name || source.name,
+        media: mcpHeaderMedia(
+          source.catalog_slug,
+          source.catalog_name || source.display_name || source.name,
+        ),
         subtitle: connectionSubtitle(source),
         back,
         facts: headerFacts(source),

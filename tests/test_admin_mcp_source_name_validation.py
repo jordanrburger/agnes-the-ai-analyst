@@ -119,3 +119,50 @@ def test_rename_whitespace_only_name_rejected(seeded_app):
         json={"name": "   "},
     )
     assert r.status_code == 400
+
+
+def _display_names_on(monkeypatch):
+    import app.api.admin_mcp as admin_mcp
+
+    real = admin_mcp.switch_value
+    monkeypatch.setattr(admin_mcp, "switch_value", lambda name: True if name == "mcp_display_names" else real(name))
+
+
+def _create_display(seeded_app, display_name):
+    return seeded_app["client"].post(
+        "/api/admin/mcp-sources",
+        headers=_auth(seeded_app),
+        json={"display_name": display_name, "transport": "http", "url": "https://up.example.com/mcp"},
+    )
+
+
+def test_display_name_only_is_refused_while_switch_off(seeded_app):
+    r = _create_display(seeded_app, "Probe Off CRM")
+    assert r.status_code == 400
+
+
+def test_create_derives_identifier_from_display_name(seeded_app, monkeypatch):
+    _display_names_on(monkeypatch)
+    first = _create_display(seeded_app, "  Derive Probe: CRM!  ")
+    second = _create_display(seeded_app, "Derive Probe CRM")
+    digit = _create_display(seeded_app, "2026 Derive Probe")
+    assert (first.status_code, second.status_code, digit.status_code) == (201, 201, 201)
+    assert first.json()["name"] == "derive_probe_crm"
+    assert second.json()["name"] == "derive_probe_crm_2"
+    assert digit.json()["name"] == "mcp_2026_derive_probe"
+
+
+def test_renaming_display_name_keeps_identifier(seeded_app, monkeypatch):
+    _display_names_on(monkeypatch)
+    created = _create_display(seeded_app, "Rename Probe")
+    assert created.status_code == 201
+    source_id = created.json()["id"]
+    client = seeded_app["client"]
+    r = client.put(
+        f"/api/admin/mcp-sources/{source_id}",
+        headers=_auth(seeded_app),
+        json={"display_name": "Rename Probe, Renamed"},
+    )
+    assert r.status_code == 200
+    g = client.get(f"/api/admin/mcp-sources/{source_id}", headers=_auth(seeded_app))
+    assert g.json()["name"] == "rename_probe"

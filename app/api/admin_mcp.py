@@ -34,7 +34,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import uuid
+from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -54,11 +56,12 @@ from app.secrets_vault import (
     VaultKeyNotConfiguredError,
     can_store_secrets,
 )
+from app.switches import switch_value
 from connectors.mcp import classifier as mcp_classifier
 from connectors.mcp.google_oauth import uses_sign_in_client
 from src import mcp_source_health
 from src.audit_helpers import log_safe
-from src.identifier_validation import is_safe_identifier
+from src.identifier_validation import MAX_IDENTIFIER_CHARS, is_safe_identifier
 from src.mcp_tool_shape import input_schema_problem, is_write_shaped, required_arguments, tool_name
 from src.redaction import redact_secret
 
@@ -190,6 +193,7 @@ class MCPCatalogResponse(BaseModel):
 
 class MCPSourceCreated(BaseModel):
     id: str
+    name: str | None = None
 
 
 class IntrospectedTool(BaseModel):
@@ -229,8 +233,23 @@ class MCPToolCreated(BaseModel):
     tool_id: str
 
 
+_DISPLAY_NAME_MAX = 120
+
+
+def _clean_display_name(v: str | None) -> str | None:
+    if v is None:
+        return None
+    text = " ".join(v.split())
+    if not text:
+        raise ValueError("display_name must not be empty")
+    if len(text) > _DISPLAY_NAME_MAX:
+        raise ValueError(f"display_name must be at most {_DISPLAY_NAME_MAX} characters")
+    return text
+
+
 class CreateMCPSourceRequest(BaseModel):
-    name: str
+    name: str | None = None
+    display_name: str | None = None
     transport: str
     command: str | None = None
     args: list[str] | None = None
@@ -249,6 +268,11 @@ class CreateMCPSourceRequest(BaseModel):
             "Omitted on an OAuth source, Everyone gets it."
         ),
     )
+
+    @field_validator("display_name")
+    @classmethod
+    def _check_display_name(cls, v: str | None) -> str | None:
+        return _clean_display_name(v)
 
     @field_validator("transport")
     @classmethod
@@ -280,6 +304,7 @@ class UpdateMCPSourceRequest(BaseModel):
     """
 
     name: str | None = None
+    display_name: str | None = None
     transport: str | None = None
     command: str | None = None
     args: list[str] | None = None
@@ -290,6 +315,11 @@ class UpdateMCPSourceRequest(BaseModel):
     enabled: bool | None = None
     scope: str | None = None
     connect_hint: str | None = None
+
+    @field_validator("display_name")
+    @classmethod
+    def _check_display_name(cls, v: str | None) -> str | None:
+        return _clean_display_name(v)
 
     @field_validator("transport")
     @classmethod
@@ -677,6 +707,7 @@ class MCPSourceSummary(BaseModel):
 
     id: str
     name: str | None = None
+    display_name: str | None = None
     transport: str | None = None
     command: str | None = None
     args: list[str] = []
@@ -753,6 +784,7 @@ def _serialize_source(
     return {
         "id": row.get("id"),
         "name": row.get("name"),
+        "display_name": row.get("display_name"),
         "transport": row.get("transport"),
         "command": row.get("command"),
         "args": row.get("args") or [],
@@ -1024,6 +1056,7 @@ def _merge_source_patch(existing: dict[str, Any], patch: UpdateMCPSourceRequest)
         ),
         "scope": data.get("scope", existing.get("scope")),
         "connect_hint": data.get("connect_hint", existing.get("connect_hint")),
+        "display_name": data.get("display_name") or existing.get("display_name"),
     }
     # Explicit-null semantics, and why they differ per field (asked on #1124):
     # null means CLEAR for the nullable columns (`url`, `command`, `args`,
@@ -1151,6 +1184,20 @@ def _require_safe_source_name(name: str) -> None:
                 f"else); got {name!r}"
             ),
         )
+
+
+def _identifier_from_display_name(display_name: str, taken: Callable[[str], bool]) -> str:
+    base = re.sub(r"[^a-z0-9]+", "_", display_name.lower()).strip("_") or "mcp_source"
+    if base[0].isdigit():
+        base = f"mcp_{base}"
+    base = base[:MAX_IDENTIFIER_CHARS].rstrip("_")
+    candidate = base
+    suffix = 2
+    while taken(candidate):
+        tail = f"_{suffix}"
+        candidate = f"{base[: MAX_IDENTIFIER_CHARS - len(tail)].rstrip('_')}{tail}"
+        suffix += 1
+    return candidate
 
 
 async def _source_url_verdict(row: dict):
@@ -1296,10 +1343,12 @@ async def create_mcp_source(
         )
     )
     name = (payload.name or "").strip()
+    repo = mcp_sources_repo()
+    if not name and payload.display_name and switch_value("mcp_display_names"):
+        name = _identifier_from_display_name(payload.display_name, lambda n: repo.get_by_name(n) is not None)
     if not name:
         raise HTTPException(status_code=400, detail="name is required")
     _require_safe_source_name(name)
-    repo = mcp_sources_repo()
     if repo.get_by_name(name) is not None:
         raise HTTPException(status_code=409, detail="name_exists")
     # #1154 — see the same call in update_mcp_source. Runs before the row is
@@ -1323,6 +1372,7 @@ async def create_mcp_source(
             enabled=payload.enabled,
             scope=payload.scope or "shared",
             connect_hint=payload.connect_hint,
+            display_name=payload.display_name,
         )
     except ValueError as exc:
         # transport/command/url validation errors from the repo
@@ -1362,7 +1412,7 @@ async def create_mcp_source(
             **({"member_access_group_ids": shared_with} if shared_with is not None else {}),
         },
     )
-    return {"id": source_id}
+    return {"id": source_id, "name": name}
 
 
 @router.get("/mcp-catalog", response_model=MCPCatalogResponse)
@@ -1571,7 +1621,7 @@ async def update_mcp_source(
         # orchestrator's identifier check then rejects at attach time, the
         # exact silent failure this validation exists to prevent.
         merged["name"] = new_name
-    before = {k: existing.get(k) for k in ("name", "transport", "command", "url", "enabled")}
+    before = {k: existing.get(k) for k in ("name", "display_name", "transport", "command", "url", "enabled")}
     # Validate the MERGED row against the repo's own rules before anything is
     # written or purged. A partial update can flip auth_method to 'oauth' (or
     # transport/scope away from what oauth requires) without ever mentioning
@@ -1751,7 +1801,7 @@ async def update_mcp_source(
     from src import mcp_source_instructions
 
     mcp_source_instructions.forget_if_repointed(source_id, existing, fresh)
-    after = {k: (fresh or {}).get(k) for k in ("name", "transport", "command", "url", "enabled")}
+    after = {k: (fresh or {}).get(k) for k in ("name", "display_name", "transport", "command", "url", "enabled")}
     _audit(
         conn,
         user["id"],
