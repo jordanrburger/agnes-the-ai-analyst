@@ -140,6 +140,14 @@ def test_a_first_run_limit_applies_at_once_and_a_raise_waits_for_the_owner(setti
     assert tighter.json()["status"] == "applied"
     raised = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"execution_profile": {"max_turns": 50}}})
     assert raised.json()["status"] == "pending" and raised.json()["critical"] is True
+    budget = _chat(
+        world, _live_turn(world), "post", PATH, json={"patch": {"execution_profile": {"run_budget_usd": 50}}}
+    )
+    assert budget.json()["status"] == "applied"
+    cleared = _chat(
+        world, _live_turn(world), "post", PATH, json={"patch": {"execution_profile": {"run_budget_usd": None}}}
+    )
+    assert cleared.json()["status"] == "pending" and cleared.json()["critical"] is True
 
 
 def test_own_setup_from_an_unattended_run_becomes_a_proposal(settings_world):
