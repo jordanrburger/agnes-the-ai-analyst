@@ -2107,6 +2107,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/data-apps/{slug}/deployments/{deployment_id}": "data_app.deployment_read",
     "GET /api/admin/data-app-files-secrets": "data_app_files.secret.read",
     "GET /api/admin/data-apps/usage": "data_app.admin_apps_read",
+    "GET /api/admin/data-apps/autoscaling/decisions": "data_app.admin_apps_read",
     # -- app.api.data_apps_git --
     "GET /data-apps.git/{slug}/{path:path}": "data_app.git_fetch",
     "GET /knowledge-repository.git/{path:path}": "exempt:self",
@@ -3762,6 +3763,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "content_system_import_examples": "content_system.import_examples",
     "admin_artifacts_gc": "artifact.gc",
     "admin_data_apps_usage": "data_app.admin_apps_read",
+    "admin_data_app_scaling_decisions": "data_app.admin_apps_read",
     "admin_data_app_transfer": "data_app.transfer_ownership",
     "admin_data_apps_gc": "data_app.gc_run",
     # wave 2: live data, readership, webhooks, audience

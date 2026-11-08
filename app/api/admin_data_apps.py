@@ -446,3 +446,37 @@ async def run_autoscaling(admin: dict = Depends(require_admin)) -> AutoscalingRu
     _feature_gate()
     result = await run_in_threadpool(autoscaling_run.run_once)
     return AutoscalingRunResponse(**result)
+
+
+class ScalingDecision(BaseModel):
+    slug: str
+    run_id: str
+    created_at: datetime
+    mode: str
+    criticality: int
+    classification: str
+    action: str
+    reason: str
+    from_size: str
+    to_size: str | None = None
+    applied: bool
+    signals: dict[str, Any] = Field(default_factory=dict)
+
+
+class ScalingDecisionsResponse(BaseModel):
+    decisions: list[ScalingDecision]
+    total: int
+
+
+@router.get("/autoscaling/decisions", response_model=ScalingDecisionsResponse)
+async def list_autoscaling_decisions(
+    app: str | None = Query(None, description="Only this app's slug"),
+    limit: int = Query(100, ge=1, le=500),
+    admin: dict = Depends(require_admin),
+) -> ScalingDecisionsResponse:
+    from src.repositories import data_app_scaling_decisions_repo
+
+    _feature_gate()
+    rows = await run_in_threadpool(lambda: data_app_scaling_decisions_repo().list(app_slug=app, limit=limit))
+    decisions = [ScalingDecision(**{k: v for k, v in row.items() if k not in ("id", "app_id")}) for row in rows]
+    return ScalingDecisionsResponse(decisions=decisions, total=len(decisions))

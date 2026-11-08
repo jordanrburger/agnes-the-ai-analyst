@@ -2119,6 +2119,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/data-apps/autoscaling/decisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Autoscaling Decisions */
+        get: operations["list_autoscaling_decisions_api_admin_data_apps_autoscaling_decisions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/data-apps/autoscaling/run": {
         parameters: {
             query?: never;
@@ -73145,6 +73162,45 @@ export interface components {
             /** Library Url */
             library_url: string;
         };
+        /** ScalingDecision */
+        ScalingDecision: {
+            /** Action */
+            action: string;
+            /** Applied */
+            applied: boolean;
+            /** Classification */
+            classification: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Criticality */
+            criticality: number;
+            /** From Size */
+            from_size: string;
+            /** Mode */
+            mode: string;
+            /** Reason */
+            reason: string;
+            /** Run Id */
+            run_id: string;
+            /** Signals */
+            signals?: {
+                [key: string]: unknown;
+            };
+            /** Slug */
+            slug: string;
+            /** To Size */
+            to_size?: string | null;
+        };
+        /** ScalingDecisionsResponse */
+        ScalingDecisionsResponse: {
+            /** Decisions */
+            decisions: components["schemas"]["ScalingDecision"][];
+            /** Total */
+            total: number;
+        };
         /**
          * ScheduleOut
          * @description Public shape of one schedule row — mirrors :func:`_serialize`.
@@ -89672,6 +89728,55 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_autoscaling_decisions_api_admin_data_apps_autoscaling_decisions_get: {
+        parameters: {
+            query?: {
+                /** @description Only this app's slug */
+                app?: string | null;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScalingDecisionsResponse"];
+                };
             };
             /** @description Not authenticated */
             401: {
