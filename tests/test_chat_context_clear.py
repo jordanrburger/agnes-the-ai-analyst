@@ -270,7 +270,7 @@ def test_clear_preserves_a_native_executor_until_retirement_is_verified(manager:
     asyncio.run(_run())
 
 
-def test_a_topic_turn_never_merges_follow_ups(manager: ChatManager):
+def test_agent_conversation_turns_merge_follow_ups_but_agent_runs_do_not(manager: ChatManager):
     async def _run():
         s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
         ws = FakeWS()
@@ -278,10 +278,13 @@ def test_a_topic_turn_never_merges_follow_ups(manager: ChatManager):
         await _wait_until(lambda: s.id in manager._live and any(e.sink is ws for e in manager._live[s.id].sinks))
         live = manager._live[s.id]
         with patch("app.switches.switch_value", return_value=True):
-            assert manager._follow_up_mergeable(live, "t1") is True
-            topic = MagicMock(agent_thread="topic")
-            with patch.object(manager._repo, "get_session", return_value=topic):
-                assert manager._follow_up_mergeable(live, "t1") is False
+            for thread in (None, "main", "topic"):
+                with patch.object(manager._repo, "get_session", return_value=MagicMock(agent_thread=thread)):
+                    assert manager._follow_up_mergeable(live, "t1") is True
+            manager.expect_run(s.id, "t2", "run-1")
+            assert manager._follow_up_mergeable(live, "t2") is False
+        with patch("app.switches.switch_value", return_value=False):
+            assert manager._follow_up_mergeable(live, "t1") is False
         attach.cancel()
 
     asyncio.run(_run())

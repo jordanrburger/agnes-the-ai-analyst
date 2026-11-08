@@ -378,6 +378,10 @@ class CopilotBridge:
         self.frame_seq = 0
         self.closing = False
         self.maintenance_interrupted = asyncio.Event()
+        self.mergeable = False
+        self.steered: dict[str, dict] = {}
+        self.taken: list[dict] = []
+        self.seen_user_messages: set[str] = set()
 
     def provider_config(self) -> dict:
         return _provider()
@@ -457,6 +461,10 @@ class CopilotBridge:
         self.budget_refusal = None
         self.messages: list[str] = []
         self.deltas: list[str] = []
+        self.mergeable = False
+        self.steered.clear()
+        self.taken.clear()
+        self.seen_user_messages.clear()
         self.tokens_in = self.tokens_out = self.cache_read = self.cache_write = 0
         self.tool_count = self.model_calls = self.compactions = 0
         self.tools.clear()
@@ -699,6 +707,45 @@ class CopilotBridge:
             response["status"] = "delivered"
             response.pop("reason")
         self.emit(response)
+
+    async def merge_follow_up(self, session: Any, frame: dict) -> bool:
+        if (
+            not (self.mergeable and frame.get("mergeable"))
+            or not self.active
+            or self.cancelled
+            or self.closing
+            or self.terminal
+            or self.finished.is_set()
+        ):
+            return False
+        from app.chat import runner
+
+        try:
+            async with asyncio.timeout(5):
+                message_id = await session.send(
+                    runner._merged_prompt([str(frame.get("text", ""))], cut_short=True), mode="immediate"
+                )
+        except Exception:
+            logging.getLogger(__name__).exception("Copilot follow-up was not merged into the running answer")
+            return False
+        self.steered[message_id] = frame
+        if message_id in self.seen_user_messages:
+            self.take_follow_up(message_id)
+        return True
+
+    def take_follow_up(self, message_id: Any) -> None:
+        if not isinstance(message_id, str) or not message_id:
+            return
+        frame = self.steered.pop(message_id, None)
+        if frame is None:
+            self.seen_user_messages.add(message_id)
+            return
+        from app.chat import runner
+
+        self.taken.append(frame)
+        self.messages.clear()
+        self.deltas.clear()
+        self.emit(runner._follow_up_taken([frame]))
 
     async def bash(self, invocation: Any) -> Any:
         from copilot import ToolResult
@@ -1021,7 +1068,9 @@ class CopilotBridge:
             self.cache_write += int(data.get("cacheWriteTokens") or 0)
         if child:
             return
-        if kind == "assistant.message_delta":
+        if kind == "user.message":
+            self.take_follow_up(data.get("messageId"))
+        elif kind == "assistant.message_delta":
             text = data.get("deltaContent", "")
             self.deltas.append(text)
             if text:
@@ -1676,6 +1725,15 @@ async def copilot_agent_loop(
                     "counters": {"inference_handlers": 0, "count_token_handlers": 0},
                 }
 
+        def settle_follow_ups() -> None:
+            for frame in bridge.taken:
+                dropped.discard(frame.get("turn_id"))
+                bridge.emit({"type": "turn_merged"})
+                bridge.emit({"type": "done"})
+            pending[0:0] = list(bridge.steered.values())
+            bridge.taken.clear()
+            bridge.steered.clear()
+
         def finish_cancelled(frame: dict) -> None:
             target = frame.get("turn_id")
             dropped.discard(target)
@@ -1787,6 +1845,9 @@ async def copilot_agent_loop(
                     pending.insert(0, frame)
                     continue
                 bridge.begin(frame.get("turn_id"), *policy, routing=frame.get("copilot_routing"))
+                bridge.mergeable = bool(frame.get("mergeable"))
+                if bridge.mergeable:
+                    bridge.emit(runner._follow_up_taken([frame]))
                 bridge.context_fingerprint = str(frame.get("copilot_context", ""))
                 completed = asyncio.create_task(bridge.finished.wait())
                 stopped = asyncio.create_task(stop_signal.stop_requested.wait())
@@ -1838,7 +1899,10 @@ async def copilot_agent_loop(
                                 await bridge.steer(session, mid)
                             elif mid.get("type") == "user_msg" and not shutdown_requested:
                                 note_user_frame(mid)
-                                pending.append(mid)
+                                if any(
+                                    item.get("type") == "user_msg" for item in pending
+                                ) or not await bridge.merge_follow_up(session, mid):
+                                    pending.append(mid)
                         waiting = bool(
                             (gate is not None and gate.awaiting_approval())
                             or (question_gate is not None and question_gate.awaiting_answer())
@@ -1850,6 +1914,7 @@ async def copilot_agent_loop(
                             await bridge.stop(session, "idle_timeout")
                     await bridge.cleanup_processes()
                     await finalize_turn()
+                    settle_follow_ups()
                     if shutdown_requested:
                         return
                     if bridge.retired:

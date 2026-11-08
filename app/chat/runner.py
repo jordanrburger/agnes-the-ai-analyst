@@ -4434,6 +4434,8 @@ async def _real_agent_loop(
                 text = _merged_prompt([text, *(f.get("text", "") for f in follow_ups)], cut_short=cut_short)
             merge.cut_short = False
             merge.begin(mergeable)
+            if mergeable:
+                _emit(_follow_up_taken([frame, *follow_ups]))
             turn_active = True
             facts.begin_turn(running_turn_id)
 
@@ -4626,11 +4628,14 @@ async def _real_agent_loop(
             running_turn_id = None
 
 
+UNRELATED_TASKS_NOTE = "Where my messages are separate, unrelated tasks, answer each in its own clearly headed part."
 FOLLOW_UP_CUT_SHORT_NOTE = (
     "[You were still answering my previous message when I sent this, so that answer was stopped before I saw it. "
-    "Answer everything I asked in one reply.]"
+    f"Answer everything I asked in one reply. {UNRELATED_TASKS_NOTE}]"
 )
-FOLLOW_UPS_QUEUED_NOTE = "[I sent these messages one after another. Answer them together in one reply.]"
+FOLLOW_UPS_QUEUED_NOTE = (
+    f"[I sent these messages one after another. Answer them together in one reply. {UNRELATED_TASKS_NOTE}]"
+)
 _USAGE_KEYS = ("tokens_in", "tokens_out", "cache_read_tokens", "cache_creation_tokens")
 
 
@@ -4716,6 +4721,10 @@ def _take_follow_ups(pending_frames: list[dict], dropped_turn_ids: set[str]) -> 
     for frame in taken:
         pending_frames.remove(frame)
     return taken
+
+
+def _follow_up_taken(frames: list[dict]) -> dict:
+    return {"type": "follow_up_taken", "turn_ids": [f["turn_id"] for f in frames if f.get("turn_id")]}
 
 
 def _merged_prompt(texts: list[str], *, cut_short: bool) -> str:

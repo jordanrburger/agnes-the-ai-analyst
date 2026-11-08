@@ -2554,11 +2554,7 @@ class ChatManager:
         from app.switches import switch_value
 
         try:
-            if not switch_value("chat_merge_follow_ups"):
-                return False
-            from app.chat.agent_conversations import is_topic
-
-            return not is_topic(self._repo.get_session(live.chat_id))
+            return bool(switch_value("chat_merge_follow_ups"))
         except Exception:
             logger.warning("chat_merge_follow_ups could not be resolved; treating it as off", exc_info=True)
             return False
@@ -8347,6 +8343,8 @@ class ChatManager:
                 live.live_activity = None
             if ftype in ("token", "tool_call", "tool_result"):
                 live.turn_buffer.append(frame)
+            elif ftype == "follow_up_taken":
+                live.turn_buffer.clear()
             elif ftype == "approval_resolved":
                 retired_request = live.pending_approvals.pop(frame.get("request_id"), None)
                 live.critical_consents.discard(frame.get("request_id"))
