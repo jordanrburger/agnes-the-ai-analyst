@@ -768,12 +768,13 @@ def test_push_scans_worktree_sessions_and_accepts_them_as_transcripts(tmp_path, 
     assert set(read_uploaded(workspace)) == {"own-sid", "side-sid"}
 
 
-def test_push_of_one_transcript_waits_for_a_held_lock(tmp_path, monkeypatch):
+def test_push_waits_for_a_held_lock_and_then_uploads(tmp_path, monkeypatch):
     import threading
     import time
 
     from filelock import FileLock
 
+    import cli.commands.push as push_module
     from cli.lib.push_lock import lock_path
     from cli.lib.session_paths import session_dir
 
@@ -782,22 +783,53 @@ def test_push_of_one_transcript_waits_for_a_held_lock(tmp_path, monkeypatch):
     workspace.mkdir()
     _stub_config(monkeypatch, workspace)
     calls = _record_uploads(monkeypatch)
-    monkeypatch.setattr("cli.commands.push._TRANSCRIPT_LOCK_WAIT_S", 10.0)
+    monkeypatch.setattr("cli.commands.push._PUSH_LOCK_WAIT_S", 10.0)
     ended = _make_jsonl(_folder(session_dir(workspace)), "second-sid.jsonl")
-    acquired = threading.Event()
+    held = threading.Event()
+    attempted = threading.Event()
+    real_acquire = push_module.acquire_or_skip
 
-    def _hold_briefly():
+    def _observed(*args, **kwargs):
+        attempted.set()
+        return real_acquire(*args, **kwargs)
+
+    monkeypatch.setattr("cli.commands.push.acquire_or_skip", _observed)
+
+    def _hold_until_push_tries():
         with FileLock(str(lock_path(workspace))):
-            acquired.set()
-            time.sleep(0.5)
+            held.set()
+            attempted.wait(10)
+            time.sleep(0.3)
 
-    holder = threading.Thread(target=_hold_briefly)
+    holder = threading.Thread(target=_hold_until_push_tries)
     holder.start()
-    acquired.wait()
+    assert held.wait(10)
     try:
-        runner.invoke(push_app, ["--quiet", "--transcript", str(ended)])
+        result = runner.invoke(push_app, ["--quiet", "--transcript", str(ended)])
     finally:
         holder.join()
 
+    assert result.exit_code == 0
     assert _uploaded_names(calls) == ["second-sid.jsonl"]
 
+
+def test_push_rereads_the_export_policy_after_waiting_for_the_lock(tmp_path, monkeypatch):
+    import cli.commands.push as push_module
+
+    _stub_config(monkeypatch, tmp_path)
+    calls = _record_uploads(monkeypatch)
+    _stub_sessions(monkeypatch, [_make_jsonl(tmp_path, "late-sid.jsonl")])
+    real_acquire = push_module.acquire_or_skip
+
+    @contextmanager
+    def _consent_withdrawn_while_waiting(*args, **kwargs):
+        write_policy(tmp_path, enabled=False, recorded_by="test")
+        with real_acquire(*args, **kwargs) as lock:
+            yield lock
+
+    monkeypatch.setattr("cli.commands.push.acquire_or_skip", _consent_withdrawn_while_waiting)
+
+    result = runner.invoke(push_app, ["--quiet"])
+
+    assert result.exit_code == 0
+    assert _uploaded_names(calls) == []
