@@ -128,7 +128,8 @@ async def teams_messages(request: Request) -> TeamsActivityAck:
         raise HTTPException(status_code=401, detail="bad_token")
     await asyncio.to_thread(_require_ready_to_reply)
     activity = events.parse_activity(payload)
-    await asyncio.to_thread(_audit_activity, payload, activity is not None)
-    if activity is not None:
+    handled = activity is not None and events.handles(activity)
+    await asyncio.to_thread(_audit_activity, payload, handled)
+    if activity is not None and handled:
         events.schedule(events.dispatch_activity(activity))
     return TeamsActivityAck(ok=True)

@@ -416,8 +416,8 @@ class TestTeamsMessagesSmoke:
         asyncio.run(scheduled.pop())
         assert sent[-1] == events.linked_message("Agnes")
         assert c.post(path, json=self._activity(tenant_id="other-tenant"), headers=signed).status_code == 202
-        asyncio.run(scheduled.pop())
-        assert len(sent) == 2
+        assert c.post(path, json=self._activity() | {"type": "typing"}, headers=signed).status_code == 202
+        assert scheduled == [] and len(sent) == 2
 
 
 class TestPhoneNumbersSmoke:

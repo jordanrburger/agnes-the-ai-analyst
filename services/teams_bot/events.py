@@ -101,15 +101,23 @@ async def _send_bind_prompt(activity: TeamsActivity, public_url: str, brand: str
     await _reply(activity, binding.bind_prompt(public_url, code, brand))
 
 
+def handles(activity: TeamsActivity) -> bool:
+    if activity.type == "conversationUpdate":
+        wanted = activity.bot_added
+    else:
+        wanted = activity.type == "message"
+    if not wanted:
+        return False
+    if not _tenant_allowed(activity.tenant_id):
+        logger.info("Teams activity from a tenant this bot does not serve was ignored")
+        return False
+    return True
+
+
 async def dispatch_activity(activity: TeamsActivity) -> None:
     from app.instance_config import get_instance_brand, get_public_url
 
-    if activity.type == "conversationUpdate" and not activity.bot_added:
-        return
-    if activity.type not in ("message", "conversationUpdate"):
-        return
-    if not _tenant_allowed(activity.tenant_id):
-        logger.info("Teams activity from a tenant this bot does not serve was ignored")
+    if not handles(activity):
         return
     brand = get_instance_brand()
     user_id = await asyncio.to_thread(binding.user_id_for, activity.tenant_id, activity.aad_object_id)
