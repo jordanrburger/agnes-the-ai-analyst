@@ -29,6 +29,7 @@ import {
   type ToolUsageRow,
 } from './api'
 import { formatNumber } from '../../patterns/numberFormat'
+import { pluralize } from '../../patterns/pluralize'
 import {
   MIN_RATE_COUNT,
   fmtMoney,
@@ -43,12 +44,12 @@ import {
 
 function SuccessFootnote({ summary }: { summary: Summary }) {
   const counts = rateCounts(summary.succeeded, summary.total)
-  if (!summary.verdict_only) return <>{counts}</>
+  if (!summary.total) return <>{counts}</>
   return (
     <>
       {`${counts} · ${rateValue(summary.verdict_only, summary.total)} model opinion only `}
       <InfoTip label="What model opinion only means">
-        {`${rateCounts(summary.verdict_only, summary.total)} verdicts have no feedback, outcome or recorded error behind them, only the model's reading of the conversation. Treat the rate as an estimate.`}
+        {`Of ${pluralize(summary.total, 'verdict', 'verdicts')}, ${fmtN(summary.verdict_only)} rest on the model's reading of the conversation alone, with no feedback, outcome or recorded error behind them. Treat the rate as an estimate.`}
       </InfoTip>
     </>
   )
