@@ -15,6 +15,7 @@ Without agent chains this works only between your own agents; with them, also wi
 ## Where you see it
 
 - **In your conversation:** right after the handoff your agent says which agent got the job. When it is done, the result is posted there. If it could not be done, you see that too.
+- **With @:** where agent chains are on, type `@` in a chat and pick an agent under **Agents**, then write the request. Your agent hands the rest of the message to that agent and says so in one line; the result comes back as for any handoff. The first handoff to a new agent asks you to allow it, as above. A handoff that would loop back (to an agent already working on it, or to the agent you are talking to) shows a warning instead.
 - **From an ordinary chat:** the result, and the card that asks you to allow a new pair of agents, go to your conversation with the agent that handed the work on. Your agent tells you so in the chat, with a link to that conversation.
 - **When your agent works on its own** (a routine or a task): the task waits for the other agent and continues by itself once the result is in. Meanwhile its run shows **Waiting** on the Agents page.
 - **From a team channel:** only you can ask your agent to hand work to your other agents. If someone else in the channel asks, your agent says it cannot, and the result of a handoff you started there goes to your private conversation with your agent, not to the channel.

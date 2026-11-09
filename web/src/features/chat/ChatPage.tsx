@@ -181,6 +181,7 @@ export interface ChatPageProps {
   voice: Bootstrap['voice']
   agentPanel: boolean
   agentFirstPrompts?: boolean
+  handoffChains?: boolean
   quickChoices?: boolean
   onCreated: (chatId: string) => void
   onOpen: (chatId: string) => void
@@ -279,6 +280,7 @@ export const ChatPage = ({
   voice,
   agentPanel,
   agentFirstPrompts = false,
+  handoffChains = false,
   quickChoices = false,
   onCreated,
   onOpen,
@@ -1280,6 +1282,7 @@ export const ChatPage = ({
       history={history}
       api={api}
       canMentionPeople={admin}
+      canMentionAgents={handoffChains}
       brand={brand}
       chatId={chatId}
       sessions={sessions.data ?? []}
