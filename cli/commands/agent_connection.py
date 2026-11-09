@@ -57,7 +57,7 @@ def list_connections(
     agent: str = typer.Argument(..., help="Agent slug or id"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """List every registered connection: whether you can use it and whether the agent uses it."""
+    """List connections: whether you can use each and whether the agent does."""
     resp = api_get("/api/v1/chat-connections", params={"agent": _agent_id(agent)})
     if resp.status_code != 200:
         _fail(resp)
