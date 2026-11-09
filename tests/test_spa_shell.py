@@ -783,6 +783,29 @@ def test_bootstrap_hides_admin_and_switched_off_routes_from_a_visitor_who_is_not
     assert listed(ADMIN_USER) == [r.path for r in routes]
 
 
+def test_the_anonymous_route_list_agrees_with_the_real_route_table_and_guards() -> None:
+    from types import SimpleNamespace
+
+    from starlette.requests import Request
+
+    request = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/login",
+            "query_string": b"",
+            "headers": [],
+            "app": SimpleNamespace(state=SimpleNamespace()),
+        }
+    )
+    current = next(r for r in spa.SPA_ROUTES if r.path == "/login")
+    listed = [r for r in spa.listed_routes(spa.SPA_ROUTES, current, None, request) if r is not current]
+    assert [r.path for r in listed if r.admin] == []
+    assert [r.path for r in listed if r.guard in spa.GUARDS and not spa.GUARDS[r.guard]()] == []
+    assert [r.path for r in listed if r.guard in spa.REQUEST_GUARDS] == []
+    assert any(r.admin for r in spa.SPA_ROUTES) and len(listed) < len(spa.SPA_ROUTES) - 1
+
+
 def test_client_flags_answer_every_page_check_the_shell_runs(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(spa, "GUARDS", {"on": lambda: True, "off": lambda: False, "broken": lambda: 1 / 0})
     monkeypatch.setattr(spa, "REQUEST_GUARDS", {"chat": lambda request, user: user is not None})
