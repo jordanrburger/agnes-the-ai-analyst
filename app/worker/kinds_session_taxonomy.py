@@ -220,7 +220,7 @@ def _name_topic(
             return retry
         best = retry or proposal
     if drifted and topic["name"]:
-        return NamingProposal(topic["name"], best.description, best.category)
+        return NamingProposal(topic["name"], best.description, best.category, keep_name=True)
     return NamingProposal(disambiguate(best.name, taken), best.description, best.category)
 
 

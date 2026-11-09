@@ -323,12 +323,16 @@ def test_a_topic_whose_members_moved_is_renamed_and_one_that_still_fits_is_not(w
 
 
 def test_a_collision_on_a_name_check_keeps_the_name_and_spends_one_call(world, pg_engine_at_head):
+    import sqlalchemy as sa
+
     from app.worker.kinds_session_taxonomy import run_name
 
     labels = {1: ("late invoices", _vec(0.9, 0.1)), 2: ("pipeline forecast", _vec(0.1, 0.9))}
     llm = ScriptedLLM()
     run_name({"run_id": _seed(embedded=True, groups=labels, members=6)}, extractor_factory=lambda policy: llm)
     _age_names(pg_engine_at_head)
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(sa.text("UPDATE session_taxonomy_nodes SET description = 'Forecasts.' WHERE level = 'topic'"))
     world(features={"session_topic_name_fit_check": True})
     llm.calls.clear()
 
@@ -339,6 +343,7 @@ def test_a_collision_on_a_name_check_keeps_the_name_and_spends_one_call(world, p
 
     assert result["calls"] == 1 and result["name_fit_checked"] == 1
     assert {t["name"] for t in _nodes("topic")} == {"Resolve late invoices", "Resolve pipeline forecast"}
+    assert _topic("Resolve pipeline forecast")["description"] == "Forecasts."
 
 
 def test_a_topic_pinned_during_its_call_adds_no_category(world):

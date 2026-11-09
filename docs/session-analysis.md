@@ -1553,7 +1553,7 @@ places them under Conversation Categories and Conversation Themes. Design:
   not named or checked in the last `name_fit_recheck_days` (default 14), it is
   queued for the keep-or-rename call, worst first, at most
   `max_name_fit_checks_per_run` (default 5) per run, with no regenerate call: a
-  colliding proposal keeps the current name. The word match costs nothing and
+  colliding proposal keeps the current name and description. The word match costs nothing and
   only picks candidates; the call decides. Its sample is spread across all
   members rather than the nearest 15. Keeping a name stamps `named_at`; a rename
   writes a `renamed` event with `reason: members_changed` and the share.
@@ -1582,7 +1582,7 @@ places them under Conversation Categories and Conversation Themes. Design:
     is kept. It never falls back to the medoid's `task_label`, which is one
     person's conversation (`GENERIC_WORDS` and `disambiguate` in
     `src/session_analysis/naming.py`).
-    A drifted Topic whose new name collides keeps its current name;
+    A drifted Topic whose new name collides keeps its current name and description;
   - at most `max_new_categories_per_run` (default 3) new Categories and
     `max_new_themes_per_run` (default 1) new Themes per run. A proposal over
     the cap goes to the closest existing node, and its `moved` event records
