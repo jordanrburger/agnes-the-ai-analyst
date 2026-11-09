@@ -4911,7 +4911,7 @@ def _policy_parse_dialect(sql: str, sql_lower: str) -> str:
     return "databricks"
 
 
-def _databricks_policy_resolver(*, name_lookups, default_catalog: str):
+def _databricks_policy_resolver(*, default_catalog: str):
     """A ``rewrite_sql`` ``resolve`` callable that returns Databricks-dialect
     policy bodies, native-path-rewritten, with the array-valued variable
     already expanded into scalar markers.
@@ -4932,25 +4932,7 @@ def _databricks_policy_resolver(*, name_lookups, default_catalog: str):
         DatabricksPolicyBindingError,
         bind_policy_parameters,
     )
-    from connectors.databricks.remote import (
-        DatabricksPolicyRewriteError,
-        rewrite_policy_body_to_native,
-        row_target,
-    )
-
-    def _body_lookups(policied_id: str):
-        """Lookups for rewriting ONE policy body: the caller's, plus the
-        policied row's own target resolved from the registry rather than from
-        whatever the caller happened to type."""
-        row = table_registry_repo().get(policied_id)
-        if not row:
-            return list(name_lookups)
-        name = str(row.get("name") or "")
-        if not name:
-            return list(name_lookups)
-        catalog, schema, table = row_target(row, default_catalog)
-        others = [e for e in name_lookups if e[0].lower() != name.lower()]
-        return [(name, catalog, schema, table), *others]
+    from connectors.databricks.remote import DatabricksPolicyRewriteError, policy_body_to_native
 
     def resolve(table_id: str, principal):
         try:
@@ -4979,24 +4961,7 @@ def _databricks_policy_resolver(*, name_lookups, default_catalog: str):
             # statement.
             raise _PolicyResolutionFailed(relation.table_id) from exc
         try:
-            # `_body_lookups` and not the caller-derived `name_lookups`: the
-            # policied row's own path has to come from the ROW, because
-            # `guardrail_inputs` records a lookup only for a registered name
-            # the caller wrote BARE (it masks backticks first). A caller who
-            # writes the fully-qualified ``main`.`sales`.`orders_raw`` — a
-            # spelling this connector documents and tests — produces no entry
-            # at all, so the policy body's own `FROM orders_raw` stayed bare
-            # and shipped unqualified, to resolve against whatever the
-            # warehouse's default context holds.
-            #
-            # The AST rewriter and not `rewrite_to_native`: the textual one
-            # replaces every occurrence of the name, and in a policy body the
-            # policied name is also what qualifies its own columns, so
-            # `WHERE orders_raw.country = …` became a four-part column
-            # reference. The outer pass avoids this by excluding the policied
-            # name; the body cannot, because the body is where that table must
-            # actually be rewritten.
-            native_body = rewrite_policy_body_to_native(body_sql, _body_lookups(relation.table_id), default_catalog)
+            native_body = policy_body_to_native(relation.table_id, body_sql, default_catalog)
         except DatabricksPolicyRewriteError as exc:
             # Same reasoning as the binding failure above: anything other than
             # the non-swallowed type would execute the caller's SQL unfiltered.
@@ -5027,42 +4992,18 @@ def _apply_databricks_policies(plan: dict, sql: str, principal, *, expected_ids=
     caller's own BARE table names — a prior name-to-native pass would leave the
     AST rewrite nothing to match, since it turns the caller's reference into a
     backtick path sqlglot no longer recognises as the same table.
-
-    Where this diverges from BigQuery is *which* text gets the native rewrite,
-    and it has to: the policy body is rewritten inside the resolver, before
-    splicing, and the spliced statement is then rewritten with the policied
-    table's own name excluded. See the comment below for why one wholesale
-    pass over the result does not work here.
-
-    The gate then runs a SECOND time, on the substituted statement. The first
-    pass only saw the caller's SQL; the policy body can name tables the caller
-    never wrote (a ``policy_mapping`` join, §15). Without this pass such a name
-    would ship to the warehouse unchecked and resolve against whatever the
-    default catalog holds. Re-gating makes an unregistered table inside a
-    policy body deny, rather than silently read something.
     """
-    from connectors.databricks.remote import DatabricksRemoteError, guardrail_inputs, rewrite_to_native
+    from connectors.databricks.remote import (
+        DatabricksPolicyRewriteError,
+        DatabricksRemoteError,
+        rewrite_table_references_to_native,
+    )
 
     default_catalog = plan["default_catalog"]
     name_lookups = plan["name_lookups"]
 
-    # The policy body is rewritten to native paths BEFORE it is spliced, and
-    # the spliced statement is then rewritten with the policied table's own
-    # name excluded. Both halves matter:
-    #
-    #   `rewrite_sql` aliases the substituted subquery with the table's own
-    #   name (its rule 2, so a caller's `orders_raw.country` qualifier still
-    #   resolves), and the name rewriter replaces EVERY occurrence of a
-    #   registered name outside backticks. Rewriting the spliced statement
-    #   wholesale therefore rewrites the alias too, producing
-    #   `... ) AS `main`.`sales`.`orders_raw`` — a three-part path in alias
-    #   position, which is a syntax error, caught by
-    #   TestAccessPolicyInterlock rather than by review.
-    #
-    # After the exclusion the policied name survives only where it should: as
-    # the subquery's alias and as column qualifiers pointing at it.
     try:
-        resolve = _databricks_policy_resolver(name_lookups=name_lookups, default_catalog=default_catalog)
+        resolve = _databricks_policy_resolver(default_catalog=default_catalog)
         spliced_sql, policy_params, policied_table_ids = rewrite_sql(
             sql,
             principal,
@@ -5089,56 +5030,16 @@ def _apply_databricks_policies(plan: dict, sql: str, principal, *, expected_ids=
                 raise PolicyError(tid)
             policied_names.add(name.lower())
 
-        # Gate the SPLICED statement, and derive the outer rewrite's lookups
-        # from it rather than from the caller's SQL. A policy body may name a
-        # table the caller never wrote — §15's `policy_mapping` join — and
-        # `plan["name_lookups"]` was built by scanning the CALLER's statement,
-        # so such a name would never be rewritten to a native path and would
-        # ship bare, resolving against whatever the warehouse's default context
-        # holds.
-        #
-        # `allowed=None` is what narrows THIS pass to the question that
-        # actually applies to a policy body — is every table it names
-        # REGISTERED, so Agnes can resolve it and knows it was intended? — and
-        # `is_admin=True` alone would NOT have done it: the gate honours the
-        # admin bypass only for a fully-qualified path, on the reasoning that a
-        # full-surface admin arrives with `accessible is None` anyway. A bare
-        # `region_map` inside a policy body would still have been grant-checked
-        # against the caller and denied.
-        #
-        # Skipping the grant check here is not a hole. The caller's own
-        # authorization was enforced by the planner's gate over the caller's
-        # SQL, before any substitution. What is left is the tables only the
-        # POLICY names — §15's `policy_mapping` idiom — and requiring the
-        # caller to hold a grant on those would defeat the idiom's whole
-        # purpose: the admin picks the mapping table precisely so the analyst
-        # need not be able to read it directly.
-        body_lookups, blocked = guardrail_inputs(
-            spliced_sql,
-            spliced_sql.lower(),
-            allowed=None,
-            is_admin=True,
-            default_catalog=default_catalog,
-        )
-        if blocked is not None:
-            # §17: a policied read that cannot be fully verified denies.
-            # Reporting the gate's own reason to the CALLER would name tables
-            # from inside the policy body (§16), so the response collapses to
-            # the table-scoped error — but the admin who wrote the policy still
-            # has to be able to find out why, and the two most likely causes
-            # (an unregistered name, or a mapping table registered `local` /
-            # `materialized`, which this gate cannot see because a warehouse
-            # cannot read a local parquet) are indistinguishable from the
-            # response alone. Log the real reason server-side.
+        outer_lookups = [entry for entry in name_lookups if entry[0].lower() not in policied_names]
+        try:
+            native_sql = rewrite_table_references_to_native(spliced_sql, outer_lookups, default_catalog)
+        except DatabricksPolicyRewriteError as exc:
             logger.warning(
-                "databricks policy gate refused the substituted statement for %s: %s",
+                "databricks policied statement for %s could not be rewritten to native paths: %s",
                 policied_table_ids[0],
-                blocked,
+                exc,
             )
-            raise PolicyError(policied_table_ids[0])
-
-        outer_lookups = [entry for entry in body_lookups if entry[0].lower() not in policied_names]
-        native_sql = rewrite_to_native(spliced_sql, outer_lookups, default_catalog)
+            raise PolicyError(policied_table_ids[0]) from exc
     except _PolicyResolutionFailed as exc:
         raise PolicyError(exc.table_id) from exc
     except DatabricksRemoteError as exc:
