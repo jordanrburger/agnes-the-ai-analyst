@@ -1345,8 +1345,8 @@ deployment; the second does not depend on the first:
   (created before this guard existed), or one that was started again after its
   first start (a manual `docker restart` or `docker start` gives it a fresh
   network namespace without the routes and a new start time), is reported as
-  `metadata_guarded: false`. apps-runner refuses to resume, attach to or
-  write to it (`409 sandbox_metadata_unguarded`), the gateway respawns it fresh
+  `metadata_guarded: false`. apps-runner refuses to resume it, attach to it
+  or write to its stdin (`409 sandbox_metadata_unguarded`), the gateway respawns it fresh
   with restore-context, and the orphan sweep removes such a sandbox (by its
   exact container id) even while a session still points at it. The sweep
   skips sandboxes younger than two minutes and chats the gateway is serving

@@ -177,8 +177,8 @@ except Exception:
     sys.exit(0)
 chat = doc.get("chat") if isinstance(doc, dict) else None
 network = (chat or {}).get("docker_network") if isinstance(chat, dict) else None
-name = str(network or "").strip() if not isinstance(network, (bool, dict, list)) else ""
-if name and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", name):
+name = str(network or "agnes-apps")
+if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", name):
     print(f"WARN: chat.docker_network {name!r} is not a Docker network name; hardening agnes-apps only", file=sys.stderr)
     sys.exit(0)
 print(name)
