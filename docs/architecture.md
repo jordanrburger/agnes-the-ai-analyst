@@ -984,12 +984,13 @@ as an unnamed endpoint, as a table's does. A citation opens the list table's cat
 list with the same ids repoints the citations and keeps the nodes.
 
 A skill's or memory item's text, and a memory item's `entities`, link to a row only when exactly one row matches
-at `exact_core` (`src/facts/resolution.py`'s legal-form and stopword tokens dropped). Two or more rows link to
+at `exact_core` (`src/facts/resolution.py`'s legal-form and stopword tokens dropped, with a dotted form such as `a.s.`,
+`s.r.o.` or `S.A.` counted as its token). Two or more rows link to
 neither, and the mention is counted in the kind's `ambiguous` and listed by
 `GET /api/admin/graph/organisations/review`, which writes nothing and answers for the caller: it needs the list
 table, and shows only the names and mentioning sources they may read. Prose matches only a whole name: every word as
 the row capitalises it, no capitalised word joined before or after, and a one-word name only with a capitalised
-legal form after it ("Quillfeather, Inc.") or an inner capital ("TessaLoop"). A name whose core is under four
+or dotted legal form after it ("Quillfeather, Inc.", "Quillfeather a.s.") or an inner capital ("TessaLoop"). A name whose core is under four
 characters is never matched. Measured read-only on the internal instance's CRM account list (6,990 rows, 88 cores
 shared by two or more rows, covering 180 rows) against 26 memory items and 50 marketplace skills, judged by hand:
 matching every core gave 96 links, about two-thirds of them ordinary words that are also account names; this rule

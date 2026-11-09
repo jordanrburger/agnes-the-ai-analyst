@@ -19,6 +19,8 @@ DEFAULT_NAME_COLUMN = "name"
 _WORD = re.compile(r"[^\W_]+")
 _JOINS_A_NAME = re.compile(r"[ \t]+|[ \t]*[&+][ \t]*|-")
 _INNER_CAPITAL = re.compile(r"[a-z\d][A-Z]")
+_SPELLED_SRO = re.compile(r"(?<![^\W_])(?:spol\.?[ \t]*)?s[ \t]+r\.[ \t]?o(?![^\W_])\.?", re.IGNORECASE)
+_DOTTED_LETTERS = re.compile(r"(?<![^\W_])[^\W\d_](?:\.[ \t]?[^\W\d_])+(?![^\W_])\.?")
 
 
 class OrganisationListUnreadable(RuntimeError):
@@ -123,8 +125,29 @@ def tokens_of(text: str) -> tuple[str, ...]:
     return tuple(word.casefold() for word in _WORD.findall(text))
 
 
+def _letters_of(form: str) -> str:
+    return "".join(_WORD.findall(form)).casefold()
+
+
+def _is_dotted_legal_form(form: str) -> bool:
+    return _letters_of(form) in LEGAL_FORM_TOKENS
+
+
+def _dotted_form_end(text: str, start: int) -> int | None:
+    spelled = _SPELLED_SRO.match(text, start)
+    if spelled is not None:
+        return spelled.end()
+    dotted = _DOTTED_LETTERS.match(text, start)
+    return dotted.end() if dotted is not None and _is_dotted_legal_form(dotted.group()) else None
+
+
+def _joined_form(match: re.Match[str]) -> str:
+    return _letters_of(match.group()) if _is_dotted_legal_form(match.group()) else match.group()
+
+
 def core_of(name: str) -> tuple[str, ...]:
-    tokens = tokens_of(name)
+    undotted = _DOTTED_LETTERS.sub(_joined_form, _SPELLED_SRO.sub("sro", name))
+    tokens = tokens_of(undotted)
     core = tuple(t for t in tokens if t not in GENERIC_TOKENS)
     return core or tokens
 
@@ -228,8 +251,8 @@ class OrganisationIndex:
                 continue
             if core not in self.lower_ok and not self._capitalised_as_named(core, words[i : i + len(core)]):
                 continue
-            while j < len(words) and self._legal_form(text, words, j):
-                j += 1
+            while j < len(words) and (after := self._after_legal_form(text, words, j)) is not None:
+                j = after
             if len(core) == 1 and j == i + 1 and not _name_shaped(words[i].text):
                 continue
             if self._continues(text, words, i - 1, i) or self._continues(text, words, j, j - 1):
@@ -241,9 +264,14 @@ class OrganisationIndex:
         wanted = self.capitals.get(core, ())
         return all(not upper or word.text[:1].isupper() for upper, word in zip(wanted, matched))
 
-    def _legal_form(self, text: str, words: list[_Word], j: int) -> bool:
+    def _after_legal_form(self, text: str, words: list[_Word], j: int) -> int | None:
+        if not self._adjacent(text, words, j):
+            return None
         word = words[j]
-        return word.token in LEGAL_FORM_TOKENS and word.text[:1].isupper() and self._adjacent(text, words, j)
+        form_end = _dotted_form_end(text, word.start)
+        if form_end is not None:
+            return next((k for k in range(j + 1, len(words)) if words[k].start >= form_end), len(words))
+        return j + 1 if word.token in LEGAL_FORM_TOKENS and word.text[:1].isupper() else None
 
     @staticmethod
     def _gap(text: str, words: list[_Word], left: int, right: int) -> str:
