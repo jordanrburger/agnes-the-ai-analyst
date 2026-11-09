@@ -681,6 +681,25 @@ class LlmCallsPgRepository:
             value = own.execute(stmt, params).scalar()
         return float(value or 0)
 
+    def purpose_totals_since(self, *, workload: str, purpose: str, run_id: str, since: datetime) -> dict[str, Any]:
+        stmt = sa.text(
+            "SELECT COUNT(*) AS calls, COUNT(*) FILTER (WHERE status <> 'ok') AS failed, "
+            "COALESCE(SUM(input_tokens + cache_read_tokens + cache_creation_tokens), 0) AS input_tokens, "
+            "COALESCE(SUM(output_tokens), 0) AS output_tokens, COALESCE(SUM(cost_usd), 0) AS cost_usd, "
+            "array_remove(array_agg(DISTINCT model_response), NULL) AS models FROM llm_calls "
+            "WHERE workload = :workload AND purpose = :purpose AND job_id = :run_id AND created_at >= :since"
+        )
+        with self._engine.connect() as conn:
+            row = conn.execute(stmt, {"workload": workload, "purpose": purpose, "run_id": run_id, "since": since}).one()
+        return {
+            "calls": int(row.calls),
+            "failed": int(row.failed),
+            "input_tokens": int(row.input_tokens),
+            "output_tokens": int(row.output_tokens),
+            "cost_usd": float(row.cost_usd),
+            "models": list(row.models or []),
+        }
+
     def run_totals(self, *, workload: str, purpose: str, run_id: str, since: datetime) -> dict[str, Any]:
         stmt = sa.text(
             "SELECT COUNT(*) AS calls, COALESCE(SUM(cost_usd), 0) AS cost_usd FROM llm_calls "

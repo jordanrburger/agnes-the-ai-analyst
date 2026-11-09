@@ -1795,6 +1795,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="session_analysis_correct_refusal",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-11-09",
+        config_keys=("session_analysis", "correct_refusal", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Reads failed conversations for a Correct Refusal: the assistant rightly withheld what was "
+            "asked, such as one person's salary or a credential. Each failed conversation costs one small "
+            "AI call from stored text, with no transcript and no re-extraction, using "
+            "`session_analysis.correct_refusal.model`. A Correct Refusal stays visible and leaves failure "
+            "rates. Needs `session_analysis` on. Postgres-only. Read on every run."
+        ),
+    ),
+    Switch(
         name="session_analysis_hierarchy",
         purpose="rollout",
         issue=4330,

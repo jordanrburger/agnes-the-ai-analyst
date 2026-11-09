@@ -217,6 +217,7 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/session-analysis/backfill/estimate": "exempt:ui_support",
     "POST /api/metric-approvals/{metric_id:path}/preview": "exempt:ui_support",
     "POST /api/admin/session-analysis/run": "session_analysis.run",
+    "POST /api/admin/session-analysis/correct-refusal-checks": "session_analysis.correct_refusal.run",
     # Spends real money (one LLM call) and REWRITES a stored verdict, so it
     # gets its own cataloged action rather than riding the fallback — who
     # re-ran which conversation, and what it cost, is worth keeping.

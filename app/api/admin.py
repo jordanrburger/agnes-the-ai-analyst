@@ -7763,6 +7763,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "correct_refusal": {
+            "kind": "object",
+            "hint": (
+                "Reads failed conversations for a Correct Refusal, so a request the assistant rightly "
+                "withheld leaves failure rates and stays visible. One small AI call per failed conversation."
+            ),
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("session_analysis", "correct_refusal", "enabled"), False),
+                    "hint": "Off by default. Spends a small amount per failed conversation.",
+                },
+                "model": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "The model for this check. Use the cheapest one this instance can call.",
+                },
+            },
+        },
         "failure_issues": {
             "kind": "object",
             "hint": (
@@ -18171,22 +18190,18 @@ def update_table(
                         ),
                     )
 
-                from src.access_policy_validate import PolicyValidationError, validate_policy_sql
-
-                _mapping_table_names = {
-                    r["name"] for r in table_registry_repo().list_all() if r.get("policy_mapping") and r.get("name")
-                }
-                try:
-                    validate_policy_sql(
-                        updates["access_policy_sql"],
-                        table_id=table_id,
-                        table_name=merged.get("name") or table_id,
-                        mapping_table_names=_mapping_table_names,
-                        for_remote=(merged.get("query_mode") == "remote"),
-                        view_name=view_name_for_registry_row({**merged, "id": table_id}),
-                    )
-                except PolicyValidationError as e:
-                    raise HTTPException(status_code=422, detail=f"{e.reason}: {e.detail}") from e
+                _validate_policy_for_row(
+                    updates["access_policy_sql"],
+                    table_id=table_id,
+                    row={**merged, "enforcement_mode": _final_enforcement_mode},
+                )
+            elif merged.get("access_policy_sql") and updates.keys() & _POLICY_ENGINE_FIELDS:
+                _validate_policy_for_row(
+                    merged["access_policy_sql"],
+                    table_id=table_id,
+                    row={**merged, "enforcement_mode": _final_enforcement_mode},
+                    mappings_only=True,
+                )
 
             # §4 (Task 14) — access_policy_note is MANDATORY whenever a non-null
             # access_policy_sql is attached or replaced. Tasks 2/4 deliberately
@@ -18937,6 +18952,48 @@ def _policy_preview_matrix_derived(
     return union_coverage, no_op, pairwise_overlap
 
 
+_POLICY_ENGINE_FIELDS = frozenset({"source_type", "query_mode", "connection_id", "enforcement_mode"})
+
+
+def _validate_policy_for_row(policy_sql: str, *, table_id: str, row: dict, mappings_only: bool = False) -> None:
+    from src.access_policy_validate import (
+        PolicyValidationError,
+        bigquery_rewritten_mapping_names,
+        bigquery_unreadable_mapping_tables,
+        reject_unreadable_mapping_tables,
+        validate_policy_sql,
+    )
+
+    row = {**row, "id": table_id}
+    registry_rows = table_registry_repo().list_all()
+    table_name = row.get("name") or table_id
+    view_name = view_name_for_registry_row(row)
+    unreadable = bigquery_unreadable_mapping_tables(row, registry_rows)
+    rewritten = bigquery_rewritten_mapping_names(row, registry_rows)
+    try:
+        if mappings_only:
+            reject_unreadable_mapping_tables(
+                policy_sql,
+                table_name=table_name,
+                view_name=view_name,
+                unreadable_mapping_tables=unreadable,
+                rewritten_mapping_names=rewritten,
+            )
+        else:
+            validate_policy_sql(
+                policy_sql,
+                table_id=table_id,
+                table_name=table_name,
+                mapping_table_names={r["name"] for r in registry_rows if r.get("policy_mapping") and r.get("name")},
+                for_remote=(row.get("query_mode") == "remote"),
+                view_name=view_name,
+                unreadable_mapping_tables=unreadable,
+                rewritten_mapping_names=rewritten,
+            )
+    except PolicyValidationError as e:
+        raise HTTPException(status_code=422, detail=f"{e.reason}: {e.detail}") from e
+
+
 def _policy_preview_dialect(row: dict) -> str | None:
     """Which transpile dialect (if any) a LIVE read of this table's policy
     actually executes in -- so the preview's "Transpiled for <dialect>"
@@ -19320,22 +19377,7 @@ def preview_table_policy(
         )
 
     if is_candidate:
-        from src.access_policy_validate import PolicyValidationError, validate_policy_sql
-
-        mapping_table_names = {
-            r["name"] for r in table_registry_repo().list_all() if r.get("policy_mapping") and r.get("name")
-        }
-        try:
-            validate_policy_sql(
-                policy_sql,
-                table_id=table_id,
-                table_name=row.get("name") or table_id,
-                mapping_table_names=mapping_table_names,
-                for_remote=(row.get("query_mode") == "remote"),
-                view_name=view_name_for_registry_row(row),
-            )
-        except PolicyValidationError as e:
-            raise HTTPException(status_code=422, detail=f"{e.reason}: {e.detail}") from e
+        _validate_policy_for_row(policy_sql, table_id=table_id, row=row)
 
     # K1-sweep finding 3 (#1979): a `query_mode='remote'` table on a
     # transpiling engine does NOT execute the DuckDB-dialect text above on a
@@ -19611,7 +19653,6 @@ def preview_table_policy_all_groups(
     ``agnes init`` default, deliberately filtered like an analyst everywhere
     else) is refused here; a browser session or a full-surface PAT is not.
     """
-    from src.access_policy_validate import PolicyValidationError, validate_policy_sql
     from src.db import get_analytics_db_readonly
     from src.repositories import user_groups_repo
     from src.sql_ident import quote_ident
@@ -19632,20 +19673,7 @@ def preview_table_policy_all_groups(
             ),
         )
 
-    mapping_table_names = {
-        r["name"] for r in table_registry_repo().list_all() if r.get("policy_mapping") and r.get("name")
-    }
-    try:
-        validate_policy_sql(
-            policy_sql,
-            table_id=table_id,
-            table_name=row.get("name") or table_id,
-            mapping_table_names=mapping_table_names,
-            for_remote=(row.get("query_mode") == "remote"),
-            view_name=view_name_for_registry_row(row),
-        )
-    except PolicyValidationError as e:
-        raise HTTPException(status_code=422, detail=f"{e.reason}: {e.detail}") from e
+    _validate_policy_for_row(policy_sql, table_id=table_id, row=row)
 
     # P2.6 -- checked before running a COUNT per group: a mapping table
     # that never synced at all has no view to query, so every group would
@@ -19988,22 +20016,7 @@ def preview_table_policy_matrix(
         )
 
     if is_candidate:
-        from src.access_policy_validate import PolicyValidationError, validate_policy_sql
-
-        mapping_table_names = {
-            r["name"] for r in table_registry_repo().list_all() if r.get("policy_mapping") and r.get("name")
-        }
-        try:
-            validate_policy_sql(
-                policy_sql,
-                table_id=table_id,
-                table_name=row.get("name") or table_id,
-                mapping_table_names=mapping_table_names,
-                for_remote=(row.get("query_mode") == "remote"),
-                view_name=view_name_for_registry_row(row),
-            )
-        except PolicyValidationError as e:
-            raise HTTPException(status_code=422, detail=f"{e.reason}: {e.detail}") from e
+        _validate_policy_for_row(policy_sql, table_id=table_id, row=row)
 
     # K1-sweep finding 3 (#1979), same as `preview_table_policy` above: a
     # `query_mode='remote'` table on a transpiling engine does not execute

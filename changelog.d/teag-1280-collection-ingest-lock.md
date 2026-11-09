@@ -1,2 +1,0 @@
-### Fixed
-- **Uploading, reingesting or replacing a tabular Document in a Collection no longer fails while queries run.** The ingest wrote the collection's `extract.duckdb` in place, which DuckDB refuses while any query has it attached, so the Document was rejected with `ingest_error: ... Could not set lock on file ... extract.duckdb` (or `Unique file handle conflict`), more often the busier the instance. The ingest now edits a copy and swaps it in, the way collection deletes do. Documents already rejected this way index on a reingest.

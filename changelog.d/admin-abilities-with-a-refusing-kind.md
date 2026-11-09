@@ -1,2 +1,0 @@
-### Fixed
-- **An admin who reads every collection gets entity names back in graph corrections while a kind of Source Record can't answer "all".** The corrections list and a correction's response show the names that come from evidence the admin can read, instead of none, and never a name only a refused skill or memory item gives. SharePoint connections show their graph counts again. An entity known only from such an item still answers "not found" to a correction, and a correction on an entity that no longer exists stays out of the list.
