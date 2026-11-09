@@ -492,10 +492,10 @@ export const chatApi = (api: ApiClient) => {
       const parsed = AgentToolsSchema.safeParse(body)
       return parsed.success ? (parsed.data.tools_unavailable ?? []).length : 0
     },
-    journeys: async (samples: JourneySample[]): Promise<number> => {
+    journeys: async (samples: JourneySample[], keepalive = false): Promise<number> => {
       const { response } = await api.POST('/api/telemetry/web-journeys', {
         body: { samples },
-        keepalive: true,
+        ...(keepalive ? { keepalive: true } : {}),
       })
       return response.status
     },
