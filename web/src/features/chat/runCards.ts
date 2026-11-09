@@ -101,12 +101,16 @@ export const replyHeadline = (item: RunCardItem): string =>
 
 export const END = 'end'
 
+const isCurrent = (entry: RunEntry): boolean => entry.type === 'waiting'
+
 export const placeRuns = (
   entries: readonly RunEntry[],
   items: readonly TranscriptItem[],
 ): Map<number | typeof END, RunEntry[]> => {
   const placed = new Map<number | typeof END, RunEntry[]>()
-  const sorted = [...entries].sort((a, b) => a.moment - b.moment)
+  const sorted = [...entries].sort(
+    (a, b) => Number(isCurrent(a)) - Number(isCurrent(b)) || a.moment - b.moment,
+  )
   const stamps: number[] = []
   let carried = -Infinity
   for (const item of items) {
@@ -115,7 +119,7 @@ export const placeRuns = (
     stamps.push(carried)
   }
   for (const entry of sorted) {
-    const at = stamps.findIndex((stamp) => stamp > entry.moment)
+    const at = isCurrent(entry) ? -1 : stamps.findIndex((stamp) => stamp > entry.moment)
     const slot = at === -1 ? END : at
     placed.set(slot, [...(placed.get(slot) ?? []), entry])
   }
