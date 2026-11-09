@@ -216,6 +216,38 @@ def test_a_rebuild_respects_pins_and_retirements_made_while_it_ran(world):
     assert session_taxonomy_repo().node("new-cat")["node"]["parent_id"] is None
 
 
+def test_a_theme_counts_the_same_window_in_the_tree_and_the_summary(world):
+    from sqlalchemy import text
+
+    from src.db_pg import get_engine
+
+    client, admin = world["client"], _auth(world["admin_token"])
+    with get_engine().begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE session_facets SET conversation_start = now() - interval '1 hour', "
+                "conversation_end = now() - interval '1 hour'"
+            )
+        )
+        conn.execute(
+            text(
+                "UPDATE session_facets SET conversation_start = now() - interval '40 days' "
+                "WHERE thread_id IN ('t1-0', 't2-0')"
+            )
+        )
+
+    (theme,) = [n for n in client.get(ROOT, headers=admin).json()["nodes"] if n["level"] == "theme"]
+    summary = client.get("/api/admin/session-analysis/summary", params={"days": 30}, headers=admin).json()
+    (row,) = [r for r in summary["by_theme"] if r["theme_id"] == theme["id"]]
+
+    listed = client.get(
+        "/api/admin/session-analysis/facets", params={"theme": theme["id"], "days": 30}, headers=admin
+    ).json()
+
+    assert theme["conversations"] == 6
+    assert theme["health"]["conversations"] == row["total"] == listed["total"] == 4
+
+
 FACETS = "/api/admin/session-analysis/facets"
 
 

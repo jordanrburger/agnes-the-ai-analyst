@@ -59,7 +59,9 @@ def _fake_client(stream=None, **over):
     c.pause = AsyncMock(return_value={"status": "paused"})
     c.resume = AsyncMock(return_value={"status": "running"})
     c.rm = AsyncMock(return_value={"status": "removed"})
-    c.status = AsyncMock(return_value={"container": "running", "exit_code": None, "container_id": "a" * 64})
+    c.status = AsyncMock(
+        return_value={"container": "running", "exit_code": None, "container_id": "a" * 64, "metadata_guarded": True}
+    )
     c.list_sandboxes = AsyncMock(return_value=[])
     c.probe = AsyncMock(return_value={"ok": True})
     c.send_stdin = AsyncMock(return_value={"status": "ok"})
@@ -595,7 +597,9 @@ def test_spawn_attaches_with_replay_but_resume_does_not(tmp_path: Path):
         assert client.open_stream.await_args.kwargs["replay"] is True
         await handle.kill(grace_sec=0.01)
 
-        client.status = AsyncMock(return_value={"container": "paused", "exit_code": None, "container_id": "a" * 64})
+        client.status = AsyncMock(
+            return_value={"container": "paused", "exit_code": None, "container_id": "a" * 64, "metadata_guarded": True}
+        )
         resumed = await prov.resume(sandbox_id="agnes-chatsbx-x", runner_pid=1, env={})
         assert client.open_stream.await_args.kwargs["replay"] is False
         await resumed.kill(grace_sec=0.01)
@@ -646,7 +650,9 @@ def test_handle_stdin_writes_go_to_the_sidecar(tmp_path: Path):
 def test_wait_returns_the_container_exit_code(tmp_path: Path):
     async def _run():
         client = _fake_client(FakeStream())  # stream ends => container exited
-        client.status = AsyncMock(return_value={"container": "stopped", "exit_code": 3, "container_id": "a" * 64})
+        client.status = AsyncMock(
+            return_value={"container": "stopped", "exit_code": 3, "container_id": "a" * 64, "metadata_guarded": False}
+        )
         prov = _provider(client)
         handle = await prov.spawn(workdir=_session_dir(tmp_path), env=dict(ENV), argv=list(ARGV))
         assert await handle.wait() == 3
@@ -657,7 +663,9 @@ def test_wait_returns_the_container_exit_code(tmp_path: Path):
 def test_wait_reports_a_crash_when_the_attach_drops_but_the_container_lives(tmp_path: Path):
     async def _run():
         client = _fake_client(FakeStream())
-        client.status = AsyncMock(return_value={"container": "running", "exit_code": None, "container_id": "a" * 64})
+        client.status = AsyncMock(
+            return_value={"container": "running", "exit_code": None, "container_id": "a" * 64, "metadata_guarded": True}
+        )
         prov = _provider(client)
         handle = await prov.spawn(workdir=_session_dir(tmp_path), env=dict(ENV), argv=list(ARGV))
         # Non-zero => ChatManager treats it as a crash and respawns, rather
@@ -762,7 +770,9 @@ def test_pump_releases_the_stream_when_the_container_exits_on_its_own(tmp_path: 
     async def _run():
         stream = FakeStream([("stdout", b"bye\n")])
         client = _fake_client(stream)
-        client.status = AsyncMock(return_value={"container": "stopped", "exit_code": 3, "container_id": "a" * 64})
+        client.status = AsyncMock(
+            return_value={"container": "stopped", "exit_code": 3, "container_id": "a" * 64, "metadata_guarded": False}
+        )
         prov = _provider(client)
         handle = await prov.spawn(workdir=_session_dir(tmp_path), env=dict(ENV), argv=list(ARGV))
         assert await handle.wait() == 3
@@ -793,7 +803,9 @@ def test_resume_unpauses_and_reattaches(tmp_path: Path):
     async def _run():
         stream = FakeStream([("stdout", b"back\n")], hold=True)
         client = _fake_client(stream)
-        client.status = AsyncMock(return_value={"container": "paused", "exit_code": None, "container_id": "a" * 64})
+        client.status = AsyncMock(
+            return_value={"container": "paused", "exit_code": None, "container_id": "a" * 64, "metadata_guarded": True}
+        )
         prov = _provider(client)
 
         handle = await prov.resume(sandbox_id="agnes-chatsbx-chat1-abc", runner_pid=1, env={})
@@ -818,7 +830,9 @@ def test_resume_unpauses_before_attaching(tmp_path: Path):
     async def _run():
         calls: list[str] = []
         client = _fake_client()
-        client.status = AsyncMock(return_value={"container": "paused", "exit_code": None, "container_id": "a" * 64})
+        client.status = AsyncMock(
+            return_value={"container": "paused", "exit_code": None, "container_id": "a" * 64, "metadata_guarded": True}
+        )
 
         async def _open_stream(name, *, replay=False):
             calls.append("attach")
@@ -847,7 +861,9 @@ def test_resume_propagates_an_attach_failure_after_unpause():
         from app.chat.sandbox_runner_client import SandboxRunnerError
 
         client = _fake_client()
-        client.status = AsyncMock(return_value={"container": "paused", "exit_code": None, "container_id": "a" * 64})
+        client.status = AsyncMock(
+            return_value={"container": "paused", "exit_code": None, "container_id": "a" * 64, "metadata_guarded": True}
+        )
         client.open_stream = AsyncMock(side_effect=SandboxRunnerError(502, "docker_error"))
         prov = _provider(client)
         with pytest.raises(SandboxRunnerError):
@@ -891,7 +907,9 @@ def test_resume_reattaches_an_already_running_container():
 
     async def _run():
         client = _fake_client(FakeStream(hold=True))
-        client.status = AsyncMock(return_value={"container": "running", "exit_code": None, "container_id": "a" * 64})
+        client.status = AsyncMock(
+            return_value={"container": "running", "exit_code": None, "container_id": "a" * 64, "metadata_guarded": True}
+        )
         prov = _provider(client)
         handle = await prov.resume(sandbox_id="agnes-chatsbx-x", runner_pid=7, env={})
         client.resume.assert_not_awaited()

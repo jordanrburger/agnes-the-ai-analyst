@@ -1180,7 +1180,9 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   `agnes admin memory-domain`. See
   [Knowledge and memory](/documentation/corporate-memory).
 - [Session analysis](/admin/session-analysis): what people use {{ brand }}
-  for and how it went. Conversations are grouped into Conversation Themes and
+  for and how it went. **Run now** starts a paid run, so it asks first and gives
+  an estimate of the analysis cost. The page header shows how many sessions are waiting
+  to be analyzed. Conversations are grouped into Conversation Themes and
   Conversation Categories that {{ brand }} discovers from your own
   conversations, shown as **Themes** and **Categories** on the page; select a
   Category to read its conversations. Conversations that are not in a
@@ -1227,8 +1229,9 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   keep running into knowledge nobody wrote down, or people keep teaching or
   correcting the assistant. A finding closes itself once the problem has
   stayed away for the whole check window (30 days by default), and
-  **Dismiss** takes one off the list. A finding never changes anything on
-  its own. While it is on, **Open questions** shows each question's
+  **Dismiss** takes one off the list. A Category isn't listed when one of its
+  Topics already holds the same finding with the same count. A finding never
+  changes anything on its own. While it is on, **Open questions** shows each question's
   Conversation Topic and lists questions from a flagged Topic first, and a
   memory proposal shows its Topic and, when people there keep teaching the
   assistant, says so for the reviewer. `agnes admin session-analysis
@@ -1288,10 +1291,15 @@ Taxonomy on [Session analysis](/admin/session-analysis):
   **Unplaced** for those conversations. Probe and test conversations are
   counted under **Analyzed** and never placed.
 - **Conversation Taxonomy** groups every Category under its Theme. Open a Category to see
-  its Topics. Each row shows conversations, share, success, how success moved
-  over the last four weeks, the share of failures where the assistant
-  answered badly rather than something breaking, and memory signals per
-  conversation. Type in the search box to find a Category or Topic by name.
+  its Topics. Each row covers the window you chose: conversations, share of
+  the placed conversations, success, the share of failures where the assistant answered badly rather
+  than something breaking, and memory signals per conversation. It also shows
+  how success moved over the last four weeks. A rate shows its count, such as
+  "62% · 8 of 13". Below 10 conversations you see only the count, "3 of 8", and
+  a trend counts only weeks with at least 10, otherwise it reads **Too few**.
+  A Topic with no Category sits under **Not in a Category yet**, and its
+  conversations count under **Unplaced**.
+  Type in the search box to find a Category or Topic by name.
   The ⋯ menu rebuilds the Categories and Themes, or regroups the
   conversations into Topics from scratch. Above the table, the counts of
   placed, Unplaced and probe and test conversations cover every analyzed
@@ -1300,8 +1308,9 @@ Taxonomy on [Session analysis](/admin/session-analysis):
   were retired, and every admin edit, since the date you pick (a week ago by
   default).
 - Selecting a Theme, Category or Topic opens its detail: health, failure
-  types, memory signals and, with corporate memory on, its Impact, what it contains, the conversations nearest its
-  centre with a link to its conversations in the chosen window, and its history. Its ⋯ menu renames,
+  types, memory signals and, with corporate memory on, its Impact, all for the chosen window, then what it
+  contains, its conversations count all time, the conversations nearest its
+  centre from all time with a link to its conversations in the chosen window, and its history. Its ⋯ menu renames,
   moves, merges or retires it. Each asks you to confirm and is recorded with
   your name.
 - On **Conversations**, filter by Theme, Category or Topic, and search the

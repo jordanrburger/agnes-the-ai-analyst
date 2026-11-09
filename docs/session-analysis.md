@@ -830,7 +830,26 @@ arrives or is processed is still a signal), the
 results of one analysis, one-off details of a deal, the assistant's unconfirmed
 assumptions and guesses, refused requests and formatting preferences. Its transcript lines carry
 a `[tN]` turn marker (`src/session_analysis/prompt.py::render_marked_transcript`)
-so a signal can cite which turn it came from. With the switch off, extraction
+so a signal can cite which turn it came from. A personal-capture transcript over
+15,000 characters is fitted by `render_user_first_transcript`, which never shortens a
+user message. Older assistant and tool messages keep their first 300 characters,
+oldest first, each marked `[...]`. The last assistant message and anything after it
+are the conversation's ending: they are shortened only if that was not enough, and
+then keep both their start and their end around a `[...]`, because a reply cut at its
+opening reads to the model as a run that stopped. Each stays no longer than an older
+shortened message when space is that tight, so keeping the ending never pushes a
+transcript into `clip_transcript`, which elides the middle, user messages included.
+The platform metadata tells the model that a `[...]` is the platform's shortening,
+never where a message stopped, and Prompt & vocabularies shows that wording. Other
+prompt versions never take this path, so their rendered prompts and the store pass's
+`#t<hash>` skip are unaffected. This came without a prompt version change, so a
+version 7 row may predate it: the worker records when it first ran with this rendering
+(`session_facets:ending_kept` in `export_watermarks`), and the per-conversation
+extraction read answers `stale` with `rendered_differently` for a conversation whose
+ending is shortened and whose row was extracted before then, rather than showing a
+transcript the model never saw. Re-extract now brings the row up to date. A late thumb
+also moves `extracted_at`, so such a row can read as `faithful` once a thumb lands on
+it. With the switch off, extraction
 runs prompt version 2 (`PROMPT_VERSION`), with no `knowledge_signals` and no
 turn markers. The version is part of the facet cache key, so turning the switch on
 re-analyzes both corpora once (the chat walk restarts under its
@@ -1004,7 +1023,11 @@ first experience.
 
 - **Both corpora, from the admin page or the API**:
   `POST /api/admin/session-analysis/run?corpus=both|chat|analyst` — what the
-  "Run now" button on `/admin/session-analysis` calls. This is a dispatcher,
+  "Run now" button on `/admin/session-analysis` calls, after a confirmation
+  that estimates the extraction cost (`backfill/estimate`, which spends nothing,
+  at the per-corpus batch cap). Signal drafting and capture retries with
+  corporate memory on make further calls the estimate leaves out, and the dialog
+  says so. This is a dispatcher,
   not a third pipeline: it runs the analyst corpus through the same
   session-pipeline runner and enqueues the chat corpus as the same worker job
   as the two per-corpus routes below, taking the same per-processor lock and
@@ -1768,6 +1791,16 @@ clustering on, and is Postgres-only. The scheduler registers its row at
   clear for a full window, so a stretch with the job off never reopens a
   dismissed finding by itself. `acted` is set when a
   skill proposal is drafted from a finding (see *Skill proposals* below).
+- **One finding for one piece of evidence.** A Category is not flagged when
+  one of its Topics holds the same finding with the same count: the same
+  failures, or the same missing-knowledge or teaching signals. The Topic says
+  everything the Category would. A live Category finding that becomes such a
+  repeat resolves on the next run, unless it is dismissed or a proposal
+  references it, in which case it is held. A Category finding opens again once
+  another Topic adds to the count, and resolves again without waiting a window
+  once that Topic's signal ages out, each time as a new finding. Dismissing the
+  Topic's finding does not bring the Category's back while the two counts match,
+  so nothing flags that Topic while the dismissal holds.
 - **A finding changes nothing by itself.** It is read, routed and
   dismissed; nothing is applied, proposed or filed from it here.
 
@@ -2084,9 +2117,19 @@ so they refuse too; `taxonomy refit` (`POST /topics/refit?cold=true`) does not.
   Categories with no live Theme and Topics with no live Category get their
   own groups. It reads the tree with `trend=true`: four weekly windows ending
   now, one `node_health()` call per level per week, so each node carries
-  `trend: [{since, until, conversations, success_rate}]`, oldest first. The
-  health columns cover the page's 7/30/90-day window across both corpora,
-  since `node_health()` has no corpus filter. The fit facts come from the
+  `trend: [{since, until, conversations, success_rate}]`, oldest first. Every
+  count and rate in the table, group headers, node panel and child tables reads
+  `health`, over the page's 7/30/90-day window across both corpora, since
+  `node_health()` has no corpus filter. The taxonomy routes pass
+  `window_on="conversation_start"` and `window_since(days)`, so a Theme's count
+  matches the Themes table at the "all" corpus setting; `conversations` on a
+  node stays all time and shows only under an "all time" label. A node's Impact
+  uses the same window, and its "Show the last N days in Conversations" link
+  opens both corpora, so the row's count and the list it opens agree. Topic
+  Findings keep the default `conversation_end` window. A rate with fewer than
+  `MIN_RATE_COUNT` (10) conversations shows only its count, with no percentage
+  or pill, and the trend uses only the weeks that reach it. The Topics fact is
+  the count of live Topic nodes, not the run's requested `k`. The fit facts come from the
   tree's own `run`, plus drift and pending embeddings from `/topics` when
   clustering is available.
 - **What changed** reads `/taxonomy/events` from the chosen date, a week ago
