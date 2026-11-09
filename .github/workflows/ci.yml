@@ -350,6 +350,9 @@ jobs:
           TESTING: "1"
         run: pytest tests/ connectors/ --lane guards -v --tb=short -n logical
 
+      - name: Copilot foundation catalogue matches its generator
+        run: python3 scripts/generate_copilot_core_tools.py --root . --output app/chat/copilot_core_tools.json --check
+
   test-shard:
     # A shard normally finishes in ~15 min; a degraded runner (2026-09-07: every
     # test 4.5x slower, 78% done after 59 min) or a genuine hang would otherwise

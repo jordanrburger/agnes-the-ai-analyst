@@ -250,13 +250,21 @@ export const BootstrapSchema = z.object({
       named_browse_destinations: z.boolean().optional(),
       unsaved_changes_guard: z.boolean().optional(),
       mutation_success_toast: z.boolean().optional(),
+      copilot_conversation_prewarm: z.boolean().optional(),
+      copilot_conversation_background_runs: z.boolean().optional(),
       admin_apps_status_marks: z.boolean().optional(),
       watch_channel_edit: z.boolean().optional(),
+      inline_agent_output: z.boolean().optional(),
+      agent_first_prompts: z.boolean().optional(),
+      simple_agents_list: z.boolean().optional(),
+      mcp_display_names: z.boolean().optional(),
     })
     .optional(),
   chat_pin_to_home: z.boolean().optional(),
   chat_media_upload: z.object({ accept: z.string(), hint: z.string() }).optional(),
   chat_stream_block_sealing: z.boolean().optional(),
+  chat_merge_follow_ups: z.boolean().optional(),
+  chat_quick_choices: z.boolean().optional(),
   voice: z.object({ available: z.boolean(), ready: z.boolean() }).optional(),
   user_memory: z
     .object({

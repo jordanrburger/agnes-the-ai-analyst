@@ -41,6 +41,44 @@ function handlers(): RunCardHandlers {
 }
 
 describe('RunCard', () => {
+  it('shows a queued run without claiming execution time or a stuck executor', () => {
+    render(
+      <RunCard
+        card={card({
+          type: 'live',
+          items: [item({ status: 'queued', live: true, started_at: '2026-10-14T09:00:00Z' })],
+        })}
+        on={handlers()}
+      />,
+    )
+    expect(screen.getByText('Queued · Weekly close')).toBeInTheDocument()
+    expect(screen.queryByText(/Running|has not finished|25 hours/)).toBeNull()
+  })
+  it('keeps an unscheduled run identity and durable delivery receipts without offering Run again', async () => {
+    const on = handlers()
+    const run = item({
+      schedule_id: null,
+      schedule_name: null,
+      error: { text: 'The run could not finish.' },
+      background_updates: [
+        { update_id: 'u1', run_id: 'r1', state: 'delivered', phase: 'running' },
+        {
+          update_id: 'u2',
+          run_id: 'r1',
+          state: 'unconfirmed',
+          phase: 'running',
+          reason: 'delivery_unconfirmed',
+        },
+      ],
+    })
+    render(<RunCard card={card({ type: 'failed', items: [run] })} on={on} />)
+    expect(screen.queryByRole('button', { name: 'Run again' })).toBeNull()
+    expect(screen.getByText('Update delivered to the run.')).toBeInTheDocument()
+    expect(screen.getByText(/Update delivery is unconfirmed/)).toBeInTheDocument()
+    expect(screen.queryByText(/Scheduled run/)).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: /Run details/ }))
+    expect(on.onDetails).toHaveBeenCalledWith('r1')
+  })
   it('shows findings with their files and calls the handlers', async () => {
     const on = handlers()
     render(<RunCard card={card({})} on={on} />)

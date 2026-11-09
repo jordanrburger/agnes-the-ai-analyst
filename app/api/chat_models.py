@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, PlainSerializer, WithJsonSchema
 
+from app.chat.steering_state import SteeringOutcome
 from app.serialization import encode_datetime
 
 ChatStamp = (
@@ -136,11 +137,15 @@ class ChatSessionsPage(BaseModel):
     next_cursor: str | None = None
 
 
+FeedbackReason = Literal["wrong_number", "wrong_data", "misread_question", "hard_to_read"]
+
+
 class FeedbackRecorded(BaseModel):
     id: str
     turn_id: str
     verdict: Literal["up", "down"]
     comment: str | None = None
+    reasons: list[FeedbackReason] = []
     updated_at: ChatStamp | None = None
 
 
@@ -155,7 +160,11 @@ class ChatCostSessionRow(BaseModel):
     session_id: str | None = None
     user_email: str | None = None
     model: str | None = None
-    priced_as: ChatCostPricedAs
+    models: list[str] = []
+    priced_as: ChatCostPricedAs | None = None
+    cost_source: Literal["call_ledger", "message_tokens"] = "message_tokens"
+    cost_complete: bool = True
+    cost_accounting: Literal["unavailable", "partial", "recorded"] = "recorded"
     messages: int
     cache_recorded_messages: int
     cache_accounting: Literal["unavailable", "partial", "recorded"]
@@ -163,7 +172,7 @@ class ChatCostSessionRow(BaseModel):
     output_tokens: int
     cache_read_tokens: int
     cache_creation_tokens: int
-    cost_usd: float
+    cost_usd: float | None
     timing_recorded_messages: int
     timing_accounting: Literal["unavailable", "partial", "recorded"]
     llm_calls: int
@@ -181,7 +190,9 @@ class ChatCostTotals(BaseModel):
     output_tokens: int
     cache_read_tokens: int
     cache_creation_tokens: int
-    cost_usd: float
+    cost_usd: float | None
+    cost_complete: bool = True
+    cost_accounting: Literal["unavailable", "partial", "recorded"] = "recorded"
     timing_recorded_messages: int
     llm_calls: int
     llm_duration_ms: int
@@ -214,11 +225,11 @@ class ChatSkill(BaseModel):
 class ChatCommand(BaseModel):
     name: str
     description: str | None = None
-    source: Literal["marketplace"]
+    source: Literal["marketplace", "builtin"]
 
 
 class ChatSkillsCatalog(BaseModel):
-    """The composer's slash menu: invokable skills and the stack plugins' slash commands."""
+    """The composer's slash menu: invokable skills, the stack plugins' slash commands and ``/clear`` when on."""
 
     skills: list[ChatSkill]
     commands: list[ChatCommand]
@@ -358,6 +369,7 @@ class SessionRuntimeUnavailableError(BaseModel):
 class MessageTextPart(_StoredRecord):
     type: Literal["text"]
     text: str
+    steering: SteeringOutcome | None = None
 
 
 class MessageToolPart(_StoredRecord):
@@ -373,7 +385,16 @@ class MessageToolPart(_StoredRecord):
     approval: str | None = None
 
 
-MessagePart = Annotated[MessageTextPart | MessageToolPart, Field(discriminator="type")]
+class MessageContextClearedPart(_StoredRecord):
+    """The mark `/clear` leaves at its position: what the agent sees starts after it."""
+
+    type: Literal["context_cleared"]
+    message_id: str | None = None
+    created_at: str | None = None
+    sender_email: str | None = None
+
+
+MessagePart = Annotated[MessageTextPart | MessageToolPart | MessageContextClearedPart, Field(discriminator="type")]
 
 
 class StoredToolCall(_StoredRecord):
@@ -401,9 +422,31 @@ class SourceClaim(BaseModel):
     refreshed_at: str | None = None
 
 
+class CardFilter(BaseModel):
+    text: str
+    origin: str | None = None
+
+
+class AnswerCard(BaseModel):
+    label: str
+    value: str
+    change: str | None = None
+    period: str
+    compare: str | None = None
+    filters: list[CardFilter]
+    data_as_of: str | None = None
+    headline: str | None = None
+
+
+class CantHelp(BaseModel):
+    reason: str
+
+
 class MessageSources(BaseModel):
     declared: bool
     claims: list[SourceClaim]
+    card: AnswerCard | None = None
+    cant_help: CantHelp | None = None
 
 
 class MessageFile(BaseModel):
@@ -469,6 +512,39 @@ class AgentQuestionCard(BaseModel):
     exchange: AgentExchangeCard | None = None
 
 
+class AgentHandoffPermission(BaseModel):
+    """Whether this reader allowed one agent to hand work to another."""
+
+    state: str
+    from_agent: str
+    to_agent: str
+
+
+class AgentHandoffChainAgent(BaseModel):
+    """One agent in a chain of handed-off work; ``openable`` is false for one this reader cannot open."""
+
+    id: str
+    name: str
+    openable: bool
+
+
+class AgentHandoffChain(BaseModel):
+    """The agents a piece of work passed through, in order, and where it stands."""
+
+    chain_id: str
+    agents: list[AgentHandoffChainAgent]
+    status: str
+    stoppable: bool
+
+
+class AgentHandoffCard(BaseModel):
+    """A permission request or the chain line a handoff post carries."""
+
+    handoff_id: str
+    permission: AgentHandoffPermission | None = None
+    chain: AgentHandoffChain | None = None
+
+
 class StandingInstructionEvent(BaseModel):
     """A standing instruction this user message added, changed or removed."""
 
@@ -495,6 +571,7 @@ class ChatMessage(BaseModel):
     sources: MessageSources | None = None
     files: list[MessageFile] | None = None
     agent_question: AgentQuestionCard | None = None
+    agent_handoff: AgentHandoffCard | None = None
     artifacts: list[ConversationArtifact] | None = None
     standing_instruction_events: list[StandingInstructionEvent] | None = None
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+HUMAN_CHAT_SURFACES = frozenset({"web", "slack_dm", "slack_thread", "teams_dm"})
 UNATTENDED_RUN_KINDS = ("schedule", "webhook", "delegation", "event", "api")
 MESSAGE_SCAN = 200
 

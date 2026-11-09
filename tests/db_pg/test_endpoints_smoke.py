@@ -144,7 +144,14 @@ class TestDataAppFilesSecretsSmoke:
 
 
 class TestAiProviderKeySmoke:
-    def test_round_trip_never_echoes_the_value(self, seeded_app_both, monkeypatch):
+    @pytest.mark.parametrize(
+        ("flag", "path"),
+        [
+            ("llm_model_routing_enabled", "/api/admin/ai/providers/gw/key"),
+            ("chat_llm_gateway_enabled", "/api/admin/ai/chat-gateway/key"),
+        ],
+    )
+    def test_round_trip_never_echoes_the_value(self, seeded_app_both, monkeypatch, flag, path):
         from cryptography.fernet import Fernet
 
         from app.secrets_vault import _reset_ephemeral_key_for_tests
@@ -153,9 +160,9 @@ class TestAiProviderKeySmoke:
         _reset_ephemeral_key_for_tests()
         try:
             c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
-            routing_on = {"sections": {"features": {"llm_model_routing_enabled": True}}}
-            assert c.post("/api/admin/server-config", json=routing_on, headers=h).status_code == 200
-            path = "/api/admin/ai/providers/gw/key"
+            assert c.get(path, headers=h).status_code == 404
+            switch_on = {"sections": {"features": {flag: True}}}
+            assert c.post("/api/admin/server-config", json=switch_on, headers=h).status_code == 200
             assert c.put(path, json={"value": "sk-gw-sensitive-value"}, headers=h).status_code == 204
             r = c.get(path, headers=h)
             assert r.status_code == 200, r.text
@@ -255,6 +262,164 @@ class TestVoiceSecretsSmoke:
             _reset_ephemeral_key_for_tests()
 
 
+class TestTeamsSecretsSmoke:
+    def test_round_trip_behind_the_switch(self, seeded_app_both, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        assert c.get("/api/admin/teams-secrets", headers=h).status_code == 404
+        switch_on = {"sections": {"teams": {"enabled": True}}}
+        assert c.post("/api/admin/server-config", json=switch_on, headers=h).status_code == 200
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            path = "/api/admin/teams-secrets/app_password"
+            assert c.put(path, json={"value": "p" * 40}, headers=h).status_code == 200
+            r = c.get("/api/admin/teams-secrets", headers=h)
+            assert r.status_code == 200, r.text
+            body = r.json()
+            assert body["secrets"] == [{"name": "app_password", "source": "vault", "has_value": True, "usable": True}]
+            assert body["messaging_endpoint"].endswith("/api/teams/messages")
+            assert "p" * 40 not in r.text
+            assert c.delete(path, headers=h).status_code == 204
+            assert c.put("/api/admin/teams-secrets/other", json={"value": "x"}, headers=h).status_code == 400
+        finally:
+            _reset_ephemeral_key_for_tests()
+
+
+class TestTeamsBindSmoke:
+    def test_link_round_trip(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        assert c.post("/api/teams/bind/preview", json={"code": "x"}, headers=h).status_code == 404
+        switch_on = {"sections": {"teams": {"enabled": True}}}
+        assert (
+            c.post("/api/admin/server-config", json=switch_on, headers=_admin_headers(seeded_app_both)).status_code
+            == 200
+        )
+        if seeded_app_both["backend"] == "duckdb":
+            for path in ("/api/teams/bind/preview", "/api/teams/bind"):
+                r = c.post(path, json={"code": "x"}, headers=h)
+                assert r.status_code == 501, r.text
+                assert r.json()["error"] == "requires_postgres_backend"
+            return
+        from services.teams_bot import binding
+
+        account = binding.TeamsAccount(tenant_id="t-1", aad_object_id="aad-1", display_name="Dana Teams")
+        code = binding.issue_code(account)
+        pat = TestCliAuthRescopeSmoke._mint_pat("analyst1", "analyst@test.com", surface="all")
+        refused = c.post("/api/teams/bind", json={"code": code}, headers={"Authorization": f"Bearer {pat}"})
+        assert refused.status_code == 403, refused.text
+        preview = c.post("/api/teams/bind/preview", json={"code": code}, headers=h)
+        assert preview.status_code == 200, preview.text
+        assert preview.json() == {"display_name": "Dana Teams"}
+        linked = c.post("/api/teams/bind", json={"code": code}, headers=h)
+        assert linked.status_code == 201, linked.text
+        assert binding.user_id_for("t-1", "aad-1") == "analyst1"
+        assert c.post("/api/teams/bind", json={"code": code}, headers=h).status_code == 400
+        assert c.post("/api/teams/bind/preview", json={"code": "nope"}, headers=h).status_code == 400
+
+
+class TestTeamsMessagesSmoke:
+    APP_ID = "11111111-1111-1111-1111-111111111111"
+    TENANT_ID = "22222222-2222-2222-2222-222222222222"
+    SERVICE_URL = "https://smba.trafficmanager.net/emea/"
+
+    def _token(self, key, kid, service_url):
+        import time
+
+        import jwt as pyjwt
+
+        from services.teams_bot import sigverify
+
+        now = int(time.time())
+        claims = {"aud": self.APP_ID, "iss": sigverify.BOTFRAMEWORK_ISSUER, "exp": now + 600, "serviceurl": service_url}
+        return pyjwt.encode(claims, key, algorithm="RS256", headers={"kid": kid})
+
+    def _activity(self, tenant_id=None):
+        return {
+            "type": "message",
+            "channelId": "msteams",
+            "serviceUrl": self.SERVICE_URL,
+            "conversation": {"id": "a:1", "conversationType": "personal", "tenantId": tenant_id or self.TENANT_ID},
+            "from": {"id": "29:1", "aadObjectId": "aad-7", "name": "Dana Teams"},
+            "recipient": {"id": "28:bot"},
+            "text": "hello",
+        }
+
+    def test_activity_round_trip(self, seeded_app_both, monkeypatch):
+        import json
+
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        from jwt.algorithms import RSAAlgorithm
+
+        from services.teams_bot import events, sender, sigverify
+
+        c, admin = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        path = "/api/teams/messages"
+        assert c.post(path, json=self._activity()).status_code == 404
+        on = {"sections": {"teams": {"enabled": True}}}
+        assert c.post("/api/admin/server-config", json=on, headers=admin).status_code == 200
+        assert c.post(path, json=self._activity()).status_code == 503
+        ids = {"sections": {"teams": {"app_id": self.APP_ID, "tenant_id": self.TENANT_ID}}}
+        assert c.post("/api/admin/server-config", json=ids, headers=admin).status_code == 200
+        assert c.post(path, json=self._activity()).status_code == 401
+
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        jwk = json.loads(RSAAlgorithm.to_jwk(key.public_key())) | {"kid": "k1", "endorsements": ["msteams"]}
+        monkeypatch.setitem(sigverify._JWKS_CACHE, "k1", jwk)
+        scheduled, sent = [], []
+        monkeypatch.setattr(events, "schedule", scheduled.append)
+
+        async def capture(service_url, conversation_id, text):
+            sent.append(text)
+            return True
+
+        monkeypatch.setattr(sender, "send_text", capture)
+        signed = {"Authorization": f"Bearer {self._token(key, 'k1', self.SERVICE_URL)}"}
+        moved = {"Authorization": f"Bearer {self._token(key, 'k1', 'https://smba.trafficmanager.net/amer/')}"}
+        assert c.post(path, json=self._activity(), headers=moved).status_code == 401
+        webchat = self._activity() | {"channelId": "webchat"}
+        assert c.post(path, json=webchat, headers=signed).status_code == 401
+        if seeded_app_both["backend"] == "duckdb":
+            refused = c.post(path, json=self._activity(), headers=signed)
+            assert refused.status_code == 501 and refused.json()["error"] == "requires_postgres_backend"
+            return
+        assert c.post(path, json=self._activity(), headers=signed).status_code == 503
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            password = c.put("/api/admin/teams-secrets/app_password", json={"value": "p" * 40}, headers=admin)
+            assert password.status_code == 200
+            accepted = c.post(path, json=self._activity(), headers=signed)
+            assert accepted.status_code == 202 and accepted.json() == {"ok": True}
+            self._linked_after_redeem(c, path, signed, scheduled, sent, seeded_app_both)
+        finally:
+            _reset_ephemeral_key_for_tests()
+
+    def _linked_after_redeem(self, c, path, signed, scheduled, sent, seeded):
+        import asyncio
+
+        from services.teams_bot import events
+
+        asyncio.run(scheduled.pop())
+        assert "/teams/bind#code=" in sent[-1]
+        code = sent[-1].split("#code=", 1)[1].split()[0]
+        linked = c.post("/api/teams/bind", json={"code": code}, headers=_analyst_headers(seeded))
+        assert linked.status_code == 201, linked.text
+        assert c.post(path, json=self._activity(), headers=signed).status_code == 202
+        asyncio.run(scheduled.pop())
+        assert sent[-1] == events.linked_message("Agnes")
+        assert c.post(path, json=self._activity(tenant_id="other-tenant"), headers=signed).status_code == 202
+        assert c.post(path, json=self._activity() | {"type": "typing"}, headers=signed).status_code == 202
+        assert scheduled == [] and len(sent) == 2
+
+
 class TestPhoneNumbersSmoke:
     def test_status_shapes(self, seeded_app_both):
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
@@ -312,6 +477,26 @@ class TestArtifactCommentEmailsSmoke:
             "/api/me/preferences/artifact-comment-emails", json={"artifact_comment_emails": "none"}, headers=h
         )
         assert (read.status_code, write.status_code) == (409, 409)
+
+
+class TestApprovalLevelSmoke:
+    def test_round_trip_behind_the_switch(self, seeded_app_both, monkeypatch):
+        from app import switches
+
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        assert c.get("/api/me/preferences/approval-level", headers=h).status_code == 404
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: name == "approval_levels" or real(name))
+        read = c.get("/api/me/preferences/approval-level", headers=h)
+        if seeded_app_both["backend"] == "duckdb":
+            assert read.status_code == 501
+            return
+        assert read.json() == {"level": "ask"}
+        write = c.put("/api/me/preferences/approval-level", json={"level": "except_critical"}, headers=h)
+        assert write.json() == {"level": "except_critical"}
+        assert c.put("/api/me/preferences/approval-level", json={"level": "yolo"}, headers=h).status_code == 422
+        missing = c.put("/api/me/preferences/approval-level/agents/nope", json={"level": "everything"}, headers=h)
+        assert missing.status_code == 404
 
 
 class TestPhonePinSmoke:
@@ -3374,6 +3559,18 @@ class TestMarketplacesSmoke:
         assert r.status_code == 404, r.text
         assert r.json()["detail"] == "plugin_not_found"
 
+    def test_marketplace_skill_read_missing(self, seeded_app_both, monkeypatch):
+        from app import switches
+
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: name == "mcp_skill_read" or real(name))
+        r = seeded_app_both["client"].get(
+            "/api/v2/marketplace/skill?name=nonexistent-skill",
+            headers=_admin_headers(seeded_app_both),
+        )
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"]["error"] == "skill_not_found"
+
     def test_marketplace_flea_detail_missing(self, seeded_app_both):
         r = seeded_app_both["client"].get(
             "/api/marketplace/flea/nonexistent-entity/detail",
@@ -3919,7 +4116,9 @@ class TestAgentSessionAnswerRoutesSmoke:
         from app.chat.manager import Delivery, DeliveryOutcome
 
         class _OneCardManager:
-            async def deliver_approval_decision(self, chat_id, request_id, decision, *, sender_email=None):
+            async def deliver_approval_decision(
+                self, chat_id, request_id, decision, *, sender_email=None, by_person=False
+            ):
                 if request_id != cls.OPEN_CARD:
                     return Delivery(DeliveryOutcome.FAILED, "unknown_request")
                 return Delivery(DeliveryOutcome.ACCEPTED_LOCAL)

@@ -415,6 +415,17 @@ def test_scope_replace_all(repo):
     assert repo.get_scope("a1") == [{"item_type": "plugin", "item_id": "p2", "granted_by": None}]
 
 
+def test_a_single_scope_row_is_added_and_removed_without_touching_the_rest(repo):
+    repo.create(id="a1", owner_user_id="u1", name="A", slug="x")
+    repo.set_scope("a1", [("plugin", "p1")])
+    assert repo.add_scope_item("a1", "connection", "c1") is True
+    assert repo.add_scope_item("a1", "connection", "c1") is False
+    assert {(r["item_type"], r["item_id"]) for r in repo.get_scope("a1")} == {("plugin", "p1"), ("connection", "c1")}
+    assert repo.remove_scope_item("a1", "connection", "c1") is True
+    assert repo.remove_scope_item("a1", "connection", "c1") is False
+    assert [(r["item_type"], r["item_id"]) for r in repo.get_scope("a1")] == [("plugin", "p1")]
+
+
 def test_get_scope_for_agents_batches_the_same_rows(repo):
     """The list endpoint projects every visible agent's declaration, hydrating
     an empty axis from `agent_scope`. Per-agent reads made that an N+1, so the

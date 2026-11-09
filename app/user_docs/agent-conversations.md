@@ -45,7 +45,8 @@ web chat you had with that agent instead, newest first. `agnes chat conversation
 up to the agent's post number `N`; it never marks a topic. A program that shows
 your conversation takes `N` from `agent_post_seq` in what it displayed, for
 example in `agnes chat transcript <id> --json`, so nothing you have not seen is
-marked read. Add `--json` to either command for the raw data.
+marked read. Where the simple agents list is on, `agnes chat conversation unread <agent>`
+marks it unread again, as **Mark as unread** on the Agents page does. Add `--json` to any of these commands for the raw data.
 
 Where your administrator has also turned on topics, you can keep several topics with an agent next to the main conversation, see [Topics with an agent](/documentation/agent-topics).
 

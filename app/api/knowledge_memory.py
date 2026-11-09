@@ -30,6 +30,7 @@ from src.repositories.memory_items_pg import ItemFilter
 router = APIRouter(prefix="/api/knowledge", tags=["knowledge"])
 
 MAX_ITEMS = 1000
+PAGE_SIZE = 1000
 VERIFIED = "verified"
 FAILING = "failing"
 PROPOSED_STATEMENT_ACTIONS = ("create", "update")
@@ -100,6 +101,30 @@ def _iso(value: Any) -> str | None:
 
 def _newest(item: dict[str, Any]) -> tuple[str, str]:
     return str(_iso(item.get("updated_at")) or ""), item["id"]
+
+
+def all_items(scope: ItemFilter) -> list[dict[str, Any]]:
+    items = memory_items_repo()
+    out: list[dict[str, Any]] = []
+    after: tuple[datetime, str] | None = None
+    while True:
+        page = items.page_items(scope, limit=PAGE_SIZE, after=after, reader=MemoryReader.organisation())
+        out.extend(page)
+        if len(page) < PAGE_SIZE:
+            return out
+        after = (page[-1]["updated_at"], page[-1]["id"])
+
+
+def visible_item_ids(user: dict) -> set[str]:
+    if not delivery_enabled():
+        return set()
+    rows, _ = _gather(user)
+    seen = set(rows)
+    curated = curated_domain_ids(user)
+    if curated is None or curated:
+        scope = ItemFilter(visible_domain_ids=None if curated is None else tuple(sorted(curated)))
+        seen.update(item["id"] for item in all_items(scope))
+    return seen
 
 
 def _gather(user: dict) -> tuple[dict[str, dict[str, Any]], set[str]]:
@@ -270,8 +295,8 @@ def list_knowledge_memory_items(user: dict = Depends(require_person_credential))
     reach_ids = set(rows)
     reviewer = role != "member"
     proposals = open_memory_proposals(include_admin_only=True)
-    disputed = frozenset(i for p in proposals if is_conflict(p) for i in contradicted_item_ids(p))
     seen = [p for p in proposals if curated is None or (p.get("payload") or {}).get("admin_only") is not True]
+    disputed = frozenset(i for p in seen if is_conflict(p) for i in contradicted_item_ids(p))
     if reviewer:
         seen = [p for p in seen if sees_proposal(curated, p)]
     conflicts = _by_item([p for p in seen if is_conflict(p)], contradicted_item_ids)

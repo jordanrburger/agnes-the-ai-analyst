@@ -25,6 +25,7 @@ export const DUPLICATE_MESSAGE = 'agnes:agent-duplicate'
 export const DELETE_MESSAGE = 'agnes:agent-delete'
 export const LOOK_MESSAGE = 'agnes:agent-look'
 export const SCHEDULES_CHANGED_MESSAGE = 'agnes:agent-schedules-changed'
+export const AGENT_CREATED_MESSAGE = 'agnes:agent-created'
 export const HEADER_SHOWN_MESSAGE = 'agnes:agent-header-shown'
 export const ARTIFACTS_MESSAGE = 'agnes:agent-conversation-artifacts'
 export const FILE_ACTION_MESSAGE = 'agnes:agent-conversation-file-action'
@@ -92,7 +93,7 @@ export interface ConversationList {
   items: ConversationListItem[]
 }
 
-export type PanelTab = 'runs' | 'files' | 'about'
+export type PanelTab = 'runs' | 'files' | 'about' | 'handoffs'
 
 function nextRunAt(schedules: readonly ScheduleRow[]): string | null {
   return (

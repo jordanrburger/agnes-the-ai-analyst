@@ -117,7 +117,11 @@ def token_provenance(marketplace_ids: list[str]) -> dict[str, dict[str, Any]]:
     try:
         from src.repositories import audit_repo, users_repo
 
-        rows = audit_repo().query_for_resources([f"marketplace:{i}" for i in marketplace_ids], limit=500)
+        rows = audit_repo().query_for_resources(
+            [f"marketplace:{i}" for i in marketplace_ids],
+            limit=500,
+            actions=["marketplace.create", "marketplace.update"],
+        )
         emails: dict[Any, str | None] = {}
         for r in rows:
             resource = r.get("resource") or ""

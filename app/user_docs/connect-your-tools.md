@@ -86,7 +86,10 @@ turned on. The main groups:
   [Metrics, definitions and the glossary](/documentation/metrics-and-definitions)).
 - **Knowledge:** search corporate memory and the files in your Library.
 - **Skills:** the skills and plugins available to you, including the full
-  instructions for each one.
+  instructions for each one. When skill reading is turned on, your assistant
+  can read one skill's full instructions, in parts, and is told to load the
+  matching skill before it starts a task. Only a skill's instructions come
+  through, not its other files.
 - **Your stack:** browse and add items to your stack, the same as in the
   [Library](/library) and [Plugins](/plugins).
 - **Help:** search and read this documentation, so you can ask your assistant
@@ -96,6 +99,11 @@ turned on. The main groups:
 
 Your admin may also have connected outside services to {{ brand }}. Their
 tools show up as extra tools, but only if you've been granted access. If an outside tool returns a short summary and separate structured records, your assistant receives both, including in chat and through the local CLI connector. When personal-data redaction is configured and the tool returns structured records, the assistant receives those redacted records in both channels instead of the original prose summary.
+
+A cloud agent that your admin connects through an identity-aware edge proxy
+(for example Cloudflare Access) works as you, but with a smaller toolset: only
+the read-only tools your admin allows for that connection, and none of the
+outside services' tools.
 
 To see exactly what your account can reach, ask your assistant to list its
 {{ brand }} tools once it is connected. The skills you have are in your
@@ -119,7 +127,7 @@ Google account, connect yours once. See
 - **Never share a token.** A token lets anyone act as you, with all your
   access. Don't paste it into a chat, a ticket or a shared document. If
   someone needs access, an admin can give them their own account.
-- **Manage your tokens in your settings.** Open [API settings](/settings/api)
+- **Manage your tokens in your settings.** Open [API & CLI](/settings/api)
   (it's also in the account menu) and look under **Personal access
   tokens**. You can see every token you've created, when each was last used
   and when it expires. You can also revoke any token you no longer need.

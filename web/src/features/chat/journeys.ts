@@ -48,7 +48,7 @@ const observe = (journey: Journey): PerformanceObserver | null => {
 const afterPaint = (fn: () => void) => requestAnimationFrame(() => setTimeout(fn, 0))
 
 export const createJourneys = (
-  post: (samples: JourneySample[]) => Promise<number>,
+  post: (samples: JourneySample[], keepalive: boolean) => Promise<number>,
   enabled: boolean,
 ) => {
   const pending = new Map<JourneyName, Journey>()
@@ -61,7 +61,7 @@ export const createJourneys = (
     pending.delete(name)
   }
 
-  const flush = () => {
+  const flush = (keepalive = false) => {
     if (idle !== null) clearTimeout(idle)
     idle = null
     if (off || queue.length === 0) return
@@ -70,7 +70,7 @@ export const createJourneys = (
       batches.push(queue.slice(i, i + MAX_PER_POST))
     queue = []
     for (const samples of batches) {
-      post(samples).then(
+      post(samples, keepalive).then(
         (status) => {
           if (GONE_STATUSES.has(status)) off = true
         },
@@ -120,7 +120,7 @@ export const createJourneys = (
         },
       ].slice(-QUEUE_MAX)
       if (queue.length >= BATCH) flush()
-      else if (idle === null) idle = setTimeout(flush, IDLE_MS)
+      else if (idle === null) idle = setTimeout(() => flush(), IDLE_MS)
     })
   }
 
@@ -128,10 +128,10 @@ export const createJourneys = (
 
   const abandon = () => {
     for (const name of [...pending.keys()]) drop(name)
-    flush()
+    flush(true)
   }
 
-  return { start, mark, end, cancel, has, abandon, flush }
+  return { start, mark, end, cancel, has, abandon, flush: () => flush() }
 }
 
 export type Journeys = ReturnType<typeof createJourneys>

@@ -10,6 +10,8 @@ import gzip
 import json
 from contextlib import contextmanager
 
+import pytest
+
 from cli.commands.push import push_app
 from cli.lib.content_export import write_policy
 from cli.lib.private_list import add_private
@@ -124,7 +126,7 @@ def test_push_silent_exit_when_lock_held(tmp_path, monkeypatch):
     _stub_sessions(monkeypatch, [transcript])
 
     @contextmanager
-    def _yield_none(workspace):
+    def _yield_none(workspace, wait_s=0):
         yield None
 
     monkeypatch.setattr("cli.commands.push.acquire_or_skip", _yield_none)
@@ -766,3 +768,118 @@ def test_push_scans_worktree_sessions_and_accepts_them_as_transcripts(tmp_path, 
     runner.invoke(push_app, ["--quiet"])
     assert _uploaded_names(calls) == ["side-sid.jsonl", "own-sid.jsonl"]
     assert set(read_uploaded(workspace)) == {"own-sid", "side-sid"}
+
+
+def _configured_workspace(monkeypatch, tmp_path):
+    import httpx
+
+    from cli.config import save_config, save_token
+
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path / "agnes-config"))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cc"))
+    monkeypatch.delenv("AGNES_SERVER", raising=False)
+    monkeypatch.delenv("AGNES_TOKEN", raising=False)
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    save_config({"server": "http://agnes.test", "workspace_root": str(workspace)})
+    save_token("test-pat", "analyst@agnes.test", server="http://agnes.test")
+    write_policy(workspace, enabled=True, recorded_by="test")
+    uploaded: list[str] = []
+
+    def _server(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/upload/sessions":
+            body = request.read()
+            uploaded.append(body.split(b'filename="', 1)[1].split(b'"', 1)[0].decode())
+            return httpx.Response(200, json={"status": "ok"})
+        return httpx.Response(200, json={})
+
+    real_client = httpx.Client
+    monkeypatch.setattr(httpx, "Client", lambda **kw: real_client(transport=httpx.MockTransport(_server), **kw))
+    return workspace, uploaded
+
+
+@pytest.mark.parametrize("scoped", [True, False], ids=["one-transcript", "whole-client"])
+def test_push_waits_for_a_held_lock_and_then_uploads(tmp_path, monkeypatch, scoped):
+    import threading
+
+    from filelock import FileLock
+
+    from cli.lib.push_lock import lock_path
+    from cli.lib.session_paths import session_dir
+
+    workspace, uploaded = _configured_workspace(monkeypatch, tmp_path)
+    monkeypatch.setattr("cli.commands.push._PUSH_LOCK_WAIT_S", 10.0)
+    ended = _make_jsonl(_folder(session_dir(workspace)), "second-sid.jsonl")
+    held = threading.Event()
+    contended = threading.Event()
+    observed: list[bool] = []
+
+    class _ReportsContention(FileLock):
+        def _acquire(self) -> None:
+            super()._acquire()
+            if not self.is_locked:
+                contended.set()
+
+    monkeypatch.setattr("cli.lib.push_lock.FileLock", _ReportsContention)
+
+    def _hold_until_contended():
+        with FileLock(str(lock_path(workspace))):
+            held.set()
+            observed.append(contended.wait(10))
+
+    holder = threading.Thread(target=_hold_until_contended)
+    holder.start()
+    assert held.wait(10)
+    args = ["--quiet", "--transcript", str(ended)] if scoped else ["--quiet"]
+    try:
+        result = runner.invoke(push_app, args)
+    finally:
+        holder.join()
+
+    assert observed == [True], "the push must have met the held lock"
+    assert result.exit_code == 0, result.output
+    assert uploaded == ["second-sid.jsonl"]
+
+
+def test_push_rereads_the_export_policy_after_waiting_for_the_lock(tmp_path, monkeypatch):
+    import threading
+
+    from filelock import FileLock
+
+    from cli.lib.push_lock import lock_path
+    from cli.lib.session_paths import session_dir
+
+    workspace, uploaded = _configured_workspace(monkeypatch, tmp_path)
+    monkeypatch.setattr("cli.commands.push._PUSH_LOCK_WAIT_S", 10.0)
+    _make_jsonl(_folder(session_dir(workspace)), "late-sid.jsonl")
+    held = threading.Event()
+    contended = threading.Event()
+    observed: list[bool] = []
+
+    class _ReportsContention(FileLock):
+        def _acquire(self) -> None:
+            super()._acquire()
+            if not self.is_locked:
+                contended.set()
+
+    monkeypatch.setattr("cli.lib.push_lock.FileLock", _ReportsContention)
+
+    def _withdraw_consent_while_holding():
+        with FileLock(str(lock_path(workspace))):
+            held.set()
+            observed.append(contended.wait(10))
+            write_policy(workspace, enabled=False, recorded_by="test")
+
+    holder = threading.Thread(target=_withdraw_consent_while_holding)
+    holder.start()
+    assert held.wait(10)
+    try:
+        result = runner.invoke(push_app, ["--json"])
+    finally:
+        holder.join()
+
+    assert observed == [True], "the push must have met the held lock"
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output.strip().splitlines()[-1])["content_export"]["enabled"] is False
+    assert uploaded == []

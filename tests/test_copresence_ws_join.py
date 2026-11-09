@@ -381,7 +381,7 @@ def test_ws_join_route_closes_4503_on_coordination_unavailable(co_ws_app, monkey
     def _raise(_ticket: str):
         raise CoordinationUnavailable("redis blip")
 
-    monkeypatch.setattr(chat_mod, "_consume_ticket", _raise)
+    monkeypatch.setattr(chat_mod, "_consume_session_ticket", _raise)
 
     with pytest.raises(WebSocketDisconnect) as excinfo:
         with client.websocket_connect(f"/api/chat/sessions/{co_id}/join?ticket=anything") as ws:
@@ -413,6 +413,7 @@ def fake_manager_on_state(co_ws_app):
 
     def _install(send_user_message):
         fake = SimpleNamespace(
+            early_admission_available=lambda: False,
             add_sink=AsyncMock(),
             detach_sink=AsyncMock(),
             turn_buffer_min_seq=lambda _chat_id: None,

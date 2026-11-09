@@ -150,7 +150,7 @@ def _build_anthropic(spec: ModelSpec, timeout: float | None) -> Any:
             auth_token=spec.auth_token, default_headers=dict(OAUTH_BETA_HEADER), **options
         )
     elif spec.api_key:
-        client = anthropic.AsyncAnthropic(api_key=spec.api_key, **options)
+        client = anthropic.AsyncAnthropic(api_key=spec.api_key, base_url=spec.base_url, **options)
     else:
         raise ValueError("The anthropic provider needs an API key")
     return _anthropic_model(spec.model, client)

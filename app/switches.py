@@ -241,6 +241,225 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="inline_agent_output",
+        purpose="rollout",
+        issue=6766,
+        introduced="2026-11-06",
+        config_keys=("features", "inline_agent_output"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agent chat keeps the work in the main column: while the agent works one progress line names the step "
+            "in use and replaces itself, and finished steps collapse into one summary line with no step list or "
+            '"Ran a command". On the Agents page the side panel opens closed, has no Runs tab, and run details '
+            "show in the chat; run history stays on the agent's schedules and in admin. Off: the step group and the "
+            "Runs tab work as before."
+        ),
+    ),
+    Switch(
+        name="agent_first_prompts",
+        purpose="rollout",
+        issue=6788,
+        introduced="2026-11-07",
+        config_keys=("features", "agent_first_prompts"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "An agent you have not talked to yet opens with its greeting (or one line on what it does) and "
+            "suggested first prompts from the data it reaches, instead of an empty page. Off: the empty page. "
+            "Read on every page load."
+        ),
+    ),
+    Switch(
+        name="simple_agents_list",
+        purpose="rollout",
+        issue=6791,
+        introduced="2026-11-07",
+        config_keys=("features", "simple_agents_list"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The Agents page list becomes one flat list: Agnes on top with her own ongoing conversation, then your "
+            "agents by recent activity, each with its picture, its name and a mark only when it needs you. Rename "
+            "and delete sit in a row menu, New agent asks for a name, and templates open from there. Off: the "
+            "grouped list with its views, filters and Templates tab. Read on every page load."
+        ),
+    ),
+    Switch(
+        name="answer_card",
+        purpose="rollout",
+        issue=6794,
+        introduced="2026-11-07",
+        config_keys=("features", "answer_card"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            'The shipped workspace prompt gains an "Answer card" section: an answer with one headline number '
+            "declares it in its sources block as kpi, period, compare and filter lines, and the chat returns the "
+            "parsed card with the message's sources. Off: the section is left out and no card is returned."
+        ),
+    ),
+    Switch(
+        name="short_answers",
+        purpose="rollout",
+        issue=6725,
+        introduced="2026-11-06",
+        config_keys=("features", "short_answers"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            'The shipped workspace prompt gains a "How to answer" section: the default chat agent leads with the '
+            "answer, stays under about 120 words unless asked for detail, and drops process narration, repeated "
+            "table contents and closing summaries. Agents with their own instructions get the same rule appended. "
+            "Off: neither is added."
+        ),
+    ),
+    Switch(
+        name="agent_chat_setup",
+        purpose="rollout",
+        issue=6753,
+        introduced="2026-11-06",
+        config_keys=("features", "agent_chat_setup"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A person can ask an agent in a live chat (web, Slack or Teams) to create a new agent for them. "
+            "The agent creates it at once, without an approval card, through the `create_agent_from_conversation` "
+            "MCP tool (`POST /api/v1/conversational-agents`), and answers with the new agent's name as a link to "
+            "its conversation; the chat's card opens the agent's page. The new agent is ready, owned by the person and never "
+            "reaches beyond the person's and the current agent's access. It is named from its stated purpose, "
+            "and gets a generated name only when the request gives neither a name nor a purpose. Scheduled, "
+            "delegated and shared turns are refused. The workspace prompt tells agents that a request to create "
+            "an agent, bot or assistant means this lasting agent, never a subagent in the session. Off: the tool "
+            "is hidden, the prompt says nothing about it and the route answers 404. A person also creates, edits "
+            "and duplicates agents from Claude and the CLI with their own credential; agent runs are refused. "
+            "Off: creating or duplicating there needs the web session."
+            " A new agent's conversation opens with its setup questions (what to do, what to check before acting), "
+            "and a person changes any agent they own from chat with `agent_settings_update` "
+            "(`POST /api/v1/agent-settings-changes`): applied at once with an Undo in their own live turn, a proposal "
+            "they confirm on a card otherwise and for a critical change; `my_settings_update` and `my_schedule_set` "
+            "outside the owner's turn also become proposals. Every setting the agent builder edits has this chat path "
+            "(status, artifact instructions, team channels, run limits, monthly token cap, runtime and review, triggers, unattended tools, "
+            "sharing, spending, voice calls, approval level, pause, copy, template, delete; `agent_settings_get` reads "
+            "them), and `agent_secret_offer` shows a card whose secure form takes the agent's tokens and secrets "
+            "outside the chat."
+        ),
+    ),
+    Switch(
+        name="approval_levels",
+        purpose="rollout",
+        issue=6779,
+        introduced="2026-11-06",
+        config_keys=("features", "approval_levels"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Each person chooses how much their agents may do without asking, in their own settings with an "
+            "override per agent: always ask (the default), everything except critical (what they ask for in a "
+            "live chat runs without an approval card) or everything (also scheduled, triggered and delegated "
+            "runs). Deleting an agent, sharing with everyone and plans always ask; spending over a wallet budget "
+            "stays refused by the wallet. An agent owner's tool pre-approvals also skip the card in the owner's "
+            "live chats. On an agent shared with you, your own level counts. Off: every card asks as before and "
+            "pre-approvals apply only to unattended runs."
+        ),
+    ),
+    Switch(
+        name="chat_artifact_sharing",
+        purpose="rollout",
+        issue=6789,
+        introduced="2026-11-07",
+        config_keys=("features", "chat_artifact_sharing"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            'A person shares an artifact from the chat ("share this report with Pavel", "give the Sales group '
+            'edit access"). In their own live chat (web, Slack or Teams), sharing with people or groups, changing '
+            "their role or removing them happens at once without an approval card, and the web chat shows what "
+            "changed with an Undo. A person can be named by full name when it fits exactly one person. Sharing "
+            "with everyone or publicly, scheduled, triggered and delegated runs, and an artifact's own chat still "
+            "ask. Off: every share asks as before, people are named by email and there is no Undo."
+        ),
+    ),
+    Switch(
+        name="quick_choices",
+        purpose="rollout",
+        issue=6795,
+        introduced="2026-11-07",
+        config_keys=("features", "quick_choices"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A chat question or approval card that needs the person takes the keyboard while it is open: number "
+            "keys choose an option or decide (1 allow, 2 deny; where an approval offers Allow for this chat, 2 "
+            "allows this exact action again in this chat and 3 denies; never while approval levels decide), Enter "
+            "continues, Esc is the safe answer (skip the question, deny the action), and after the last choice focus "
+            "goes to the next open card or back to the message box. The card does not take focus from a message box "
+            "that already holds text. A thumbs-down opens a What was wrong? card: reasons ticked by number, a "
+            "comment, an option to report the answer to the admins, and Send and fix the answer, which asks the "
+            "agent to redo it. The workspace prompt gets a section on when to ask (only when the reading changes the "
+            "result), offering at most 3 described options with the best first, and plans of at most 5 steps with a "
+            "time estimate. When the agent can't help it says why as `cant_help:` in its sources block, and the web "
+            "chat shows a Can't help card with its two next steps on keys 1 and 2. Off: the cards and the prompt "
+            "behave as before."
+        ),
+    ),
+    Switch(
+        name="plain_approval_cards",
+        purpose="rollout",
+        issue=6777,
+        introduced="2026-11-06",
+        config_keys=("features", "plain_approval_cards"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            'Every chat approval card says in one plain sentence what the agent wants to do ("Send a Slack '
+            'message to #sales: …", "Run a command in your workspace: …"), for Agnes tools, connected MCP tools '
+            "and sandbox commands alike. A tool without its own wording gets a sentence built from its name and "
+            "up to three main arguments, each cut to 120 characters; secret-looking arguments are never quoted. "
+            "The raw call stays under Details. Off: only artifact tools get a plain sentence."
+        ),
+    ),
+    Switch(
         name="semantic_drafter_access",
         purpose="rollout",
         issue=6583,
@@ -258,6 +477,26 @@ SWITCHES: tuple[Switch, ...] = (
             "POST /api/admin/semantic-coverage/drafter-access lets an admin grant the 'Semantic drafter' system "
             "group those packages, so the next auto-draft sweep drafts the tables. Off: coverage rows carry no "
             "drafter_access and the grant route answers 404; the sweep still skips tables it cannot read."
+        ),
+    ),
+    Switch(
+        name="mcp_edge_identity",
+        purpose="rollout",
+        issue=6723,
+        introduced="2026-11-06",
+        config_keys=("features", "mcp_edge_identity"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The streamable MCP endpoint trusts a signed identity assertion from an identity-aware edge proxy "
+            "(for example Cloudflare Access): a request carrying an assertion for the configured "
+            "mcp_edge_identity audience runs as the matching active user, through a short-lived token of the "
+            "edge client, which sees only allowlisted read-only tools; every call is audited. Off: the "
+            "assertion header is ignored and the endpoint accepts only its own OAuth tokens and PATs."
         ),
     ),
     Switch(
@@ -608,6 +847,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="mcp_skill_read",
+        purpose="rollout",
+        issue=6910,
+        introduced="2026-11-08",
+        config_keys=("features", "mcp_skill_read"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "An MCP client can read one marketplace skill's full instructions with the skill_read tool, "
+            "in parts that fit the tool output budget, and the MCP server instructions tell it to load a "
+            "matching skill before acting; agnes marketplace skill read prints the same text. Off: the "
+            "single-skill read answers 404, the tool is not listed and the server instructions do not "
+            "mention it; the skills tool is unchanged."
+        ),
+    ),
+    Switch(
         name="mcp_passthrough_cap",
         purpose="rollout",
         issue=4458,
@@ -808,7 +1067,7 @@ SWITCHES: tuple[Switch, ...] = (
         name="knowledge",
         purpose="rollout",
         introduced="2026-10-29",
-        issue=5316,
+        issue=6717,
         config_keys=("features", "knowledge_enabled"),
         env_var="",
         kind="bool",
@@ -819,8 +1078,12 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Adds Brain to the menu: definitions, decisions and what Agnes learned in one place, grouped "
             "into topics, in place of Library and Decisions. Old Decisions, Memory and Semantic layer links "
-            "open the matching Brain page. Off: /knowledge is not reachable and Library and Decisions stay; "
-            "a few plainer Decisions pages and centred side-menu pages ship for everyone."
+            "open the matching Brain page. Off: /knowledge is not reachable and Library and Decisions stay. "
+            "Shipped for everyone either way: plainer Decisions pages with a Decided by people picker, decision "
+            "requests that name who asked and who decides (new `domain_name`, `requested_by_name`, "
+            "`decider_names` and `decider_ids` fields), Inbox notices in plain words that say area instead of "
+            "domain, centred side-menu pages, and map legends where Shift+Enter, a double-click or press and "
+            "hold shows only one type."
         ),
     ),
     Switch(
@@ -973,6 +1236,26 @@ SWITCHES: tuple[Switch, ...] = (
             "the organisation's review, marked with the agent it came from. Requires corporate memory and agent "
             "profiles, and a Postgres-backed instance. Off: what people teach named agents goes only to the "
             "organisation's review, as before."
+        ),
+    ),
+    Switch(
+        name="copilot_conversations",
+        purpose="rollout",
+        issue=6338,
+        introduced="2026-11-05",
+        config_keys=("features", "copilot_conversations"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Enables the Copilot conversation engine with automatic lightweight replies and bounded "
+            "background work. Requires Docker, the selected Copilot harness, Postgres, durable chat turns, "
+            "durable agent jobs and run cancellation. Those switches remain independent; "
+            "this rollout does not override them. Off: no new Copilot model dispatch or background work. "
+            "Enable only after every gateway and worker runs the compatible release."
         ),
     ),
     Switch(
@@ -1551,6 +1834,26 @@ SWITCHES: tuple[Switch, ...] = (
             "author in none stays organization-wide, and admins are told on the proposal and in Loop health. Off, or "
             "with no groups listed: proposals reach everyone their domains allow, as before. Needs "
             "`corporate_memory_v2` on. Read when a batch of signals starts."
+        ),
+    ),
+    Switch(
+        name="memory_defined_term_guard",
+        purpose="rollout",
+        issue=3839,
+        introduced="2026-11-04",
+        config_keys=("features", "memory_defined_term_guard"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Knowledge that names an agreed metric or glossary term waits for a person even under automatic approval, "
+            "is not proposed to a domain shared with everyone, and also reaches Source gaps as a suggested change, "
+            "routed to the metric's owner when there is one. Delivered memory tells the agent that definitions come "
+            "first and to say when a team's rule differs. Off: it takes the normal memory path. Needs "
+            "`corporate_memory_v2` on. Read when a batch of signals starts and when memory is delivered."
         ),
     ),
     Switch(
@@ -2300,6 +2603,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="teams_bot",
+        purpose="rollout",
+        issue=686,
+        introduced="2026-11-08",
+        config_keys=("teams", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Microsoft Teams bot (being built): the Teams card in the integrations settings, where an admin "
+            "stores the bot's app password and copies its messaging endpoint, and the Teams app ID, tenant ID "
+            "and app type settings, and the messaging endpoint, which sends a person who has not linked their Teams account a one-time link. The bot does not chat yet. Off: the Teams endpoints answer 404 "
+            "and the Teams card is hidden. Read on every request."
+        ),
+    ),
+    Switch(
         name="voice_calls",
         purpose="rollout",
         introduced="2026-10-08",
@@ -2465,6 +2787,27 @@ SWITCHES: tuple[Switch, ...] = (
             "00:00 UTC. At the cap, passes stop between documents and no new pass starts until the "
             "next day or until an admin raises the number. On with no number set caps nothing, and "
             "status says so."
+        ),
+    ),
+    Switch(
+        name="extraction_facts_table_parts",
+        purpose="rollout",
+        introduced="2026-11-06",
+        issue=6756,
+        config_keys=("extraction", "facts", "table_parts_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Fact extraction reads a long table in parts. A markdown table with more rows than "
+            "extraction.facts.table_part_rows, or more characters of rows than "
+            "extraction.facts.table_part_chars, is cut into table parts, each with the table's header "
+            "row, and each table part is its own model call. The facts are merged under the one document, "
+            "and the document counts as done only when every part succeeded. Off: one call per "
+            "document, as before, so a long price list can lose most of its rows to the output limit."
         ),
     ),
     Switch(
@@ -2929,6 +3272,48 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="chat_clear_command",
+        purpose="rollout",
+        issue=5158,
+        introduced="2026-10-27",
+        config_keys=("features", "chat_clear_command_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Clear context in chat: a message that is exactly `/clear` (web chat, `agnes chat`, "
+            "`/api/v1/sessions/{id}/messages`) is not sent to the model. Agnes starts the conversation's "
+            "sandbox afresh, marks the point with a divider, and from then on gives the agent only the "
+            "messages after it. Web chat hides the messages above the divider behind Show earlier messages; "
+            "nothing is deleted. The composer's slash menu offers `/clear`. "
+            "Off: `/clear` is sent to the agent as ordinary text, as before. Dividers already in a "
+            "conversation keep applying. Read on every message."
+        ),
+    ),
+    Switch(
+        name="channel_answer_scratch_filter",
+        purpose="rollout",
+        issue=5757,
+        introduced="2026-11-06",
+        config_keys=("features", "channel_answer_scratch_filter_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Team channel answers without the agent's lead-in note: a single line of at most 120 characters "
+            'that starts like an announcement of what the agent is about to do ("Let me check", "I\'ll look '
+            'at the data") and is written right before a tool call is left out of the answer posted to the '
+            "channel; an answer that would be empty without it is posted unchanged. Off: the whole answer is "
+            "posted, as before. Read on every tool call."
+        ),
+    ),
+    Switch(
         name="autonomous_agent",
         purpose="rollout",
         introduced="2026-10-19",
@@ -3074,6 +3459,29 @@ SWITCHES: tuple[Switch, ...] = (
             "(`409 handoff_depth_exceeded`); limits in `agent_handoffs.*` and the agents' token budgets. Needs "
             "`autonomous_agent`. Off (the default): the routes answer 404 `agent_handoffs_disabled` and the tools "
             "are hidden. Postgres only. Read on every request."
+        ),
+    ),
+    Switch(
+        name="agent_handoff_chains",
+        purpose="rollout",
+        issue=5721,
+        introduced="2026-11-06",
+        config_keys=("features", "agent_handoff_chains"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agents pass work along in chains: an agent hands work to any agent the person may use, not only the "
+            "owner's own, and an agent that got work may hand part of it on. The first time one agent hands work to "
+            "another, the person allows it once in a card in the conversation; after that it runs on its own. A "
+            "handoff back to an agent already in the chain is refused (`409 handoff_loop`), a chain is at most "
+            "`agent_handoffs.max_chain` agents long, and the chain shows as one line in the chat with a Stop that "
+            "stops every agent in it. Needs `agent_handoffs`. Off (the default): handoffs stay between the owner's "
+            "own agents, cannot be handed on, and the chain routes answer 404 `agent_handoff_chains_disabled`. "
+            "Postgres only. Read on every request."
         ),
     ),
     Switch(
@@ -3894,6 +4302,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="grok_bot_skills",
+        purpose="rollout",
+        issue=6598,
+        introduced="2026-11-05",
+        config_keys=("features", "grok_bot_skills"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Rollout gate for Grok Bot. Shows the Grok Bot tile and its setup prompt under *Which agent are you using?* "
+            "on Home and advertises the `grok-bot-skills` token of the `X-Agnes-Accepts` header. A Bot copies skills only "
+            "when it was set up with the *Copy my skills into the Bot* option, which makes it opt itself in with "
+            "`~/.agnes/grok-bot-skills`; for such a Bot `agnes update` copies the skills of the person's marketplace "
+            "plugins into its skill folder (`~/agent-data/workflows/`), refreshes them on every run and removes the ones "
+            "it wrote that the person no longer has. Any other Bot's skill folder is left alone. Off: no tile and "
+            "nothing is written there."
+        ),
+    ),
+    Switch(
         name="telemetry_honours_content_export",
         purpose="rollout",
         issue=4330,
@@ -4013,6 +4443,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="chat_merge_follow_ups",
+        purpose="rollout",
+        issue=5724,
+        introduced="2026-10-27",
+        config_keys=("features", "chat_merge_follow_ups_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "One answer to messages sent while the agent is answering: in the web chat, a message that arrives "
+            "during an answer stops that answer at the next safe point (never in the middle of a tool call), its "
+            "unfinished text disappears, and the agent answers the earlier and the new messages together in one "
+            "reply; messages waiting behind an answer are answered together too. The stopped answer's token usage "
+            "is counted in the merged answer and the stopped turn is recorded as stopped, not failed. Scheduled, "
+            "topic and API turns never merge. Native runner only. Off: every message gets its own answer, one "
+            "after another. Read on every message."
+        ),
+    ),
+    Switch(
         name="inprocess_llm_runtime",
         purpose="rollout",
         issue=5658,
@@ -4070,6 +4522,31 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="chat_llm_gateway",
+        purpose="rollout",
+        issue=5973,
+        introduced="2026-11-06",
+        config_keys=("features", "chat_llm_gateway_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Chat through an LLM gateway the instance's owner runs. On, `chat.llm.provider: gateway` sends every "
+            "chat completion and token count to the Anthropic-compatible address in `chat.llm.gateway.base_url`, "
+            "whose host must be on `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, with the gateway's own key from the vault "
+            "(`agnes admin ai-key set --chat-gateway`). Chat titles and the other calls that use the chat "
+            "credentials go there too, and nothing goes to Anthropic directly. Saving a gateway host the instance "
+            "does not use yet needs an acknowledgement. It replaces `LLM_DISPATCHER_URL`, which logs a deprecation "
+            "warning. Off: `chat.llm.provider: gateway` cannot be saved, the gateway key routes answer 404, and a "
+            "gateway already set is refused from the next call (the next turn on the tools runtime) instead of "
+            "falling back to Anthropic. Changing "
+            "`chat.llm.provider` needs a restart; this switch, the gateway address and its key are read on every call."
+        ),
+    ),
+    Switch(
         name="session_projection_incremental",
         purpose="rollout",
         issue=5359,
@@ -4090,6 +4567,30 @@ SWITCHES: tuple[Switch, ...] = (
             "job result says which path it took and why (`projection`, `fallback`). Sessions with an uploaded "
             "transcript merged in always project in full. Off: every run projects the whole session, as before. "
             "Postgres only. Read on every job."
+        ),
+    ),
+    Switch(
+        name="chat_tool_search",
+        purpose="rollout",
+        issue=5755,
+        introduced="2026-10-27",
+        config_keys=("features", "chat_tool_search"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Tool search in the docker chat sandbox: the agent's MCP tool definitions are no longer all sent "
+            "to the model on every call. The agent sees the tool names and loads a tool's full definition "
+            "with `ToolSearch` when it needs it, so every model call carries fewer input tokens. The data "
+            "tools (`catalog`, `schema`, `describe`, `query`, `get_semantic_context`, `metric_get`), `whoami`, "
+            "the posting and task tools, and any tool named in `chat.tool_search_always_load` stay loaded on "
+            "the `agnes-foundation` server, and the sandbox workspace prompt tells the agent to prefer those "
+            "data tools over the `agnes` CLI. Off: every tool definition is sent on every call, as before. "
+            "Read by the chat manager at each session spawn and by the foundation MCP server on every tool "
+            "listing; a running session keeps the mode it started with."
         ),
     ),
     Switch(
@@ -4542,6 +5043,88 @@ SWITCHES: tuple[Switch, ...] = (
             "graph can pass the time limit), and corrections and ingest reports narrow to what the admin can read. "
             "Turning it off does not undo that "
             "until `agnes admin graph records remove` has run for both kinds."
+        ),
+    ),
+    Switch(
+        name="graph_record_organisations",
+        purpose="rollout",
+        issue=6500,
+        introduced="2026-11-07",
+        config_keys=("graph", "record_organisations"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Add Organisations to the Record Route from the Entity List an admin names in "
+            "`graph.organisation_list_table`: each row becomes one Organisation keyed by its id, so two rows with the "
+            "same name stay apart, and a skill or organisational memory item that names exactly one row is linked to "
+            "it. A name that matches two rows links to neither and goes on the review list. Only the id and name "
+            "columns are read, with no LLM call. A caller sees these Organisations only if they may read the list "
+            "table; while the table carries an access policy or is internal, nobody does and the next sweep removes "
+            "them. Needs `graph_record_route` and `graph_source_anchors` on too. Off: the sweep skips the list and "
+            "what it wrote is hidden from everyone."
+        ),
+    ),
+    Switch(
+        name="everyone_plugins_automatic",
+        purpose="rollout",
+        issue=6669,
+        introduced="2026-11-05",
+        config_keys=("features", "everyone_plugins_automatic"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A marketplace plugin granted to Everyone is in every account's stack, so the agents of every account "
+            "(a Grok Bot, Claude Code) get it without the person turning on Agents use it in the Library. A grant to "
+            "any narrower group keeps the opt-in. Off: a plugin granted to Everyone at the Optional tier waits for "
+            "each person to add it, as before. Read on every request."
+        ),
+    ),
+    Switch(
+        name="slack_rich_replies",
+        purpose="rollout",
+        issue=6814,
+        introduced="2026-11-07",
+        config_keys=("features", "slack_rich_replies"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agnes answers in Slack as native cards: headings, label and value fields, a searchable data table, "
+            "charts as images (Slack's own charts while the reply is written or without the files:write scope) and "
+            "the suggested next steps as buttons that send the step as the next message. The reply appears as the "
+            "agent writes it and is updated in place, and the card keeps only the final answer. Off: a reply is "
+            "posted once, as plain text. Read on every reply."
+        ),
+    ),
+    Switch(
+        name="mcp_display_names",
+        purpose="rollout",
+        issue=6907,
+        introduced="2026-11-08",
+        config_keys=("features", "mcp_display_names"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "An MCP source has a display name people see (free text such as Keboola CRM) apart from its technical "
+            "name. Adding a source asks only for the display name and derives the technical name from it, with a "
+            "number added when it is taken; the technical name cannot be changed in the web app afterwards, and "
+            "renaming the display name never changes it. Off: the technical name is the source's only name, typed "
+            "by hand. Read on every request."
         ),
     ),
 )

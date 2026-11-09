@@ -84,6 +84,33 @@ class TestManifestCheck:
         r = run_inline_checks(plugin_dir, type_="plugin", description="Use when plugin.json carries a name with characters we forbid")
         assert "plugin_manifest_invalid_name" in r.manifest["issues"]
 
+    def test_plugin_component_paths_are_checked_against_what_claude_code_installs(self, plugin_dir):
+        (plugin_dir / ".claude-plugin").mkdir()
+        manifest = plugin_dir / ".claude-plugin" / "plugin.json"
+        (plugin_dir / "agents").mkdir()
+        (plugin_dir / "agents" / "x.md").write_text("---\nname: x\n---\n")
+        (plugin_dir / "hooks").mkdir()
+        (plugin_dir / "hooks" / "hooks.json").write_text("{}")
+        description = "Use when plugin.json names component paths Claude Code installs"
+
+        def flagged(**kwargs):
+            r = run_inline_checks(plugin_dir, type_="plugin", description=description, **kwargs)
+            return [i for i in r.manifest["issues"] if "_not_installable" in i]
+
+        manifest.write_text('{"name": "p", "version": "0.1.0", "agents": "./agents", "hooks": ["./hooks"]}')
+        found = flagged()
+        assert [i.split(":", 1)[0] for i in found] == [
+            "plugin_manifest_agents_not_installable",
+            "plugin_manifest_hooks_not_installable",
+        ]
+        assert all("drop the key" in i.lower() for i in found)
+        assert flagged(new_bundle=False) == []
+
+        manifest.write_text(
+            '{"name": "p", "version": "0.1.0", "agents": ["./agents/x.md"], "hooks": "./hooks/hooks.json"}'
+        )
+        assert flagged() == []
+
     def test_unsupported_type_fails(self, plugin_dir):
         _write_skill_md(plugin_dir)
         r = run_inline_checks(plugin_dir, type_="bogus", description="x" * 50)

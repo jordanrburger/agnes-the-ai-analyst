@@ -89,6 +89,17 @@ class CoordinationBackend(ABC):
         from a source of truth is never re-created holding only a delta.
         """
 
+    @abstractmethod
+    def permit_add(self, key: str, *, ttl_s: int) -> int:
+        """Add one permit under ``key``, (re)setting its expiry to ``ttl_s``
+        seconds from now, and return how many the key holds."""
+
+    @abstractmethod
+    def permit_take(self, key: str) -> bool:
+        """Atomically use one permit under ``key``: decrement a positive count
+        (deleting the key at zero) and return ``True``, or return ``False``
+        without writing anything when the key is absent, expired or empty."""
+
     # -- Leases (leader election, singleton sweeps) --------------------------
 
     @abstractmethod

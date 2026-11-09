@@ -555,9 +555,10 @@ def test_a_request_waits_for_a_read_in_progress_and_then_gives_up(monkeypatch, o
 
     monkeypatch.setattr(inbox, "_pending", 0)
     monkeypatch.setattr(inbox, "_pending_checked_at", float("-inf"))
-    monkeypatch.setattr(inbox, "_PENDING_READ_TIMEOUT_MS", 10)
-    with inbox._pending_read, pytest.raises(inbox.PendingReadTimeout):
-        inbox.inbox_is_full(1)
+    with monkeypatch.context() as waiting:
+        waiting.setattr(inbox, "_PENDING_READ_TIMEOUT_MS", 10)
+        with inbox._pending_read, pytest.raises(inbox.PendingReadTimeout):
+            inbox.inbox_is_full(1)
     assert inbox.inbox_is_full(1) is False
 
 

@@ -16,6 +16,7 @@ Follows the pattern of ``test_chat_sessions_contract.py``.
 
 from __future__ import annotations
 
+from datetime import UTC
 from pathlib import Path
 
 import pytest
@@ -55,6 +56,9 @@ class _PgChatFacade:
     def append_message(self, **kwargs):
         return self._messages.append_message(**kwargs)
 
+    def update_steering_outcome(self, *args, **kwargs):
+        return self._messages.update_steering_outcome(*args, **kwargs)
+
     def list_for_sessions(self, session_ids):
         return self._messages.list_for_sessions(session_ids)
 
@@ -75,6 +79,12 @@ class _PgChatFacade:
 
     def has_message(self, session_id, message_id, **kwargs):
         return self._messages.has_message(session_id, message_id, **kwargs)
+
+    def delete_message(self, session_id, message_id):
+        return self._messages.delete_message(session_id, message_id)
+
+    def get_session(self, session_id):
+        return self._sessions.get_session(session_id)
 
     def list_messages_for_turn(self, session_id, turn_id, *, after_id=None, limit=500):
         return self._messages.list_messages_for_turn(session_id, turn_id, after_id=after_id, limit=limit)
@@ -365,3 +375,51 @@ def test_turn_has_message_vouches_only_for_the_turns_own_messages(repo, request)
     assert repo.turn_has_message(s.id, "t1", mine.id) is on_postgres
     assert repo.turn_has_message(s.id, "t1", other.id) is False
     assert repo.turn_has_message("", "t1", mine.id) is False
+
+
+@pytest.mark.parametrize("terminal", ["delivered", "rejected"])
+def test_steering_outcome_is_scoped_and_terminal_ack_cannot_regress(repo, terminal):
+    from app.chat.steering_state import steering_of, steering_parts
+
+    session = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+    message = repo.append_message(
+        session_id=session.id, role="user", content="Use euros", parts=steering_parts("Use euros", "turn-1", "amend-1")
+    )
+    assert repo.update_steering_outcome(session.id, message.id, "foreign-turn", "amend-1", "rejected") is None
+    assert repo.update_steering_outcome("foreign-session", message.id, "turn-1", "amend-1", "delivered") is None
+    assert (
+        repo.update_steering_outcome(session.id, message.id, "turn-1", "amend-1", "unconfirmed")["status"]
+        == "unconfirmed"
+    )
+    assert repo.update_steering_outcome(session.id, message.id, "turn-1", "amend-1", terminal)["status"] == terminal
+    assert (
+        repo.update_steering_outcome(session.id, message.id, "turn-1", "amend-1", "unconfirmed")["status"] == terminal
+    )
+    assert repo.update_steering_outcome(session.id, message.id, "turn-1", "amend-1", "rejected")["status"] == terminal
+    stored = repo.list_messages(session.id)[0]
+    assert stored.content == "Use euros" and stored.parts[0]["text"] == "Use euros"
+    assert steering_of(stored).status == terminal
+
+
+def test_delete_message_removes_only_that_message_and_restores_the_session_summary(repo):
+    mine = repo.create_session(user_email="a@test.com", surface=Surface.WEB)
+    other = repo.create_session(user_email="b@test.com", surface=Surface.WEB)
+    first = repo.append_message(session_id=mine.id, role="user", content="hello")
+    marker = repo.append_message(session_id=mine.id, role="system", content="/clear")
+    kept = repo.append_message(session_id=other.id, role="user", content="hi")
+    before = repo.get_session(mine.id)
+
+    repo.delete_message(other.id, marker.id)
+    assert [m.id for m in repo.list_messages(mine.id)] == [first.id, marker.id]
+
+    repo.delete_message(mine.id, marker.id)
+
+    assert [m.id for m in repo.list_messages(mine.id)] == [first.id]
+    assert [m.id for m in repo.list_messages(other.id)] == [kept.id]
+    after = repo.get_session(mine.id)
+    assert before.message_count == 2
+    assert after.message_count == 1
+    assert after.last_message_at.replace(tzinfo=after.last_message_at.tzinfo or UTC) == first.created_at.replace(
+        tzinfo=first.created_at.tzinfo or UTC
+    )
+    assert repo.get_session(other.id).message_count == 1

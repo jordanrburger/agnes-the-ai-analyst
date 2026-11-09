@@ -1426,11 +1426,6 @@
       "count": 1,
       "reason": "Written before the principle: a design-system Link or a hand-made new-tab link with no mark."
     },
-    "features/chat/StepRun.tsx": {
-      "kind": "debt",
-      "count": 2,
-      "reason": "Written before the principle: a design-system Link or a hand-made new-tab link with no mark."
-    },
     "features/chat/StoreUploadDialog.tsx": {
       "kind": "debt",
       "count": 1,

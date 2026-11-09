@@ -409,7 +409,9 @@ def _totals(calls: Mapping[str, Any] | None, messages: Sequence[Mapping[str, Any
                 "total_completion_tokens": int(calls.get("total_completion_tokens") or 0),
                 "llm_cache_read_tokens": int(calls.get("llm_cache_read_tokens") or 0),
                 "llm_cache_creation_tokens": int(calls.get("llm_cache_creation_tokens") or 0),
-                "total_cost": float(calls.get("total_cost") or 0.0),
+                "total_cost": None
+                if "total_cost" in calls and calls["total_cost"] is None
+                else float(calls.get("total_cost") or 0.0),
                 "primary_model": calls.get("primary_model"),
                 "provider": calls.get("provider"),
                 "last_run_status": calls.get("last_run_status"),
@@ -421,11 +423,13 @@ def _totals(calls: Mapping[str, Any] | None, messages: Sequence[Mapping[str, Any
                 "error_count": int(calls.get("error_count") or 0),
                 "incomplete_count": int(calls.get("incomplete_count") or 0),
             },
-            "ledger",
+            ("partial" if calls.get("total_cost") is not None else "unavailable")
+            if calls.get("routed_cost_complete") is False
+            else "ledger",
         )
 
     token_bearing = [m for m in messages if m.get("tokens_in") is not None or m.get("tokens_out") is not None]
-    empty = {
+    empty: dict[str, Any] = {
         "llm_run_count": 0,
         "total_prompt_tokens": 0,
         "total_completion_tokens": 0,
@@ -441,18 +445,25 @@ def _totals(calls: Mapping[str, Any] | None, messages: Sequence[Mapping[str, Any
     if not token_bearing:
         return dict(empty), "unavailable"
 
-    total_cost = round(
-        sum(
-            aggregate_cost_usd(
-                model=m.get("model"),
-                input_tokens=int(m.get("tokens_in") or 0),
-                output_tokens=int(m.get("tokens_out") or 0),
-                cache_read_tokens=int(m.get("cache_read_tokens") or 0),
-                cache_creation_tokens=int(m.get("cache_creation_tokens") or 0),
-            )
-            for m in token_bearing
-        ),
-        6,
+    from src.routed_usage import UNPRICED_MODELS
+
+    mixed = any(m.get("model") in UNPRICED_MODELS for m in token_bearing)
+    total_cost = (
+        None
+        if mixed
+        else round(
+            sum(
+                aggregate_cost_usd(
+                    model=m.get("model"),
+                    input_tokens=int(m.get("tokens_in") or 0),
+                    output_tokens=int(m.get("tokens_out") or 0),
+                    cache_read_tokens=int(m.get("cache_read_tokens") or 0),
+                    cache_creation_tokens=int(m.get("cache_creation_tokens") or 0),
+                )
+                for m in token_bearing
+            ),
+            6,
+        )
     )
     models = [m["model"] for m in token_bearing if m.get("model")]
     primary_model = Counter(models).most_common(1)[0][0] if models else None
@@ -472,7 +483,7 @@ def _totals(calls: Mapping[str, Any] | None, messages: Sequence[Mapping[str, Any
             # instead of a number.
             "provider": None,
         },
-        "transcript",
+        "unavailable" if mixed else "transcript",
     )
 
 
@@ -486,6 +497,7 @@ def _feedback_entry(row: Mapping[str, Any], scrub: Callable[[Any], Any]) -> dict
         "user_id": row.get("user_id"),
         "verdict": row.get("verdict"),
         "comment": scrub(row.get("comment")),
+        "reasons": list(row.get("reasons") or []),
         "created_at": _iso(row.get("created_at")),
         # `updated_at`, not just `created_at`: a verdict FLIP rewrites the
         # former and leaves the latter alone, so `created_at` cannot say
@@ -677,6 +689,53 @@ def _messages_to_dicts(rows: Iterable[Any]) -> list[dict[str, Any]]:
     return out
 
 
+def _routed_export_calls(repo: Any, session_id: str, messages: list[dict], calls: dict | None) -> dict | None:
+    read = getattr(repo, "routed_session_calls", None)
+    if read is None:
+        return calls
+    from src.routed_usage import summarize_routed_usage
+
+    routed = [usage for rows in read(session_id).values() if (usage := summarize_routed_usage(rows)) is not None]
+    if not routed:
+        if any(message.get("model") in {"mixed", "routed"} for message in messages):
+            transcript, _status = _totals(None, messages)
+            return {
+                **transcript,
+                **(calls or {}),
+                "total_cost": calls.get("total_cost") if calls is not None else None,
+                "routed_cost_complete": False,
+            }
+        return calls
+    if calls is None:
+        costs = [r["cost_usd"] for r in routed if r["cost_usd"] is not None]
+        calls = {
+            "total_cost": sum(costs) if costs else None,
+            "primary_model": None,
+            "llm_run_count": sum(r["usage"]["llm_calls"] for r in routed),
+            **{
+                target: sum(r["usage"][kind] for r in routed)
+                for kind, target in (
+                    ("input_tokens", "total_prompt_tokens"),
+                    ("output_tokens", "total_completion_tokens"),
+                    ("cache_read_tokens", "llm_cache_read_tokens"),
+                    ("cache_creation_tokens", "llm_cache_creation_tokens"),
+                )
+            },
+        }
+    complete = all(r["cost_complete"] for r in routed)
+    if not complete and not any(
+        calls.get(kind)
+        for kind in (
+            "total_prompt_tokens",
+            "total_completion_tokens",
+            "llm_cache_read_tokens",
+            "llm_cache_creation_tokens",
+        )
+    ):
+        calls = {**calls, "total_cost": None}
+    return {**calls, "routed_cost_complete": complete}
+
+
 def iter_conversations(
     repo_bundle: ConversationExportRepoBundle,
     *,
@@ -755,6 +814,7 @@ def iter_conversations(
         calls = None
         if sid in totals_by_session:
             calls = {**totals_by_session[sid], **statuses_by_session.get(sid, {})}
+        calls = _routed_export_calls(repo_bundle.calls, sid, messages, calls)
         record = build_conversation_record(
             session_view,
             messages,
@@ -841,6 +901,7 @@ def records_for_session_ids(
         calls = None
         if sid in totals_by_session:
             calls = {**totals_by_session[sid], **statuses_by_session.get(sid, {})}
+        calls = _routed_export_calls(repo_bundle.calls, sid, messages, calls)
         record = build_conversation_record(
             session_view,
             messages,

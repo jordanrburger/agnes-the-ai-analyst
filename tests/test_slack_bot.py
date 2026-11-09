@@ -162,6 +162,74 @@ def test_slack_sink_strips_both_wire_trailers(monkeypatch):
     assert sent == [("D1", "1.1", "Revenue was 4.2M.")]
 
 
+def test_slack_sink_rich_reply_streams_then_settles_into_a_card(monkeypatch):
+    import asyncio
+
+    from services.slack_bot import sink as sink_mod
+
+    posts: list[list[dict]] = []
+    updates: list[list[dict]] = []
+
+    async def fake_post(ch, ts, text, blocks):
+        posts.append(blocks)
+        return "9.9"
+
+    async def fake_update(ch, ts, text, blocks):
+        updates.append(blocks)
+        return True
+
+    monkeypatch.setattr(sink_mod, "_rich_replies_on", lambda: True)
+    monkeypatch.setattr(sink_mod, "_LIVE_FIRST_POST_SECONDS", 0.0)
+    monkeypatch.setattr(sink_mod, "post_thread_reply_with_blocks", fake_post)
+    monkeypatch.setattr(sink_mod, "update_message", fake_update)
+    uploads: list[str] = []
+
+    async def fake_upload(data, *, filename, title):
+        uploads.append(title)
+        return "F1"
+
+    monkeypatch.setattr(sink_mod, "upload_image", fake_upload)
+
+    chart = (
+        '```flint\n{"data": {"values": [{"r": "EMEA", "v": 520}, {"r": "NA", "v": 310}]}, '
+        '"chart_spec": {"chartType": "Bar Chart", "title": "Revenue by region", '
+        '"encodings": {"x": {"field": "r"}, "y": {"field": "v"}}}}\n```\n\n'
+    )
+    answer = (
+        "## Revenue\n\n- **Total:** 1.2M\n- **Growth:** 12 %\n\n| Region | Revenue |\n|---|---:|\n| EMEA | 520 |\n\n"
+        + chart
+        + "```next_actions\n- Split by product\n- Compare with Q2\n```"
+    )
+    narration = "Checking the revenue tables first.\n\n"
+
+    async def _run():
+        bridge = sink_mod.SlackSinkBridge(channel="D1", thread_ts="1.1", chat_id="c1", owner="a@x.test")
+        await bridge.send_json({"type": "token", "text": narration})
+        await bridge._settle_live()
+        await bridge.send_json({"type": "tool_call", "name": "query"})
+        cut = answer.index("```flint") + 10
+        await bridge.send_json({"type": "token", "text": answer[:cut]})
+        await bridge._settle_live()
+        await bridge.send_json({"type": "token", "text": answer[cut:]})
+        await bridge.send_json({"type": "assistant_message", "content": narration + answer})
+        await bridge.send_json({"type": "done"})
+        await bridge.close()
+
+    asyncio.run(_run())
+    assert len(posts) == 1
+    assert "flint" not in str(posts[0])
+    final, stripped = updates[-2], updates[-1]
+    assert "Checking the revenue" not in str(final)
+    assert any(b["type"] == "data_table" for b in final)
+    assert uploads == ["Revenue by region"]
+    assert any(b["type"] == "image" and b["slack_file"] == {"id": "F1"} for b in final)
+    prompts = next(b for b in final if b.get("block_id") == "agnes_prompts")
+    assert len(prompts["elements"]) == 2
+    assert any(e.get("action_id") == "agnes_stop" for b in final for e in b.get("elements", []))
+    assert not any(e.get("action_id") == "agnes_stop" for b in stripped for e in b.get("elements", []))
+    assert any(b.get("block_id") == "agnes_prompts" for b in stripped)
+
+
 def test_slack_sink_nudges_to_the_web_for_an_unattended_approval(monkeypatch):
     """Slack renders no approve/deny card, so an unattended approval_request
     posts the reason plus the Continue-on-web button — otherwise the turn
@@ -276,6 +344,38 @@ def test_slack_sink_forwards_error_and_cancelled(monkeypatch):
     assert "daily_budget" in sent[0][2]
     assert "exhausted" in sent[0][2]
     assert "stopped" in sent[1][2]
+
+
+def test_slack_sink_runner_restart_says_one_sentence_only_for_an_unfinished_turn(monkeypatch):
+    """TEAG-1582: a runner restart after the answer finished stays silent; one
+    that cuts a turn off posts one plain sentence, not the raw kinds, and does
+    not ask for a resend while the respawn may still redeliver the message."""
+    import asyncio
+
+    from services.slack_bot import sink as sink_mod
+
+    sent: list[str] = []
+
+    async def fake_send(ch, ts, text):
+        sent.append(text)
+
+    monkeypatch.setattr(sink_mod, "send_thread_reply", fake_send)
+
+    async def _run():
+        bridge = sink_mod.SlackSinkBridge(channel="C1", thread_ts="1.1")
+        await bridge.send_json({"type": "done", "turn_id": "t1"})
+        await bridge.send_json({"type": "error", "kind": "server_restarting", "auto_respawn": True, "turn_id": "t1"})
+        await bridge.send_json({"type": "error", "kind": "subprocess_crashed", "auto_respawn": False, "turn_id": "t1"})
+        assert sent == []
+        await bridge.send_json({"type": "error", "kind": "server_restarting", "auto_respawn": True, "turn_id": "t2"})
+        await bridge.send_json({"type": "error", "kind": "subprocess_crashed", "auto_respawn": False, "turn_id": "t2"})
+        assert sent == [sink_mod._RUNNER_RETRY_TEXT]
+        await bridge.send_json({"type": "tool_call", "turn_id": "t2"})
+        await bridge.send_json({"type": "error", "kind": "subprocess_crashed", "auto_respawn": False, "turn_id": "t2"})
+        await bridge.close()
+
+    asyncio.run(_run())
+    assert sent == [sink_mod._RUNNER_RETRY_TEXT, sink_mod._RUNNER_GONE_TEXT]
 
 
 def test_slack_sink_nudges_on_confirmation_required_when_unattended(monkeypatch):

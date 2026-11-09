@@ -68,9 +68,10 @@ mount or absorb them.
 - [x] Long message collapses with "Show more" / "Show less" — `maybeMakeCollapsible`
 - [x] Copy message button, toasts "Message copied" / "Couldn't copy to clipboard" — `attachMessageActions` (React: design-system `AnswerActions` copies; "Message copied" from `onCopy` once the copy succeeded, "Couldn't copy to clipboard" from `onCopyError`, design 17.1.0, TEAG-1078)
 - [x] "Ask the same question again" on the latest answer — `attachMessageActions`, `_markLatestAssistant`
-- [x] Feedback "Good answer" / "Bad answer"; bad opens "What was wrong? (optional)" sent on Enter — `buildFeedbackControls` (design-system `AnswerActions`)
+- [x] Feedback "Good answer" / "Bad answer"; bad opens "What was wrong? (optional)" sent on Enter — `buildFeedbackControls` (design-system `AnswerActions`). With `quick_choices` the React chat opens the "What was wrong?" card instead (`QuickFeedbackCard`: reasons, comment, report to the admins, Send and fix the answer); the classic look keeps the comment box
 - [x] Feedback errors "Couldn't send feedback." / "Feedback needs the Postgres app-state backend." — `submitFeedback`
 - [x] Interrupted answer rows show the outcome ("This answer was interrupted — ask again if you still need it", "Not answered — send again", "Stopped") — `_isInterruptedRow`, `_interruptedReason`, `TURN_OUTCOME_COPY` (React: history notes, plus the outcome copy from `turn_state` frames and the turn watcher)
+- [x] An answer stopped so a message sent meanwhile is answered with it (`turn_merged`, switch `chat_merge_follow_ups`) disappears before the merged answer streams — `_dropUnfinishedAnswer` (React: `turn_merged` in `transcriptReducer.ts`)
 - [x] Rewritten user message offers "Show original text" — `_originalTextDisclosure` (React: `userBlocks.ts` parses the attached-artifact, run, upload and selection blocks into chips, a quote and the question)
 
 ### Tool steps
@@ -331,7 +332,7 @@ No @mentions or mode chips exist on the Jinja page.
 
 ### Sources and citations
 
-- [x] "Sources" chips under the answer; chips nothing ran on flagged with a tooltip, one shape per state (#5341) — `renderSourcesChips` (React: the design-system `SourceChip` `state="unverified"` marks each unverified chip instead of a separate "N unverified" triangle; the artifact chip's version, query and data-as-of ride its label after " · "; sources arrive on the assistant frame and in history, a turn with a figure but no sources shows "none declared")
+- [x] "Sources" chips under the answer; chips nothing ran on flagged with a tooltip, one shape per state (#5341) — `renderSourcesChips` (React: the design-system `SourceChip` `state="unverified"` marks each unverified chip instead of a separate "N unverified" triangle; the artifact chip's version, query and data-as-of ride its label after " · "; sources arrive on the assistant frame and in history; the row shows only when the answer names a source or an assumption, so an answer without sources shows no "none declared")
 - [x] "Assumptions" chips with origin (from your question, definitions, data, the answer's own choice) — `_renderAssumptionChip` (decided: a collapsed row with the count and "N on own judgment" on the toggle, each assumption a bordered row with an origin badge)
 - [x] "Answered from N documents in M collections you can access." — `renderFactsScopeLine` (decided: tallied from the answer's own graph_claims results, so history shows it too)
 - [x] Artifact names in the answer linked — `_linkArtifactIds` (decided: the inline code span becomes a markdown link before rendering, outside fenced code)
@@ -530,7 +531,7 @@ Ticked only once React /chat renders it through her patterns on AIKit (agreed on
 
 ## Not ported (decided)
 
-- [ ] "Allow for session" approval button (decided: removed in #4196; history still labels old `allow_session` decisions)
+- [ ] "Allow for session" approval button (decided: removed in #4196; history still labels old `allow_session` decisions). Back behind `quick_choices` as "… and don't ask again in this chat" (TEAG-1523), offered only when the request frame allows it (`allow_session !== false`, never on a plan)
 - [ ] Approval expiry countdown (decided: deferred)
 - [ ] Separate Stop button (decided: replaced by the design system's single send/stop button)
 - [ ] IME Enter guard (decided: dropped)

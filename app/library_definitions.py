@@ -6,6 +6,7 @@ from typing import Any
 from src.rbac import get_accessible_tables
 from src.repositories import glossary_repo, metric_repo
 from src.semantic.metric_approval import STATE_APPROVED, evaluate_approval, policy_fields
+from src.semantic.metric_names import metric_reader_name
 
 _GLOSSARY_LIMIT = 500
 _MIN_ACRONYM = 3
@@ -94,11 +95,11 @@ def _definitions_for(
         {
             "kind": "metric",
             "id": m["id"],
-            "name": m.get("display_name") or m.get("name") or m["id"],
+            "name": metric_reader_name(m),
             "summary": (m.get("description") or "").strip(),
             "certified": m["id"] in approved,
         }
-        for m in sorted(matched, key=lambda m: (m.get("display_name") or m["id"]).lower())
+        for m in sorted(matched, key=lambda m: metric_reader_name(m).lower())
     ]
     keys = set().union(*(_metric_keys(m) for m in matched)) if matched else set()
     for term in terms:

@@ -1,7 +1,3 @@
-test_chat_stream.py::test_long_answer_turn_completes:
-  issue: keboola/agnes-the-ai-analyst#3222
-  note: long streamed chat answers are cut at about 1.5k chars with engine_error
-  match: "a long streamed answer must complete .*errors=\\[.*'kind': 'engine_error'"
 test_findings.py::test_table_page_offers_route_to_full_data:
   issue: TEAG-778
   note: the table detail page offers no route to the full data, and the React page is not server-rendered for the test
@@ -34,3 +30,7 @@ test_content_chat.py::test_n07_mcp_offers_chat_attach_and_save:
   issue: TEAG-781
   note: no MCP tool for chat upload attach or session-file save
   match: 'N07: MCP must offer chat upload attach and session-file save'
+test_content_collections.py::test_near_limit_file_is_processed[png]:
+  issue: keboola/agnes-the-ai-analyst#6835
+  note: a near-limit image is sent to the vision model whole and refused for exceeding the provider request size
+  match: 'vision call failed, image not transcribed: .*request size \(\d+ bytes\) exceeds'

@@ -27,7 +27,6 @@ class TopicClosedOnAdmission(RuntimeError):
     pass
 
 
-
 def _gen_id(prefix: str) -> str:
     return f"{prefix}_{secrets.token_hex(6)}"
 
@@ -103,9 +102,7 @@ def insert_message_on(
     )
     conn.execute(
         sa.text(
-            "UPDATE chat_sessions "
-            "SET message_count = message_count + 1, last_message_at = :now "
-            "WHERE id = :session_id"
+            "UPDATE chat_sessions SET message_count = message_count + 1, last_message_at = :now WHERE id = :session_id"
         ),
         {"now": now, "session_id": session_id},
     )
@@ -235,7 +232,9 @@ class ChatMessagePgRepository:
 
     @staticmethod
     def _refuse_closed_topic(conn, session_id: str) -> None:
-        kind = conn.execute(sa.text("SELECT agent_thread FROM chat_sessions WHERE id = :id"), {"id": session_id}).scalar()
+        kind = conn.execute(
+            sa.text("SELECT agent_thread FROM chat_sessions WHERE id = :id"), {"id": session_id}
+        ).scalar()
         if kind != "topic":
             return
         closed = conn.execute(
@@ -243,6 +242,30 @@ class ChatMessagePgRepository:
         ).scalar()
         if closed is not None:
             raise TopicClosedOnAdmission("topic_closed")
+
+    def update_steering_outcome(
+        self, session_id: str, message_id: str, turn_id: str, client_msg_id: str, status: str, reason: str | None = None
+    ) -> dict | None:
+        from app.chat.steering_state import transition_steering
+
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                sa.text(
+                    "SELECT parts FROM chat_messages WHERE session_id = :s AND id = :m AND role = 'user' FOR UPDATE"
+                ),
+                {"s": session_id, "m": message_id},
+            ).first()
+            if row is None:
+                return None
+            changed = transition_steering(_decode_json_column(row[0]), turn_id, client_msg_id, status, reason)
+            if changed is None:
+                return None
+            parts, outcome = changed
+            conn.execute(
+                sa.text("UPDATE chat_messages SET parts = CAST(:parts AS JSONB) WHERE id = :m"),
+                {"parts": json.dumps(parts), "m": message_id},
+            )
+            return outcome
 
     def list_messages(self, session_id: str, *, after_id: Optional[str] = None, limit: int = 500) -> list[ChatMessage]:
         return self._select_page(session_id, turn_id=None, after_id=after_id, limit=limit)
@@ -514,10 +537,6 @@ class ChatMessagePgRepository:
         to one conversation's models — uncapped across every session is a
         table scan, not a readout.
 
-        USD is deliberately NOT computed here: pricing belongs to
-        ``src/llm_pricing.py``, which the caller applies per row using that
-        row's own ``model``.
-
         The same row carries the session's measured LLM latency —
         ``llm_calls`` / ``llm_duration_ms`` / ``llm_ttfb_ms`` summed over its
         assistant messages — with ``timing_recorded_messages`` playing the
@@ -544,7 +563,21 @@ class ChatMessagePgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        "SELECT m.session_id, s.user_email, m.model, "
+                        "WITH scoped AS (SELECT m.*, s.user_email FROM chat_messages m "
+                        "JOIN chat_sessions s ON m.session_id = s.id "
+                        f"WHERE {where}), selected AS ("
+                        "SELECT session_id, model, MAX(created_at) AS last_message_at FROM scoped "
+                        "GROUP BY session_id, model ORDER BY last_message_at DESC"
+                        + ("" if limit is None else " LIMIT :limit")
+                        + "), marked AS (SELECT m.*, CASE WHEN m.turn_id IS NOT NULL AND (m.model IN ('mixed','routed') OR EXISTS ("
+                        "SELECT 1 FROM llm_call_intents i WHERE i.session_id = m.session_id AND i.turn_id = m.turn_id "
+                        "UNION ALL SELECT 1 FROM audit_log a WHERE a.action = 'copilot.model_selected' "
+                        "AND a.resource = 'chat:' || m.session_id AND a.params->>'schema_version' = '1' "
+                        "AND a.params->>'session_id' = m.session_id AND a.params->>'turn_id' = m.turn_id "
+                        "AND a.params->>'policy_source' IN ('auto', 'fixed') AND COALESCE(a.params->>'call_id', '') <> ''"
+                        ")) THEN m.turn_id END AS routed_turn_id FROM scoped m JOIN selected g "
+                        "ON g.session_id = m.session_id AND g.model IS NOT DISTINCT FROM m.model) "
+                        "SELECT m.session_id, m.user_email, m.model, m.routed_turn_id, "
                         "COUNT(*) AS messages, "
                         "COUNT(m.cache_read_tokens) AS cache_recorded_messages, "
                         "COALESCE(SUM(m.tokens_in), 0) AS tokens_in, "
@@ -555,19 +588,115 @@ class ChatMessagePgRepository:
                         "COALESCE(SUM(m.llm_calls), 0) AS llm_calls, "
                         "COALESCE(SUM(m.llm_duration_ms), 0) AS llm_duration_ms, "
                         "COALESCE(SUM(m.llm_ttfb_ms), 0) AS llm_ttfb_ms, "
+                        "MAX(m.llm_ttfb_ms) AS turn_llm_ttfb_ms, "
+                        "MAX(m.llm_calls) AS turn_timing_calls, "
                         "MAX(m.created_at) AS last_message_at "
-                        "FROM chat_messages m "
-                        "JOIN chat_sessions s ON m.session_id = s.id "
-                        f"WHERE {where} "
-                        "GROUP BY m.session_id, s.user_email, m.model "
-                        "ORDER BY last_message_at DESC" + ("" if limit is None else " LIMIT :limit")
+                        "FROM marked m "
+                        "GROUP BY m.session_id, m.user_email, m.model, m.routed_turn_id "
+                        "ORDER BY last_message_at DESC"
                     ),
                     params,
                 )
                 .mappings()
                 .all()
             )
-        return [dict(r) for r in rows]
+            from src.repositories.llm_calls_pg import _routed_turns_calls
+            from src.routed_usage import summarize_routed_usage
+
+            calls = _routed_turns_calls(
+                conn, [(row["session_id"], row["routed_turn_id"]) for row in rows if row["routed_turn_id"] is not None]
+            )
+            out: list[dict] = []
+            seen: set[tuple[str, str]] = set()
+            for raw in rows:
+                row = dict(raw)
+                turn_id = row.pop("routed_turn_id")
+                turn_ttfb = row.pop("turn_llm_ttfb_ms")
+                turn_timing_calls = row.pop("turn_timing_calls")
+                if turn_id is None:
+                    out.append(row)
+                    continue
+                key = (row["session_id"], turn_id)
+                if key in seen:
+                    continue
+                seen.add(key)
+                routed = summarize_routed_usage(calls.get(key, []))
+                if routed is None:
+                    routed = {"model": "routed", "models": [], "cost_usd": None, "cost_complete": False, "usage": {}}
+                usage = routed["usage"]
+                row.update(
+                    model=routed["model"],
+                    models=routed["models"],
+                    cost_usd=routed["cost_usd"],
+                    cost_complete=routed["cost_complete"],
+                    cost_source="call_ledger",
+                    messages=1,
+                    tokens_in=usage.get("input_tokens", 0),
+                    tokens_out=usage.get("output_tokens", 0),
+                    cache_read_tokens=usage.get("cache_read_tokens", 0),
+                    cache_creation_tokens=usage.get("cache_creation_tokens", 0),
+                    cache_recorded_messages=int(bool(usage.get("llm_calls"))),
+                    llm_calls=usage.get("llm_calls", 0),
+                    llm_timed_calls=usage.get("llm_timed_calls", 0),
+                    llm_ttfb_calls=int(turn_timing_calls or 0) if turn_ttfb is not None else 0,
+                    llm_duration_ms=usage.get("llm_duration_ms", 0),
+                    timing_recorded_messages=int(bool(usage.get("llm_timed_calls"))),
+                )
+                row["llm_ttfb_ms"] = int(turn_ttfb or 0)
+                existing = next(
+                    (
+                        r
+                        for r in out
+                        if r["session_id"] == row["session_id"]
+                        and r["model"] == row["model"]
+                        and r.get("cost_source") == "call_ledger"
+                    ),
+                    None,
+                )
+                if existing is None:
+                    out.append(row)
+                    continue
+                for kind in (
+                    "messages",
+                    "tokens_in",
+                    "tokens_out",
+                    "cache_read_tokens",
+                    "cache_creation_tokens",
+                    "cache_recorded_messages",
+                    "llm_calls",
+                    "llm_timed_calls",
+                    "llm_ttfb_calls",
+                    "llm_duration_ms",
+                    "llm_ttfb_ms",
+                    "timing_recorded_messages",
+                ):
+                    existing[kind] += row[kind]
+                if row["cost_usd"] is not None:
+                    existing["cost_usd"] = (existing["cost_usd"] or 0.0) + row["cost_usd"]
+                existing["cost_complete"] = existing["cost_complete"] and row["cost_complete"]
+                existing["models"] = list(dict.fromkeys(existing["models"] + row["models"]))
+        return out[:limit] if limit is not None else out
+
+    def delete_message(self, session_id: str, message_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("SELECT 1 FROM chat_sessions WHERE id = :session_id FOR NO KEY UPDATE"),
+                {"session_id": session_id},
+            )
+            deleted = conn.execute(
+                sa.text("DELETE FROM chat_messages WHERE id = :id AND session_id = :session_id"),
+                {"id": message_id, "session_id": session_id},
+            ).rowcount
+            if deleted:
+                conn.execute(
+                    sa.text(
+                        "UPDATE chat_sessions SET "
+                        "message_count = (SELECT COUNT(*) FROM chat_messages WHERE session_id = :session_id), "
+                        "last_message_at = (SELECT MAX(created_at) FROM chat_messages WHERE session_id = :session_id) "
+                        "WHERE id = :session_id"
+                    ),
+                    {"session_id": session_id},
+                )
 
     def has_message(self, session_id: str, message_id: str, *, sender_email: str | None = None) -> bool:
         """Whether ``message_id`` is a message of ``session_id`` — the paged

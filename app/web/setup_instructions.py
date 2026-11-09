@@ -931,6 +931,155 @@ def _default_llms_txt_body(server_url: str, brand: str = "Agnes", agent: str | N
     return "\n".join(parts)
 
 
+def _grok_bot_llms_body(server_url: str, brand: str, skills: bool) -> str:
+    return "\n".join(
+        [
+            "## Requirements",
+            "",
+            "- A Grok Bot computer (Linux) with `curl` and `git`; `uv` is used when present, otherwise `pip --user`.",
+            "- Network access to the server above. The person's message carries a",
+            "  one-time setup code; no other credential is needed.",
+            "",
+            "## What setup changes on this computer",
+            "",
+            "- Installs the `agnes` command-line tool (a Python wheel served by this instance).",
+            "- Creates the workspace folder named in the person's message (default",
+            f"  `~/{brand}`) and clones the person's filtered plugin marketplace to `~/.agnes/marketplace`.",
+            "- Stores a personal access token in `~/.config/agnes/token.json`, exchanged",
+            "  from the setup code. The code itself is invalid after that exchange.",
+            *(
+                [
+                    "- Copies the skills of the person's marketplace plugins into the Bot's own skill",
+                    "  folder, `~/agent-data/workflows`, when this instance has `Skills in Grok Bot` switched on.",
+                    "  A Bot reads that folder when a conversation starts, so skills show up in a new conversation.",
+                ]
+                if skills
+                else []
+            ),
+            "- Starts one background shell loop that runs `agnes update --quiet`",
+            f"  every 5 minutes, which keeps the CLI, the data{' and the skills' if skills else ''} current.",
+            "",
+            "## Workspace location",
+            "",
+            "The workspace goes where the person's message says. `agnes init` creates the files",
+            "inside an existing folder; create it first (`mkdir -p <FOLDER>`).",
+            "",
+            "## Step 1 — Install the Agnes CLI",
+            "",
+            f"    curl -fsSL {server_url}/cli/install.sh | bash",
+            '    export PATH="$HOME/.local/bin:$PATH"',
+            "",
+            "Running it again refreshes the CLI. The `export` fixes the current shell; the loop below uses",
+            "the absolute path of the binary.",
+            "",
+            "## Step 2 — Authenticate and create the workspace",
+            "",
+            "`<FOLDER>` is the folder from the person's message and `<CODE>` is their one-time setup code:",
+            "",
+            "    mkdir -p <FOLDER>",
+            f'    cd <FOLDER> && agnes init --server-url "{server_url}" --setup-code <CODE>',
+            "",
+            "If `agnes auth whoami` already names the person for this server, setup ran before and its",
+            "setup code is spent: `agnes init` exchanges a code every time it is given one and rejects a",
+            f'spent one. Run `agnes init --server-url "{server_url}"` without `--setup-code`; if it says the',
+            "workspace is already initialized, continue with Step 3.",
+            "",
+            "Use the default profile: do not pass `--profile` and do not set `AGNES_PROFILE`. Skills are",
+            "copied only for the default profile. If `agnes auth whoami` already answers for a different",
+            "server than the one above, this computer is set up for that server: stop and ask the person",
+            "what to do instead of creating a second profile.",
+            "",
+            "### Skills in the Bot",
+            "",
+            *(
+                [
+                    "The person asked for their skills in the Bot. Opt this Bot in before Step 3:",
+                    "",
+                    "    mkdir -p ~/.agnes && touch ~/.agnes/grok-bot-skills",
+                    "",
+                    "To stop copying later, remove that file; skills already copied stay where they are.",
+                ]
+                if skills
+                else [
+                    "The person did not ask for their skills in the Bot. Make sure this Bot is not opted in:",
+                    "",
+                    "    rm -f ~/.agnes/grok-bot-skills",
+                    "",
+                    "Without that file `agnes update` leaves the Bot's skill folder alone.",
+                ]
+            ),
+            "",
+            f"## Step 3 — Download the data{' and the skills' if skills else ''}",
+            "",
+            "    agnes update",
+            "    agnes update",
+            "",
+            "The first run may upgrade the CLI itself and says so; the second finishes converging.",
+            *(
+                [
+                    "The report lists every step. A `grok-bot-skills` row says how many skills were written to",
+                    "`~/agent-data/workflows`; a `skipped` row names the reason. A row that says the person has no",
+                    "skills lists no plugin turned on for their agents: tell them to switch one on in the Library.",
+                    "With no such row at all, run `agnes self-upgrade` and `agnes update` again before concluding",
+                    "anything: the CLI may be older than the server. Only then is `Skills in Grok Bot` switched off",
+                    "on this instance (an administrator turns it on in the server configuration). The data and the",
+                    "rest work either way.",
+                ]
+                if skills
+                else ["The report lists every step."]
+            ),
+            "",
+            "## Step 4 — Keep it current every 5 minutes",
+            "",
+            "A Bot computer has no `cron`. A small detached shell loop runs `agnes update --quiet` every 5",
+            "minutes instead. It prints nothing, writes nothing to the conversation, needs no approval and",
+            "no further commands once it has started, so this step is complete after the lines below.",
+            "Starting it twice is safe: a loop that is already running is left alone.",
+            "",
+            "    mkdir -p ~/.agnes",
+            '    PID=$(cat ~/.agnes/grok-bot-update.pid 2>/dev/null); [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null \\',
+            "      || setsid nohup sh -c 'echo $$ > \"$HOME/.agnes/grok-bot-update.pid\"; while true; do \"$0\" --profile default update --quiet >/dev/null 2>&1; date -u +%FT%TZ > \"$HOME/.agnes/grok-bot-update.last\"; sleep 300; done' \\",
+            '        "$(command -v agnes)" >/dev/null 2>&1 </dev/null &',
+            "",
+            "To check it later: `kill -0 \"$(cat ~/.agnes/grok-bot-update.pid)\" && echo running` and",
+            "`cat ~/.agnes/grok-bot-update.last`, whose time is at most about 6 minutes old while the",
+            "loop runs. The computer is paused while nobody is using the Bot, so the time can be older after",
+            "a break; the loop carries on at the next activity and pulls the latest skills straight away.",
+            "To stop it: `kill \"$(cat ~/.agnes/grok-bot-update.pid)\"`. The loop ends when the",
+            "computer is recreated; pasting the person's prompt again starts it.",
+            "",
+            "## Step 5 — Mark the setup as finished",
+            "",
+            "    agnes onboarded on --source agnes_init",
+            "",
+            "Run it only when Steps 1 to 4 finished without an error: it is what makes the person's Home page",
+            "show that the agent is connected. After a failed step skip it; Home keeps waiting and the person",
+            "can start again.",
+            "",
+            "## Verify the connection",
+            "",
+            "    agnes auth whoami   # who the stored token belongs to",
+            "    agnes catalog       # the tables this account can query",
+            "    ls ~/agent-data/workflows   # the skills copied for the Bot",
+            "",
+            "Start a new conversation afterwards: the Bot lists its skills when a conversation starts.",
+            "",
+            "## Resume an interrupted setup",
+            "",
+            "Every step converges when repeated, except that Step 2 must not send the setup code again once",
+            "`agnes auth whoami` works: `agnes init` rejects a spent code. A new code is needed only when no",
+            "valid credential exists for this server (the CLI says so).",
+            "",
+            "## Troubleshooting",
+            "",
+            "- `agnes: command not found` right after install → PATH, see Step 1.",
+            "- Setup code rejected and no stored credential → the person copies a",
+            f"  fresh prompt from {server_url}/home.",
+            "- The 5-minute loop is gone after the computer is recreated → repeat Step 4.",
+        ]
+    )
+
+
 def render_llms_txt(
     *,
     server_url: str,
@@ -938,6 +1087,7 @@ def render_llms_txt(
     override_content: str | None,
     strict: bool = False,
     agent: str | None = None,
+    skills: bool = False,
 ) -> str:
     """Pure renderer behind `GET /llms.txt` and the admin editor's preview.
 
@@ -956,12 +1106,18 @@ def render_llms_txt(
     from src.prompt_render import make_prompt_env
     from src.welcome_template import _sanitize_banner_html, build_context
 
+    if agent == "grok-bot":
+        from app.switches import switch_value
+
+        if not switch_value("grok_bot_skills"):
+            agent = None
+
     brand = instance_brand or "Agnes"
 
     preamble = "\n".join(
         [
             f"# {brand} setup for a coding agent ("
-            + ("Codex" if agent == "codex" else "Claude Code, Codex, Cursor, …")
+            + {"codex": "Codex", "grok-bot": "Grok Bot"}.get(agent or "", "Claude Code, Codex, Cursor, …")
             + ")",
             "",
             f"This page documents how a computer is connected to {brand} at",
@@ -975,7 +1131,9 @@ def render_llms_txt(
     )
 
     body: str | None = None
-    if override_content:
+    if agent == "grok-bot":
+        body = _grok_bot_llms_body(server_url, brand, skills)
+    elif override_content:
         try:
             env = make_prompt_env()
             template = env.from_string(override_content)
@@ -1005,11 +1163,20 @@ def render_llms_txt(
         'run that prints "Setup is incomplete" is not finished — its NEXT line\n'
         "says how to recover.\n"
     )
+    if agent == "grok-bot":
+        confirm = "\n## When it is done\n\nA finished run has a stored token (`agnes auth whoami` names the person)" + (
+            ", a `grok-bot-skills` row in the `agnes update` report where the instance enables it,\n"
+            "and a running update loop (`~/.agnes/grok-bot-update.pid`). A new conversation shows the skills.\n"
+            if skills
+            else "\nand a running update loop (`~/.agnes/grok-bot-update.pid`).\n"
+        )
 
     return preamble + body + agent_notes + confirm
 
 
-def resolve_llms_txt(conn, *, server_url: str, instance_brand: str | None = None, agent: str | None = None) -> str:
+def resolve_llms_txt(
+    conn, *, server_url: str, instance_brand: str | None = None, agent: str | None = None, skills: bool = False
+) -> str:
     """Render the body served at `GET /llms.txt`: the admin override from
     `resolve_prompt("install", conn)` when one is configured, else the
     default — see `render_llms_txt` for the structure."""
@@ -1017,5 +1184,9 @@ def resolve_llms_txt(conn, *, server_url: str, instance_brand: str | None = None
 
     override_content, _mode = resolve_prompt("install", conn)
     return render_llms_txt(
-        server_url=server_url, instance_brand=instance_brand, override_content=override_content, agent=agent
+        server_url=server_url,
+        instance_brand=instance_brand,
+        override_content=override_content,
+        agent=agent,
+        skills=skills,
     )

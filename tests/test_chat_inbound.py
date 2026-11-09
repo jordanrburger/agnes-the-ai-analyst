@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from contextvars import ContextVar
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -34,6 +35,8 @@ from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination, reset_coordination_for_tests
 from tests._system_db import migrated_system_db
 from tests.chat_fakes import FakeHandle, _wait_until
+
+_GATEWAY_ID = ContextVar[str]("chat_test_gateway_id")
 
 
 @pytest.fixture(autouse=True)
@@ -128,7 +131,8 @@ def two_gateways(tmp_path: Path) -> tuple[ChatManager, ChatManager]:
 
 
 def _as_gateway(monkeypatch: pytest.MonkeyPatch, gateway_id: str) -> None:
-    monkeypatch.setattr(routing_mod, "this_gateway_id", lambda: gateway_id)
+    _GATEWAY_ID.set(gateway_id)
+    monkeypatch.setattr(routing_mod, "this_gateway_id", _GATEWAY_ID.get)
 
 
 # asyncio only holds a WEAK reference to a task from `create_task()` — per
@@ -549,6 +553,8 @@ class TestCrossGatewayRouting:
         inbound consumer executes its local kill (sandbox destroyed exactly
         once, by the owner; routing lease released), and the non-owner
         archives the row locally (idempotent)."""
+        import threading
+
         mgr_a, mgr_b = two_gateways
 
         async def _run():
@@ -557,13 +563,22 @@ class TestCrossGatewayRouting:
             live_a = mgr_a._live[chat_id]
 
             kills: list[int] = []
+            owner_stopped = threading.Event()
             orig_kill = handle_a.kill
 
             async def _counting_kill(**kw):
                 kills.append(1)
                 await orig_kill(**kw)
+                owner_stopped.set()
 
             handle_a.kill = _counting_kill
+            revoke = mgr_b._revoke_native_tickets
+
+            def revoke_after_owner_stops(chat_id):
+                assert owner_stopped.wait(5)
+                return revoke(chat_id)
+
+            monkeypatch.setattr(mgr_b, "_revoke_native_tickets", revoke_after_owner_stops)
 
             _as_gateway(monkeypatch, "gw-b")
             await mgr_b.kill(chat_id, reason="user_archive")

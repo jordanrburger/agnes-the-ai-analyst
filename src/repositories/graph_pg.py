@@ -3176,9 +3176,9 @@ class GraphPgRepository:
             lambda column: self._node_visible_sql(column, scope=scope),
             src_type,
             dst_type,
+            conn,
         )
-        params = {**page.params, "edge_type": edge_type, "limit_plus_one": limit + 1}
-        rows = conn.execute(sa.text(page.text), params).mappings().all()
+        rows = conn.execute(sa.text(page.text), {**page.params, "limit_plus_one": limit + 1}).mappings().all()
         return rows[:limit], len(rows) > limit
 
     def aggregate(self, scope: ReadScope, spec: graph_aggregate.AggregateSpec) -> Dict[str, Any]:

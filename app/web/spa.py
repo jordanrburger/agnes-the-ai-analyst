@@ -60,12 +60,15 @@ from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_
 from app.instance_config import (
     feature_enabled_with_legacy,
     get_admin_apps_status_marks_enabled,
+    get_agent_first_prompts_enabled,
     get_agent_profiles_enabled,
     get_agents_inbox_next_enabled,
     get_agnes_features_enabled,
     get_artifacts_apps_merged_enabled,
     get_contribute_skill_enabled,
     get_data_app_discuss_chat_enabled,
+    get_inline_agent_output_enabled,
+    get_simple_agents_list_enabled,
     get_instance_brand,
     get_instance_brand_short,
     get_instance_logo_svg,
@@ -73,12 +76,12 @@ from app.instance_config import (
     get_instance_support,
     get_instance_theme,
     get_knowledge_digests_ui_enabled,
+    get_knowledge_enabled,
     get_mcp_connector_ui_enabled,
     get_metric_governance_enabled,
     get_mutation_success_toast_enabled,
     get_named_browse_destinations_enabled,
     get_news_enabled,
-    get_knowledge_enabled,
     get_plugins_destination_enabled,
     get_privacy_policy_url,
     get_store_moderation_enabled,
@@ -278,6 +281,24 @@ def _issue_triage_enabled() -> bool:
     return triage_on()
 
 
+def _collaborative_sessions_available() -> bool:
+    from src.chat_channels.config import channels_enabled, collaborative_sessions_enabled
+
+    return get_agent_profiles_enabled() and channels_enabled() and collaborative_sessions_enabled()
+
+
+def _agent_handoff_chains_available() -> bool:
+    from src.agent_handoffs.settings import chains_enabled
+
+    return get_agent_profiles_enabled() and chains_enabled()
+
+
+def _teams_bot_enabled() -> bool:
+    from services.teams_bot.config import teams_enabled
+
+    return teams_enabled()
+
+
 GUARDS: dict[str, Callable[[], bool]] = {
     "knowledge": lambda: get_knowledge_enabled(),
     "knowledge_decisions": lambda: get_knowledge_enabled() and company_decisions_available(),
@@ -306,10 +327,13 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "data_apps": data_apps_nav_enabled,
     "sharepoint": _sharepoint_available,
     "chat_channels": _chat_channels_available,
+    "collaborative_sessions": _collaborative_sessions_available,
+    "agent_handoff_chains": _agent_handoff_chains_available,
     "agent_workflows": workflows_available,
     "telemetry_health": _telemetry_health_enabled,
     "open_counts": _open_counts_enabled,
     "issue_triage": _issue_triage_enabled,
+    "teams_bot": _teams_bot_enabled,
     "debug": _debug_enabled,
 }
 REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
@@ -318,6 +342,7 @@ REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
 }
 NOT_FOUND_GUARDS: Final = frozenset(
     {
+        "teams_bot",
         "knowledge",
         "knowledge_decisions",
         "agnes_features",
@@ -2089,6 +2114,14 @@ def build_bootstrap(
         "routes": [_route_entry(r, siblings or {}, layout=nav is not None) for r in routes],
         "flags": client_flags(request, raw_user),
     }
+    from app.chat.config import foundation_mcp_enabled
+    from app.chat.copilot_background_runs import enabled as background_runs_enabled
+    from app.chat.copilot_policy import copilot_enabled
+    from app.chat.early_admission import enabled as early_admission_enabled
+    from app.switches import switch_value
+
+    chat_config = getattr(request.app.state, "chat_config", None) if request is not None else None
+    copilot = copilot_enabled(chat_config)
     switches = {
         "plugins_destination": get_plugins_destination_enabled(),
         "knowledge": get_knowledge_enabled(),
@@ -2099,8 +2132,14 @@ def build_bootstrap(
         "named_browse_destinations": get_named_browse_destinations_enabled(),
         "unsaved_changes_guard": get_unsaved_changes_guard_enabled(),
         "mutation_success_toast": get_mutation_success_toast_enabled(),
+        "copilot_conversation_prewarm": (copilot and early_admission_enabled(chat_config) and foundation_mcp_enabled()),
+        "copilot_conversation_background_runs": copilot and background_runs_enabled(chat_config),
         "admin_apps_status_marks": get_admin_apps_status_marks_enabled(),
         "watch_channel_edit": get_watch_channel_edit_enabled(),
+        "inline_agent_output": get_inline_agent_output_enabled(),
+        "agent_first_prompts": get_agent_first_prompts_enabled(),
+        "simple_agents_list": get_simple_agents_list_enabled(),
+        "mcp_display_names": bool(switch_value("mcp_display_names")),
     }
     if any(switches.values()):
         bootstrap["switches"] = switches

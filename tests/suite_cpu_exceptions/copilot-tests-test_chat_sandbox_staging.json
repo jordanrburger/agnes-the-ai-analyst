@@ -1,0 +1,4 @@
+{
+  "file": "tests/test_chat_sandbox_staging.py",
+  "exception": "security"
+}

@@ -6,6 +6,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -19,8 +20,28 @@ EXIT_DIFFERENT = 1
 EXIT_USAGE = 2
 
 VERSION_PATH = "/api/version"
+SETTINGS_PATH = "/api/admin/server-config/settings"
+UNCOMPARED_SETTING_KINDS = frozenset({"secret", "readonly"})
 IGNORED_KEYS = frozenset({"build_tag", "version"})
 NEVER_HASHED_LEAVES = frozenset({"project_id"})
+PER_INSTANCE_PATHS = (
+    "data_apps.object_store.bucket",
+    "data_apps.object_store.prefix",
+    "data_apps.object_store.root",
+    "data_apps.object_store.endpoint_url",
+    "data_apps.object_store.region",
+    "artifacts.object_store.endpoint_url",
+    "artifacts.object_store.region",
+    "artifacts.usage_telemetry.endpoint",
+    "chat.kai_agent_url",
+    "ai.base_url",
+    "wallet.discovery_url",
+    "mcp.oauth_redirect_uri_allowlist",
+    "instance.privacy_policy_url",
+    "instance.favicon",
+)
+PER_INSTANCE_PATTERN = re.compile(r"^ai\.providers\.[^.\[]+\.base_url$")
+CREDENTIAL_URL = re.compile(r"://[^/@\s]+@")
 
 
 def _load_apply_profile() -> ModuleType:
@@ -57,18 +78,87 @@ def _secret_shaped(path: str, value: Any, patterns: Sequence[str]) -> bool:
 
 
 def config_leaves(profile: Any, snapshot: Any) -> dict[str, str]:
-    touched = {entry.path[0] for entry in profile.switches} | {entry.path[0] for entry in profile.settings}
+    touched = touched_sections(profile)
     leaves: dict[str, str] = {}
     for section in sorted(touched):
         effective = _flatten({section: _mapping(snapshot.merged.get(section))})
         effective.update(_flatten({section: _mapping(snapshot.overlay.get(section))}))
         for path, value in effective.items():
-            if path.rsplit(".", 1)[-1] in NEVER_HASHED_LEAVES:
+            if path.rsplit(".", 1)[-1] in NEVER_HASHED_LEAVES or _per_instance(path):
                 continue
-            if _secret_shaped(path, value, snapshot.secret_patterns) or path in snapshot.omitted:
+            if _secret_shaped(path, value, snapshot.secret_patterns) or _holds_credential_url(value):
+                continue
+            if any(_under(omitted, (path,)) for omitted in snapshot.omitted):
                 continue
             leaves[path] = _digest(value)
     return leaves
+
+
+def touched_sections(profile: Any) -> set[str]:
+    return (
+        {entry.path[0] for entry in profile.switches}
+        | {entry.path[0] for entry in profile.settings}
+        | set(profile.fingerprint_sections)
+    )
+
+
+def _under(path: str, prefixes: Sequence[str]) -> bool:
+    return any(path == prefix or path.startswith((prefix + ".", prefix + "[")) for prefix in prefixes)
+
+
+def _holds_credential_url(value: Any) -> bool:
+    if isinstance(value, str):
+        return bool(CREDENTIAL_URL.search(value))
+    if isinstance(value, dict):
+        return any(_holds_credential_url(v) for v in value.values())
+    if isinstance(value, list):
+        return any(_holds_credential_url(v) for v in value)
+    return False
+
+
+def setting_values(
+    client: httpx.Client, sections: set[str], patterns: Sequence[str], omitted: frozenset[str]
+) -> dict[str, dict[str, Any]]:
+    try:
+        response = client.get(SETTINGS_PATH)
+        body = response.json() if response.status_code == 200 else None
+    except (httpx.HTTPError, ValueError) as exc:
+        raise ap.InstanceError(f"GET {SETTINGS_PATH} failed: {type(exc).__name__}") from exc
+    rows = body.get("settings") if isinstance(body, dict) else None
+    if not isinstance(rows, list):
+        raise ap.InstanceError(f"GET {SETTINGS_PATH} did not return a settings list")
+    values: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        if not isinstance(row, dict) or row.get("section") not in sections:
+            continue
+        key = str(row.get("key", ""))
+        if not key or row.get("kind") in UNCOMPARED_SETTING_KINDS or row.get("secret_set") is not None:
+            continue
+        if key.rsplit(".", 1)[-1] in NEVER_HASHED_LEAVES or _secret_shaped(key, row.get("value"), patterns):
+            continue
+        if _per_instance(key) or any(_under(path, (key,)) for path in omitted):
+            continue
+        if _holds_credential_url(row.get("value")):
+            continue
+        value = _without_never_hashed(row.get("value"), key)
+        values[key] = {"value": _digest(value), "configured": row.get("source") != "default"}
+    return values
+
+
+def _per_instance(path: str) -> bool:
+    return _under(path, PER_INSTANCE_PATHS) or bool(PER_INSTANCE_PATTERN.match(path))
+
+
+def _without_never_hashed(value: Any, path: str) -> Any:
+    if isinstance(value, dict):
+        return {
+            k: _without_never_hashed(v, f"{path}.{k}")
+            for k, v in value.items()
+            if str(k) not in NEVER_HASHED_LEAVES and not _per_instance(f"{path}.{k}")
+        }
+    if isinstance(value, list):
+        return [_without_never_hashed(v, f"{path}[{i}]") for i, v in enumerate(value)]
+    return value
 
 
 def _merged_value(snapshot: Any, dotted_path: str) -> str:
@@ -98,6 +188,21 @@ def build_fingerprint(profile: Any, client: httpx.Client) -> dict[str, Any]:
         "chat_provider": _merged_value(snapshot, "chat.provider"),
         "engine": _merged_value(snapshot, "chat.llm.provider"),
         "leaves": leaves,
+        "switches": switch_states(snapshot),
+        "settings": setting_values(client, touched_sections(profile), snapshot.secret_patterns, snapshot.omitted),
+    }
+
+
+DEFAULT_SWITCH_SOURCES = frozenset({"default", "preset"})
+
+
+def switch_states(snapshot: Any) -> dict[str, dict[str, Any]]:
+    return {
+        name: {
+            "value": row["value_label"] if row.get("value_label") is not None else row.get("effective"),
+            "pinned": row.get("editable") is not True or row.get("source") not in DEFAULT_SWITCH_SOURCES,
+        }
+        for name, row in sorted(snapshot.flags.items())
     }
 
 
@@ -118,15 +223,33 @@ def _excluded(path: str, unknown: Sequence[str]) -> bool:
 def differing_keys(a: Mapping[str, Any], b: Mapping[str, Any]) -> list[str]:
     unknown = sorted(set(_unknown(a)) | set(_unknown(b)))
     differing: list[str] = []
-    for key in sorted((set(a) | set(b)) - IGNORED_KEYS - {"profile", "leaves", "config_sha256"}):
+    for key in sorted(
+        (set(a) | set(b)) - IGNORED_KEYS - {"profile", "leaves", "config_sha256", "switches", "settings"}
+    ):
         if a.get(key) != b.get(key):
             differing.append(key)
     profile_a = _mapping(a.get("profile"))
     profile_b = _mapping(b.get("profile"))
     if profile_a.get("in_sync") != profile_b.get("in_sync"):
         differing.append("profile.in_sync")
+    switches_a = _mapping(a.get("switches"))
+    switches_b = _mapping(b.get("switches"))
+    for name in sorted(set(switches_a) & set(switches_b)):
+        state_a, state_b = _mapping(switches_a[name]), _mapping(switches_b[name])
+        if not (state_a.get("pinned") or state_b.get("pinned")):
+            continue
+        if state_a.get("value") != state_b.get("value"):
+            differing.append(f"switch.{name}")
+    settings_a = _mapping(a.get("settings"))
+    settings_b = _mapping(b.get("settings"))
     leaves_a = _mapping(a.get("leaves"))
     leaves_b = _mapping(b.get("leaves"))
+    for key in sorted(set(settings_a) & set(settings_b)):
+        state_a, state_b = _mapping(settings_a[key]), _mapping(settings_b[key])
+        if _excluded(key, unknown) or not (state_a.get("configured") or state_b.get("configured")):
+            continue
+        if state_a.get("value") != state_b.get("value"):
+            differing.append(f"setting.{key}")
     for path in sorted(set(leaves_a) | set(leaves_b)):
         if _excluded(path, unknown):
             continue
