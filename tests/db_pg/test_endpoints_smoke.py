@@ -377,6 +377,11 @@ class TestTeamsMessagesSmoke:
             return True
 
         monkeypatch.setattr(sender, "send_text", capture)
+
+        async def member_name(service_url, conversation_id, member_id):
+            return "Dana Teams" if member_id == "29:1" else ""
+
+        monkeypatch.setattr(sender, "member_name", member_name)
         signed = {"Authorization": f"Bearer {self._token(key, 'k1', self.SERVICE_URL)}"}
         moved = {"Authorization": f"Bearer {self._token(key, 'k1', 'https://smba.trafficmanager.net/amer/')}"}
         assert c.post(path, json=self._activity(), headers=moved).status_code == 401
@@ -396,7 +401,12 @@ class TestTeamsMessagesSmoke:
         try:
             password = c.put("/api/admin/teams-secrets/app_password", json={"value": "p" * 40}, headers=admin)
             assert password.status_code == 200
-            accepted = c.post(path, json=self._activity(), headers=signed)
+            installed = self._activity() | {
+                "type": "conversationUpdate",
+                "from": {"id": "29:1", "aadObjectId": "aad-7"},
+                "membersAdded": [{"id": "28:bot"}],
+            }
+            accepted = c.post(path, json=installed, headers=signed)
             assert accepted.status_code == 202 and accepted.json() == {"ok": True}
             self._linked_after_redeem(c, path, signed, scheduled, sent, seeded_app_both)
         finally:
