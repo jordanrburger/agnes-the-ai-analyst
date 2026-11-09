@@ -113,12 +113,6 @@ def _chunks(text: str, limit: int) -> list[str]:
     current: list[str] = []
     size = 0
     for line in text.split("\n"):
-        while len(line) > limit:
-            if current:
-                out.append("\n".join(current))
-                current, size = [], 0
-            out.append(line[:limit])
-            line = line[limit:]
         if current and size + len(line) + 1 > limit:
             out.append("\n".join(current))
             current, size = [], 0
@@ -245,7 +239,7 @@ def _piece(element: Element, image: str | None) -> list[dict[str, Any]]:
     if isinstance(element, Heading):
         return [_text_block(plain_cell(element.text, 300), weight="Bolder", size="Medium")]
     if isinstance(element, Text):
-        return [_text_block(chunk) for chunk in _chunks(teams_markdown(element.markdown), TEXT_BLOCK_MAX_CHARS)]
+        return [_text_block(teams_markdown(element.markdown))]
     if isinstance(element, Fields):
         facts = [{"title": plain_cell(label, 100), "value": teams_markdown(value)} for label, value in element.items]
         return [{"type": "FactSet", "facts": facts}]
