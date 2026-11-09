@@ -50,6 +50,7 @@ import { hrefFor, type SaSearch } from './search'
 import { fitModeLabel, runFacts } from './topics'
 import { pluralize } from '../../patterns/pluralize'
 import { formatNumber } from '../../patterns/numberFormat'
+import { sentenceWord } from '../../patterns/statusWords'
 
 const TAXONOMY_KEY = ['admin-session-analysis', 'taxonomy'] as const
 
@@ -963,7 +964,7 @@ function healthFacts(node: TaxonomyNode): Fact[] {
 function countFacts(counts: Record<string, number>): Fact[] {
   return Object.entries(counts)
     .filter(([, count]) => count > 0)
-    .map(([kind, count]) => ({ label: humanize(kind), value: fmtN(count) }))
+    .map(([kind, count]) => ({ label: sentenceWord(kind), value: fmtN(count) }))
 }
 
 function memoryFacts(node: TaxonomyNode): Fact[] {
@@ -971,25 +972,23 @@ function memoryFacts(node: TaxonomyNode): Fact[] {
   if (!health) return []
   return [
     ...countFacts(health.signals),
-    { label: 'Knowledge missing', value: fmtN(health.knowledge_missing) },
     {
       label: 'Reached by a memory item',
       value: rateText(health.attributed_conversations, health.conversations),
     },
-    ...impactFacts(node),
   ]
 }
 
-function impactFacts(node: TaxonomyNode): Fact[] {
+function memoryReachFacts(node: TaxonomyNode): Fact[] {
   const impact = node.impact
   if (!impact?.attributed) return []
   return [
     {
-      label: 'Impact: success with a memory item',
+      label: 'With a memory item',
       value: rateText(impact.attributed_succeeded, impact.attributed),
     },
     {
-      label: 'Success without one, same Topics',
+      label: 'Without one, same Topics',
       value: rateText(impact.unattributed_succeeded, impact.unattributed),
     },
   ]
@@ -1261,6 +1260,14 @@ export function NodePanel({
               description={`Memory signals the conversations here raised in the last ${days} days, by kind.`}
             >
               <FactList layout="columns" facts={memoryFacts(node)} />
+            </SidePanelSection>
+          )}
+          {memoryReachFacts(node).length > 0 && (
+            <SidePanelSection
+              title="Success with and without a memory item"
+              description="Not a measure of effect. Who a memory item reaches isn't random, so these groups can differ in other ways, and an item reaching a conversation doesn't mean it was used."
+            >
+              <FactList layout="columns" facts={memoryReachFacts(node)} />
             </SidePanelSection>
           )}
           <NodeChildren index={index} node={node} onOpen={onOpen} />
