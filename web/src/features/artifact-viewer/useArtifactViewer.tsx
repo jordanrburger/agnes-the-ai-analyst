@@ -399,7 +399,7 @@ export function useArtifactViewer(
   const manage = at(viewer?.level, 'manage')
   const hides = readerHides(data, viewer?.level)
   const pageList = useQuery({
-    queryKey: [...DETAIL_KEYS.context(id), 'comment-pages'],
+    queryKey: ['artifact-viewer', id, 'comment-pages'],
     queryFn: () => artifactDetailApi(api).pages(id),
     enabled: enabled && !!spaceContext.data?.has_pages,
     staleTime: 60_000,
@@ -417,6 +417,14 @@ export function useArtifactViewer(
     api,
     id: enabled ? id : '',
     pages: pageTitles,
+    onOpenPage: data?.url
+      ? (pageId: string) =>
+          window.open(
+            `${String(data.url).replace(/\/+$/, '')}/pages/${encodeURIComponent(pageId)}`,
+            '_blank',
+            'noopener,noreferrer',
+          )
+      : undefined,
     manage,
     versions: (versions.data ?? []).map((v) => v.number).sort((a, b) => b - a),
     head,
@@ -676,8 +684,8 @@ export function useArtifactViewer(
               }
           : undefined,
         settings: () => setSettings(at(a.viewer?.level, 'manage') ? 'pd-sheet' : 'pd-details'),
-        space: spaceContext.data?.knowledge_spaces_enabled
-          ? { isSpace: spaceContext.data.is_space, open: () => setSettings('pd-space') }
+        space: spacesOn
+          ? { isSpace: !!spaceContext.data?.is_space, open: () => setSettings('pd-space') }
           : undefined,
         copy,
         watch: () => setWatching(true),

@@ -106,6 +106,7 @@ export interface CommentsContext {
   foldUrl: string | null
   onShowVersion?: (n: number) => void
   onShowPassage?: (t: Thread) => void
+  onOpenPage?: (pageId: string) => void
   extraActions?: (t: Thread) => ReactNode
   emptyHint?: string
   pages?: Readonly<Record<string, string>>
@@ -382,7 +383,11 @@ function CommentRow({ t, ctx, state }: { t: Thread; ctx: CommentsContext; state:
         .join(' · ')}
       quote={quoteOf(t)}
       onShowQuote={
-        passage && !subPage && ctx.onShowPassage ? () => ctx.onShowPassage?.(t) : undefined
+        passage && subPage && t.page_id && ctx.onOpenPage
+          ? () => ctx.onOpenPage?.(t.page_id!)
+          : passage && !subPage && ctx.onShowPassage
+            ? () => ctx.onShowPassage?.(t)
+            : undefined
       }
       body={<ProseInline source={bodyOf(t)} />}
       replies={(t.replies ?? []).map((r) => ({
@@ -398,7 +403,7 @@ function CommentRow({ t, ctx, state }: { t: Thread; ctx: CommentsContext; state:
       active={isActive}
       onActivate={() => {
         state.setActive(t.id)
-        if (passage) ctx.onShowPassage?.(t)
+        if (passage && !subPage) ctx.onShowPassage?.(t)
       }}
       menu={items}
       composer={

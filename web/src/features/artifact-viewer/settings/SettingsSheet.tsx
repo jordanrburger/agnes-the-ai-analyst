@@ -1,5 +1,5 @@
 import { Button } from '@keboola/design'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../../api/client'
 import { SideNav, SidePanel, StateView } from '../../../patterns'
@@ -149,6 +149,7 @@ export function SettingsSheet({
   onShare: () => void
 }) {
   const path = { artifact_id: id }
+  const queryClient = useQueryClient()
   const agentProfiles =
     useRouteContext({ from: '__root__' }).bootstrap.flags?.guards.agent_profiles !== false
   const artifact = useQuery({
@@ -249,7 +250,14 @@ export function SettingsSheet({
           )}
           {editable && ctx && (
             <div id="sheet-pd-settings">
-              <LifecycleSection api={api} id={id} a={a} ctx={ctx} owner={owner} />
+              <LifecycleSection
+                api={api}
+                id={id}
+                a={a}
+                ctx={ctx}
+                owner={owner}
+                lastValidDay={pageContext.data?.settings_redesign_enabled === true}
+              />
             </div>
           )}
         </>
@@ -405,7 +413,7 @@ export function SettingsSheet({
     if (manage)
       items.push({
         id: 'activity',
-        label: 'Activity',
+        label: 'Analytics',
         hint: a.readership_enabled ? 'Recording opens' : undefined,
         body: (
           <div id="sheet-pd-analytics">
@@ -415,6 +423,9 @@ export function SettingsSheet({
               recording={a.readership_enabled === true}
               visibility={a.visibility}
               publicUrl={a.url}
+              onChanged={() =>
+                void queryClient.invalidateQueries({ queryKey: ['artifact-viewer', id] })
+              }
             />
           </div>
         ),
@@ -422,7 +433,7 @@ export function SettingsSheet({
     if (!trashed || manage)
       items.push({
         id: 'automations',
-        label: 'Automations',
+        label: manage && (a.owner_user_id === me || !isAdmin) ? 'Webhooks' : 'Watching',
         hint: undefined,
         body: (
           <div id="sheet-pd-notifications">
@@ -436,13 +447,7 @@ export function SettingsSheet({
                 trashed={trashed}
               />
             ) : (
-              <NotificationsSection
-                api={api}
-                id={id}
-                title={a.title || 'Untitled artifact'}
-                manager={false}
-                trashed={trashed}
-              />
+              <NotificationsSection api={api} id={id} trashed={trashed} />
             )}
           </div>
         ),

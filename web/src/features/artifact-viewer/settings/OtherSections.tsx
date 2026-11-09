@@ -15,13 +15,9 @@ import {
 import { SettingGroup, SettingRow } from '../../../patterns/SettingRow'
 import { OwnerPicker, type OwnerChoice } from '../../owner-picker/OwnerPicker'
 import { toast } from '../../../patterns/toast'
-import { WebhookGuideDialog } from '../../artifacts-filters/WatchChannelDialog'
 import { agentLabel, digestLabel, surfaceLabel } from '../../artifacts-filters/watchChannelApi'
-import { artifactDetailApi } from '../../artifact-detail/api'
-import { WebhookForm } from '../../artifact-detail/WebhookForm'
 import { humanError } from '../../../api/errorMessages'
 
-type Webhook = components['schemas']['ArtifactWebhook']
 type Watch = components['schemas']['ArtifactWatch']
 
 function detailText(error: unknown, fallback: string): string {
@@ -60,13 +56,10 @@ export function watchTarget(w: Watch): string | null {
 export function NotificationsSection({
   api,
   id,
-  manager,
   trashed,
 }: {
   api: ApiClient
   id: string
-  title: string
-  manager: boolean
   trashed: boolean
 }) {
   const queryClient = useQueryClient()
@@ -74,166 +67,81 @@ export function NotificationsSection({
   const key = ['artifact-viewer', id, 'notifications']
   const lists = useQuery({
     queryKey: key,
-    queryFn: async () => {
-      const [webhooks, watches] = await Promise.all([
-        manager
-          ? call<{ data?: Webhook[] }>(
-              api.GET('/api/artifacts/{artifact_id}/webhooks', { params: { path } } as never),
-              'Could not load webhooks',
-            )
-          : Promise.resolve({ data: [] as Webhook[] }),
-        call<{ data?: Watch[] }>(
+    queryFn: async () =>
+      (
+        await call<{ data?: Watch[] }>(
           api.GET('/api/artifacts/{artifact_id}/watches', { params: { path } } as never),
           'Could not load watches',
-        ),
-      ])
-      return { webhooks: webhooks.data ?? [], watches: watches.data ?? [] }
-    },
+        )
+      ).data ?? [],
   })
   const refresh = () => queryClient.invalidateQueries({ queryKey: key })
-  const client = artifactDetailApi(api)
-  const [guide, setGuide] = useState<{ secret: string; title: string } | null>(null)
-  const [removing, setRemoving] = useState<
-    { kind: 'webhook'; item: Webhook } | { kind: 'watch'; item: Watch } | null
-  >(null)
+  const [removing, setRemoving] = useState<Watch | null>(null)
   const test = useMutation({
-    mutationFn: async (target: { webhookId?: string; channelId?: string }) => {
-      const run = target.webhookId
-        ? api.POST('/api/artifacts/{artifact_id}/webhooks/{webhook_id}/test', {
-            params: { path: { ...path, webhook_id: target.webhookId } },
-            body: {},
-          } as never)
-        : api.POST('/api/me/artifact-watch-channels/{channel_id}/test', {
-            params: { path: { channel_id: target.channelId } },
-            body: {},
-          } as never)
-      return call<{
+    mutationFn: (channelId: string) =>
+      call<{
         ok?: boolean
         status_code?: number | null
         elapsed_ms?: number | null
         error?: string | null
-      }>(run, 'Test failed')
-    },
+      }>(
+        api.POST('/api/me/artifact-watch-channels/{channel_id}/test', {
+          params: { path: { channel_id: channelId } },
+          body: {},
+        } as never),
+        'Test failed',
+      ),
     onSuccess: (r) =>
       r.ok === false
-        ? toast.error(`Test failed — ${r.error ?? `HTTP ${r.status_code ?? '?'}`}`)
+        ? toast.error(`Test failed: ${r.error ?? `HTTP ${r.status_code ?? '?'}`}`)
         : toast.success(
-            `Test delivered${r.status_code ? ` — HTTP ${r.status_code}` : ''}${r.elapsed_ms ? ` in ${r.elapsed_ms} ms` : ''}`,
+            `Test delivered${r.status_code ? `, HTTP ${r.status_code}` : ''}${r.elapsed_ms ? ` in ${r.elapsed_ms} ms` : ''}`,
           ),
     onError: (e) => toast.error(humanError(e)),
   })
-  const [adding, setAdding] = useState(false)
-  const add = useMutation({
-    mutationFn: (change: { body: Parameters<typeof client.createWebhook>[1]; reset: () => void }) =>
-      client.createWebhook(id, change.body),
-    meta: { errorShownInline: true, success: { inPlace: true } },
-    onSuccess: (w, change) => {
-      change.reset()
-      setAdding(false)
-      setGuide({ secret: w.secret ?? '', title: 'Webhook created' })
-      void refresh()
-    },
-  })
   const remove = useMutation({
-    mutationFn: (r: NonNullable<typeof removing>) =>
-      r.kind === 'webhook'
-        ? call(
-            api.DELETE('/api/artifacts/{artifact_id}/webhooks/{webhook_id}', {
-              params: { path: { ...path, webhook_id: r.item.id } },
-            } as never),
-            'Could not remove it',
-          )
-        : call(
-            api.DELETE('/api/artifacts/{artifact_id}/watches/{watch_id}', {
-              params: { path: { ...path, watch_id: r.item.id } },
-            } as never),
-            'Could not remove it',
-          ),
-    onSuccess: (_r, r) => {
-      toast.success(r.kind === 'webhook' ? 'Webhook removed' : 'Stopped watching')
+    mutationFn: (w: Watch) =>
+      call(
+        api.DELETE('/api/artifacts/{artifact_id}/watches/{watch_id}', {
+          params: { path: { ...path, watch_id: w.id } },
+        } as never),
+        'Could not remove it',
+      ),
+    onSuccess: () => {
+      toast.success('Stopped watching')
       setRemoving(null)
       void refresh()
     },
     onError: (e) => toast.error(humanError(e)),
   })
-  const webhooks = lists.data?.webhooks ?? []
-  const watches = lists.data?.watches ?? []
+  const watches = lists.data ?? []
   return (
     <SidePanelSection
-      title={manager ? 'Notifications and webhooks' : 'Watch this artifact'}
-      description={
-        manager
-          ? 'Tell a system — or your own agent — when something happens to this artifact. Only you and the other managers see these.'
-          : 'Hear about new versions and comments. Only you see this.'
-      }
+      title="Watching"
+      description="Hear about new versions and comments. Only you see this."
     >
       {lists.isPending ? (
         <StateView state="loading" message="Loading…" />
       ) : lists.isError ? (
         <StateView
           state="failed"
-          message="Could not load notifications."
+          message="Could not load your watches."
           action={
             <Button variant="secondary" size="small" onClick={() => void lists.refetch()}>
               Try again
             </Button>
           }
         />
-      ) : webhooks.length + watches.length === 0 ? (
+      ) : watches.length === 0 ? (
         <StateView
           state="empty"
-          message={
-            manager
-              ? 'Nothing yet. Send changes to a URL below, or use Watch in the ⋯ menu.'
-              : 'You are not watching this artifact yet. Use Watch in the ⋯ menu.'
-          }
+          message="You are not watching this artifact yet. Use Watch in the title menu."
         />
       ) : (
         <div className="tw:flex tw:flex-col tw:gap-1">
-          {webhooks.map((w) => (
-            <ListRow
-              key={`w-${w.id}`}
-              interactive={false}
-              title={w.url ?? 'URL'}
-              sub={[
-                'URL',
-                eventWords(w.events),
-                w.auth_header_name ? `Auth header: ${w.auth_header_name}` : null,
-              ]
-                .filter(Boolean)
-                .join(' · ')}
-              note={
-                w.active === false
-                  ? 'Disabled'
-                  : w.failures
-                    ? `${w.failures} failed deliveries in a row`
-                    : undefined
-              }
-              noteTone={w.active === false ? 'warning' : 'danger'}
-              action={
-                <OverflowMenu
-                  label={`Actions for ${w.url ?? 'this webhook'}`}
-                  variant="invisible"
-                  items={[
-                    { label: 'Send test', onSelect: () => test.mutate({ webhookId: w.id }) },
-                    {
-                      label: 'How to verify',
-                      onSelect: () => setGuide({ secret: '', title: 'How to verify a delivery' }),
-                    },
-                    {
-                      label: 'Remove',
-                      danger: true,
-                      separator: true,
-                      onSelect: () => setRemoving({ kind: 'webhook', item: w }),
-                    },
-                  ]}
-                />
-              }
-            />
-          ))}
           {watches.map((w) => (
             <ListRow
-              key={`a-${w.id}`}
+              key={w.id}
               interactive={false}
               title={w.channel_name || (w.target_kind === 'agent' ? 'My agent' : 'My channel')}
               note={w.channel_active === false ? 'Paused' : undefined}
@@ -253,18 +161,13 @@ export function NotificationsSection({
                   variant="invisible"
                   items={[
                     ...(w.channel_id
-                      ? [
-                          {
-                            label: 'Send test',
-                            onSelect: () => test.mutate({ channelId: w.channel_id! }),
-                          },
-                        ]
+                      ? [{ label: 'Send test', onSelect: () => test.mutate(w.channel_id!) }]
                       : []),
                     {
-                      label: manager ? 'Remove' : 'Stop watching',
+                      label: 'Stop watching',
                       danger: true,
                       separator: true,
-                      onSelect: () => setRemoving({ kind: 'watch', item: w }),
+                      onSelect: () => setRemoving(w),
                     },
                   ]}
                 />
@@ -273,45 +176,16 @@ export function NotificationsSection({
           ))}
         </div>
       )}
-      {!trashed && manager && !adding && (
-        <div>
-          <Button variant="secondary" size="small" onClick={() => setAdding(true)}>
-            Add webhook
-          </Button>
-        </div>
-      )}
-      {!trashed && manager && adding && (
-        <SettingGroup title="Send to a URL">
-          <WebhookForm
-            busy={add.isPending}
-            error={add.error instanceof Error ? humanError(add.error) : null}
-            onTestUrl={(url, header) => client.testWebhookUrl(id, url, header)}
-            onAdd={(body, reset) => add.mutate({ body, reset })}
-          />
-          <div>
-            <Button variant="invisible" size="small" onClick={() => setAdding(false)}>
-              Cancel
-            </Button>
-          </div>
-        </SettingGroup>
-      )}
       {!trashed && (
         <AppLink href="/me/artifact-watches" className="tw:text-sm">
           All my watches
         </AppLink>
       )}
-      <WebhookGuideDialog
-        secret={guide?.secret ?? null}
-        title={guide?.title ?? ''}
-        onOpenChange={(open) => !open && setGuide(null)}
-      />
       {removing && (
         <ConfirmAction
           open
-          title={
-            removing.kind === 'webhook' ? 'Remove this webhook?' : 'Stop sending these changes?'
-          }
-          confirmLabel={removing.kind === 'webhook' ? 'Remove' : 'Stop'}
+          title="Stop sending these changes?"
+          confirmLabel="Stop"
           busy={remove.isPending}
           tone="danger"
           onCancel={() => setRemoving(null)}

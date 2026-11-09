@@ -1,3 +1,4 @@
+import { validUntilDate } from '../../artifact-detail/settings'
 import { Button } from '@keboola/design'
 import { useState } from 'react'
 import type { ApiClient } from '../../../api/client'
@@ -172,7 +173,8 @@ export function LifecycleSection({
   a,
   ctx,
   owner,
-}: SaveProps & { ctx: SettingsContext; owner: boolean }) {
+  lastValidDay = false,
+}: SaveProps & { ctx: SettingsContext; owner: boolean; lastValidDay?: boolean }) {
   const save = useArtifactSave(api, id)
   const enforced = a.expiry_reminder_enforced === true
   const status = a.status === 'final' ? 'final' : 'draft'
@@ -202,7 +204,13 @@ export function LifecycleSection({
             }
             type="date"
             disabled={status !== 'final'}
-            value={a.expires_at ? String(a.expires_at).slice(0, 10) : ''}
+            value={
+              lastValidDay
+                ? validUntilDate(a.expires_at)
+                : a.expires_at
+                  ? String(a.expires_at).slice(0, 10)
+                  : ''
+            }
             save={(next) => save({ status: 'final', expires_at: next || null })}
           />
           <TextRow

@@ -69,10 +69,16 @@ export function Banners(input: BannerInput) {
     items.push({
       id: 'validity',
       tone: 'warn',
-      title: input.validUntil.ended
-        ? 'Check this artifact before relying on it.'
-        : 'This artifact’s validity ends soon.',
-      detail: `Valid until ${shortDate(new Date(`${input.validUntil.date}T12:00:00`))}.`,
+      title: input.onReviewValidity
+        ? input.validUntil.ended
+          ? 'Check this artifact before relying on it.'
+          : 'This artifact’s validity ends soon.'
+        : input.validUntil.ended
+          ? 'This may be out of date.'
+          : 'This is due for review soon.',
+      detail: input.onReviewValidity
+        ? `Valid until ${shortDate(new Date(`${input.validUntil.date}T12:00:00`))}.`
+        : `Valid until ${shortDate(new Date(`${input.validUntil.date}T12:00:00`))}. Check with its owner before relying on it.`,
       action: input.onReviewValidity
         ? { label: 'Review validity', onClick: input.onReviewValidity }
         : undefined,

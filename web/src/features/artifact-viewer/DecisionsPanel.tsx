@@ -54,6 +54,8 @@ export interface DecisionsContext {
 
 const NONE = 'none'
 
+const WHOLE = 'whole'
+
 export const AI_OFF_REASON = 'No AI model is set up. Ask an admin to add one in the AI settings.'
 
 export function AiOff({ label }: { label: string }) {
@@ -203,7 +205,8 @@ function fromDecision(d: Decision): FormValues {
     rationale: d.rationale,
     supersedes_id: d.supersedes_id ?? '',
     source_thread_ids: d.source_threads.map((s) => s.id ?? '').filter(Boolean),
-    page_id: d.page_id && d.page_id !== 'home' ? d.page_id : '',
+    page_id:
+      d.page_id === null || d.page_id === undefined ? WHOLE : d.page_id === 'home' ? '' : d.page_id,
   }
 }
 
@@ -559,7 +562,16 @@ function DecisionForm({
         version_number: v.version_number ? Number(v.version_number) : null,
         supersedes_id: v.supersedes_id || null,
         source_thread_ids: v.source_thread_ids,
-        ...(pageChoices.length > 0 ? { page_id: v.page_id || null } : {}),
+        ...(pageChoices.length > 0
+          ? {
+              page_id:
+                v.page_id === WHOLE && !v.version_number
+                  ? null
+                  : v.page_id && v.page_id !== WHOLE
+                    ? v.page_id
+                    : 'home',
+            }
+          : {}),
       }
       return client.save(body, editing.id)
     },
@@ -687,8 +699,9 @@ function DecisionForm({
               items={[
                 { value: NONE, label: 'The home page' },
                 ...pageChoices.map(([pid, title]) => ({ value: pid, label: title })),
+                ...(v.version_number ? [] : [{ value: WHOLE, label: 'The whole artifact' }]),
               ]}
-              value={v.page_id || NONE}
+              value={v.page_id === WHOLE && v.version_number ? NONE : v.page_id || NONE}
               onValueChange={(page_id) => set({ page_id: page_id === NONE ? '' : page_id })}
             />
           </FormGroup>

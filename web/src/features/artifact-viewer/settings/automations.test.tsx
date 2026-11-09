@@ -57,19 +57,13 @@ function wrap(node: ReactNode) {
 }
 
 describe('Automations', () => {
-  it('offers the auth header, how to verify, and where an agent watch goes', async () => {
+  it('lists where a reader watch goes and lets them stop it', async () => {
     const user = userEvent.setup()
-    wrap(<NotificationsSection api={client()} id="p1" title="Q3" manager trashed={false} />)
-    expect(await screen.findByText('https://hooks.example/agnes')).toBeTruthy()
-    await user.click(screen.getByRole('button', { name: 'Add webhook' }))
-    expect(screen.getByLabelText('Auth header name (optional)')).toBeTruthy()
-    expect(screen.getByLabelText('Auth header value')).toBeTruthy()
-    expect(screen.getByText(/Artifact watcher → Agnes, hourly/)).toBeTruthy()
-    await user.click(
-      screen.getByRole('button', { name: 'Actions for https://hooks.example/agnes' }),
-    )
-    await user.click(await screen.findByRole('menuitem', { name: 'How to verify' }))
-    expect(await screen.findByText('How to verify a delivery')).toBeTruthy()
+    wrap(<NotificationsSection api={client()} id="p1" trashed={false} />)
+    expect(await screen.findByText(/Artifact watcher → Agnes, hourly/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Add webhook' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Actions for Artifact watcher' }))
+    expect(await screen.findByRole('menuitem', { name: 'Stop watching' })).toBeTruthy()
   })
 })
 
