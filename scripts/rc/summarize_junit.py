@@ -162,7 +162,7 @@ def load_known(path: Path | None) -> dict[str, KnownIssue]:
             raise InputError(f"{path}: entry {key!r} needs a string `issue` (`finding` in a list from before trackers)")
         if not isinstance(value.get("intermittent", False), bool):
             raise InputError(f"{path}: entry {key!r} takes `intermittent` as true or false")
-        if value.get("intermittent") is True and not _text(value.get("match")):
+        if value.get("intermittent") is True and not _text(value.get("match")).strip():
             raise InputError(f"{path}: entry {key!r} is `intermittent` and needs a `match`")
         if not finding:
             _check_tracked_entry(path, key, value)

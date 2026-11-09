@@ -67,7 +67,7 @@ def _known_issue(source: str, node_id: str, entry: object) -> KnownIssue:
         raise pytest.UsageError(f"{where} needs a one-line 'note' saying what fails")
     if not isinstance(entry.get("intermittent", False), bool):
         raise pytest.UsageError(f"{where}: 'intermittent' must be true or false")
-    if entry.get("intermittent") is True and pattern is None:
+    if entry.get("intermittent") is True and not (isinstance(pattern, str) and pattern.strip()):
         raise pytest.UsageError(f"{where}: an 'intermittent' entry needs a 'match', so another failure is not hidden")
     if pattern is None:
         return KnownIssue(issue, note)
