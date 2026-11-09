@@ -80,7 +80,15 @@ export function AnalyticsSection({
       {!enabled && (s?.total ?? 0) === 0 ? null : reads.isPending ? (
         <StateView state="loading" message="Loading who opened it…" />
       ) : reads.isError ? (
-        <StateView state="failed" message="Could not load who opened it." />
+        <StateView
+          state="failed"
+          message="Could not load who opened it."
+          action={
+            <Button variant="secondary" size="small" onClick={() => void reads.refetch()}>
+              Try again
+            </Button>
+          }
+        />
       ) : (
         <>
           <KpiTiles
@@ -221,7 +229,7 @@ export function NotificationsSection({
   const add = useMutation({
     mutationFn: (change: { body: Parameters<typeof client.createWebhook>[1]; reset: () => void }) =>
       client.createWebhook(id, change.body),
-    meta: { errorShownInline: true },
+    meta: { errorShownInline: true, success: { inPlace: true } },
     onSuccess: (w, change) => {
       change.reset()
       setAdding(false)
@@ -265,7 +273,15 @@ export function NotificationsSection({
       {lists.isPending ? (
         <StateView state="loading" message="Loading…" />
       ) : lists.isError ? (
-        <StateView state="failed" message="Could not load notifications." />
+        <StateView
+          state="failed"
+          message="Could not load notifications."
+          action={
+            <Button variant="secondary" size="small" onClick={() => void lists.refetch()}>
+              Try again
+            </Button>
+          }
+        />
       ) : webhooks.length + watches.length === 0 ? (
         <StateView
           state="empty"

@@ -303,6 +303,7 @@ export function DataSection({
         data={d}
         loading={data.isPending}
         failed={data.isError}
+        onRetry={() => void data.refetch()}
         savedMode={savedMode}
         refreshing={refresh.isPending}
         onRefresh={() => refresh.mutate()}
@@ -318,6 +319,7 @@ function DataStatus({
   data,
   loading,
   failed,
+  onRetry,
   savedMode,
   refreshing,
   onRefresh,
@@ -325,12 +327,24 @@ function DataStatus({
   data: DataResponse | undefined
   loading: boolean
   failed: boolean
+  onRetry: () => void
   savedMode: DataMode
   refreshing: boolean
   onRefresh: () => void
 }) {
   if (loading) return <StateView state="loading" message="Loading data…" />
-  if (failed || !data) return <StateView state="failed" message="Could not load data." />
+  if (failed || !data)
+    return (
+      <StateView
+        state="failed"
+        message="Could not load data."
+        action={
+          <Button variant="secondary" size="small" onClick={onRetry}>
+            Try again
+          </Button>
+        }
+      />
+    )
   const summary = dataSummary(data, savedMode)
   return (
     <>

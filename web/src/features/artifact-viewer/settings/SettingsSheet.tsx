@@ -1,3 +1,4 @@
+import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../../api/client'
@@ -366,7 +367,15 @@ export function SettingsSheet({
         body: (
           <div id="sheet-pd-data">
             {dataSettings.isError ? (
-              <StateView state="failed" message="Live data settings couldn’t be loaded." />
+              <StateView
+                state="failed"
+                message="Live data settings couldn’t be loaded."
+                action={
+                  <Button variant="secondary" size="small" onClick={() => void dataSettings.refetch()}>
+                    Try again
+                  </Button>
+                }
+              />
             ) : dataSettings.isPending ? (
               <StateView state="loading" message="Loading live data…" />
             ) : (
@@ -434,6 +443,11 @@ export function SettingsSheet({
         {artifact.isError ? (
           <StateView
             state="failed"
+            action={
+              <Button variant="secondary" size="small" onClick={() => void artifact.refetch()}>
+                Try again
+              </Button>
+            }
             message={`${manage ? 'Settings' : 'Details'} couldn’t be loaded.`}
           />
         ) : !ready || !a ? (

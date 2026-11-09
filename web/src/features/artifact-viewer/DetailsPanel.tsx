@@ -32,7 +32,7 @@ import {
 import { joinValues } from '../artifacts-filters/state'
 import type { ArtifactView, ViewerContext } from './api'
 import { AiOff } from './DecisionsPanel'
-import { humanError } from '../../api/errorMessages'
+import { humanError, placeErrors } from '../../api/errorMessages'
 import { pluralize } from '../../patterns/pluralize'
 
 interface LinkRow {
@@ -63,6 +63,9 @@ function problem(error: unknown, fallback: string): string {
     return String((detail as { message: unknown }).message)
   return fallback
 }
+
+
+const SUMMARY_FIELDS = { summary: [], keywords: [] } as const
 
 export interface DetailsContext {
   api: ApiClient
@@ -134,8 +137,12 @@ export function Summary({ ctx }: { ctx: DetailsContext }) {
       setEditing(false)
       void queryClient.invalidateQueries({ queryKey: ['artifact-viewer', a.id] })
     },
-    onError: (e) => toast.error(humanError(e)),
+    onError: (e) => {
+      const rest = placeErrors(e, SUMMARY_FIELDS).rest
+      if (rest) toast.error(rest)
+    },
   })
+  const server = placeErrors(save.error, SUMMARY_FIELDS)
   if (!a.head_summary && !(a.head_keywords?.length ?? 0) && !canEdit) return null
   return (
     <SidePanelSection
@@ -157,7 +164,7 @@ export function Summary({ ctx }: { ctx: DetailsContext }) {
     >
       {editing ? (
         <div className="tw:flex tw:flex-col tw:gap-2">
-          <FormGroup>
+          <FormGroup state={server.at('summary') ? 'error' : 'default'}>
             <Label htmlFor={summaryId}>Summary</Label>
             <Textarea
               id={summaryId}
@@ -167,8 +174,11 @@ export function Summary({ ctx }: { ctx: DetailsContext }) {
               value={text}
               onValueChange={setText}
             />
+            {server.at('summary') && (
+              <FormGroup.Error role="alert">{server.at('summary')}</FormGroup.Error>
+            )}
           </FormGroup>
-          <FormGroup>
+          <FormGroup state={server.at('keywords') ? 'error' : 'default'}>
             <Label htmlFor={keywordsId}>Tags</Label>
             <TextInput
               id={keywordsId}
@@ -180,6 +190,9 @@ export function Summary({ ctx }: { ctx: DetailsContext }) {
               Comma-separated, at most 20. Tags are public: everyone who can open it sees them and
               can filter Artifacts by them.
             </FormGroup.Help>
+            {server.at('keywords') && (
+              <FormGroup.Error role="alert">{server.at('keywords')}</FormGroup.Error>
+            )}
           </FormGroup>
           <div className="tw:flex tw:flex-wrap tw:gap-2">
             <Button size="small" disabled={save.isPending} onClick={() => save.mutate()}>
@@ -337,7 +350,15 @@ export function Related({ ctx }: { ctx: DetailsContext }) {
       {links.isPending ? (
         <StateView state="loading" message="Loading links…" />
       ) : links.isError ? (
-        <StateView state="failed" message="Could not load the links." />
+        <StateView
+          state="failed"
+          message="Could not load the links."
+          action={
+            <Button variant="secondary" size="small" onClick={() => void links.refetch()}>
+              Try again
+            </Button>
+          }
+        />
       ) : groups.every((g) => g.rows.length === 0) ? null : (
         <div className="tw:flex tw:flex-col tw:gap-3">
           {groups

@@ -1,5 +1,5 @@
 import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { useRouter } from '@tanstack/react-router'
+import { useRouter, useSearch } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import type { components } from '../../api/schema'
@@ -93,7 +93,14 @@ export function SpaceHome({
   onSettings?: () => void
 }) {
   const router = useRouter()
-  const [q, setQ] = useState('')
+  const urlSearch = useSearch({ strict: false }) as { q?: string }
+  const q = urlSearch.q ?? ''
+  const changeQuery = (next: string) =>
+    void router.navigate({
+      to: '.',
+      search: (prev: Record<string, unknown>) => ({ ...prev, q: next || undefined }),
+      replace: true,
+    } as never)
   const settled = useDebounced(q.trim(), 250)
   const index = useInfiniteQuery({
     queryKey: ['artifact-detail', id, 'space-home', settled],
@@ -124,7 +131,7 @@ export function SpaceHome({
                 : 'empty'
               : 'ready'
       }
-      search={{ value: q, onChange: setQ }}
+      search={{ value: q, onChange: changeQuery }}
       notice={
         pages.some((p) => p.partial) ? 'Some connected artifacts are unavailable.' : undefined
       }

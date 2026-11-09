@@ -4,6 +4,12 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import { EditorPage } from './EditorPage'
+
+async function openTitle(user = userEvent) {
+  await user.click(await screen.findByRole('button', { name: /document actions$/i }))
+  await user.click(await screen.findByRole('menuitem', { name: 'Rename' }))
+  return screen.findByLabelText('Title')
+}
 import { readPanel, resetPanels, writePanel } from './documentPages'
 
 vi.mock('@tanstack/react-router', () => ({
@@ -209,8 +215,10 @@ describe('a draft page whose context changes elsewhere', () => {
       'PUT /api/artifacts/working-copies/c1': () => json({ detail: 'down' }, 500),
     })
     open('c1')
-    const title = await screen.findByLabelText('Title')
-    await waitFor(() => expect((title as HTMLInputElement).disabled).toBe(false))
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /document actions$/i })).toBeTruthy(),
+    )
+    const title = await openTitle()
     await userEvent.type(title, 'x')
     await pressPublish()
     await waitFor(() => expect(calls.list).toContain('PUT /api/artifacts/working-copies/c1'))
@@ -249,9 +257,9 @@ describe('a draft page whose context changes elsewhere', () => {
     await waitFor(() => expect(assign).toHaveBeenCalledWith('/artifacts/edit/c1'))
     expect(editableAtNavigation).toBe('false')
     await waitFor(() => {
-      const bold = screen.getByRole('button', { name: 'Bold' })
+      const undo = screen.getByRole('button', { name: 'Undo' })
       expect(
-        (bold as HTMLButtonElement).disabled || bold.getAttribute('aria-disabled') === 'true',
+        (undo as HTMLButtonElement).disabled || undo.getAttribute('aria-disabled') === 'true',
       ).toBe(true)
     })
   })
@@ -359,17 +367,17 @@ describe('the side panel buttons of the top bar', () => {
         ),
       'GET /api/artifacts/art1/pages': () =>
         json({ detail: { error: 'artifact_knowledge_spaces_disabled', message: 'off' } }, 404),
-      'GET /api/artifacts/art1/comments': () => json({ comments: [] }),
+      'GET /api/artifacts/art1/comments': () => json({ data: [], may_comment: true }),
     })
     writePanel('art1', { open: false, tab: 'comments' })
     open('root1')
     const pages = await screen.findByRole('button', { name: /^Pages/ })
-    const comments = await screen.findByRole('button', { name: 'Show comments' })
+    const comments = await screen.findByRole('button', { name: /^Comments/ })
     expect(pages).toHaveAttribute('aria-pressed', 'false')
 
     await userEvent.click(comments)
     expect(readPanel('art1')).toEqual({ open: true, tab: 'comments' })
-    expect(screen.getByRole('button', { name: 'Hide comments' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: /^Comments/ })).toHaveAttribute(
       'aria-pressed',
       'true',
     )
@@ -378,15 +386,15 @@ describe('the side panel buttons of the top bar', () => {
     await userEvent.click(screen.getByRole('button', { name: /^Pages/ }))
     expect(readPanel('art1')).toEqual({ open: true, tab: 'pages' })
     expect(screen.getByRole('button', { name: /^Pages/ })).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByRole('button', { name: 'Show comments' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: /^Comments/ })).toHaveAttribute(
       'aria-pressed',
       'false',
     )
 
-    await userEvent.click(screen.getByRole('button', { name: 'Show comments' }))
+    await userEvent.click(screen.getByRole('button', { name: /^Comments/ }))
     expect(readPanel('art1')).toEqual({ open: true, tab: 'comments' })
 
-    await userEvent.click(screen.getByRole('button', { name: 'Hide comments' }))
+    await userEvent.click(screen.getByRole('button', { name: /^Comments/ }))
     expect(readPanel('art1')).toEqual({ open: false, tab: 'comments' })
   })
 
@@ -404,11 +412,11 @@ describe('the side panel buttons of the top bar', () => {
         ),
       'GET /api/artifacts/art1/pages': () =>
         json({ detail: { error: 'artifact_knowledge_spaces_disabled', message: 'off' } }, 404),
-      'GET /api/artifacts/art1/comments': () => json({ comments: [] }),
+      'GET /api/artifacts/art1/comments': () => json({ data: [], may_comment: true }),
     })
     writePanel('art1', { open: true, tab: 'pages' })
     open('root1')
-    const hide = await screen.findByRole('button', { name: 'Hide comments' })
+    const hide = await screen.findByRole('button', { name: /^Comments/ })
     expect(hide).toHaveAttribute('aria-pressed', 'true')
     await userEvent.click(hide)
     expect(readPanel('art1')?.open).toBe(false)

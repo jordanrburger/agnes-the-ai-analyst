@@ -56,7 +56,7 @@ describe('the publish dialog', () => {
   it('for a page offers a summary and keywords but no cover, and never reads the home comments', async () => {
     const { api, captureCover } = mount('p1')
     await screen.findByLabelText(/What changed/)
-    expect(screen.getByLabelText(/Keywords/)).toBeTruthy()
+    expect(screen.getByLabelText(/Tags/)).toBeTruthy()
     await waitFor(() => expect(api.baseVersion).toHaveBeenCalledWith('a1', 3, 'p1'))
     await userEvent.click(screen.getByRole('button', { name: 'Publish' }))
     await screen.findByText(/Version 4/)
@@ -77,7 +77,7 @@ describe('the publish dialog', () => {
   it('for the home page keeps the summary, keywords and open comments', async () => {
     const { api } = mount(null)
     await screen.findByLabelText(/What changed/)
-    expect(screen.getByLabelText(/Keywords/)).toBeTruthy()
+    expect(screen.getByLabelText(/Tags/)).toBeTruthy()
     await waitFor(() => expect(api.openComments).toHaveBeenCalledWith('a1'))
     await waitFor(() => expect(api.baseVersion).toHaveBeenCalledWith('a1', 3, null))
   })

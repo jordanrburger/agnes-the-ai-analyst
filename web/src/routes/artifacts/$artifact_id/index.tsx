@@ -7,7 +7,7 @@ import {
   type ArtifactDetailSearch,
   type ArtifactPage,
 } from '../../../features/artifact-detail/useArtifactDetailPage'
-import { useArtifactViewer } from '../../../features/artifact-viewer/useArtifactViewer'
+import { ViewerFailed, useArtifactViewer } from '../../../features/artifact-viewer/useArtifactViewer'
 import { searchFlag } from '../../../searchParams'
 
 export const Route = createFileRoute('/artifacts/$artifact_id/')({
@@ -35,6 +35,7 @@ export const Route = createFileRoute('/artifacts/$artifact_id/')({
       ? { page: raw.page }
       : {}),
     ...(typeof raw.return === 'string' ? { return: raw.return } : {}),
+    ...(typeof raw.q === 'string' && raw.q.trim() ? { q: raw.q.slice(0, 200) } : {}),
     ...(searchFlag(raw.edit) ? { edit: true } : {}),
   }),
   remountDeps: ({ params }) => params.artifact_id,
@@ -64,7 +65,7 @@ function ArtifactRoute() {
         bar={bootstrap.framed ? (entity) => ({ ...page.bar(entity), back: undefined }) : page.bar}
         loading="Loading artifact…"
         failed={
-          <StateView size="page" state="failed" message="This artifact couldn’t be loaded." />
+          <ViewerFailed />
         }
         notFound={
           <StateView size="page" state="not_found" message="This artifact no longer exists." />

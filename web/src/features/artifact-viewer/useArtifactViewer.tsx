@@ -301,7 +301,7 @@ export function useArtifactViewer(
   const router = useRouter()
   const openEditor = useMutation({
     mutationFn: client.openEditor,
-    meta: { errorShownInline: true },
+    meta: { errorShownInline: true, success: { inPlace: true } },
     onSuccess: (copy) =>
       void router.navigate({
         to: '/artifacts/edit/$working_copy_id',
@@ -882,4 +882,19 @@ export function useArtifactViewer(
   ) : null
 
   return { page, overlays }
+}
+
+export function ViewerFailed() {
+  return (
+    <StateView
+      size="page"
+      state="failed"
+      message="This artifact couldn’t be loaded."
+      action={
+        <Button variant="secondary" onClick={() => window.location.reload()}>
+          Try again
+        </Button>
+      }
+    />
+  )
 }

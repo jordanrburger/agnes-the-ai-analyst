@@ -15,6 +15,7 @@ import {
   useNarrow,
   type OverflowMenuItem,
 } from '../../patterns'
+import { pluralWord } from '../../patterns/pluralize'
 import type { SaveStatus } from './autosave'
 import type { EditorMode } from './frontMatter'
 
@@ -255,9 +256,10 @@ export function TopBar({
             ? {
                 open: panel.open,
                 onToggle: panel.onToggle,
-                text: 'Pages',
+                text: panel.count
+                  ? `Pages, ${panel.count} draft ${pluralWord(panel.count, 'page')}`
+                  : 'Pages',
                 icon: <FileTextIcon aria-hidden size={16} />,
-                count: panel.count || undefined,
                 iconOnly: true,
               }
             : panel.kind === 'space'

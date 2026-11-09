@@ -95,6 +95,7 @@ export interface ArtifactDetailSearch {
   space_offset?: string
   space_limit?: string
   space_q?: string
+  q?: string
 }
 
 type Prompt = 'rename' | 'password' | null

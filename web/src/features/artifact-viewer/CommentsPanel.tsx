@@ -24,7 +24,7 @@ import {
 import { ProseInline } from '../../patterns/ProseView'
 import { toast } from '../../patterns/toast'
 import { VIEWER_KEYS } from './api'
-import { humanError } from '../../api/errorMessages'
+import { humanError, placeErrors } from '../../api/errorMessages'
 
 type Thread = components['schemas']['ArtifactCommentThread']
 type Comments = components['schemas']['ArtifactCommentsResponse']
@@ -185,7 +185,15 @@ export function CommentsBody({ ctx, state }: { ctx: CommentsContext; state: Comm
       {query.isPending ? (
         <StateView state="loading" message="Loading comments…" />
       ) : query.isError ? (
-        <StateView state="failed" message="Comments couldn’t be loaded." />
+        <StateView
+          state="failed"
+          message="Comments couldn’t be loaded."
+          action={
+            <Button variant="secondary" size="small" onClick={() => void query.refetch()}>
+              Try again
+            </Button>
+          }
+        />
       ) : data && data.data.length === 0 ? (
         <StateView
           state="empty"
@@ -499,6 +507,7 @@ export function CommentComposer({
       void state.refresh()
     },
   })
+  const server = placeErrors(post.error, { title: [], body: [] })
   if (trashed)
     return <StateView state="empty" message="It’s in the trash and takes no new comments." />
   if (state.query.data && !state.query.data.may_comment)
@@ -518,12 +527,15 @@ export function CommentComposer({
         </div>
       )}
       {expanded && !passage && (
-        <FormGroup>
+        <FormGroup state={server.at('title') ? 'error' : 'default'}>
           <Label htmlFor={titleId}>Title (optional)</Label>
           <TextInput id={titleId} value={title} onValueChange={setTitle} />
+          {server.at('title') && (
+            <FormGroup.Error role="alert">{server.at('title')}</FormGroup.Error>
+          )}
         </FormGroup>
       )}
-      <FormGroup>
+      <FormGroup state={server.at('body') ? 'error' : 'default'}>
         <Label htmlFor={bodyId} className="tw:sr-only">
           {label}
         </Label>
@@ -546,12 +558,9 @@ export function CommentComposer({
             Markdown works.
           </FormGroup.Help>
         )}
+        {server.at('body') && <FormGroup.Error role="alert">{server.at('body')}</FormGroup.Error>}
       </FormGroup>
-      {post.error && (
-        <Note tone="danger">
-          {post.error instanceof Error ? humanError(post.error) : 'The comment couldn’t be posted.'}
-        </Note>
-      )}
+      {server.rest && <Note tone="danger">{server.rest}</Note>}
       {expanded && (
         <div className="tw:flex tw:justify-end tw:gap-2">
           <Button

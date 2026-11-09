@@ -271,7 +271,15 @@ export function SpaceSettings({
   if (curation.isPending || members.isPending)
     return <StateView state="loading" message="Loading the space…" />
   if (curation.isError || !curation.data)
-    return <StateView state="failed" message="The space couldn’t be loaded." />
+    return <StateView
+      state="failed"
+      message="The space couldn’t be loaded."
+      action={
+        <Button variant="secondary" size="small" onClick={() => void curation.refetch()}>
+          Try again
+        </Button>
+      }
+    />
   const c = curation.data
   const count = order.length
   const items: ReorderItem[] = order.map((m) => {

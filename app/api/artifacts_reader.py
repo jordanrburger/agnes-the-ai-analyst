@@ -2446,9 +2446,7 @@ def _engagement_tail(
                 engagement.TOKEN_RATE_LIMIT, "artifact-engagement-token", _client_ip_key(request), ctx.share_id
             ):
                 return b""
-            token, config = engagement.mint_visit(
-                ctx.artifact, version_number=version_number, page_id=page_id, utm=utm
-            )
+            token, config = engagement.mint_visit(ctx.artifact, version_number=version_number, page_id=page_id, utm=utm)
         tag = pages.engagement_script_tag(
             ctx.share_id,
             token=token,
@@ -3939,9 +3937,7 @@ def _may_comment_now(ctx: ReaderContext) -> bool:
 def _open_comment_count(ctx: ReaderContext) -> int | None:
     try:
         return sum(
-            1
-            for thread in _visible_threads(ctx)
-            if thread.get("status") == "open" and thread.get("origin") != "form"
+            1 for thread in _visible_threads(ctx) if thread.get("status") == "open" and thread.get("origin") != "form"
         )
     except Exception:
         log.warning("open comment count failed for artifact %s", ctx.artifact_id, exc_info=True)

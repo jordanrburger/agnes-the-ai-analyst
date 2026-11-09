@@ -29,7 +29,7 @@ import {
 } from '../../patterns'
 import { ProseInline } from '../../patterns/ProseView'
 import { toast } from '../../patterns/toast'
-import { humanError } from '../../api/errorMessages'
+import { humanError, placeErrors } from '../../api/errorMessages'
 import { pluralize } from '../../patterns/pluralize'
 
 type Decision = components['schemas']['app__api__artifact_decisions__DecisionOut']
@@ -224,7 +224,7 @@ export function DecisionsBody({ ctx }: { ctx: DecisionsContext }) {
   })
   const suggest = useMutation({
     mutationFn: (n: number) => client.suggest(n),
-    meta: { errorShownInline: true },
+    meta: { errorShownInline: true, success: { inPlace: true } },
     onSuccess: (r) => setDrafts(r),
     onError: (e) => toast.error(humanError(e)),
   })
@@ -333,7 +333,15 @@ export function DecisionsBody({ ctx }: { ctx: DecisionsContext }) {
       {list.isPending ? (
         <StateView state="loading" message="Loading decisions…" />
       ) : list.isError ? (
-        <StateView state="failed" message="Decisions couldn’t be loaded." />
+        <StateView
+          state="failed"
+          message="Decisions couldn’t be loaded."
+          action={
+            <Button variant="secondary" size="small" onClick={() => void list.refetch()}>
+              Try again
+            </Button>
+          }
+        />
       ) : decisions.length === 0 ? (
         <StateView
           state="empty"
@@ -546,7 +554,13 @@ function DecisionForm({
       toast.success('Decision saved')
       onSaved()
     },
-    onError: (e) => setProblem(humanError(e)),
+  })
+  const server = placeErrors(save.error, {
+    title: [],
+    decided_by_name: [],
+    decided_at: [],
+    statement: [],
+    rationale: [],
   })
   const replaceable = decisions.filter(
     (d) =>
@@ -564,7 +578,7 @@ function DecisionForm({
       size="large"
       title={editing.id ? 'Edit decision' : 'Record a decision'}
       initialFocusId={ids.title}
-      error={problem}
+      error={problem ?? server.rest}
       onDismiss={save.isPending ? () => undefined : onClose}
       actions={
         <>
@@ -588,7 +602,7 @@ function DecisionForm({
       }
     >
       <div className="tw:flex tw:flex-col tw:gap-3">
-        <FormGroup>
+        <FormGroup state={server.at('title') ? 'error' : 'default'}>
           <Label htmlFor={ids.title}>Decision</Label>
           <TextInput
             id={ids.title}
@@ -597,6 +611,9 @@ function DecisionForm({
             value={v.title}
             onValueChange={(title) => set({ title })}
           />
+          {server.at('title') && (
+            <FormGroup.Error role="alert">{server.at('title')}</FormGroup.Error>
+          )}
         </FormGroup>
         <div className="tw:flex tw:flex-wrap tw:gap-3">
           <FormGroup>
@@ -608,7 +625,7 @@ function DecisionForm({
               onValueChange={(outcome) => set({ outcome: outcome as Outcome })}
             />
           </FormGroup>
-          <FormGroup>
+          <FormGroup state={server.at('decided_by_name') ? 'error' : 'default'}>
             <Label htmlFor={ids.by}>Decided by</Label>
             <TextInput
               id={ids.by}
@@ -617,8 +634,11 @@ function DecisionForm({
               value={v.decided_by_name}
               onValueChange={(decided_by_name) => set({ decided_by_name })}
             />
+            {server.at('decided_by_name') && (
+              <FormGroup.Error role="alert">{server.at('decided_by_name')}</FormGroup.Error>
+            )}
           </FormGroup>
-          <FormGroup>
+          <FormGroup state={server.at('decided_at') ? 'error' : 'default'}>
             <Label htmlFor={ids.on}>Decided on</Label>
             <TextInput
               id={ids.on}
@@ -626,6 +646,9 @@ function DecisionForm({
               value={v.decided_at}
               onValueChange={(decided_at) => set({ decided_at })}
             />
+            {server.at('decided_at') && (
+              <FormGroup.Error role="alert">{server.at('decided_at')}</FormGroup.Error>
+            )}
           </FormGroup>
           <FormGroup>
             <Label htmlFor={ids.version}>Version</Label>
@@ -642,7 +665,7 @@ function DecisionForm({
             />
           </FormGroup>
         </div>
-        <FormGroup>
+        <FormGroup state={server.at('statement') ? 'error' : 'default'}>
           <Label htmlFor={ids.statement}>Statement</Label>
           <Textarea
             id={ids.statement}
@@ -652,8 +675,11 @@ function DecisionForm({
             value={v.statement}
             onValueChange={(statement) => set({ statement })}
           />
+          {server.at('statement') && (
+            <FormGroup.Error role="alert">{server.at('statement')}</FormGroup.Error>
+          )}
         </FormGroup>
-        <FormGroup>
+        <FormGroup state={server.at('rationale') ? 'error' : 'default'}>
           <Label htmlFor={ids.rationale}>Rationale</Label>
           <Textarea
             id={ids.rationale}
@@ -663,6 +689,9 @@ function DecisionForm({
             value={v.rationale}
             onValueChange={(rationale) => set({ rationale })}
           />
+          {server.at('rationale') && (
+            <FormGroup.Error role="alert">{server.at('rationale')}</FormGroup.Error>
+          )}
         </FormGroup>
         <FormGroup>
           <Label htmlFor={ids.replaces}>Replaces</Label>
@@ -684,6 +713,11 @@ function DecisionForm({
           ) : threads.isError ? (
             <StateView
               state="failed"
+              action={
+                <Button variant="secondary" size="small" onClick={() => void threads.refetch()}>
+                  Try again
+                </Button>
+              }
               message="Comments couldn’t be loaded, so none can be picked."
             />
           ) : shown.length === 0 ? (

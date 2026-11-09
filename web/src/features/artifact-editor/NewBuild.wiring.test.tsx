@@ -3,6 +3,12 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
+
+async function openTitle(user = userEvent) {
+  await user.click(await screen.findByRole('button', { name: /document actions$/i }))
+  await user.click(await screen.findByRole('menuitem', { name: 'Rename' }))
+  return screen.findByLabelText('Title')
+}
 import { EditorPage } from './EditorPage'
 
 vi.mock('@tanstack/react-router', () => ({
@@ -88,7 +94,7 @@ describe('the editor after the server was updated', () => {
         <EditorPage client={client} workingCopyId="wc1" userId="u1" />
       </QueryClientProvider>,
     )
-    const title = await screen.findByLabelText('Title')
+    const title = await openTitle()
     await waitFor(() => expect((title as HTMLInputElement).disabled).toBe(false))
     await userEvent.type(title, 'x')
   }
@@ -150,6 +156,10 @@ describe('the editor after the server was updated', () => {
     )
     await advance(300)
     await advance(300)
+    fireEvent.keyDown(screen.getByRole('button', { name: /document actions$/i }), { key: 'Enter' })
+    await advance(50)
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }))
+    await advance(50)
     fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Docx' } })
     await advance(1_600)
     await advance(1_100)

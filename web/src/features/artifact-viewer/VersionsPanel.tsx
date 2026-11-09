@@ -454,7 +454,15 @@ export function CompareView({
           {texts.isPending ? (
             <StateView state="loading" message="Loading the two versions…" />
           ) : texts.isError ? (
-            <StateView state="failed" message="These versions couldn’t be read." />
+            <StateView
+              state="failed"
+              message="These versions couldn’t be read."
+              action={
+                <Button variant="secondary" size="small" onClick={() => void texts.refetch()}>
+                  Try again
+                </Button>
+              }
+            />
           ) : (
             <CodeBlock
               label={[
