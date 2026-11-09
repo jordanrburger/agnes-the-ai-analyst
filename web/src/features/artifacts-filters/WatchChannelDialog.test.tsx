@@ -49,7 +49,7 @@ function channelsResponse(
   return json({ data, default_channel_id: defaultId, manager_events: managerEvents, ...SURFACES })
 }
 
-function mount(overrides: Record<string, Handler> = {}, canManage = false) {
+function mount(overrides: Record<string, Handler> = {}, canManage = false, quick = false) {
   handlers.set('GET /api/me/artifact-watch-channels', () => channelsResponse())
   handlers.set('GET /api/v1/agents', () => json({ data: [], has_more: false }))
   handlers.set('GET /api/artifacts/a1/watches', () => json({ data: [] }))
@@ -80,6 +80,7 @@ function mount(overrides: Record<string, Handler> = {}, canManage = false) {
         artifact={{ id: 'a1', title: 'Quarterly review' }}
         agentProfiles
         canManage={canManage}
+        quick={quick}
         onWatched={onWatched}
       />
     </QueryClientProvider>,
@@ -321,5 +322,34 @@ describe('WatchChannelDialog', () => {
         'url',
       ),
     )
+  })
+
+  it('asks one question in the short form and makes the channel the default', async () => {
+    const user = userEvent.setup()
+    handlers.set('PATCH /api/me/artifact-watch-channels/ch-1', () => json({ ...EXISTING, is_default: true }))
+    const { onWatched } = mount(
+      { 'GET /api/me/artifact-watch-channels': () => channelsResponse([EXISTING]) },
+      false,
+      true,
+    )
+    expect(await screen.findByText('Tell me when this changes?')).toBeTruthy()
+    expect(await screen.findByText(/New versions and comments go to “Ops hook”/)).toBeTruthy()
+    expect(screen.queryByRole('checkbox', { name: /New comment/ })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Watch' }))
+    await waitFor(() =>
+      expect(onWatched).toHaveBeenCalledWith('ch-1', true, ['version', 'comment'], 'url'),
+    )
+    expect(sent('POST', '/api/artifacts/a1/watches')[0]?.body).toEqual({
+      channel: 'ch-1',
+      events: ['version', 'comment'],
+    })
+  })
+
+  it('opens the full form under More options in the short form', async () => {
+    const user = userEvent.setup()
+    mount({ 'GET /api/me/artifact-watch-channels': () => channelsResponse([EXISTING]) }, false, true)
+    await user.click(await screen.findByRole('button', { name: 'More options' }))
+    expect(await screen.findByRole('checkbox', { name: /New comment/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Watch this artifact' })).toBeTruthy()
   })
 })

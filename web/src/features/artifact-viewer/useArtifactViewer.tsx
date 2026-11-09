@@ -870,6 +870,7 @@ export function useArtifactViewer(
       {watching && (
         <WatchChannelDialog
           open
+          quick
           onOpenChange={setWatching}
           client={api}
           agentProfiles={bootstrap.flags?.guards.agent_profiles !== false}

@@ -196,6 +196,7 @@ function isSlugTaken(error: unknown): boolean {
 }
 
 const artifactPath = (id: string) => ({ params: { path: { artifact_id: id } } as never })
+const channelPath = (id: string) => ({ params: { path: { channel_id: id } } })
 
 export function watchChannelApi(api: ApiClient) {
   return {
@@ -247,5 +248,50 @@ export function watchChannelApi(api: ApiClient) {
         })
       }
     },
+    makeDefault: async (channelId: string): Promise<void> => {
+      await unwrap(
+        api.PATCH('/api/me/artifact-watch-channels/{channel_id}', {
+          ...channelPath(channelId),
+          body: { is_default: true },
+        }),
+      )
+    },
+  }
+}
+
+export const QUICK_DIGEST = 15
+
+const BECOMES_DEFAULT = 'It also becomes your default for future watches.'
+
+export type QuickPlan =
+  | { kind: 'channel'; channelId: string; summary: string }
+  | { kind: 'new'; agentId: string | null; summary: string }
+  | { kind: 'none'; summary: string }
+
+export function quickPlan(
+  channels: WatchChannel[],
+  defaultId: string | null | undefined,
+  agents: WatcherAgent[],
+  agentsFailed: boolean,
+  taken: ReadonlySet<string> = new Set(),
+): QuickPlan {
+  const existing = channels.find((c) => c.id === initialChannel(channels, defaultId, taken))
+  const names = Object.fromEntries(agents.map((a) => [a.id, a.name]))
+  if (existing)
+    return {
+      kind: 'channel',
+      channelId: existing.id,
+      summary: `New versions and comments go to “${existing.name ?? 'your channel'}”: ${describeChannel(existing, names)}.${existing.id === defaultId ? '' : ` ${BECOMES_DEFAULT}`}`,
+    }
+  if (agentsFailed)
+    return {
+      kind: 'none',
+      summary: 'Agents can’t run on this instance, so pick a URL under More options.',
+    }
+  const agent = agents.find((a) => /^Artifact watcher( \d+)?$/.test(a.name))
+  return {
+    kind: 'new',
+    agentId: agent?.id ?? null,
+    summary: `${agent ? `Your agent “${agent.name}”` : 'A watcher agent Agnes sets up for you'} reads each new version and comment and leaves you a short note in your Inbox, ${digestLabel(QUICK_DIGEST)}. ${agent ? BECOMES_DEFAULT : 'Agnes creates this agent and makes it your default for future watches.'}`,
   }
 }

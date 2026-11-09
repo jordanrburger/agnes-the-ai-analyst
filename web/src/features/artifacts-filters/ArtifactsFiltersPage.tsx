@@ -2411,6 +2411,7 @@ export function ArtifactsFiltersPage({
             onOpenChange={setWatchDialogOpen}
             client={client}
             artifact={watchTarget}
+            quick={viewer}
             agentProfiles={agentProfiles}
             canManage={watchTarget.canManage}
             onWatched={(channelId, isDefault, events) => {
