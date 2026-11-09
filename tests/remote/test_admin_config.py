@@ -171,6 +171,7 @@ SWEEP: dict[str, SweptFlag] = {
     "store_review_gates": SweptFlag(("features", "store_review_gates")),
     "unsaved_changes_guard": SweptFlag(("features", "unsaved_changes_guard")),
     "mutation_success_toast": SweptFlag(("features", "mutation_success_toast")),
+    "new_version_notice": SweptFlag(("features", "new_version_notice")),
     "admin_apps_status_marks": SweptFlag(("features", "admin_apps_status_marks")),
     "better_search": SweptFlag(("features", "better_search")),
     "studio": SweptFlag(

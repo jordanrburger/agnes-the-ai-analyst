@@ -7,10 +7,11 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createApiClient } from './api/client'
 import { watchIdentity } from './api/identityChange'
+import { watchNewVersion } from './api/newVersion'
 import { watchSessionExpiry } from './api/sessionExpiry'
 import { readBootstrap } from './bootstrap'
 import { routeLinkClick } from './clientLinks'
-import { ToastHost } from './patterns/toast'
+import { ToastHost, toast } from './patterns/toast'
 import { createAppRouter } from './router'
 import './styles.css'
 
@@ -32,6 +33,13 @@ const bootstrap = readBootstrap()
 const api = createApiClient(bootstrap.csrf_token)
 if (bootstrap.client_navigation && bootstrap.user.id)
   watchSessionExpiry((href) => window.location.assign(href))
+if (bootstrap.switches?.new_version_notice && bootstrap.version)
+  watchNewVersion(bootstrap.version, () =>
+    toast.info(`${bootstrap.instance.brand} has been updated. Reload to use the new version.`, {
+      timeout: Number.POSITIVE_INFINITY,
+      action: { label: 'Reload', onClick: () => window.location.reload() },
+    }),
+  )
 const queryClient = createQueryClient()
 watchIdentity(queryClient)
 const router = createAppRouter(bootstrap, api)

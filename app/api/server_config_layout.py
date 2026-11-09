@@ -2809,6 +2809,15 @@ FIELDS: dict[str, _Field] = {
         "warmup) confirms with a short success message. Off by default.",
         "control": "toggle",
     },
+    "features.new_version_notice": {
+        "label": "Tell open tabs about a new version",
+        "area": "look",
+        "group": "Navigation & home",
+        "tier": "advanced",
+        "help": "A browser tab left open across an upgrade says a new version is live and offers Reload, "
+        "so nobody keeps working in the previous version. Off by default.",
+        "control": "toggle",
+    },
     "features.product_events_unfinished_turns": {
         "label": "Report chat answers that never finish",
         "area": "integrations",

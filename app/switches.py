@@ -1852,6 +1852,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="new_version_notice",
+        purpose="rollout",
+        issue=0,
+        introduced="2026-11-09",
+        config_keys=("features", "new_version_notice"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A browser tab left open across an upgrade says that a new version is live and offers "
+            "Reload, so it stops running the previous version against the new server. Off: the "
+            "tab keeps the version it loaded until the person reloads it."
+        ),
+    ),
+    Switch(
         name="admin_apps_status_marks",
         purpose="rollout",
         issue=6534,

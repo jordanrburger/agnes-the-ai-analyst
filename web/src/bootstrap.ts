@@ -176,6 +176,7 @@ export const BootstrapSchema = z.object({
     }),
   ),
   flags: FlagsSchema.optional(),
+  version: z.string().optional(),
   chat_return: z.object({ href: z.string(), label: z.string() }).optional(),
   artifacts: z
     .object({
@@ -250,6 +251,7 @@ export const BootstrapSchema = z.object({
       named_browse_destinations: z.boolean().optional(),
       unsaved_changes_guard: z.boolean().optional(),
       mutation_success_toast: z.boolean().optional(),
+      new_version_notice: z.boolean().optional(),
       copilot_conversation_prewarm: z.boolean().optional(),
       copilot_conversation_background_runs: z.boolean().optional(),
       admin_apps_status_marks: z.boolean().optional(),

@@ -79,6 +79,7 @@ from app.instance_config import (
     get_metric_governance_enabled,
     get_mutation_success_toast_enabled,
     get_named_browse_destinations_enabled,
+    get_new_version_notice_enabled,
     get_news_enabled,
     get_plugins_destination_enabled,
     get_privacy_policy_url,
@@ -89,6 +90,7 @@ from app.instance_config import (
 )
 from app.library_page import data_apps_nav_enabled
 from app.observability.metrics import PAGE_TEMPLATE_SCOPE_KEY
+from app.version import APP_VERSION
 from app.web.admin_nav import resolve_section_tabs
 from app.web.chrome_state import agent_panel_nav_enabled
 from app.web.csrf import get_or_mint_web_csrf, set_web_csrf_cookie
@@ -2089,6 +2091,7 @@ def build_bootstrap(
         "route": route.path,
         "routes": [_route_entry(r, siblings or {}, layout=nav is not None) for r in routes],
         "flags": client_flags(request, raw_user),
+        "version": APP_VERSION,
     }
     from app.chat.config import foundation_mcp_enabled
     from app.chat.copilot_background_runs import enabled as background_runs_enabled
@@ -2107,6 +2110,7 @@ def build_bootstrap(
         "named_browse_destinations": get_named_browse_destinations_enabled(),
         "unsaved_changes_guard": get_unsaved_changes_guard_enabled(),
         "mutation_success_toast": get_mutation_success_toast_enabled(),
+        "new_version_notice": get_new_version_notice_enabled(),
         "copilot_conversation_prewarm": (copilot and early_admission_enabled(chat_config) and foundation_mcp_enabled()),
         "copilot_conversation_background_runs": copilot and background_runs_enabled(chat_config),
         "admin_apps_status_marks": get_admin_apps_status_marks_enabled(),
