@@ -1203,18 +1203,23 @@ def test_orphan_sweep_keeps_other_instance_sandboxes(client, network, egress_mod
 
     _, fake, tmp = client
     containers = {}
-    for suffix, attached, instance in (
-        ("own-open", network, "inst-a"),
-        ("own-internal", f"{network}-internal", "inst-a"),
-        ("foreign", "fixture-b", "inst-a"),
-        ("similar", f"{network}-other", "inst-a"),
-        ("unknown", None, "inst-a"),
-        ("peer-stopped", network, "inst-b"),
-        ("peer-stopped-internal", f"{network}-internal", "inst-b"),
-        ("unlabelled", network, None),
+    for index, (suffix, attached, instance) in enumerate(
+        (
+            ("own-open", network, "inst-a"),
+            ("own-internal", f"{network}-internal", "inst-a"),
+            ("foreign", "fixture-b", "inst-a"),
+            ("similar", f"{network}-other", "inst-a"),
+            ("unknown", None, "inst-a"),
+            ("peer-stopped", network, "inst-b"),
+            ("peer-stopped-internal", f"{network}-internal", "inst-b"),
+            ("unlabelled", network, None),
+        ),
+        start=1,
     ):
         name = f"agnes-chatsbx-{suffix}"
         cont = FakeSandboxContainer(name, status="exited")
+        cont.id = format(index, "064x")
+        fake.by_id[cont.id] = cont
         if attached is not None:
             cont.attrs["NetworkSettings"] = {"Networks": {attached: {}}}
         if instance is None:
