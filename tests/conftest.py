@@ -38,8 +38,7 @@ import tempfile as _tf
 # get_system_db() open (sporadic "Could not set lock" failures whose
 # incidence depends on test scheduling). The xdist controller imports this
 # conftest first and its DATA_DIR is INHERITED by worker processes, so the
-# worker suffix must be applied even when DATA_DIR is already set — but only
-# when it points at our shared default, never at an operator-provided path.
+# worker suffix must be applied even when DATA_DIR is already set.
 #
 # Per-CHECKOUT isolation on top of that: the worker suffix alone is not
 # enough once a second git worktree runs its own suite concurrently, because
@@ -55,8 +54,8 @@ _default_data_dir = os.path.join(_tf.gettempdir(), f".agnes-test-data-{_checkout
 _xdist_worker = os.environ.get("PYTEST_XDIST_WORKER", "")
 if "DATA_DIR" not in os.environ:
     os.environ["DATA_DIR"] = _default_data_dir
-if _xdist_worker and os.path.normpath(os.environ["DATA_DIR"]) == _default_data_dir:
-    os.environ["DATA_DIR"] = os.path.join(_default_data_dir, _xdist_worker)
+if _xdist_worker and os.path.basename(os.path.normpath(os.environ["DATA_DIR"])) != _xdist_worker:
+    os.environ["DATA_DIR"] = os.path.join(os.path.normpath(os.environ["DATA_DIR"]), _xdist_worker)
 os.makedirs(os.path.join(os.environ["DATA_DIR"], "notifications"), exist_ok=True)
 os.makedirs(os.path.join(os.environ["DATA_DIR"], "state"), exist_ok=True)
 os.environ["UV_TOOL_DIR"] = os.path.join(os.environ["DATA_DIR"], "uv-tools")
