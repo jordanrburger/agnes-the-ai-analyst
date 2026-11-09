@@ -1626,7 +1626,7 @@ class AgentRunsPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT DISTINCT ON (session_id) session_id, trigger_kind, status, error_code, outcome_json, "
+                    "SELECT DISTINCT ON (session_id) id, session_id, trigger_kind, status, error_code, outcome_json, "
                     "compactions, end_detail, finished_at FROM agent_runs WHERE session_id IN :ids "
                     "ORDER BY session_id, started_at DESC NULLS LAST, id DESC"
                 ).bindparams(sa.bindparam("ids", expanding=True)),

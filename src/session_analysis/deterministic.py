@@ -103,7 +103,9 @@ def _normalise_probe_text(text: str) -> str:
 def is_probe(record: ConversationRecord) -> bool:
     if record.tool_call_count or record.tool_names:
         return False
-    if record.has_error or record.explicit_feedback_rating is not None or record.external_outcome_rating is not None:
+    if record.run_stopped or record.has_error:
+        return False
+    if record.explicit_feedback_rating is not None or record.external_outcome_rating is not None:
         return False
     if any(m.role not in ("user", "assistant") for m in record.messages):
         return False

@@ -51,12 +51,13 @@ from app.instance_config import (
 )
 from app.switches import switch_value
 from app.worker.kinds_session_topics import FIT_IDEMPOTENCY_KEY, last_degradation_from_jobs
+from src.agent_runs import TASK_STILL_WAITING, end_reason, public_end_detail, yielded_to_wait
 from src.ingest.embeddings import embedding_capability, embedding_model_name
 from src.llm_pricing import call_cost_usd
-from src.agent_runs import end_reason, public_end_detail
 from src.repositories import (
     RequiresPostgresBackend,
     agent_runs_repo,
+    agent_tasks_repo,
     jobs_repo,
     session_facet_embeddings_repo,
     session_facets_repo,
@@ -651,6 +652,12 @@ def _with_run_ends(rows: list[dict]) -> list[dict]:
         runs = agent_runs_repo().latest_run_ends(chat_threads)
     except RequiresPostgresBackend:
         return rows
+    waited = [str(run["id"]) for run in runs.values() if yielded_to_wait(run)]
+    waiting = agent_tasks_repo().still_waiting_runs(waited) if waited else set()
+    runs = {
+        thread: {**run, TASK_STILL_WAITING: str(run["id"]) in waiting} if yielded_to_wait(run) else run
+        for thread, run in runs.items()
+    }
     return [
         {**row, "run_end": _run_end(runs[row["thread_id"]])}
         if row["source"] == "chat" and row["thread_id"] in runs

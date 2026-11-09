@@ -1,8 +1,9 @@
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
 
-from src.session_analysis.deterministic import compute_deterministic
+from src.session_analysis.deterministic import compute_deterministic, is_probe
 from src.session_analysis.reconcile import LlmFacets, reconcile, reconcile_explicit_feedback
 from src.session_analysis.record import ConversationRecord, Message
 
@@ -87,6 +88,18 @@ def test_a_run_recorded_as_stopped_is_a_technical_failure(reason, failure_type):
 def test_other_run_ends_leave_the_verdict_to_the_model(reason):
     out = _reconcile(_record(run_end_reason=reason), _llm(task_succeeded=True))
     assert (out.task_succeeded, out.success_signal_source) == (True, "llm_verdict")
+
+
+def test_a_stopped_run_is_not_a_probe():
+    rec = _record(
+        run_end_reason="timed_out",
+        messages=(Message("user", "reply with exactly OK"), Message("assistant", "OK")),
+        tool_names=(),
+        tool_call_count=0,
+        turn_count=1,
+    )
+    assert is_probe(rec) is False
+    assert is_probe(replace(rec, run_end_reason=None)) is True
 
 
 def test_a_thumb_outranks_a_recorded_stop():
