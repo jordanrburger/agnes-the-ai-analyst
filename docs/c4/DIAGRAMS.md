@@ -704,7 +704,7 @@ flowchart LR
   e_spaCatalog -->|"Advanced setup guide [HTTPS]"| e_apiInstanceAdmin
   e_spaArtifacts -->|"Artifacts, design systems and content systems [HTTPS]"| e_apiArtifacts
   e_spaArtifacts -->|"Page reading, editing and history, plus independently shared Space membership…"| e_apiArtifactKnowledgeSpaces
-  e_spaArtifacts -->|"Deck island reads a session's deck file [HTTPS]"| e_gwChatApi
+  e_spaArtifacts -->|"Deck preview pane reads a session's deck file [HTTPS]"| e_gwChatApi
   e_spaArtifacts -->|"Page patterns [in-process]"| e_spaPatterns
   e_spaArtifacts -->|"Sharing [HTTPS]"| e_apiStackApi
   e_spaPersonal -->|"Agent memories, schedules and the agent panel read model [HTTPS]"| e_apiAgentsApi
@@ -2563,7 +2563,7 @@ flowchart LR
   e_cliMcp -->|"chat_upload_file tool [HTTPS]"| e_gwChatApi
   e_cliAgents -->|"Responses and multi-turn sessions streamed as AG-UI SSE [HTTPS]"| e_gwAgentSessions
   e_cliAgents -->|"Chat uploads and sessions [HTTPS]"| e_gwChatApi
-  e_spaArtifacts -->|"Deck island reads a session's deck file [HTTPS]"| e_gwChatApi
+  e_spaArtifacts -->|"Deck preview pane reads a session's deck file [HTTPS]"| e_gwChatApi
   e_spaPersonal -->|"Schedule overview, agent runs and run attention [HTTPS]"| e_gwAgentSessions
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff

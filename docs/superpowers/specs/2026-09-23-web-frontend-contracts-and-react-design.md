@@ -198,7 +198,10 @@ and the shared chrome already render that vocabulary, the pilot only imports
 pattern-only change ADR-FE-6 wants done once per archetype, not deferred.
 
 **ADR-FE-7 — A self-contained new widget may be a React island inside a
-page that is still Jinja.**
+page that is still Jinja.** *Superseded (TEAG-1610): no Jinja page is left,
+so the island registry (`ISLAND_ENTRIES`, `spa_island_tags`) is deleted and
+every widget is a module the SPA imports. A reader-host page that needs React
+builds its own Vite entry under `web/src/reader/` (decision D65).*
 ADR-FE-5 keeps a change to an unmigrated page in Jinja. The exception is a
 widget whose whole UI is new — nothing on the legacy page to mirror — and
 that the page's own migration would otherwise have to port from vanilla JS.
@@ -352,7 +355,6 @@ set by whoever filed the last request.
 | A change to an already-flipped page | Both heads, in one change | parity gate + the hook's twin notice |
 | A change to a page still on Jinja | Jinja. It does **not** trigger that page's migration | the existing gates for a Jinja page |
 | A feature that needs a page migrated first | flip the page as its own change, then build the feature on the React head | the flip carries the parity gate; the feature carries the new-page gates |
-| A new, self-contained widget on a page still on Jinja | a React island (ADR-FE-7): second Vite `input`, `ISLAND_ENTRIES` row, DOM-event contract, working fallback | the host page's existing gates, unchanged while the island is closed + the widget's own tests |
 
 Two rules make this hold rather than merely describe it:
 

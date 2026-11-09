@@ -107,7 +107,7 @@ TLS termination, security headers and the reverse proxy, started by the tls comp
 
 *Container · React, TypeScript, Vite*
 
-React app running in the browser for every path web/pages marks spa: true, plus widget islands mounted in Jinja pages; built into the image and served by the api's SPA shell.
+React app running in the browser for every path web/pages marks spa: true, plus the Space map entry the Artifacts reader host links; built into the image and served by the api's SPA shell.
 
 - Uses:
   - → `caddy` Caddy — Same-origin JSON REST [HTTPS]
@@ -207,12 +207,12 @@ Catalog table, package and recipe detail, semantic-layer objects, MCP connection
 
 *Component · React*
 
-Artifacts list, filters, preview and access requests, design- and content-system pages, and the deck-preview island the Jinja chat page mounts. An island entry must also be a Vite rollup input.
+Artifacts list, filters, preview and access requests, design- and content-system pages, and the deck preview pane of the chat page.
 
 - Uses:
   - → `apiArtifacts` Artifacts API — Artifacts, design systems and content systems [HTTPS]
   - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Page reading, editing and history, plus independently shared Space membership [HTTPS]
-  - → `gwChatApi` Chat API — Deck island reads a session's deck file [HTTPS]
+  - → `gwChatApi` Chat API — Deck preview pane reads a session's deck file [HTTPS]
   - → `spaPatterns` Page patterns — Page patterns [in-process]
   - → `apiStackApi` Stack and library API — Sharing [HTTPS]
 
@@ -2021,7 +2021,7 @@ The /api/chat REST and WebSocket routes (sessions, streaming and join, uploads, 
   - ← `apiChatClient` Chat browser client — Chat WebSocket with last_seq; chat REST; per-user status stream [WebSocket, HTTPS]
   - ← `cliMcp` Stdio MCP server — chat_upload_file tool [HTTPS]
   - ← `cliAgents` Agents, chat and wallet commands — Chat uploads and sessions [HTTPS]
-  - ← `spaArtifacts` Artifacts pages — Deck island reads a session's deck file [HTTPS]
+  - ← `spaArtifacts` Artifacts pages — Deck preview pane reads a session's deck file [HTTPS]
 
 ##### Agent sessions API — `gwAgentSessions`
 
