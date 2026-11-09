@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from app.chat.artifact_harvest import OUTPUTS_SUBDIR, _entry_type, sanitize_filename
+from app.chat.artifact_harvest import CHAT_ARTIFACT_MAX_FILES, OUTPUTS_SUBDIR, _entry_type, sanitize_filename
 from app.chat.provider import SANDBOX_WORKDIR
 from app.chat.session_files import OUTPUTS_PREFIX
 from src.repositories import chat_turn_outputs_repo
@@ -41,6 +41,6 @@ async def record_turn_outputs(session_id: str, turn_id: str, handle: Any) -> lis
         {"path": f"{OUTPUTS_PREFIX}{name}", "name": name, "size_bytes": size}
         for name, size in _listed_files(entries).items()
         if known.get(name) != size
-    ]
+    ][:CHAT_ARTIFACT_MAX_FILES]
     repo.record(session_id, turn_id, produced)
     return produced
