@@ -83,7 +83,7 @@ from connectors.mcp.client import (
 from src.agent_credentials import AgentCredentialUnavailable
 from src.artifacts.action_dispatch import DispatchRefused, action_recheck, forward_guarded, prepare_guard
 from src.audit_helpers import log_safe
-from src.mcp_catalog import match_catalog_entry
+from src.mcp_catalog import match_catalog_entry, own_display_name
 from src.mcp_tooling import cap_passthrough_result
 from src.mcp_tool_shape import transport_schema_code
 from src.repositories import mcp_sources_repo, tool_registry_repo
@@ -145,6 +145,7 @@ class SourceToolDTO(BaseModel):
 class SourceDetailDTO(BaseModel):
     id: str
     name: str
+    display_name: str | None = None
     scope: str
     auth_kind: str | None = None
     catalog_slug: str | None = None
@@ -349,6 +350,7 @@ def visible_passthrough_sources(user: Any) -> list[dict[str, Any]]:
             {
                 "id": row["id"],
                 "name": row.get("name") or row["id"],
+                "display_name": own_display_name(row),
                 "scope": "per_user" if per_user else "shared",
                 "auth_kind": auth_kind,
                 "catalog_slug": catalog["slug"] if catalog else None,
@@ -373,6 +375,7 @@ def source_detail_payload(
     return {
         "id": source["id"],
         "name": source["name"],
+        "display_name": source["display_name"],
         "scope": source["scope"],
         "auth_kind": source["auth_kind"],
         "catalog_slug": source["catalog_slug"],

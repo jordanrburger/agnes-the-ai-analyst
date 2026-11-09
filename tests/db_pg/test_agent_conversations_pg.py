@@ -1183,6 +1183,23 @@ def test_a_source_cannot_turn_into_a_link_or_markup(world, autonomous_on):
         assert needle in rendered
 
 
+def test_claim_sources_go_into_the_sources_block_the_chat_reads(world, autonomous_on):
+    from app.chat.sources import verdict
+
+    assumption = "assumption: active customers only | origin: judgment | why: the ask named no period"
+    sources = [assumption, "table: orders", "assumption:", "CRM account 42"]
+    posted = _unattended_post(_producer_session(world.agent_id), sources=sources)
+
+    body = _thread_texts(posted.session_id)[0]
+    claims = verdict(body, checked=False).claims
+    assert [(c.kind, c.ref, c.verified) for c in claims] == [
+        ("assumption", "active customers only", None),
+        ("table", "orders", None),
+    ]
+    for kept in ("assumption:", "CRM account 42"):
+        assert kept in body
+
+
 def test_no_slack_notification_while_the_switch_is_off(world, topics_on):
     _unattended_post(_producer_session(world.agent_id), key="off")
     assert _outbox_rows() == []

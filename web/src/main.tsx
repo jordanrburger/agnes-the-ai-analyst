@@ -31,8 +31,7 @@ window.addEventListener('vite:preloadError', (event) => {
 
 const bootstrap = readBootstrap()
 const api = createApiClient(bootstrap.csrf_token)
-if (bootstrap.client_navigation && bootstrap.user.id)
-  watchSessionExpiry((href) => window.location.assign(href))
+if (bootstrap.user.id) watchSessionExpiry((href) => window.location.assign(href))
 if (bootstrap.switches?.new_version_notice && bootstrap.version)
   watchNewVersion(bootstrap.version, () =>
     toast.info(`${bootstrap.instance.brand} has been updated. Reload to use the new version.`, {
@@ -43,8 +42,7 @@ if (bootstrap.switches?.new_version_notice && bootstrap.version)
 const queryClient = createQueryClient()
 watchIdentity(queryClient)
 const router = createAppRouter(bootstrap, api)
-if (bootstrap.client_navigation)
-  window.addEventListener('click', (event) => routeLinkClick(event, bootstrap, router.history))
+window.addEventListener('click', (event) => routeLinkClick(event, bootstrap, router.history))
 
 const mount = document.getElementById('agnes-spa')
 if (!mount) throw new Error('#agnes-spa mount point missing')

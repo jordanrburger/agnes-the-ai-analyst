@@ -36,6 +36,7 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
   - → `geminiApi` Google Gemini API — Sends prompts with the AI key
   - → `openaiApi` OpenAI API — Sends prompts with the AI key
   - → `llmDispatcher` LLM dispatcher — Optionally forwards model calls
+  - → `llmGateway` LLM gateway — Sends chat's model calls with the gateway's own key
   - → `geminiLive` Gemini Live API — Realtime voice sessions
   - → `huggingFaceHub` Hugging Face Hub — Downloads model weights not baked into the image
   - → `objectStore` Object store — Mirrors parquet behind signed URLs; stores artifact blobs
@@ -44,6 +45,7 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
   - → `duckdbExtensions` DuckDB extension repository — Installs DuckDB extensions
   - → `externalMcpServers` Upstream MCP servers — Materializes and passes through upstream MCP tools
   - → `slack` Slack — Socket Mode connection; threaded replies and digests
+  - → `msTeams` Microsoft Teams — Replies in 1:1 chats through the Bot Framework Connector
   - → `telegram` Telegram — Notifications and verification codes
   - → `twilio` Twilio — Enrolment calls and workflow phone calls
   - → `apns` Apple Push Notification service — Push notifications to the iPhone app
@@ -72,17 +74,18 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
   - ← `twilio` Twilio — Delivers phone calls as signed webhooks and media streams
   - ← `supportTracker` Support tracker — Pushes status changes of mirrored reports
   - ← `slack` Slack — Delivers signed events, slash commands and interactivity over HTTP
+  - ← `msTeams` Microsoft Teams — Delivers Bot Framework-signed activities from 1:1 chats over HTTP
   - ← `sharepoint` Microsoft SharePoint — Graph change notifications for subscribed drives
 
 ### Caddy — `caddy`
 
 *Container · Caddy*
 
-TLS termination, security headers and the reverse proxy, started by the tls compose profile. While it runs it is the only listener the network reaches, because the TLS overlay publishes the app's port 8000 on the host loopback only, for the host telemetry collector; a plain-HTTP instance without it serves clients straight from the app on port 8000, with no Caddy headers or Caddy-served downloads. In a role split it routes /api/chat/\*, /api/notifications/ws and /api/slack/\* to the gateway and everything else to the api; forward_auth to /check-access guards parquet downloads.
+TLS termination, security headers and the reverse proxy, started by the tls compose profile. While it runs it is the only listener the network reaches, because the TLS overlay publishes the app's port 8000 on the host loopback only, for the host telemetry collector; a plain-HTTP instance without it serves clients straight from the app on port 8000, with no Caddy headers or Caddy-served downloads. In a role split it routes /api/chat/\*, /api/notifications/ws, /api/slack/\* and /api/teams/messages to the gateway and everything else to the api; forward_auth to /check-access guards parquet downloads.
 
 - Uses:
   - → `api` role: api — REST, web, MCP, artifacts host and /apps/\<slug> [HTTP]
-  - → `gateway` role: gateway — /api/chat/\*, /api/notifications/ws, /api/slack/\* [HTTP]
+  - → `gateway` role: gateway — /api/chat/\*, /api/notifications/ws, /api/slack/\*, /api/teams/messages [HTTP]
   - → `acmeCa` Public ACME CA — Obtains and renews TLS certificates [ACME over HTTPS]
   - → `stateDisk` Instance data disk — Reads the TLS certificate and key in cert-file mode, the default [File]
   - → `extracts` Extracts tree — Serves whole-table parquet downloads straight from the extracts tree after forward_auth to /check-access [File]
@@ -1103,6 +1106,7 @@ Ticket-gated /api/broker/\*: the model proxy with per-agent model pin, monthly a
   - → `anthropic` Anthropic API — Forwards the prompt with a server-side key or federated token [HTTPS]
   - → `vertex` Google Vertex AI — Forwards the prompt with a Google access token [HTTPS]
   - → `llmDispatcher` LLM dispatcher — Forwards /v1/messages when a dispatcher is configured [HTTPS]
+  - → `llmGateway` LLM gateway — Forwards Messages calls and token counts with the gateway's vault key when chat runs on a gateway [HTTPS]
   - → `gitHosts` Git hosts — Git smart HTTP with the agent's git credential [HTTPS]
   - → `otlpCollector` OTLP collector — Relays the engine sandbox's OTLP batches [HTTPS]
   - → `coordination` Coordination backend — Per-turn usage counters and the monthly budget cache [Redis]
@@ -1985,7 +1989,7 @@ Live chat and agent sessions: per-conversation executors, the turn pump, streame
   - → `api` role: api — In-process calls into shared api code: broker policy, artifacts, repositories [in-process]
   - → `worker` role: worker — Queues agent_response and agent_run jobs [job queue]
 - Used by:
-  - ← `caddy` Caddy — /api/chat/\*, /api/notifications/ws, /api/slack/\* [HTTP]
+  - ← `caddy` Caddy — /api/chat/\*, /api/notifications/ws, /api/slack/\*, /api/teams/messages [HTTP]
 
 #### Session lifecycle
 
@@ -2065,6 +2069,7 @@ Owns every live chat and agent session on its replica: create, spawn through a s
   - → `coordination` Coordination backend — Per-user session status pub/sub; push presence for the person's open chat [Redis]
   - → `apiNotify` Notifications and operator mirrors — Queues a push notification when an answer completes or an approval or question is left unanswered [in-process]
   - → `anthropic` Anthropic API — Auto-title, called directly and not through the broker [HTTPS]
+  - → `llmGateway` LLM gateway — Auto-title when chat runs on a gateway [HTTPS]
   - → `vertex` Google Vertex AI — Auto-title when the chat provider is Vertex [HTTPS]
   - → `gwArtifactChat` Ask Agnes in artifacts — Enforces artifact bindings and attaches approval previews to artifact writes [in-process]
   - → `apiProductEvents` Product events — Records product events [in-process]
@@ -2326,7 +2331,7 @@ Seams the secret broker and auto-title rely on: keyless upstream credentials (An
 
 *Component · Python, Slack Bolt*
 
-The Slack surface, running inside the gateway process: signature-verified HTTP events, slash commands and interactivity, or one Socket Mode connection held under the slack-socket-mode lease. Binds Slack users to Agnes users with a six-digit code and streams turns into threaded replies. services/teams_bot holds a Bot Framework verifier no runtime code imports.
+The Slack surface, running inside the gateway process: signature-verified HTTP events, slash commands and interactivity, or one Socket Mode connection held under the slack-socket-mode lease. Binds Slack users to Agnes users with a six-digit code and streams turns into threaded replies. services/teams_bot holds the Microsoft Teams bot being built behind the teams_bot switch: its settings and vault-held app password, read by the admin API, the Teams Account Link (one-time hashed codes in Postgres, confirmed through /api/teams/bind), and the messaging endpoint /api/teams/messages: Bot Framework token verification, 1:1 chats only, replies through the Bot Framework Connector with a client-credentials token; it sends an unlinked person a binding link and does not run chat turns yet.
 
 - Uses:
   - → `gwChatManager` ChatManager — Runs a direct message or mention as a chat turn [in-process]
@@ -2334,8 +2339,10 @@ The Slack surface, running inside the gateway process: signature-verified HTTP e
   - → `slack` Slack — Receives events over Socket Mode [WebSocket]
   - → `appState` App state — Slack binding codes and audit rows [SQL]
   - → `coordination` Coordination backend — Stores and atomically claims Slack binding codes [Redis]
+  - → `msTeams` Microsoft Teams — Teams replies through the Bot Framework Connector; Bot Framework signing keys and client-credentials tokens [HTTPS]
 - Used by:
   - ← `slack` Slack — Signed events, slash commands and interactivity [HTTPS]
+  - ← `msTeams` Microsoft Teams — Bot Framework-signed activities on /api/teams/messages [HTTPS]
   - ← `gwChatApi` Chat API — Hands signature-verified Slack events, commands and interactivity over [in-process]
   - ← `gwChatManager` ChatManager — Streams a Slack-started turn back through SlackSinkBridge [in-process]
 
@@ -2462,6 +2469,7 @@ Autonomous wakes of each person's personal agent behind the personal_artifact_ag
 
 - Uses:
   - → `anthropic` Anthropic API — Wake tool loop on Claude with SDK retries off [HTTPS]
+  - → `llmGateway` LLM gateway — Wake tool loop when chat runs on a gateway [HTTPS]
   - → `vertex` Google Vertex AI — Wake tool loop on Claude on Vertex with application default credentials [HTTPS]
   - → `apiLlmObservability` LLM observability and cost — One trace per wake model call [in-process]
   - → `apiArtifactsService` Artifacts service — Reads the event feed and artifact text, diffs, comments and versions as the owner without admin rights [in-process]
@@ -2535,7 +2543,7 @@ The push-deliver job: one APNs push notification per ledger row. At send time it
 
 *Component · Python*
 
-The four product-events worker jobs. product-events-flush claims a batch from the outbox and POSTs it as JSON to the receiver the operator configured (https only, SSRF-guarded, no redirects, backoff, paused after five exhausted batches with one probe an hour); product-events-prune deletes events past retention_days; product-events-unfinished-turns records a chat.answer_ended with outcome not_answered for every chat turn asked more than 30 minutes ago that never produced an answer; product-events-backfill rebuilds events from history that predates the day reporting was turned on, under the same deterministic event_id so a re-run adds nothing. The switch gates delivery as well as recording.
+The four product-events worker jobs. product-events-flush claims a batch from the outbox and POSTs it as JSON to the receiver the operator configured (https only, SSRF-guarded, no redirects, backoff, paused after five exhausted batches with one probe an hour); product-events-prune deletes events past retention_days; product-events-unfinished-turns records a chat.answer_ended with outcome not_answered for every chat turn asked more than 30 minutes ago that never produced an answer; product-events-backfill rebuilds events from history that predates the day reporting was turned on, under the same deterministic event_id so a re-run adds nothing. The switch gates delivery as well as recording. With no receiver endpoint set, the ops export job delivers the outbox instead.
 
 - Uses:
   - → `usageReceiver` Usage receiver — Product events as JSON batches [HTTPS]
@@ -2548,11 +2556,11 @@ The four product-events worker jobs. product-events-flush claims a batch from th
 
 *Component · Python*
 
-The ops-export worker job, enqueued hourly by the scheduler once an instance is provisioned. A durable claim on the state row keeps two runs from overlapping and a slug recorded at provisioning must match the overlay's. A due-check (interval, slug jitter, 1 to 12 hour backoff after a failure) decides whether to run; a run reads the ops\_\* views with the application's database rights, asks the Storage API for each destination table's columns and primary key, deletes this instance's recent days from the daily tables, and uploads one gzipped CSV of every column per table to the Storage import service (https only, a keboola.com or keboola.cloud host, pinned public IP, no redirects). A watermark per table keeps one failing table from stopping the others; every outcome is a structured log line.
+The ops-export worker job, enqueued hourly by the scheduler once an instance is provisioned. A durable claim on the state row keeps two runs from overlapping and a slug recorded at provisioning must match the overlay's. A due-check (interval, slug jitter, 1 to 12 hour backoff after a failure) decides whether to run; a run reads the ops\_\* views with the application's database rights, asks the Storage API for each destination table's columns and primary key, deletes this instance's recent days from the daily tables, and uploads one gzipped CSV of every column per table to the Storage import service (https only, a keboola.com or keboola.cloud host, pinned public IP, no redirects). While product events are on and no receiver endpoint is set, a run also drains the product-events outbox into the table agnes_event: it claims a batch, uploads it, and marks the rows sent only after the import succeeded. A watermark per table keeps one failing table from stopping the others; every outcome is a structured log line.
 
 - Uses:
   - → `keboola` Keboola — Table description, row deletes and gzipped CSV uploads of the operating aggregates [Storage API and import service, HTTPS]
-  - → `appState` App state — Reads the ops\_\* views; run state and per-table watermarks [SQL]
+  - → `appState` App state — Reads the ops\_\* views; run state and per-table watermarks; claims and marks the product-events outbox [SQL]
   - → `apiConfig` Runtime configuration, switches and secrets — The switch, the settings and the Storage token in the vault [in-process]
   - → `apiEgressSafety` Egress allowlists and outbound safety — Pinned public address and no redirects on every Storage request [in-process]
 - Used by:
@@ -3374,7 +3382,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `wkWorkflowWatcher` Workflow watcher — Watch items, the failure streak reset, workflow pause and deputy lookups [SQL]
   - ← `wkDeliveries` Outbound deliveries — Delivery outbox, watch channels and agent webhooks [SQL]
   - ← `wkProductEventsJobs` Product-event jobs — Claims, sends and prunes the outbox [SQL]
-  - ← `wkOpsExport` Ops export job — Reads the ops\_\* views; run state and per-table watermarks [SQL]
+  - ← `wkOpsExport` Ops export job — Reads the ops\_\* views; run state and per-table watermarks; claims and marks the product-events outbox [SQL]
   - ← `wkKeboola` Keboola connector — table_registry, source_connections and connection secrets; sync_state [SQL]
   - ← `wkBigQuery` BigQuery connector — bq_metadata_cache and table_registry [SQL]
   - ← `wkDatabricks` Databricks connector — table_registry and source_connections [SQL]
@@ -3881,7 +3889,8 @@ The cloud computer a Grok Bot works on. It reads skills only from its own skill 
 - **OpenAI API** — `openaiApi`: OpenAI models the in-process LLM runtime reaches with the AI key. Linked to: `agnes`, `wkLlmClient`.
 - **OpenAI-compatible endpoint** — `openaiCompat`: LiteLLM, OpenRouter, vLLM or a self-hosted detector: any endpoint the LLM client or anonymization reaches by base URL. Linked to: `agnes`, `wkAnonymize`, `wkLlmClient`.
 - **Search model server** — `searchModels`: Embedding and re-ranking models, typically vLLM on the instance's own network, that artifact search reaches by the URLs in the search settings. Linked to: `agnes`, `apiSearchModelClient`.
-- **LLM dispatcher** — `llmDispatcher`: Optional proxy the broker forwards /v1/messages to instead of Anthropic. Linked to: `agnes`, `apiBroker`.
+- **LLM dispatcher** — `llmDispatcher`: Deprecated optional proxy the broker forwards /v1/messages to instead of Anthropic (LLM_DISPATCHER_URL); the LLM gateway replaces it. Linked to: `agnes`, `apiBroker`.
+- **LLM gateway** — `llmGateway`: An Anthropic-compatible endpoint the instance's owner runs, such as a LiteLLM proxy, that chat sends its model calls to when chat.llm.provider is gateway. Linked to: `agnes`, `apiBroker`, `gwChatManager`, `wkPersonalAgent`.
 - **Gemini Live API** — `geminiLive`: Realtime voice model for phone and browser calls. Linked to: `agnes`, `apiVoice`.
 - **Object store** — `objectStore`: S3-compatible buckets: the parquet distribution mirror behind 15-minute signed URLs, artifact blobs and harvested chat files. Linked to: `agnes`, `apiArtifactsBlobStore`, `apiArtifactsReader`, `apiManifest`, `cli`, `cliPull`, `gwAgentSessions`, `gwArtifacts`, `gwChatApi`, `wkMirror`, `workstation`.
 - **Marketplace git repositories** — `marketplaceRepos`: Admin-registered Claude Code marketplaces cloned nightly, and the asset hosts their metadata points to. Linked to: `agnes`, `wkMarketplaceSync`.
@@ -3895,6 +3904,7 @@ The cloud computer a Grok Bot works on. It reads skills only from its own skill 
 - **Python package index** — `packageIndex`: PyPI or an internal mirror: uv resolves the agnes CLI's dependencies on install and self-upgrade, and the server fetches the pinned keboola-mcp-server for Keboola MCP tools. Linked to: `agnes`, `apiMcpConnector`, `cli`, `cliConverge`, `workstation`.
 - **Upstream MCP servers** — `externalMcpServers`: Admin-registered remote or stdio MCP servers whose tools Agnes materializes or passes through, and paid MCP endpoints. Linked to: `agnes`, `apiMcpConnector`, `apiWalletAccess`.
 - **Slack** — `slack`: Events over HTTP or Socket Mode, threaded replies and artifact watch digests. Linked to: `agnes`, `gwSlackBot`, `wkDeliveries`, `wkProductJobs`.
+- **Microsoft Teams** — `msTeams`: Bot Framework Connector: signed activities from 1:1 chats with the Teams bot, and the bot's replies. Linked to: `agnes`, `gwSlackBot`.
 - **Telegram** — `telegram`: Bot API: verification codes, notifications and watch digests. Linked to: `agnes`, `telegramBot`, `wkDeliveries`.
 - **Twilio** — `twilio`: Phone calls: signed webhooks and media streams in, enrolment calls and workflow phone calls out. Linked to: `agnes`, `apiVoice`, `gwVoice`.
 - **Apple Push Notification service** — `apns`: Delivers push notifications to the Agnes iPhone app: a fixed line and the agent's name, never message content. Linked to: `agnes`, `iphoneApp`, `wkPush`.

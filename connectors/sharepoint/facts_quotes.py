@@ -18,6 +18,40 @@ def node_key(fact: dict) -> str:
         return repr(fact)
 
 
+def fact_identity(fact: dict) -> str:
+    if "src" in fact and "dst" in fact:
+        return json.dumps(["edge", fact.get("src"), fact.get("type"), fact.get("dst")], default=str)
+    if fact.get("id"):
+        return json.dumps(["node", fact.get("id")], default=str)
+    return node_key(fact)
+
+
+def _attrs_conflict(attrs: object, other_attrs: object) -> bool:
+    if not isinstance(attrs, dict) or not isinstance(other_attrs, dict):
+        return False
+    return any(key in attrs and attrs[key] != value for key, value in other_attrs.items())
+
+
+def merged_fact(first: dict, other: dict) -> dict:
+    evidence = first.get("evidence")
+    extra = other.get("evidence")
+    attrs = first.get("attrs")
+    other_attrs = other.get("attrs")
+    combined = dict(first)
+    if isinstance(evidence, list) and isinstance(extra, list):
+        quotes = {entry.get("quote") for entry in evidence if isinstance(entry, dict)}
+        added = [entry for entry in extra if not (isinstance(entry, dict) and entry.get("quote") in quotes)]
+        if _attrs_conflict(attrs, other_attrs):
+            added = [
+                {**entry, "attrs": other_attrs} if isinstance(entry, dict) and "attrs" not in entry else entry
+                for entry in added
+            ]
+        combined["evidence"] = evidence + added
+    if isinstance(attrs, dict) and isinstance(other_attrs, dict):
+        combined["attrs"] = {**other_attrs, **attrs}
+    return combined
+
+
 def trim_quote_markup(quote: str) -> str:
     return _LEADING_TABLE_HEADING_BLOCKQUOTE_MARKS.sub("", quote)
 

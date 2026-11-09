@@ -5,6 +5,7 @@ import { toast } from '../../patterns/toast'
 import { ConfirmAction, IndexPage, Note } from '../../patterns'
 import { mcpSourcesApi } from '../../features/mcp-sources/api'
 import { CATALOG_QUERY_KEY, CatalogPanel } from '../../features/mcp-sources/CatalogPanel'
+import { sourceLabel } from '../../features/mcp-sources/displayName'
 import { duplicateNames } from '../../features/mcp-sources/duplicates'
 import { emptyMessage } from '../../features/mcp-sources/EmptyMessage'
 import {
@@ -15,6 +16,7 @@ import {
 import type { MCPSource } from '../../features/mcp-sources/types'
 import { humanError } from '../../api/errorMessages'
 import { listSearch, useUrlSearchTerm } from '../../patterns/listState'
+import { searchFlag } from '../../searchParams'
 
 const SUBTITLE_PREFIX = 'Inbound Model Context Protocol servers '
 const SUBTITLE_SUFFIX =
@@ -37,7 +39,7 @@ interface McpSourcesSearch {
 function validateSearch(raw: Record<string, unknown>): McpSourcesSearch {
   return {
     ...listSearch(raw),
-    ...(raw.add === 1 || raw.add === '1' || raw.add === true ? { add: 1 } : {}),
+    ...(searchFlag(raw.add) ? { add: 1 } : {}),
   }
 }
 
@@ -172,9 +174,7 @@ function MCPSourcesRoute() {
         open={deleting !== null}
         title="Delete MCP source?"
         body={
-          deleting
-            ? `Remove "${deleting.name || deleting.id}" and all its registered tools?`
-            : undefined
+          deleting ? `Remove "${sourceLabel(deleting)}" and all its registered tools?` : undefined
         }
         confirmLabel="Delete"
         busy={deletingThisSource}

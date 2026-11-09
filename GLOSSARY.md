@@ -68,8 +68,12 @@ A table, metric, artifact, skill, plugin, agent, memory item or entity-list row 
 _Avoid_: Anchor, source document, record (unqualified)
 
 **Record Route**:
-How Claims get into the graph from Source Records with no LLM call: a sweep compares each object with what the graph holds, writes what changed and removes what is gone. It records that an artifact uses a table or a metric, that a metric is computed from a table, and, where it is turned on, that a skill or an organisational memory item mentions a table or a metric.
+How Claims get into the graph from Source Records with no LLM call: a sweep compares each object with what the graph holds, writes what changed and removes what is gone. It records that an artifact uses a table or a metric, that a metric is computed from a table, and, where it is turned on, that a skill or an organisational memory item mentions a table, a metric or an Organisation from the Entity List.
 _Avoid_: Record sync, graph import
+
+**Entity List**:
+A table an admin names whose rows are the Organisations the Knowledge Graph knows: one Organisation per row, kept apart by the row's id, so two with the same name stay two. Only each row's id and name are read, and the id is never shown. A mention links to a row only when its name matches exactly one row once legal forms are dropped; a name matching several rows links to none and waits for review. Everyone who may read the table sees all its Organisations, and nobody does while it carries an access policy.
+_Avoid_: Customer list, master list, entity table
 
 **Quote**:
 The verbatim text of a Document that a Claim cites as its support.
@@ -128,6 +132,10 @@ _Avoid_: Edge type, relation type, predicate
 **Ontology Curation** _(not built yet)_:
 Deciding changes to the Ontology based on what the Knowledge Graph holds, and consolidating Attribute Conflicts.
 _Avoid_: Ontology sync, ontology update
+
+**Organisation**:
+The Entity Type for a company or other body the organization deals with, such as a customer, a vendor or a partner. It is a core type, so it needs no Ontology work. Being a customer or a vendor is a Relationship, not a type, so one Organisation can be both. Written with an s, as the type is named, which keeps it apart from the organization that runs Agnes.
+_Avoid_: Company, account, client (as a type), customer (as a type)
 
 **Entity Resolution**:
 Deciding that two mentions, or two Nodes, denote the same real-world Entity.
@@ -736,6 +744,10 @@ _Avoid_: Data gap, documentation bug, knowledge gap, Data Request (the data is n
 What an agent files when it cannot answer because something is missing: the question, what is missing and where it looked, never an answer. Each one goes to the queue for what is missing, such as a Data Request, and only its reporter and the admins see it.
 _Avoid_: IDK tool, gap report
 
+**Can't-help card**:
+The card the web chat shows under an answer the agent could not give: one sentence on why, and at most two next steps the person can send with a key, such as asking for access. It is part of the answer and files nothing; when the agent also filed a Can't-Answer Report, the answer says so.
+_Avoid_: Can't-Answer Report (that is the filed report), refusal card
+
 **Data Request**:
 A request, gathered from Can't-Answer Reports, for data that is not in Agnes at all. There is one open request per missing thing, and reporting it again adds the reporter to it without telling them that anyone else asked. An admin resolves it as added, a duplicate of another request or declined, and the people who reported it are told when it is added or declined.
 _Avoid_: Source Gap (the data is there), data ticket
@@ -1339,12 +1351,16 @@ The destinations an MCP client may send a person to after browser sign-in. An ad
 _Avoid_: trusted clients, client-name allowlist
 
 **MCP Source**:
-One registered link from this instance to one external MCP server, with the credentials it signs in with and the tools it offers. An admin registers it; people reach its tools through grants, and see the same thing as a connection in the Library and under My connections. Two MCP Sources that point at the same endpoint are flagged as possible duplicates and never merged automatically.
+One registered link from this instance to one external MCP server, with the credentials it signs in with and the tools it offers. An admin registers it; people reach its tools through grants, and see the same thing as a connection in the Library and under My connections. Two MCP Sources that point at the same endpoint are flagged as possible duplicates and never merged automatically. It has a **display name** people see (free text, such as Keboola CRM) and a **technical name** (`keboola_crm`) that names its extract folder, tables and tools; the technical name is made from the display name when the source is added and does not change when the source is renamed.
 _Avoid_: MCP integration, connector, data source
 
 **Per-user MCP Source**:
 An MCP Source whose tools run with each person's own credential instead of one shared credential; each person connects it under My connections. Once it has enabled tools, the admin list shows its status as *Per user*, because whether it is connected depends on the person, not on the source.
 _Avoid_: personal source, user-scoped connection
+
+**Connection access request**:
+A person's request to the admins to use an MCP Source an admin limited to other groups, filed with one click from a card in a chat. Every admin gets it in the Inbox; approving adds the person to the group `Connection: <name> (<source id>)`, which the approval adds to the source's member access, and the person gets a notice that links back to the chat to connect it.
+_Avoid_: Access request (that one is for an Artifact), grant request, permission request
 
 **MCP Source instructions**:
 The text an MCP Source's server sends Agnes when Agnes connects, telling the model how to use that server's tools. Agnes keeps the latest text and delivers it only once an admin has approved that exact text, labelled as coming from the source, and only to people and agents who can use the source's tools. A change upstream waits for a new approval while the approved text stays in use.
@@ -1381,6 +1397,14 @@ _Avoid_: Marketplace, directory, registry, store
 ## Chat
 
 The conversations a person has with Agnes on the web, in Slack or Telegram, and through the agent API.
+
+**Answer Card**:
+How a chat answer with one headline number is shown: the answer in one sentence, the number as a tile with its period and its change against a comparison, and what it is based on (the metric, the period, the filters, marking a filter Agnes chose rather than the question). The agent declares the card in its sources block; an answer without one, or with a table, a breakdown or several numbers, is shown as ordinary text. Exists only where the answer card is turned on.
+_Avoid_: KPI card, answer tile, business mode
+
+**Approval Level**:
+How much a person's agents may do without showing an approval card: *Always ask*, *Everything except critical* (what the person asks for in a live chat runs at once) or *Everything* (also what an agent does on its own and in scheduled, triggered or delegated runs). Each person sets their own, with an override per agent; on an agent shared with them, their own level counts, never the owner's. Deleting an agent, sharing with everyone and plans always ask, and spending over a wallet budget stays refused by the wallet. It is not the Action Policy, which limits which tools an agent may call at all. The compact agent panel labels the per-agent override *Asks before*.
+_Avoid_: YOLO mode, trust this chat, auto-approve setting
 
 **Chat Sandbox**:
 The isolated container an agent works in during one chat: its shell, its files and its tools. A sandbox the chat is not using is paused and kept so the next message resumes it; a paused one still holds its memory, so after a while it is stopped, which releases the memory and keeps its files, and the next message starts it again. The number kept on one host is limited, and the one paused longest is removed first.
@@ -1498,6 +1522,10 @@ _Avoid_: Routine, job (a job is one unit of background work), cron (that is one 
 A change to an agent's schedules that the agent writes down for its owner after the owner asked for it in a web chat with that agent: create a schedule (its name, the cadence in the owner's local time, the time zone and the prompt), change one, pause it, resume it or delete it, shown as before and after. It does nothing by itself. The owner sees it on a card under the agent's reply (or a link to the same page) and the change happens only when the owner presses the card's button in their own browser; a proposal that is declined, replaced by a newer one for the same schedule, out of date because the schedule changed meanwhile, or left for a day is not applied. Only the agent's owner can propose, and only while typing to the agent themselves; a scheduled, triggered, delegated or Slack run cannot.
 _Avoid_: Draft schedule (a draft is an agent still being written), pending schedule, request (a request is an access request or an Agent Question), suggestion
 
+**Settings Change**:
+A change to one agent's settings asked for in a chat: its name, role, instructions, tone, greeting, knowledge, plugins, connections, where it answers, sign-ins, allowed actions, routines or what it checks with the person before acting, recorded with the values before and after. When the owner asks for it in their own live turn it is made at once and the chat shows it with an Undo; when an agent decides it on its own or a scheduled, triggered or delegated run asks for it, and always for a change that lets the agent do more, it waits on a card until the owner applies or declines it. Only the agent's owner can apply or undo one.
+_Avoid_: Proposal on its own (a Schedule Proposal changes schedules only), edit, patch, update request
+
 **Pause (agent)**:
 The owner's brake on one agent (an admin may use it only on the system agents an admin manages). While an agent is paused it starts no schedule, run or chat turn, a queued run never starts and a running run is stopped, and its sandboxes can no longer call the model. It is lifted by resuming: a schedule that came due while paused then fires once, and the runs the pause stopped stay stopped. A pause is kept even if the feature is later turned off, and a person's default agent cannot be paused. Exists only where the autonomous agent switch is on; the interface and CLI say "pause" and "resume".
 _Avoid_: Disable, stop (a run is stopped by a pause), suspend, deactivate (that is a person's account), draft (an agent still being written, which Agnes does not run unattended)
@@ -1582,6 +1610,18 @@ _Avoid_: Task, ticket, assignment, action item
 **Message Between Sessions**:
 A message one session's agent sends into another session of the same Collaborative Session (a Member Session into the Main Session, or into another member's Member Session). It carries which session sent it and on whose behalf; the receiving session's agent answers it once.
 _Avoid_: Mention, notification, hand-off, delegation
+
+**Teams bot**:
+The instance's own bot in Microsoft Teams, through which a person chats with Agnes in a 1:1 Teams conversation. Each instance registers it in its own Microsoft tenant (an Azure Bot with an Entra app registration) and gives Agnes the registration's app ID, tenant ID, app type and app password; Microsoft sends messages to the instance's messaging endpoint, `/api/teams/messages`. Exists only where the `teams_bot` switch is on.
+_Avoid_: Teams app (the package installed in Teams), Teams integration, Copilot, MS bot
+
+**Teams Account Link**:
+The pairing of one Microsoft Teams account (its tenant and Entra object ID) with one Agnes account, made when the person opens the one-time link the Teams bot sends them and confirms it while signed in to Agnes. An Agnes account has at most one, and linking a Teams account again moves it to whoever confirms. The Teams bot answers only a linked Teams account.
+_Avoid_: Binding (the code's word), pairing, Teams identity
+
+**Teams app password**:
+The client secret of the Teams bot's Entra app registration, which Agnes uses to sign in to Microsoft before it sends a message. It is kept only in the vault and is never shown again once saved.
+_Avoid_: Client secret (Microsoft's name, used only when pointing to the Azure portal), Teams token, bot secret
 
 ## Voice
 
@@ -1793,7 +1833,7 @@ The HTTPS destination an operator configures for product events, such as a Keboo
 _Avoid_: collector (that is the OTLP endpoint), sink (the outbox's own word)
 
 **Ops Export**:
-The once-a-day push of an instance's Ops Tables, as Storage rows tagged with the instance's name, to one Keboola Storage bucket an Operator chose. It reads the same aggregates a Maintainer pulls, under its own `ops_export` switch that `maintainer_ops` does not control. An admin who switches it off, or clears its Storage token, ends it for good: a provisioning call never turns it back on.
+The once-a-day push of an instance's Ops Tables, as Storage rows tagged with the instance's name, to one Keboola Storage bucket an Operator chose. It reads the same aggregates a Maintainer pulls, under its own `ops_export` switch that `maintainer_ops` does not control. An admin who switches it off, or clears its Storage token, ends it for good: a provisioning call never turns it back on. It is also the transport for Product Events, as a separate opt-in (`ops_export.include_product_events`, off by default): while that is on and Product Events have no receiver endpoint, each run delivers the queued events to the table `agnes_event`. Those rows are not Ops Tables and the opt-in does not change what the Ops Tables hold.
 _Avoid_: telemetry, beacon, phone-home, usage reporting (that is Product Events), maintainer push
 
 **Storage Project ID**:
@@ -1839,6 +1879,10 @@ _Avoid_: cost forecast, cost simulation, projection
 **Named Provider**:
 An AI provider an admin adds by name next to the instance's own, listing the models it serves; a Model Route or Model Tier that names one of those models runs there, with that provider's own key. Saving one whose company or endpoint the instance does not already use is acknowledged as a new subprocessor for customer data.
 _Avoid_: secondary provider, extra provider, provider profile
+
+**LLM Gateway**:
+An Anthropic-compatible endpoint the instance's owner runs, such as a LiteLLM proxy, that chat sends its model calls to instead of Anthropic or Vertex (`chat.llm.provider: gateway`), with the gateway's own key. Saving one whose host the instance does not already use is acknowledged as a new subprocessor for customer data.
+_Avoid_: dispatcher, chat proxy, LLM proxy
 
 ## CLI
 

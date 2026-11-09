@@ -2,7 +2,7 @@ import { useRouter } from '@tanstack/react-router'
 import { ExternalLink } from '@keboola/design/icons'
 import type { AnchorHTMLAttributes, MouseEvent, ReactNode, Ref } from 'react'
 import type { RouterContext } from '../router'
-import { clientNavigation, leavesShell } from '../routePattern'
+import { leavesShell } from '../routePattern'
 
 export type AppLinkProps = Omit<
   AnchorHTMLAttributes<HTMLAnchorElement>,
@@ -34,13 +34,7 @@ export function AppLink({
     const bootstrap = context?.bootstrap
     if (
       bootstrap &&
-      leavesShell(
-        bootstrap.routes,
-        bootstrap.route,
-        href,
-        context.embedded === true,
-        clientNavigation(bootstrap),
-      )
+      leavesShell(bootstrap.routes, bootstrap.route, href, context.embedded === true)
     )
       return
     e.preventDefault()

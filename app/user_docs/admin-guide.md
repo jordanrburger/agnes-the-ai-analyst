@@ -379,7 +379,14 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   show|approve|revoke <source>`. Needs Postgres.
   From the command line, `agnes admin mcp source add <name>` takes a name of
   letters, digits and underscores that does not start with a digit, at most
-  64 characters (`crm_internal`, not `crm-internal`). To register one tool
+  64 characters (`crm_internal`, not `crm-internal`). With **Display names
+  for MCP sources** turned on in [Instance settings](/admin/server-config), a
+  source also has a **display name** people see, such as `Keboola CRM`:
+  adding a source asks only for that name and makes the technical name from it
+  (`keboola_crm`, or `keboola_crm_2` when taken), and `agnes admin mcp source
+  add --display-name "Keboola CRM"` does the same. The technical name names the
+  source's tables and tools and stays as it is when you rename the source
+  under **Advanced settings**. To register one tool
   by hand, `agnes admin mcp tool register` takes the tool's argument schema
   with `--input-schema`, as JSON or `@file.json`; without it the tool is
   offered with no arguments. The schema must be a JSON object whose
@@ -683,6 +690,26 @@ project has enabled, for example `claude-haiku-4-5@20251001`, and applies to the
 next chat session. It is separate from the model the chat answers with. An agent
 pinned to another model also needs this model listed in
 `chat.agent_api_utility_models`, or the call is refused.
+
+Chat can also run through an LLM gateway your organization runs, such as a
+LiteLLM proxy, so nothing goes to the AI company directly. Whoever runs the
+server first allows the gateway's address. Then, under **Chat → Advanced
+settings** in [Instance settings](/admin/server-config), turn on **Chat through
+your LLM gateway**, pick **Your LLM gateway** under **Where chat's model calls
+go**, enter the **LLM gateway address** and save (`agnes admin config apply`
+sets the same `chat.llm.provider` and `chat.llm.gateway.base_url`). A gateway
+your instance does not use yet receives
+customer data, so {{ brand }} asks you to confirm it as a new subprocessor
+before it saves. Then add the gateway's key on the **Chat key** card under
+**Connections** in the Chat area, which shows a row for it as soon as the
+gateway is saved, or with `agnes admin ai-key set --chat-gateway`; the key is
+never shown again. Chat moves to the gateway when {{ brand }} restarts, so add
+the key first; from then on chats, their titles and **Test chat** go there,
+with the gateway's own key. The card reads **Uses your LLM gateway** once
+the switch, the address and the key are in place, and says what to do for each
+one that is missing. The gateway must answer to the Claude model names chat
+uses. With the switch off, chat on a gateway stops working rather than going to
+the AI company.
 
 Each chat's agent works in its own chat sandbox. A sandbox the chat is not
 using is paused and kept, so the next message resumes it where it left off,

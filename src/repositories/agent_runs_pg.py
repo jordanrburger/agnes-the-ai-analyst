@@ -43,6 +43,9 @@ from src.agent_runs import (
     STUCK_AFTER,
     SUPERSEDED_BY,
     TERMINAL_STATUSES,
+    WAIT_YIELD,
+    WAIT_YIELD_KEY,
+    with_wait_marker,
 )
 from src.product_events.emit import record_agent_run
 from src.repositories.jobs_pg import decode_job_row
@@ -321,6 +324,8 @@ def close_run_on(
     )
 
 
+NOT_WAITING_SQL = f"COALESCE(CAST(outcome_json AS JSONB) ->> '{WAIT_YIELD_KEY}', '') <> '{WAIT_YIELD}'"
+
 _FENCE_ERROR_CODES = frozenset({"engine_error", "turn_failed", "no_answer", "task_yielded"})
 _FENCE_JOB_ERROR_PREFIXES = ("engine_error:", "turn_failed:", "task_yielded:")
 
@@ -335,7 +340,7 @@ def _yield_kind_on(conn: Any, run_id: str) -> str | None:
     return conn.execute(
         sa.text(
             "SELECT yield_kind FROM agent_task_runs WHERE run_id = :r AND yielded_at IS NOT NULL "
-            "AND (yield_kind = 'ask' OR (yield_kind = 'deliver' AND yield_receipt IS NOT NULL))"
+            "AND (yield_kind = 'ask' OR (yield_kind IN ('deliver', 'wait') AND yield_receipt IS NOT NULL))"
         ),
         {"r": run_id},
     ).scalar()
@@ -366,14 +371,17 @@ def close_run_row_on(
     done = datetime.now(UTC) if finished_at is None else finished_at
     terminal = _TERMINAL_SQL
     fenced = status == "failed" and _is_fence_failure(error_code, error_message)
-    yield_kind = _yield_kind_on(conn, id) if fenced else None
+    yield_kind = _yield_kind_on(conn, id) if fenced or status == "succeeded" else None
     yielded_on_ask = yield_kind == "ask"
-    if yield_kind is not None:
+    waiting = yield_kind == WAIT_YIELD
+    if fenced and yield_kind is not None:
         status = "succeeded"
         error_code = None
         error_message = None
         attention_reason = None
-        report_kind = "question" if yielded_on_ask else "findings"
+        report_kind = "none" if waiting else ("question" if yielded_on_ask else "findings")
+    if waiting:
+        outcome = with_wait_marker(outcome)
     res = conn.execute(
         sa.text(
             f"""
@@ -459,7 +467,7 @@ def close_run_row_on(
     closed = res.first()
     if closed is not None:
         record_agent_run(closed._mapping, conn=conn)
-        if closed.status == "succeeded" and not yielded_on_ask:
+        if closed.status == "succeeded" and not yielded_on_ask and not waiting:
             _supersede_attention(conn, closed.trigger_kind, closed.trigger_ref, closed.started_at, done)
     return closed
 
@@ -1701,7 +1709,7 @@ class AgentRunsPgRepository:
                         "PARTITION BY trigger_ref ORDER BY finished_at DESC, id DESC) AS rn "
                         "FROM agent_runs "
                         "WHERE trigger_kind = :trigger_kind AND trigger_ref IN :refs "
-                        "AND status = 'succeeded' AND finished_at IS NOT NULL"
+                        f"AND status = 'succeeded' AND finished_at IS NOT NULL AND {NOT_WAITING_SQL}"
                         ") ranked WHERE rn <= :per ORDER BY trigger_ref, rn"
                     ).bindparams(sa.bindparam("refs", expanding=True)),
                     {"trigger_kind": trigger_kind, "refs": refs, "per": per},
@@ -1795,7 +1803,10 @@ class AgentRunsPgRepository:
         return [d for d in (_decode(r) for r in rows) if d is not None]
 
     def count_succeeded_since(self, since: datetime, owner_user_id: str | None = None) -> int:
-        where = "status = 'succeeded' AND report_kind IS DISTINCT FROM 'question' AND finished_at >= :since"
+        where = (
+            "status = 'succeeded' AND report_kind IS DISTINCT FROM 'question' AND finished_at >= :since "
+            f"AND {NOT_WAITING_SQL}"
+        )
         params: dict[str, Any] = {"since": since}
         if owner_user_id is not None:
             where += " AND owner_user_id = :o"

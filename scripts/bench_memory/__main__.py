@@ -5,6 +5,8 @@ import shlex
 import sys
 from pathlib import Path
 
+from scripts.bench_memory.env import default_base_url
+
 PHASES = ("download", "ingest", "answer", "judge", "diagnose", "report", "all")
 
 
@@ -34,7 +36,7 @@ def _parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument("--data-dir", type=Path, default=Path(".bench-data"))
-    parser.add_argument("--base-url", default="http://127.0.0.1:8765")
+    parser.add_argument("--base-url", default=default_base_url())
     parser.add_argument("--answerer-model", default="claude-sonnet-5-5")
     parser.add_argument("--judge-model", default="claude-opus-5-5")
     parser.add_argument("--workers", type=int, default=8, help="parallel answerer and judge calls")

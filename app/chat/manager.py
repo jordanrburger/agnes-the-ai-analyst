@@ -25,11 +25,14 @@ from uuid import uuid4
 # `runner` is imported for the stdin-protocol constants it defines (the
 # UNATTENDED approval decision) — it is stdlib-only at import time and does
 # not import back into this module.
+from app.auth import critical_actions
 from app.chat import (
     agent_job_turns,
     agent_profile,
     agent_run_cancel,
     approval_actions,
+    approval_level,
+    approval_plain,
     approval_policy,
     approval_preview,
     artifact_state_notes,
@@ -39,6 +42,7 @@ from app.chat import (
     routing,
     runner,
     runtime_handoff,
+    share_request,
     turn_record,
 )
 from app.chat.action_mode import (
@@ -57,6 +61,7 @@ from app.chat.agent_run_chat import (
     open_chat_run,
     record_turn_end_frame,
 )
+from app.chat.answer_card import attach_card
 from app.chat.artifact_chat import is_artifact_bound, is_artifact_profile
 from app.chat.artifact_chat import validate_bound_session as validate_companion_session
 from app.chat.artifact_companion import (
@@ -76,6 +81,7 @@ from app.chat.artifact_sources import (
     strip_prior_parts,
 )
 from app.chat.audit import hash_args, write_audit
+from app.chat.cant_help import attach_cant_help
 from app.chat.channel_seat import ChannelBufferSink, ChannelSeatRefused
 from app.chat.config import (
     ChatConfig,
@@ -1056,6 +1062,9 @@ class LiveSession:
     #: Cleared on respawn: the request_id belongs to the dead runner.
     pending_approvals: dict = field(default_factory=dict)
     prompt_free_approvals: set = field(default_factory=set)
+    critical_approvals: set = field(default_factory=set)
+    critical_consents: set = field(default_factory=set)
+    critical_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     artifact_states_told: dict = field(default_factory=dict)
     standing_instructions_version: str | None = None
     own_settings_version: str | None = None
@@ -2021,20 +2030,30 @@ class ChatManager:
 
         frame.pop("cost_usd", None)
         frame.pop("cost_complete", None)
+        current_turn_id = _executing_turn_id(live)
+        is_routed_turn = current_turn_id in live.copilot_routed_turns
         routed = None
         try:
-            if _executing_turn_id(live) in live.copilot_routed_turns:
-                routed = routed_turn_usage(live.chat_id, _executing_turn_id(live) or "")
+            if is_routed_turn:
+                routed = routed_turn_usage(live.chat_id, current_turn_id or "")
         except Exception:
             logger.warning("Routed usage unavailable for %s", live.chat_id, exc_info=True)
-            if _executing_turn_id(live) in live.copilot_routed_turns:
+            if is_routed_turn:
                 frame.update(model="routed", cost_usd=None, cost_complete=False)
-        timing = drain_turn_timing(live.chat_id)
+        timing = drain_turn_timing(live.chat_id, turn_id=current_turn_id)
+        if current_turn_id is not None and not is_routed_turn:
+            legacy_timing = drain_turn_timing(live.chat_id)
+            if timing is None:
+                timing = legacy_timing
         if timing is not None and frame.get("llm_calls") is None:
             frame["llm_calls"] = timing["llm_calls"]
             frame["llm_duration_ms"] = timing["llm_duration_ms"]
             frame["llm_ttfb_ms"] = timing["llm_ttfb_ms"]
-        drained = drain_turn_usage(live.chat_id)
+        drained = drain_turn_usage(live.chat_id, turn_id=current_turn_id)
+        if current_turn_id is not None and not is_routed_turn:
+            legacy_usage = drain_turn_usage(live.chat_id)
+            if drained is None:
+                drained = legacy_usage
         if routed is not None:
             usage = routed["usage"]
             for frame_key, usage_key in (
@@ -8055,6 +8074,8 @@ class ChatManager:
                 # before the fan-out, so the pending registry a reconnect
                 # replays carries it too.
                 frame["allow_session"] = False
+            if frame.get("type") == "approval_request":
+                await self._mark_critical(live, frame)
             if frame.get("type") == "approval_request" and await self._allow_without_prompt(live, frame):
                 continue
             if frame.get("type") == "approval_resolved" and frame.get("request_id") in live.prompt_free_approvals:
@@ -8063,6 +8084,7 @@ class ChatManager:
                     continue
             if frame.get("type") == "approval_request":
                 engine = self._is_kai_session(live) is True
+                plain_arguments = approval_plain.arguments_for_sentence(frame)
                 if not approval_preview.previewable_name(frame.get("tool"), engine=engine):
                     # Not a previewed write: no identity lookups at all (two
                     # thread hops before the card is even registered — pure
@@ -8082,6 +8104,16 @@ class ChatManager:
                     except Exception:
                         logger.warning("approval preview failed for session %s", live.chat_id, exc_info=True)
                         frame.pop("arguments", None)
+                if approval_plain.enabled():
+                    try:
+                        if str(frame.get("tool") or "").startswith("mcp__"):
+                            await asyncio.to_thread(
+                                approval_plain.attach_plain_preview, frame, plain_arguments, engine=engine
+                            )
+                        else:
+                            approval_plain.attach_plain_preview(frame, plain_arguments, engine=engine)
+                    except Exception:
+                        logger.warning("plain approval sentence failed for session %s", live.chat_id, exc_info=True)
             if frame.get("type") == "confirmation_required":
                 # Same "is a human actually watching" question as the
                 # approval/question gate above: the runner's tool-budget note
@@ -8187,6 +8219,8 @@ class ChatManager:
                     prior_tool_results + (parts_to_tool_results(frame.get("parts")) or []),
                     chat_id=live.chat_id,
                 ).to_dict()
+                attach_card(frame["sources"], frame.get("content", "") or "")
+                attach_cant_help(frame["sources"], frame.get("content", "") or "")
                 # A `document:` claim's ref is a filename, not a stable id
                 # (see app/chat/document_links.py) — resolving it to a real
                 # `/library/{slug}/f/{file_id}` link needs a DB lookup scoped
@@ -8297,6 +8331,7 @@ class ChatManager:
                 _apply_unpaired_approval(live.unpaired_approvals, frame)
             if ftype == "done":
                 frame["completion"] = self._done_completion(frame, live)
+                await asyncio.to_thread(critical_actions.revoke_person_ok, live.chat_id, str(_executing_turn_id(live)))
             self._observe_turn_start_latency(live, frame, arrived)
             await self._broadcast(live, frame)
             # Accumulate in-flight turn frames for mid-turn replay and partial
@@ -8314,6 +8349,13 @@ class ChatManager:
                 live.turn_buffer.append(frame)
             elif ftype == "approval_resolved":
                 retired_request = live.pending_approvals.pop(frame.get("request_id"), None)
+                live.critical_consents.discard(frame.get("request_id"))
+                if frame.get("request_id") in live.critical_approvals:
+                    live.critical_approvals.discard(frame.get("request_id"))
+                    if frame.get("decision") not in ("allow", "allow_session"):
+                        await asyncio.to_thread(
+                            critical_actions.revoke_person_ok, live.chat_id, str(_executing_turn_id(live))
+                        )
                 if is_action_mode_session(live) and frame.get("request_id"):
                     await asyncio.to_thread(
                         action_dispatch.note_runner_resolution,
@@ -8924,6 +8966,7 @@ class ChatManager:
                     "artifact harvest: object store not configured — skipping session %s",
                     session_id,
                 )
+                await self._record_turn_outputs(session_id, turn_id)
                 return _skip("no_object_store")
 
             session = self._repo.get_session(session_id)
@@ -8983,6 +9026,17 @@ class ChatManager:
         except Exception:
             logger.exception("artifact harvest failed for %s — the caller is unaffected", session_id)
             return _skip("error")
+
+    async def _record_turn_outputs(self, session_id: str, turn_id: str | None) -> None:
+        live = self._live.get(session_id)
+        if turn_id is None or live is None:
+            return
+        handle = await self._artifact_files_handle(live)
+        if handle is None:
+            return
+        from app.chat.turn_outputs import record_turn_outputs
+
+        await record_turn_outputs(session_id, turn_id, handle)
 
     async def _harvest_turn_artifacts(self, live: LiveSession, turn_id: str | None = None) -> None:
         """Turn-end hook: harvest this session's ``outputs/`` (#2268).
@@ -9852,6 +9906,9 @@ class ChatManager:
                 setup_version, setup_note = await self._own_settings_turn(live)
                 if setup_note:
                     wire_text = f"{setup_note}\n{wire_text}"
+                opening_note = await self._agent_setup_turn(live)
+                if opening_note:
+                    wire_text = f"{opening_note}\n{wire_text}"
                 mark_delivery("notes_complete")
                 frame: dict[str, Any] = {
                     "type": "user_msg",
@@ -10096,6 +10153,8 @@ class ChatManager:
         *,
         sender_email: str | None = None,
         action_run: bool = False,
+        by_person: bool = False,
+        change: str = "",
     ) -> Delivery:
         """Route a user's approval decision to ``chat_id``'s runner.
 
@@ -10121,6 +10180,7 @@ class ChatManager:
         """
         if decision not in APPROVAL_DECISIONS:
             decision = "deny"
+        change = change.strip()[: runner.PLAN_CHANGE_MAX_CHARS] if decision == "deny" else ""
         if not action_run and await self._is_action_chat(chat_id):
             return Delivery(DeliveryOutcome.FAILED, "action_mode_approval_via_run")
         if action_run and decision == "allow_session":
@@ -10137,7 +10197,7 @@ class ChatManager:
         write_audit(
             user_email=sender_email or "",
             action="chat.approval_decision",
-            details={"session_id": chat_id, "request_id": request_id, "decision": decision},
+            details={"session_id": chat_id, "request_id": request_id, "decision": decision, "change": bool(change)},
         )
         live = self._live.get(chat_id)
         if live is not None and live.handle is not None:
@@ -10154,7 +10214,7 @@ class ChatManager:
                 # B5c: an AFFIRMATIVE continuation of a companion turn is
                 # gated like the turn itself; a deny always lands.
                 return Delivery(DeliveryOutcome.FAILED, "companion_access_revoked")
-            ok = await self._deliver_local_approval(live, request_id, decision)
+            ok = await self._deliver_person_decision(live, request_id, decision, by_person=by_person, change=change)
             return Delivery(DeliveryOutcome.ACCEPTED_LOCAL if ok else DeliveryOutcome.FAILED)
         # No local runner. Forward over the inbound control stream ONLY if
         # another gateway positively owns the session (mirror the kill/cancel
@@ -10172,7 +10232,13 @@ class ChatManager:
                 await inbound.publish_control(
                     chat_id,
                     "approval",
-                    extra={"request_id": request_id, "decision": decision, "sender": sender_email or ""},
+                    extra={
+                        "request_id": request_id,
+                        "decision": decision,
+                        "sender": sender_email or "",
+                        "by_person": by_person,
+                        "change": change,
+                    },
                 )
             except inbound.InboundPublishFailed:
                 # Same posture as the cross-gateway kill path below: a
@@ -10624,7 +10690,10 @@ class ChatManager:
         from app.chat import tool_approvals
 
         engine = self._is_kai_session(live) is True
-        grant_key = await asyncio.to_thread(
+        grant_key = await self._unattended_level_grant(live, frame)
+        if grant_key is False:
+            return False
+        grant_key = grant_key or await asyncio.to_thread(
             tool_approvals.approved_grant_key_for_frame, tool, live.agent_id, engine=engine
         )
         if not grant_key:
@@ -10712,6 +10781,17 @@ class ChatManager:
         except Exception:
             logger.warning("own settings version unavailable for agent %s", agent_row.get("id"), exc_info=True)
             return None
+
+    async def _agent_setup_turn(self, live: LiveSession) -> str:
+        if getattr(live, "channel_seat", False) or not live.agent_id:
+            return ""
+        from src.agent_chat_setup.opening import setup_turn_note
+
+        try:
+            return await asyncio.to_thread(setup_turn_note, str(live.agent_id), live.chat_id)
+        except Exception:
+            logger.warning("agent setup note could not be prepared for %s", live.chat_id, exc_info=True)
+            return ""
 
     async def _own_settings_turn(self, live: LiveSession) -> tuple[str | None, str]:
         if getattr(live, "channel_seat", False) or not live.agent_id:
@@ -10919,30 +10999,87 @@ class ChatManager:
         await self._deliver_local_approval(live, request_id, "deny")
         return False
 
+    async def _mark_critical(self, live: LiveSession, frame: dict) -> None:
+        request_id = str(frame.get("request_id") or "")
+        if frame.get("tool") == "Bash":
+            frame["allow_session"] = False
+        if not request_id or not approval_level.enabled():
+            return
+        frame["allow_session"] = False
+        arguments = approval_level.frame_arguments(frame)
+        try:
+            critical = await asyncio.to_thread(
+                approval_level.is_critical, frame.get("tool"), arguments, frame.get("command")
+            )
+        except Exception:
+            logger.warning("approval level classification failed for session %s", live.chat_id, exc_info=True)
+            critical = True
+        if critical:
+            live.critical_approvals.add(request_id)
+            frame["allow_session"] = False
+
+    async def _deliver_person_decision(
+        self, live: LiveSession, request_id: str, decision: str, *, by_person: bool, change: str = ""
+    ) -> bool:
+        offered = (live.pending_approvals.get(request_id) or {}).get("allow_session") is not False
+        if decision == "allow_session" and (approval_level.enabled() or not offered):
+            decision = "allow"
+        if request_id not in live.critical_approvals:
+            return await self._deliver_local_approval(live, request_id, decision, change=change)
+        decision = "allow" if decision == "allow_session" else decision
+        async with live.critical_lock:
+            consents = (
+                by_person
+                and decision == "allow"
+                and request_id in live.critical_approvals
+                and request_id not in live.critical_consents
+            )
+            if consents:
+                live.critical_consents.add(request_id)
+                await asyncio.to_thread(critical_actions.grant_person_ok, live.chat_id, str(_executing_turn_id(live)))
+            delivered = await self._deliver_local_approval(live, request_id, decision, change=change)
+            if consents and not delivered:
+                live.critical_consents.discard(request_id)
+                await asyncio.to_thread(critical_actions.take_person_ok, live.chat_id, str(_executing_turn_id(live)))
+            return delivered
+
+    def _level_actor(self, live: LiveSession) -> str | None:
+        return self._turn_actor_email(live, live.turn_sender_email)
+
+    async def _unattended_level_grant(self, live: LiveSession, frame: dict) -> str | bool | None:
+        if not approval_level.enabled():
+            return None
+        if str(frame.get("request_id") or "") in live.critical_approvals:
+            return False
+        actor = self._level_actor(live)
+        try:
+            level = await asyncio.to_thread(approval_level.effective_level, actor, live.agent_id)
+            if approval_level.skips_card(level, human_turn=False):
+                return f"approval_level:{level}"
+            owner = await asyncio.to_thread(approval_level.owns_agent, actor, live.agent_id)
+        except Exception:
+            logger.warning("approval level check failed for session %s", live.chat_id, exc_info=True)
+            return False
+        return None if owner else False
+
     async def _allow_without_prompt(self, live: LiveSession, frame: dict) -> bool:
         request_id = str(frame.get("request_id") or "")
         if is_action_mode_session(live) or live.approvals_shadowed:
             return False
         if not request_id or live.handle is None or frame.get("plan"):
             return False
-        if live.surface == Surface.API.value or is_artifact_profile(live.profile):
+        if is_artifact_profile(live.profile):
             return False
+        if is_designer_session(live) and not await self._designer_still_allowed(live):
+            return False
+        grant_key = await self._requested_share_grant(live, frame)
         engine = self._is_kai_session(live) is True
-        tool = approval_preview.bare_tool_name(frame.get("tool"), engine=engine)
-        if tool not in approval_policy.PROMPT_FREE_TOOLS:
-            return False
-        arguments = approval_preview.arguments_of(frame)
-        try:
-            if await asyncio.to_thread(approval_preview.artifact_write_kind, frame.get("tool"), engine=engine) is None:
-                return False
-            principal = await asyncio.to_thread(
-                lambda: approval_preview.lookup_principal(self._repo.get_session(live.chat_id), live.user_email)
+        api = live.surface == Surface.API.value
+        if grant_key is None:
+            grant_key = (None if api else await self._private_artifact_grant(live, frame, engine)) or (
+                await self._live_level_grant(live, frame, engine)
             )
-            allowed = await asyncio.to_thread(approval_policy.skips_prompt, tool, arguments, principal)
-        except Exception:
-            logger.warning("approval policy check failed for session %s", live.chat_id, exc_info=True)
-            return False
-        if not allowed:
+        if grant_key is None:
             return False
         live.prompt_free_approvals.add(request_id)
         if not await self._deliver_local_approval(live, request_id, "allow"):
@@ -10954,13 +11091,67 @@ class ChatManager:
             details={
                 "session_id": live.chat_id,
                 "request_id": request_id,
-                "tool": tool,
-                "grant_key": "private_artifact",
+                "tool": frame.get("tool"),
+                "grant_key": grant_key,
             },
         )
         return True
 
-    async def _deliver_local_approval(self, live: LiveSession, request_id: str, decision: str) -> bool:
+    async def _requested_share_grant(self, live: LiveSession, frame: dict) -> str | None:
+        if live.surface == Surface.API.value:
+            return None
+        actor = self._level_actor(live)
+        arguments = approval_level.frame_arguments(frame)
+        try:
+            return await asyncio.to_thread(
+                share_request.grant, frame.get("tool"), arguments, actor, live.chat_id, live.agent_id
+            )
+        except Exception:
+            logger.warning("requested share check failed for session %s", live.chat_id, exc_info=True)
+            return None
+
+    async def _private_artifact_grant(self, live: LiveSession, frame: dict, engine: bool) -> str | None:
+        tool = approval_preview.bare_tool_name(frame.get("tool"), engine=engine)
+        if tool not in approval_policy.PROMPT_FREE_TOOLS:
+            return None
+        arguments = approval_preview.arguments_of(frame)
+        try:
+            if await asyncio.to_thread(approval_preview.artifact_write_kind, frame.get("tool"), engine=engine) is None:
+                return None
+            principal = await asyncio.to_thread(
+                lambda: approval_preview.lookup_principal(self._repo.get_session(live.chat_id), live.user_email)
+            )
+            allowed = await asyncio.to_thread(approval_policy.skips_prompt, tool, arguments, principal)
+        except Exception:
+            logger.warning("approval policy check failed for session %s", live.chat_id, exc_info=True)
+            return None
+        return "private_artifact" if allowed else None
+
+    async def _live_level_grant(self, live: LiveSession, frame: dict, engine: bool) -> str | None:
+        if not approval_level.enabled() or str(frame.get("request_id") or "") in live.critical_approvals:
+            return None
+        actor = self._level_actor(live)
+        if actor is None:
+            return None
+        try:
+            level = await asyncio.to_thread(approval_level.effective_level, actor, live.agent_id)
+            human_turn = await asyncio.to_thread(approval_level.is_human_turn, actor, live.chat_id, live.agent_id)
+            if approval_level.skips_card(level, human_turn=human_turn):
+                return f"approval_level:{level}"
+            if not human_turn or not await asyncio.to_thread(approval_level.owns_agent, actor, live.agent_id):
+                return None
+            from app.chat import tool_approvals
+
+            return await asyncio.to_thread(
+                tool_approvals.approved_grant_key_for_frame, frame.get("tool"), live.agent_id, engine=engine
+            )
+        except Exception:
+            logger.warning("approval level check failed for session %s", live.chat_id, exc_info=True)
+            return None
+
+    async def _deliver_local_approval(
+        self, live: LiveSession, request_id: str, decision: str, *, change: str = ""
+    ) -> bool:
         """Write one ``approval_decision`` frame to the runner's stdin.
 
         Returns whether the write reached the pipe. It used to swallow the
@@ -10974,7 +11165,10 @@ class ChatManager:
             # Defence in depth for the forwarded path (the publisher already
             # downgraded it — see `deliver_approval_decision`).
             decision = "allow"
-        payload = json.dumps({"type": "approval_decision", "request_id": request_id, "decision": decision}) + "\n"
+        frame = {"type": "approval_decision", "request_id": request_id, "decision": decision}
+        if change and decision == "deny":
+            frame["change"] = change
+        payload = json.dumps(frame) + "\n"
 
         async def _write() -> None:
             async with live._stdin_lock:
@@ -11828,8 +12022,12 @@ class ChatManager:
                                     if fwd_decision == "deny" or await self._companion_continuation_allowed(
                                         live, str(entry.get("sender") or "") or None
                                     ):
-                                        await self._deliver_local_approval(
-                                            live, str(entry.get("request_id", "")), fwd_decision
+                                        await self._deliver_person_decision(
+                                            live,
+                                            str(entry.get("request_id", "")),
+                                            fwd_decision,
+                                            by_person=entry.get("by_person") is True,
+                                            change=str(entry.get("change") or ""),
                                         )
                                 except Exception:
                                     logger.exception("inbound consumer: approval delivery failed for %s", chat_id)

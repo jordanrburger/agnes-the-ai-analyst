@@ -43,7 +43,9 @@ Two rules hold for every agent:
 {{ brand }} itself is the ordinary chat: every conversation starts with it, it
 uses everything you can reach, and it cannot be deleted. It is not listed on
 [Agents](/agents), which shows only the agents you build and the ones shared
-with you. In the chat's agent picker it comes first, above **Your agents**.
+with you, unless your administrator has switched on the simple agents list
+(see [The simple agents list](#the-simple-agents-list)). In the chat's agent
+picker it comes first, above **Your agents**.
 
 With no agents yet, [Agents](/agents) explains what they are. Describe a job
 in a sentence and **Build it** opens the builder with your sentence ready
@@ -64,14 +66,17 @@ or pick a template. Templates are grouped as **From your team**, **Yours** and
 were made from it. Selecting one shows what you get (its role and
 instructions) and what you still choose (the data, files and connections it
 can use, and when it runs); **Use template** creates your own agent from it.
-**Start blank** sets one up from scratch. You get a copy: later changes to the
+**Start blank** sets one up from scratch. With the simple agents list on,
+**+** asks only for a name instead. You get a copy: later changes to the
 template don't change your agent. Nothing is saved until you choose **Save
 draft** or **Mark ready**, preview it, or send the builder a message, so
 leaving before then keeps nothing and asks nothing unless you typed something.
 
 You have one ongoing conversation with each agent, the same one every time you
 open it. Opening an agent you have not talked to yet shows its greeting and an
-empty message box; if it is yours and runs on a schedule, its recent results
+empty message box, plus up to three suggested first prompts from the data it reaches
+when first prompts are switched on (click one to send it; one with a blank to fill in
+fills the message box instead); if it is yours and runs on a schedule, its recent results
 show there too. Opening the agent prepares its conversation while you write;
 it does not send a message or start a scheduled run. The conversation starts
 with your first message. It is never replaced or archived. For a clean slate,
@@ -564,6 +569,56 @@ is used for everyone, whatever you choose, though each person still gets only
 the tools their own groups may use. From the command line:
 `agnes agent sign-ins <agent> --mine <connection>`, `--only-me <connection>`
 or `--each-person <connection>`.
+
+## The simple agents list
+
+Where your administrator has switched on the simple agents list, the list on
+[Agents](/agents) starts with Agnes, on her own above the others with a star
+on her picture, because she is your default agent. Opening her shows your one lasting
+conversation with her in the middle of the page; it stays there and never
+shows among **Chats**. Below her are your other agents in one list, ordered by
+the newest message from you or another agent, or the newest finished run: an
+agent that just received work, such as a handoff, moves up under Agnes.
+Changing an agent's settings doesn't move it. Each row shows the agent's
+picture, name and a one-line preview of its last message. A dot and a bold
+name mean it posted something you haven't read yet; opening the agent clears
+it. A separate mark shows when it needs you: a question, a failed run or one
+running too long. The **⋯** menu, or a right-click on the row, has **Mark as
+unread** (**Mark as read** while it is unread) and, on your own agents,
+**Rename** and **Delete**. **+** asks for a name, and Enter creates the agent
+and opens its chat; with no name it gets one. The magnifier next to **+**
+opens a search box. The list shows no hint about **Admin → Agents** to
+admins.
+
+## The compact agent panel
+
+Where your administrator has switched on the compact agent panel, the panel
+beside an agent's chat on [Agents](/agents) is narrower and made of small
+cards. A card shows only once it has something in it:
+
+- **About**: open from the start. The agent's name, **What I do** (one
+  line on what it is for), its instructions and **Asks before**: which of
+  its actions wait for your approval. Asks before applies to you only, also
+  on an agent shared with you. Change a field and leave it (for the name,
+  Enter works too) or pick another Asks before: it saves at once, and
+  **Undo** in the message that follows puts the earlier value back. When you
+  change the agent from its chat, the card shows the new values right away.
+  **Edit agent** opens all its settings, including its monthly token cap.
+- **Works with**: the data and connections the agent uses. Its header says
+  how many connections need you to sign in again, for example *2 to
+  reconnect*.
+- **Activity**: the agent's recent runs. Click one to read its details in the
+  panel; **Runs** takes you back.
+- **In progress**: work handed between this agent and your other agents that
+  is still running or waiting for you.
+- **Outputs**: files from this conversation and from the agent's runs.
+- **Schedule**: when the agent runs on its own, with **Manage schedules**.
+- **Spending**: for the person who funds it, the agent's Spending Mandate and
+  how much of it the agent has spent this period.
+
+Click a card's title to fold it; it stays folded the next time. **Hide panel**
+(×) hides the whole panel until you open it again with the panel button in
+the chat header, and Agnes remembers that too.
 
 ## One lasting conversation
 

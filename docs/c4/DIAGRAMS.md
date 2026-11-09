@@ -36,6 +36,7 @@ flowchart TB
   e_openaiCompat["OpenAI-compatible endpoint<br/>[Software System]"]
   e_searchModels["Search model server<br/>[Software System]"]
   e_llmDispatcher["LLM dispatcher<br/>[Software System]"]
+  e_llmGateway["LLM gateway<br/>[Software System]"]
   e_geminiLive["Gemini Live API<br/>[Software System]"]
   e_objectStore["Object store<br/>[Software System]"]
   e_marketplaceRepos["Marketplace git repositories<br/>[Software System]"]
@@ -48,6 +49,7 @@ flowchart TB
   e_packageIndex["Python package index<br/>[Software System]"]
   e_externalMcpServers["Upstream MCP servers<br/>[Software System]"]
   e_slack["Slack<br/>[Software System]"]
+  e_msTeams["Microsoft Teams<br/>[Software System]"]
   e_telegram["Telegram<br/>[Software System]"]
   e_twilio["Twilio<br/>[Software System]"]
   e_apns["Apple Push Notification service<br/>[Software System]"]
@@ -96,6 +98,7 @@ flowchart TB
   e_agnes -->|"Sends prompts with the AI key"| e_geminiApi
   e_agnes -->|"Sends prompts with the AI key"| e_openaiApi
   e_agnes -->|"Optionally forwards model calls"| e_llmDispatcher
+  e_agnes -->|"Sends chat's model calls with the gateway's own key"| e_llmGateway
   e_agnes -->|"Realtime voice sessions"| e_geminiLive
   e_agnes -->|"Downloads model weights not baked into the image"| e_huggingFaceHub
   e_agnes -->|"Mirrors parquet behind signed URLs; stores artifact blobs"| e_objectStore
@@ -104,6 +107,7 @@ flowchart TB
   e_agnes -->|"Installs DuckDB extensions"| e_duckdbExtensions
   e_agnes -->|"Materializes and passes through upstream MCP tools"| e_externalMcpServers
   e_agnes -->|"Socket Mode connection; threaded replies and digests"| e_slack
+  e_agnes -->|"Replies in 1:1 chats through the Bot Framework Connector"| e_msTeams
   e_agnes -->|"Notifications and verification codes"| e_telegram
   e_agnes -->|"Enrolment calls and workflow phone calls"| e_twilio
   e_agnes -->|"Push notifications to the iPhone app"| e_apns
@@ -118,6 +122,7 @@ flowchart TB
   e_agnes -->|"Buys access over x402"| e_x402Network
   e_agnes -->|"kai-agent sandboxes"| e_e2b
   e_slack -->|"Delivers signed events, slash commands and interactivity over HTTP"| e_agnes
+  e_msTeams -->|"Delivers Bot Framework-signed activities from 1:1 chats over HTTP"| e_agnes
   e_sharepoint -->|"Graph change notifications for subscribed drives"| e_agnes
   e_agnes -->|"Fetches the pinned keboola-mcp-server for Keboola MCP tools"| e_packageIndex
   e_agnes -->|"Obtains TLS certificates"| e_acmeCa
@@ -127,7 +132,7 @@ flowchart TB
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef person fill:#08427b,stroke:#052e56,color:#ffffff
   classDef system fill:#1168bd,stroke:#0b4884,color:#ffffff
-  class e_aws,e_azure,e_gcp,e_keboola,e_bigquery,e_databricks,e_snowflake,e_jira,e_sharepoint,e_entra,e_googleWorkspace,e_oidcIdp,e_anthropic,e_vertex,e_geminiApi,e_openaiApi,e_openaiCompat,e_searchModels,e_llmDispatcher,e_geminiLive,e_objectStore,e_marketplaceRepos,e_gitHosts,e_duckdbExtensions,e_acmeCa,e_cdnjs,e_gravatar,e_huggingFaceHub,e_packageIndex,e_externalMcpServers,e_slack,e_telegram,e_twilio,e_apns,e_smtpRelay,e_publicWeb,e_replyMailbox,e_webhookReceivers,e_supportTracker,e_otlpCollector,e_usageReceiver,e_evmChain,e_x402Network,e_e2b,e_clientApp,e_mcpClients external
+  class e_aws,e_azure,e_gcp,e_keboola,e_bigquery,e_databricks,e_snowflake,e_jira,e_sharepoint,e_entra,e_googleWorkspace,e_oidcIdp,e_anthropic,e_vertex,e_geminiApi,e_openaiApi,e_openaiCompat,e_searchModels,e_llmDispatcher,e_llmGateway,e_geminiLive,e_objectStore,e_marketplaceRepos,e_gitHosts,e_duckdbExtensions,e_acmeCa,e_cdnjs,e_gravatar,e_huggingFaceHub,e_packageIndex,e_externalMcpServers,e_slack,e_msTeams,e_telegram,e_twilio,e_apns,e_smtpRelay,e_publicWeb,e_replyMailbox,e_webhookReceivers,e_supportTracker,e_otlpCollector,e_usageReceiver,e_evmChain,e_x402Network,e_e2b,e_clientApp,e_mcpClients external
   class e_analyst,e_businessUser,e_administrator person
   class e_agnes,e_workstation system
 ```
@@ -187,7 +192,7 @@ flowchart TB
   e_codex -->|"Hooks shell out to it"| e_cli
   e_codex -->|"MCP and OTLP telemetry [HTTPS]"| e_caddy
   e_caddy -->|"REST, web, MCP, artifacts host and /apps/#lt;slug#gt; [HTTP]"| e_api
-  e_caddy -->|"/api/chat/*, /api/notifications/ws, /api/slack/* [HTTP]"| e_gateway
+  e_caddy -->|"/api/chat/*, /api/notifications/ws, /api/slack/*, /api/teams/messages [HTTP]"| e_gateway
   e_caddy -->|"Reads the TLS certificate and key in cert-file mode, the default [File]"| e_stateDisk
   e_caddy -->|"Serves whole-table parquet downloads straight from the extracts tree after…"| e_extracts
   e_api -->|"RBAC-checked proxy to /apps/#lt;slug#gt; [HTTP / WebSocket]"| e_dataApp
@@ -1471,6 +1476,7 @@ flowchart LR
   e_anthropic["Anthropic API<br/>[Software System]"]
   e_vertex["Google Vertex AI<br/>[Software System]"]
   e_llmDispatcher["LLM dispatcher<br/>[Software System]"]
+  e_llmGateway["LLM gateway<br/>[Software System]"]
   e_gitHosts["Git hosts<br/>[Software System]"]
   e_packageIndex["Python package index<br/>[Software System]"]
   e_externalMcpServers["Upstream MCP servers<br/>[Software System]"]
@@ -1578,6 +1584,7 @@ flowchart LR
   e_apiBroker -->|"Forwards the prompt with a server-side key or federated token [HTTPS]"| e_anthropic
   e_apiBroker -->|"Forwards the prompt with a Google access token [HTTPS]"| e_vertex
   e_apiBroker -->|"Forwards /v1/messages when a dispatcher is configured [HTTPS]"| e_llmDispatcher
+  e_apiBroker -->|"Forwards Messages calls and token counts with the gateway's vault key when…"| e_llmGateway
   e_apiBroker -->|"Git smart HTTP with the agent's git credential [HTTPS]"| e_gitHosts
   e_apiBroker -->|"Relays the engine sandbox's OTLP batches [HTTPS]"| e_otlpCollector
   e_apiBroker -->|"Per-turn usage counters and the monthly budget cache [Redis]"| e_coordination
@@ -1635,7 +1642,7 @@ flowchart LR
   class e_spaAdminData,e_spaCatalog,e_spaPersonal,e_apiAppFactory,e_apiConfig,e_apiEgressSafety,e_apiAudit,e_apiAuthProviders,e_apiPatResolver,e_apiAccess,e_apiPolicies,e_apiCatalog,e_apiSourceConnections,e_apiSharepointAccess,e_apiKnowledgeRepositoryGit,e_apiSharedKnowledge,e_apiKnowledgeRepository,e_apiConversationalAgents,e_apiAgentsApi,e_apiStandingInstructions,e_apiBuilders,e_apiBroker,e_apiAgentAuthority,e_apiMcp,e_apiMcpSources,e_apiMcpConnector,e_apiArtifactKnowledgeSpaces,e_apiWorkflows,e_apiStackApi,e_apiMarketplaceServer,e_apiDataApps,e_apiLlmObservability,e_apiProductEvents,e_apiWalletAccess,e_apiChatClient,e_gwAgentSessions,e_gwChatManager,e_gwChatChannels,e_gwAgentExchanges,e_gwProvider,e_gwAgentRuns,e_gwToolRuntime,e_gwTurnHandoff,e_wkPersonalAgent,e_wkLlmClient,e_wkMemoryCapture,e_wkMemoryChecks,e_cliMcp,e_cliAgents,e_cliAdminData component
   class e_appState,e_extracts,e_analytics datastore
   class e_sandbox ephemeral
-  class e_keboola,e_anthropic,e_vertex,e_llmDispatcher,e_gitHosts,e_packageIndex,e_externalMcpServers,e_otlpCollector,e_clientApp,e_edgeIdentityProxy,e_mcpClients external
+  class e_keboola,e_anthropic,e_vertex,e_llmDispatcher,e_llmGateway,e_gitHosts,e_packageIndex,e_externalMcpServers,e_otlpCollector,e_clientApp,e_edgeIdentityProxy,e_mcpClients external
   class e_coordination infra
 ```
 
@@ -2415,6 +2422,7 @@ Components of `gateway` in the group Session lifecycle.
 flowchart LR
   e_anthropic["Anthropic API<br/>[Software System]"]
   e_vertex["Google Vertex AI<br/>[Software System]"]
+  e_llmGateway["LLM gateway<br/>[Software System]"]
   e_objectStore["Object store<br/>[Software System]"]
   e_clientApp["Client application<br/>[Software System]"]
   e_spaArtifacts["Artifacts pages<br/>[Component in Web SPA: React]"]
@@ -2530,6 +2538,7 @@ flowchart LR
   e_gwChatManager -->|"Per-user session status pub/sub; push presence for the person's open chat…"| e_coordination
   e_gwChatManager -->|"Queues a push notification when an answer completes or an approval or question…"| e_apiNotify
   e_gwChatManager -->|"Auto-title, called directly and not through the broker [HTTPS]"| e_anthropic
+  e_gwChatManager -->|"Auto-title when chat runs on a gateway [HTTPS]"| e_llmGateway
   e_gwChatManager -->|"Auto-title when the chat provider is Vertex [HTTPS]"| e_vertex
   e_gwChatManager -->|"Enforces artifact bindings and attaches approval previews to artifact writes…"| e_gwArtifactChat
   e_gwChatManager -->|"Records product events [in-process]"| e_apiProductEvents
@@ -2562,7 +2571,7 @@ flowchart LR
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
   class e_spaArtifacts,e_spaPersonal,e_apiAppFactory,e_apiTelemetry,e_apiAccess,e_apiIdentityApi,e_apiSemanticApi,e_apiCollectionsIngest,e_apiSharepointAccess,e_apiKnowledgeRepository,e_apiStandingInstructions,e_apiBroker,e_apiAgentAuthority,e_apiArtifacts,e_apiWorkflows,e_apiArtifactsSharing,e_apiUsage,e_apiSessionPipeline,e_apiLlmObservability,e_apiProductEvents,e_apiNotify,e_apiChatClient,e_gwChatApi,e_gwAgentSessions,e_gwChatManager,e_gwChatChannels,e_gwContributedChannels,e_gwGuardRailGate,e_gwAgentExchanges,e_gwRouting,e_gwReplay,e_gwNotifications,e_gwProvider,e_gwWorkspace,e_gwFileIntake,e_gwAgentRuns,e_gwGrounding,e_gwArtifactChat,e_gwArtifacts,e_gwTurnHandoff,e_gwSlackBot,e_wkRuntime,e_wkProductJobs,e_wkLlmClient,e_wkMemoryChecks,e_cliSharedContracts,e_cliMcp,e_cliAgents component
   class e_appState,e_stateDisk datastore
-  class e_anthropic,e_vertex,e_objectStore,e_clientApp external
+  class e_anthropic,e_vertex,e_llmGateway,e_objectStore,e_clientApp external
   class e_coordination infra
 ```
 
@@ -2729,6 +2738,7 @@ Components of `gateway` in the group Surfaces.
 ```mermaid
 flowchart LR
   e_slack["Slack<br/>[Software System]"]
+  e_msTeams["Microsoft Teams<br/>[Software System]"]
   e_twilio["Twilio<br/>[Software System]"]
   e_apiVoice["Voice calls<br/>[Component in role: api: Python]"]
   e_apiChatClient["Chat browser client<br/>[Component in role: api: TypeScript (React)]"]
@@ -2746,6 +2756,7 @@ flowchart LR
   end
   e_twilio -->|"Call webhooks and media streams [HTTPS + WSS, signed]"| e_gwVoice
   e_slack -->|"Signed events, slash commands and interactivity [HTTPS]"| e_gwSlackBot
+  e_msTeams -->|"Bot Framework-signed activities on /api/teams/messages [HTTPS]"| e_gwSlackBot
   e_apiChatClient -->|"Voice call WebSocket [WebSocket]"| e_gwVoice
   e_gwChatApi -->|"Hands signature-verified Slack events, commands and interactivity over…"| e_gwSlackBot
   e_gwChatManager -->|"Streams a Slack-started turn back through SlackSinkBridge [in-process]"| e_gwSlackBot
@@ -2754,6 +2765,7 @@ flowchart LR
   e_gwSlackBot -->|"Receives events over Socket Mode [WebSocket]"| e_slack
   e_gwSlackBot -->|"Slack binding codes and audit rows [SQL]"| e_appState
   e_gwSlackBot -->|"Stores and atomically claims Slack binding codes [Redis]"| e_coordination
+  e_gwSlackBot -->|"Teams replies through the Bot Framework Connector; Bot Framework signing keys…"| e_msTeams
   e_gwVoice -->|"Bridges the call to a voice session [in-process]"| e_apiVoice
   e_gwVoice -->|"Voice tickets and call leases [Redis]"| e_coordination
   e_gwVoice -->|"voice_calls rows [SQL]"| e_appState
@@ -2763,7 +2775,7 @@ flowchart LR
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
   class e_apiVoice,e_apiChatClient,e_gwChatApi,e_gwChatManager,e_gwSlackBot,e_gwVoice component
   class e_appState datastore
-  class e_slack,e_twilio external
+  class e_slack,e_msTeams,e_twilio external
   class e_coordination infra
 ```
 
@@ -2776,6 +2788,7 @@ flowchart LR
   e_keboola["Keboola<br/>[Software System]"]
   e_anthropic["Anthropic API<br/>[Software System]"]
   e_vertex["Google Vertex AI<br/>[Software System]"]
+  e_llmGateway["LLM gateway<br/>[Software System]"]
   e_slack["Slack<br/>[Software System]"]
   e_telegram["Telegram<br/>[Software System]"]
   e_apns["Apple Push Notification service<br/>[Software System]"]
@@ -2918,6 +2931,7 @@ flowchart LR
   e_wkProductJobs -->|"Agent job turns, the agent-job sweep and bounded historical scheduled-result…"| e_gwAgentRuns
   e_wkProductJobs -->|"Direct message with a conversation title and link for an unattended agent post…"| e_slack
   e_wkPersonalAgent -->|"Wake tool loop on Claude with SDK retries off [HTTPS]"| e_anthropic
+  e_wkPersonalAgent -->|"Wake tool loop when chat runs on a gateway [HTTPS]"| e_llmGateway
   e_wkPersonalAgent -->|"Wake tool loop on Claude on Vertex with application default credentials [HTTPS]"| e_vertex
   e_wkPersonalAgent -->|"One trace per wake model call [in-process]"| e_apiLlmObservability
   e_wkPersonalAgent -->|"Reads the event feed and artifact text, diffs, comments and versions as the…"| e_apiArtifactsService
@@ -2946,7 +2960,7 @@ flowchart LR
   e_wkProductEventsJobs -->|"Claims, sends and prunes the outbox [SQL]"| e_appState
   e_wkProductEventsJobs -->|"The switch, the settings and the receiver's vault secrets [in-process]"| e_apiConfig
   e_wkOpsExport -->|"Table description, row deletes and gzipped CSV uploads of the operating…"| e_keboola
-  e_wkOpsExport -->|"Reads the ops_* views; run state and per-table watermarks [SQL]"| e_appState
+  e_wkOpsExport -->|"Reads the ops_* views; run state and per-table watermarks; claims and marks…"| e_appState
   e_wkOpsExport -->|"The switch, the settings and the Storage token in the vault [in-process]"| e_apiConfig
   e_wkOpsExport -->|"Pinned public address and no redirects on every Storage request [in-process]"| e_apiEgressSafety
   e_wkOrchestrator -->|"Queues analytics-rebuild when the BigQuery attach URL drifts [job queue]"| e_wkRuntime
@@ -2959,7 +2973,7 @@ flowchart LR
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
   class e_apiAppFactory,e_apiConfig,e_apiTelemetry,e_apiEgressSafety,e_apiAuthProviders,e_apiManifest,e_apiJiraConnector,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiSharepointAccess,e_apiStandingInstructions,e_apiWorkflows,e_apiArtifactsService,e_apiArtifactsSharing,e_apiArtifactsLiveData,e_apiDataAppTables,e_apiInstanceAdmin,e_apiOnboarding,e_apiLlmObservability,e_apiOpsExport,e_apiIssues,e_apiPushDevices,e_apiNotify,e_apiWalletApi,e_apiWalletPayments,e_apiWalletAccess,e_apiVoice,e_gwAgentSessions,e_gwChatManager,e_gwAgentExchanges,e_gwAgentRuns,e_wkRuntime,e_wkProductJobs,e_wkPersonalAgent,e_wkWorkflowWatcher,e_wkDeliveries,e_wkPush,e_wkProductEventsJobs,e_wkOpsExport,e_wkOrchestrator,e_wkMirror,e_wkCrawler,e_wkSpPermissions,e_wkSpFreshness,e_wkFacts,e_wkLlmClient,e_wkMemoryCapture,e_wkMemoryChecks,e_wkSessionAnalysis,e_wkSessionCollector,e_wkGraphRecords,e_wkKnowledgePackaging,e_wkMarketplaceSync,e_wkKnowledgeRepositoryIndex,e_wkArtifactsJobs component
   class e_appState datastore
-  class e_keboola,e_anthropic,e_vertex,e_slack,e_telegram,e_apns,e_smtpRelay,e_webhookReceivers,e_usageReceiver,e_evmChain,e_x402Network external
+  class e_keboola,e_anthropic,e_vertex,e_llmGateway,e_slack,e_telegram,e_apns,e_smtpRelay,e_webhookReceivers,e_usageReceiver,e_evmChain,e_x402Network external
   class e_coordination infra
 ```
 

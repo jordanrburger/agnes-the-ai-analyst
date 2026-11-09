@@ -153,6 +153,30 @@ def _gate_agent_chat_setup() -> bool:
     return enabled() and _gate_agent_profiles() and _gate_agent_conversations()
 
 
+def _gate_plain_approval_cards() -> bool:
+    from app.chat.approval_plain import enabled
+
+    return enabled()
+
+
+def _gate_quick_choices() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("quick_choices"))
+
+
+def _gate_approval_levels() -> bool:
+    from app.chat.approval_level import enabled
+
+    return enabled()
+
+
+def _gate_chat_artifact_sharing() -> bool:
+    from app.chat.share_request import enabled
+
+    return enabled()
+
+
 def _gate_push_notifications() -> bool:
     from app.switches import switch_value
 
@@ -386,7 +410,14 @@ def _gate_grok_bot_skills() -> bool:
     return bool(switch_value("grok_bot_skills"))
 
 
+def _gate_teams_bot() -> bool:
+    from services.teams_bot.config import teams_enabled
+
+    return teams_enabled()
+
+
 FEATURE_GATES: dict[str, Callable[[], bool]] = {
+    "teams_bot": _gate_teams_bot,
     "graph_source_anchors": _gate_graph_source_anchors,
     "semantic_drafter_access": _gate_semantic_drafter_access,
     "artifacts": _gate_artifacts,
@@ -424,6 +455,10 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "corporate_memory_v2": _gate_corporate_memory_v2,
     "voice_calls": _gate_voice_calls,
     "agent_chat_setup": _gate_agent_chat_setup,
+    "approval_levels": _gate_approval_levels,
+    "chat_artifact_sharing": _gate_chat_artifact_sharing,
+    "plain_approval_cards": _gate_plain_approval_cards,
+    "quick_choices": _gate_quick_choices,
     "push_notifications": _gate_push_notifications,
     "semantic_annotations": _gate_semantic_annotations,
     "company_decisions": _gate_company_decisions,

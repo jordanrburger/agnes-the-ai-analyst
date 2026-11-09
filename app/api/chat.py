@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, model_validator
 from sqlalchemy import exc as sa_exc
 from starlette.types import Message
 from starlette.websockets import WebSocketState
@@ -34,6 +34,7 @@ from app.api.chat_models import (
     ChatSkillsCatalog,
     ChatSuggestions,
     CreatedSession,
+    FeedbackReason,
     FeedbackRecorded,
     JourneyState,
     MessagesPage,
@@ -44,6 +45,7 @@ from app.api.chat_models import (
 )
 from app.api.chat_uploads import attach_uploads_to_new_chat, uploads_for_new_chat
 from app.auth.access import require_chat_access
+from app.auth.critical_actions import is_person_credential
 from app.auth.dependencies import _get_db, refuse_driving_another_session
 from app.chat import agent_run_cancel, early_admission, inbound
 from app.chat.agent_conversations import (
@@ -60,6 +62,7 @@ from app.chat.agent_display import (
     unattended_session_ids,
 )
 from app.chat.agent_job_turns import JOB_SESSION_BUSY_MESSAGE, JobSessionBusy, TakeoverDeferred
+from app.chat.answer_card import attach_card
 from app.chat.artifact_companion import CompanionRefused
 from app.chat.artifact_sources import (
     ARTIFACTS_WINDOW,
@@ -71,6 +74,7 @@ from app.chat.artifact_sources import (
     read_uses,
 )
 from app.chat.audit import write_audit
+from app.chat.cant_help import attach_cant_help
 from app.chat.context_clear import ContextClearRefused, builtin_commands
 from app.chat.conversation_link import conversation_url
 from app.chat.document_links import attach_document_urls
@@ -148,6 +152,7 @@ from src.repositories import (
     use_pg,
     user_journey_repo,
 )
+from src.repositories.agent_conversations_pg import AGENT_POST_KEY_PREFIX
 from src.request_memo import request_memo_scope
 from src.session_purge import PurgeReport, purge_chat_sessions
 from src.sharepoint_access.scope import read_scope_for_request
@@ -258,22 +263,27 @@ _TICKET_TTL_SEC = 60
 _TICKET_KEY_PREFIX = "ws-ticket:"
 
 
-def _issue_ticket(chat_id: str, user_email: str) -> str:
+def _issue_ticket(chat_id: str, user_email: str, *, by_person: bool = False) -> str:
     ticket = secrets.token_urlsafe(32)
-    payload = json.dumps({"chat_id": chat_id, "user_email": user_email})
+    payload = json.dumps({"chat_id": chat_id, "user_email": user_email, "by_person": by_person})
     coordination().kv_set(f"{_TICKET_KEY_PREFIX}{ticket}", payload, ttl_s=_TICKET_TTL_SEC)
     return ticket
 
 
-def _consume_ticket(ticket: str) -> tuple[str, str] | None:
+def _consume_session_ticket(ticket: str) -> tuple[str, str, bool] | None:
     raw = coordination().kv_delete(f"{_TICKET_KEY_PREFIX}{ticket}")
     if raw is None:
         return None
     try:
         rec = json.loads(raw)
-        return rec["chat_id"], rec["user_email"]
+        return rec["chat_id"], rec["user_email"], rec.get("by_person") is True
     except (ValueError, KeyError, TypeError):
         return None
+
+
+def _consume_ticket(ticket: str) -> tuple[str, str] | None:
+    consumed = _consume_session_ticket(ticket)
+    return None if consumed is None else (consumed[0], consumed[1])
 
 
 # The per-USER status stream's tickets. Same TTL and same one-shot consume
@@ -639,7 +649,7 @@ async def create_session(
     except InstructionsUnavailable as exc:
         raise HTTPException(status_code=503, detail={"kind": exc.code, "hint": exc.message}) from exc
     attached = attach_uploads_to_new_chat(user["email"], carried, s.id) if carried else []
-    ticket = _issue_ticket(s.id, user["email"])
+    ticket = _issue_ticket(s.id, user["email"], by_person=is_person_credential(request, user))
     audit_params: dict[str, Any] = {"surface": body.surface}
     if action_run is not None:
         audit_params.update(
@@ -2231,6 +2241,14 @@ class FeedbackBody(BaseModel):
     turn_id: str = Field(min_length=1, max_length=64)
     verdict: Literal["up", "down"]
     comment: str | None = Field(default=None, max_length=2000)
+    reasons: list[FeedbackReason] = Field(default_factory=list, max_length=4)
+
+    @model_validator(mode="after")
+    def _reasons_only_on_down(self) -> FeedbackBody:
+        if self.reasons and self.verdict != "down":
+            raise ValueError("reasons go with a down verdict only")
+        self.reasons = list(dict.fromkeys(self.reasons))
+        return self
 
 
 def _feedback_repo() -> Any:
@@ -2305,18 +2323,22 @@ def submit_feedback(
     if not repo.has_turn(chat_id, body.turn_id):
         raise HTTPException(404, detail="turn not found in this session")
     comment = (body.comment or "").strip() or None
+    from app.switches import switch_value
+
+    reasons = body.reasons if switch_value("quick_choices") else []
     row = feedback_repo.upsert(
         session_id=chat_id,
         turn_id=body.turn_id,
         user_id=user["id"],
         verdict=body.verdict,
         comment=comment,
+        reasons=reasons,
         message_id=None,
     )
     write_audit(
         user_email=user["email"],
         action="chat.feedback",
-        details={"session_id": chat_id, "turn_id": body.turn_id, "verdict": body.verdict},
+        details={"session_id": chat_id, "turn_id": body.turn_id, "verdict": body.verdict, "reasons": reasons},
     )
     product_events.record(
         "chat.answer_rated",
@@ -2334,6 +2356,7 @@ def submit_feedback(
             "turn_id": body.turn_id,
             "verdict": body.verdict,
             "has_comment": comment is not None,
+            "reasons": reasons,
         },
     )
     # Parent the feedback span under the turn's own span context when the
@@ -2355,6 +2378,7 @@ def submit_feedback(
         "turn_id": body.turn_id,
         "verdict": body.verdict,
         "comment": comment,
+        "reasons": reasons,
         "updated_at": row.get("updated_at"),
     }
 
@@ -3076,8 +3100,8 @@ def _ticket_role(request: Request, chat_id: str, user: dict) -> Literal["owner",
     return "participant" if is_participant else "owner"
 
 
-def _issue_session_ticket(chat_id: str, user_email: str, user_id: str) -> str:
-    ticket = _issue_ticket(chat_id, user_email)
+def _issue_session_ticket(chat_id: str, user_email: str, user_id: str, by_person: bool) -> str:
+    ticket = _issue_ticket(chat_id, user_email, by_person=by_person)
     log_safe(user_id=user_id, action="chat.session.ticket", resource=f"session:{chat_id}")
     return ticket
 
@@ -3130,7 +3154,9 @@ async def reissue_ticket(
         if revoked_mgr is not None:
             await revoked_mgr.evict_main_conversation_sinks(chat_id)
         raise HTTPException(404)
-    ticket = await asyncio.to_thread(_issue_session_ticket, chat_id, user["email"], user["id"])
+    ticket = await asyncio.to_thread(
+        _issue_session_ticket, chat_id, user["email"], user["id"], is_person_credential(request, user)
+    )
     status, turns = await asyncio.to_thread(_ticket_turn_state, request, chat_id, turn_ids)
     ws_path = "join" if role == "participant" else "stream"
     return {
@@ -3498,7 +3524,10 @@ def _message_sources(
         (prior_tool_calls or []) + (m.tool_calls or []),
         (prior_tool_results or []) + (parts_to_tool_results(m.parts) or []),
         chat_id=getattr(m, "session_id", None),
+        checked=not (getattr(m, "client_msg_id", None) or "").startswith(AGENT_POST_KEY_PREFIX),
     ).to_dict()
+    attach_card(sources, m.content or "", getattr(m, "created_at", None))
+    attach_cant_help(sources, m.content or "")
     if any(c.get("kind") == "document" for c in sources.get("claims", [])):
         attach_document_urls(sources, user, read_scope_for_request(user))
     attach_record_sources(
@@ -3553,12 +3582,43 @@ def _own_client_msg_id(m: Any, user: dict) -> str | None:
     return getattr(m, "client_msg_id", None)
 
 
+def _recorded_turn_outputs(chat_id: str) -> list[dict]:
+    from src.repositories import chat_turn_outputs_repo
+
+    try:
+        rows = chat_turn_outputs_repo().list_for_session(chat_id)
+    except RequiresPostgresBackend:
+        return []
+    except Exception:
+        logger.exception("chat history: recorded turn outputs lookup failed for session %s", chat_id)
+        return []
+    return [
+        {
+            "filename": row["name"],
+            "size_bytes": row["size_bytes"],
+            "turn_id": row["turn_id"],
+            "created_at": row["recorded_at"],
+        }
+        for row in rows
+    ]
+
+
+def _row_time(row: dict) -> datetime:
+    stamp = row.get("created_at")
+    if not isinstance(stamp, datetime):
+        return datetime.min.replace(tzinfo=UTC)
+    return stamp if stamp.tzinfo is not None else stamp.replace(tzinfo=UTC)
+
+
 def _files_by_turn(chat_id: str) -> dict[str, list[dict]]:
     from app.api.chat_session_files import _OUTPUTS_PREFIX, _harvested_rows
     from app.chat.artifact_harvest import is_helper_script_name, sanitize_filename
 
     by_turn: dict[str, list[dict]] = {}
-    rows = _harvested_rows(chat_id)
+    harvested = _harvested_rows(chat_id)
+    harvested_turns = {row.get("turn_id") for row in harvested}
+    recorded = [row for row in _recorded_turn_outputs(chat_id) if row["turn_id"] not in harvested_turns]
+    rows = sorted(harvested + recorded, key=_row_time)
     newest_turn_by_name = {
         sanitize_filename(str(row.get("filename") or "")): row.get("turn_id") for row in rows if row.get("turn_id")
     }
@@ -4891,6 +4951,15 @@ async def _deliver_user_msg(
     await _send_answer_frame(ws, chat_id, not_ready)
 
 
+def _approval_change(frame: dict) -> str:
+    from app.switches import switch_value
+
+    change = frame.get("change")
+    if not switch_value("quick_choices"):
+        return ""
+    return change if isinstance(change, str) else ""
+
+
 async def _steer_on_socket(ws: WebSocket, mgr: ChatManager, chat_id: str, email: str, frame: dict) -> None:
     from app.chat.frames import SteerFrame
     from app.chat.steering import SteeringRefused
@@ -5173,14 +5242,14 @@ async def _admit_on_socket(
 @router.websocket("/sessions/{chat_id}/stream")
 async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0):
     try:
-        consumed = _consume_ticket(ticket)
+        consumed = _consume_session_ticket(ticket)
     except CoordinationUnavailable:
         await ws.close(code=4503, reason="coordination_unavailable")
         return
     if consumed is None or consumed[0] != chat_id:
         await ws.close(code=4401, reason="invalid_or_expired_ticket")
         return
-    chat_id_v, user_email = consumed
+    chat_id_v, user_email, by_person = consumed
 
     await ws.accept()
     mgr: ChatManager = ws.app.state.chat_manager
@@ -5284,7 +5353,14 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                     dec = frame.get("decision")
                     if isinstance(rid, str) and rid and dec in APPROVAL_DECISIONS:
                         try:
-                            await mgr.deliver_approval_decision(chat_id_v, rid, dec, sender_email=user_email)
+                            await mgr.deliver_approval_decision(
+                                chat_id_v,
+                                rid,
+                                dec,
+                                sender_email=user_email,
+                                by_person=by_person,
+                                change=_approval_change(frame),
+                            )
                         except SessionNotFound:
                             pass
                 elif kind == "question_answer":
@@ -5397,14 +5473,14 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
     The primary owner always connects via ws_stream (which calls attach).
     """
     try:
-        consumed = _consume_ticket(ticket)
+        consumed = _consume_session_ticket(ticket)
     except CoordinationUnavailable:
         await ws.close(code=4503, reason="coordination_unavailable")
         return
     if consumed is None or consumed[0] != session_id:
         await ws.close(code=4401, reason="invalid_or_expired_ticket")
         return
-    _session_id_v, participant_email = consumed
+    _session_id_v, participant_email, participant_is_person = consumed
 
     mgr: ChatManager = ws.app.state.chat_manager
     repo = ws.app.state.chat_repo
@@ -5530,7 +5606,9 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
                     dec = frame.get("decision")
                     if isinstance(rid, str) and rid and dec in APPROVAL_DECISIONS:
                         try:
-                            await mgr.deliver_approval_decision(session_id, rid, dec, sender_email=participant_email)
+                            await mgr.deliver_approval_decision(
+                                session_id, rid, dec, sender_email=participant_email, by_person=participant_is_person
+                            )
                         except SessionNotFound:
                             pass
                 elif kind == "question_answer":

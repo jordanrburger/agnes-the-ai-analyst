@@ -276,6 +276,11 @@ _POSTING_TOOLS = frozenset(
         "channel_thread_wait",
         "agent_schedule_list",
         "create_agent_from_conversation",
+        "agent_settings_update",
+        "agent_settings_undo",
+        "agent_settings_get",
+        "agent_secret_offer",
+        "hand_off_to_agent",
     )
 )
 
@@ -903,7 +908,7 @@ class KaiEngineHandle:
             request_id = str(frame.get("request_id", ""))
             decision = str(frame.get("decision", ""))
             if request_id:
-                self._spawn_side_task(self._post_approval(request_id, decision))
+                self._spawn_side_task(self._post_approval(request_id, decision, change=str(frame.get("change") or "")))
         elif kind == "question_answer":
             self._dispatch_question_answer(frame)
         # ticket_push (native egress credentials) has no engine meaning — the
@@ -1361,8 +1366,21 @@ class KaiEngineHandle:
             logger.warning("kai engine handle: stop failed for %s", self._chat_id, exc_info=True)
             return False
 
+    def _approval_body(self, request_id: str, approved: bool, change: str) -> dict[str, Any]:
+        state = self._turn_state
+        plan = state is not None and state.tool_names.get(request_id, "") == _PLAN_EXIT_TOOL
+        if approved or not plan or not change.strip():
+            return {"toolUseId": request_id, "approved": approved}
+        return {"toolUseId": request_id, "approved": False, "reason": runner.plan_change_message(change.strip())}
+
     async def _post_approval(
-        self, request_id: str, decision: str, *, silent: bool = False, remembered: bool = False
+        self,
+        request_id: str,
+        decision: str,
+        *,
+        silent: bool = False,
+        remembered: bool = False,
+        change: str = "",
     ) -> None:
         """Retire the card for a web approval decision, then forward it.
 
@@ -1469,7 +1487,7 @@ class KaiEngineHandle:
             resp = await self._client.post(
                 f"{self._base_url}/api/chat/{self._engine_key}/approval",
                 headers={"Authorization": f"Bearer {token}"},
-                json={"toolUseId": request_id, "approved": approved},
+                json=self._approval_body(request_id, approved, change),
             )
             resp.raise_for_status()
         except Exception:

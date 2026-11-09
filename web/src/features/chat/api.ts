@@ -4,6 +4,7 @@ import { ApiError, errorDetail } from '../../api/errors'
 import type { components } from '../../api/schema'
 import { handoffsApi } from '../agent-handoffs/api'
 import type { UploadRow } from './attachments'
+import type { BadAnswerReason } from './badAnswer'
 import type { Citation, CitationOutcome } from './citation'
 import type { CreatedSession, HistoryMessage } from './model'
 import type { SkillsCatalog } from './slashCommands'
@@ -281,13 +282,22 @@ export const chatApi = (api: ApiClient) => {
       turnId: string,
       verdict: 'up' | 'down',
       comment?: string,
+      reasons: readonly BadAnswerReason[] = [],
     ): Promise<void> => {
       await call(
         api.POST('/api/chat/sessions/{chat_id}/feedback', {
           params: { path: path(chatId) },
-          body: { turn_id: turnId, verdict, ...(comment ? { comment } : {}) },
+          body: {
+            turn_id: turnId,
+            verdict,
+            ...(comment ? { comment } : {}),
+            ...(reasons.length > 0 ? { reasons: [...reasons] } : {}),
+          },
         }),
       )
+    },
+    reportWrongAnswer: async (question: string, comment: string): Promise<void> => {
+      await call(api.POST('/api/semantic-feedback', { body: { question, comment } }))
     },
     rename: async (chatId: string, title: string): Promise<void> => {
       await call(
@@ -482,8 +492,11 @@ export const chatApi = (api: ApiClient) => {
       const parsed = AgentToolsSchema.safeParse(body)
       return parsed.success ? (parsed.data.tools_unavailable ?? []).length : 0
     },
-    journeys: async (samples: JourneySample[]): Promise<number> => {
-      const { response } = await api.POST('/api/telemetry/web-journeys', { body: { samples } })
+    journeys: async (samples: JourneySample[], keepalive = false): Promise<number> => {
+      const { response } = await api.POST('/api/telemetry/web-journeys', {
+        body: { samples },
+        ...(keepalive ? { keepalive: true } : {}),
+      })
       return response.status
     },
   }

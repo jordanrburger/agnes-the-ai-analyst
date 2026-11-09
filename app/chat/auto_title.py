@@ -336,6 +336,7 @@ def _generate_title_sync(
     auth_token: str | None = None,
     vertex: tuple[str, str] | None = None,
     session_id: str | None = None,
+    base_url: str | None = None,
 ) -> str | None:
     """Synchronous Haiku call. Returns the trimmed title or ``None``.
 
@@ -364,7 +365,7 @@ def _generate_title_sync(
 
         client, model = build_messages_client(
             route_model("auto_title", default_tier="light"),
-            LlmCredentials(api_key=api_key, auth_token=auth_token, vertex=vertex),
+            LlmCredentials(api_key=api_key, auth_token=auth_token, vertex=vertex, base_url=base_url),
             timeout=8.0,
         )
         from src.observability import llm_context, trace_generation
@@ -443,6 +444,22 @@ async def generate_title(
             _warn_no_credential(RuntimeError("chat.llm.provider=vertex but no vertex project/region resolvable"))
             return None
         return await asyncio.to_thread(_generate_title_sync, user_message, vertex=vertex, session_id=session_id)
+
+    if llm_provider == "gateway":
+        from app.chat.llm_gateway import ChatGatewayUnavailable, resolve
+
+        try:
+            gateway = await asyncio.to_thread(resolve)
+        except ChatGatewayUnavailable as exc:
+            logger.warning("auto-title model skipped: %s", exc)
+            return None
+        return await asyncio.to_thread(
+            _generate_title_sync,
+            user_message,
+            api_key=gateway.api_key,
+            base_url=gateway.base_url,
+            session_id=session_id,
+        )
 
     if llm_auth != "workload_identity":
         api_key = os.environ.get("ANTHROPIC_API_KEY")

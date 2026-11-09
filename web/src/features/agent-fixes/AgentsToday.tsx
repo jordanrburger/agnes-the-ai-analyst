@@ -20,7 +20,7 @@ import { FixButton, isOneClick } from './FixButton'
 
 export const RECENT_RUNS_KEY = 'agent-runs-recent'
 export const DIGEST_REFRESH_MS = 60_000
-const BUCKETS: DigestBucket[] = ['finished', 'failed', 'running', 'waiting']
+const BUCKETS: DigestBucket[] = ['finished', 'failed', 'running', 'held', 'waiting']
 
 export function useRecentRuns(api: ApiClient, enabled = true, now: Date = new Date()) {
   const since = dayStart(now).toISOString()

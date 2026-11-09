@@ -349,6 +349,42 @@ FIELDS: dict[str, _Field] = {
         "help": "Skills people added from the Store show up in chat's / menu.",
         "control": "toggle",
     },
+    "chat.llm.provider": {
+        "label": "Where chat's model calls go",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "The AI platform chat sends its model calls to. A gateway is one your organization runs, such as a "
+        "LiteLLM proxy; nothing then goes to the AI company directly. Choosing a gateway your instance does not use "
+        "yet asks you to confirm it as a new subprocessor. Applies after a restart.",
+        "control": "radio",
+        "option_labels": {
+            "anthropic": ["Anthropic", "The Anthropic API, with the chat key"],
+            "vertex": ["Google Vertex AI", "Claude in your Google Cloud project, set up on the server"],
+            "gateway": ["Your LLM gateway", "The gateway address below, with the gateway's own key"],
+        },
+    },
+    "chat.llm.gateway.base_url": {
+        "label": "LLM gateway address",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "The address chat sends its model calls to when they go to your LLM gateway, the part before "
+        "/v1/messages, for example https://llm-gateway.example.com. Whoever runs the server must allow its host. "
+        "Add the gateway's key on the Chat key card.",
+        "control": "text",
+    },
+    "features.chat_llm_gateway_enabled": {
+        "label": "Chat through your LLM gateway",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Lets chat send its model calls to an LLM gateway your organization runs, such as a LiteLLM proxy, "
+        "instead of the AI company: set chat.llm.provider to gateway and chat.llm.gateway.base_url, and store the "
+        "gateway's key with agnes admin ai-key set --chat-gateway. Whoever runs the server must allow the gateway's "
+        "address. Off by default.",
+        "control": "toggle",
+    },
     "chat.vertex_background_model": {
         "label": "Model for chat background work on Vertex AI",
         "area": "chat",
@@ -1097,6 +1133,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "On by default. Turn off to send aggregates only, without the recent LLM calls, sessions, "
         "audit errors, signals, proposals, memory items and checks.",
+    },
+    "ops_export.include_product_events": {
+        "label": "Include product events",
+        "area": "integrations",
+        "group": "Ops export",
+        "tier": "advanced",
+        "help": "Off by default. Turn on to send the queued product events to the table agnes_event while "
+        "product events are on and have no receiver endpoint. A person appears only as a hashed id, and "
+        "product_events.include_person removes even that.",
     },
     "artifacts.download_mode": {
         "label": "Raw download delivery",
@@ -2095,6 +2140,42 @@ FIELDS: dict[str, _Field] = {
         "for skill and for memory.",
         "control": "toggle",
     },
+    "graph.record_organisations": {
+        "label": "Add organisations from an entity list",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "The hourly sweep also records one organisation per row of the entity list named below, keyed by the "
+        "row's id, so two organisations with the same name stay apart. A skill or organisational memory item that "
+        "names exactly one row is linked to it; a name that matches two rows links to neither and goes on the review "
+        "list. Only the id and name columns are read, with no LLM call. People see these organisations only if they "
+        "may read the list table. Needs the sweep above turned on too. Off, the sweep skips the list and what it "
+        "already wrote is hidden from everyone.",
+        "control": "toggle",
+    },
+    "graph.organisation_list_table": {
+        "label": "Entity list table",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "The registered table whose rows are the organisations the graph knows, such as a CRM accounts "
+        "table. It can't be an internal table or one with an access policy, because everyone who may read the table "
+        "sees every organisation on it. Attaching a policy later hides them at once.",
+    },
+    "graph.organisation_list_id_column": {
+        "label": "Entity list id column",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "The column that identifies a row. Two rows with the same name stay two organisations by it.",
+    },
+    "graph.organisation_list_name_column": {
+        "label": "Entity list name column",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "The column holding the organisation's name. It's the only text from the table that enters the graph.",
+    },
     "graph.library_read_timeout_s": {
         "label": "Library graph query time limit",
         "area": "knowledge",
@@ -2381,7 +2462,6 @@ FIELDS: dict[str, _Field] = {
         "unit": "characters",
         "help": "Most characters of table rows read in one call, so wide rows are cut sooner.",
     },
-
     "extraction.facts.run_timeout_s": {
         "label": "Fact pass time limit",
         "area": "server",
@@ -3119,14 +3199,6 @@ FIELDS: dict[str, _Field] = {
         "option_labels": {"rail": ["Left side", ""], "topbar": ["Top bar", ""]},
         "essential": 43,
     },
-    "instance.client_navigation": {
-        "label": "Menu drawn by the app",
-        "area": "look",
-        "group": "Navigation & home",
-        "tier": "advanced",
-        "help": "The new pages draw the main menu themselves, so it stays in place when you move "
-        "between pages. On by default. Turn it off to have the server draw the menu, as it did before.",
-    },
     "instance.named_browse_destinations": {
         "label": "Named sections instead of Library",
         "area": "knowledge",
@@ -3240,6 +3312,25 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A marketplace plugin granted to Everyone is in every account's stack and reaches their agents "
         "without Agents use it in the Library. Off, an Optional grant to Everyone waits for each person to add it.",
+        "control": "toggle",
+    },
+    "features.slack_rich_replies": {
+        "label": "Rich replies in Slack",
+        "area": "integrations",
+        "group": "Slack",
+        "tier": "advanced",
+        "help": "Agnes answers in Slack as native cards with fields, a searchable data table, charts as images and "
+        "the suggested next steps as buttons, and updates the reply while the agent writes it. Chart images need "
+        "the files:write scope; without it charts stay Slack's own. Off, each reply is posted once as plain text.",
+        "control": "toggle",
+    },
+    "features.mcp_display_names": {
+        "label": "Display names for MCP sources",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "An MCP source gets a display name people see, and adding one derives its technical name from that "
+        "name. Off, the technical name is the source's only name and is typed as one.",
         "control": "toggle",
     },
     "features.activity_skills": {
@@ -3930,6 +4021,44 @@ FIELDS: dict[str, _Field] = {
         "stays on the agent's schedules and in admin. Off by default.",
         "control": "toggle",
     },
+    "features.compact_agent_panel": {
+        "label": "Compact agent panel",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Beside an agent's chat on the Agents page, a narrow panel of small cards you can collapse or hide: "
+        "about the agent, what it works with, activity, work in progress, outputs, schedule and spending. About "
+        "fields save as you leave them, with Undo. Off by default.",
+        "control": "toggle",
+    },
+    "features.simple_agents_list": {
+        "label": "Simple agents list",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "The Agents page lists Agnes first with her own conversation, then your agents by recent activity, "
+        "with a mark only when one needs you. Rename and delete are in each row's menu. Off by default.",
+        "control": "toggle",
+    },
+    "features.agent_first_prompts": {
+        "label": "First prompts for a new agent chat",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "An agent with no conversation yet shows its greeting and suggested first prompts instead of an "
+        "empty page. Off by default.",
+        "control": "toggle",
+    },
+    "features.answer_card": {
+        "label": "Answer card",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "A chat answer with one headline number declares the number, its period, what it is compared with "
+        "and the filters used, so the chat can show it as a card. An instance with its own saved workspace prompt "
+        "keeps it. Off by default.",
+        "control": "toggle",
+    },
     "features.short_answers": {
         "label": "Shorter chat answers",
         "area": "chat",
@@ -3948,6 +4077,45 @@ FIELDS: dict[str, _Field] = {
         "help": "A person can ask an agent in a live chat to create a new agent for them, and it is created at once "
         "without an approval card, or create and edit agents from Claude and the CLI. The new agent never gets "
         "more access than the person has. Off by default.",
+        "control": "toggle",
+    },
+    "features.chat_artifact_sharing": {
+        "label": "Share artifacts from chat",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "A person asks the chat to share an artifact with people or groups, and in their own live chat it "
+        "is shared at once with an Undo. Sharing with everyone still asks. Off by default.",
+        "control": "toggle",
+    },
+    "features.approval_levels": {
+        "label": "Choose how much agents may do without asking",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "Each person picks in their settings, with an override per agent: always ask, everything except "
+        "critical, or everything. Deleting an agent, sharing with everyone and plans always ask; spending over a "
+        "wallet budget is refused by the wallet. Off by default.",
+        "control": "toggle",
+    },
+    "features.quick_choices": {
+        "label": "Answer chat cards with the keyboard",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "A question or approval card in chat takes the keyboard while it is open: number keys choose, Enter "
+        "continues and Esc skips the question or denies the action. The agent also asks only when the answer "
+        "changes the result, offers at most three described options, and keeps plans to five steps with a time "
+        "estimate. A saved workspace prompt is unaffected. Off by default.",
+        "control": "toggle",
+    },
+    "features.plain_approval_cards": {
+        "label": "Plain-language approval cards",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Every approval card in chat says in one plain sentence what the agent wants to do, for every tool "
+        "and sandbox command; the raw call stays under Details. Off by default.",
         "control": "toggle",
     },
     "features.semantic_drafter_access": {
@@ -4739,6 +4907,15 @@ FIELDS: dict[str, _Field] = {
         "instead of a 0 to 1 rescale per source.",
         "control": "toggle",
     },
+    "features.mcp_skill_read": {
+        "label": "Read skills over MCP",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "An assistant connected over MCP can read one skill's full instructions, in parts, "
+        "and is told to load a matching skill before it acts.",
+        "control": "toggle",
+    },
     "features.mcp_passthrough_cap": {
         "label": "Shorten oversized MCP tool results",
         "area": "integrations",
@@ -5138,6 +5315,43 @@ FIELDS: dict[str, _Field] = {
         "group": "Push notifications",
         "tier": "advanced",
         "help": "The most times one person's iPhone app can register for push notifications in an hour.",
+    },
+    "teams.enabled": {
+        "label": "Microsoft Teams bot",
+        "area": "integrations",
+        "group": "Microsoft Teams",
+        "tier": "advanced",
+        "help": "Shows the Microsoft Teams card, where you store the bot's app password and copy its messaging "
+        "endpoint. The bot answers only with a link for linking a Teams account; it does not chat yet.",
+    },
+    "teams.app_id": {
+        "label": "Teams app ID",
+        "area": "integrations",
+        "group": "Microsoft Teams",
+        "tier": "advanced",
+        "help": "The Microsoft App ID of your Azure Bot: the Application (client) ID of its Entra app registration.",
+        "control": "text",
+    },
+    "teams.tenant_id": {
+        "label": "Teams tenant ID",
+        "area": "integrations",
+        "group": "Microsoft Teams",
+        "tier": "advanced",
+        "help": "The Directory (tenant) ID of the Entra tenant your app registration lives in.",
+        "control": "text",
+    },
+    "teams.app_type": {
+        "label": "Teams app type",
+        "area": "integrations",
+        "group": "Microsoft Teams",
+        "tier": "advanced",
+        "help": "Single tenant when the app registration accepts sign-ins from its own tenant only, "
+        "multi tenant when it accepts any tenant. It must match the app registration.",
+        "control": "radio",
+        "option_labels": {
+            "SingleTenant": ["Single tenant", "Only accounts in your own Microsoft tenant"],
+            "MultiTenant": ["Multi tenant", "Accounts in any Microsoft tenant"],
+        },
     },
     "voice.enabled": {
         "label": "Voice calls",
@@ -6296,6 +6510,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     ),
     (("chat.pdf_conversion.",), {"key": "features.chat_pdf_conversion", "values": [True]}),
     (("ai.fallbacks", "ai.prices", "ai.providers"), {"key": "features.llm_model_routing_enabled", "values": [True]}),
+    (("chat.llm.",), {"key": "features.chat_llm_gateway_enabled", "values": [True]}),
     (("chat.tool_search_always_load",), {"key": "features.chat_tool_search", "values": [True]}),
     (
         ("agents.agent_run_cancel_lock_timeout_ms", "agents.agent_run_cancel_teardown_deadline_seconds"),

@@ -38,6 +38,7 @@ import { landingApi } from './landingApi'
 import type { Journeys } from './journeys'
 import {
   emptyTranscript,
+  type ApprovalChoice,
   type HistoryMessage,
   type ChatNotice,
   type CreatedSession,
@@ -144,7 +145,7 @@ export interface ChatSession {
   prewarm: () => void
   invalidatePreparation: () => void
   preparationPending: boolean
-  decide: (requestId: string, decision: 'allow' | 'deny') => void
+  decide: (requestId: string, decision: ApprovalChoice, change?: string) => void
   answer: (requestId: string, answers: Record<string, string>) => void
   dismissQuestion: (requestId: string) => void
 }
@@ -315,6 +316,7 @@ export const useChatSession = ({
   const ownLine = useRef<string | null>(null)
   const mounted = useRef(true)
   const historyRequest = useRef(0)
+  const opening = useRef<string | null>(null)
   const deferred = useRef(new Set<ReturnType<typeof setTimeout>>())
 
   const defer = useCallback((id: string, run: () => void, delay: number) => {
@@ -522,6 +524,7 @@ export const useChatSession = ({
 
   const reconcile = useCallback(
     async (id: string): Promise<boolean> => {
+      if (opening.current === id) return true
       try {
         const page = await readHistory(id)
         if (!page) return true
@@ -1071,9 +1074,11 @@ export const useChatSession = ({
       setLoading(false)
       setRevalidating(true)
     } else setLoading(true)
+    opening.current = chatId
     readHistory(chatId).then(
       (page) => {
         if (cancelled || !page) return
+        opening.current = null
         applyHistory(chatId, page)
         setLoading(false)
         setRevalidating(false)
@@ -1083,11 +1088,14 @@ export const useChatSession = ({
         void stream.open(chatId)
       },
       (error: unknown) => {
-        if (!cancelled) historyFailure(chatId, error)
+        if (cancelled) return
+        opening.current = null
+        historyFailure(chatId, error)
       },
     )
     return () => {
       cancelled = true
+      if (opening.current === chatId) opening.current = null
     }
   }, [
     chatId,
@@ -1425,18 +1433,22 @@ export const useChatSession = ({
         type: 'decisionSending',
         requestId,
         sending: true,
-        submitted:
-          frame.type === 'approval_decision' && frame.decision === 'deny' ? 'deny' : 'allow',
+        submitted: frame.type === 'approval_decision' ? frame.decision : 'allow',
       })
     },
     [stream],
   )
 
   const decide = useCallback(
-    (requestId: string, decision: 'allow' | 'deny') =>
+    (requestId: string, decision: ApprovalChoice, change?: string) =>
       sendDecisionFrame(
         requestId,
-        { type: 'approval_decision', request_id: requestId, decision },
+        {
+          type: 'approval_decision',
+          request_id: requestId,
+          decision,
+          ...(decision === 'deny' && change ? { change } : {}),
+        },
         OFFLINE_APPROVAL_COPY,
       ),
     [sendDecisionFrame],

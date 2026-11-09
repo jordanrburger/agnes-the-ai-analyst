@@ -100,6 +100,7 @@ from src.repositories import (
     agent_artifacts_repo,
     agent_avatars_repo,
     agent_connection_sign_ins_repo,
+    agent_conversation_repo,
     agent_credentials_repo,
     agent_execution_profiles_repo,
     agent_pauses_repo,
@@ -1137,7 +1138,27 @@ async def create_agent(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     refuse_restricted_control_fields(user, set(payload.model_dump(exclude_unset=True)))
-    return await run_in_threadpool(create_agent_profile, payload, user, conn)
+    created = await run_in_threadpool(create_agent_profile, payload, user, conn)
+    if payload.created_via != "builder":
+        try:
+            await run_in_threadpool(_open_setup_conversation, created, user)
+        except Exception:
+            logger.warning("agent %s: the setup questions could not be posted", created.get("id"), exc_info=True)
+    return created
+
+
+def _open_setup_conversation(created: dict[str, Any], user: dict[str, Any]) -> None:
+    from app.chat.agent_conversations import conversations_enabled
+    from src.agent_chat_setup.opening import seed_opening
+    from src.agent_chat_setup.switch import enabled
+
+    if not (enabled() and conversations_enabled() and use_pg()) or created.get("status") != "ready":
+        return
+    agent = agents_repo().get_by_id(str(created["id"]))
+    if agent is None:
+        return
+    conversation, _ = agent_conversation_repo().ensure_main(user_email=user["email"], agent_id=str(agent["id"]))
+    seed_opening(agent, conversation.id)
 
 
 def create_agent_profile(
@@ -2028,20 +2049,10 @@ class ActionToolsResponse(BaseModel):
     tools: list[ActionToolOut]
 
 
-@router.get("/{agent_id}/action-tools", response_model=ActionToolsResponse)
-def list_agent_action_tools(
-    agent_id: str,
-    user: Annotated[dict, Depends(require_session_or_user_pat())],
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """MCP tools this agent can reach, with their input schemas, for building
-    its action policy. Whoever may edit the agent; the list is the agent's own
-    reach (its owner's grants narrowed to its connections), never wider."""
-    if not use_pg():
-        raise RequiresPostgresBackend("agent action policies")
-    agent = _load_agent(agent_id, user, conn, require_owner=True)
+def action_tools_of(agent: dict[str, Any]) -> list[dict[str, Any]]:
     from app.api.agent_tool_approvals import _reachable_passthrough_tools
     from app.api.mcp_policy import uses_personal_login
+    from src.mcp_catalog import own_display_name
     from src.wallet.access_classify import without_purchased
 
     sources = {s["id"]: s for s in without_purchased(mcp_sources_repo().list_all(enabled_only=True))}
@@ -2050,7 +2061,7 @@ def list_agent_action_tools(
         source = sources.get(tool.get("source_id"))
         if source is None:
             continue
-        source_name = source.get("name") or source["id"]
+        source_name = own_display_name(source) or source.get("name") or source["id"]
         schema = tool.get("input_schema")
         tools.append(
             {
@@ -2065,7 +2076,22 @@ def list_agent_action_tools(
             }
         )
     tools.sort(key=lambda t: (t["source_name"], t["name"]))
-    return {"tools": tools}
+    return tools
+
+
+@router.get("/{agent_id}/action-tools", response_model=ActionToolsResponse)
+def list_agent_action_tools(
+    agent_id: str,
+    user: Annotated[dict, Depends(require_session_or_user_pat())],
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """MCP tools this agent can reach, with their input schemas, for building
+    its action policy. Whoever may edit the agent; the list is the agent's own
+    reach (its owner's grants narrowed to its connections), never wider."""
+    if not use_pg():
+        raise RequiresPostgresBackend("agent action policies")
+    agent = _load_agent(agent_id, user, conn, require_owner=True)
+    return {"tools": action_tools_of(agent)}
 
 
 @router.put("/{agent_id}")
@@ -2378,6 +2404,12 @@ async def save_agent_as_template(
     group_ids = [g for g in (payload.group_ids or []) if g]
     if payload.access == "everyone" and EVERYONE_TARGET_ID not in group_ids:
         group_ids.append(EVERYONE_TARGET_ID)
+    if EVERYONE_TARGET_ID in group_ids:
+        from app.auth.critical_actions import SHARE_WITH_EVERYONE, require_person_ok
+
+        await run_in_threadpool(
+            require_person_ok, request, user, what=SHARE_WITH_EVERYONE, resource=f"agent_template:{agent_id}"
+        )
     admin = is_user_admin(user["id"], conn)
     if set(group_ids) - shareable_group_ids(user["id"], is_admin=admin):
         raise _err(403, "group_not_shareable", "you cannot share into one of those groups")

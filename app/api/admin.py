@@ -60,6 +60,7 @@ from connectors.snowflake.settings import (
     SF_PRIVATE_KEY_PASSPHRASE_ENV,
     SF_TOKEN_ENV,
 )
+from services.teams_bot.config import TEAMS_APP_TYPES
 from src.audit_helpers import client_kind_from_user, log_safe
 from src.sharepoint_access.graph_aggregate import MAX_CONCURRENT_DEFAULT
 from src.graph_read_bounds import (
@@ -997,37 +998,121 @@ def _validate_ai_providers(before: dict, prospective: dict) -> None:
                 )
 
 
+def _chat_llm_block(config: dict) -> dict:
+    chat = config.get("chat")
+    llm = chat.get("llm") if isinstance(chat, dict) else None
+    return llm if isinstance(llm, dict) else {}
+
+
+def _chat_llm_provider(llm: dict) -> str:
+    return str(llm.get("provider") or "anthropic").strip().lower()
+
+
+def _validate_chat_gateway(before: dict, prospective: dict) -> None:
+    from app.chat.llm_gateway import (
+        BASE_URL_FIELD,
+        PROVIDER,
+        SET_KEY_COMMAND,
+        SWITCH,
+        base_url_problem,
+        configured_base_url,
+        gateway_enabled,
+        host_allowed,
+    )
+    from app.instance_config import coerce_flag_value
+    from connectors.llm.providers import SECRET_KEYS
+
+    before_llm, after_llm = _chat_llm_block(before), _chat_llm_block(prospective)
+    if before_llm == after_llm:
+        return
+    gateway = after_llm.get("gateway")
+    if gateway is not None and not isinstance(gateway, dict):
+        raise _ai_routing_refusal(
+            "chat_llm_gateway_invalid", "chat.llm.gateway", "chat.llm.gateway maps base_url to the gateway's address"
+        )
+    for key in sorted(str(key) for key in (gateway or {}) if key != "base_url"):
+        if key in SECRET_KEYS:
+            raise _ai_routing_refusal(
+                "chat_llm_gateway_key_in_config",
+                f"chat.llm.gateway.{key}",
+                f"the gateway's key lives in the vault, never in the configuration; set it with `{SET_KEY_COMMAND}`",
+            )
+        raise _ai_routing_refusal(
+            "chat_llm_gateway_invalid", f"chat.llm.gateway.{key}", "chat.llm.gateway takes base_url only"
+        )
+    uses_gateway = _chat_llm_provider(after_llm) == PROVIDER
+    base_url = configured_base_url(after_llm)
+    if uses_gateway or base_url != configured_base_url(before_llm):
+        problem = base_url_problem(base_url) if uses_gateway or base_url else None
+        if problem:
+            raise _ai_routing_refusal("chat_llm_gateway_invalid", BASE_URL_FIELD, problem)
+        if base_url and not host_allowed(base_url):
+            raise _provider_host_refusal(BASE_URL_FIELD)
+    if not uses_gateway:
+        return
+    raw_features = prospective.get("features")
+    features = raw_features if isinstance(raw_features, dict) else {}
+    switch_key = "chat_llm_gateway_enabled"
+    switch_on = coerce_flag_value(features[switch_key], False) if switch_key in features else gateway_enabled()
+    if not switch_on:
+        raise _ai_routing_refusal(
+            "chat_llm_gateway_disabled",
+            "chat.llm.provider",
+            f"chat.llm.provider: {PROVIDER} needs the {SWITCH} switch on; turn it on first",
+        )
+    if str(after_llm.get("auth") or "api_key").strip().lower() == "workload_identity":
+        raise _ai_routing_refusal(
+            "chat_llm_gateway_conflict",
+            "chat.llm.auth",
+            "chat.llm.auth: workload_identity signs in to Anthropic itself and cannot be used with a gateway",
+        )
+
+
 def _gate_new_subprocessors(before: dict, prospective: dict, *, acknowledged: bool) -> list[dict[str, str]]:
+    from app.chat.llm_gateway import PROVIDER, configured_base_url
     from connectors.llm.providers import named_providers, provider_identity, subprocessor_label
 
     before_ai = _ai_block(before)
-    chat = before.get("chat") if isinstance(before.get("chat"), dict) else {}
-    llm = chat.get("llm") if isinstance(chat.get("llm"), dict) else {}
+    llm = _chat_llm_block(before)
     in_use = {
         provider_identity(str(before_ai.get("provider") or "anthropic").strip().lower(), before_ai.get("base_url")),
-        provider_identity(str(llm.get("provider") or "anthropic").strip().lower()),
+        provider_identity(_chat_llm_provider(llm), configured_base_url(llm)),
     }
     in_use.update(provider.identity for provider in named_providers(before_ai).values())
+    known = {subprocessor_label(identity) for identity in in_use}
     new = [
         {"name": provider.name, "identity": provider.identity}
         for provider in sorted(named_providers(_ai_block(prospective)).values(), key=lambda p: p.name)
-        if provider.identity not in in_use
+        if subprocessor_label(provider.identity) not in known
     ]
-    if not new or acknowledged:
-        return new
-    listed = ", ".join(f"{entry['name']} ({subprocessor_label(entry['identity'])})" for entry in new)
+    after_llm = _chat_llm_block(prospective)
+    gateway_identity = provider_identity(PROVIDER, configured_base_url(after_llm))
+    new_gateway = _chat_llm_provider(after_llm) == PROVIDER and subprocessor_label(gateway_identity) not in known
+    acknowledged_entries = new + ([{"name": "chat.llm.gateway", "identity": gateway_identity}] if new_gateway else [])
+    if not acknowledged_entries or acknowledged:
+        return acknowledged_entries
+    sentences = []
+    if new:
+        listed = ", ".join(f"{entry['name']} ({subprocessor_label(entry['identity'])})" for entry in new)
+        sentences.append(
+            f"This save adds named providers this instance does not use yet: {listed}. Calls routed to them "
+            "send customer data there, so each is a new subprocessor."
+        )
+    if new_gateway:
+        sentences.append(
+            f"This save points chat at an LLM gateway this instance does not use yet: "
+            f"{subprocessor_label(gateway_identity)}. Every chat message goes there, so it is a new subprocessor."
+        )
     raise HTTPException(
         status_code=409,
         detail={
             "error": "ai_provider_needs_acknowledgement",
-            "field": "ai.providers",
+            "field": "ai.providers" if new else "chat.llm.gateway.base_url",
             "providers": [
-                {"name": entry["name"], "subprocessor": subprocessor_label(entry["identity"])} for entry in new
+                {"name": entry["name"], "subprocessor": subprocessor_label(entry["identity"])}
+                for entry in acknowledged_entries
             ],
-            "message": (
-                f"This save adds named providers this instance does not use yet: {listed}. Calls routed to them "
-                "send customer data there, so each is a new subprocessor. Confirm to save them."
-            ),
+            "message": " ".join([*sentences, "Confirm to save them." if new else "Confirm to save it."]),
         },
     )
 
@@ -1724,9 +1809,34 @@ def _validate_backup_section(sections: dict[str, dict[str, Any]]) -> None:
         )
 
 
+def _validate_organisation_list(graph: dict[str, Any]) -> None:
+    from src.organisation_list import list_table_refusal
+    from src.repositories import table_registry_repo
+
+    table = str(graph.get("organisation_list_table") or "").strip()
+    if not table:
+        return
+    refusal = list_table_refusal(table, table_registry_repo().get(table))
+    if refusal is not None:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": f"organisation_list_{refusal}",
+                "field": "graph.organisation_list_table",
+                "message": (
+                    "The Entity List must be a registered table that is not internal and carries no access policy, "
+                    "because every reader of the list table sees every Organisation on it."
+                ),
+            },
+        )
+
+
 def _validate_graph_section(sections: dict[str, dict[str, Any]]) -> None:
     graph = sections.get("graph")
-    if not isinstance(graph, dict) or graph.get("library_read_timeout_s") is None:
+    if not isinstance(graph, dict):
+        return
+    _validate_organisation_list(graph)
+    if graph.get("library_read_timeout_s") is None:
         return
     try:
         check_library_read_timeout_s(graph["library_read_timeout_s"])
@@ -3045,6 +3155,44 @@ def _validate_agents_section(sections: dict[str, dict[str, Any]]) -> None:
         )
 
 
+_TEAMS_SETTING_KEYS = frozenset({"enabled", "app_id", "tenant_id", "app_type"})
+_TEAMS_GUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+
+def _validate_teams_section(sections: dict[str, dict[str, Any]]) -> None:
+    patch = sections.get("teams")
+    if not isinstance(patch, dict):
+        return
+    if "app_password" in patch:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "teams.app_password is not stored in instance.yaml. Store it in the vault "
+                "(PUT /api/admin/teams-secrets/app_password, `agnes admin teams-secret set app_password`)."
+            ),
+        )
+    unknown = sorted(k for k in patch if k not in _TEAMS_SETTING_KEYS)
+    if unknown:
+        raise HTTPException(
+            status_code=422,
+            detail=f"unknown teams key(s): {', '.join(unknown)}. Editable: {', '.join(sorted(_TEAMS_SETTING_KEYS))}",
+        )
+    for key in ("app_id", "tenant_id"):
+        value = patch.get(key)
+        if value is None:
+            continue
+        if not isinstance(value, str):
+            raise HTTPException(status_code=422, detail=f"teams.{key} must be a string")
+        if value.strip() and not _TEAMS_GUID.match(value.strip()):
+            raise HTTPException(
+                status_code=422,
+                detail=f"teams.{key} must be a GUID like 00000000-0000-0000-0000-000000000000",
+            )
+    app_type = patch.get("app_type")
+    if app_type is not None and app_type not in TEAMS_APP_TYPES:
+        raise HTTPException(status_code=422, detail=f"teams.app_type must be one of {', '.join(TEAMS_APP_TYPES)}")
+
+
 def _validate_wallet_section(sections: dict[str, dict[str, Any]]) -> None:
     patch = sections.get("wallet")
     if not isinstance(patch, dict):
@@ -3335,7 +3483,7 @@ def _validate_ops_export_section(sections: dict[str, dict[str, Any]]) -> None:
             status_code=422,
             detail=f"unknown ops_export key(s): {', '.join(unknown)}. Editable: {', '.join(ops_settings.EDITABLE_KEYS)}",
         )
-    for key in ("enabled", "include_recent"):
+    for key in ("enabled", "include_recent", "include_product_events"):
         if patch.get(key) is not None and not isinstance(patch[key], bool):
             raise HTTPException(status_code=422, detail=f"ops_export.{key} must be a boolean")
     for key in ops_settings.LOCKED_KEYS:
@@ -3983,7 +4131,6 @@ def _validate_extraction_section(sections: dict[str, dict[str, Any]]) -> None:
             ("table_part_rows", 1, 100_000),
             ("table_part_chars", 1, 10_000_000),
         ):
-
             value = facts.get(key)
             if value is None:
                 continue
@@ -4551,6 +4698,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "access_policies": "live",  # matches its switch
     "wallet": "live",
     "voice": "live",
+    "teams": "live",
     "push": "live",
     "data_apps": "live",
     "agents": "live",
@@ -4613,6 +4761,7 @@ _KEY_EFFECT: dict[tuple[str, ...], str] = {
     ("chat", "sidecar_progress_ttl_hours"): "live",
     ("chat", "replay_stream_ttl_hours"): "live",
     ("chat", "tool_search_always_load"): "live",
+    ("chat", "llm", "gateway", "base_url"): "live",
     ("auth", "sso", "group_sync_enabled"): "live",
     ("auth", "max_rescope_ancestors"): "live",
 }
@@ -4949,6 +5098,38 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
     # and what keeps them out of the secret redactor via
     # `_declared_boolean_fields()`.
     "chat": {
+        "llm": {
+            "kind": "object",
+            "hint": "Where chat's model calls go.",
+            "fields": {
+                "provider": {
+                    "kind": "select",
+                    "options": ["anthropic", "vertex", "gateway"],
+                    "default": "anthropic",
+                    "hint": (
+                        "anthropic (default): the Anthropic API with the chat key. vertex: Claude on Google Vertex AI, "
+                        "with chat.llm.vertex.project_id and region set in instance.yaml. gateway: an "
+                        "Anthropic-compatible LLM gateway the instance's owner runs, at chat.llm.gateway.base_url, with "
+                        "the gateway's own key; needs the chat_llm_gateway switch on. Read when Agnes starts, so a "
+                        "change applies after a restart."
+                    ),
+                },
+                "gateway": {
+                    "kind": "object",
+                    "hint": "The LLM gateway chat uses when chat.llm.provider is gateway.",
+                    "fields": {
+                        "base_url": {
+                            "kind": "string",
+                            "default": "",
+                            "hint": (
+                                "The gateway's Anthropic-compatible address, the part before /v1/messages. Its host "
+                                "must be on AGNES_LLM_BASE_URL_HOST_ALLOWLIST. Read on every call."
+                            ),
+                        },
+                    },
+                },
+            },
+        },
         "vertex_background_model": {
             "kind": "string",
             "default": "",
@@ -6193,6 +6374,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "On by default. The most recent rows (recent LLM calls, sessions, audit errors, signals, "
                 "proposals, memory items and checks) go along with the aggregates; off sends aggregates only."
+            ),
+        },
+        "include_product_events": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Off by default. On sends the queued product events, with hashed person ids unless "
+                "product_events.include_person is off, to the table agnes_event, while product_events is on "
+                "and has no receiver endpoint."
             ),
         },
     },
@@ -8078,6 +8268,29 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": "Most device registrations one person can make per hour.",
         },
     },
+    "teams": {
+        "enabled": {
+            "kind": "bool",
+            "default": False,
+            "hint": "Microsoft Teams bot (being built): shows the Teams card for the app password and messaging endpoint. The bot answers only with a link for linking a Teams account; it does not chat yet.",
+        },
+        "app_id": {
+            "kind": "string",
+            "default": "",
+            "hint": "Microsoft App ID of the Azure Bot: the Application (client) ID of its Entra app registration.",
+        },
+        "tenant_id": {
+            "kind": "string",
+            "default": "",
+            "hint": "Directory (tenant) ID of the Entra tenant the app registration lives in.",
+        },
+        "app_type": {
+            "kind": "select",
+            "options": list(TEAMS_APP_TYPES),
+            "default": "SingleTenant",
+            "hint": "Whether the app registration accepts sign-ins from its own tenant only (SingleTenant) or from any tenant (MultiTenant).",
+        },
+    },
     "voice": {
         "enabled": {
             "kind": "bool",
@@ -8285,6 +8498,34 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "makes loses its fast path, which can pass the time limit on a large graph; turning it off does not "
                 "undo that until `agnes admin graph records remove` has run for skill and for memory."
             ),
+        },
+        "record_organisations": {
+            "kind": "bool",
+            "default": _flag_default("graph", "record_organisations", False),
+            "hint": (
+                "The sweep also writes one Organisation per row of the Entity List named below, keyed by the row's "
+                "id, and links each skill or organisational memory item that names exactly one row. Needs "
+                "graph.record_route and graph.source_anchors on too. OFF: the sweep skips the list and what it wrote "
+                "is hidden from everyone."
+            ),
+        },
+        "organisation_list_table": {
+            "kind": "str",
+            "default": "",
+            "hint": (
+                "The registered table whose rows are the Organisations the graph knows. Refused while the table "
+                "carries an access policy or is internal. Only the id and name columns are read."
+            ),
+        },
+        "organisation_list_id_column": {
+            "kind": "str",
+            "default": "id",
+            "hint": "The Entity List column that identifies a row. Two rows with the same name stay apart by it.",
+        },
+        "organisation_list_name_column": {
+            "kind": "str",
+            "default": "name",
+            "hint": "The Entity List column holding the Organisation's name, the only text that enters the graph.",
         },
         "library_read_timeout_s": {
             "kind": "int",
@@ -8795,6 +9036,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "release that carries it."
             ),
         },
+        "chat_llm_gateway_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_llm_gateway_enabled", False),
+            "hint": (
+                "Chat through an LLM gateway the instance's owner runs: with chat.llm.provider: gateway, every chat "
+                "completion and token count goes to chat.llm.gateway.base_url, whose host must be on "
+                "AGNES_LLM_BASE_URL_HOST_ALLOWLIST, with the gateway's own key (agnes admin ai-key set "
+                "--chat-gateway), and nothing goes to Anthropic directly. Off: chat.llm.provider: gateway cannot be "
+                "saved, and a gateway already set is refused on every call. Read on every call; changing "
+                "chat.llm.provider itself needs a restart."
+            ),
+        },
         "otlp_store_first": {
             "kind": "bool",
             "default": _flag_default("features", "otlp_store_first", False),
@@ -8880,6 +9133,22 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "A marketplace plugin granted to Everyone is in every account's stack and reaches their agents "
                 "without Agents use it in the Library. OFF keeps the opt-in for an Optional grant to Everyone."
+            ),
+        },
+        "slack_rich_replies": {
+            "kind": "bool",
+            "default": _flag_default("features", "slack_rich_replies", False),
+            "hint": (
+                "Agnes answers in Slack as native cards (fields, a table, charts drawn in text, next-step buttons) "
+                "and updates the reply in place while the agent writes it. OFF posts each reply once as plain text."
+            ),
+        },
+        "mcp_display_names": {
+            "kind": "bool",
+            "default": _flag_default("features", "mcp_display_names", False),
+            "hint": (
+                "MCP sources get a display name people see, and adding one derives its technical name from it. "
+                "OFF keeps the technical name as the only name, typed by hand."
             ),
         },
         "open_counts": {
@@ -9578,6 +9847,39 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Runs tab. OFF by default. Takes effect on the next page load."
             ),
         },
+        "compact_agent_panel": {
+            "kind": "bool",
+            "default": _flag_default("features", "compact_agent_panel", False),
+            "hint": (
+                "Compact agent panel: a narrow, hideable column of small collapsible cards beside the agent's chat; "
+                "settings save as you leave the field, with Undo. OFF by default. Takes effect on the next page load."
+            ),
+        },
+        "simple_agents_list": {
+            "kind": "bool",
+            "default": _flag_default("features", "simple_agents_list", False),
+            "hint": (
+                "Simple agents list: Agnes first with her own conversation, then your agents by recent activity, "
+                "rename and delete in a row menu. OFF by default. Takes effect on the next page load."
+            ),
+        },
+        "agent_first_prompts": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_first_prompts", False),
+            "hint": (
+                "First prompts for a new agent chat: an agent with no conversation yet shows its greeting (or one "
+                "line on what it does) and suggested prompts instead of an empty page. OFF by default. Takes effect "
+                "on the next page load."
+            ),
+        },
+        "answer_card": {
+            "kind": "bool",
+            "default": _flag_default("features", "answer_card", False),
+            "hint": (
+                "Answer card: a chat answer with one headline number declares it, with its period, comparison and "
+                "filters, so the chat can show it as a card. OFF by default. Takes effect on the next chat session."
+            ),
+        },
         "short_answers": {
             "kind": "bool",
             "default": _flag_default("features", "short_answers", False),
@@ -9593,6 +9895,38 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "A person asks an agent in a live chat to create a new agent for them, and it is created at once. "
                 "OFF by default. Takes effect on the next request."
+            ),
+        },
+        "chat_artifact_sharing": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_artifact_sharing", False),
+            "hint": (
+                "Share artifacts from chat: in a person's own live chat, sharing with people and groups happens at "
+                "once, with an Undo. OFF by default. Takes effect on the next approval card."
+            ),
+        },
+        "approval_levels": {
+            "kind": "bool",
+            "default": _flag_default("features", "approval_levels", False),
+            "hint": (
+                "Approval levels: each person chooses how much their agents may do without asking. "
+                "OFF by default. Takes effect on the next approval card."
+            ),
+        },
+        "quick_choices": {
+            "kind": "bool",
+            "default": _flag_default("features", "quick_choices", False),
+            "hint": (
+                "Quick choices: chat question and approval cards take the keyboard while open (number keys choose, "
+                "Enter continues, Esc skips or denies). OFF by default. Takes effect on the next page load."
+            ),
+        },
+        "plain_approval_cards": {
+            "kind": "bool",
+            "default": _flag_default("features", "plain_approval_cards", False),
+            "hint": (
+                "Plain-language approval cards: every approval card says in one sentence what the agent wants to do, "
+                "for every tool. OFF by default. Takes effect on the next approval card."
             ),
         },
         "semantic_drafter_access": {
@@ -9744,6 +10078,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Memory review shows what each decision will do (who it reaches, what it retires, "
                 "whether checks are skipped) and records what happened (who retired an item and why, "
                 "what a proposal produced). ON by default. Takes effect on the next page load."
+            ),
+        },
+        "mcp_skill_read": {
+            "kind": "bool",
+            "default": _flag_default("features", "mcp_skill_read", False),
+            "hint": (
+                "MCP clients can read one marketplace skill's full instructions in parts with the "
+                "skill_read tool, and the MCP server instructions point them at it. OFF by default. "
+                "Takes effect on the next call; a connected client sees the new server instructions "
+                "after it reconnects."
             ),
         },
         "mcp_passthrough_cap": {
@@ -10264,15 +10608,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Agents and the connect link move behind a \u2026 menu, the setup "
                 "progress collapses to its ring. Below 1024px the rail's "
                 "mobile behaviour applies either way."
-            ),
-        },
-        "client_navigation": {
-            "kind": "bool",
-            "default": _flag_default("instance", "client_navigation", False),
-            "hint": (
-                "On by default. On: the React app draws the app rail and the admin navigation "
-                "instead of the server. Off: the server draws them, as before. Rollout switch for "
-                "client-side navigation."
             ),
         },
         # Named browse destinations — Marketplace, Data Packages, Memory and
@@ -11779,8 +12114,9 @@ class ServerConfigUpdateRequest(BaseModel):
     acknowledge_subprocessor: bool = Field(
         default=False,
         description=(
-            "Must be true to save named providers (ai.providers) whose company or host this instance does not use "
-            "yet, each a new subprocessor for customer data (see 409 ai_provider_needs_acknowledgement)"
+            "Must be true to save named providers (ai.providers) or a chat LLM gateway (chat.llm.gateway.base_url) "
+            "whose company or host this instance does not use yet, each a new subprocessor for customer data "
+            "(see 409 ai_provider_needs_acknowledgement)"
         ),
     )
 
@@ -12398,6 +12734,9 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
         "it is ignored; BigQuery enforcement is set on each BigQuery source connection and, per table, "
         "in the table's settings. Send null to remove a leftover value."
     ),
+    ("instance", "client_navigation"): (
+        "it is ignored; every instance uses client-side navigation. Send null to remove a leftover value."
+    ),
 }
 
 
@@ -12547,6 +12886,7 @@ def _model_id_warnings(sections: dict[str, dict[str, Any]]) -> list[str]:
 
 
 def _source_anchor_warnings(sections: dict[str, dict[str, Any]]) -> list[str]:
+    from app.instance_config import get_value
     from app.switches import switch_value
     from src.sharepoint_access import read_model
     from src.source_anchors import DOCUMENT_MODE_REFUSAL
@@ -12565,6 +12905,14 @@ def _source_anchor_warnings(sections: dict[str, dict[str, Any]]) -> list[str]:
         warnings.append("graph.record_route: the sweep does nothing until graph.source_anchors is on too.")
     if patch.get("record_skills_memory") and not patch.get("record_route", switch_value("graph_record_route")):
         warnings.append("graph.record_skills_memory: nothing is written until graph.record_route is on too.")
+    if patch.get("record_organisations") and not patch.get("record_route", switch_value("graph_record_route")):
+        warnings.append("graph.record_organisations: nothing is written until graph.record_route is on too.")
+    if patch.get("record_organisations") and not patch.get(
+        "organisation_list_table", get_value("graph", "organisation_list_table", default="")
+    ):
+        warnings.append(
+            "graph.record_organisations: nothing is written until graph.organisation_list_table names a table."
+        )
     return warnings
 
 
@@ -12719,6 +13067,7 @@ def update_server_config(
     _validate_observability_section(scrubbed_sections)
     _validate_data_apps_section(scrubbed_sections)
     _validate_voice_switchboard_number(scrubbed_sections)
+    _validate_teams_section(scrubbed_sections)
     _validate_agents_section(scrubbed_sections)
     _validate_wallet_section(scrubbed_sections)
     _validate_artifacts_reports_refs(scrubbed_sections, user)
@@ -12787,6 +13136,7 @@ def update_server_config(
             before, prospective, leased=leased, confirm_widen=request.confirm_widen
         )
         _validate_ai_providers(before, prospective)
+        _validate_chat_gateway(before, prospective)
         subprocessors_acknowledged = _gate_new_subprocessors(
             before, prospective, acknowledged=request.acknowledge_subprocessor
         )

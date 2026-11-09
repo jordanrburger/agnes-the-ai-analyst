@@ -70,7 +70,11 @@ searchModels = softwareSystem "Search model server" "Embedding and re-ranking mo
     tags "Vendor" "AI"
 }
 
-llmDispatcher = softwareSystem "LLM dispatcher" "Optional proxy the broker forwards /v1/messages to instead of Anthropic." {
+llmDispatcher = softwareSystem "LLM dispatcher" "Deprecated optional proxy the broker forwards /v1/messages to instead of Anthropic (LLM_DISPATCHER_URL); the LLM gateway replaces it." {
+    tags "Vendor" "AI"
+}
+
+llmGateway = softwareSystem "LLM gateway" "An Anthropic-compatible endpoint the instance's owner runs, such as a LiteLLM proxy, that chat sends its model calls to when chat.llm.provider is gateway." {
     tags "Vendor" "AI"
 }
 
@@ -123,6 +127,10 @@ externalMcpServers = softwareSystem "Upstream MCP servers" "Admin-registered rem
 }
 
 slack = softwareSystem "Slack" "Events over HTTP or Socket Mode, threaded replies and artifact watch digests." {
+    tags "Vendor" "Messaging"
+}
+
+msTeams = softwareSystem "Microsoft Teams" "Bot Framework Connector: signed activities from 1:1 chats with the Teams bot, and the bot's replies." {
     tags "Vendor" "Messaging"
 }
 

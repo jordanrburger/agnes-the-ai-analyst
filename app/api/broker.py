@@ -2024,7 +2024,20 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
     # FAIL CLOSED on subpaths: anything that is neither a valid Vertex model
     # invocation nor a known Messages endpoint is refused, never forwarded.
     vertex_mode = getattr(chat_cfg, "llm_provider", "anthropic") == "vertex"
+    gateway_mode = getattr(chat_cfg, "llm_provider", "anthropic") == "gateway"
     vertex_target = parse_vertex_path(normalized_upstream_path) if vertex_mode else None
+    if gateway_mode and not (is_messages_post or is_count_tokens_post):
+        log_safe(
+            action="broker_path_rejected",
+            params={
+                "upstream": "gateway",
+                "raw_path": str(upstream_path)[:200],
+                "session_id": row.get("session_id"),
+            },
+            result="denied",
+            client_kind="broker",
+        )
+        raise HTTPException(status_code=404, detail={"code": "gateway_path_not_supported"})
     if vertex_mode:
         if vertex_target is not None:
             target_err = validate_vertex_target(
@@ -2171,7 +2184,7 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
     dispatcher_url = os.environ.get("LLM_DISPATCHER_URL", "").strip().rstrip("/")
     # Never in vertex mode: the dispatcher speaks the first-party Messages
     # API. The boot gate refuses the combination; this guard is belt-and-braces.
-    use_dispatcher = bool(dispatcher_url) and is_messages_post and not vertex_mode
+    use_dispatcher = bool(dispatcher_url) and is_messages_post and not vertex_mode and not gateway_mode
     if dispatcher_url and vertex_mode:
         logger.warning("LLM_DISPATCHER_URL is set but chat.llm.provider=vertex — dispatcher ignored")
 
@@ -2185,7 +2198,8 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
     #                            token> + the oauth beta header OAuth-style
     #                            tokens require; NO static key exists.
     llm_auth = getattr(getattr(request.app.state, "chat_config", None), "llm_auth", "api_key")
-    wif_mode = llm_auth == "workload_identity" and not use_dispatcher and not vertex_mode
+    wif_mode = llm_auth == "workload_identity" and not use_dispatcher and not vertex_mode and not gateway_mode
+    gateway = None
     if vertex_mode:
         from app.auth.vertex_gcp import VertexAuthError, get_vertex_access_token
 
@@ -2224,6 +2238,19 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
                         "vertex mode: dropped anthropic-beta value(s) the Vertex endpoint does not accept: %s",
                         ", ".join(dropped_betas),
                     )
+    elif gateway_mode:
+        from app.chat.llm_gateway import ChatGatewayUnavailable, resolve
+
+        try:
+            gateway = await asyncio.to_thread(resolve)
+        except ChatGatewayUnavailable as exc:
+            logger.warning("broker: chat gateway unavailable (%s): %s", exc.code, exc)
+            raise HTTPException(
+                status_code=503,
+                detail={"code": exc.code, "message": "The chat LLM gateway is not set up on this instance."},
+            ) from exc
+        headers["Authorization"] = f"Bearer {gateway.api_key}"
+        headers["x-api-key"] = gateway.api_key
     elif use_dispatcher:
         # strip() guards against trailing newlines/spaces from secret managers
         # (same normalization the URL gets above) — an invisible \n in the key
@@ -2297,11 +2324,14 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
         if has_thinking_binding_control(outbound_body):
             _add_anthropic_beta(headers, "thinking-binding-controls-2026-08-01")
 
-    upstream_base = (
-        dispatcher_url
-        if use_dispatcher
-        else (vertex_upstream_base(getattr(chat_cfg, "vertex_region", "")) if vertex_mode else _ANTHROPIC_BASE_URL)
-    )
+    if gateway is not None:
+        upstream_base = gateway.base_url
+    elif use_dispatcher:
+        upstream_base = dispatcher_url
+    elif vertex_mode:
+        upstream_base = vertex_upstream_base(getattr(chat_cfg, "vertex_region", ""))
+    else:
+        upstream_base = _ANTHROPIC_BASE_URL
     count_tokens_key: Optional[str] = None
     if is_count_tokens_post:
         count_tokens_key = broker_count_tokens_cache.cache_key(
@@ -2326,7 +2356,12 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
     # whether or not the export is on: the `llm_calls` ledger row below is
     # written either way (spec 3.1), and it is the on-instance record — the
     # OTLP span is the optional copy of it, not the other way round.
-    upstream_label = "dispatcher" if use_dispatcher else ("vertex" if vertex_mode else "anthropic")
+    if gateway is not None:
+        upstream_label = "gateway"
+    elif use_dispatcher:
+        upstream_label = "dispatcher"
+    else:
+        upstream_label = "vertex" if vertex_mode else "anthropic"
     completion_context: Optional[LlmCallContext] = None
     requested_model: Optional[str] = None
     # Which chat turn this call belongs to (spec 3.2). The engine propagates
@@ -2780,6 +2815,7 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
         clear_token_cache()
 
     ctype = resp.headers.get("content-type", "")
+    usage_turn_id = completion_context.turn_id if completion_context is not None else None
     if 200 <= resp.status_code < 300 and ctype.startswith("text/event-stream"):
         # A 2xx forward clears any stale credential diagnostic — the health
         # recorder only reads the status on the success path, so it is safe
@@ -2894,7 +2930,7 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
                                 }
                             )
                         if usage and turn_session_id:
-                            add_turn_usage(turn_session_id, usage)
+                            add_turn_usage(turn_session_id, usage, turn_id=usage_turn_id)
                     except Exception:
                         logger.exception(
                             "llm usage recording failed for agent %s (stream already forwarded)",
@@ -2946,7 +2982,10 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
                     # The partial usage above is still recorded: tokens
                     # were spent either way, time was not fully measured.
                     _record_completion_timing(
-                        turn_session_id, forward_started, state["first_byte_at"] or upstream_head_at
+                        turn_session_id,
+                        forward_started,
+                        state["first_byte_at"] or upstream_head_at,
+                        turn_id=usage_turn_id,
                     )
                 if otel_span is not None:
                     _otel.end_completion_span(
@@ -3022,11 +3061,11 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
     # span) — the same figures, by construction.
     usage = parse_usage(resp.content, ctype) if resp.status_code == 200 else None
     if turn_session_id and resp.status_code == 200:
-        _record_completion_timing(turn_session_id, forward_started, upstream_head_at)
+        _record_completion_timing(turn_session_id, forward_started, upstream_head_at, turn_id=usage_turn_id)
     if (agent_row is not None or turn_session_id is not None) and resp.status_code == 200:
         try:
             if usage and turn_session_id:
-                add_turn_usage(turn_session_id, usage)
+                add_turn_usage(turn_session_id, usage, turn_id=usage_turn_id)
             if usage and agent_row is not None:
                 usage_accumulator.add(
                     {
@@ -3158,7 +3197,9 @@ def _log_upstream_client_error(resp: httpx.Response, *, upstream: str, path: str
         logger.debug("broker: could not log the upstream error body", exc_info=True)
 
 
-def _record_completion_timing(session_id: str, started: float, first_byte_at: float) -> None:
+def _record_completion_timing(
+    session_id: str, started: float, first_byte_at: float, *, turn_id: str | None = None
+) -> None:
     """Hand one 2xx completion's wall time and first-byte latency to the
     session's turn counters (``app/chat/turn_usage.py``), where ChatManager
     sums them per turn onto the assistant message. ``started`` /
@@ -3169,6 +3210,7 @@ def _record_completion_timing(session_id: str, started: float, first_byte_at: fl
         session_id,
         duration_ms=int((now - started) * 1000),
         ttfb_ms=int((first_byte_at - started) * 1000),
+        turn_id=turn_id,
     )
 
 

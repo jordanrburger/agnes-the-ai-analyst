@@ -89,7 +89,21 @@ def _user(user_id: str | None) -> dict[str, Any] | None:
 def agent_label(agent: dict[str, Any] | None) -> str:
     if not agent:
         return "an agent"
+    if agent.get("is_default"):
+        from app.instance_config import get_instance_brand_short
+
+        return get_instance_brand_short()
     return str(agent.get("name") or agent.get("slug") or "an agent")
+
+
+def _conversation_url(session_id: str) -> str:
+    from urllib.parse import quote
+
+    from app.auth.public_url import shareable_origin
+
+    path = f"/chat?session={quote(session_id, safe='')}"
+    origin = shareable_origin()
+    return f"{origin}{path}" if origin else path
 
 
 def _fold(text: str) -> str:
@@ -432,6 +446,18 @@ def hand_off(*, session_id: str, caller_user_id: str, agent_ref: str, goal: str,
         )
         return result
     result["waiting"] = False
+    elsewhere = origin == "chat" and str(row["parent_session_id"]) != str(session_id)
+    there = (
+        f"your owner's conversation with {agent_label(from_agent)}, not this chat: "
+        f"{_conversation_url(str(row['parent_session_id']))}"
+    )
+    if needs_permission and elsewhere:
+        result["message"] = (
+            f"This is the first time you hand work to {to_name}, so your owner is asked once to allow it in a card in "
+            f"{there}. The handoff starts as soon as they allow it, and its result is posted there. Tell your owner "
+            "in one line where to allow it, with that link, then stop."
+        )
+        return result
     if needs_permission:
         result["message"] = (
             f"This is the first time you hand work to {to_name}, so your owner is asked once to allow it in a card in "
@@ -440,13 +466,16 @@ def hand_off(*, session_id: str, caller_user_id: str, agent_ref: str, goal: str,
         )
         return result
     where = (
-        "this conversation"
+        there
+        if elsewhere
+        else "this conversation"
         if origin == "chat"
         else "your owner's private conversation with you, not where this run started"
     )
     result["message"] = (
-        f"Handed to {to_name}; it works on it in the background as your owner. Its result is posted into {where} "
-        "when it lands. Tell your owner in one line and carry on; do not offer to check back."
+        f"Handed to {to_name}; it works on it in the background as your owner. When it lands, its result is posted "
+        f"into {where}. Tell your owner in one line, with the link when there is one, and carry on; do not offer to "
+        "check back."
     )
     return result
 

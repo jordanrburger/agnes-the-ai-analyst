@@ -37,9 +37,8 @@ def web_client(tmp_path, monkeypatch, shared_app):
     close_system_db()
 
     app = shared_app
-    from src.db import get_system_db
-
     from app.chat.persistence import ChatRepository
+    from src.db import get_system_db
 
     app.state.chat_repo = ChatRepository(get_system_db())
 
@@ -81,28 +80,6 @@ def _enable_chat(web_client, monkeypatch):
     web_client.app.state.chat_config = SimpleNamespace(enabled=True)
 
 
-class TestRailMarkup:
-    @pytest.mark.usefixtures("server_rail")
-    def test_rail_renders_a_hidden_failed_state_beside_the_empty_state(self, web_client, admin_cookie, monkeypatch):
-        _enable_chat(web_client, monkeypatch)
-        html = web_client.get("/library", cookies=admin_cookie).text
-        assert 'id="cloud-chat-empty-state"' in html
-        assert 'id="cloud-chat-failed-state"' in html
-        # Both start hidden — the JS renderer picks exactly one, never both.
-        rail = html[html.index('id="cloud-chat-empty-state"') - 200 : html.index('id="cloud-chat-failed-state"') + 400]
-        assert "hidden" in rail
-        # The shared component, danger-toned — never the neutral empty tone.
-        failed_tag = rail[rail.index('id="cloud-chat-failed-state"') - 200 :]
-        assert "state-panel--danger" in failed_tag
-        assert "state-panel--neutral" not in failed_tag
-
-    @pytest.mark.usefixtures("server_rail")
-    def test_failed_state_offers_a_retry_action(self, web_client, admin_cookie, monkeypatch):
-        _enable_chat(web_client, monkeypatch)
-        html = web_client.get("/library", cookies=admin_cookie).text
-        assert "data-state-retry" in html
-
-
 class TestRailHistoryJs:
     """rail_history.js — the renderer used on every page except /chat."""
 
@@ -118,5 +95,3 @@ class TestRailHistoryJs:
     def test_retry_button_re_triggers_load(self):
         js = RAIL_JS.read_text(encoding="utf-8")
         assert "data-state-retry" in js
-
-

@@ -52,6 +52,7 @@ wkProductJobs -> gwAgentRuns "Agent job turns, the agent-job sweep and bounded h
 wkProductJobs -> slack "Direct message with a conversation title and link for an unattended agent post" "HTTPS"
 
 wkPersonalAgent -> anthropic "Wake tool loop on Claude with SDK retries off" "HTTPS"
+wkPersonalAgent -> llmGateway "Wake tool loop when chat runs on a gateway" "HTTPS"
 wkPersonalAgent -> vertex "Wake tool loop on Claude on Vertex with application default credentials" "HTTPS"
 wkPersonalAgent -> apiLlmObservability "One trace per wake model call" "in-process"
 wkPersonalAgent -> apiArtifactsService "Reads the event feed and artifact text, diffs, comments and versions as the owner without admin rights" "in-process"
@@ -84,7 +85,7 @@ wkProductEventsJobs -> appState "Claims, sends and prunes the outbox" "SQL"
 wkProductEventsJobs -> apiConfig "The switch, the settings and the receiver's vault secrets" "in-process"
 
 wkOpsExport -> keboola "Table description, row deletes and gzipped CSV uploads of the operating aggregates" "Storage API and import service, HTTPS"
-wkOpsExport -> appState "Reads the ops_* views; run state and per-table watermarks" "SQL"
+wkOpsExport -> appState "Reads the ops_* views; run state and per-table watermarks; claims and marks the product-events outbox" "SQL"
 wkOpsExport -> apiConfig "The switch, the settings and the Storage token in the vault" "in-process"
 wkOpsExport -> apiEgressSafety "Pinned public address and no redirects on every Storage request" "in-process"
 

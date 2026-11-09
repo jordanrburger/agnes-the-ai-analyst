@@ -32,7 +32,7 @@ EXIT_USAGE = 2
 EXIT_RESTART = 3
 
 LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
-PROFILE_KEYS = frozenset({"name", "switches", "settings", "required_groups"})
+PROFILE_KEYS = frozenset({"name", "switches", "settings", "required_groups", "fingerprint_sections"})
 SWITCH_KEYS = frozenset({"path", "value"})
 SEGMENT = re.compile(r"^[a-z0-9_][a-z0-9_-]*$")
 NEVER_WRITTEN_LEAVES = frozenset({"project_id"})
@@ -91,6 +91,7 @@ class Profile:
     switches: tuple[SwitchEntry, ...]
     settings: tuple[SettingEntry, ...]
     required_groups: tuple[str, ...]
+    fingerprint_sections: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -189,7 +190,14 @@ def parse_profile(raw: object, source: str) -> Profile:
         raise ProfileError(f"{source}: path(s) {nested} are both a value and a parent of another path")
     if not all(isinstance(group, str) and group.strip() for group in groups_raw):
         raise ProfileError(f"{source}: 'required_groups' must list non-empty group names")
-    return Profile(name.strip(), tuple(switches), tuple(settings), tuple(groups_raw))
+    sections_raw = raw.get("fingerprint_sections", [])
+    if (
+        not isinstance(sections_raw, list)
+        or not all(isinstance(s, str) and SEGMENT.fullmatch(s) for s in sections_raw)
+        or len(set(sections_raw)) != len(sections_raw)
+    ):
+        raise ProfileError(f"{source}: 'fingerprint_sections' must list distinct section names")
+    return Profile(name.strip(), tuple(switches), tuple(settings), tuple(groups_raw), tuple(sections_raw))
 
 
 def load_profile(path: Path) -> Profile:

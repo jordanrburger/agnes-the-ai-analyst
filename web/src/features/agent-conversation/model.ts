@@ -25,6 +25,7 @@ export const DUPLICATE_MESSAGE = 'agnes:agent-duplicate'
 export const DELETE_MESSAGE = 'agnes:agent-delete'
 export const LOOK_MESSAGE = 'agnes:agent-look'
 export const SCHEDULES_CHANGED_MESSAGE = 'agnes:agent-schedules-changed'
+export const AGENT_CREATED_MESSAGE = 'agnes:agent-created'
 export const HEADER_SHOWN_MESSAGE = 'agnes:agent-header-shown'
 export const ARTIFACTS_MESSAGE = 'agnes:agent-conversation-artifacts'
 export const FILE_ACTION_MESSAGE = 'agnes:agent-conversation-file-action'
@@ -102,6 +103,9 @@ function nextRunAt(schedules: readonly ScheduleRow[]): string | null {
       .sort()[0] ?? null
   )
 }
+
+export const withLiveWork = (agent: AgentIndexRow, working: boolean): AgentIndexRow =>
+  working && !agent.running ? { ...agent, running: true } : agent
 
 export function statusLine(
   agent: AgentIndexRow,

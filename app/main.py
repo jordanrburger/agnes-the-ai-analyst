@@ -149,9 +149,12 @@ def _chat_llm_provider_ok(chat_config) -> bool:
     provider = getattr(chat_config, "llm_provider", "anthropic") or "anthropic"
     if provider == "anthropic":
         return True
+    if provider == "gateway":
+        return _chat_llm_gateway_ok(chat_config)
     if provider != "vertex":
         log.error(
-            "chat.llm.provider=%r is not a known provider (allowed: anthropic, vertex); refusing to spawn ChatManager",
+            "chat.llm.provider=%r is not a known provider (allowed: anthropic, vertex, gateway); "
+            "refusing to spawn ChatManager",
             provider,
         )
         return False
@@ -221,6 +224,46 @@ def _chat_llm_provider_ok(chat_config) -> bool:
     return True
 
 
+def _chat_llm_gateway_ok(chat_config) -> bool:
+    from app.chat.llm_gateway import BASE_URL_FIELD, base_url_problem, configured_base_url, host_allowed
+
+    log = logging.getLogger("app.main")
+    if getattr(chat_config, "llm_auth", "api_key") == "workload_identity":
+        log.error(
+            "chat.llm.provider=gateway conflicts with chat.llm.auth=workload_identity, which signs in to the "
+            "first-party Anthropic API; pick one. Refusing to spawn ChatManager",
+        )
+        return False
+    if os.environ.get("LLM_DISPATCHER_URL", "").strip():
+        log.warning(
+            "LLM_DISPATCHER_URL is set but chat.llm.provider=gateway replaces it, so chat ignores it; unset it",
+        )
+    base_url = configured_base_url()
+    problem = base_url_problem(base_url)
+    if problem:
+        log.error("chat.llm.provider=gateway but %s; refusing to spawn ChatManager", problem)
+        return False
+    if not host_allowed(base_url):
+        log.error(
+            "chat.llm.provider=gateway but the %s host is not on AGNES_LLM_BASE_URL_HOST_ALLOWLIST, so the "
+            "gateway's key cannot be sent there; refusing to spawn ChatManager",
+            BASE_URL_FIELD,
+        )
+        return False
+    return True
+
+
+def _warn_llm_dispatcher_deprecated() -> None:
+    if not os.environ.get("LLM_DISPATCHER_URL", "").strip():
+        return
+    logging.getLogger("app.main").warning(
+        "LLM_DISPATCHER_URL is deprecated and will be removed in a later release. Chat reaches an endpoint you own "
+        "through chat.llm.provider: gateway instead: chat.llm.gateway.base_url in instance.yaml with its host on "
+        "AGNES_LLM_BASE_URL_HOST_ALLOWLIST, the key through `agnes admin ai-key set --chat-gateway`, and the "
+        "chat_llm_gateway switch on (docs/llm-routing.md, Chat through an LLM gateway)."
+    )
+
+
 def _chat_anthropic_key_ok(chat_config) -> bool:
     """Refuse ``chat.enabled=true`` deployments that lack ``ANTHROPIC_API_KEY``.
 
@@ -238,7 +281,7 @@ def _chat_anthropic_key_ok(chat_config) -> bool:
     # Vertex mode needs no Anthropic credential at all — its own gate
     # (_chat_llm_provider_ok, ordered before this one) validated the Google
     # credential chain instead.
-    if getattr(chat_config, "llm_provider", "anthropic") == "vertex":
+    if getattr(chat_config, "llm_provider", "anthropic") in ("vertex", "gateway"):
         return True
     # Bypass for TESTING=1 — pytest-driven sessions don't need a real key.
     if os.environ.get("TESTING", "").lower() in ("1", "true"):
@@ -734,6 +777,7 @@ from app.api.admin_source_connections import router as source_connections_admin_
 from app.api.admin_source_discovery import router as source_discovery_admin_router
 from app.api.admin_sso import router as admin_sso_router
 from app.api.admin_support_secrets import router as admin_support_secrets_router
+from app.api.admin_teams_secrets import router as admin_teams_secrets_router
 from app.api.admin_telemetry_health import router as admin_telemetry_health_router
 from app.api.admin_telemetry_ingest import router as admin_telemetry_ingest_router
 from app.api.admin_upgrade_freeze import router as admin_upgrade_freeze_router
@@ -764,6 +808,8 @@ from app.api.agent_runtime import router as agent_runtime_router
 from app.api.agent_runtime import shared_files_router as agent_runtime_shared_files_router
 from app.api.agent_schedule_proposals import router as agent_schedule_proposals_router
 from app.api.conversational_agents import router as conversational_agents_router
+from app.api.agent_settings_changes import router as agent_settings_changes_router
+from app.api.chat_connections import router as chat_connections_router
 from app.api.agent_schedules import admin_router as agent_schedules_admin_router
 from app.api.agent_schedules import own_router as own_schedules_router
 from app.api.agent_schedules import router as agent_schedules_router
@@ -965,6 +1011,7 @@ from app.api.share_requests_admin import router as share_requests_admin_router  
 from app.api.sharepoint_webhooks import router as sharepoint_webhooks_router
 from app.api.sharing import router as sharing_router
 from app.api.slack import router as slack_router
+from app.api.teams import router as teams_router
 from app.api.source_credentials import router as source_credentials_router
 from app.api.stack import router as stack_router
 from app.api.stack_views import router as stack_views_router
@@ -1027,7 +1074,7 @@ from app.instance_config import get_slack_transport
 from app.marketplace_server.git_router import router as marketplace_git_router
 from app.marketplace_server.router import router as marketplace_server_router
 from app.web.server_routes import router as web_router
-from app.web.spa import anchor_literal_routes, anchor_param_routes, install_shell_catch_all, spa_router
+from app.web.spa import install_shell_catch_all
 from services.slack_bot.socket_mode_client import (
     SocketModeDispatcher,
     socket_mode_preflight,
@@ -1801,6 +1848,7 @@ async def lifespan(app):
         log_effective_policy()
     except Exception:
         pass  # never block startup on a logging convenience
+    _warn_llm_dispatcher_deprecated()
 
     try:
         from app.api.mcp_policy import report_refused_mcp_source_urls
@@ -3952,6 +4000,8 @@ def create_app() -> FastAPI:
     app.include_router(admin_service_accounts_router)
     app.include_router(agents_admin_router)
     app.include_router(conversational_agents_router)
+    app.include_router(agent_settings_changes_router)
+    app.include_router(chat_connections_router)
     app.include_router(agent_builder_page_router)
     app.include_router(agent_templates_router)
     app.include_router(agent_instructions_router)
@@ -4022,6 +4072,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_data_apps_router)
     app.include_router(admin_ai_key_router)
     app.include_router(admin_voice_secrets_router)
+    app.include_router(admin_teams_secrets_router)
     app.include_router(admin_search_key_router)
     app.include_router(admin_push_secrets_router)
     app.include_router(me_phone_numbers_router)
@@ -4251,6 +4302,7 @@ def create_app() -> FastAPI:
     app.include_router(chat_citation_router)
     app.include_router(chat_copresence_router)
     app.include_router(slack_router)
+    app.include_router(teams_router)
     app.include_router(admin_chat_router)
     app.include_router(notifications_ws_router)
     app.include_router(notifications_inbox_router)
@@ -4339,18 +4391,8 @@ def create_app() -> FastAPI:
     # absorbed every builder-shape operation (Task C1.1), so a second
     # registry over the same `agents` table no longer earns its keep.
 
-    app.include_router(spa_router)  # React shell pages — must precede web_router so a spa:true path wins
-
     # Web UI router (must be last — has catch-all routes)
     app.include_router(web_router)
-
-    # A parameterized SPA route (e.g. `/admin/data-packages/{package_id}`) was
-    # just mounted ahead of every literal web_router route, including a
-    # sibling like `/admin/data-packages/new` — see anchor_param_routes'
-    # docstring in app/web/spa.py for why this reorders rather than reordering
-    # the include_router calls above.
-    anchor_param_routes(app)
-    anchor_literal_routes(app)
     install_shell_catch_all(app)
 
     # Paths served as API responses (JSON / ZIP / git smart-HTTP) — never

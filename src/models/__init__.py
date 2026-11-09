@@ -21,6 +21,7 @@ from src.models.agent_instruction_revisions import AgentInstructionRevision
 from src.models.agent_pauses import AgentPause
 from src.models.agent_run_shadows import AgentRunShadow
 from src.models.agent_settings_versions import AgentPriorities, AgentSettingsVersion
+from src.models.agent_settings_changes import AgentSettingsChange
 from src.models.agent_questions import AgentContact, AgentQuestion
 from src.models.cant_answer_reports import CantAnswerReport
 from src.models.agent_tasks import AgentTask, AgentTaskRun
@@ -94,6 +95,7 @@ from src.models.chat_channels import (
     ChatChannelTurn,
 )
 from src.models.chat_broker_tickets import ChatBrokerTicket
+from src.models.chat_turn_outputs import ChatTurnOutput
 from src.models.chat_turns import ChatOwner, ChatTurn
 from src.models.chat_upload_conversions import ChatUploadConversion
 from src.models.chat_uploads import ChatUpload
@@ -253,6 +255,7 @@ from src.models.session_topics import (
     SessionTopicRun,
 )
 from src.models.share_requests import ShareRequest
+from src.models.connection_access_requests import ConnectionAccessRequest
 from src.models.sharepoint_access import SpContentDependency
 from src.models.sharepoint_state import SharepointConnectionState, SharepointCrawlItem
 from src.models.sso import SsoConfig, UserExternalIdentity
@@ -282,9 +285,10 @@ from src.models.telemetry import (
     UsageTurn,
     UserObservabilityView,
 )
+from src.models.teams import TeamsBindingCode, TeamsIdentity
 from src.models.user_journey import UserJourneyState
 from src.models.user_memory_settings import UserMemorySetting
-from src.models.user_preferences import UserPreference
+from src.models.user_preferences import UserAgentApprovalLevel, UserPreference
 from src.models.voice import (
     AgentInstructionArtifact,
     AgentVoiceExtension,
@@ -338,6 +342,7 @@ from src.models.workflows import (
 from src.models.ui_preview_feedback import UiPreviewFeedback
 
 __all__ = [
+    "AgentSettingsChange",
     "GraphMergeLog",
     "GraphMergeRetainedClaim",
     "Workflow",
@@ -464,6 +469,7 @@ __all__ = [
     "ChatChannelThread",
     "ChatChannelToolCall",
     "ChatChannelTurn",
+    "ChatTurnOutput",
     "ChatUpload",
     "ChatUploadConversion",
     "Claim",
@@ -631,6 +637,7 @@ __all__ = [
     "SessionTopicRun",
     "SetupToken",
     "ShareRequest",
+    "ConnectionAccessRequest",
     "SharepointConnectionState",
     "SharepointCrawlItem",
     "SpContentDependency",
@@ -685,6 +692,7 @@ __all__ = [
     "AgentVoiceSettings",
     "PhoneEnrolmentChallenge",
     "UserPhoneNumber",
+    "UserAgentApprovalLevel",
     "UserPreference",
     "VoiceCall",
     "VoiceCallTranscriptChunk",
@@ -692,4 +700,6 @@ __all__ = [
     "UserPhonePin",
     "VoiceDtmfFailure",
     "VoiceOutboundCall",
+    "TeamsIdentity",
+    "TeamsBindingCode",
 ]

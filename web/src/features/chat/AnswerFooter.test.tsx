@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { ApiError } from '../../api/errors'
 import { AnswerFooter, type SendFeedback } from './AnswerFooter'
+import type { SendBadAnswer } from './badAnswer'
 import { Transcript, type TranscriptProps } from './Transcript'
 import { emptyTranscript } from './model'
 import { NEW_ARTIFACT_DRAFT_KEY } from '../artifacts-filters/newArtifactApi'
@@ -113,6 +114,43 @@ describe('Bad answer comment', () => {
   })
 })
 
+describe('What was wrong card', () => {
+  it('ticks reasons with number keys and sends them with a fix on Enter', async () => {
+    const onBadAnswer = vi.fn<SendBadAnswer>(async () => undefined)
+    const user = userEvent.setup()
+    render(
+      <TooltipProvider>
+        <AnswerFooter
+          copyText=""
+          question="how much?"
+          turnId="t1"
+          onFeedback={async () => undefined}
+          onAskAgain={undefined}
+          pinToHome={undefined}
+          onBadAnswer={onBadAnswer}
+          canFix
+        />
+      </TooltipProvider>,
+    )
+    await user.click(await screen.findByRole('button', { name: 'Bad answer' }))
+    const card = await screen.findByRole('group', { name: 'What was wrong with this answer?' })
+    card.focus()
+    card.closest<HTMLElement>('[data-quick-card]')!.dataset.quickArmsAt = '0'
+    await user.keyboard('135{Enter}')
+    await waitFor(() =>
+      expect(onBadAnswer).toHaveBeenCalledWith('t1', 'how much?', {
+        reasons: ['wrong_number', 'misread_question'],
+        comment: '',
+        tellAdmins: true,
+        fix: true,
+      }),
+    )
+    await waitFor(() =>
+      expect(screen.queryByRole('group', { name: 'What was wrong with this answer?' })).toBeNull(),
+    )
+  })
+})
+
 describe('Copy message', () => {
   const renderCopy = () =>
     render(
@@ -200,7 +238,7 @@ describe('scheduled result actions', () => {
                 },
               ],
             }}
-            identity={{ seed: 'agent-1', isDefault: false }}
+            identity={{ seed: 'agent-1', isDefault: false, name: 'Agnes' }}
             viewer={{ name: 'Person', email: 'person@example.test' }}
             topNotice={null}
             revalidating={false}

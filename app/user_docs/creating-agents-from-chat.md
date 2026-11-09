@@ -17,6 +17,50 @@ name, such as "Report Ranger". You can rename it later. The answer names the new
 with a link to its conversation, and the card below the answer opens the agent's page. A scheduled run, a delegated
 request or a shared conversation cannot create an agent.
 
+## The new agent sets itself up
+
+A new agent's conversation opens with its own questions: what it should do,
+unless you already said, and what it should check with you before acting.
+Answer the second with a click or the keys 1 to 4; S skips it and keeps the
+default, "before any write, send or delete". The agent saves your answers to its
+settings and asks about data or a schedule only when the job needs them.
+
+## Changing an agent in chat
+
+Ask in chat to change an agent you own: "call yourself Deal Desk", "be more
+formal", "also use the Sales data", "send me the brief at 7:30". In your own
+turn the change is made at once, and the chat shows what changed with an
+**Undo** button. For long text such as instructions the card shows only the
+lines that changed. When a scheduled run or another agent asks for a change, or a
+change would let the agent do more (a connection signed in with your account,
+a new allowed action), nothing changes until you press **Apply change** on the
+card; **Decline** drops it.
+
+Everything you can set in the agent builder you can also ask for in chat: its
+status (draft or ready), instructions from an artifact, team channels, run
+limits and internet access, the runtime and answer review, triggers, the connection
+tools it may call (allowed actions), the tools it may use in unattended runs, who it is shared with, its spending budget,
+its monthly token cap, voice calls, how much it may do without asking you, pausing or resuming it,
+and making a copy, saving it as a template or deleting it. Sharing with more
+people, a spending budget, a trigger, internet access, a higher limit or token cap, a change
+to allowed actions or unattended tools and deleting always wait for **Apply change**. A new trigger's
+address and secret appear once on the card after you apply it.
+
+The agent never asks you to type a password or token in the chat. To give it
+its own token for a connection, a Git token, a new agent token or a change
+trigger secret, it shows a card with **Open secure form**: what you type there
+goes straight to Agnes, never into the chat.
+
+## Connecting a service from the chat
+
+When a job needs a service such as Gmail or a CRM, your agent can offer it in the
+chat. "Connect Gmail" signs you in with your own account and brings you back to the
+conversation, and the agent uses it right away; Undo on the card takes it back. If
+you are already signed in, the card offers "Use in" the agent instead. If an admin
+limited the service to other groups, "Ask an admin for access" sends your request to
+the admins' Inbox; you get a notice when they decide, and can connect it then. A
+service nobody has added to Agnes yet can only be added by an admin, in MCP sources.
+
 ## From Claude and the command line
 
 You can also create and change agents from Claude through your Agnes connector:

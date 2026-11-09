@@ -294,6 +294,10 @@ _FOUNDATION_MCP_SERVER_NAME = "agnes-foundation"
 _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
     {
         "agent_attention",
+        "connection_offer",
+        "connections_list",
+        "agent_settings_get",
+        "agent_secret_offer",
         "agent_builder_propose",
         "agent_exchange_get",
         "agent_exchanges_list",
@@ -436,6 +440,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "semantic_model_get",
         "semantic_model_search",
         "server_info",
+        "skill_read",
         "skills",
         "source_credentials_status",
         "stack_artefacts_candidates",
@@ -635,6 +640,11 @@ _POSTING_TOOLS = frozenset(
         "channel_thread_wait",
         "agent_schedule_list",
         "create_agent_from_conversation",
+        "agent_settings_update",
+        "agent_settings_undo",
+        "agent_settings_get",
+        "agent_secret_offer",
+        "hand_off_to_agent",
     )
 )
 
@@ -1126,6 +1136,7 @@ class _ApprovalCopy:
     #: The gate is not armed (operator kill-switch, or an SDK that cannot
     #: block), so the request was never raised.
     disabled: str
+    changed: str = ""
 
 
 def _action_copy(advice: str) -> _ApprovalCopy:
@@ -1163,6 +1174,11 @@ _PLAN_COPY = _ApprovalCopy(
         "anything. Ask the user what they want changed (a direct question, or AskUserQuestion), "
         "revise the plan, then present it again with ExitPlanMode."
     ),
+    changed=(
+        "The user did not approve this plan and asked for these changes: {change}\n"
+        "You are still in plan mode: do not implement anything. Revise the plan accordingly, "
+        "then present it again with ExitPlanMode."
+    ),
     timeout=(
         "The user did not approve this plan: the request timed out after {seconds}s, so they "
         "have most likely stepped away. The plan was NOT approved and you are still in plan "
@@ -1180,6 +1196,12 @@ _PLAN_COPY = _ApprovalCopy(
         "deployment — work without it."
     ),
 )
+
+PLAN_CHANGE_MAX_CHARS = 4000
+
+
+def plan_change_message(change: str) -> str:
+    return _PLAN_COPY.changed.format(change=change[:PLAN_CHANGE_MAX_CHARS])
 
 
 def _resolved_frame(request_id: str, decision: str, tool_use_id: str, *, remembered: bool = False) -> dict:
@@ -1245,11 +1267,6 @@ class _ApprovalRequest:
     #: `tool_call` on exactly this id, and `appr-…` request ids match
     #: nothing (#2161 fixed the engine path only).
     tool_use_id: str = ""
-    #: The call's raw arguments (MCP and unknown-builtin classes; a Bash
-    #: command has none beyond `command`). The manager derives the card's
-    #: readable preview from them server-side (app/chat/approval_preview.py)
-    #: and drops the key before the fan-out — `command` stays the truncated
-    #: text every older client renders.
     arguments: dict | None = None
 
 
@@ -1316,6 +1333,7 @@ class ApprovalGate:
         self.timeout_seconds = timeout_seconds
         self.stop_signal = stop_signal
         self._pending: dict[str, asyncio.Future[str]] = {}
+        self._changes: dict[str, str] = {}
         self._session_approved: set[str] = set()
         self._counter = 0
 
@@ -1353,13 +1371,16 @@ class ApprovalGate:
             print(f"approval gate: file hook failed: {exc}", file=sys.stderr, flush=True)
             return {}
 
-    def resolve(self, request_id: str, decision: str) -> bool:
+    def resolve(self, request_id: str, decision: str, change: str = "") -> bool:
         """Deliver a user decision to a pending request. False if unknown
         (stale decision after respawn/timeout — dropped silently)."""
         fut = self._pending.pop(request_id, None)
         if fut is None or fut.done():
             return False
-        fut.set_result(decision if decision in APPROVAL_DECISIONS + (UNATTENDED,) else "deny")
+        outcome = decision if decision in APPROVAL_DECISIONS + (UNATTENDED,) else "deny"
+        if outcome == "deny" and change.strip():
+            self._changes[request_id] = change.strip()[:PLAN_CHANGE_MAX_CHARS]
+        fut.set_result(outcome)
         return True
 
     def cancel_all(self) -> None:
@@ -1493,6 +1514,7 @@ class ApprovalGate:
                 session_key=command,
                 copy=_COMMAND_COPY,
                 tool_use_id=tool_use_id,
+                arguments=tool_input if isinstance(tool_input, dict) else None,
             )
         )
 
@@ -1802,6 +1824,9 @@ class ApprovalGate:
             return _hook_output("deny", req.copy.unattended.format(**fields))
         if self.stop_signal is not None:
             self.stop_signal.record_human_response()
+        change = self._changes.pop(request_id, "")
+        if change and req.copy.changed:
+            return _hook_output("deny", req.copy.changed.format(change=change))
         return _hook_output("deny", req.copy.denied.format(**fields))
 
 
@@ -3596,7 +3621,9 @@ async def _fake_agent_loop(
         if frame.get("type") == "_eof":
             return
         if frame.get("type") == "approval_decision" and gate is not None:
-            gate.resolve(str(frame.get("request_id", "")), str(frame.get("decision", "")))
+            gate.resolve(
+                str(frame.get("request_id", "")), str(frame.get("decision", "")), str(frame.get("change") or "")
+            )
             continue
         if frame.get("type") == "question_answer" and question_gate is not None:
             question_gate.resolve(str(frame.get("request_id", "")), _question_outcome(frame))
@@ -4373,7 +4400,11 @@ async def _real_agent_loop(
                 # Stale (turn already over / runner respawned) — resolve()
                 # drops unknown ids silently.
                 if gate is not None:
-                    gate.resolve(str(frame.get("request_id", "")), str(frame.get("decision", "")))
+                    gate.resolve(
+                        str(frame.get("request_id", "")),
+                        str(frame.get("decision", "")),
+                        str(frame.get("change") or ""),
+                    )
                 continue
 
             if t == "question_answer":
@@ -4528,6 +4559,7 @@ async def _real_agent_loop(
                                 gate.resolve(
                                     str(mid.get("request_id", "")),
                                     str(mid.get("decision", "")),
+                                    str(mid.get("change") or ""),
                                 )
                         elif mid.get("type") == "question_answer":
                             # Mid-turn is the normal case here too: the
@@ -4669,9 +4701,7 @@ def _all_user_msgs_mergeable(frames: list[dict]) -> bool:
 
 
 def _live_follow_ups(pending_frames: list[dict], dropped_turn_ids: set[str]) -> bool:
-    live = [
-        f for f in pending_frames if f.get("type") == "user_msg" and f.get("turn_id") not in dropped_turn_ids
-    ]
+    live = [f for f in pending_frames if f.get("type") == "user_msg" and f.get("turn_id") not in dropped_turn_ids]
     return bool(live) and _all_user_msgs_mergeable(live)
 
 

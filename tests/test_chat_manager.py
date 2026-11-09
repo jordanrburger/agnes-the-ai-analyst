@@ -6279,7 +6279,7 @@ def _approval_decisions_written(handle) -> list[dict]:
     return out
 
 
-async def _pump_one_approval_request(mgr: ChatManager, live, *, request_id: str = "appr-1"):
+async def _pump_one_approval_request(mgr: ChatManager, live, *, request_id: str = "appr-1", tool: str = "Bash"):
     """Run the pump over a single approval_request frame and stop.
 
     ``pending_approvals`` going non-empty is not "the frame is handled": the
@@ -6294,7 +6294,7 @@ async def _pump_one_approval_request(mgr: ChatManager, live, *, request_id: str 
         {
             "type": "approval_request",
             "request_id": request_id,
-            "tool": "Bash",
+            "tool": tool,
             "command": "agnes admin user delete bob@x",
             "reason": "admin mutation",
             "timeout_seconds": 300,

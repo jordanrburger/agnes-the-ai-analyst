@@ -66,7 +66,7 @@ const transcript = (state: TranscriptState) => (
     <Transcript
       chatKey="chat-1"
       state={state}
-      identity={{ seed: 'agent-1', isDefault: false }}
+      identity={{ seed: 'agent-1', isDefault: false, name: 'Agnes' }}
       viewer={{ name: 'Person', email: 'person@example.com' }}
       topNotice={null}
       revalidating={false}

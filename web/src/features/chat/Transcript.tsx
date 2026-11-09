@@ -3,6 +3,7 @@ import { JumpToLatest } from '@keboola/design'
 import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { activityLabel, activityMoment } from './activityLabel'
 import type { SendFeedback } from './AnswerFooter'
+import type { SendBadAnswer } from './badAnswer'
 import {
   AssistantMessage,
   type ArtifactCards,
@@ -27,6 +28,8 @@ import { useProgressive } from './useProgressive'
 import { useStickToBottom } from './useStickToBottom'
 import { waitingOn } from './waitingOn'
 import type { ScheduleProposalsClient } from '../schedule-proposals/api'
+import type { SettingsChangesClient } from '../settings-changes/api'
+import type { ChatConnectionsClient } from '../chat-connections/api'
 import { UserMessage, type Viewer } from './UserMessage'
 
 const OLDER_TRIGGER_PX = 160
@@ -51,12 +54,16 @@ export interface TranscriptProps {
   suggest: Suggest | null
   artifactCards: ArtifactCards | null
   scheduleProposals?: ScheduleProposalsClient
+  settingsChanges?: SettingsChangesClient
+  chatConnections?: ChatConnectionsClient
   fileChips: FileChipsContext | null
   citations: Citations | null
   paneErrored: ReadonlySet<string>
   pinToHome?: PinToHome
   runCards?: readonly RunCardView[]
   onRunDetails?: (runId: string) => void
+  onBadAnswer?: SendBadAnswer
+  canFixAnswer?: boolean
 }
 
 const isAnswering = (state: TranscriptState) => {
@@ -113,12 +120,16 @@ export const Transcript = ({
   suggest,
   artifactCards,
   scheduleProposals,
+  settingsChanges,
+  chatConnections,
   fileChips,
   citations,
   paneErrored,
   pinToHome,
   runCards = [],
   onRunDetails,
+  onBadAnswer,
+  canFixAnswer = false,
 }: TranscriptProps) => {
   const standing = useMemo(
     () => standingByMessage(state.items, state.liveStanding),
@@ -281,10 +292,14 @@ export const Transcript = ({
           suggest={index === lastAnswer && index > lastUser && suggest ? suggest : undefined}
           artifactCards={artifactCards ?? undefined}
           scheduleProposals={scheduleProposals}
+          settingsChanges={settingsChanges}
+          chatConnections={chatConnections}
           fileChips={fileChips ?? undefined}
           citations={citations ?? undefined}
           paneErrored={paneErrored}
           pinToHome={pinToHome}
+          onBadAnswer={onBadAnswer}
+          canFix={canFixAnswer && index === lastAnswer && !message.producerRunId}
         />
       </div>
     )

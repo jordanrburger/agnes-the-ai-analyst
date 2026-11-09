@@ -99,7 +99,9 @@ a status in words, the address and key it needs (keys are write-only and never
 shown again), saving that runs the test by itself, and a Test button with a
 plain result; only a passing test may read as working. It can hold several
 keys under one status (`keyFields`), starts compact unless something needs
-fixing, and the feature's `TrackedConnectionCard` keeps the last test result. Import each from its own file.
+fixing, and the feature's `TrackedConnectionCard` keeps the last test result
+and sets the card's `outdated` from it, which drops the result shown for the
+visit once the settings change elsewhere. Import each from its own file.
 `/admin/server-config` is the reference consumer; reach for `FormPage`
 first and these only when the settings outgrow it. Both render `SideNavPage`
 (`patterns/SideNavPage`) themselves; it is not an archetype a route can root

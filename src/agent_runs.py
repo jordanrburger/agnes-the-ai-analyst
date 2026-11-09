@@ -354,11 +354,16 @@ def summarize_answer(answer: str | None) -> str | None:
     # collapsing whitespace first would erase the newline and run a summary
     # line into the detail beneath it — which is the shape an agent's answer
     # most often has.
-    line = ""
-    for candidate in answer.splitlines():
-        if candidate.strip():
-            line = candidate
-            break
+    lines = [candidate for candidate in answer.splitlines() if candidate.strip()]
+    outside: list[str] = []
+    fenced = False
+    for candidate in lines:
+        if candidate.lstrip().startswith("```"):
+            fenced = not fenced
+        elif not fenced:
+            outside.append(candidate)
+    prose = [candidate for candidate in outside if not candidate.lstrip().startswith("|")]
+    line = (prose or outside or lines or [""])[0]
     text = " ".join(line.split())
     if not text:
         return None
@@ -377,7 +382,9 @@ REPORT_KINDS = ("none", "findings", "question", "problem")
 HEADLINE_MAX_CHARS = 140
 
 RUN_REPORT_DIRECTIVE = (
-    "Nobody is watching this run, so close it with a report of what it found, as a fenced block "
+    "Nobody is watching this run. Everything you write in it is shown to the person afterwards as its result, so "
+    "write only the result: no notes to yourself about what you will do next or how you will word something. "
+    "Close the run with a report of what it found, as a fenced block "
     "labelled run_report holding ONE JSON object: ```run_report\n"
     '{"kind": "none|findings|question|problem", "headline": "<one plain sentence, at most 140 characters>"}\n'
     "```\n"
@@ -490,9 +497,31 @@ END_REASONS = (
     "refused",
     "interrupted",
     "background_wait",
+    "task_waiting",
+    "task_waited",
     "completed",
     "unknown",
 )
+
+WAIT_YIELD_KEY = "_agnes_yield"
+WAIT_YIELD = "wait"
+
+
+TASK_STILL_WAITING = "task_still_waiting"
+
+
+def yielded_to_wait(row: Mapping[str, Any]) -> bool:
+    outcome = row.get("outcome_json")
+    return isinstance(outcome, dict) and outcome.get(WAIT_YIELD_KEY) == WAIT_YIELD
+
+
+def with_wait_marker(outcome: Any) -> Any:
+    if outcome is None:
+        return {WAIT_YIELD_KEY: WAIT_YIELD}
+    if isinstance(outcome, dict):
+        return {**outcome, WAIT_YIELD_KEY: WAIT_YIELD}
+    return {"value": outcome, WAIT_YIELD_KEY: WAIT_YIELD}
+
 
 _END_DETAIL_PUBLIC_KEYS = (
     "engine",
@@ -684,6 +713,8 @@ def end_reason(row: Mapping[str, Any]) -> str | None:
     status = row.get("status")
     if status in ("queued", "running"):
         return None
+    if status == "succeeded" and yielded_to_wait(row):
+        return "task_waited" if row.get(TASK_STILL_WAITING) is False else "task_waiting"
     error_code = row.get("error_code")
     detail = coerce_end_detail(row.get("end_detail")) or {}
     cause = detail.get("local_cause")

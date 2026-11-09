@@ -5,6 +5,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from tests._page_refusal import refused_with
+
 PURCHASED_CODE = "purchased_access_managed"
 
 
@@ -260,8 +262,7 @@ def test_admin_listing_shows_purchased_source_read_only(env):
     detail = env["client"].get(f"/api/admin/mcp-sources/{env['sid']}", headers=env["admin"]).json()
     assert detail["purchased_access_id"] == env["access"]["id"]
     assert detail["editable"] is False
-    page = env["client"].get(f"/admin/mcp-sources/{env['sid']}/edit", headers=env["admin"])
-    assert page.status_code == 403
+    assert refused_with(env["client"], f"/admin/mcp-sources/{env['sid']}/edit", headers=env["admin"]) == 403
 
 
 def test_classification_failure_is_a_typed_response(env, monkeypatch):

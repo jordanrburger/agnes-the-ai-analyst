@@ -3872,6 +3872,27 @@ MCP-exposed).
 
 - /api/admin/ai/providers/{name}/key
 
+### `/api/admin/ai/chat-gateway/key` — the chat LLM gateway's key
+
+The key chat sends to its LLM gateway when `chat.llm.provider` is `gateway` (see
+[`llm-routing.md`](llm-routing.md#chat-through-an-llm-gateway)): admin-only,
+write-only vault secret `chat/llm_gateway/api_key` (writes need a super admin
+while super admin mode is on). Every method answers `404
+chat_llm_gateway_disabled` while the `chat_llm_gateway` switch is off.
+`GET` → `{set, configured}` (presence only; `configured` says whether
+`chat.llm.provider` is `gateway`), `PUT {value}` → `204` (`422` empty, `409
+vault_key_not_configured` or `vault_key_invalid`), `DELETE` → `204`. The chat
+broker, chat titles and the other calls that use the chat credentials read the
+row on every call and send it to `chat.llm.gateway.base_url` only, as a bearer
+token (the broker also as `x-api-key`); they never fall back to
+`ANTHROPIC_API_KEY` or another key. The value is
+never returned or audited (`ai.key.update`, `ai.key.read`, with
+`params.provider` `chat.llm.gateway`). CLI: `agnes admin ai-key
+status|set|clear --chat-gateway`; no MCP tool (vault writes are never
+MCP-exposed).
+
+- /api/admin/ai/chat-gateway/key
+
 ### `/api/admin/slack-secrets` — Slack secret management
 
 Writes need a super admin while super admin mode is on.
@@ -4613,6 +4634,29 @@ of the feature: `docs/CONFIGURATION.md` → *Voice calls to agents*.
 
 - /api/admin/voice-secrets
 - /api/admin/voice-secrets/{name}
+
+### `/api/admin/teams-secrets` - Microsoft Teams bot secret
+
+Admin-only, write-only vault (writes need a super admin while super admin mode
+is on) for the Microsoft Teams bot's `app_password` (the client secret of the
+Azure Bot's Entra app registration), stored as the `system_secrets` row
+`teams/app_password`. Behind the `teams_bot` switch: while it is off every
+route answers 404 `{"kind": "teams_bot_disabled"}`. `GET` returns
+`{"secrets": [{name, source, has_value, usable}], "settings": [{name, source}],
+"app_type", "messaging_endpoint"}`: whether the password is stored (never its
+value), whether `teams.app_id` and `teams.tenant_id` are filled in
+`instance.yaml`, the configured `teams.app_type`, and the URL to enter as the
+Azure Bot's messaging endpoint. `PUT {name}` with `{"value": "..."}` stores or
+rotates it and answers `{name, source, has_value, usable}` (400
+`unknown_teams_secret`, 400 for an empty value, 409 `vault_key_not_configured`
+without `AGNES_VAULT_KEY`); `DELETE {name}` clears it (204). Read on every
+request, so a write applies without a restart. CLI:
+`agnes admin teams-secret status|set|clear` (the value comes from a hidden
+prompt or `--value-stdin`). Audit actions `teams.secret.set|clear|read`,
+params always empty. Deliberately not MCP-exposed.
+
+- /api/admin/teams-secrets
+- /api/admin/teams-secrets/{name}
 
 ### `/api/admin/search/api-key` - artifact search models' API key
 
@@ -5707,6 +5751,22 @@ responder, clears its key into `external_key_history` and releases the key
 (`docs/issue-reporting.md`, "When the support tracker declines a report").
 Otherwise the key is ignored and the change resolves the report as before.
 An instance older than the key ignores it the same way.
+
+A change may carry `resolved_by`: the display name of whoever resolved the
+ticket in the tracker, a person's name or `Automation` for a tracker
+automation, trimmed, then up to 300 characters. It is read only beside status
+`resolved` and ignored, unchecked, beside any other. The first name a report gets is kept: a
+later change that still says `resolved` does not rename it, one carrying a
+name when none was stored fills it, and the report leaving `resolved` clears
+it. Beside a `declined` that reopens the report, the name is dropped; where
+the key is ignored and the change resolves the report as before, the name is
+kept. A missing key, `null` or a blank string means the sender does not know;
+beside `resolved`, a value that is not a string, or a longer one, refuses the batch with `400
+invalid_payload` (or, with per-change results, that change, as
+`invalid_value` or `name_too_long`). Reports return it as `resolved_by` when no
+one resolved them here; it is stored apart from a local resolve's resolver,
+so a report the tracker resolved still links again after an unlink. An
+instance older than the key ignores it.
 
 A comment `body` may hold up to 65,536 characters, and a longer one refuses
 the batch with `400 invalid_payload` (or, with per-change results, that
@@ -8026,8 +8086,11 @@ recomputes the whole graph, an operator decision no analyst query needs.
 returns its report: `{"status": "ran", "kinds": [{"kind", "status", "created", "updated",
 "unchanged", "deleted", "errors", "below_floor"}], "orphans_deleted": n}`. A kind's `status`
 is `ok`, `partial`, `skipped`, `error` (the source could not be read, nothing deleted) or
-`stopped_large_delete` (with `would_delete` and `anchors`, nothing changed). Body, optional:
-`{"kind": "table"|"metric"|"artifact"|"skill"|"memory", "allow_large_delete": false}`; `allow_large_delete`
+`stopped_large_delete` (with `would_delete` and `anchors`, nothing changed), or `list_refused` for
+`organisation` while the Entity List table is internal or carries an access policy (every organisation
+is removed, past the usual share). `skill` and `memory` also report `ambiguous`, the names that matched
+two or more list rows and were linked to neither. Body, optional:
+`{"kind": "table"|"metric"|"artifact"|"organisation"|"skill"|"memory", "allow_large_delete": false}`; `allow_large_delete`
 needs `kind`. `403 sandbox_credential_not_allowed` for a chat or MCP connector token, `409
 record_route_off`, `409 record_reconcile_in_progress`, `501` on DuckDB. CLI: `agnes admin
 graph records reconcile [--kind ...] [--allow-large-delete]`; deliberately not MCP-exposed.
@@ -8036,7 +8099,8 @@ graph records reconcile [--kind ...] [--allow-large-delete]`; deliberately not M
 
 `POST /api/admin/graph/records/remove` (admin) removes every Source Record of one kind and its
 hidden collection, so an admin's graph reads return to the fast path after
-`graph.record_skills_memory` is turned off. Body: `{"kind": "skill"|"memory"}`. Returns `{"kind",
+`graph.record_skills_memory` or `graph.record_organisations` is turned off. Body:
+`{"kind": "skill"|"memory"|"organisation"}`. Returns `{"kind",
 "anchors_removed": n, "collection_removed": bool, "orphans_deleted": n}`. A second run changes
 nothing. `403 sandbox_credential_not_allowed` for a chat or MCP connector token, `409
 record_switch_on` while the switch is on, `409 record_reconcile_in_progress`, `422` for any other
@@ -8044,6 +8108,25 @@ kind, `501` on DuckDB. CLI: `agnes admin graph records remove --kind skill`; del
 MCP-exposed.
 
 - /api/admin/graph/records/remove
+
+`GET /api/admin/graph/organisations/review` (admin) shows what the Entity List could not settle, and
+writes nothing. Returns `{"enabled", "table", "refusal", "rows", "names_too_short", "ambiguous": [...],
+"names_seen": [...], "proposed_merges": [{"canonical_id", "merged_id"}], "truncated": bool}`. It answers for
+the caller: `403 organisation_list_not_readable` without read access to the list table, and only the names and
+mentioning skills and memory items the caller may read are shown. `truncated` says a list was cut at `limit`.
+`refusal` is `not_configured`,
+`not_registered`, `internal_table` or `access_policy_attached`, and nothing is linked while it is set.
+`ambiguous` lists names matching two or more rows (`name`, `row_ids`, and the skills and memory items that
+mention it as `mentioned_by`), and organisations from other evidence matching several rows (`node_id`,
+`names`, `row_ids`). `names_seen` lists organisations from other evidence that match no row. Each entry of
+`proposed_merges` matches exactly one row and is ready for `POST /api/admin/graph/merges/apply`. Query:
+`limit` (1–1000, default 200). `409 organisation_list_unreadable` when the list table can't be read, `501`
+on DuckDB. CLI: `agnes admin graph organisations review [--limit N] [--plan-out FILE] [--json]`, where
+`--plan-out` writes `proposed_merges` as a plan for `agnes admin graph merge --plan`, each entry marked
+`"disjoint": true` with `"allow_disjoint": false` for the admin to set after review; deliberately not
+MCP-exposed.
+
+- /api/admin/graph/organisations/review
 
 `POST /api/admin/graph/alias-provenance/rebuild` (admin) records which
 document each existing alias came from (`node_alias_file_sources`), for
@@ -9875,6 +9958,41 @@ the page is `/settings/profile`.
 
 - /api/me/preferences/language
 
+### `/api/me/preferences/approval-level` — Approval level
+
+How much the caller's agents may do without an approval card: `ask` (default,
+every card asks), `except_critical` (a verified human turn of a live chat runs
+without a card) or `everything` (also the agent's own turns, unattended runs
+and attended API sessions). Deleting an agent, sharing with everyone and plans
+always ask; spending over a wallet budget is refused by the wallet. Behind the
+rollout switch `approval_levels`: while it is off every method answers
+`404 approval_levels_disabled`. Postgres-only (`501
+requires_postgres_backend` on DuckDB).
+
+`GET /api/me/preferences/approval-level` → `200 {"level": "ask" |
+"except_critical" | "everything"}`; session token or user PAT, own value only.
+
+`PUT /api/me/preferences/approval-level` with `{"level": ...}` → `200
+{"level": ...}`. Interactive session only: a PAT, an agent PAT or a chat
+sandbox credential gets `403`, so an agent can never raise its own level.
+Any other value → `422`. Audit action `user.approval_level.update`. No CLI or
+MCP surface; the page is `/settings/notifications`.
+
+- /api/me/preferences/approval-level
+
+### `/api/me/preferences/approval-level/agents/{agent_id}` — Approval level for one agent
+
+The caller's own override for one agent they own, administer or were shared
+(`404 agent_not_found` otherwise). `GET` → `200 {"agent_id", "level": ... |
+null, "effective": ...}` (`level` null = the caller's default applies). `PUT`
+with `{"level": ... | null}` sets or clears it, interactive session only (as
+above). It applies to the caller only, never to the agent's owner or other
+users. Audit action `user.approval_level.agent_update`. Same switch and backend
+rules as above; the control is in the agent builder's Unattended approvals
+section.
+
+- /api/me/preferences/approval-level/agents/{agent_id}
+
 ### `/api/me/preferences/artifact-comment-emails` — Artifact comment emails
 
 Which artifact comments email the caller: `all` (mentions, and replies in
@@ -10907,6 +11025,47 @@ No authentication required; a signed-out caller gets `script: null`.
 - /api/slack/events
 - /api/slack/interactivity
 
+### `/api/teams` — Microsoft Teams bot
+
+Behind the `teams_bot` switch: while it is off every route answers 404
+`{"kind": "teams_bot_disabled"}`. Postgres app-state only; a DuckDB-backed
+instance answers 501 `requires_postgres_backend`.
+
+`POST /api/teams/bind/preview` with `{"code": "..."}` shows which Teams account
+the binding link the bot sent in a Teams chat would link (`{display_name}`)
+without linking it; `POST /api/teams/bind` with the same body links that Teams
+account to the
+signed-in caller and answers 201 `{ok, display_name}`. Both answer 400
+`invalid_or_expired_code` for an unknown, used or expired code (a code works
+once, for 10 minutes). Linking a Teams account that was linked to someone
+else moves it, and the caller's previous Teams account is unlinked. A signed-in
+person in the browser (a token is refused with 403
+`interactive_session_required`); audit actions `teams.bind_code.read` and `teams.bind`. The
+browser page is `/teams/bind`; there is no CLI or MCP surface, because the
+code only reaches a person through the Teams chat and is confirmed in the
+browser.
+
+`POST /api/teams/messages` is the bot's messaging endpoint, the URL set on the
+Azure Bot resource. The Bot Framework Connector calls it with each Teams
+activity, signed with a Bot Framework token: the route checks the token's
+signature, audience (the configured app ID), issuer, expiry, the signing key's
+channel endorsement and that its `serviceurl` claim matches the activity's
+`serviceUrl`, and answers 401 `bad_token` otherwise. It answers 503
+`{"kind": "teams_bot_not_configured"}` until the app ID and tenant ID are set
+and, for a verified activity, until the app password is stored, so Microsoft
+sees the bot cannot answer instead of a silent success; 413 for a body over 256 KB and 400 `invalid_activity` for a body that is not a
+JSON object. A verified activity is accepted with 202 `{ok: true}` and handled
+afterwards: only personal (1:1) chats in Teams are served, and with the app type
+`SingleTenant` only people of the configured tenant. A person whose Teams
+account is not linked gets a binding link back in the chat. Each verified
+activity writes a system audit row `teams.activity_received` (client kind
+`teams`, a hash of the conversation ID, the activity type and whether it was
+handled).
+
+- /api/teams/bind
+- /api/teams/bind/preview
+- /api/teams/messages
+
 ### `/api/source-credentials` — Your own source accounts
 
 When a source reads with each person's own credential (a BigQuery connection
@@ -11842,13 +12001,16 @@ One main conversation per person and agent, behind the `agent_conversations` swi
 
 `POST /api/v1/agents/{agent_id}/conversation/read` — `{seq}` → the conversation body. Moves `read_seq` forward to `seq` (never backward, never past `agent_post_seq`); `unread` is `agent_post_seq > read_seq`. It never touches a topic. CLI: `agnes chat conversation read <agent> --seq N [--json]` (`--seq` is required; there is no "latest").
 
-`GET /api/v1/agent-conversations` — `[{session_id, agent_id, agent_slug, agent_name, is_default, is_personal_agent, last_message_at, agent_post_seq, read_seq, unread, topics}]`. The caller's main conversations, newest activity first, one per agent the caller can still run (a deleted agent or one no longer shared drops out). Same access rules as the routes above. Never creates a conversation. This is what the web rail's Agents section reads. With the `agent_topics` switch on, `topics` lists the agent's open topics `[{session_id, title, last_message_at, agent_post_seq, read_seq, unread, created_by}]` and the row's `unread` is true when the main conversation or any open topic has an unread post; with it off `topics` is empty and `unread` is the main conversation's alone. CLI: `agnes chat conversations [--json]` — `--json` prints `{data: [...], source: "server"}`, each row adding `main_unread` (`agent_post_seq > read_seq` of the main conversation alone) and a relative `url` (`/chat?agent=<agent_id>`, a topic's `/chat?session=<id>`).
+`POST /api/v1/agents/{agent_id}/conversation/unread` — no body → the conversation body. Also behind the `simple_agents_list` switch (`404 not_found` while it is off). Sets `read_seq` back to `agent_post_seq - 1` (`-1` when the agent never posted), so `unread` is true until the next read; it never touches a topic. The simple Agents list calls it from a row's **Mark as unread**. CLI: `agnes chat conversation unread <agent> [--json]`.
+
+`GET /api/v1/agent-conversations` — `[{session_id, agent_id, agent_slug, agent_name, is_default, is_personal_agent, last_message_at, agent_post_seq, read_seq, unread, topics}]`. The caller's main conversations, newest activity first, one per agent the caller can still run (a deleted agent or one no longer shared drops out). Same access rules as the routes above. Never creates a conversation. This is what the web rail's Agents section reads. With the `agent_topics` switch on, `topics` lists the agent's open topics `[{session_id, title, last_message_at, agent_post_seq, read_seq, unread, created_by}]` and the row's `unread` is true when the main conversation or any open topic has an unread post; with it off `topics` is empty and `unread` is the main conversation's alone. CLI: `agnes chat conversations [--json]` — `--json` prints `{data: [...], source: "server"}`, each row adding `main_unread` (`agent_post_seq > read_seq` of the main conversation alone) and a relative `url` (`/chat?agent=<agent_id>`, a topic's `/chat?session=<id>`). With the `simple_agents_list` switch on, each row also carries `last_message_preview` (the main conversation's last non-empty message as one line of plain text, at most 160 characters), `last_message_role` (`user` or `assistant`) and `last_inbound_at` (the newest message from the person or a post from another agent or a scheduled run); the simple Agents list orders by it. Off, the three are `null`.
 
 Covered by the path list:
 
 - /api/v1/agent-conversations
 - /api/v1/agents/{agent_id}/conversation
 - /api/v1/agents/{agent_id}/conversation/read
+- /api/v1/agents/{agent_id}/conversation/unread
 
 ### `/api/v1/agents/{agent_id}/topics` — Agent topics
 
@@ -12166,11 +12328,42 @@ CLI: `agnes agent schedule list|add|edit|run|remove|enable|disable <slug> ...` (
 - /api/v1/agents/{slug}/schedules/{schedule_id}/runs
 - /api/v1/agents/run-due
 
+### `/api/v1/chat-connections` — an agent offers a missing connection in chat
+
+`GET /api/v1/chat-connections[?session=<conversation id>]` → `{connections: [{source_id, name, state, sign_in, attached}], agent_name, can_register, register_href}`. Every registered MCP source with its `state` for the person of the chat: `connected`, `sign_in_needed`, `no_access` (limited by an admin to other groups) or `requested` (a connection access request waits); `attached` when the chat's agent already uses it. Called by the `connections_list` tool with the chat session's credential, or from the browser with `?session=` for the person's own conversation (`403 not_your_session`).
+
+`GET /api/v1/chat-connections/card?source_id=|service=[&session=]` → `{kind, name, source_id, agent_id, agent_name, session_id, href, attach, redirect, admin}`. The card the chat shows: `connect` (`href` starts the person's own sign-in with `origin=chat`, which returns to the conversation and attaches the source to the agent they own; `redirect` false means a token is pasted in the Library instead), `attach`, `ready`, `not_in_agent` (connected, but someone else's agent that does not use it), `request_access`, `requested`, or `not_registered` for a service name no registered source matches (`admin` true: `href` opens MCP sources). `422 source_or_service_required`. Called by the `connection_offer` tool and by the card itself.
+
+`PUT /api/v1/chat-connections/{source_id}/agent?session=` → the card. The chat's agent uses the connection at once; a browser session of the agent's owner only (`403 not_agent_owner`), for a source the person may use (`403 not_granted`). `DELETE` on the same path undoes it. Audited as `agent.update`. No CLI command or MCP tool: the person's click on the card.
+
+`POST /api/v1/connection-access-requests` — `{source_id, session_id?}` → `201 {id, source_id, status, created: true}`; a repeat while one is open returns `200` with `created: false` and delivers the admins' Inbox items again if one was lost (idempotent per request). Every admin gets a `connection_access_request` Inbox item; `409 already_granted`. A browser session only. Audited as `connection.access_request.create`.
+
+`PATCH /api/admin/connection-access-requests/{request_id}` — `{decision: "approve"|"decline"}` → `{id, status, group_id, group_name}`. The first decision wins: approve claims the request, grants access and then marks it approved; a failure puts it back to pending, and an approval left half-done by a crash can be taken over by another approval after two minutes (a decline never takes over an approval in progress). Approve adds the person to the group `Connection: <name> (<source id>)` and adds that group to the source's member access (same read/write setting), so they get exactly what member access gives and an admin removes them there; `409 member_access_required` when the source has no member access or no enabled tools, and the request stays pending. The person gets a `connection_access_decision` notice linking back to the chat; the admins' Inbox items are handled. `404 connection_access_request_not_found`. Admin, not an agent token. Audited as `connection.access_request.decide`.
+
+All behind the `agent_chat_setup` switch (`404 agent_chat_setup_disabled`).
+
 ### `/api/v1/conversational-agents` — an agent creates an agent for the person in chat
 
 `POST /api/v1/conversational-agents` — `{key, name?, instructions?, description?, role?, tone?, knowledge?: [str], plugins?: [str], connections?: [str], template_entity_id?}` → `201 {agent_id, slug, name, conversation_id, url, web_url, created: true}` (`url` is relative; `web_url` is the absolute link from the configured public URL, `null` when none is set); a retry with the same `key` in the same human message returns `200` with the same agent and `created: false`. Called by the `create_agent_from_conversation` tool with the credential of a live chat session; the owner is the person of the verified open human turn of their own agent's chat on the web, Slack or Teams (`403 not_your_agent`; `403 human_turn_required` for a scheduled, triggered, delegated, API or shared turn). The new agent is `ready`, scoped to `selected` items only, and each knowledge, plugin and connection id must be reachable by both the person and the current session (`403 scope_item_not_accessible`). A request that states the agent's purpose (`instructions`, `description` or `role`) without `name` or `template_entity_id` answers `422 name_from_purpose_required`, so the caller names it from that purpose; with neither, it gets a generated name, the same on retry. `409 idempotency_conflict` for the same `key` with different terms, `409 creation_in_progress` while another request works on the same creation, `409 creation_requires_recovery` / `agent_no_longer_available` when the agent from an earlier attempt was changed or deleted. Behind the `agent_chat_setup` switch (`404 agent_chat_setup_disabled`). No CLI command: a person creates an agent from the CLI with `agnes agent create`. Audited as `agent.create`.
 
 - /api/v1/conversational-agents
+
+### `/api/v1/agent-settings-changes` — an agent's settings changed from chat
+
+`POST /api/v1/agent-settings-changes` — `{agent_id?, patch: {name?, role?, instructions?, tone?, greeting?, knowledge?: [str], plugins?: [str], connections?: [str], surfaces?, sign_in_modes?, action_policy?, schedules?: [{name, schedule_local, prompt, enabled}], timezone?, check_before?, status?, runtime?, run_review?, instructions_artifact?, channels_allowed?, execution_profile?, voice?, paused?, unattended_tools?: [str], sharing?: [str], spending?: {amount_usd?, period?, task?, per_purchase_cap_usd?, expires_in_days?, revoke?}, triggers?: {name: {prompt_template?, verifier?, event_filter?, payload_filter?, rate_limit_per_hour?, enabled?} | null}, my_approval_level?, lifecycle?, template_name?, template_description?}}` → `201 {id, agent_id, agent_name, status, origin, critical, changes: [{field, label, before, after, added, removed}], ignored, created_at, expires_at, decided_at, undoable, reason, revealed}`. The patch covers every setting the agent builder edits: `execution_profile`, `voice` and `triggers` are merged into what the agent has, `unattended_tools` and `sharing` are full lists, `lifecycle` is one of `duplicate`, `save_as_template` (with `template_name` and a `template_description` of at least 60 characters), `delete` (none can be undone, and neither can a `spending` change: the budget's usage stays with the mandate it was spent from). A share a non-admin requests for an admin's approval comes back in `revealed` as waiting. A setting switched off on this instance comes back in `ignored`. Called by the `agent_settings_update` tool with the credential of a chat session; `agent_id` defaults to the session's agent and must be owned by the session's person (`404 agent_not_found`). Values are reduced by the agent builder's sanitizer and applied through the same path as `PUT /api/v1/agents/{agent_id}`. In the owner's verified live turn (web, Slack or Teams) the change is applied at once (`status: applied`); in any other turn it is a proposal (`status: pending`, 24 hours), and so is a critical change: a connection signed in with the owner's account, a new or changed allowed action, a runtime or review policy, allowing team channels, more internet access or a raised run limit, turning voice calls on, sharing with more groups, a spending budget, any trigger change, a change to unattended tools, a looser approval level, deleting the agent. Pausing the agent of the calling session also waits for the owner. `unattended_tools` is refused outside the owner's live turn (`403 human_turn_required`). Knowledge, plugins or connections beyond what the calling session's agent reaches are refused (`403 scope_item_not_accessible`) except in the owner's live turn, where they become a critical card; confirming it still checks that the owner can use each item. Confirming returns `revealed` once (a new trigger's address and secret, a link to a copy); the in-chat routes never return a secret. `check_before` (`writes`, `outside`, `deletes`, `every_step`) sets the line of the instructions that says what the agent checks with the person before acting. A proposal from an unattended run is also posted to the owner's main conversation with that agent as a card they can apply or decline, and the same proposal sent again from the same session returns the pending one. `400 nothing_to_change`, `429 too_many_pending_changes`, `403 scope_item_not_accessible`.
+
+`GET /api/v1/agent-settings-changes/current?agent_id=` — the agent's current values for every setting the patch takes (`settings`) and what each accepts (`choices`: grant keys, the tools and arguments `action_policy` can limit, share groups, run-limit bounds); the `agent_settings_get` tool. `GET /api/v1/agent-settings-changes/secret-card?kind=&ref=&agent_id=` — a card for the `agent_secret_offer` tool that opens a secure form in the owner's browser for the agent's own connection token (`connection`), a Git token (`git`), a new agent token (`agent_token`) or a new trigger secret (`trigger_secret`); the secret never passes through the chat. `422 unknown_secret_kind`.
+
+`GET /api/v1/agent-settings-changes/{change_id}` — the change for its owner (`404 change_not_found` for anyone else). `POST .../{change_id}/undo` (owner's browser session) and `POST .../{change_id}/undo-in-chat` (the `agent_settings_undo` tool, owner's live turn, `403 human_turn_required` otherwise) restore the changed fields (`409 changed_since` when one changed again, `409 change_not_applied`, `409 change_not_undoable`; in chat `409 undo_on_card` when going back would widen what the agent may do). `POST .../{change_id}/confirm` and `POST .../{change_id}/decline` decide a proposal from the owner's browser session (`409 change_not_pending`, `409 changed_since`). While `agent_chat_setup` is on, `PATCH /api/v1/own-settings` and `PUT /api/v1/own-schedules/{name}` called outside the owner's live turn answer `202` with such a proposal instead of changing anything. Behind the `agent_chat_setup` switch (`404 agent_chat_setup_disabled`). No CLI command: a person changes an agent from the CLI with `agnes agent update`. Audited as `agent.settings_change.*`.
+
+- /api/v1/agent-settings-changes
+- /api/v1/agent-settings-changes/current
+- /api/v1/agent-settings-changes/secret-card
+- /api/v1/agent-settings-changes/{change_id}
+- /api/v1/agent-settings-changes/{change_id}/undo
+- /api/v1/agent-settings-changes/{change_id}/undo-in-chat
+- /api/v1/agent-settings-changes/{change_id}/confirm
+- /api/v1/agent-settings-changes/{change_id}/decline
 
 ### `/api/v1/agent-schedule-proposals` and `/api/v1/schedule-proposals/{proposal_id}` — schedules an agent proposes
 
@@ -12513,6 +12706,7 @@ CLI: `agnes agent runs <slug>` / `agnes agent runs --attention` / `agnes agent r
 ### `/api/v2` — v2 catalog and query APIs
 
 - /api/v2/catalog
+- /api/v2/marketplace/skill
 - /api/v2/marketplace/skills
 - /api/v2/metadata-cache/refresh
 - /api/v2/metadata-cache/status

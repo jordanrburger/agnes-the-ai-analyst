@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import pytest
 
+from tests._page_refusal import refused_with
+
 
 @pytest.fixture(autouse=True)
 def _rail_layout(monkeypatch):
@@ -21,16 +23,16 @@ def _create(seeded_app, name: str) -> dict:
 
 
 def test_library_detail_404_for_missing(seeded_app):
-    r = seeded_app["client"].get("/library/does-not-exist", headers=_auth(seeded_app["admin_token"]))
-    assert r.status_code == 404
+    assert (
+        refused_with(seeded_app["client"], "/library/does-not-exist", headers=_auth(seeded_app["admin_token"])) == 404
+    )
 
 
 def test_library_detail_404_for_non_member(seeded_app):
     c = seeded_app["client"]
     col = _create(seeded_app, "Private UI")
     # analyst1 has no grant — returns 404 (not 403) so existence isn't leaked.
-    r = c.get(f"/library/{col['slug']}", headers=_auth(seeded_app["analyst_token"]))
-    assert r.status_code == 404
+    assert refused_with(c, f"/library/{col['slug']}", headers=_auth(seeded_app["analyst_token"])) == 404
 
 
 # ── Stack pill: what a row says about how it got into the Stack ────────────

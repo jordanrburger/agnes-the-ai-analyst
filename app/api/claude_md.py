@@ -47,6 +47,8 @@ _VALIDATION_STUB_CONTEXT = {
     "graph": {"enabled": True},
     "cant_answer_reports": {"enabled": True},
     "short_answers": {"enabled": True},
+    "answer_card": {"enabled": True},
+    "quick_choices": {"enabled": True},
     "agent_chat_setup": {"enabled": True},
     "chief_of_staff": {"enabled": True},
     "collections": {

@@ -112,7 +112,7 @@ function RunRow({
   const queryClient = useQueryClient()
   const [open, setOpen] = useState(false)
   const [dismiss, setDismiss] = useState<'idle' | 'busy' | 'failed'>('idle')
-  const status = runStatus(run.status, run.report_kind)
+  const status = runStatus(run.status, run.report_kind, run.end_reason)
   const meta = [
     run.trigger_kind,
     run.started_at ? formatTimestamp(run.started_at) : '',

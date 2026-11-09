@@ -26,6 +26,7 @@ from app.auth.dependencies import _get_db, get_current_user
 from app.auth.session_principal import AgentPrincipal
 from app.chat.agent_conversations import new_thread_session_id, require_conversations_enabled
 from src.agent_chat_setup.names import generated_agent_name
+from src.agent_chat_setup.opening import seed_opening
 from src.agent_chat_setup.switch import require_enabled
 from src.agent_scope_intersection import identity_ids_for_type, resolve_caller_authority
 from src.human_turn import HUMAN_CHAT_SURFACES, HumanTurnRefused, verified_human_turn
@@ -353,6 +354,7 @@ def create_from_conversation(
         )
         if prior is None or prior.get("status") != "ready":
             agents_repo().update(created["id"], status="ready")
+        seed_opening(created, conversation.id)
         result = {
             "agent_id": created["id"],
             "slug": created["slug"],
