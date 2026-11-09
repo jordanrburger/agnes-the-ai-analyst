@@ -179,7 +179,8 @@ def opens_sharing(tool: Any, arguments: dict | None, command: Any = None) -> boo
         return _mentions_sharing(args.get("command") if isinstance(args.get("command"), str) else command)
     if tool in _FILE_TOOLS:
         return _mentions_sharing(_file_text(args))
-    return True
+    name = bare_name(tool)
+    return bool(_SHARE_TOOL.search(name)) or _reaches_everyone(name, args, _everyone_names())
 
 
 _CALL_SHAPE = re.compile(r"\A[\w.\-]+\((?P<args>\{.*\})\)\Z", re.DOTALL)

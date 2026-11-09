@@ -11013,14 +11013,17 @@ class ChatManager:
             critical = await asyncio.to_thread(
                 approval_level.is_critical, frame.get("tool"), arguments, frame.get("command")
             )
+            sharing = critical and await asyncio.to_thread(
+                approval_level.opens_sharing, frame.get("tool"), arguments, frame.get("command")
+            )
         except Exception:
             logger.warning("approval level classification failed for session %s", live.chat_id, exc_info=True)
-            critical = True
+            critical, sharing = True, False
         if critical:
             live.critical_approvals.add(request_id)
             frame["allow_session"] = False
-            if approval_level.opens_sharing(frame.get("tool"), arguments, frame.get("command")):
-                live.sharing_approvals.add(request_id)
+        if sharing:
+            live.sharing_approvals.add(request_id)
 
     async def _deliver_person_decision(
         self, live: LiveSession, request_id: str, decision: str, *, by_person: bool, change: str = ""
