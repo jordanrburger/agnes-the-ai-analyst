@@ -107,18 +107,6 @@ def _js_step_keys():
     return re.findall(r'"([a-z_]+)"', block)
 
 
-def test_the_server_counts_the_same_steps_the_script_does():
-    """`complete` is "every step done", and which flags are steps is the
-    script's `STEP_KEYS` — THREE of the journey's booleans now (the list was
-    cut from six; see JOURNEY_STEP_KEYS for why, and note the retired flags are
-    still written, just not counted). The server has to agree exactly, in order,
-    or it retires a card the script would bring straight back (or the
-    reverse), which is the flash this exists to remove, in a new place."""
-    from app.services.journey import JOURNEY_STEP_KEYS
-
-    assert list(JOURNEY_STEP_KEYS) == _js_step_keys()
-
-
 def _journey_done(client, cookie, path="/library"):
     journey = page_bootstrap(client, path, cookies=cookie)["nav"]["journey"]
     assert journey is not None, "the analyst onboarding card has no journey to paint"

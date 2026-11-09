@@ -32,14 +32,10 @@ from fastapi.testclient import TestClient
 from tests._page_refusal import page_bootstrap
 
 TOUR_JS = Path("app/web/static/js/tour.js")
-ONBOARDING_JS = Path("app/web/static/js/chat_onboarding.js")
 
 #: Every exported way into a tour. `tour.js` has no other one: `_startTour` is
 #: module-private and reached only from these.
 TOUR_ENTRY_POINTS = ("launchTour", "autoLaunchTour", "resumePendingTour")
-
-#: Every way the checklist gets painted or mounted.
-CHECKLIST_ENTRY_POINTS = ("renderJourneyPanel", "mountJourneyPanel")
 
 
 # ── fixtures ────────────────────────────────────────────────────────────────
@@ -215,12 +211,6 @@ def test_every_tour_entry_point_consults_the_switch(name):
     launching tours on an instance whose operator turned onboarding off."""
     body = _js_body(TOUR_JS.read_text(encoding="utf-8"), name)
     assert "_onboardingEnabled()" in body, f"{name} does not check the onboarding switch"
-
-
-@pytest.mark.parametrize("name", CHECKLIST_ENTRY_POINTS)
-def test_every_checklist_entry_point_consults_the_switch(name):
-    body = _js_body(ONBOARDING_JS.read_text(encoding="utf-8"), name)
-    assert "onboardingEnabled()" in body, f"{name} does not check the onboarding switch"
 
 
 # ── the operator-facing inventory ───────────────────────────────────────────

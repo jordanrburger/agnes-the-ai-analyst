@@ -6,7 +6,7 @@ Replicates all Flask webapp routes with DuckDB-backed data.
 import logging
 import os
 import re
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 from urllib.parse import quote
 
@@ -65,18 +65,13 @@ from app.library_page import (  # noqa: F401
 from app.library_page import data_apps_nav_enabled as _data_apps_nav_enabled
 from app.web import vocabulary
 from app.web.chrome_state import (
-    admin_nav_attention,
-    admin_nav_attention_hints,
     admin_nav_holder_entries,
     admin_nav_visible_sections,
-    admin_setup_rail,
     compute_can_chat,
-    journey_rail,
     rail_capabilities,
 )
 from app.web.csrf import WEB_CSRF_COOKIE
 from app.web.dev_preview import dev_preview_enabled, dev_preview_tokens, resolve_dev_preview
-from app.web.library_index import humanbytes
 from app.web.look import look_mode, look_next
 from app.web.nav_availability import (
     company_decisions_available,
@@ -86,12 +81,10 @@ from app.web.nav_availability import (
     personal_agent_conversation_agent_id,
     workflows_available,
 )
-from app.web.route_helpers import detail_back, show_unverified_trust, svg_scope
 from app.web.shell_templates import _SilentUndefined, templates
 from app.web.static_assets import static_url
 from app.web.tls_trust import read_agnes_ca_pem
 from src.corporate_memory.delivery import delivery_enabled
-from src.semantic.keboola_sources import KEBOOLA_SEMANTIC_LAYER_SOURCES
 
 
 def _resolved_home_route() -> str:
@@ -116,40 +109,6 @@ class _SafeEncoder(_json.JSONEncoder):
 
 
 templates.env.policies["json.dumps_function"] = lambda obj, **kw: _json.dumps(obj, cls=_SafeEncoder, **kw)
-
-
-templates.env.filters["humanbytes"] = humanbytes
-
-
-def _utc_minute(value: "datetime | str | None") -> str:
-    if not value:
-        return ""
-    try:
-        dt = value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
-    except ValueError:
-        return str(value)
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=UTC)
-    return dt.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
-
-
-templates.env.filters["utc_minute"] = _utc_minute
-
-
-def _store_display_name(name: str | None) -> str:
-    """Strip the archive-rename suffix from a store entity's display
-    name so admin queue / my-stack / detail templates show the
-    original label instead of the internal `__archived__<epoch>`
-    marker. Safe on plain (non-archived) names — no-op."""
-    from src.store_naming import strip_archive_suffix
-
-    return strip_archive_suffix(name or "")
-
-
-templates.env.filters["store_display_name"] = _store_display_name
-
-
-templates.env.filters["svg_scope"] = svg_scope
 
 
 def _issue_screenshot_blocked_paths() -> list[str]:
@@ -231,8 +190,6 @@ def _cant_answer_reports_available() -> bool:
         return False
 
 
-templates.env.globals["admin_setup_rail"] = admin_setup_rail
-templates.env.globals["journey_rail"] = journey_rail
 templates.env.globals["data_apps_enabled"] = _data_apps_nav_enabled
 templates.env.globals["look_mode"] = look_mode
 templates.env.globals["plugins_destination_enabled"] = get_plugins_destination_enabled
@@ -257,16 +214,6 @@ templates.env.globals["home_dashboard_enabled"] = _home_dashboard_global
 
 
 templates.env.globals["onboarding_enabled"] = onboarding_enabled
-
-
-def _is_paper_theme() -> bool:
-    try:
-        return get_instance_theme() == "paper"
-    except Exception:
-        return False
-
-
-templates.env.globals["is_paper"] = _is_paper_theme
 
 
 @jinja2.pass_context
@@ -320,46 +267,12 @@ def _view_as_state(ctx) -> dict | None:
 templates.env.globals["view_as_state"] = _view_as_state
 
 
-# Grouped /admin sidebar (issue #896 follow-up mock) — data + active-state
-# resolver registered as globals (like `static_url`/`is_paper` above) so
-# `_admin_nav.html` (included from base_admin.html / base_admin_page.html)
-# resolves them regardless of which context builder the enclosing page uses.
-from app.web.admin_nav import (
-    ADMIN_NAV_DOCS,
-    ADMIN_NAV_HOME,
-    ADMIN_NAV_SECTIONS,
-    resolve_active_href,
-    resolve_active_section_key,
-    resolve_home_active,
-    resolve_section_tabs,
-)
+from app.web.admin_nav import ADMIN_NAV_HOME
 
 vocabulary.install(templates.env)
-templates.env.globals["admin_nav_sections"] = ADMIN_NAV_SECTIONS
-templates.env.globals["admin_nav_docs"] = ADMIN_NAV_DOCS
 templates.env.globals["admin_nav_home"] = ADMIN_NAV_HOME
-templates.env.globals["admin_nav_active_href"] = resolve_active_href
-templates.env.globals["admin_nav_active_section_key"] = resolve_active_section_key
-templates.env.globals["admin_nav_home_active"] = resolve_home_active
-
-
 templates.env.globals["admin_nav_visible_sections"] = admin_nav_visible_sections
 templates.env.globals["admin_nav_holder_entries"] = admin_nav_holder_entries
-templates.env.globals["admin_nav_attention"] = admin_nav_attention
-templates.env.globals["admin_nav_attention_hints"] = admin_nav_attention_hints
-
-
-def _admin_nav_labelled() -> bool:
-    try:
-        from app.services.improvement_waiting import one_count_on
-
-        return one_count_on()
-    except Exception:
-        logger.warning("rail: admin attention labels unavailable", exc_info=True)
-        return False
-
-
-templates.env.globals["admin_nav_labelled"] = _admin_nav_labelled
 
 
 @jinja2.pass_context
@@ -381,10 +294,6 @@ def _agent_avatar_looks_json(ctx) -> str:
 
 
 templates.env.globals["agent_avatar_looks_json"] = _agent_avatar_looks_json
-# Tier two — the per-section tab strip (`_admin_tabs.html`). A global for the
-# same reason the rest are: the partial is included from a page's own content
-# block, so it must resolve regardless of which context builder that page uses.
-templates.env.globals["admin_nav_tabs"] = resolve_section_tabs
 
 
 def _embedded_view(request: Any) -> dict[str, Any] | None:
@@ -398,16 +307,6 @@ def _embedded_view(request: Any) -> dict[str, Any] | None:
 
 
 templates.env.globals["embedded_view"] = _embedded_view
-
-
-templates.env.globals["show_unverified_trust_enabled"] = show_unverified_trust
-
-
-templates.env.globals["detail_back"] = detail_back
-# The Keboola semantic-layer writer source(s) (`src.semantic.keboola_sources`)
-# — pre- and post-flat-table-cutover — so a template badge/filter matches both
-# without hard-coding the retired literal.
-templates.env.globals["keboola_semantic_layer_sources"] = KEBOOLA_SEMANTIC_LAYER_SOURCES
 
 
 class _FlexDict(dict):
