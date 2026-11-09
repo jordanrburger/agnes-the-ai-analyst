@@ -8,8 +8,10 @@
   LibreOffice processes it started; any process that outlived its conversion
   worker is logged as a warning (`killed N process(es) a conversion worker
   left behind`).
-- **A large document no longer gets the extraction worker container
-  OOM-killed.** Document conversion processes, LibreOffice included, are now
-  the kernel's first choice when the container runs out of memory, so the
-  kernel stops the largest conversion instead of the extraction worker, and
-  that file counts as `convert_failed`.
+- **A large document is less likely to get the extraction worker container
+  OOM-killed.** On Linux, a process converting a document, LibreOffice
+  included, is now the kernel's preferred victim when the container runs out
+  of memory, so the kernel stops that conversion rather than the extraction
+  worker, and that file counts as `convert_failed`. A LibreOffice process
+  killed this way is reported as `memory_kill`, no longer as a document
+  LibreOffice could not convert.

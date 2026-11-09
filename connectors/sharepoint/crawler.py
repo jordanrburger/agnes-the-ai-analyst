@@ -4499,8 +4499,9 @@ class _ConvertProcessPool:
         if proc is None or conn is None or not proc.is_alive():
             detail = self._exit_detail(proc)
             process_tree.kill_leftover_group(proc)
-            self._swap_in_spare(slot)  # best-effort recovery for the NEXT file
-            raise _ConvertCrashed(detail)
+            if not self._swap_in_spare(slot):
+                raise _ConvertCrashed(detail)
+            proc, conn = self._procs[slot], self._conns[slot]
         effective_timeout_s = self._timeout_s if timeout_s is None else max(0.0, timeout_s)
         try:
             baseline = _child_rss_bytes(getattr(proc, "pid", None)) if self._max_rss_bytes > 0 else None
