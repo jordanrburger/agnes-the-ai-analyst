@@ -1,0 +1,3 @@
+### Fixed
+- **Handed-off work can be handed on again.** With agent chains on, the second agent's `hand_off_to_agent` no longer stops at a tool card nobody can answer: the person who started the chain gets the "Allow Deal Desk to message Finance Desk?" card, as for the first handoff. The tool itself runs without a prompt, so the chat no longer asks twice either.
+- **An agent waiting for a handed-off result shows as Waiting, not Failed.** A run whose task waits for another agent (or for a later time) is recorded as succeeded and reads "Waiting" on the Agents page and in the run list; its `end_reason` is `task_waiting`.

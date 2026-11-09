@@ -140,6 +140,7 @@ DEFAULT_JOB_MAX_ATTEMPTS = 3
 #: raised — and a shard child can live just as long as its parent's own
 #: multi-hour run.
 JOB_MAX_ATTEMPTS_BY_KIND: dict[str, int] = {
+    "agent-schedule-result-post": 8,
     "corpus-extraction": 25,
     "corpus-extraction-shard": 25,
     "sharepoint-facts-extraction": 25,
@@ -147,6 +148,7 @@ JOB_MAX_ATTEMPTS_BY_KIND: dict[str, int] = {
     "sp-directory-delta": 5,
     "private-session-batch-purge": 10,
     "workflow-run": 25,
+    "route-compare": 1,
 }
 
 

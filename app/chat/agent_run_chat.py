@@ -208,6 +208,8 @@ def chat_run_outcome(
     # Not spelled as an `if frame.get("type") == "assistant_message":`
     # branch anywhere in `app/chat/manager.py` — see the note beside the
     # cost derivation there. Here it is free of that constraint.
+    if turn_outcome == "cancelled" or (frame or {}).get("interrupted_reason") == "stopped_by_user":
+        return "cancelled", "cancelled", "the turn was stopped by the user"
     if (frame or {}).get("type") == "assistant_message":
         return "succeeded", None, None
     if turn_outcome == "cancelled":

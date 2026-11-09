@@ -50,6 +50,7 @@ from src.session_telemetry.folder import folder_counts
 logger = logging.getLogger(__name__)
 
 _EXPORT_FETCH_ROWS = 5000
+_ROLLUP_STREAM_OPTIONS = {"stream_results": True, "yield_per": 5000}
 
 _EVENT_COLS = [
     "id",
@@ -941,8 +942,8 @@ class UsagePgRepository:
             with self._engine.connect() as conn:
                 with bounded_statements(timeout_ms):
                     conn.begin()
-                result = conn.execute(statement, params, execution_options={"stream_results": True})
-                batch = result.fetchmany(_EXPORT_FETCH_ROWS)
+                    result = conn.execute(statement, params, execution_options={"stream_results": True})
+                    batch = result.fetchmany(_EXPORT_FETCH_ROWS)
                 yield list(result.keys())
                 while batch:
                     for row in batch:
@@ -2511,19 +2512,23 @@ class UsagePgRepository:
             sa.text(
                 """
                 SELECT
-                    CAST((occurred_at AT TIME ZONE 'UTC') AS DATE) AS day,
+                    CAST(NULL AS DATE) AS day,
                     user_id,
-                    is_error,
                     skill_name,
                     subagent_type,
                     command_name,
-                    event_type
+                    event_type,
+                    COUNT(*) AS invocations,
+                    SUM(CASE WHEN is_error THEN 1 ELSE 0 END) AS errors
                 FROM usage_events
                 WHERE CAST((occurred_at AT TIME ZONE 'UTC') AS DATE) >= :cutoff
+                  AND (skill_name IS NOT NULL OR subagent_type IS NOT NULL OR command_name IS NOT NULL)
+                GROUP BY 1, user_id, skill_name, subagent_type, command_name, event_type
                 """
             ),
             {"cutoff": cutoff_day},
-        ).fetchall()
+            execution_options=_ROLLUP_STREAM_OPTIONS,
+        )
         buckets = _aggregate_events(
             events, curated_plugins, flea_entities, flea_plugins, group_by_day=False, bare_index=bare_index
         )
@@ -2616,17 +2621,21 @@ class UsagePgRepository:
                     SELECT
                         CAST((occurred_at AT TIME ZONE 'UTC') AS DATE) AS day,
                         user_id,
-                        is_error,
                         skill_name,
                         subagent_type,
                         command_name,
-                        event_type
+                        event_type,
+                        COUNT(*) AS invocations,
+                        SUM(CASE WHEN is_error THEN 1 ELSE 0 END) AS errors
                     FROM usage_events
                     WHERE CAST((occurred_at AT TIME ZONE 'UTC') AS DATE) >= :since
+                      AND (skill_name IS NOT NULL OR subagent_type IS NOT NULL OR command_name IS NOT NULL)
+                    GROUP BY 1, user_id, skill_name, subagent_type, command_name, event_type
                     """
                 ),
                 {"since": since_day},
-            ).fetchall()
+                execution_options=_ROLLUP_STREAM_OPTIONS,
+            )
             daily_buckets = _aggregate_events(
                 daily_events, curated_plugins, flea_entities, flea_plugins, group_by_day=True, bare_index=bare_index
             )

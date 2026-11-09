@@ -140,12 +140,16 @@ docker run --rm \
 > no-ops. Set `AGNES_PG_AUTO_MIGRATE=0` to disable this and **fail closed at
 > boot** instead — for deployments whose pipeline owns migrations via the
 > pre-deploy `python -m app.db_migrate` above (the error names the current and
-> head revisions). Two cases always fail closed regardless of the flag: a DB
+> head revisions). Three cases always fail closed regardless of the flag: a DB
 > *ahead* of the image (app rollback after a newer image migrated — roll the
-> image forward, never auto-downgrade), and a failed upgrade (never serve on
-> a half-migrated schema). For emergency recovery only, set
+> image forward, never auto-downgrade), a failed upgrade (never serve on
+> a half-migrated schema), and a renumbered-revision repair whose schema check
+> has not passed (see *When the boot refuses after a repair*). With the flag set
+> the boot applies nothing: on a database with no repair pending it does one extra
+> read and otherwise behaves as before. `python -m app.db_migrate` ignores both
+> flags, so a separate migrate step still migrates. For emergency recovery only, set
 > `AGNES_SKIP_PG_REVISION_CHECK=1` to boot past all of it (you will hit
-> schema errors until you migrate). DuckDB backends self-migrate on connect
+> schema errors until you migrate), and remove it afterwards. DuckDB backends self-migrate on connect
 > and are unaffected.
 
 For rollback discipline: every Alembic revision in this repo has a
@@ -170,6 +174,57 @@ when the revision graph has more than one head it reverts an arbitrary branch,
 more than one revision, or fails with "Ambiguous walk". The helper reverts
 exactly one revision per step, only one that no other applied revision depends
 on.
+
+### Copilot upgrade and rollback
+
+Copilot schema changes apply on application upgrade, independently of its
+rollout switch. Revisions `0497_chat_early_admission` and
+`0498_copilot_background_runs` validate existing data and add constraints/indexes
+under table locks, with a five-second lock timeout and 120-second statement
+timeout. Admission validation can block reads too. The published
+`0499_copilot_gateway_foreground` schema remains for historical runtime references;
+removing its active executor does not remove that DDL. `0500_llm_call_intents`
+creates an empty table without backfilling old requests.
+
+Before adopting an image with these revisions, drain active chat work, preserve
+a verified Postgres backup and rehearse that exact image's migrations on a
+restored copy. Record elapsed time and resulting revision; schedule a maintenance
+window where the table size or workload requires it. The managed upgrade helper's
+pre-migration targets the actual database before replacing serving containers.
+A timeout leaves adoption blocked for investigation and a planned retry; do not
+remove required constraints, stamp ahead or bypass revision verification.
+
+If the engine must be withdrawn after upgrade:
+
+1. Turn off `copilot_conversations` to refuse new model/admission work. Pending
+   undispatched questions settle with `admission_disabled`; their saved messages
+   and status/Stop receipts remain. Stop active work and verify its exact
+   termination before changing providers or runtimes. Valid completed background
+   results wait for re-enable without spending retry attempts.
+2. Prefer a correction on the same or newer schema, or a tested rollback image
+   that explicitly understands the current schema and receipt contracts. Keep
+   compatible gateway, worker, sidecar and sandbox images together. A tag-only
+   rollback does not reverse DDL, and an older image correctly refuses a database
+   ahead of its migration head.
+3. If an older schema is required, stop every application, gateway, worker and
+   other writer, then use the exact-target downgrade helper above in dry-run mode
+   from the image being left. Admission downgrade refuses **every** remaining
+   `chat_turns` row with `generation IS NULL`, including terminal receipts; merely
+   emptying the pending queue is insufficient. A reviewed maintenance plan must
+   preserve the required transcript, usage and receipt evidence and explicitly
+   retire those unowned receipts before the downgrade can proceed. There is no
+   automatic receipt-retirement step in this release. Keep the newer image until
+   that plan and the exact target schema have been tested on a restored copy.
+4. Restoring the verified pre-upgrade database and matching release is an
+   alternative only under the operator's recovery plan, including recovery or
+   explicit acceptance of writes made after that backup. Never combine an old
+   image with an unmodified newer database or treat flag-off as a schema rollback.
+
+The registry rollback workflow re-points image tags only. It neither implements
+receipt retirement nor restores a database. After any recovery, verify the actual
+image identity, exact schema head, historical references and retained messages
+before reopening admission. Do not use `AGNES_SKIP_PG_REVISION_CHECK` as the
+rollout's rollback mechanism.
 
 ### Connection-pool tuning
 
@@ -236,13 +291,24 @@ DATABASE_URL=... alembic upgrade heads
 # Downgrade to a release's revision set (never `alembic downgrade -1`)
 DATABASE_URL=... python scripts/ops/alembic_downgrade.py --target-ref <tag> --dry-run
 
-# Generate offline SQL (for DBA review)
-DATABASE_URL=... alembic upgrade heads --sql > /tmp/up.sql
-
 # Autogenerate a fresh revision from a model change
 DATABASE_URL=... alembic revision --autogenerate -m "your message"
 # (then hand-review the file in migrations/versions/)
 ```
+
+All pending revisions run in one transaction, so a failed run leaves the
+database exactly where it started and the running image keeps serving. The
+cost is that Postgres-side work one revision leaves queued reaches every later
+revision of the same run. A table carrying a `DEFERRABLE INITIALLY DEFERRED`
+constraint queues a deferred check for every row a revision inserts, every
+update that changes the constrained columns, and every update of a row already
+written earlier in the run (a table rewrite counts), and any later
+`ALTER TABLE` on it in the run fails with `cannot ALTER TABLE ... because it
+has pending trigger events`. So, for such a table: inside a revision, put
+every `ALTER TABLE` before any `UPDATE`, `INSERT` or `DELETE` of its rows, and
+end a revision that changes its rows with `SET CONSTRAINTS <name> IMMEDIATE`
+followed by `SET CONSTRAINTS <name> DEFERRED`, which runs the queued checks at
+once and leaves nothing for a later revision.
 
 ## Two pull requests on the same parent
 
@@ -275,8 +341,12 @@ old parent, and renumbers it itself when merging `main` conflicts in
 `migrations/HEAD` and nowhere else:
 
 1. *select* lists them, reading revision files as data. A fork, a pull request
-   based on another branch, an id `main` now holds with other content, and the
-   `no-auto-renumber` label each leave a pull request to the notice below.
+   based on another branch, a revision the pull request itself adds or edits
+   whose id `main` now holds with other content, and the `no-auto-renumber`
+   label each leave a pull request to the notice below. A revision it only
+   inherited from an older `main` does not count, even when `main` has rewritten
+   it since: merging `main` takes `main`'s copy. The pull request's own revisions
+   are the files GitHub lists as changed against its merge base.
 2. *prepare* first refuses a branch with a symlink that `main` does not have at
    the same path with the same target (added, retargeted, or gone from `main`).
    It decides from git objects, before reading or writing a file, because the
@@ -438,13 +508,87 @@ revision(s)' DDL directly, then atomically re-stamps `alembic_version` to the
 map's target id (guarded by `WHERE version_num = <the stranded id>` plus a
 rowcount check), then falls through to the ordinary upgrade-to-head — so one
 boot cycle both repairs the gap and catches the database up to the image's
-real head. The repair tolerates a half-applied prior attempt (a crash
-between applying the DDL and re-stamping, or an operator having applied the
-same DDL by hand already): each listed revision runs its own DDL inside a
-savepoint, and a duplicate-object error is treated as "already done" rather
-than crashing the boot loop. `assert_pg_at_head()` — the check-only path used
-where `ensure_pg_at_head()` doesn't run — never applies this repair itself;
-it only names it.
+real head. `assert_pg_at_head()` — the check-only path used where
+`ensure_pg_at_head()` doesn't run — never applies this repair itself; it only
+names it.
+
+The published Copilot branch ending at `0479_llm_call_intents` is one such
+case: its four revisions now follow `0495_artifact_visits_reader` as
+`0497_chat_early_admission` through `0500_llm_call_intents`. Its repair
+applies only the twenty artifact revisions from `0476_artifact_working_copy_page`
+through `0495_artifact_visits_reader`, then stamps `0500_llm_call_intents`.
+It preserves the already applied admission, background-run, executor and
+call-intent schema and rows. Earlier published Copilot revision ids retain
+their own repair routes to the same current chain.
+
+The repair tolerates objects that already exist, because an operator may have
+applied some of the DDL by hand or the stranded id's own revision may have
+created the same object. Each statement a listed revision issues through
+`alembic.op` runs in its own savepoint. A duplicate-object error skips that one
+statement and the rest of the revision still runs. Three things roll the whole
+repair back and refuse the boot, with the database still on the stranded id: any
+other error, a duplicate-object error from a statement the revision runs directly
+on `op.get_bind()`, and a data statement (`INSERT`, `UPDATE`, `DELETE`, `TRUNCATE`,
+`MERGE`) after a skip in the same revision, because that backfill may already have
+run and running it twice can damage rows. After such a refusal, finish that
+revision by hand and re-stamp, as in the recipe below.
+
+A skip only proves that something of that name exists, and a revision guarded by
+its own catalog check (`if table exists: return`) stops without raising anything.
+So the re-stamp also records the stranded id in a comment on `alembic_version`,
+in the same transaction, and once the database reaches head the boot compares it
+with the SQLAlchemy models that `test_no_model_migration_drift` holds equal to the
+migration chain. The comparison counts only what the replayed revisions name: a
+gap whose table and object are both named by the upgrade code of one revision in
+that repair's `apply`. Docstrings, `downgrade()` and `table.column` foreign-key
+targets do not count. Extra objects and differences elsewhere in the schema are
+ignored, so drift that has nothing to do with the repair should not refuse the boot.
+A table a revision only refers to can still count if that revision also uses the
+column's name, and then the fix is the same as for any other refusal. Anything counted
+refuses the boot and is named in the error: tables, columns and their types,
+nullability and defaults, indexes, unique constraints and foreign keys. The comment
+stays until the comparison passes, so a crash, a failed upgrade or a refused boot is
+checked again on the next boot, with `AGNES_PG_AUTO_MIGRATE=0` as well. A database
+with no comment is never compared, and ordinary migrations never run through any of
+this. A database role that does not own `alembic_version` cannot clear the comment: it
+still boots once the check passes, and the check repeats on each boot until a boot or
+`python -m app.db_migrate` runs as the owning role. `app.db_migrate` exits 0 either
+way, so read its log for the warning.
+
+The comparison has limits. Check constraints, views, triggers, functions and
+sequences are not in the models, so a guarded revision that stops early can still
+leave one of them missing. A name a revision builds at run time is not seen. A
+revision that deliberately skips an index on a large table leaves a gap the
+comparison counts, so that repair refuses until the index exists.
+
+**When the boot refuses after a repair.** Only a database whose `alembic_version`
+holds a key of `RENUMBERED_REVISION_REPAIRS`, or whose comment records one, can
+reach these errors. Start by reading both:
+
+```sql
+SELECT version_num FROM alembic_version;
+SELECT obj_description('alembic_version'::regclass);
+```
+
+- *"The repair of renumbered revision(s) ... left the schema short of what those
+  revisions create"*: the repair and the upgrade have committed. Add what the
+  error lists, taking the definition from the revision file, or restore a backup,
+  and restart. The check runs again and clears the comment when it passes.
+- *"Automatic repair of renumbered revision ... failed"*: nothing changed and the
+  database is still on the stranded id. The cause follows in the error, often a data
+  statement after a skip. Finish that revision by hand, confirm its backfill ran,
+  and follow the recipe below for the rest of that repair's `apply` list and the
+  re-stamp.
+- *"Automatic Alembic upgrade to head failed"* with a duplicate-object error: the
+  repair has committed and its `apply` list reaches past its `stamp`, so the upgrade
+  replays revisions that already ran. Seven old branch ids have this shape,
+  `0289_artifact_follows_and_events` and `0296` to `0301` of the same name; `main`
+  and release tags never carried them, so only a database a branch image migrated can
+  be on one. Re-stamp to the last revision in the list and restart:
+  `UPDATE alembic_version SET version_num = '0311_sharepoint_chat_marks';`
+
+`AGNES_SKIP_PG_REVISION_CHECK=1` boots past all of these in an emergency, on a schema
+that may be missing what the error named.
 
 **Generic manual recipe**, for a stranding this map does not (yet) cover, or
 for an operator who wants to apply the fix by hand instead of relying on the

@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import json
 import logging
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
@@ -48,6 +49,7 @@ from app.instance_config import (
     get_session_analysis_clustering_config,
     get_session_analysis_config,
 )
+from app.switches import switch_value
 from app.worker.kinds_session_topics import FIT_IDEMPOTENCY_KEY, last_degradation_from_jobs
 from src.ingest.embeddings import embedding_capability, embedding_model_name
 from src.llm_pricing import call_cost_usd
@@ -253,12 +255,15 @@ class SessionAnalysisStatus(BaseModel):
     enabled: bool
     clustering: ClusteringAvailability
     corpora: list[str]
+    telemetry_sessions: bool
     interval_minutes: int | None
     interval_label: str | None
     max_conversations_per_run: int | None
     max_concurrent: int | None
     model: str
     analyzed_count: int
+    waiting_count: int | None = None
+    oldest_waiting_at: str | None = None
     last_analyst_run: str | None
     last_failure: FacetsFailure | None
     hierarchy: bool = False
@@ -744,6 +749,18 @@ def tools(
     return {"rows": _repo().tool_usage(since=_since(days), source=source, limit=limit)}
 
 
+def _store_backlog(cfg: dict | None) -> dict | None:
+    if cfg is None or "analyst" not in cfg["corpora"] or not _use_pg():
+        return None
+    from services.session_processors.facets_store import store_backlog
+
+    try:
+        return store_backlog(knowledge_signals=get_memory_config() is not None)
+    except Exception:
+        logger.debug("session-analysis: could not read the analysis backlog", exc_info=True)
+        return None
+
+
 @router.get("/status", response_model=SessionAnalysisStatus)
 def status(_user: dict = Depends(require_transcript_access)) -> dict:
     """What an operator needs to manage the feature, in one call.
@@ -767,12 +784,14 @@ def status(_user: dict = Depends(require_transcript_access)) -> dict:
     except Exception:
         # Never let an observability read break the page that reports it.
         logger.debug("session-analysis: could not read the last processor run", exc_info=True)
+    backlog = _store_backlog(cfg)
     interval_minutes = (cfg or {}).get("interval_minutes")
     clustering_cfg, clustering_reason = _clustering_availability()
     return {
         "enabled": cfg is not None,
         "clustering": {"available": clustering_cfg is not None, "reason": clustering_reason},
         "corpora": list((cfg or {}).get("corpora") or []),
+        "telemetry_sessions": bool(switch_value("session_analysis_telemetry_sessions")),
         "interval_minutes": interval_minutes,
         # The same words the operator typed into `session_analysis.interval`,
         # formatted here rather than in the page's JS so the duration
@@ -782,6 +801,8 @@ def status(_user: dict = Depends(require_transcript_access)) -> dict:
         "max_concurrent": (cfg or {}).get("max_concurrent"),
         "model": _resolved_model(cfg),
         "analyzed_count": repo.count_rows(None),
+        "waiting_count": backlog["count"] if backlog else None,
+        "oldest_waiting_at": backlog["oldest"].isoformat() if backlog and backlog["oldest"] else None,
         "last_analyst_run": last_run.isoformat() if last_run else None,
         "last_failure": _last_failure(),
         "hierarchy": hierarchy_enabled(),
@@ -995,21 +1016,46 @@ def _facet_row(source: str, thread_id: str) -> dict | None:
     return None
 
 
-def _store_record(thread_id: str) -> ConversationRecord | None:
+def _telemetry_session(thread_id: str) -> dict | None:
     if not _use_pg():
         return None
-    from services.session_processors.facets_store import record_from_store
     from src.repositories import client_sessions_repo
 
     store = client_sessions_repo()
     for client in ("claude_code", "codex"):
         session = store.find(client, thread_id)
         if session and session["has_telemetry"]:
-            return record_from_store(session, store.events(session["id"]))
+            return session
     return None
 
 
+def _feeds_memory(thread_id: str) -> bool:
+    from services.session_processors.facets_store import feeds_memory
+
+    session = _telemetry_session(thread_id)
+    return session is None or feeds_memory(session)
+
+
+def _store_record(thread_id: str) -> ConversationRecord | None:
+    session = _telemetry_session(thread_id)
+    if session is None:
+        return None
+    from services.session_processors.facets_store import record_from_store
+    from src.repositories import client_sessions_repo
+
+    return record_from_store(session, client_sessions_repo().events(session["id"]))
+
+
 def _locate_analyst_record(thread_id: str) -> ConversationRecord | None:
+    from services.session_processors.telemetry_merge import marked_private
+
+    record = _locate_readable_analyst_record(thread_id)
+    if record is None or marked_private(record.user_id, [record.thread_id]):
+        return None
+    return record
+
+
+def _locate_readable_analyst_record(thread_id: str) -> ConversationRecord | None:
     """Reassemble the analyst-corpus ``ConversationRecord`` for ``thread_id``
     from the JSONL still on disk, or ``None`` when it cannot be found.
 
@@ -1027,6 +1073,14 @@ def _locate_analyst_record(thread_id: str) -> ConversationRecord | None:
     from services.session_processors.facets import record_from_turns
     from src.repositories import usage_repo
 
+    if "/" in thread_id:
+        dir_part, _, file_part = thread_id.partition("/")
+        try:
+            dir_name, path = _resolve_session_target(dir_part, file_part)
+        except HTTPException:
+            return None
+        turns = parse_jsonl(path)
+        return record_from_turns(turns, thread_id=thread_id, user_id=resolve_user_id(dir_name)) if turns else None
     stored = _store_record(thread_id)
     if stored is not None:
         return stored
@@ -1194,6 +1248,12 @@ def reextract(
             status_code=409,
             detail=f"the {source} corpus is not enabled for session_analysis",
         )
+    if (
+        source == "analyst"
+        and not switch_value("session_analysis_telemetry_sessions")
+        and _telemetry_session(thread_id) is not None
+    ):
+        raise HTTPException(status_code=409, detail="analysis of telemetry sessions is off for session_analysis")
 
     record = _locate_record(source, thread_id)
     if record is None:
@@ -1212,8 +1272,18 @@ def reextract(
         knowledge_signals=knowledge_signals,
         personal_signals=_personal_signals(source, knowledge_signals),
     )
+    if source == "analyst" and not _feeds_memory(thread_id):
+        facets = replace(facets, knowledge_signals=())
+    from src.corporate_memory.capture import analyst_mark_held
+
     repo = _repo()
-    if not repo.upsert(facets.to_row()):
+    with analyst_mark_held(record) as private:
+        stored = not private and repo.upsert(facets.to_row())
+    if private:
+        raise HTTPException(
+            status_code=409, detail="the conversation was marked private during re-extraction; nothing was stored"
+        )
+    if not stored:
         raise HTTPException(
             status_code=409,
             detail=(

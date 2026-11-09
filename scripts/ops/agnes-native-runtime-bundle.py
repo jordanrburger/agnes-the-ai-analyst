@@ -28,7 +28,7 @@ def validate_bundle(directory, app_metadata, expected_tag=None):
     env = dict(value.split("=", 1) for value in app_metadata["Config"].get("Env", []) if "=" in value)
     if env.get("AGNES_COMMIT_SHA") != manifest["application_revision"]:
         raise ValueError("Sandbox and application revisions differ")
-    if manifest.get("platform") != "linux/amd64" or manifest.get("sandbox_contract") != "9":
+    if manifest.get("platform") != "linux/amd64" or manifest.get("sandbox_contract") not in {"9", "10", "11"}:
         raise ValueError("Unsupported sandbox platform or contract")
     archive_path = directory / "sandbox.tar.gz"
     if archive_path.stat().st_size != manifest["sandbox_archive_bytes"]:
@@ -47,6 +47,17 @@ def validate_bundle(directory, app_metadata, expected_tag=None):
         config = json.loads(raw)
     if config.get("architecture") != "amd64" or config.get("os") != "linux":
         raise ValueError("Sandbox configuration platform differs")
+    if manifest["sandbox_contract"] == "11":
+        artifact = manifest.get("cli_artifact")
+        labels = config.get("config", {}).get("Labels") or {}
+        if (
+            not isinstance(artifact, dict)
+            or set(artifact) != {"sha256", "filename", "version"}
+            or not re.fullmatch(r"[a-f0-9]{64}", str(artifact.get("sha256", "")))
+            or any(labels.get("agnes.cli-wheel." + key) != artifact[key] for key in ("sha256", "filename", "version"))
+            or labels.get("agnes.chat-sandbox.contract") != "11"
+        ):
+            raise ValueError("Native sandbox CLI identity differs")
     return manifest, config
 
 

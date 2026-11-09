@@ -1,7 +1,8 @@
 import { Button, FormGroup, Label, Textarea, TextInput } from '@keboola/design'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState, type ReactNode } from 'react'
-import { errorDetail } from '../../api/errors'
+import { humanError, placeErrors } from '../../api/errorMessages'
+import { ApiError, errorDetail } from '../../api/errors'
 import {
   ActivityList,
   AppLink,
@@ -653,6 +654,15 @@ function editMessage(edit: Edit, node: TaxonomyNode, index: TaxonomyIndex | null
     : `Merged “${nodeName(node)}” into ${name}.`
 }
 
+function editErrorText(error: unknown): string {
+  const detail = error instanceof ApiError ? error.detail : undefined
+  const message =
+    detail && typeof detail === 'object' ? (detail as { message?: unknown }).message : undefined
+  if (typeof message !== 'string' || message.trim() === '') return humanError(error)
+  const text = message.trim().charAt(0).toUpperCase() + message.trim().slice(1)
+  return /[.!?]$/.test(text) ? text : `${text}.`
+}
+
 function RenameDialog({
   node,
   busy,
@@ -662,10 +672,11 @@ function RenameDialog({
 }: {
   node: TaxonomyNode
   busy: boolean
-  error: string | undefined
+  error: unknown
   onCancel: () => void
   onSave: (name: string, description: string | null) => void
 }) {
+  const server = placeErrors(error, { name: [], description: [] })
   const nameId = useId()
   const descriptionId = useId()
   const [name, setName] = useState(node.name ?? '')
@@ -677,7 +688,7 @@ function RenameDialog({
       title={`Rename this ${LEVEL_WORD[node.level]}`}
       body={`A renamed ${LEVEL_WORD[node.level]} keeps its name through later refits and rebuilds.`}
       initialFocusId={nameId}
-      error={error}
+      error={server.rest && editErrorText(error)}
       onDismiss={onCancel}
       actions={
         <>
@@ -694,11 +705,12 @@ function RenameDialog({
         </>
       }
     >
-      <FormGroup>
+      <FormGroup state={server.at('name') ? 'error' : 'default'}>
         <Label htmlFor={nameId}>Name</Label>
         <TextInput id={nameId} value={name} maxLength={120} onValueChange={setName} />
+        {server.at('name') && <FormGroup.Error role="alert">{server.at('name')}</FormGroup.Error>}
       </FormGroup>
-      <FormGroup>
+      <FormGroup state={server.at('description') ? 'error' : 'default'}>
         <Label htmlFor={descriptionId}>Description</Label>
         <Textarea
           id={descriptionId}
@@ -708,6 +720,9 @@ function RenameDialog({
           value={description}
           onValueChange={setDescription}
         />
+        {server.at('description') && (
+          <FormGroup.Error role="alert">{server.at('description')}</FormGroup.Error>
+        )}
       </FormGroup>
     </DialogShell>
   )
@@ -791,7 +806,7 @@ function EditDialogs({
   index: TaxonomyIndex | null
   editing: Edit['kind'] | null
   busy: boolean
-  error: string | undefined
+  error: unknown
   onCancel: () => void
   onEdit: (edit: Edit) => void
 }) {
@@ -818,7 +833,7 @@ function EditDialogs({
           (candidate) => candidate.status === 'active' && candidate.id !== node.parent_id,
         )}
         busy={busy}
-        error={error}
+        error={error ? editErrorText(error) : undefined}
         onCancel={onCancel}
         onPick={(parentId) => onEdit({ kind: 'move', parentId })}
       />
@@ -834,7 +849,7 @@ function EditDialogs({
           (candidate) => candidate.id !== node.id,
         )}
         busy={busy}
-        error={error}
+        error={error ? editErrorText(error) : undefined}
         onCancel={onCancel}
         onPick={(intoId) => onEdit({ kind: 'merge', intoId })}
       />
@@ -1212,7 +1227,7 @@ export function NodePanel({
             index={index}
             editing={editing}
             busy={edit.isPending}
-            error={edit.error ? errorDetail(edit.error) : undefined}
+            error={edit.error}
             onCancel={cancel}
             onEdit={(change) => edit.mutate(change)}
           />

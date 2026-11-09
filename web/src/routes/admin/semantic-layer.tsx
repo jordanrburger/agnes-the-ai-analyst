@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { sectionTabsFor } from '../../bootstrap'
 import {
   CodeBlock,
+  ConfirmAction,
   FactList,
   formatAbsolute,
   IndexPage,
@@ -17,7 +18,11 @@ import {
   type NoteItem,
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
-import { needsPostgres, semanticLayerApi } from '../../features/admin-semantic-layer/api'
+import {
+  isSwitchedOff,
+  needsPostgres,
+  semanticLayerApi,
+} from '../../features/admin-semantic-layer/api'
 import {
   coverageColumns,
   coverageSearchText,
@@ -27,6 +32,8 @@ import {
   findingSearchText,
   MUTE_COLUMNS,
   muteSearchText,
+  UNREADABLE_COLUMNS,
+  unreadableSearchText,
 } from '../../features/admin-semantic-layer/columns'
 import { MuteDialog, ResolveDialog, TagDialog } from '../../features/admin-semantic-layer/dialogs'
 import { healthFindings } from '../../features/admin-semantic-layer/health'
@@ -36,6 +43,7 @@ import type {
   FeedbackItem,
   Lens,
   SyncSummary,
+  UnreadableTable,
 } from '../../features/admin-semantic-layer/types'
 import { humanError } from '../../api/errorMessages'
 
@@ -107,7 +115,8 @@ function AdminSemanticLayerRoute() {
   const client = useMemo(() => semanticLayerApi(api), [api])
   const queryClient = useQueryClient()
   const navigate = Route.useNavigate()
-  const search = Route.useSearch()
+  const routed = Route.useSearch()
+  const search = useMemo(() => validateSearch(routed), [routed])
   const lens: Lens = search.tab ?? 'coverage'
   const filterText = search.q ?? ''
   const feedbackStatus = search.status === 'all' ? '' : (search.status ?? 'open')
@@ -116,6 +125,8 @@ function AdminSemanticLayerRoute() {
   const [tagging, setTagging] = useState(Boolean(search.tag_source || search.tag_type))
   const [muting, setMuting] = useState(false)
   const [resolving, setResolving] = useState<FeedbackItem | null>(null)
+  const [granting, setGranting] = useState<UnreadableTable | null>(null)
+  const [unreadableFilter, setUnreadableFilter] = useState('')
 
   useEffect(() => {
     document.title = `Semantic layer health — ${bootstrap.instance.name}`
@@ -140,6 +151,12 @@ function AdminSemanticLayerRoute() {
     queryFn: client.health,
     enabled: lens === 'health',
     retry: (count, error) => !needsPostgres(error) && count < 2,
+  })
+  const unreadable = useQuery({
+    queryKey: [...KEY, 'drafter-unreadable'],
+    queryFn: client.drafterUnreadable,
+    enabled: lens === 'health',
+    retry: (count, error) => !isSwitchedOff(error) && count < 2,
   })
   const mutes = useQuery({
     queryKey: [...KEY, 'mutes'],
@@ -191,6 +208,23 @@ function AdminSemanticLayerRoute() {
     mutationFn: (input: { id: string; scope: string }) => client.unmute(input.id),
     onSuccess: (_, input) => {
       toast(`Unmuted ${input.scope} — the check reports again.`, 'success')
+      void invalidate()
+    },
+    onError,
+  })
+  const grantDrafter = useMutation({
+    mutationFn: (row: UnreadableTable) =>
+      client.grantDrafter(
+        (unreadable.data ?? [])
+          .filter((other) => other.package?.id === row.package?.id)
+          .map((other) => other.table_id),
+      ),
+    onSuccess: (_, row) => {
+      toast(
+        `The drafter can now read “${row.package?.name ?? ''}” — the next sweep drafts its tables.`,
+        'success',
+      )
+      setGranting(null)
       void invalidate()
     },
     onError,
@@ -252,30 +286,67 @@ function AdminSemanticLayerRoute() {
     if (lens === 'health') {
       if (needsPostgres(health.error)) return postgresNote('Health')
       return (
-        <IndexSection
-          title="Findings"
-          meta={
-            summary && (summary.missing_count > 0 || summary.partial_count > 0)
-              ? `Coverage: ${summary.missing_count} missing cell(s), ${summary.partial_count} partial — see the Coverage tab.`
-              : undefined
-          }
-          query={{ ...health, data: findings }}
-          toolbarLabel="Search findings"
-          search={{ ...search_('Filter findings'), searchText: findingSearchText }}
-          count={{ noun: 'finding' }}
-          body={{
-            columns: FINDING_COLUMNS,
-            rowKey: (row) => row.id,
-            rowActions: (row) =>
-              row.href ? <RowActions actions={[{ label: 'Open', href: row.href }]} /> : null,
-            messages: {
-              loading: 'Loading health…',
-              empty: 'No sync failures, disconnected models, or invalid documents.',
-              nothingFound: 'No matches.',
-              failed: failedText('health', health.error),
-            },
-          }}
-        />
+        <>
+          <IndexSection
+            title="Findings"
+            meta={
+              summary && (summary.missing_count > 0 || summary.partial_count > 0)
+                ? `Coverage: ${summary.missing_count} missing cell(s), ${summary.partial_count} partial — see the Coverage tab.`
+                : undefined
+            }
+            query={{ ...health, data: findings }}
+            toolbarLabel="Search findings"
+            search={{ ...search_('Filter findings'), searchText: findingSearchText }}
+            count={{ noun: 'finding' }}
+            body={{
+              columns: FINDING_COLUMNS,
+              rowKey: (row) => row.id,
+              rowActions: (row) =>
+                row.href ? <RowActions actions={[{ label: 'Open', href: row.href }]} /> : null,
+              messages: {
+                loading: 'Loading health…',
+                empty: 'No sync failures, disconnected models, or invalid documents.',
+                nothingFound: 'No matches.',
+                failed: failedText('health', health.error),
+              },
+            }}
+          />
+          {isSwitchedOff(unreadable.error) || unreadable.data?.length === 0 ? null : (
+            <IndexSection
+              title="Tables the auto-draft sweep cannot read"
+              meta="The sweep drafts as the semantic-drafter identity, which only reads tables in Data Packages granted to it."
+              query={unreadable}
+              toolbarLabel="Search tables"
+              search={{
+                label: 'Filter tables',
+                placeholder: 'Filter tables…',
+                value: unreadableFilter,
+                onChange: setUnreadableFilter,
+                searchText: unreadableSearchText,
+              }}
+              count={{ noun: 'table' }}
+              body={{
+                columns: UNREADABLE_COLUMNS,
+                rowKey: (row) => row.table_id,
+                rowActions: (row) => (
+                  <RowActions
+                    actions={[
+                      row.package
+                        ? { label: 'Let the drafter read it', onClick: () => setGranting(row) }
+                        : { label: 'Add to a Data Package', href: '/admin/data-packages' },
+                    ]}
+                  />
+                ),
+                messages: {
+                  loading: 'Loading tables…',
+                  empty: 'The drafter can read every uncovered table.',
+                  nothingFound: 'No matches.',
+                  failed: failedText('tables the drafter cannot read', unreadable.error),
+                },
+              }}
+            />
+          )}
+        </>
       )
     }
     if (lens === 'mute') {
@@ -464,6 +535,19 @@ function AdminSemanticLayerRoute() {
           busy={mute.isPending}
           onSubmit={(scope, reason, expiresAt) => mute.mutate({ scope, reason, expiresAt })}
           onCancel={() => setMuting(false)}
+        />
+      ) : null}
+      {granting?.package ? (
+        <ConfirmAction
+          open
+          tone="primary"
+          title={`Let the semantic drafter read “${granting.package.name}”?`}
+          body={`Grants the Data Package to the Semantic drafter system group, whose only member is the identity the auto-draft sweep runs as. It can then read all ${granting.package.table_count} table(s) in that package, not only ${granting.name}. Its drafts still wait for review. You can revoke the grant on the Access page.`}
+          confirmLabel="Grant"
+          busyLabel="Granting…"
+          busy={grantDrafter.isPending}
+          onCancel={() => setGranting(null)}
+          onConfirm={() => grantDrafter.mutate(granting)}
         />
       ) : null}
       {resolving ? (

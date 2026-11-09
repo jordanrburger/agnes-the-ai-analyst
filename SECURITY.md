@@ -474,12 +474,13 @@ Agnes secures what it controls; the rest is yours.
 - **Set `AGNES_REMOTE_ATTACH_HOST_ALLOWLIST`** if you run connectors that attach
   to remote hosts with a stored token.
 - **Set `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`** if you run `ai.provider:
-  openai_compat` or a named `openai_compat` provider under `ai.providers`. The
-  resolved key is sent to `ai.base_url` (or the provider's `base_url`) as a
-  bearer token, and the address is admin-editable; the allowlist is
-  default-closed, so an instance on the shipped `ai.provider: anthropic` needs
-  nothing. A named provider's key is its own vault row and never the
-  instance's AI key.
+  openai_compat`, a named `openai_compat` provider under `ai.providers`, or chat
+  on `chat.llm.provider: gateway`. The resolved key is sent to `ai.base_url`
+  (or the provider's `base_url`, or `chat.llm.gateway.base_url`), and the
+  address is admin-editable; the allowlist is default-closed, so an instance on
+  the shipped `ai.provider: anthropic` needs nothing. A named provider's key and
+  the chat gateway's key are each their own vault row and never the instance's
+  AI key.
 - **Pin your credential endpoints with `AGNES_CONFIG_ENDPOINT_LOCKS`.** The
   Keboola stack/OAuth URLs and the Databricks workspace host are where a
   server-held credential is sent, and they are editable in the admin config

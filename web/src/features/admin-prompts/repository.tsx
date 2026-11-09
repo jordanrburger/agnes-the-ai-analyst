@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { StatusMark } from '../../patterns/StatusMark'
 import { Button, Combobox, FormGroup, Label } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -196,9 +197,9 @@ export function RepositoryTab({ client, data, toast, changed }: RepositoryTabPro
               </Button>
               {repo?.last_commit_sha ? (
                 <Button asChild variant="secondary" size="small">
-                  <a href={ZIP_URL} download>
+                  <AppLink href={ZIP_URL} download>
                     Download zip
-                  </a>
+                  </AppLink>
                 </Button>
               ) : (
                 <Button

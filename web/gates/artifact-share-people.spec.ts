@@ -47,6 +47,8 @@ test('an owner adds two people with roles in the Share dialog and they stay list
   }
   await expect(dialog.getByText('Saving adds 2 people.')).toBeVisible()
   await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
+  await dialog.getByRole('button', { name: 'Done', exact: true }).click()
   await expect(dialog).toBeHidden()
 
   const state = await page.request.get(`/api/sharing/artifact/${id}`)

@@ -44,6 +44,10 @@
   --split-view-list-width: 320px;
 }
 
+.split-view[data-list-width='narrow'] > .split-view__column--list {
+  --split-view-list-width: 280px;
+}
+
 .split-view[data-wide] > .split-view__column--list {
   display: none;
 }

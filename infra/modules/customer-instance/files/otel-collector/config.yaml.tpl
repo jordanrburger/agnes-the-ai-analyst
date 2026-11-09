@@ -8,7 +8,7 @@ extensions:
 
 receivers:
   hostmetrics:
-    collection_interval: 60s
+    collection_interval: 30s
     scrapers:
       cpu: {}
       load: {}
@@ -25,7 +25,7 @@ receivers:
 
   docker_stats:
     endpoint: unix:///var/run/docker.sock
-    collection_interval: 60s
+    collection_interval: 30s
     container_labels_to_metric_labels:
       com.docker.compose.service: compose_service
       com.docker.compose.project: compose_project
@@ -52,7 +52,7 @@ receivers:
     config:
       scrape_configs:
         - job_name: agnes-app
-          scrape_interval: 60s
+          scrape_interval: 30s
           static_configs:
             - targets: ["127.0.0.1:8000"]
           metric_relabel_configs:

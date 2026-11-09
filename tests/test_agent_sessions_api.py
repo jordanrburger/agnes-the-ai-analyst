@@ -495,6 +495,21 @@ def test_post_message_accepts_response_format_without_error(env, monkeypatch):
     assert r.status_code == 200
 
 
+def test_post_message_keeps_the_clear_command_exact_when_a_response_format_is_sent(env, monkeypatch):
+    monkeypatch.setattr("app.chat.context_clear.clear_command_enabled", lambda: True)
+    session_id = _create_session(env, monkeypatch)
+    manager = FakeManager()
+    _patch_manager(monkeypatch, manager)
+
+    r = env["client"].post(
+        f"/api/v1/sessions/{session_id}/messages",
+        json={"input": "/clear", "response_format": {"type": "json_schema", "schema": {"type": "object"}}},
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 200
+    assert [text for _, text, _ in manager.sent_messages] == ["/clear"]
+
+
 class _SinkRecordingManager(FakeManager):
     """Records the `supports_approvals` flag of the sink seated for the turn."""
 
@@ -855,7 +870,7 @@ class _AnsweringManager(FakeManager):
         self.approvals: list[tuple] = []
         self.questions: list[tuple] = []
 
-    async def deliver_approval_decision(self, chat_id, request_id, decision, *, sender_email=None):
+    async def deliver_approval_decision(self, chat_id, request_id, decision, *, sender_email=None, by_person=False):
         self.approvals.append((chat_id, request_id, decision, sender_email))
         return self.delivery
 

@@ -45,12 +45,14 @@ from urllib.parse import urlparse
 
 # Module-level so unit tests can ``patch("app.chat.docker_provider.SandboxRunnerClient")``.
 from app.chat.config import sandbox_can_reach_directly
+from app.chat.copilot_policy import FAST_CONVERSATION_PROTOCOL_VERSION
 
 # Reused rather than re-implemented: the queue-backed reader is the exact
 # StreamReader shim ChatManager's pump expects, and its readline() buffering is
 # subtle enough that a second copy would drift.
 from app.chat.provider import RUNNER_UNREACHABLE_RC, SANDBOX_WORKDIR, SandboxCapacityError, _StreamReaderAdapter
 from app.chat.sandbox_runner_client import SandboxRunnerClient, SandboxRunnerError, SandboxRunnerUnavailable
+from app.chat.sandbox_staging import SANDBOX_WHEEL_DIR, AgnesWheelMount, validate_agnes_wheel_mount
 from app.chat.workdir import UPLOADS_DIRNAME, WORKSPACE_LINK_ENTRIES
 from src.agent_runs import COMPLETION_EXECUTOR_END
 
@@ -195,19 +197,14 @@ class _StdinWriter:
 
 @dataclass
 class DockerSandboxHandle:
-    """SandboxHandle over one chat-sandbox container.
-
-    ``pid`` is always 1: the runner is the container's init process, so the
-    ``runner_pid`` ChatManager persists carries no extra information here — the
-    container name (``sandbox_id``) is the whole address.
-    """
-
     pid: int
     sandbox_id: str
     stdin: _StdinWriter
     stdout: _StreamReaderAdapter
     stderr: _StreamReaderAdapter
     _client: SandboxRunnerClient
+    container_id: str | None = None
+    mounted_cli_wheel: AgnesWheelMount | None = None
     _stream: Any = None
     _pump_task: asyncio.Task | None = None
     _exit_event: asyncio.Event = field(default_factory=asyncio.Event)
@@ -310,16 +307,19 @@ class DockerSandboxHandle:
         return int(code) if code is not None else -1
 
     async def kill(self, *, grace_sec: float = 5.0) -> None:
-        """Detach, then stop + remove the container. Best-effort throughout:
-        a sidecar outage must never wedge session teardown."""
-        await self._detach()
         try:
-            await asyncio.wait_for(
-                self._client.rm(self.sandbox_id, grace_sec=grace_sec),
-                timeout=max(grace_sec, 1.0) + 10.0,
-            )
+            await self.dispose_unseated(grace_sec=grace_sec)
         except Exception:
             logger.warning("sandbox %s removal failed during kill", self.sandbox_id, exc_info=True)
+
+    async def dispose_unseated(self, *, grace_sec: float = 1.0) -> None:
+        await self._detach()
+        if not isinstance(self.container_id, str) or re.fullmatch(r"[0-9a-f]{64}", self.container_id) is None:
+            raise RuntimeError("Sandbox sidecar does not provide immutable container identity")
+        await asyncio.wait_for(
+            self._client.rm(self.sandbox_id, grace_sec=grace_sec, expected_container_id=self.container_id),
+            timeout=max(grace_sec, 1.0) + 10.0,
+        )
 
 
 class DockerSandboxProvider:
@@ -353,6 +353,7 @@ class DockerSandboxProvider:
 
     syncs_workspace: bool = True  # the workspace is bind-mounted, not pushed
     enforces_action_mode: bool = True
+    mounts_cli_wheel: bool = True
 
     def __init__(
         self,
@@ -594,6 +595,7 @@ class DockerSandboxProvider:
         env: dict[str, str],
         argv: list[str],
         sandbox_template: str | None = None,
+        cli_wheel: AgnesWheelMount | None = None,
     ) -> DockerSandboxHandle:
         if not self._image:
             raise RuntimeError("chat.docker_image missing — refusing to spawn chat sandbox")
@@ -611,6 +613,16 @@ class DockerSandboxProvider:
         if not chat_id:
             raise RuntimeError("AGNES_SESSION_ID missing from sandbox env — refusing to spawn chat sandbox")
         name = container_name(chat_id)
+        if cli_wheel is not None:
+            if env.get("AGNES_HARNESS") != "copilot":
+                raise ValueError("A CLI wheel mount requires the lightweight Copilot contract")
+            for flag, expected in (
+                ("--expected-relay-protocol", str(FAST_CONVERSATION_PROTOCOL_VERSION)),
+                ("--expected-cli-wheel-sha256", cli_wheel.sha256),
+            ):
+                if argv.count(flag) != 1 or argv[-1] == flag or argv[argv.index(flag) + 1] != expected:
+                    raise ValueError("CLI wheel mount does not match the captured runner contract")
+            await asyncio.to_thread(validate_agnes_wheel_mount, cli_wheel)
 
         if self._max_total_sandboxes > 0:
             # Count LIVE sandboxes only — the knob is documented as a ceiling
@@ -638,6 +650,11 @@ class DockerSandboxProvider:
         if self._upload_runner:
             self._stage_runner(workdir)
 
+        mounts = self._mounts(workdir)
+        if cli_wheel is not None:
+            mounts.append(
+                {"source": str(cli_wheel.source), "target": f"{SANDBOX_WHEEL_DIR}/{cli_wheel.filename}", "mode": "ro"}
+            )
         spec = {
             "name": name,
             "image": image,
@@ -656,31 +673,40 @@ class DockerSandboxProvider:
             "mem_limit": self._mem_limit,
             "cpus": self._cpus,
             "pids_limit": self._pids_limit,
-            "mounts": self._mounts(workdir),
+            "mounts": mounts,
         }
+        capability = await self._client.status(name)
+        if "container_id" not in capability:
+            raise RuntimeError("Sandbox sidecar identity protocol is required before starting a runner")
         try:
-            await self._client.up(name, spec)
+            created = await self._client.up(name, spec)
         except SandboxRunnerError as exc:
             if exc.status_code == 503 and exc.detail == "sandbox_capacity_exceeded":
                 raise SandboxCapacityError("docker_max_total_sandboxes reached") from exc
             raise
+        identity = created.get("container_id")
+        if not isinstance(identity, str) or re.fullmatch(r"[0-9a-f]{64}", identity) is None:
+            raise RuntimeError("Sandbox sidecar returned no immutable container identity")
         try:
             # replay=True: the runner can emit `runner_ready` (or a whole first
             # frame) in the milliseconds between container start and this attach.
-            return await self._attach(name, pid=1, replay=True)
+            handle = await self._attach(name, pid=1, replay=True, container_id=identity)
+            handle.mounted_cli_wheel = cli_wheel
+            return handle
         except BaseException:
             # The container exists but no handle ever reaches ChatManager, so
             # none of its teardown paths know this name — remove it here or a
             # failed attach leaves a live sandbox eating the host-wide cap.
             with contextlib.suppress(Exception):
-                await self._client.rm(name)
+                await self._client.rm(name, expected_container_id=identity)
             raise
 
-    async def _attach(self, name: str, *, pid: int, replay: bool = False) -> DockerSandboxHandle:
+    async def _attach(self, name: str, *, pid: int, replay: bool = False, container_id: str) -> DockerSandboxHandle:
         stream = await self._client.open_stream(name, replay=replay)
         handle = DockerSandboxHandle(
             pid=pid,
             sandbox_id=name,
+            container_id=container_id,
             stdin=_StdinWriter(self._client, name),
             stdout=_StreamReaderAdapter(),
             stderr=_StreamReaderAdapter(),
@@ -726,11 +752,14 @@ class DockerSandboxProvider:
         """
         status = await self._client.status(sandbox_id)
         state = status.get("container")
+        if state not in ("paused", "running"):
+            raise RuntimeError(f"docker sandbox {sandbox_id} is {state!r} — cannot resume")
+        identity = status.get("container_id")
+        if not isinstance(identity, str) or re.fullmatch(r"[0-9a-f]{64}", identity) is None:
+            raise RuntimeError("Sandbox sidecar returned no immutable container identity")
         if state == "paused":
             await self._client.resume(sandbox_id)
-        elif state != "running":
-            raise RuntimeError(f"docker sandbox {sandbox_id} is {state!r} — cannot resume")
-        return await self._attach(sandbox_id, pid=runner_pid)
+        return await self._attach(sandbox_id, pid=runner_pid, container_id=identity)
 
     async def keepalive(self, handle: DockerSandboxHandle, *, timeout_seconds: int) -> None:
         """No-op: a local container has no external timeout to extend."""

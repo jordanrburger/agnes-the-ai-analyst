@@ -653,33 +653,30 @@ class WorkdirManager:
             return True
         return False
 
-    def ensure_user_workdir(self, user_email: str) -> Path:
+    def ensure_user_workdir(self, user_email: str, *, reconcile_marketplace: bool = True) -> Path:
+        from app.chat import early_admission
+
         ws = self.user_workspace(user_email)
         ws.mkdir(parents=True, exist_ok=True)
         sentinel = ws / ".claude" / "init-complete"
-        if sentinel.exists() and not self.needs_reinit(user_email):
-            # Still prune: a feature flag is not part of `needs_reinit`, which
-            # compares only the marketplace SHA and the Agnes version. With the
-            # prune living inside `run_init` its docstring's promise — "an
-            # operator who turns a feature off later must see the skill leave"
-            # — held for a fresh workspace and for nobody else: an operator
-            # flipping `data_apps.enabled` off on a live instance changed
-            # nothing until an unrelated upgrade happened to force a reinit.
-            # Cheap enough to run on every convergence: one `is_dir()` per
-            # gated skill on the common path. (#2869)
-            _reconcile_feature_gated_skills(
-                ws, self._bundled_template_dir, allow_restore=not self._template_override_active()
-            )
-            self._reconcile_marketplace(ws, user_email)
-            self._reconcile_corporate_memory(ws, user_email)
-            return ws
-
-        self.run_init(user_email, ws)
+        if not sentinel.exists() or self.needs_reinit(user_email):
+            early_admission.mark_startup("workspace_init_begin")
+            self.run_init(user_email, ws)
+            early_admission.mark_startup("workspace_init_done")
+        early_admission.mark_startup("feature_skills_begin")
         _reconcile_feature_gated_skills(
             ws, self._bundled_template_dir, allow_restore=not self._template_override_active()
         )
-        self._reconcile_marketplace(ws, user_email)
+        early_admission.mark_startup("feature_skills_done")
+        if reconcile_marketplace:
+            early_admission.mark_startup("personal_marketplace_begin")
+            self._reconcile_marketplace(ws, user_email)
+            early_admission.mark_startup("personal_marketplace_done")
+        else:
+            early_admission.mark_startup("personal_marketplace_skipped")
+        early_admission.mark_startup("corporate_memory_begin")
         self._reconcile_corporate_memory(ws, user_email)
+        early_admission.mark_startup("corporate_memory_done")
         return ws
 
     def _reconcile_marketplace(self, ws: Path, user_email: str) -> None:
@@ -726,22 +723,29 @@ class WorkdirManager:
         A failure must never deny someone their chat session — they lose their
         corporate memory for this spawn, not the session.
         """
+        from app.chat import early_admission
         from app.chat.turn_record import mark_user_delivery_pending, record_user_delivery, record_user_delivery_failed
 
         materialize = self._materialize_memory_rules
         if materialize is None:
             record_user_delivery_failed(user_email)
             return
+        early_admission.mark_startup("memory_pending_begin")
         mark_user_delivery_pending(user_email)
+        early_admission.mark_startup("memory_pending_done")
         try:
+            early_admission.mark_startup("memory_materialize_begin")
             written = materialize(user_email, ws)
+            early_admission.mark_startup("memory_materialize_done")
             if written:
                 logger.info("workdir: materialized %d corporate-memory rule file(s) for %s", written, user_email)
         except Exception:
             logger.warning("workdir: corporate-memory reconcile failed for %s", user_email, exc_info=True)
             record_user_delivery_failed(user_email)
             return
+        early_admission.mark_startup("memory_record_begin")
         record_user_delivery(user_email)
+        early_admission.mark_startup("memory_record_done")
 
     def run_init(self, user_email: str, workspace: Path | None = None) -> None:
         ws = workspace or self.user_workspace(user_email)
@@ -1056,8 +1060,13 @@ class WorkdirManager:
         claude_md_path.write_text(claude_md, encoding="utf-8")
         marker.write_text("", encoding="utf-8")
 
+    def sync_session_uploads(self, session_dir: Path, user_email: str, chat_id: str) -> None:
+        if session_dir != self.user_sessions_root(user_email) / chat_id:
+            return
+        self._sync_visible_uploads(session_dir, self.user_workspace(user_email), user_email, chat_id, prune=False)
+
     @staticmethod
-    def _sync_visible_uploads(sdir: Path, ws: Path, user_email: str, chat_id: str) -> None:
+    def _sync_visible_uploads(sdir: Path, ws: Path, user_email: str, chat_id: str, *, prune: bool = True) -> None:
         """Docker sessions mount ``uploads/`` as a real directory of per-file
         HARD LINKS, filtered to what ``chat_id`` may see (TEAG-212) — never
         the whole shared pool the old wholesale directory symlink exposed
@@ -1113,7 +1122,7 @@ class WorkdirManager:
             uploads_dir.unlink()
         uploads_dir.mkdir(parents=True, exist_ok=True)
         visible = visible_upload_paths(user_email, chat_id)
-        for existing in uploads_dir.iterdir():
+        for existing in uploads_dir.iterdir() if prune else ():
             if existing.name == UPLOADS_SYNC_MARKER or existing.name in visible:
                 continue
             # Any type, not just a link this method itself planted: this

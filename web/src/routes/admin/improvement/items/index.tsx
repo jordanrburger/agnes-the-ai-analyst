@@ -24,12 +24,7 @@ import {
   itemPath,
   ITEMS_PATH,
 } from '../../../../features/improvement/paths'
-import {
-  listSearch,
-  useListState,
-  viewHref,
-  type ListSearch,
-} from '../../../../features/improvement/listState'
+import { listSearch, useListState, viewHref, type ListSearch } from '../../../../patterns/listState'
 import type {
   Domain,
   Item,
@@ -118,7 +113,8 @@ function ItemsRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => improvementApi(api), [api])
   const navigate = Route.useNavigate()
-  const search = Route.useSearch()
+  const routed = Route.useSearch()
+  const search = useMemo(() => validateSearch(routed), [routed])
   const view = search.view ?? 'active'
   const update = useCallback(
     (patch: ListSearch) =>

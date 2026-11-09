@@ -303,7 +303,9 @@ command, not a failed HTTP call.
 
 `EVENT.event` is the server's AG-UI object unchanged (`RUN_STARTED`,
 `TEXT_MESSAGE_CONTENT`, `TEXT_MESSAGE_END`, `TOOL_CALL_START`,
-`TOOL_CALL_END`, `RUN_FINISHED`, `RUN_ERROR`). `sse_id` is that record's own
+`TOOL_CALL_END`, `CONTEXT_CLEARED`, `RUN_FINISHED`, `RUN_ERROR`).
+`CONTEXT_CLEARED` answers a `send` of exactly `/clear` where the instance
+turned that on; its `RUN_FINISHED` follows with no answer text. `sse_id` is that record's own
 `id:` line, reset per record — a record without one gets `null`, never the
 previous record's value.
 

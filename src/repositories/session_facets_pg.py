@@ -64,6 +64,23 @@ def category_filter_sql(value: str, *, facet: str, param: str) -> tuple[str, dic
 
 MAX_SEARCH_TERMS = 8
 
+_ORPHANED_ANALYST_THREADS = sa.text(
+    "WITH analysed AS ("
+    "SELECT thread_id, extracted_at AS at FROM session_facets WHERE source = 'analyst' "
+    "UNION ALL SELECT thread_id, created_at FROM memory_signals "
+    "WHERE source = 'analyst' AND origin = 'session_analysis' "
+    "UNION ALL SELECT thread_id, updated_at FROM memory_signal_captures WHERE source = 'analyst' "
+    "UNION ALL SELECT thread_id, created_at FROM improvement_proposal_evidence "
+    "WHERE source = 'analyst' AND thread_id IS NOT NULL) "
+    'SELECT a.thread_id FROM analysed a WHERE a.thread_id COLLATE "C" > :after '
+    "GROUP BY a.thread_id HAVING max(a.at) < :before "
+    "AND NOT EXISTS (SELECT 1 FROM client_sessions s WHERE s.client = ANY(:clients) "
+    "AND s.client_session_id = a.thread_id) "
+    "AND NOT EXISTS (SELECT 1 FROM usage_session_summary u "
+    "WHERE u.session_id = a.thread_id OR u.session_file = a.thread_id) "
+    'ORDER BY a.thread_id COLLATE "C" LIMIT :limit'
+)
+
 
 def _not_private() -> Any:
     return sa.text(not_private_sql(SessionFacet.__tablename__))
@@ -344,6 +361,35 @@ class SessionFacetsPgRepository:
             return conn.execute(stmt).first() is not None
 
     # -- reads ----------------------------------------------------------
+
+    def refresh_conversation(
+        self,
+        *,
+        source: str,
+        thread_id: str,
+        conversation_start: datetime | None,
+        conversation_end: datetime | None,
+        total_tokens: int | None,
+        total_cost: float | None,
+        expected_extracted_at: datetime,
+    ) -> bool:
+        stmt = (
+            sa.update(SessionFacet)
+            .where(
+                SessionFacet.source == source,
+                SessionFacet.thread_id == thread_id,
+                SessionFacet.extracted_at == expected_extracted_at,
+                sa.or_(SessionFacet.conversation_end.is_(None), SessionFacet.conversation_end <= conversation_end),
+            )
+            .values(
+                conversation_start=conversation_start,
+                conversation_end=conversation_end,
+                total_tokens=total_tokens,
+                total_cost=total_cost,
+            )
+        )
+        with self._engine.begin() as conn:
+            return conn.execute(stmt).rowcount > 0
 
     def rows_for_threads(self, source: str, thread_ids: list[str]) -> dict[str, dict[str, Any]]:
         """Stored rows for an explicit list of thread ids, keyed by thread id.
@@ -955,7 +1001,7 @@ class SessionFacetsPgRepository:
             SessionFacet.task_label,
             SessionFacet.task_summary,
             SessionFacet.is_probe,
-        ).order_by(SessionFacet.source, SessionFacet.thread_id)
+        ).where(_not_private()).order_by(SessionFacet.source, SessionFacet.thread_id)
         with self._engine.connect() as conn:
             for r in conn.execute(stmt):
                 yield {"source": r[0], "thread_id": r[1], "task_label": r[2], "task_summary": r[3], "is_probe": r[4]}
@@ -998,6 +1044,24 @@ class SessionFacetsPgRepository:
         with self._engine.connect() as conn:
             row = conn.execute(stmt).mappings().first()
         return dict(row) if row else None
+
+    def transcript_files_recorded(self) -> bool:
+        with self._engine.connect() as conn:
+            return bool(
+                conn.execute(
+                    sa.text(
+                        "SELECT EXISTS (SELECT 1 FROM usage_session_summary "
+                        "WHERE session_file NOT LIKE 'telemetry/%' AND session_file <> '__rollup__') "
+                        "OR EXISTS (SELECT 1 FROM session_processor_state "
+                        "WHERE session_file NOT LIKE 'telemetry/%' AND session_file <> '__rollup__')"
+                    )
+                ).scalar()
+            )
+
+    def orphaned_analyst_threads(self, *, before: datetime, limit: int, after: str = "") -> list[str]:
+        params = {"before": before, "limit": limit, "after": after, "clients": ["claude_code", "codex"]}
+        with self._engine.connect() as conn:
+            return list(conn.execute(_ORPHANED_ANALYST_THREADS, params).scalars())
 
     def delete_threads(self, keys: Sequence[tuple[str, str]]) -> int:
         wanted = [(source, thread_id) for source, thread_id in dict.fromkeys(keys) if source and thread_id]

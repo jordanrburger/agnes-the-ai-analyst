@@ -72,7 +72,7 @@ def get_home(
         get_workspace_dir_name,
         get_workspace_launcher_word,
     )
-    from app.web.agent_registry import AGENTS, build_example_prompts
+    from app.web.agent_registry import build_example_prompts, visible_agents
     from app.web.route_helpers import macos_app_connect_url
     from app.web.static_assets import static_url
     from cli.profile import profile_name_from_server
@@ -100,7 +100,7 @@ def get_home(
                 icon_url=static_url(agent.icon) if agent.icon else None,
                 connect_guide=agent.connect_guide,
             )
-            for agent in AGENTS
+            for agent in visible_agents()
         ],
         example_prompts=build_example_prompts(conn, user, get_instance_brand_short()),
         setup_script=render_agent_prompt_banner(conn, user=user, server_url=server_url),

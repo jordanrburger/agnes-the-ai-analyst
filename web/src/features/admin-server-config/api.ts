@@ -58,7 +58,7 @@ const CONFIRMATIONS: Record<string, { flag: string; title: string }> = {
   },
   ai_provider_needs_acknowledgement: {
     flag: 'acknowledge_subprocessor',
-    title: 'Send customer data to a new named provider?',
+    title: 'Send customer data to a new AI provider?',
   },
 }
 
@@ -145,6 +145,8 @@ export const KEY_ERRORS: Record<string, string> = {
     "This server can't store keys yet. Ask whoever runs it to set AGNES_VAULT_KEY.",
   llm_model_routing_disabled:
     "Route AI calls by task is off, so named providers can't be changed. Turn it on and save first.",
+  chat_llm_gateway_disabled:
+    "Chat through your LLM gateway is off, so the gateway's key can't be changed. Turn it on and save first.",
 }
 
 function testFailure(err: unknown, service: string): string {
@@ -203,12 +205,19 @@ export function serverConfigApi(api: ApiClient) {
     saveChatKey: async (key: string): Promise<void> => {
       await plain(api.POST('/admin/chat/secrets', { body: { anthropic_api_key: key } }))
     },
-    testChatKey: async (): Promise<{ ok: boolean; text: string }> => {
+    saveChatGatewayKey: async (value: string): Promise<void> => {
+      await plain(api.PUT('/api/admin/ai/chat-gateway/key', { body: { value } }))
+    },
+    removeChatGatewayKey: async (): Promise<void> => {
+      await plain(api.DELETE('/api/admin/ai/chat-gateway/key'))
+    },
+    testChatKey: async (viaGateway = false): Promise<{ ok: boolean; text: string }> => {
       const result = await plain(api.POST('/admin/chat/secrets/test'))
       const key = result.anthropic_api_key
       const sandbox = result.docker_sandbox
+      const upstream = viaGateway ? 'your LLM gateway' : 'the AI company'
       const problems = [
-        !key.ok && `the AI company turned it down (${key.detail || 'no reason given'})`,
+        !key.ok && `${upstream} turned it down (${key.detail || 'no reason given'})`,
         sandbox &&
           !sandbox.ok &&
           `the chat sandbox isn't working (${sandbox.detail || 'no reason given'})`,
@@ -217,8 +226,8 @@ export function serverConfigApi(api: ApiClient) {
         return {
           ok: true,
           text: sandbox
-            ? 'Chat can reach the AI company and its sandbox.'
-            : 'Chat can reach the AI company.',
+            ? `Chat can reach ${upstream} and its sandbox.`
+            : `Chat can reach ${upstream}.`,
         }
       return { ok: false, text: `Chat won't work yet: ${problems.join('; ')}.` }
     },

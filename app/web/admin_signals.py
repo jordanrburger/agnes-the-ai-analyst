@@ -525,6 +525,26 @@ def _resolve_sync_failures() -> Optional[Signal]:
     )
 
 
+def _resolve_semantic_drafter_unreadable() -> Optional[Signal]:
+    from app.switches import switch_value
+
+    if not switch_value("semantic_drafter_access"):
+        return None
+    from src.semantic_drafter_access import unreadable_uncovered_tables
+
+    tables = unreadable_uncovered_tables()
+    if not tables:
+        return None
+    return Signal(
+        count=len(tables),
+        href="/admin/semantic-layer?tab=health",
+        blurb=(
+            f"{_plural(len(tables), 'table is', 'tables are')} skipped by the semantic auto-draft sweep — "
+            "its drafter cannot read them."
+        ),
+    )
+
+
 def _resolve_marketplace_sync() -> Optional[Signal]:
     from src.repositories import marketplace_registry_repo
 
@@ -832,6 +852,13 @@ ADMIN_SIGNALS: list[SignalSpec] = [
         zone=ZONE_NEEDS_FIXING,
         severity="error",
         resolve=_resolve_sync_failures,
+    ),
+    SignalSpec(
+        key="semantic_drafter_unreadable",
+        title="Tables the auto-draft sweep cannot read",
+        zone=ZONE_NEEDS_FIXING,
+        severity="warn",
+        resolve=_resolve_semantic_drafter_unreadable,
     ),
     SignalSpec(
         key="marketplace_sync",

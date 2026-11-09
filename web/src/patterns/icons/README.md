@@ -7,7 +7,6 @@ One set for navigation and the things people work with (agents, data, files, ski
 | Where                | How                                                                                                                                                         |
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | React                | `<AgnesIcon name="library" size={20} />`, `active` for the current destination. Item kinds keep using `KindTile` and `KindGlyph`, which draw from this set. |
-| Server templates     | `{% import "macros/_agnes_icon.html" as agnes %}` then `{{ agnes.icon('library', 20, 'my-class', active=true) }}`                                           |
 | Client-rendered rows | `window.AgnesIconSvg['library']` (an SVG string; loaded on every page with `kind_glyph.js`)                                                                 |
 
 Controls that are not things (close, chevrons, more, filter, sort, copy) stay the design system's own icons.
@@ -23,7 +22,7 @@ Controls that are not things (close, chevrons, more, filter, sort, copy) stay th
 ## Add or change an icon
 
 1. Edit `agnes-icons.json` (`line`, optional `body`, optional `dots` as `[cx, cy, r]`).
-2. Run `python scripts/agnes_icons.py` to regenerate the template macro and the script copy.
-3. Use it through one of the three entry points above, never as an inline SVG.
+2. Run `python scripts/agnes_icons.py` to regenerate the script copy.
+3. Use it through one of the two entry points above, never as an inline SVG.
 
-`tests/test_agnes_icons.py` fails when the generated copies are stale or a template names an icon that is not in the set, and `KindGlyph.test.tsx` checks that React and the server pages draw the same thing.
+`tests/test_agnes_icons.py` fails when the generated copy is stale or `kind_glyph.js` names an icon that is not in the set, and `KindGlyph.test.tsx` checks that React and `kind_glyph.js` draw the same thing.

@@ -1,0 +1,150 @@
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+import yaml
+
+from scripts.eval.company_build import BuildRequest, _collection_files, build_company
+from scripts.eval.extraction_score import score_extraction
+from scripts.eval.lock import load_lock, write_lock
+from scripts.eval.wide_company.check import WideCompanyProblem, run_checks
+from scripts.eval.wide_company.generate import write_fixture
+
+COMMITTED_LOCK = Path(__file__).parent / "fixtures" / "eval" / "outfitters_wide" / "protocol.lock"
+
+
+@pytest.fixture(scope="module")
+def fixture_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    out = tmp_path_factory.mktemp("wide")
+    write_fixture(out)
+    return out
+
+
+def test_generator_rebuilds_the_committed_hashes_and_passes_its_check(fixture_dir: Path) -> None:
+    built = load_lock(fixture_dir / "protocol.lock")
+    committed = load_lock(COMMITTED_LOCK)
+    assert built.raw["files"] == committed.raw["files"]
+    report = run_checks(built)
+    assert report["documents"] == 5000
+    assert report["cases_by_tier"] == {"narrow": 10, "medium": 15, "wide": 15}
+
+
+def test_check_fails_when_a_source_document_stops_stating_a_fact(fixture_dir: Path) -> None:
+    document = fixture_dir / "generated" / "documents"
+    target = next(p for p in sorted(document.iterdir()) if p.name.startswith("spec-sheet-"))
+    original = target.read_text(encoding="utf-8")
+    target.write_text(re.sub(r"(?m)^\| .* \| .* \|$", "| removed | removed |", original), encoding="utf-8")
+    lock_path = fixture_dir / "protocol.lock"
+    spec = yaml.safe_load(lock_path.read_text())
+    try:
+        with pytest.raises(WideCompanyProblem, match="does not state"):
+            run_checks(write_lock(spec, fixture_dir / "tampered.lock"))
+    finally:
+        target.write_text(original, encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("relative", "pattern", "replacement", "message"),
+    [
+        ("cases.yaml", r"question: .*", "question: How many tents are there?", "its parameters ask"),
+        ("generated/facts.jsonl", r'"value": \d+', '"value": 987654321', "the truth tables say"),
+    ],
+)
+def test_check_fails_when_a_pinned_row_disagrees_with_the_truth_tables(
+    fixture_dir: Path, relative: str, pattern: str, replacement: str, message: str
+) -> None:
+    target = fixture_dir / relative
+    original = target.read_text(encoding="utf-8")
+    target.write_text(re.sub(pattern, replacement, original, count=1), encoding="utf-8")
+    spec = yaml.safe_load((fixture_dir / "protocol.lock").read_text())
+    try:
+        with pytest.raises(WideCompanyProblem, match=message):
+            run_checks(write_lock(spec, fixture_dir / "tampered.lock"))
+    finally:
+        target.write_text(original, encoding="utf-8")
+
+
+def test_plan_only_reports_a_plan_over_the_cap(fixture_dir: Path) -> None:
+    request = BuildRequest(
+        lock=fixture_dir / "protocol.lock",
+        max_usd=0,
+        provider="anthropic",
+        plan_only=True,
+        base_url="http://127.0.0.1:9",
+    )
+    plan = build_company(request, log=lambda _: None)
+    assert plan["over_cap"] is True
+    assert plan["ontology_input_documents"] < 250
+
+
+def test_collection_files_reads_every_page() -> None:
+    rows = [{"filename": f"{i}.md"} for i in range(450)]
+
+    def call(_method: str, _path: str, *, params: dict[str, Any]) -> dict[str, Any]:
+        page = rows[params["offset"] : params["offset"] + min(params["limit"], 200)]
+        return {"files": page, "total": len(rows)}
+
+    assert _collection_files(SimpleNamespace(call=call), "c") == rows  # type: ignore[arg-type]
+
+
+COST_FACT = {
+    "id": "yearly_cost/a",
+    "relation": "yearly_cost",
+    "subject": "supplier:ash-textiles",
+    "subject_name": "Ash Textiles Ltd",
+    "subject_aliases": ["Ash Textiles Ltd", "Ash Textiles", "Ash Textiles Limited"],
+    "object": "value:1234500",
+    "object_name": "$1,234,500",
+    "value": 1234500,
+    "value_forms": ["$1,234,500", "USD 1,234,500", "$1.2345M"],
+    "doc": "d1",
+    "docs": ["d1", "d2"],
+    "period": "2023",
+}
+
+
+def _node(node_id: str, value: str, quote: str = "") -> dict[str, Any]:
+    return {"id": node_id, "type": "t", "attrs": {"cost": value}, "evidence": [{"quote": quote}]}
+
+
+@pytest.mark.parametrize(
+    ("row", "found"),
+    [
+        ({"doc_id": "d2", "nodes": [_node("supplier:ash-textiles-limited", "USD 1.2345 million")]}, True),
+        ({"doc_id": "d1", "nodes": [_node("supplier:ash-textiles", "1234500")]}, True),
+        (
+            {
+                "doc_id": "d1",
+                "edges": [
+                    {"src": "supplier:ash-textiles", "type": "supplies", "dst": "m:x", "attrs": {"cost": "$1234.5k"}}
+                ],
+            },
+            True,
+        ),
+        ({"doc_id": "d1", "nodes": [_node("contract:c1", "$1,234,500", "Ash Textiles charges $1,234,500")]}, True),
+        ({"doc_id": "d1", "nodes": [_node("supplier:ash-textiles", "$11,234,500")]}, False),
+        ({"doc_id": "d1", "nodes": [_node("supplier:other", "$1,234,500", "Other charges $1,234,500")]}, False),
+        ({"doc_id": "d3", "nodes": [_node("supplier:ash-textiles", "$1,234,500")]}, False),
+        (
+            {
+                "doc_id": "d1",
+                "nodes": [
+                    {
+                        "id": "contract:c1",
+                        "type": "contract",
+                        "attrs": {"name": "Ash Textiles Ltd", "cost": "$1,234,500"},
+                        "evidence": [{"quote": "Birch Mills charges $1,234,500"}],
+                    }
+                ],
+            },
+            False,
+        ),
+        ({"doc_id": "d1", "nodes": [_node("contract:c1", "$1,234,500", "Flash Textiles charges $1,234,500")]}, False),
+    ],
+)
+def test_scorer_reads_this_fixtures_facts(row: dict[str, Any], found: bool) -> None:
+    assert score_extraction([COST_FACT], [row])["facts_found"] == int(found)

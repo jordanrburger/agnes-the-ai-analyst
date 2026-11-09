@@ -2691,7 +2691,9 @@ def run() -> None:
     import os
 
     from cli import maintenance
+    from cli.mcp import parent_watchdog
 
+    parent_watchdog.start()
     maintenance.disable_wait()
     builtin_tool_names = list(_registered_tools())
     try:

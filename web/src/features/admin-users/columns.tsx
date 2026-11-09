@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Avatar, Badge, Switch } from '@keboola/design'
 import {
   StatusMark,
@@ -25,7 +26,7 @@ function chipColor(group: GroupBrief, nextLook: boolean): BadgeColor {
 function Person({ user }: { user: AdminUser }) {
   const named = user.name && user.name !== user.email
   return (
-    <a className="tw:flex tw:items-center tw:gap-2" href={`/admin/users/${user.id}`}>
+    <AppLink className="tw:flex tw:items-center tw:gap-2" href={`/admin/users/${user.id}`}>
       <span aria-hidden="true">
         <Avatar user={{ name: user.name ?? undefined, email: user.email }} size={32} />
       </span>
@@ -34,7 +35,7 @@ function Person({ user }: { user: AdminUser }) {
         {named && ' '}
         {named && <small className="tw:text-muted-foreground">{user.email}</small>}
       </span>
-    </a>
+    </AppLink>
   )
 }
 
@@ -68,9 +69,9 @@ function DataAccess({ user }: { user: AdminUser }) {
   }
   if (user.active === false) return <span className="tw:text-muted-foreground">—</span>
   return (
-    <a href="/admin/access">
+    <AppLink href="/admin/access">
       <StatusMark tone="needs-you" label="No data access" />
-    </a>
+    </AppLink>
   )
 }
 

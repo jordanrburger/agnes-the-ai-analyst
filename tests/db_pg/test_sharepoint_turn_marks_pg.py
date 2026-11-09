@@ -225,3 +225,43 @@ def test_a_linked_turn_takes_the_users_workspace_memory_and_stays_known(world):
 
     assert turn_marks.turn_record_known("t-linked")
     assert dependencies.file_rows(SubjectKind.CHAT_TURN, ["t-linked"]) == [("f_sp", world["sha"])]
+
+
+@pytest.mark.parametrize(
+    ("agent_state", "caller_is_owner", "linked"),
+    [
+        pytest.param("passthrough", True, True, id="passthrough-owner"),
+        pytest.param("narrowed", True, False, id="narrowed-owner"),
+        pytest.param("revoked", True, False, id="revoked-agent"),
+        pytest.param("missing", True, False, id="missing-agent"),
+        pytest.param("passthrough", False, False, id="other-caller"),
+    ],
+)
+def test_failed_user_memory_delivery_reaches_only_open_linked_turns(world, agent_state, caller_is_owner, linked):
+    from app.chat.types import Surface
+    from src.repositories import agents_repo, chat_session_repo
+
+    _seed_uploader("reader1")
+    caller_email = "reader1@test.com"
+    if not caller_is_owner:
+        _seed_uploader("reader2")
+        caller_email = "reader2@test.com"
+    agent_id = "memory-link-agent"
+    if agent_state != "missing":
+        agents_repo().create(
+            id=agent_id,
+            owner_user_id="reader1",
+            name="Memory link",
+            slug="memory-link",
+            memory_mode="none" if agent_state == "narrowed" else "all",
+        )
+        if agent_state == "revoked":
+            agents_repo().soft_delete(agent_id)
+    session = chat_session_repo().create_session(user_email=caller_email, surface=Surface.API, agent_id=agent_id)
+    _open_turn(session.id, "t-user-memory")
+    assert turn_marks.turn_record_known("t-user-memory")
+
+    turn_record.record_user_delivery_failed(caller_email)
+
+    assert turn_marks.turn_record_known("t-user-memory") is not linked
+    assert _kinds("t-user-memory") == (["unknown"] if linked else ["none"])

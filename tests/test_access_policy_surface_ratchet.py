@@ -303,6 +303,7 @@ COVERED: frozenset[str] = frozenset(
         # under its own registry name, no `policied_from_sql` wrap needed.
         "app/api/attachments.py::download_attachment",
         "app/api/attachments.py::_row_visible_under_access_policy",
+        "src/organisation_list.py::list_rows",
     }
 )
 
@@ -313,10 +314,31 @@ COVERED: frozenset[str] = frozenset(
 # ---------------------------------------------------------------------------
 
 EXEMPT_WITH_REASON: dict[str, str] = {
+    "app/api/knowledge_topics.py::_definitions": (
+        "asks only which tables a caller may read, to decide which metric definitions Brain shows them; it reads no "
+        "row, column or value, and returns definition names and synonyms only"
+    ),
+    "app/services/home_metric_numbers.py::_allowed": (
+        "asks only which tables a caller may read, to decide which metrics the Home dialog offers; it reads no row, "
+        "column or value, and the metric's value is read through run_catalog_query, which applies the policies"
+    ),
+    "app/api/semantic_models.py::semantic_auto_draft_sweep": (
+        "asks only whether the semantic-drafter identity may read each uncovered table, to skip the ones it cannot; "
+        "it reads no row, column or value, and the drafting session it starts queries through the policied paths"
+    ),
+    "src/semantic_drafter_access.py::drafter_access": (
+        "asks only whether the semantic-drafter identity may read each uncovered table, to list the ones it cannot "
+        "for admins; it returns table ids and package names and reads no row, column or value"
+    ),
     "src/source_anchors.py::_table_reader": (
         "turns the caller's accessible table ids into the table anchors whose graph claims they may use; it returns "
         "table ids only and reads no row, column or value. A table anchor says only 'may read this table': table "
         "rows stay out of the graph, so a row filter or column mask has nothing to apply to"
+    ),
+    "src/organisation_list.py::may_read_table": (
+        "answers one yes or no for the whole Entity List: whether the caller may read the list table. Its callers "
+        "refuse a table that carries an access policy or is internal first, so no row filter or column mask is ever "
+        "bypassed; it returns no row, column or value"
     ),
     "src/source_anchors.py::_metric_reader": (
         "mirrors the metric API's rule from the caller's accessible table ids and each metric's declared table names: "

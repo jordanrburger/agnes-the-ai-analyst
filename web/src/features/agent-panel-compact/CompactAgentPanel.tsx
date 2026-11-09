@@ -1,0 +1,135 @@
+import { Button } from '@keboola/design'
+import { useQuery } from '@tanstack/react-query'
+import { SidePanel, StateView } from '../../patterns'
+import type { HandoffsApi } from '../agent-handoffs/api'
+import type { ScheduleRow } from '../agent-schedules/types'
+import type { AgentsListApi } from '../agents-list/api'
+import {
+  agentDisplayName,
+  builderHref,
+  isRecipient,
+  type AgentIndexRow,
+} from '../agents-list/model'
+import type { PanelConversation, PanelFileAction } from '../agent-conversation/model'
+import { RunDetail } from '../agent-conversation/RunDetail'
+import { AboutCard } from './AboutCard'
+import { ActivityCard } from './ActivityCard'
+import type { CompactPanelApi } from './api'
+import { BudgetCard } from './BudgetCard'
+import { InProgressCard } from './InProgressCard'
+import { OutputsCard } from './OutputsCard'
+import { ScheduleCard } from './ScheduleCard'
+import { WorksWithCard } from './WorksWithCard'
+
+export function CompactAgentPanel({
+  agent,
+  brand,
+  schedules,
+  client,
+  panelApi,
+  handoffs,
+  sessionId,
+  conversation,
+  open,
+  placement,
+  onClose,
+  detailRunId,
+  onDetailRun,
+}: {
+  agent: AgentIndexRow
+  brand: string
+  schedules: ScheduleRow[]
+  client: AgentsListApi
+  panelApi: CompactPanelApi
+  handoffs?: HandoffsApi
+  sessionId: string | null
+  conversation?: PanelConversation & { act: (request: PanelFileAction) => void }
+  open: boolean
+  placement: 'docked' | 'overlay'
+  onClose: () => void
+  detailRunId: string | null
+  onDetailRun: (id: string | null) => void
+}) {
+  const slug = agent.slug ?? ''
+  const owner = agent.ownership.owner_name || 'its owner'
+  const recipient = isRecipient(agent)
+  const detail = useQuery({
+    queryKey: ['conversation-run', slug, detailRunId],
+    queryFn: () => client.run(slug, detailRunId ?? ''),
+    enabled: Boolean(slug) && Boolean(detailRunId),
+    retry: false,
+  })
+  const canManage = !recipient && agent.editable && !agent.is_default
+  return (
+    <SidePanel
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose()
+      }}
+      docked={placement === 'docked'}
+      title={agentDisplayName(agent, brand)}
+      closeLabel="Hide panel"
+    >
+      {detailRunId ? (
+        detail.data ? (
+          <RunDetail
+            run={detail.data}
+            schedule={schedules.find((s) => s.id === detail.data.trigger_ref)}
+            owner={owner}
+            slug={slug}
+            client={client}
+            onBack={() => onDetailRun(null)}
+            onRunAgain={null}
+          />
+        ) : (
+          <StateView
+            state={detail.isError ? 'failed' : 'loading'}
+            message={detail.isError ? 'That run could not be loaded.' : 'Loading run…'}
+            action={
+              detail.isError ? (
+                <div className="agent-panel-compact__actions">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="small"
+                    onClick={() => onDetailRun(null)}
+                  >
+                    Back
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="small"
+                    onClick={() => void detail.refetch()}
+                  >
+                    Try again
+                  </Button>
+                </div>
+              ) : undefined
+            }
+          />
+        )
+      ) : (
+        <div className="agent-panel-compact">
+          <AboutCard agent={agent} api={panelApi} />
+          <WorksWithCard agent={agent} client={client} />
+          <ActivityCard
+            agent={agent}
+            client={client}
+            schedules={schedules}
+            onDetail={onDetailRun}
+          />
+          {handoffs ? <InProgressCard api={handoffs} agentId={agent.id} /> : null}
+          <OutputsCard agent={agent} sessionId={sessionId} conversation={conversation} />
+          {recipient ? null : (
+            <ScheduleCard
+              schedules={schedules}
+              manageHref={canManage ? `${builderHref(agent)}&section=schedules` : undefined}
+            />
+          )}
+          <BudgetCard api={panelApi} agentId={agent.id} />
+        </div>
+      )}
+    </SidePanel>
+  )
+}

@@ -1833,7 +1833,7 @@ class TestRuns:
         simulate the interrupt, and the command must exit 0, not crash."""
         with (
             patch("cli.commands.admin_sharepoint.api_get", return_value=_resp(200, _FLEET_BODY)) as mock_get,
-            patch("cli.commands.admin_sharepoint.time.sleep", side_effect=[None, KeyboardInterrupt()]),
+            patch("cli.commands.admin_sharepoint.time", sleep=MagicMock(side_effect=[None, KeyboardInterrupt()])),
         ):
             result = runner.invoke(app, ["admin", "sharepoint", "runs", "--watch"])
         assert result.exit_code == 0, result.output

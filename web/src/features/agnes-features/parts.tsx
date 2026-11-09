@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Badge } from '@keboola/design'
 import type { ComponentProps } from 'react'
 import { Timestamp } from '../../patterns'
@@ -59,7 +60,7 @@ export function EntryDetail({ entry }: { entry: FeatureNewsEntry }) {
       {entry.action && (
         <p className="tw:text-sm tw:font-semibold">Action needed: {plainText(entry.action)}</p>
       )}
-      <a href={entry.href}>Read more</a>
+      <AppLink href={entry.href}>Read more</AppLink>
     </div>
   )
 }

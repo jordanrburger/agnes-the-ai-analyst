@@ -7,9 +7,10 @@ import {
   XIcon,
 } from '@keboola/design/icons'
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
+import { AppLink } from './AppLink'
 
 export type NoteAction =
-  | { label: string; href: string; target?: string; onClick?: never }
+  | { label: string; href: string; target?: string; external?: boolean; onClick?: never }
   | { label: string; onClick: () => void; href?: never }
 
 export interface NoteItem {
@@ -68,9 +69,15 @@ function FixButton({ action }: { action: NoteAction }) {
     </Button>
   ) : (
     <Button variant="outline" size="small" className="note__fix" asChild>
-      <a href={action.href} target={action.target}>
-        {action.label}
-      </a>
+      {action.external ? (
+        <AppLink href={action.href} external>
+          {action.label}
+        </AppLink>
+      ) : (
+        <a href={action.href} target={action.target}>
+          {action.label}
+        </a>
+      )}
     </Button>
   )
 }

@@ -123,7 +123,9 @@ const membershipColumns: Column<Membership>[] = [
   {
     id: 'group',
     header: 'Group',
-    cell: (m) => <a href={accessHref(m.group_id)}>{m.group_display_name || m.group_name}</a>,
+    cell: (m) => (
+      <AppLink href={accessHref(m.group_id)}>{m.group_display_name || m.group_name}</AppLink>
+    ),
   },
   {
     id: 'how',
@@ -270,7 +272,7 @@ const shareColumns: Column<UserShareItem>[] = [
         <Badge variant="pill" color="gray-inverse">
           {item.kind}
         </Badge>{' '}
-        {item.href ? <a href={item.href}>{item.name}</a> : item.name}
+        {item.href ? <AppLink href={item.href}>{item.name}</AppLink> : item.name}
       </>
     ),
   },
@@ -283,9 +285,9 @@ const shareColumns: Column<UserShareItem>[] = [
         .filter((grant) => grant.group_id)
         .map((grant) => (
           <div key={grant.group_id}>
-            <a
+            <AppLink
               href={accessHref(grant.group_id as string)}
-            >{`${grant.group ?? 'Group'} on Access →`}</a>
+            >{`${grant.group ?? 'Group'} on Access →`}</AppLink>
           </div>
         )),
   },
@@ -308,7 +310,7 @@ function SharesBody({ shares }: { shares: Loaded<UserShares> }) {
     <>
       <p>
         What this person owns, and which groups can use it. Change a share on{' '}
-        <a href="/admin/access">Access</a>.
+        <AppLink href="/admin/access">Access</AppLink>.
       </p>
       <IndexBody
         columns={shareColumns}
@@ -366,7 +368,7 @@ const accessColumns: Column<EffectiveAccessItem>[] = [
     cell: (item) => {
       const label = item.name || item.resource_id
       if (item.unresolved) return <em>{`${label} (no longer exists)`}</em>
-      return item.href ? <a href={item.href}>{label}</a> : label
+      return item.href ? <AppLink href={item.href}>{label}</AppLink> : label
     },
   },
   {
@@ -376,7 +378,9 @@ const accessColumns: Column<EffectiveAccessItem>[] = [
       viaGroups(item).map((via, index) => (
         <span key={via.group_id}>
           {index > 0 && ', '}
-          <a href={accessHref(via.kind === 'scope' ? undefined : via.group_id)}>{via.group_name}</a>
+          <AppLink href={accessHref(via.kind === 'scope' ? undefined : via.group_id)}>
+            {via.group_name}
+          </AppLink>
         </span>
       )),
   },
@@ -767,9 +771,9 @@ export function userSections(inputs: SectionInputs): DetailSection[] {
       collapsible: 'closed',
       actions: hasSessions ? (
         <Button variant="secondary" size="small" asChild>
-          <a href={`/api/admin/users/${encodeURIComponent(user.id)}/sessions/download-all`}>
+          <AppLink href={`/api/admin/users/${encodeURIComponent(user.id)}/sessions/download-all`}>
             Download all (.zip)
-          </a>
+          </AppLink>
         </Button>
       ) : undefined,
       body: <SessionsBody userId={user.id} brand={brand} {...inputs.sessions} />,

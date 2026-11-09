@@ -382,7 +382,7 @@ least opened when a new one arrives, and drops pages not opened for a year. Each
 per 15 minutes on its own, so the pages' opens can add up to more than the app's opens. Opens before the switch was
 turned on are not counted per page.
 
-When your administrator has turned on **Show app usage in the Activity center**,
+When your administrator has turned on **Count opens of artifacts and apps**,
 they see opens, different people and last opened for every app on the Apps page
 of the Activity center, for the window chosen at the top of it. They can search
 that page, filter it by owner or by opened and not opened, and order it. It shows

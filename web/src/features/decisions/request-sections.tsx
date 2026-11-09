@@ -1,21 +1,6 @@
 import { AppLink, FactList, Note, Timestamp, type Fact } from '../../patterns'
 import { decisionPath } from './types'
-import type { DecisionRequest } from './requests'
-
-const ORIGIN: Record<string, string> = {
-  open_question: 'An open knowledge question',
-  decision_review: 'A review of an existing decision',
-  memory_conflict: 'A conflict in corporate memory',
-  person: 'Asked by a person',
-  agent: 'Drafted by an agent',
-}
-
-const VIA: Record<string, string> = {
-  web: 'web',
-  cli: 'command line',
-  mcp: 'AI connector',
-  chat: 'web chat',
-}
+import { askedByText, type DecisionRequest } from './requests'
 
 export function RequestNotes({ row }: { row: DecisionRequest }) {
   if (row.status === 'draft') {
@@ -37,7 +22,7 @@ export function RequestNotes({ row }: { row: DecisionRequest }) {
   if (row.status === 'open' && row.unowned) {
     return (
       <Note tone="neutral">
-        Nobody holds decision rights for this request’s domain, so the admins decide it.
+        Nobody holds decision rights for this request’s area, so the admins decide it.
       </Note>
     )
   }
@@ -62,18 +47,13 @@ export function QuestionSection({ row }: { row: DecisionRequest }) {
   )
 }
 
-function requestFacts(row: DecisionRequest, domainName: string | null): Fact[] {
+function requestFacts(row: DecisionRequest, viewerId: string | null): Fact[] {
   const facts: Fact[] = [
-    { label: 'Asked', value: <Timestamp value={row.requested_at} /> },
     {
-      label: 'From',
-      value: `${ORIGIN[row.origin] ?? row.origin}, through ${VIA[row.requested_via] ?? row.requested_via}`,
+      label: 'Asked by',
+      value: askedByText(row.requested_by_name, row.votes, viewerId === row.requested_by),
     },
-    { label: 'Asking', value: String(row.votes) },
-    {
-      label: 'Domain',
-      value: domainName ?? (row.domain_id ? 'A domain you cannot see' : 'None (admins decide)'),
-    },
+    { label: 'Asked', value: <Timestamp value={row.requested_at} mode="absolute" dateOnly /> },
   ]
   if (row.decision) {
     facts.push({
@@ -81,13 +61,17 @@ function requestFacts(row: DecisionRequest, domainName: string | null): Fact[] {
       value: <AppLink href={decisionPath(row.decision.id)}>{row.decision.title}</AppLink>,
     })
   }
-  if (row.decided_at) facts.push({ label: 'Closed', value: <Timestamp value={row.decided_at} /> })
+  if (row.decided_at)
+    facts.push({
+      label: 'Closed',
+      value: <Timestamp value={row.decided_at} mode="absolute" dateOnly />,
+    })
   if (row.closed_at) {
     facts.push({
       label: row.status === 'declined' ? 'Declined' : 'Withdrawn',
       value: (
         <>
-          <Timestamp value={row.closed_at} />
+          <Timestamp value={row.closed_at} mode="absolute" dateOnly />
           {row.close_note && ` — ${row.close_note}`}
         </>
       ),
@@ -98,10 +82,10 @@ function requestFacts(row: DecisionRequest, domainName: string | null): Fact[] {
 
 export function RequestFacts({
   row,
-  domainName,
+  viewerId = null,
 }: {
   row: DecisionRequest
-  domainName: string | null
+  viewerId?: string | null
 }) {
-  return <FactList facts={requestFacts(row, domainName)} />
+  return <FactList facts={requestFacts(row, viewerId)} layout="properties" />
 }

@@ -140,3 +140,38 @@ export const Dark: Story = {
   },
   render: () => <AgentsHead width={440} />,
 }
+
+function CollapsibleSearchHead() {
+  const [term, setTerm] = useState('')
+  return (
+    <div style={{ width: 280 }}>
+      <ListPaneHeader
+        title="Agents"
+        actions={
+          <Button type="button" variant="invisible" size="icon-sm" aria-label="New agent">
+            <PlusIcon aria-hidden size={16} />
+          </Button>
+        }
+        search={{
+          label: 'Search agents',
+          placeholder: 'Search agents…',
+          value: term,
+          onChange: setTerm,
+          collapsible: true,
+        }}
+      />
+    </div>
+  )
+}
+
+export const CollapsibleSearch: Story = {
+  parameters: {
+    docs: {
+      description: {
+        story:
+          '`search.collapsible`: a magnifier among the icon actions instead of a standing field. A click opens the field and focuses it; Esc clears it, a second Esc or leaving it empty folds it back and returns focus to the magnifier. A field that holds text stays open. The simple Agents list uses it.',
+      },
+    },
+  },
+  render: () => <CollapsibleSearchHead />,
+}

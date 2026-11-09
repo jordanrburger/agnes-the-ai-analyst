@@ -558,8 +558,15 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "created_at": "When it was filed.",
             "updated_at": "Last change of any field.",
             "last_activity_at": "Last comment or status change — the column to sort by for 'what is new'.",
-            "resolved_at": "When an admin resolved it.",
-            "resolved_by": "Admin who resolved it.",
+            "resolved_at": "When it was resolved, on this instance or on the support tracker.",
+            "resolved_by": (
+                "Who resolved it on this instance. NULL when the support tracker resolved it: see external_resolved_by."
+            ),
+            "external_resolved_by": (
+                "Who resolved it on the support tracker, as the tracker names them: a person's name, "
+                "or 'Automation' for a tracker automation. NULL when the report is not resolved there "
+                "or the tracker did not say."
+            ),
             "resolution_note": "What the admin wrote when resolving.",
             "webhook_delivered_at": "When the operator webhook accepted the summary; NULL means not configured or delivery failed.",
         },
@@ -911,6 +918,25 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "failed_calls": "Of those, calls that did not succeed.",
             "unpriced_calls": "Of those, calls the ledger could not price, so `cost_usd` is a lower bound when above 0.",
             "cost_usd": "Summed USD cost of the turn's calls.",
+        },
+    ),
+    _ops_table(
+        "turn_outcomes_daily",
+        "Ops: chat turns per day by how they ended",
+        "One row per UTC day of the last 90 days and outcome of a chat turn, with the turns, how many of them "
+        "had a failed LLM call, and what their calls cost in total, retries included. Totals do not depend on the "
+        "window of `turn_outcomes_recent`. Turns of a conversation marked private are left out, as are calls made "
+        "for a person's own memory. No account, prompt or answer.",
+        {
+            "day": "UTC day the turn was reserved.",
+            "outcome": "How the turn ended, as recorded: completed, failed, interrupted or not_answered; `n/a` while it is open.",
+            "outcome_reason": "Why, from the recorded reason; `other` replaces any value that is not a short label.",
+            "turns": "Turns with this day and outcome.",
+            "turns_with_failed_calls": "Of those, turns in which at least one LLM call did not succeed. A completed turn here recovered.",
+            "calls": "LLM calls attributed to those turns, failures included.",
+            "failed_calls": "Of those, calls that did not succeed.",
+            "unpriced_calls": "Of those, calls the ledger could not price, so `cost_usd` is a lower bound when above 0.",
+            "cost_usd": "Summed USD cost of those turns' calls.",
         },
     ),
     _ops_table(

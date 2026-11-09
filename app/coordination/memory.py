@@ -90,6 +90,25 @@ class MemoryCoordinationBackend(CoordinationBackend):
             self._kv[key] = (str(new_value), expiry)  # TTL untouched
             return new_value
 
+    def permit_add(self, key: str, *, ttl_s: int) -> int:
+        with self._lock:
+            entry = self._kv.get(key)
+            held = int(entry[0]) if entry is not None and entry[1] > self._now() else 0
+            self._kv[key] = (str(held + 1), self._now() + ttl_s)
+            return held + 1
+
+    def permit_take(self, key: str) -> bool:
+        with self._lock:
+            entry = self._kv.get(key)
+            if entry is None or entry[1] <= self._now() or int(entry[0]) <= 0:
+                return False
+            left = int(entry[0]) - 1
+            if left:
+                self._kv[key] = (str(left), entry[1])
+            else:
+                del self._kv[key]
+            return True
+
     def incr_existing(self, key: str, *, amount: int) -> Optional[int]:
         with self._lock:
             entry = self._kv.get(key)

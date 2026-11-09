@@ -1,3 +1,4 @@
+import { AppLink } from '../../../patterns/AppLink'
 import { Button } from '@keboola/design'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useMemo, useState } from 'react'
@@ -59,7 +60,7 @@ function countLabel(total: number): string {
 function CreationNote() {
   return (
     <p role="note" aria-label="Where mandates come from" className="tw:text-muted-foreground">
-      People give their agents Spending Mandates on <a href="/agents">Agents</a> or with{' '}
+      People give their agents Spending Mandates on <AppLink href="/agents">Agents</AppLink> or with{' '}
       <code>agnes wallet mandate create</code>. Here you can see and revoke them.
     </p>
   )

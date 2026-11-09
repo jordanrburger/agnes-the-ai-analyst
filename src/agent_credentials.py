@@ -63,6 +63,41 @@ def validate_allowed_repos(value: Any) -> list[str]:
     return out
 
 
+GITHUB_APP_CONFIG_KEY = "github_app"
+
+_GITHUB_APP_ID_RE = re.compile(r"^(?:[1-9][0-9]{0,11}|Iv[0-9A-Za-z._-]{1,40})$")
+_INSTALLATION_ID_MAX = 10**15
+
+
+def validate_github_app(value: Any, private_key: str) -> dict[str, Any]:
+    if not isinstance(value, dict) or set(value) != {"app_id", "installation_id"}:
+        raise ValueError("github_app must be an object with exactly app_id and installation_id")
+    app_id = value["app_id"]
+    if isinstance(app_id, int) and not isinstance(app_id, bool):
+        app_id = str(app_id)
+    if not isinstance(app_id, str) or not _GITHUB_APP_ID_RE.match(app_id):
+        raise ValueError("github_app.app_id must be the App's numeric ID or its client ID")
+    installation_id = value["installation_id"]
+    if isinstance(installation_id, str) and installation_id.isdigit():
+        installation_id = int(installation_id)
+    if (
+        not isinstance(installation_id, int)
+        or isinstance(installation_id, bool)
+        or not 0 < installation_id < _INSTALLATION_ID_MAX
+    ):
+        raise ValueError("github_app.installation_id must be a positive integer")
+    from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
+    from cryptography.hazmat.primitives.serialization import load_pem_private_key
+
+    try:
+        key = load_pem_private_key(private_key.encode(), password=None)
+    except (ValueError, TypeError) as exc:
+        raise ValueError("the value must be the App's unencrypted PEM private key") from exc
+    if isinstance(key, RSAPrivateKey):
+        return {"app_id": app_id, "installation_id": installation_id}
+    raise ValueError("the value must be the App's RSA private key")
+
+
 class AgentCredentialUnavailable(Exception):
     """The agent holds — or may hold — its own credential for an MCP source,
     but it could not be read (undecryptable, bound to another row, or the

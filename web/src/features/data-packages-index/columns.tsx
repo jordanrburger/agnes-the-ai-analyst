@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import type { ReactNode } from 'react'
 import {
   KindGlyph,
@@ -23,7 +24,7 @@ function NameCell({
   description: string
 }) {
   return (
-    <a className="adp-row__name" href={href}>
+    <AppLink className="adp-row__name" href={href}>
       <span className={`adp-row__glyph adp-row__glyph--${glyph}`} aria-hidden="true">
         <KindGlyph kind={glyph} />
       </span>
@@ -36,7 +37,7 @@ function NameCell({
           </>
         ) : null}
       </span>
-    </a>
+    </AppLink>
   )
 }
 
@@ -85,12 +86,12 @@ export const PACKAGE_COLUMNS: Column<OverviewPackage>[] = [
     // is shared, and the link is the fix.
     cell: (p) =>
       p.table_count === 0 ? (
-        <a
+        <AppLink
           href={`/admin/tables?assign_to=${encodeURIComponent(p.id)}`}
           title="This package carries no tables — nothing is delivered until it does"
         >
           <StatusMark tone="needs-you" label="None" />
-        </a>
+        </AppLink>
       ) : (
         <span className="adp-num">{p.table_count}</span>
       ),
@@ -126,13 +127,13 @@ export const PACKAGE_ACTIONS_COLUMN: ActionsColumn = {
 /** Edit goes to the builder — the same place "+ New package" goes. */
 export function packageRowActions(p: OverviewPackage): ReactNode {
   return (
-    <a
+    <AppLink
       className="btn btn-secondary btn-sm"
       href={`/admin/data-packages/${encodeURIComponent(p.id)}/edit?from=admin`}
       title="Edit name, description, category and tables"
     >
       Edit
-    </a>
+    </AppLink>
   )
 }
 
@@ -221,12 +222,12 @@ export const FLAT_COLUMNS: Column<FlatEntry>[] = [
     col: { width: '14%' },
     cell: (e) =>
       e.contents === 0 && e.package ? (
-        <a
+        <AppLink
           href={`/admin/tables?assign_to=${encodeURIComponent(e.package.id)}`}
           title="This package carries no tables — nothing is delivered until it does"
         >
           <StatusMark tone="needs-you" label="None" />
-        </a>
+        </AppLink>
       ) : e.contents === 0 ? (
         <StatusMark tone="needs-you" label="None" />
       ) : (

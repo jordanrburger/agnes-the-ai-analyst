@@ -1,22 +1,30 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
-from app.api.agent_runtime import refuse_paused_agent
+from app.api.agent_runtime import OWNER_CREDENTIAL_REQUIRED, refuse_paused_agent
 from app.auth.access import can_access, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.pat_resolver import agent_id_from_request
 from app.auth.session_principal import PRINCIPAL_TYPES
-from app.chat.agent_conversations import conversation_view, require_conversations_enabled, topics_enabled
+from app.chat.agent_conversations import (
+    conversation_view,
+    message_preview,
+    require_conversations_enabled,
+    topics_enabled,
+)
 from app.chat.manager import get_current_chat_manager
+from app.instance_config import get_simple_agents_list_enabled
 from app.resource_types import ResourceType
-from src.personal_agent.provisioning import personal_agent_ids
 from src.agent_runnable import runnable_agent_ids
+from src.personal_agent.provisioning import personal_agent_ids
 from src.repositories import agent_conversation_repo, agents_repo
+from src.repositories.agent_conversations_pg import MainSummary
 from src.request_memo import request_memo_scope
 from src.source_access import session_audience
 from src.voice.instructions import InstructionAccessDenied, InstructionsUnavailable
@@ -70,6 +78,9 @@ class RailConversationOut(BaseModel):
     read_seq: int
     unread: bool
     topics: list[RailTopicOut] = Field(default_factory=list)
+    last_message_preview: str | None = None
+    last_message_role: Literal["user", "assistant"] | None = None
+    last_inbound_at: datetime | None = None
 
 
 class EnsuredConversationOut(ConversationOut):
@@ -83,7 +94,7 @@ def _conversation_agent(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> tuple[dict, dict]:
     if isinstance(user, PRINCIPAL_TYPES):
-        raise HTTPException(status_code=403, detail={"code": "agent_runtime_requires_owner_credential"})
+        raise HTTPException(status_code=403, detail=OWNER_CREDENTIAL_REQUIRED)
     if agent_id_from_request(request) is not None:
         raise HTTPException(status_code=403, detail={"code": "agent_pat_not_allowed"})
     agent = agents_repo().get_runnable_by_slug(user["id"], agent_id)
@@ -100,7 +111,7 @@ def _conversation_caller(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
     if isinstance(user, PRINCIPAL_TYPES):
-        raise HTTPException(status_code=403, detail={"code": "agent_runtime_requires_owner_credential"})
+        raise HTTPException(status_code=403, detail=OWNER_CREDENTIAL_REQUIRED)
     if agent_id_from_request(request) is not None:
         raise HTTPException(status_code=403, detail={"code": "agent_pat_not_allowed"})
     if not can_access(user["id"], ResourceType.CHAT.value, "chat", conn):
@@ -132,6 +143,7 @@ def list_agent_conversations(user: dict = Depends(_conversation_caller)) -> list
     agents_by_id = agents.get_by_ids(sorted({s.agent_id for s, _ in main if s.agent_id}))
     runnable = runnable_agent_ids(user["id"], agents_by_id)
     personal_ids = personal_agent_ids(sorted(runnable))
+    summaries = repo.main_summaries_for_user(user["email"]) if get_simple_agents_list_enabled() else {}
     for session, unread in main:
         if session_audience.hidden_under_view_as(session, user):
             continue
@@ -152,9 +164,20 @@ def list_agent_conversations(user: dict = Depends(_conversation_caller)) -> list
                 "read_seq": session.thread_read_seq,
                 "unread": unread or any(topic["unread"] for topic in topics),
                 "topics": topics,
+                **_summary_fields(summaries.get(session.id)),
             }
         )
     return rows
+
+
+def _summary_fields(summary: MainSummary | None) -> dict:
+    if summary is None:
+        return {}
+    return {
+        "last_message_preview": message_preview(summary.last_text) if summary.last_text else None,
+        "last_message_role": summary.last_role if summary.last_text else None,
+        "last_inbound_at": summary.last_inbound_at,
+    }
 
 
 @router.get("/agents/{agent_id}/conversation", response_model=ConversationOut)
@@ -211,6 +234,24 @@ def mark_agent_conversation_read(
     if session is None:
         raise HTTPException(status_code=404, detail={"code": "conversation_not_found"})
     repo.mark_read(session.id, body.seq)
+    refreshed = repo.get_main(user["email"], agent["id"])
+    assert refreshed is not None
+    return conversation_view(refreshed)
+
+
+@router.post("/agents/{agent_id}/conversation/unread", response_model=ConversationOut)
+def mark_agent_conversation_unread(
+    resolved: tuple[dict, dict] = Depends(_conversation_agent),
+) -> dict:
+    """Mark the caller's conversation with this agent unread again, so the Agents list shows its unread dot until the caller opens it."""
+    if not get_simple_agents_list_enabled():
+        raise HTTPException(status_code=404, detail={"code": "not_found"})
+    user, agent = resolved
+    repo = agent_conversation_repo()
+    session = repo.get_main(user["email"], agent["id"])
+    if session is None:
+        raise HTTPException(status_code=404, detail={"code": "conversation_not_found"})
+    repo.mark_unread(session.id)
     refreshed = repo.get_main(user["email"], agent["id"])
     assert refreshed is not None
     return conversation_view(refreshed)

@@ -15,7 +15,7 @@ from src.artifacts.errors import InvalidContent
 
 ENTRY = "src/islands/space-map/main.tsx"
 STATIC = Path(__file__).resolve().parents[1] / "web" / "static"
-SAFE_ASSET = re.compile(r"assets/[A-Za-z0-9_.-]+\.(?:js|css|woff2|svg|png)$")
+SAFE_ASSET = re.compile(r"assets/[A-Za-z0-9_.-]+\.(?:js|css|woff2|woff|ttf|svg|png)$")
 
 
 def bundle() -> tuple[str, set[str]]:

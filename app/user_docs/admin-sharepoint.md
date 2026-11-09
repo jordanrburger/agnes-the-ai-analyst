@@ -195,6 +195,15 @@ them, while the browser pages still show an admin everything.
   UTC day once it has spent the amount you set, across every connection. Turn
   it on and set an amount: on with no amount caps nothing, and the source says
   so.
+- **Read long tables in parts** in Instance settings (off by default) reads a
+  long table, such as a price list, one table part (a run of rows) at a time. Read in one go,
+  a table of a few hundred rows is cut off halfway and the rest of its rows
+  produce no facts. Each table part starts with the document's opening text and the
+  table's header row, and the facts of all table parts are kept under the one
+  document. **Rows per table part** (50 by default) and **Characters per table
+  part** (10000 by default) set how big a table part is. A document read in parts
+  costs more, mostly because its later rows now produce facts, and it counts as
+  read only when every table part was.
 
 ## Keeping it current
 
@@ -283,6 +292,17 @@ person's right to read a SharePoint document is based on. It has two values.
   permissions and everyone's memberships current in the background (see
   *How changes arrive* and *How membership changes arrive* under
   [SharePoint document permissions](#sharepoint-document-permissions)).
+
+**Lists of one relationship type in the knowledge graph.** In `document` mode,
+a list of one relationship type that names no entity, such as the Knowledge
+Map's overview or the `graph_edges` tool, checks each relationship against the
+person's documents. For a person who can read only a few relationships of a
+large type, that list can run past the time limit. **Read one relationship type
+from its own edges** (`graph.type_first_edges`, under Knowledge → Knowledge Graph
+in [Instance settings](/admin/server-config), off by default) starts such a list
+from that type's own relationships instead. The answers are the same, and the
+list stays within the limit. For a person who can read most of a large type, it
+is a few seconds slower. It has no effect in `collection` mode.
 
 **Content built from SharePoint documents follows the documents.** In
 `document` mode {{ brand }} remembers which SharePoint documents each piece of

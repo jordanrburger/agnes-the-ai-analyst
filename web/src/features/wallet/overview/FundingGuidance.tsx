@@ -1,3 +1,4 @@
+import { AppLink } from '../../../patterns/AppLink'
 import qrcode from 'qrcode-generator'
 import { useMemo } from 'react'
 import type { WalletOverview } from '../api/overview'
@@ -30,9 +31,9 @@ function LastDeposit({
       <span>{money(deposit.amount_usd)}</span>
       <span>{at ? `on ${at}` : 'at an unknown time'}</span>
       {href && (
-        <a href={href} target="_blank" rel="noopener noreferrer">
+        <AppLink href={href} external>
           View deposit on explorer
-        </a>
+        </AppLink>
       )}
     </span>
   )

@@ -177,6 +177,10 @@ async def _publish_entry(chat_id: str, payload: dict) -> int:
     return seq
 
 
+async def publish_pending_wake(chat_id: str) -> int:
+    return await _publish_entry(chat_id, {"type": "pending_turn"})
+
+
 async def publish_inbound(
     chat_id: str,
     text: str,
@@ -187,6 +191,7 @@ async def publish_inbound(
     client_msg_id: str | None = None,
     sender: Optional[str] = None,
     response_format: dict | None = None,
+    reply_origin: dict | None = None,
 ) -> int:
     """Append a user message to ``chat_id``'s inbound stream and best-effort
     notify any subscribed owner. Returns the assigned seq.
@@ -231,6 +236,8 @@ async def publish_inbound(
         origin = {k: v for k, v in slack.items() if v}
         if origin:
             payload["slack"] = origin
+    if reply_origin:
+        payload["reply_origin"] = reply_origin
     if sender:
         payload["sender"] = sender
     if turn_id:

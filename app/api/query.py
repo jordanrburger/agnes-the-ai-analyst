@@ -3238,6 +3238,8 @@ def _execute_query(
     conn: duckdb.DuckDBPyConnection,
     cancellation: QueryCancellation,
 ) -> QueryResponse | QueryDryRunResponse:
+    _gate_channel_data_use(user, request.sql)
+
     def execute() -> QueryResult:
         return run_catalog_query(
             request.sql,
@@ -3260,6 +3262,7 @@ def _execute_query(
         result = app_query_cache.run_for_app(request.sql, request.limit, app_scope, execute, solo=execute_unshared)
     if result.dry_run_report is not None:
         return result.dry_run_report
+    _record_channel_data_call(user, request.sql, len(result.rows))
     return QueryResponse(
         columns=result.columns,
         rows=result.rows,
@@ -3270,6 +3273,35 @@ def _execute_query(
         row_scope=result.row_scope,
         semantic_validation=result.semantic_validation,
     )
+
+
+def _gate_channel_data_use(user: object, sql: str) -> None:
+    from src.chat_channels.guard_rail_gate import gate_data_tool
+
+    gate_data_tool(user, "query", {"sql": sql}, description="A SQL query over the tables this member can read.")
+
+
+def _record_channel_data_call(user: object, sql: str, row_count: int) -> None:
+    from app.auth.session_principal import ChannelPrincipal
+
+    if not isinstance(user, ChannelPrincipal):
+        return
+    try:
+        from src.chat_channels.contributions import record_data_call
+        from src.repositories import chat_channel_repo
+
+        channel = chat_channel_repo().get_channel(user.channel_id)
+        if channel is not None:
+            record_data_call(
+                channel,
+                turn_id=user.turn_id,
+                actor_user_id=user.actor_user_id,
+                tool="query",
+                arguments={"sql": sql},
+                result=f"{row_count} rows",
+            )
+    except Exception:
+        logger.warning("channel data use not recorded for turn %s", user.turn_id, exc_info=True)
 
 
 def _materialized_hint_for_query_error(

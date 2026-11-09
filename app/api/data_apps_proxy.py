@@ -182,20 +182,53 @@ _HOP_BY_HOP = {
 _CREDENTIAL_HEADERS = {"authorization", "cookie"}
 
 _AGNES_COOKIE_NAMES = frozenset({"access_token", "web_csrf"})
+_AGNES_MAIN_HOST_COOKIE_NAMES = _AGNES_COOKIE_NAMES | {"session"}
 _AGNES_COOKIE_PREFIXES = ("agnes_", "adp_preview", "__host-adp_preview")
+_MAX_COOKIE_ATTRIBUTE_BYTES = 1024
+_MAIN_HOST_DROPPED_RESPONSE_HEADERS = frozenset(
+    {
+        "service-worker-allowed",
+        "strict-transport-security",
+        "nel",
+        "report-to",
+        "reporting-endpoints",
+        "set-login",
+        "alt-svc",
+        "accept-ch",
+        "critical-ch",
+        "origin-agent-cluster",
+        "sec-session-registration",
+        "secure-session-registration",
+    }
+)
 
 
-def _cookie_leaves_app_host(set_cookie: str, host: str) -> bool:
+def _is_agnes_cookie(name: str, *, main_host: bool) -> bool:
+    name = name.strip().lower()
+    names = _AGNES_MAIN_HOST_COOKIE_NAMES if main_host else _AGNES_COOKIE_NAMES
+    return name in names or name.startswith(_AGNES_COOKIE_PREFIXES)
+
+
+def _cookie_leaves_app_host(
+    set_cookie: str, host: str, app_path: str | None = None, default_path_in_app: bool = True
+) -> bool:
     pair, *attributes = set_cookie.split(";")
-    name = pair.strip().lstrip("=").strip().split("=", 1)[0].strip().lower()
-    if name in _AGNES_COOKIE_NAMES or name.startswith(_AGNES_COOKIE_PREFIXES):
+    name = pair.strip().lstrip("=").strip().split("=", 1)[0]
+    if _is_agnes_cookie(name, main_host=app_path is not None):
         return True
+    explicit_path = False
     for attribute in attributes:
         key, _, value = attribute.partition("=")
+        key = key.strip(" \t").lower()
         domain = value.strip().lstrip(".").lower()
-        if key.strip().lower() == "domain" and domain and domain != host:
+        if key == "domain" and domain and (app_path is not None or domain != host):
             return True
-    return False
+        path = value.strip(" \t")
+        if app_path is not None and key == "path":
+            if path.startswith("/") and path != app_path and not path.startswith(f"{app_path}/"):
+                return True
+            explicit_path = path.startswith("/") and len(path.encode()) <= _MAX_COOKIE_ATTRIBUTE_BYTES
+    return app_path is not None and not explicit_path and not default_path_in_app
 
 
 # Every inbound header in the `x-agnes-viewer*` family is stripped too, by
@@ -784,19 +817,19 @@ async def _proxy(request: Request, slug: str, path: str, viewer_headers: dict[st
         await resp.aclose()
         await client.aclose()
 
+    app_path = None if request.scope.get("agnes_data_app_subdomain") else f"/apps/{slug}"
+    dropped = {"set-cookie", "clear-site-data"} | (_MAIN_HOST_DROPPED_RESPONSE_HEADERS if app_path else set())
     response = StreamingResponse(
         resp.aiter_raw(),
         status_code=resp.status_code,
-        headers={
-            k: v
-            for k, v in resp.headers.items()
-            if k.lower() not in _HOP_BY_HOP and k.lower() not in ("set-cookie", "clear-site-data")
-        },
+        headers={k: v for k, v in resp.headers.items() if k.lower() not in _HOP_BY_HOP and k.lower() not in dropped},
         background=BackgroundTask(_close),
     )
     host = (request.url.hostname or "").lower()
+    raw_path = request.scope.get("raw_path") or request.scope["path"].encode()
+    default_path_in_app = app_path is None or raw_path.startswith(f"{app_path}/".encode())
     for set_cookie in resp.headers.get_list("set-cookie"):
-        if not _cookie_leaves_app_host(set_cookie, host):
+        if not _cookie_leaves_app_host(set_cookie, host, app_path, default_path_in_app):
             response.headers.append("set-cookie", set_cookie)
     return response
 

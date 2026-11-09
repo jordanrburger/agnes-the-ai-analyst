@@ -1,3 +1,4 @@
+import { AppLink } from '../../../patterns/AppLink'
 import { FactList } from '../../../patterns'
 import { SectionCard } from '../../../patterns/SectionCard'
 import type { WalletOverview } from '../api/overview'
@@ -26,7 +27,7 @@ export function AccessSettings({ overview }: { overview: WalletOverview }) {
         />
         <p className="tw:m-0">
           Admins grant either item to a group on the Agent Wallet resource.{' '}
-          <a href="/admin/access">Open Access</a>
+          <AppLink href="/admin/access">Open Access</AppLink>
         </p>
       </div>
     </SectionCard>

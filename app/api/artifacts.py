@@ -36,10 +36,14 @@ route — one mapping, reused by every surface that calls the service.
 
 from __future__ import annotations
 
+import re
+import time
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, SkipValidation
+from starlette.concurrency import run_in_threadpool
 
 from app.api._people_search import find_people
 from app.api.artifacts_models import (
@@ -56,6 +60,8 @@ from app.api.artifacts_models import (
     ArtifactFacetsResponse,
     ArtifactFilteredRun,
     ArtifactFilteredRunRequest,
+    ArtifactImportAccepted,
+    ArtifactImportStatus,
     ArtifactKnowledgeResponse,
     ArtifactLinksResponse,
     ArtifactListResponse,
@@ -72,6 +78,7 @@ from app.api.artifacts_models import (
     ArtifactVersion,
     ArtifactVersionPublished,
     ArtifactVersionsResponse,
+    ArtifactVisitsResponse,
     ArtifactWebhook,
     ArtifactWebhooksResponse,
     DeliveryTestResult,
@@ -84,7 +91,7 @@ from app.auth.dependencies import get_current_user
 from app.auth.super_admin import super_admin_refusal
 from app.cursor import MAX_OFFSET
 from app.instance_config import artifacts_config, get_metric_governance_enabled
-from src.artifacts import covers
+from src.artifacts import covers, page_tree, semantic_search
 from src.artifacts.data_reads import read_once_per_request
 from src.artifacts.errors import ArtifactError
 from src.artifacts.links import enqueue_index, snippet_html
@@ -228,6 +235,14 @@ class ArtifactCreate(BaseModel):
     # absurd body before it reaches the service).
     summary: str | None = Field(default=None, max_length=4000)
     keywords: list[str] | None = Field(default=None, max_length=200)
+    properties: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "Flat map attached to this revision: text up to 2000 characters, numbers, true/false or lists of "
+            "text; no null, no nesting, at most 50 keys. Omitted keeps the base revision's map, an object "
+            "replaces it whole, {} clears it. Needs the artifact_knowledge_spaces switch."
+        ),
+    )
     cover: str | None = Field(
         default=None,
         description=(
@@ -291,6 +306,14 @@ class VersionSubmit(BaseModel):
     # absurd body before it reaches the service).
     summary: str | None = Field(default=None, max_length=4000)
     keywords: list[str] | None = Field(default=None, max_length=200)
+    properties: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "Flat map attached to this revision: text up to 2000 characters, numbers, true/false or lists of "
+            "text; no null, no nesting, at most 50 keys. Omitted keeps the base revision's map, an object "
+            "replaces it whole, {} clears it. Needs the artifact_knowledge_spaces switch."
+        ),
+    )
     require_head: bool = Field(
         default=True,
         description=(
@@ -425,6 +448,7 @@ class HeadUpdate(BaseModel):
 # ---------------------------------------------------------------------------
 ListView = Literal["mine", "shared", "all", "instance"]
 ListSort = Literal["updated", "created", "opens", "title", "relevance"]
+ORIGIN_PATTERN = r"^[a-z][a-z0-9_]{0,31}$"
 
 
 def _normalized_tag_or_400(tag: str) -> str:
@@ -456,7 +480,18 @@ def _list_filters(
     keyword: str | None,
     watching: bool,
     made_by_agents: bool,
+    origin: str | None = None,
 ) -> dict:
+    if origin is not None:
+        try:
+            page_tree.require_enabled()
+        except ArtifactError as exc:
+            raise _translate(exc) from exc
+        if not re.fullmatch(ORIGIN_PATTERN, origin):
+            raise HTTPException(
+                status_code=422,
+                detail={"error": "invalid_origin", "message": "origin is a lowercase slug such as person or agent"},
+            )
     scope = pub_access.restricted_principal_scope(user)
     sees_every_artifact = pub_access.admin_sees_every_artifact(user)
     if view == "instance" and not sees_every_artifact:
@@ -491,6 +526,7 @@ def _list_filters(
         "keyword": _normalized_keyword_or_400(keyword) if keyword else None,
         "watching": watching,
         "made_by_agents": made_by_agents,
+        "origin": origin,
     }
     if scope is not None:
         out["principal_ids"], out["principal_agent_id"] = scope
@@ -546,6 +582,8 @@ def _principal_row(principal: Any, row: dict, *, opens_for_all: bool = False) ->
 
 @router.get("", response_model=ArtifactListResponse, response_model_exclude_unset=True)
 def list_artifacts(
+    background: BackgroundTasks,
+    response: Response,
     view: ListView = "all",
     status: Literal["draft", "final", "trashed"] | None = None,
     q: str | None = Query(default=None, max_length=200),
@@ -554,6 +592,7 @@ def list_artifacts(
     owner: str | None = Query(default=None, max_length=200),
     agent: str | None = Query(default=None, max_length=200),
     id: str | None = Query(default=None, max_length=200),
+    origin: str | None = Query(default=None),
     made_by_agents: bool = False,
     report: bool = False,
     watching: bool = False,
@@ -574,7 +613,18 @@ def list_artifacts(
     Content admin, ``403 admin_required`` for anyone else). ``q`` searches title, owner name/email, the caller's own
     tags, the head version's summary and keywords and the text of the head
     document, ranked by relevance unless ``sort`` says otherwise (each row
-    then carries ``search_snippet``); ``tag`` filters to one
+    then carries ``search_snippet``). With the ``better_search`` switch on and
+    a search ranked by relevance, the response adds ``search_mode``:
+    ``semantic`` when the configured embedding model ranked the results by
+    meaning (each row may then carry ``best_section``
+    ``{heading, snippet, page_id, page_title}``, ``page_id`` null for the home document,
+    paging covers at most 200 results and ``reranked`` says whether the
+    re-ranking model reordered them), ``degraded`` when it fell back to
+    word matching, and ``partial`` is true when the search deadline cut or
+    skipped a stage (re-ranking, snippets, or the meaning ranking itself),
+    and an admin's response carries a ``Server-Timing`` header with the time
+    each stage took, wall clock and thread CPU (``<stage>_cpu``), in ms;
+    ``tag`` filters to one
     of the caller's tags, ``keyword`` to one keyword of the head version.
     ``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only
     ORs an owner name/email substring in with other fields) — an unknown id,
@@ -595,35 +645,46 @@ def list_artifacts(
     queries (0 when the metric governance switch is off, in which case
     ``report`` is ignored). ``id`` is an exact artifact id, still subject to the
     caller's visibility. A restricted principal gets ``400 person_only_filter``
-    for ``tag``, ``watching`` and ``made_by_agents``.
+    for ``tag``, ``watching`` and ``made_by_agents``. ``origin`` keeps one
+    origin (``person``, ``agent``, ``confluence``, ``notion``); it answers
+    ``404 confluence_import_disabled`` while the ``confluence_import`` switch is off.
     """
+    route_wall = time.perf_counter()
+    route_cpu = time.thread_time()
     uid = human_id(user)
     scope = pub_access.restricted_principal_scope(user)
     searching = bool(q and q.strip())
     sort = sort or ("relevance" if searching else "updated")
-    if searching and svc.repo.has_stale_index():
+    semantic = semantic_search.applies(q, sort)
+    if searching and not semantic and svc.repo.has_stale_index():
         enqueue_index()
-    filters = _list_filters(user, view=view, tag=tag, keyword=keyword, watching=watching, made_by_agents=made_by_agents)
+    filters = _list_filters(
+        user, view=view, tag=tag, keyword=keyword, watching=watching, made_by_agents=made_by_agents, origin=origin
+    )
     governed = get_metric_governance_enabled()
     from app.switches import switch_value
 
     opens_for_all = bool(switch_value("open_counts"))
-    rows, total = svc.repo.list_view(
-        uid,
-        report=report and governed,
-        opens_for_all=opens_for_all,
-        q=q,
-        status=status,
-        include_trashed=include_trashed,
-        has_live_data=has_live_data,
-        sort=sort,
-        limit=limit,
-        offset=offset,
-        owner=owner,
-        agent=agent,
-        artifact_id=id,
+    list_kwargs = {
+        "report": report and governed,
+        "opens_for_all": opens_for_all,
+        "status": status,
+        "include_trashed": include_trashed,
+        "has_live_data": has_live_data,
+        "owner": owner,
+        "agent": agent,
+        "artifact_id": id,
         **filters,
-    )
+    }
+    outcome = None
+    before_ms = (time.perf_counter() - route_wall) * 1000
+    if semantic:
+        outcome = semantic_search.search(svc.repo, uid, q=q or "", limit=limit, offset=offset, list_kwargs=list_kwargs)
+        rows, total = outcome.rows, outcome.total
+        if outcome.refresh_index:
+            background.add_task(semantic_search.refresh_stale_index, svc.repo)
+    else:
+        rows, total = svc.repo.list_view(uid, q=q, sort=sort, limit=limit, offset=offset, **list_kwargs)
     from app.instance_config import artifact_chat_enabled
 
     is_admin = pub_access.admin_sees_every_artifact(user)
@@ -654,13 +715,28 @@ def list_artifacts(
             _drop_manager_only(row)
     if scope is not None:
         rows = [_principal_row(user, row, opens_for_all=opens_for_all) for row in rows]
-    return {
+    body = {
         "data": [svc._decorated(row) for row in rows],
         "total": total,
         "limit": limit,
         "offset": offset,
         "view": view,
     }
+    if outcome is not None:
+        body["search_mode"] = outcome.mode
+        body["partial"] = outcome.partial
+        if outcome.mode == semantic_search.SEMANTIC:
+            body["reranked"] = outcome.reranked
+        if is_admin:
+            response.headers["Server-Timing"] = semantic_search.server_timing(
+                {
+                    **outcome.stages,
+                    "before": before_ms,
+                    "route": (time.perf_counter() - route_wall) * 1000,
+                    "route_cpu": (time.thread_time() - route_cpu) * 1000,
+                }
+            )
+    return body
 
 
 @router.get("/facets", response_model=ArtifactFacetsResponse, response_model_exclude_unset=True)
@@ -672,6 +748,7 @@ def list_facets(
     keyword: str | None = Query(default=None, max_length=200),
     owner: str | None = Query(default=None, max_length=200),
     agent: str | None = Query(default=None, max_length=200),
+    origin: str | None = Query(default=None),
     made_by_agents: bool = False,
     report: bool = False,
     watching: bool = False,
@@ -688,11 +765,15 @@ def list_facets(
     shows at once. Topics are the head version's keywords, normalized, top 20,
     counted per distinct artifact. ``my_labels`` is the caller's private labels
     and is ``null`` for an agent or shared-session credential. ``report`` keeps
-    only reports, as on the list.
+    only reports, as on the list. ``origins`` counts each origin over the same
+    rows except that it ignores ``origin``; it is absent while the
+    ``confluence_import`` switch is off.
     """
     uid = human_id(user)
-    filters = _list_filters(user, view=view, tag=tag, keyword=keyword, watching=watching, made_by_agents=made_by_agents)
-    return svc.repo.list_view_facets(
+    filters = _list_filters(
+        user, view=view, tag=tag, keyword=keyword, watching=watching, made_by_agents=made_by_agents, origin=origin
+    )
+    facets = svc.repo.list_view_facets(
         uid,
         report=report and get_metric_governance_enabled(),
         q=q,
@@ -703,6 +784,9 @@ def list_facets(
         agent=agent,
         **filters,
     )
+    if not page_tree.enabled():
+        facets.pop("origins", None)
+    return facets
 
 
 @router.get("/tags", response_model=ArtifactTagsResponse, response_model_exclude_unset=True)
@@ -753,8 +837,26 @@ class TagsUpdate(BaseModel):
     remove: list[str] = Field(default_factory=list, max_length=100)
 
 
+def _guard_widening(
+    request: Request, user: Any, *, visibility: str | None, audience: str | None, current: dict
+) -> None:
+    from app.auth.critical_actions import MAKE_PUBLIC, SHARE_WITH_EVERYONE, require_person_ok
+
+    resource = f"artifact:{current.get('id') or 'new'}"
+    if visibility == "public" and current.get("visibility") != "public":
+        require_person_ok(request, user, what=MAKE_PUBLIC, resource=resource)
+    elif (
+        audience == "everyone"
+        and current.get("instance_audience") != "everyone"
+        and current.get("visibility") != "public"
+    ):
+        require_person_ok(request, user, what=SHARE_WITH_EVERYONE, resource=resource)
+
+
 @router.post("", status_code=201, response_model=ArtifactOut, response_model_exclude_unset=True)
-def create_artifact(body: ArtifactCreate, user: Any = Depends(get_current_user), svc: Any = Depends(_service)) -> dict:
+def create_artifact(
+    body: ArtifactCreate, request: Request, user: Any = Depends(get_current_user), svc: Any = Depends(_service)
+) -> dict:
     from app.auth.session_principal import AgentPrincipal
 
     # Of the restricted principals only an agent publishes: it has an
@@ -764,6 +866,13 @@ def create_artifact(body: ArtifactCreate, user: Any = Depends(get_current_user),
     if not isinstance(user, AgentPrincipal):
         pub_access.require_person(user)
     cfg = artifacts_config()
+    _guard_widening(
+        request,
+        user,
+        visibility=body.visibility or cfg["default_visibility"],
+        audience=body.instance_audience,
+        current={},
+    )
     actor = _actor(user)
     content = None
     design_system = RefChange.from_request(body.model_fields_set, "design_system", body.design_system)
@@ -799,6 +908,7 @@ def create_artifact(body: ArtifactCreate, user: Any = Depends(get_current_user),
             actions=body.actions,
             summary=body.summary,
             keywords=body.keywords,
+            properties=body.properties,
             cover=body.cover,
         )
     except ArtifactError as exc:
@@ -827,12 +937,15 @@ def get_artifact(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)
 
 @router.get("/{artifact_id}/page-context", response_model=ArtifactPageContext)
 def get_artifact_page_context(
-    request: Request, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)
+    request: Request,
+    page_id: str | None = Query(default=None, pattern=r"^[A-Za-z0-9_-]{1,128}$"),
+    ctx: Any = Depends(_require_read),
+    svc: Any = Depends(_service),
 ) -> dict:
     from app.artifacts.page_context import page_context
 
     user, pub, level = ctx
-    return page_context(request, user, pub, level, svc)
+    return page_context(request, user, pub, level, svc, page_id)
 
 
 @router.get("/{artifact_id}/ask-context", response_model=ArtifactAskContext)
@@ -902,9 +1015,10 @@ def clear_cover(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service
 
 @router.patch("/{artifact_id}", response_model=ArtifactOut, response_model_exclude_unset=True)
 def update_artifact_settings(
-    body: SettingsUpdate, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)
+    body: SettingsUpdate, request: Request, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)
 ) -> dict:
     user, pub, level = ctx
+    _guard_widening(request, user, visibility=None, audience=body.instance_audience, current=pub)
     fields = body.fields()
     try:
         updated = svc.update_settings(actor=_actor(user, level=level), artifact_id=pub["id"], **fields)
@@ -915,8 +1029,11 @@ def update_artifact_settings(
 
 
 @router.put("/{artifact_id}/visibility", response_model=ArtifactOut, response_model_exclude_unset=True)
-def set_visibility(body: VisibilityUpdate, ctx: Any = Depends(_require_owner), svc: Any = Depends(_service)) -> dict:
+def set_visibility(
+    body: VisibilityUpdate, request: Request, ctx: Any = Depends(_require_owner), svc: Any = Depends(_service)
+) -> dict:
     user, pub, level = ctx
+    _guard_widening(request, user, visibility=body.visibility, audience=None, current=pub)
     try:
         updated = svc.set_visibility(
             actor=_actor(user, level=level), artifact_id=pub["id"], visibility=body.visibility, password=body.password
@@ -1023,6 +1140,7 @@ def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: 
             actions=body.actions,
             summary=body.summary,
             keywords=body.keywords,
+            properties=body.properties,
             require_head=body.require_head,
         )
     except ArtifactError as exc:
@@ -1033,7 +1151,21 @@ def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: 
         resource=pub["id"],
         params={"number": v["number"], "state": v["state"]},
     )
-    return {**v, **svc.reader_urls(pub)}
+    fresh = svc.repo.get(pub["id"]) or pub
+    return {
+        **v,
+        **svc.reader_urls(pub),
+        "head_version": fresh.get("head_version"),
+        "head_pinned": fresh.get("head_mode") == "pinned",
+    }
+
+
+def _hide_properties_when_off(version: dict) -> dict:
+    from app.artifacts.knowledge import enabled
+
+    if enabled():
+        return version
+    return {k: v for k, v in version.items() if k != "properties"}
 
 
 @router.get("/{artifact_id}/versions", response_model=ArtifactVersionsResponse, response_model_exclude_unset=True)
@@ -1041,7 +1173,7 @@ def list_versions(ctx: Any = Depends(_require_read), svc: Any = Depends(_service
     from app.artifacts.access import at_least
 
     _user, pub, level = ctx
-    versions = svc.repo.list_versions(pub["id"])
+    versions = [_hide_properties_when_off(v) for v in svc.repo.list_versions(pub["id"])]
     return {"data": versions, "head_version": pub.get("head_version"), "may_publish": at_least(level, "manage")}
 
 
@@ -1053,7 +1185,7 @@ def get_version(number: int, ctx: Any = Depends(_require_read), svc: Any = Depen
     version = svc.repo.get_version(pub["id"], number)
     if version is None:
         raise _translate(NotFound(f"no such version: v{number}"))
-    return version
+    return _hide_properties_when_off(version)
 
 
 @router.patch(
@@ -1261,7 +1393,7 @@ def export_artifact(
     svc: Any = Depends(_service),
 ) -> TempFileResponse:
     """Export the whole artifact as one ZIP (schema 3): a vault to read in Obsidian (a `README.md`, `Home.md`
-    and one Markdown file per page) plus the byte-exact history under `.agnes/` for a restore.
+    and one Markdown file per page) plus the byte-exact history under `.agnes/` that another instance imports.
     Scope `history` (default) carries every retained revision, every page (trashed ones too), all comments,
     replies and form responses, decisions, related links, the cover and the settings; scope `current` only the
     revision each page displays, with all comments and decisions.
@@ -1301,6 +1433,80 @@ def export_artifact(
         },
     )
     return TempFileResponse(result.path, filename=result.filename, size=result.size, lock=result.lock)
+
+
+@router.post(
+    "/imports",
+    status_code=202,
+    response_model=ArtifactImportAccepted,
+    responses={
+        200: {"model": ArtifactImportAccepted, "description": "The same archive was already imported by this person."}
+    },
+    dependencies=[Depends(_require_knowledge_spaces)],
+)
+async def import_artifact(
+    request: Request,
+    as_copy: bool = Query(default=False, description="Import again even if this export was imported before."),
+    user: Any = Depends(get_current_user),
+    svc: Any = Depends(_service),
+) -> JSONResponse:
+    """Import an artifact ZIP made by `GET /api/artifacts/{id}/archive` as a new artifact owned by the caller.
+
+    The request body is the ZIP itself (`application/zip`), streamed and capped by
+    `artifacts.limits.max_transfer_bytes`. The archive is checked end to end before anything is stored; the
+    import then runs in the background and the new artifact stays invisible until it completes. Answers `202`
+    with the new artifact id, or `200` when this person already imported the identical file. A different file
+    carrying an export id that was already imported answers `409 import_conflict` unless `as_copy=true`, which
+    needs an `Idempotency-Key` header so a retried upload does not copy twice. One import per person at a
+    time (`429 import_in_progress`). Poll `GET /api/artifacts/imports/{artifact_id}`. Answers
+    `404 artifact_knowledge_spaces_disabled` while the `artifact_knowledge_spaces` switch is off.
+    """
+    from src.artifacts import transfer_import as importer
+    from src.artifacts.transfer import TransferLimits
+
+    owner = pub_access.require_person(user)
+    spool = importer.UploadSpool(TransferLimits.from_config().max_transfer_bytes)
+    try:
+        async for chunk in request.stream():
+            spool.write(chunk)
+        accepted = await run_in_threadpool(
+            importer.accept,
+            svc=svc,
+            owner_user_id=owner,
+            spool=spool,
+            as_copy=as_copy,
+            idempotency_key=request.headers.get("Idempotency-Key"),
+        )
+        await run_in_threadpool(importer.finish_accept, svc, accepted, spool)
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+    finally:
+        spool.discard()
+    state = importer.public_state(accepted.row)
+    return JSONResponse(
+        {"artifact_id": accepted.row["id"], "import_state": state}, status_code=200 if state == "complete" else 202
+    )
+
+
+@router.get(
+    "/imports/{artifact_id}",
+    response_model=ArtifactImportStatus,
+    response_model_exclude_unset=True,
+    dependencies=[Depends(_require_knowledge_spaces)],
+)
+def get_import_status(artifact_id: str, user: Any = Depends(get_current_user), svc: Any = Depends(_service)) -> dict:
+    """State, progress and report of an import the caller started.
+
+    `import_state` is `importing`, `failed` or `complete`; `report` appears once it is complete and lists what was
+    not carried over (unresolved queries, detached design or content systems, dropped references, links to the
+    source instance). Only the person who started the import can read it; for anyone else this is `404`.
+    """
+    from src.artifacts import transfer_import as importer
+
+    row = svc.repo.get_import_operation(artifact_id, pub_access.require_person(user))
+    if row is None:
+        raise HTTPException(status_code=404, detail={"error": "not_found", "message": "no such import"})
+    return importer.public_status(row)
 
 
 @router.post(
@@ -1573,6 +1779,26 @@ def get_reads(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service))
     _user, pub, _level = ctx
     try:
         return svc.reads_summary(pub["id"])
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+
+
+@router.get("/{artifact_id}/visits", response_model=ArtifactVisitsResponse, response_model_exclude_unset=True)
+def get_visits(
+    include_uninteracted: bool = Query(False),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0, le=MAX_OFFSET),
+    ctx: Any = Depends(_require_manage),
+    svc: Any = Depends(_service),
+) -> dict:
+    """Manage-only: measured visits, newest first.
+
+    Visits with no trusted input (a link scanner, an unattended tab) are left
+    out unless ``include_uninteracted`` is true; ``total`` counts the same set.
+    """
+    _user, pub, _level = ctx
+    try:
+        return svc.list_visits(pub["id"], include_uninteracted=include_uninteracted, limit=limit, offset=offset)
     except ArtifactError as exc:
         raise _translate(exc) from exc
 

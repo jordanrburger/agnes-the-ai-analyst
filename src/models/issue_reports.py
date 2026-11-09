@@ -198,6 +198,7 @@ class IssueReport(Base):
     #: every inbound change would be ignored from then on.
     external_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     external_replies_closed: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    external_resolved_by: Mapped[str | None] = mapped_column(Text, nullable=True)
     external_key_history: Mapped[list[str]] = mapped_column(
         ARRAY(Text), nullable=False, server_default=text("'{}'::text[]")
     )
@@ -292,6 +293,7 @@ class IssueComment(Base):
     author_id: Mapped[str | None] = mapped_column(String, nullable=True)
     author_email: Mapped[str | None] = mapped_column(String, nullable=True)
     author_kind: Mapped[str] = mapped_column(String, nullable=False)
+    author_team: Mapped[str | None] = mapped_column(String, nullable=True)
     body: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")

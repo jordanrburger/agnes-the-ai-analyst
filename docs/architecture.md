@@ -722,48 +722,34 @@ All routes are FastAPI `APIRouter` instances registered in `app/main.py`.
 
 ### Web UI (`app/web/`)
 
-HTML dashboard routes served by Jinja2 templates (`app/web/templates/`), registered last
-in `app/main.py` (catch-all). Route handlers live in `app/web/router.py` and return
-`templates.TemplateResponse(request, "<name>.html", ctx)`.
+Every page is React (decision D66). One catch-all `GET` (`spa_catch_all` in
+`app/web/spa.py`, installed by `install_shell_catch_all` ahead of the final
+`_catch_all_404` in `app/web/server_routes.py`) matches the path against the
+`route` records in `web/pages/` and renders the SPA document:
+`spa_document.html` for the app and admin chrome, `spa_document_bare.html` for
+the bare chrome (sign-in and other public pages). A path that another server
+route would claim gets the same handler registered ahead of it, unless that
+route renders the shell itself (`_serves_its_own_shell`, today `/admin/chat`).
+The server keeps only what the document needs before the client starts:
+whether the route is public or session-only, a signed-out caller on a
+non-public route sent to `/login?next=…`, the admin `requires` gate of an
+admin route (`_requires_refusal`, 403 before the document is served), its
+server redirect, its title and chrome, and the bootstrap JSON. Guards, other
+access checks and missing-entity 404s belong to the API the page calls (D52); the
+React router, rail and admin navigation take it from there with no document
+reload. A first document load is labelled with the matched route's path in the
+HTTP metrics (`PAGE_TEMPLATE_SCOPE_KEY`, `path_template_of` in
+`app/observability/metrics.py`).
 
-**Base-template hierarchy (the design-system page shell — #367 / #482).** Every page
-`{% extends %}` one of three bases:
-
-- **`base_ds.html` — the canonical base.** Loads the stylesheets in the required
-  order (`style-custom` → `design-tokens` → `components` → `stack_card` → the
-  attribute-scoped `rail`/`paper-skin` sheets), sets
-  `<html data-theme="{{ instance_theme | default('blue') }}" data-ui-layout="rail">`
-  + the favicon, renders the production nav (`_app_rail.html` — the only chrome;
-  the topnav chrome (`_app_header.html`) was retired in Wave 0, 2026-08 —
-  `get_ui_layout()` always returns `"rail"`, and a configured
-  `instance.ui_layout` / `AGNES_UI_LAYOUT` is ignored with a startup warning),
-  the canonical `.container` shell, the operator
-  `custom_scripts` placements (`head_start` / `head_end` / `body_end`), and the global JS
-  (`_app_scripts.html` — undo toast, modal-Esc, command palette, admin shortcuts). It
-  **auto-imports `_components.html` as `ds`**, so pages call `{{ ds.button(…) }}` without
-  importing. Body extension point: `{% block content %}`. Blocks: `title`, `head_extra`,
-  `body_attrs`, `container_modifier`, `hero`, `flash`, `content`, `extra_scripts`,
-  `scripts` (plus `layout` to opt out of the `.container` wrap entirely, e.g. full-width
-  pages like `dashboard`).
-- **`base_page.html` — content-page shell (extends `base_ds`).** Adds the standard chrome:
-  an automatic gradient hero (`_page_hero.html`, rendered from top-level
-  `page_hero_eyebrow` / `page_hero_title` / `page_hero_subtitle` vars) + `{% block toolbar %}`
-  + `{% block page %}`. Use it for pages that have a hero (and optional toolbar).
-- **`base.html` — legacy.** Only bespoke/unmigrated pages still extend it: the
-  catalog/marketplace `*_detail` card-hero pages and the `_message` partial are
-  intentionally kept; any others are migration-tail follow-ups. **Do not build new pages
-  on `base.html`.**
-
-Shared partials: `_page_hero.html` (canonical hero), `_components.html` (the `ds.*` macro
-library — buttons, panels, tabs, …), `_app_rail.html` (nav), `_app_scripts.html` (global
-JS). Component CSS lives in `app/web/static/` (`style-custom.css` + `css/*.css`); all colours
-come from `--ds-*` tokens in `css/design-tokens.css`.
-
-Anti-drift is enforced by `tests/test_design_system_contract.py`: leaf templates may **not**
-reintroduce a `.container:has()` width opt-out or a bare `:root {}` token block, must use the
-canonical primitives (not deprecated class aliases), and must reference `var(--ds-primary)`
-rather than `var(--primary)`. The build recipe is under **Extending the Platform → New Web
-Page**.
+The document's Jinja context comes from `app/web/router.py` (`_chrome_ctx`,
+`_build_context`) and its partials under `app/web/templates/`
+(`_app_scripts.html`, `_shared_globals.html`, `_app_rail_react.html`,
+`_app_rail_overlays.html`, `_issue_dialog.html`, `_footer.html`, `_theme.html`,
+`_theme_resolve.html`, `_view_as_banner.html`, `_identity_watch.html`, …). The
+only other template is `data_app_waking.html`, the data-app proxy's holding
+page. Shared CSS lives in `app/web/static/` (`style-custom.css` + `css/*.css`);
+colours come from the `--ds-*` tokens in `css/design-tokens.css`, which React
+reads too. `tests/test_design_system_contract.py` guards those stylesheets.
 
 ---
 
@@ -781,7 +767,7 @@ Docker Compose service.
 | `egress_proxy` | `chat-docker-egress` | Always-on | Allowlisting egress proxy for chat sandboxes (`services/egress_proxy/`); the app refuses to spawn a Docker sandbox without it when `chat.docker_egress_proxy_url` is set. |
 | `kai_engine_stub` | `kai-stub` | Always-on (dev only) | Local stand-in for the chat engine so the chat UI can be exercised without real credentials. |
 | `slack_bot` | in-process | Started by the FastAPI app | Slack chat surface (Socket Mode client, events, interactivity, identity binding) — a library package imported by `app/main.py`, not a separate compose service. |
-| `teams_bot` | library only | — | Bot Framework request-signature verification (`services/teams_bot/sigverify.py`); no Teams route is wired in `app/` yet. |
+| `teams_bot` | in-process | Served by the FastAPI app | Microsoft Teams bot, behind the `teams_bot` switch: Bot Framework request-signature verification (`sigverify.py`), the `teams.*` settings (`config.py`) and the vault-held app password (`secrets.py`, set through `/api/admin/teams-secrets`), and the Teams Account Link (`binding.py`: one-time hashed codes and the Postgres-only `teams_identities` / `teams_binding_codes` tables, confirmed through `/api/teams/bind` and the `/teams/bind` page), and the messaging endpoint `/api/teams/messages` (`events.py`: Bot Framework token plus `serviceurl` claim check, ack-then-async, 1:1 chats only; `sender.py`: client-credentials token, replies only to the Teams connector host). It sends an unlinked person a binding link; a linked person's 1:1 message runs a chat turn on a `teams_dm` session (one active session per person; `new` archives it): `events.py` opens or reuses it and sends the message, and `sink.py` (`TeamsSinkBridge`) posts the answer back to the Teams chat, in chunks, with a typing indicator. On another gateway the message carries a `reply_origin` (`app/chat/reply_origins.py`) so the owner builds the same sink. |
 | `session_pipeline` / `session_processors` | (driven by scheduler / worker) | per job | Shared session-ingestion runner + per-corpus processors (verification, facets, …) behind `POST /api/admin/run-session-processor`. |
 
 **Desktop/browser notifications** (formerly the standalone `ws_gateway` service, TCP 8765 + a Unix-socket HTTP dispatch): absorbed into the main app (wave-2F task 6). The WS endpoint (`/api/notifications/ws`, same JWT auth, per-user connection limit, heartbeat ping/pong) lives in `app/api/notifications_ws.py` and serves only on `Role.GATEWAY` processes; producers (e.g. the Telegram bot, and `app/services/agent_attention_notify.py`, which tells a schedule's owner — payload `kind: "agent_schedule_attention"` with `title`, `message` and `url` — the first time that schedule's unattended run fails, asks a question or has a tool call refused, never on a repeat or for a run someone watched; live delivery only, it adds no Inbox item because run alerts are shown on the Agents page) call `app/notifications.py::publish_notification(user, payload)`, which publishes on the coordination pub/sub channel `notify:{user}` — replacing the old in-memory `connections` dict + Unix socket, and making delivery work across replicas when `coordination.backend=redis`.
@@ -866,7 +852,7 @@ groups match its audience and who is granted one of its memory domains. See
 ## Source anchors: graph evidence beyond documents
 
 A graph Claim needs a `corpus_file_id`, and every read path decides visibility from
-it. A Claim whose source is a Source Record (an artifact, a table or a metric so far) keeps
+it. A Claim whose source is a Source Record (an artifact, a table, a metric, a skill or a memory item so far) keeps
 those columns by citing a **source anchor**: a `corpus_files` row with no chunks and
 no blob, in a hidden `anchor_<kind>` collection, with the object's id in
 `corpus_file_sources.source_stable_id`. `sha256` holds a hash of the source's fields.
@@ -888,10 +874,19 @@ no blob, in a hidden `anchor_<kind>` collection, with the object's id in
 - Names follow the file through `node_alias_file_sources`, never the collection.
 - A table anchor says only "may read this table". Access policies do not reach the graph, so no row value may be written on a table anchor: a row filter or column mask would have nothing to apply to. `add_claim` enforces it for every path that writes a Claim: on `anchor_table` a Claim must be a node Claim with no attributes, whose quote equals `table_registry.name` read in the same transaction. Internal tables get no anchor.
 - A metric is readable when every table it names resolves and is readable, as on the metric API, so a metric naming no table is readable by everyone. Only its display name enters the graph.
+- A skill follows its own rule, not a catalogue. A plugin's skill is readable when the plugin is in the caller's served set (`served_plugin_keys`, the set `resolve_allowed_plugins` serves), which has no admin shortcut. A Store skill follows `store_audience` (`app/store_audience.py`), the rule `GET /api/store/entities` lists by. A restricted principal gets the plugins of its live intersection, and only approved Store items in it. The source id is the skill's path under `/marketplace/`: `curated/<marketplace>/<plugin>/skill/<name>` or `flea/<entity id>`.
+- A memory item is readable when `select_items(audience_for(caller))` returns it, the same answer as delivery, so a person who dismissed an item stops seeing its Claims. Only scopes with `Scope.organisational` enter. The writer refuses any other item, or one that is not active, on every path: `ensure_source_anchor`, `write_record` and `add_claim`. The item's own Claim quotes its statement, equal to the current revision, so a person who may read the item reads there whatever the statement names.
 - An admin keeps `unrestricted`, the fast paths and the admin surface shortcuts
   (`admin_surface_open`: correcting a subject, the corrections export, ingest reports)
   only while every anchor collection that exists answers "all". A credential that is
   narrowed (`surface='stack'`) or paused never gets "all" from the artifact reader.
+- Without them, an admin who reads every collection keeps four abilities, each by the subject's own
+  evidence (`src/sharepoint_access/admin_surface.py`). Correcting a subject needs a readable Claim of its
+  own, so a subject behind a refusing kind answers 404, as an unknown id does. The corrections list and
+  the `PUT` response keep only the names `alias_visible` admits (`readable_natural_keys`), and an edge
+  endpoint it refuses becomes `None`; the stored snapshot stays whole, and a correction whose subject no
+  longer exists stays out. Ingest reports stay whole for document collections. SharePoint scope counts
+  follow `document_evidence_open`. Any other admin gets no names and `unavailable` counts.
 - A `revealed` correction shows attributes but never the name of a source the reader
   cannot open: anchor-only aliases stay hidden, and `collection_graph_summary` blanks the
   document name in a conflict entry when the caller cannot read that document. Document
@@ -901,9 +896,13 @@ no blob, in a hidden `anchor_<kind>` collection, with the object's id in
 
 **Off states.** While no anchor collection exists, graph reads are byte-for-byte what
 they were, plus one check for an anchor collection before the read. Once one exists,
-with the switch off or `sharepoint.read_model: document`, anchored Claims are hidden from
-everyone and none can be written. Document mode stays blocked until anchor-only `edges`
-reads fit the time limit there; that read arm is not built.
+with the switch off, or `sharepoint.read_model: document` with
+`graph_source_anchors_document_mode` off, anchored Claims are hidden from everyone and
+none can be written. With it on, document mode reads them through the same arm:
+`fact_claim_visible` gains an anchored branch next to the ACL-membership and audience
+branches, names follow `node_alias_file_sources` per anchor file, and unpinned `edges`
+take the type-first plan (`graph_type_first_edges`), which ticket 13 of the company-graph
+map timed.
 
 **Record Route (`src/record_route.py`).** The `graph-record-reconcile` job runs hourly on
 Postgres, does nothing unless `graph_record_route` and `graph_source_anchors` are both on,
@@ -913,11 +912,78 @@ anchor: same hash, nothing; different, the anchor's Claims and name are replaced
 transaction through `add_claim`; source gone, the anchor is deleted; no anchor, one is
 created. `sweep_orphans` runs after any change. Relationship types are the constant
 `CORE_EDGE_TYPES` (`artifact uses table`, `artifact uses metric`, `metric computed_from
-table`), and the writer refuses anything else. An edge Claim's quote is always its source's
+table`, and `skill` or `memory` `mentions table`, `metric` or `organisation`), and the writer refuses anything else. An edge Claim's quote is always its source's
 own name, never the other end's, and the other end's name only comes from its own anchor,
 so a reader of a shared artifact who cannot read the table sees the relationship with an
 opaque id. An artifact whose head queries can't be resolved keeps what it had and counts as an
 error, so a failing lookup can't remove its links.
+
+**Skills and memory (`graph_record_skills_memory`).** Their own switch, because
+`graph_record_route` on an instance would otherwise bring new kinds with no decision. Off, the
+sweep skips both kinds, the writer refuses them, the readers answer nothing and any anchors stay
+stored but hidden. These readers never answer "all", so while either kind has an anchor an admin has no
+`unrestricted` and no `admin_surface_open`. An admin who reads every collection keeps the rollups for document
+evidence (`document_evidence_open`): a subject with a Claim in a document collection, or in the collection of a kind
+that answers "all", is readable by them. Library collection counts and `collection_graph_summary` read the rollups
+(`rollups_answer_for`, never for a refusing kind's collection). The type map, facets and per-collection counts split
+candidates (`node_evidence_split`, `edge_evidence_split`): those with such a membership row pass as they are, and only
+subjects whose every membership row sits in a refusing kind's collection take the checked rule, row by row. Paged
+`edges` reads keep the checked path, which stops at the page. In `all_evidence` mode a subject with a Claim the admin
+can't read is hidden, so every read takes the checked path there while a kind refuses, and on a large graph that can
+pass the time limit. An anchor collection with no files does not count. `POST /api/admin/graph/records/remove` removes a kind's anchors, rollup rows and collection,
+refuses while the switch is on, and is safe to rerun. The sweep reads
+`SKILL.md` only, not a skill's other files, and `type=skill` Store items only, not the skills
+inside a Store plugin. A disabled plugin keeps its anchors, hidden by the reader, so enabling it
+restores them. A plugin folder or Store folder that is missing or unreadable, or a `SKILL.md` over
+`MAX_SKILL_BYTES` (1 MB, because each table and metric name is searched across the text), keeps what it
+had and counts as an error. A marketplace sync runs the sweep for `skill` after it finishes; a failure or a
+running sweep leaves it to the hourly one. An item is written by the sweep once it is active, and nothing
+is written at capture. Retiring an item hides it at once, through the reader. `retire_item` and `decide` then
+delete its anchor after their commit; a decision request that resolves a conflict decides inside its own
+transaction, so that anchor waits for the next sweep.
+
+`src/record_mentions.py` finds `mentions` by exact, case-sensitive name, with no LLM call. A
+name of five or more characters holding an underscore, a digit or a space matches as a whole word. Any
+other table name matches only as `` `name` `` or `name.column`, and any other metric name only as
+`` `name` ``, because ordinary words such as `order` and `issues` are also table names. A memory item's
+`entities` match exactly, or as `table.column`, with no such limit. Measured on a sample of 91 real
+skills and items against 142 tables and 246 metrics, judged by hand: matching every name exactly gave
+142 links, 92 of them false; this rule gave 58, 1 of them false. It misses a common word used in
+prose, such as "the Jira organizations table".
+
+**Organisations from an Entity List (`graph_record_organisations`).** An admin names one registered table in
+`graph.organisation_list_table`, with `organisation_list_id_column` and `organisation_list_name_column`, read on
+every call. Each row is one `organisation` node, keyed `organisation:id:<row id>`, so two rows with one name stay
+two nodes; a second node with a taken name is labelled with its anchor's random id, never the row id. The sweep
+reads only those two columns, through `policied_relation` and `get_analytics_db_readonly` (`src/organisation_list.py`),
+and the anchor's only Claim quotes the row's name: `add_claim` refuses anything else on `anchor_organisation`,
+including an attribute or an edge Claim, and still refuses any row text on `anchor_table`. Its reader answers all
+or nothing: "all" when the switch is on, the caller may read the list table (`get_accessible_tables`, the table
+reader's rule), the table has no `access_policy_sql` and isn't internal, and nothing otherwise or on any error.
+Answering as one collection keeps a list of any size clear of `MAX_READABLE_ANCHORS`. The same three conditions are
+checked when the setting is saved (`422 organisation_list_<reason>`), by the writer on every anchor and by the sweep:
+while a policy is attached the reader hides every list-made name at once and the next sweep deletes every anchor,
+past the delete share (`list_refused`); so does an internal table. Only those two pass the guard: a list that is
+unregistered or no longer named hides at once too, but its anchors go only within the usual share, and a list that
+can't be read stops the kind with nothing deleted. Until then a node a readable skill or memory item mentions stays reachable
+as an unnamed endpoint, as a table's does. A citation opens the list table's catalog page, never a row, and the hash includes the table, so naming another
+list with the same ids repoints the citations and keeps the nodes.
+
+A skill's or memory item's text, and a memory item's `entities`, link to a row only when exactly one row matches
+at `exact_core` (`src/facts/resolution.py`'s legal-form and stopword tokens dropped). Two or more rows link to
+neither, and the mention is counted in the kind's `ambiguous` and listed by
+`GET /api/admin/graph/organisations/review`, which writes nothing and answers for the caller: it needs the list
+table, and shows only the names and mentioning sources they may read. Prose matches only a whole name: every word as
+the row capitalises it, no capitalised word joined before or after, and a one-word name only with a capitalised
+legal form after it ("Quillfeather, Inc.") or an inner capital ("TessaLoop"). A name whose core is under four
+characters is never matched. Measured read-only on the internal instance's CRM account list (6,990 rows, 88 cores
+shared by two or more rows, covering 180 rows) against 26 memory items and 50 marketplace skills, judged by hand:
+matching every core gave 96 links, about two-thirds of them ordinary words that are also account names; this rule
+gave 8, all right, and no ambiguous mention. It misses a one-word name written plainly, such as a customer's
+bare brand name. Organisations from other evidence (Claim Extraction) are never merged by the sweep, because
+correcting the row couldn't undo it: the review lists one matching exactly one row as an entry for
+`POST /api/admin/graph/merges/apply`, one matching several under `ambiguous`, and one matching none as a name
+seen but not on the list.
 
 Guards, because a sweep deletes: existence comes from the source's table and never a
 reader; an error reading a kind stops that kind and deletes nothing; a run deleting more
@@ -925,14 +991,15 @@ than `MAX_DELETE_SHARE` of a kind's anchors (or `MIN_DELETE_ALLOWANCE`, if large
 and reports. `POST /api/admin/graph/records/reconcile` runs a sweep by hand and alone can
 pass `allow_large_delete`, for one named kind; the job ignores its payload, because
 `POST /api/jobs` takes any payload from any admin credential. The route refuses a chat or
-MCP connector token. Unshare and trash write nothing. Artifact purge, table unregistration
-and metric deletion delete the anchor and its names after their own commit, with any
+MCP connector token. Unshare and trash write nothing. Artifact purge, table unregistration,
+metric deletion and memory retirement (see above for one exception) delete the anchor and its names after their own commit, with any
 switch state, and never fail the source's operation.
 
 The core ontology is that constant and is not a semantic model: it carries no
 `ontology_node_type:` marker, so `render_ontology` and the extraction fingerprint never see
 it. Node keys are stable ids (`<kind>:id:<id>`) and never appear as a label; a title is only
-an alias, and two objects with one title keep two nodes, the second named `title [id]`. Each
+an alias, and two objects with one title keep two nodes, the second named `title [id]` (an organisation's
+second is named after its anchor's random id, so a list row id never shows). Each
 name also gets a hidden `<kind>:<slug>:~` alias, because name search matches slugs, so a title
 with a space or a three-letter metric name can be found.
 
@@ -1117,7 +1184,21 @@ the browser also sends it to `<slug>.<subdomain_base>`, where
 the viewer. The proxy keeps an app's HTTP responses from touching that cookie
 (#5582): it drops an app `Set-Cookie` that names an Agnes cookie (`access_token`,
 `web_csrf`, `agnes_*`, `adp_preview*`), drops one whose `Domain` is not the
-app's own host, and drops `Clear-Site-Data`. It cannot stop the app's own
+app's own host, and drops `Clear-Site-Data`. On the main host (path-prefix
+serving at `/apps/<slug>/`) it also drops a `Set-Cookie` for Starlette's
+`session` cookie (OAuth state and `login_next`), one whose `Path` lies outside
+`/apps/<slug>/` or that carries a `Domain`, one whose last `Path` is missing,
+empty, relative or longer than 1024 bytes after trimming spaces and tabs (browsers
+ignore such a `Path`) when the request URL does not literally start with
+`/apps/<slug>/` (a percent-encoded `/apps%2F<slug>%2F...` gives it a default
+path of `/`), and the origin-wide
+`Service-Worker-Allowed`, `Strict-Transport-Security`, `NEL`, `Report-To`,
+`Reporting-Endpoints`, `Set-Login`, `Alt-Svc`, `Accept-CH`, `Critical-CH`,
+`Origin-Agent-Cluster`, `Sec-Session-Registration` and
+`Secure-Session-Registration` headers, so an app's HTTP responses cannot set
+cookies for, register a service worker over, or change browser policy for the
+rest of the Agnes origin. On its own subdomain an app keeps its own `session`
+cookie. It cannot stop the app's own
 script. JavaScript on the app host can write
 `document.cookie = "access_token=<value>; domain=<D>; path=/"` for a parent
 domain `D` other than the real cookie's own. A write for the real cookie's own
@@ -1905,37 +1986,6 @@ keyed on `connection_id` alone.
 
 ### New Web Page
 
-A new page is React: see [`frontend-spa.md`](frontend-spa.md) and the pattern
-catalogue [`web/src/patterns/README.md`](../web/src/patterns/README.md). No new
-Jinja page is added. The recipe below is how the existing Jinja pages are
-built, for changes to a page that has no React head yet.
-
-Jinja pages use the design-system page shell (see **Web UI** above):
-
-1. Add a route in `app/web/router.py` returning
-   `templates.TemplateResponse(request, "<name>.html", ctx)`.
-2. Create `app/web/templates/<name>.html`:
-   - **Extend `base_page.html`** if the page has a gradient hero (and optional toolbar),
-     otherwise **`base_ds.html`**. **Never `base.html`** — it is legacy.
-   - On `base_page`: declare the hero with top-level
-     `{% set page_hero_eyebrow / page_hero_title / page_hero_subtitle %}` (it renders
-     automatically — do **not** `{% include "_page_hero.html" %}` yourself), put action
-     buttons in `{% block toolbar %}`, and the page body in `{% block page %}`.
-   - On `base_ds`: put the body in `{% block content %}`.
-   - Page-specific CSS goes in `{% block head_extra %}` (a `<style>` block) — never an
-     inline `<style>` in the body. Prefer the `--ds-*` tokens + existing component classes;
-     raw `#rrggbb` literals and `var(--primary)` are rejected by the contract test.
-   - Call `{{ ds.button(…) }}` / `{% call ds.panel(…) %}…{% endcall %}` directly — `ds` is
-     auto-imported by `base_ds`; **do not** add `{% import "_components.html" as ds %}`.
-   - Wider shell? `{% block container_modifier %}container--wide{% endblock %}`. Do **not**
-     add a `.container:has(.x){max-width}` opt-out or a bare `:root {}` block — both fail
-     `tests/test_design_system_contract.py`.
-   - Nav, theme (`data-theme`), favicon, operator `custom_scripts`, and the global JS are
-     already provided by the base — don't reimplement them.
-3. Verify: `pytest tests/test_design_system_contract.py tests/test_web_ui.py -q`, then
-   render-check the route (status 200; the hero renders exactly once; the canonical
-   `.container` is present; no `.container:has(` and no `class="page-shell"` in the output).
-
-Note: the legacy `.X-page { max-width }` inner-width wrappers some migrated
-pages still carry are intentional *content* widths inside the page-width `.container` (`--width-page`, 1400px), not a
-pattern to copy for new pages.
+Every page is React: see [`frontend-spa.md`](frontend-spa.md) and the pattern
+catalogue [`web/src/patterns/README.md`](../web/src/patterns/README.md). There
+is no Jinja page to add or extend (decision D66).

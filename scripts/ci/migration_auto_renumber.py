@@ -37,6 +37,7 @@ from scripts.ci.migration_reparent_notice import (
     collision_notice,
     fetch_heads,
     open_prs,
+    own_revision_paths,
     version_blobs,
 )
 from scripts.dev.renumber_migration import (
@@ -75,8 +76,8 @@ def _git(checkout: Path, *args: str) -> str:
     return result.stdout
 
 
-def stale(base: dict, branch: dict, head: str) -> bool:
-    if collision_notice(base, branch) or not any(rid not in base for rid in branch):
+def stale(base: dict, branch: dict, head: str, own_paths: frozenset[str]) -> bool:
+    if not own_paths or collision_notice(base, branch, own_paths) or not any(rid not in base for rid in branch):
         return False
     return own_chain(base, branch)[0].parents != (head,)
 
@@ -93,7 +94,9 @@ def select(repo: str, checkout: Path, base: str, base_branch: str) -> list[dict[
             continue
         ref = PR_REF.format(n=pr.number)
         try:
-            if version_blobs(checkout, ref) <= base_blobs or not stale(base_revs, base_revisions(checkout, ref), head):
+            if version_blobs(checkout, ref) <= base_blobs or not stale(
+                base_revs, base_revisions(checkout, ref), head, own_revision_paths(repo, pr.number)
+            ):
                 continue
         except (RenumberError, SyntaxError, ValueError, KeyError) as exc:
             print(f"#{pr.number}: left to the notice, {exc}", file=sys.stderr)

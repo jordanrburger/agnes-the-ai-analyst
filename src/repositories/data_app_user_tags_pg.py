@@ -88,7 +88,7 @@ class DataAppUserTagsPgRepository:
                     result.append(tag)
             result = [t for t in result if t not in to_remove]
             if len(result) > MAX_TAGS_PER_ARTIFACT:
-                raise InvalidTag(f"at most {MAX_TAGS_PER_ARTIFACT} tags per app")
+                raise InvalidTag(f"at most {MAX_TAGS_PER_ARTIFACT} labels per app")
             gone = [t for t in current if t not in result]
             fresh = [t for t in result if t not in current]
             if gone:
