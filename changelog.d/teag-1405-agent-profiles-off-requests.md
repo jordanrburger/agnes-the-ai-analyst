@@ -8,7 +8,7 @@
   `GET /api/v1/agent-conversations`. Each answered
   `403 agent_profiles_disabled` and left an error in the browser console. They
   now follow the switch: with it off none of these requests is sent and the
-  Watch forms say agents are turned off; with it on they behave as before.
+  Watch forms treat agents as turned off; with it on they behave as before.
 
 ### Internal
 - **Removed the unused agent-panel and chat-starters islands.** No page mounted them
