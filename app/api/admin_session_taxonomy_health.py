@@ -14,28 +14,6 @@ TaxonomyLevel = Literal["topic", "category", "theme"]
 
 
 def window_since(days: int) -> datetime:
-    """The start of a `days`-wide window, aligned to the UTC day boundary.
-
-    Every route the page draws from takes a `days` parameter and the page draws them together, so
-    they have to agree on the window. Sharing the arithmetic is not enough to
-    get that: each request evaluates `now()` at its own instant, so parallel
-    calls landed microseconds apart and a conversation sitting exactly on the
-    boundary could be inside one response and outside another — the audit
-    quietly disagreeing with the aggregate beside it about a row.
-
-    Truncating to midnight makes every request in the same UTC day compute
-    the SAME instant, so the guarantee is real rather than approximate. It
-    also lines the window up with `daily_trend`'s buckets, which group by
-    day: the earliest bar is now a whole day rather than a partial one that
-    shrinks as the day goes on.
-
-    `days - 1`, because today is one of the days. Aligning to midnight and
-    still subtracting a full `days` spans `days + 1` calendar dates — "last
-    7 days" would reach back over eight of them, and the trend chart would
-    draw eight bars — since the filter is `conversation_start >= since` and
-    the current, partial day counts too. The window is today plus the
-    `days - 1` dates before it.
-    """
     start_of_today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
     return start_of_today - timedelta(days=days - 1)
 

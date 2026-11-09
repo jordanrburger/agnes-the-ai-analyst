@@ -70,7 +70,9 @@ def _label(node: dict) -> str:
     status = "" if node.get("status") == "active" else f" [{node.get('status')}]"
     pinned = " (pinned)" if node.get("name_pinned") else ""
     name = _plain(node.get("name")) or "(unnamed)"
-    health = node.get("health") or {}
+    health = node.get("health")
+    if health is None:
+        return f"{node['id'][:8]}  {name}{pinned}{status}  {node.get('conversations', 0)} all time"
     count = _window_count(node)
     succeeded = int(health.get("succeeded") or 0)
     success = f", {succeeded} succeeded" if count else ""
