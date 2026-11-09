@@ -417,7 +417,14 @@ def test_on_prompt_non_owner_is_refused(monkeypatch):
     async def fake_dispatch(app, event):
         dispatched.append(event)
 
+    posted, delivered = [], [True]
+
+    async def fake_post_eph(channel, user, text, *, thread_ts=""):
+        posted.append((channel, user, thread_ts, text))
+        return delivered[0]
+
     monkeypatch.setattr(inter.sender, "send_ephemeral", fake_eph)
+    monkeypatch.setattr(inter.sender, "send_ephemeral_to_user", fake_post_eph)
     monkeypatch.setattr(events_mod, "dispatch_event", fake_dispatch)
     it = inter.Interaction(
         action_id=f"{inter.blocks.ACTION_PROMPT}:0",
@@ -425,7 +432,14 @@ def test_on_prompt_non_owner_is_refused(monkeypatch):
         channel_id="C1",
         response_url="https://r",
         value={"chat_id": "s1", "owner": "a@example.com", "text": "Split by product", "dm": 0},
+        message_ts="2.2",
+        thread_ts="1.1",
     )
     asyncio.run(inter.dispatch_interaction(app, it))
     assert dispatched == []
+    assert [p[:3] for p in posted] == [("C1", "U2", "1.1")] and "someone else" in posted[0][3]
+    assert eph == []
+
+    delivered[0] = False
+    asyncio.run(inter.dispatch_interaction(app, it))
     assert eph and "someone else" in eph[0]
