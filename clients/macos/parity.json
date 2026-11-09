@@ -1250,7 +1250,6 @@
           "nav-memory",
           "/data-packages",
           "/library?scope=available",
-          "/library?section=data_package",
           "/library?section=memory_domain",
           "/marketplace",
           "/memory"
