@@ -517,6 +517,7 @@ class UiRunner:
         closing = False
         navigations = 0
         started_at: dict[Any, int] = {}
+        leaving: set[Any] = set()
         try:
             page = context.new_page()
 
@@ -524,6 +525,12 @@ class UiRunner:
                 nonlocal navigations
                 if frame == page.main_frame:
                     navigations += 1
+                    leaving.clear()
+
+            def note_request(req: Any) -> None:
+                started_at.setdefault(req, navigations)
+                if req.is_navigation_request() and req.frame == page.main_frame:
+                    leaving.add(req)
 
             def cancelled_by_navigation(req: Any) -> bool:
                 if req.failure not in TEARDOWN_CANCELLATIONS:
@@ -531,10 +538,11 @@ class UiRunner:
                 if closing:
                     return True
                 beacon = urlsplit(req.url).path in NAVIGATION_CANCELLABLE_BEACONS
-                return beacon and navigations > started_at.get(req, navigations)
+                return beacon and (bool(leaving) or navigations > started_at.get(req, navigations))
 
             page.on("framenavigated", count_navigation)
-            page.on("request", lambda req: started_at.setdefault(req, navigations))
+            page.on("request", note_request)
+            page.on("requestfailed", lambda req: leaving.discard(req))
             page.on(
                 "console",
                 lambda msg: result.console_errors.append(scrub(msg.text, base)) if msg.type == "error" else None,
