@@ -1845,37 +1845,38 @@
   margin: 2px 0 0 var(--branch-inset);
 }
 
-.agents-simple .list-row[data-action-reveal] {
+.agents-simple .list-row[data-action-reveal]:not([data-size='hero']) {
   --list-row-action-size: 36px;
   --list-row-action-gap: 8px;
   --list-row-action-reserve: 0px;
 }
 
-.agents-simple .list-row[data-action-reveal]:is(:hover, :focus-within),
-.agents-simple .list-row[data-action-reveal]:has(.list-row__action [data-state='open']) {
+.agents-simple .list-row[data-action-reveal]:not([data-size='hero']):is(:hover, :focus-within),
+.agents-simple
+  .list-row[data-action-reveal]:not([data-size='hero']):has(.list-row__action [data-state='open']) {
   --list-row-action-reserve: calc(var(--list-row-action-size) + var(--list-row-action-gap));
 }
 
 @media (hover: none) {
-  .agents-simple .list-row[data-action-reveal] {
+  .agents-simple .list-row[data-action-reveal]:not([data-size='hero']) {
     --list-row-action-reserve: calc(var(--list-row-action-size) + var(--list-row-action-gap));
   }
 }
 
-.agents-simple .list-row[data-action-reveal] .list-row__main {
+.agents-simple .list-row[data-action-reveal]:not([data-size='hero']) .list-row__main {
   padding-inline-end: calc(var(--list-row-inset) + var(--list-row-action-reserve));
 }
 
-.agents-simple .list-row[data-action-reveal] .list-row__title,
-.agents-simple .list-row[data-action-reveal] .list-row__sub,
-.agents-simple .list-row[data-action-reveal] .list-row__note {
+.agents-simple .list-row[data-action-reveal]:not([data-size='hero']) .list-row__title,
+.agents-simple .list-row[data-action-reveal]:not([data-size='hero']) .list-row__sub,
+.agents-simple .list-row[data-action-reveal]:not([data-size='hero']) .list-row__note {
   padding-inline-end: 0;
 }
 
-.agents-simple .list-row[data-action-reveal] .list-row__end {
+.agents-simple .list-row[data-action-reveal]:not([data-size='hero']) .list-row__end {
   margin-inline-end: 0;
 }
 
-.agents-simple .list-row[data-action-reveal] .list-row__action {
+.agents-simple .list-row[data-action-reveal]:not([data-size='hero']) .list-row__action {
   right: var(--list-row-inset);
 }
