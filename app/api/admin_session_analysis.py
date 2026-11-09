@@ -202,6 +202,7 @@ class SessionAnalysisSummary(BaseModel):
     by_failure_type: list[FailureTypeRow]
     by_sentiment: list[SentimentRow]
     by_source: list[SourceRow]
+    correct_refusals: int = 0
     by_started_by: list[StartedByRow] = []
     by_person: list[PersonRow] = []
     by_agent: list[AgentRow] = []
@@ -229,6 +230,7 @@ class FacetRow(BaseModel):
     agent_id: str | None = None
     started_by: StartedBy | None = None
     run_end: RunEnd | None = None
+    correct_refusal: bool | None = None
     conversation_start: datetime | None = None
     conversation_end: datetime | None = None
     extracted_at: datetime | None = None
@@ -787,6 +789,10 @@ def facets(
         default=None, description="Only conversations that raised this kind of memory signal."
     ),
     memory_reached: bool = Query(default=False, description="Only conversations a memory item reached."),
+    correct_refusal: bool | None = Query(
+        default=None,
+        description="Only conversations marked as a Correct Refusal (`true`) or not (`false`).",
+    ),
     limit: int = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
     _user: dict = Depends(require_transcript_access),
@@ -819,6 +825,7 @@ def facets(
         "user_id": user_id,
         "signal": signal,
         "memory_reached": memory_reached,
+        "correct_refusal": correct_refusal,
     }
     rows = _with_run_ends(repo.list_facets(limit=limit, offset=offset, with_started_by=started_by_enabled(), **filters))
     return {
@@ -926,6 +933,64 @@ def status(_user: dict = Depends(require_transcript_access)) -> dict:
         "hierarchy": hierarchy_enabled(),
         "started_by": started_by_enabled(),
         "needs_attention": bool(switch_value("session_analysis_needs_attention")),
+    }
+
+
+class CorrectRefusalLabel(BaseModel):
+    source: str
+    thread_id: str
+    correct_refusal: bool | None = None
+
+
+class CorrectRefusalRun(BaseModel):
+    dry_run: bool
+    model: str | None = None
+    checked: int
+    marked: int
+    calls: int
+    failed_calls: int
+    input_tokens: int
+    output_tokens: int
+    cost_usd: float
+    results: list[CorrectRefusalLabel]
+
+
+@router.post("/correct-refusal-checks", response_model=CorrectRefusalRun)
+def run_correct_refusals(
+    dry_run: bool = Query(default=True, description="Classify and report, writing nothing."),
+    limit: int = Query(default=50, ge=1, le=500, description="How many unchecked failed conversations to read."),
+    _user: dict = Depends(require_admin),
+    _transcripts: dict = Depends(require_transcript_access),
+) -> dict:
+    """Read failed conversations for a Correct Refusal: the assistant rightly withheld what was asked, such as one person's salary or a credential. Each costs one small AI call on stored text, with no transcript. `dry_run=true` (the default) returns the labels, tokens and cost and writes nothing; `dry_run=false` stores the marks and needs the `session_analysis_correct_refusal` switch on (`404 session_analysis_correct_refusal_disabled` otherwise). `409 session_analysis_disabled` while session analysis is off."""
+    from app.worker.kinds_session_facets import check_correct_refusals
+    from src.repositories import llm_calls_repo
+    from src.session_analysis.correct_refusal import PURPOSE
+
+    if get_session_analysis_config() is None:
+        raise HTTPException(status_code=409, detail={"code": "session_analysis_disabled"})
+    if not dry_run and not switch_value("session_analysis_correct_refusal"):
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "session_analysis_correct_refusal_disabled",
+                "message": "storing marks needs the session_analysis_correct_refusal switch on",
+            },
+        )
+    started = datetime.now(UTC)
+    outcome = check_correct_refusals(limit=limit, dry_run=dry_run)
+    totals = llm_calls_repo().purpose_totals_since(workload="session_analysis", purpose=PURPOSE, since=started)
+    return {
+        "dry_run": dry_run,
+        "model": outcome["model"] or (totals["models"][0] if totals["models"] else None),
+        "checked": outcome["checked"],
+        "marked": 0 if dry_run else sum(1 for r in outcome["results"] if r["correct_refusal"]),
+        "calls": totals["calls"],
+        "failed_calls": totals["failed"],
+        "input_tokens": totals["input_tokens"],
+        "output_tokens": totals["output_tokens"],
+        "cost_usd": totals["cost_usd"],
+        "results": outcome["results"],
     }
 
 

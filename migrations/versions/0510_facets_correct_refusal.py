@@ -1,6 +1,6 @@
 """session_facets.correct_refusal: the assistant rightly withheld what was asked
 
-Revision ID: 0510_session_facets_correct_refusal
+Revision ID: 0510_facets_correct_refusal
 Revises: 0509_chat_turn_outputs
 Create Date: 2026-11-09
 """
@@ -12,7 +12,7 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0510_session_facets_correct_refusal"
+revision: str = "0510_facets_correct_refusal"
 down_revision: str | Sequence[str] | None = "0509_chat_turn_outputs"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None

@@ -37,7 +37,6 @@ _DELETE_CHUNK = 1000
 MAX_PAGE = 500
 
 
-
 _FEEDBACK_SIGNAL_SOURCES = frozenset({"explicit_feedback", "external_outcome"})
 
 UNPLACED = "__unplaced__"
@@ -376,6 +375,7 @@ class SessionFacetsPgRepository:
             )
             .values(
                 **({"is_probe": False} if success_signal_source in _FEEDBACK_SIGNAL_SOURCES else {}),
+                **({"correct_refusal": None} if success_signal_source != "llm_verdict" else {}),
                 extracted_at=extracted_at,
                 task_succeeded=task_succeeded,
                 failure_type=failure_type,
@@ -512,8 +512,11 @@ class SessionFacetsPgRepository:
         def _filtered(stmt):
             return _scoped(stmt).where(*_audience_terms(started_by, user_id, agent_id))
 
-        not_probe = table.c.is_probe.is_(False)
+        not_probe = sa.and_(table.c.is_probe.is_(False), table.c.correct_refusal.isnot(True))
         probes_sum = sa.func.sum(sa.case((table.c.is_probe.is_(True), 1), else_=0))
+        refusals_sum = sa.func.sum(
+            sa.case((sa.and_(table.c.is_probe.is_(False), table.c.correct_refusal.is_(True)), 1), else_=0)
+        )
         succeeded_sum = sa.func.sum(sa.case((sa.and_(not_probe, table.c.task_succeeded.is_(True)), 1), else_=0))
         verdict_only_sum = sa.func.sum(
             sa.case((sa.and_(not_probe, table.c.success_signal_source == "llm_verdict"), 1), else_=0)
@@ -547,6 +550,7 @@ class SessionFacetsPgRepository:
                 behavioral_sum.label("behavioral"),
                 probes_sum.label("probes"),
                 verdict_only_sum.label("verdict_only"),
+                refusals_sum.label("correct_refusals"),
             )
         )
 
@@ -610,6 +614,7 @@ class SessionFacetsPgRepository:
                 "behavioral_failures": int(totals.behavioral or 0),
                 "probes": int(totals.probes or 0),
                 "verdict_only": int(totals.verdict_only or 0),
+                "correct_refusals": int(totals.correct_refusals or 0),
                 "by_theme": [_breakdown_row(r) for r in conn.execute(by_theme_stmt)],
                 "by_category": [_breakdown_row(r) for r in conn.execute(by_category_stmt)],
                 "by_failure_type": [
@@ -642,7 +647,7 @@ class SessionFacetsPgRepository:
         total = sa.func.count().label("total")
 
         def _scoped(stmt, terms: list[Any]):
-            stmt = stmt.where(_not_private(), table.c.is_probe.is_(False), *terms)
+            stmt = stmt.where(_not_private(), table.c.is_probe.is_(False), table.c.correct_refusal.isnot(True), *terms)
             if since is not None:
                 stmt = stmt.where(table.c.conversation_start >= since)
             if source:
@@ -720,6 +725,7 @@ class SessionFacetsPgRepository:
             .where(table.c.conversation_start.isnot(None))
             .where(table.c.conversation_start >= since)
             .where(table.c.is_probe.is_(False))
+            .where(table.c.correct_refusal.isnot(True))
             .where(_not_private())
             .where(*_audience_terms(started_by, user_id, agent_id))
         )
@@ -961,6 +967,7 @@ class SessionFacetsPgRepository:
         user_id: str | None = None,
         signal: str | None = None,
         memory_reached: bool = False,
+        correct_refusal: bool | None = None,
     ) -> list[Any]:
         """The WHERE terms shared by `list_facets` and `count_facets`.
 
@@ -1004,6 +1011,8 @@ class SessionFacetsPgRepository:
                     "AND ms.signal_kind = :signal_kind)"
                 ).bindparams(signal_kind=signal)
             )
+        if correct_refusal is not None:
+            terms.append(table.c.correct_refusal.is_(True) if correct_refusal else table.c.correct_refusal.isnot(True))
         if memory_reached:
             terms.append(
                 sa.text(
@@ -1044,6 +1053,7 @@ class SessionFacetsPgRepository:
         with_started_by: bool = False,
         signal: str | None = None,
         memory_reached: bool = False,
+        correct_refusal: bool | None = None,
     ) -> list[dict[str, Any]]:
         """One page of rows, newest conversation first.
 
@@ -1079,6 +1089,7 @@ class SessionFacetsPgRepository:
             user_id=user_id,
             signal=signal,
             memory_reached=memory_reached,
+            correct_refusal=correct_refusal,
         ):
             stmt = stmt.where(term)
         stmt = (
@@ -1117,6 +1128,7 @@ class SessionFacetsPgRepository:
         user_id: str | None = None,
         signal: str | None = None,
         memory_reached: bool = False,
+        correct_refusal: bool | None = None,
     ) -> int:
         """How many rows the same filters match, for paging."""
         stmt = sa.select(sa.func.count()).select_from(SessionFacet.__table__)
@@ -1137,6 +1149,7 @@ class SessionFacetsPgRepository:
             user_id=user_id,
             signal=signal,
             memory_reached=memory_reached,
+            correct_refusal=correct_refusal,
         ):
             stmt = stmt.where(term)
         with self._engine.connect() as conn:
@@ -1149,13 +1162,17 @@ class SessionFacetsPgRepository:
         ``src/session_analysis/facet_text.py::compose_facet_text``), so the
         clustering path never pulls the wide row it does not need.
         """
-        stmt = sa.select(
-            SessionFacet.source,
-            SessionFacet.thread_id,
-            SessionFacet.task_label,
-            SessionFacet.task_summary,
-            SessionFacet.is_probe,
-        ).where(_not_private()).order_by(SessionFacet.source, SessionFacet.thread_id)
+        stmt = (
+            sa.select(
+                SessionFacet.source,
+                SessionFacet.thread_id,
+                SessionFacet.task_label,
+                SessionFacet.task_summary,
+                SessionFacet.is_probe,
+            )
+            .where(_not_private())
+            .order_by(SessionFacet.source, SessionFacet.thread_id)
+        )
         with self._engine.connect() as conn:
             for r in conn.execute(stmt):
                 yield {"source": r[0], "thread_id": r[1], "task_label": r[2], "task_summary": r[3], "is_probe": r[4]}
@@ -1278,7 +1295,7 @@ class SessionFacetsPgRepository:
 
 
 def any_flag_sql() -> str:
-    """"This conversation deserves a second look", as PostgreSQL text.
+    """ "This conversation deserves a second look", as PostgreSQL text.
 
     The sessions browser's review queue lives in another repository over
     another table (`usage_session_summary`), and that query is built as SQL

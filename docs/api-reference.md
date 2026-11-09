@@ -2127,6 +2127,18 @@ Both are `null` while the analyst corpus is off or the backend is DuckDB. It nee
 access. CLI: `agnes admin session-analysis status`. MCP:
 `admin_session_analysis_status`.
 
+`POST /api/admin/session-analysis/correct-refusal-checks?dry_run=true&limit=50` reads up to
+`limit` (1–500) unchecked failed conversations for a Correct Refusal, one small AI call each on
+the stored summary, and returns `dry_run`, `model`, `checked`, `marked`, `calls`, `failed_calls`,
+`input_tokens`, `output_tokens`, `cost_usd` and one `{source, thread_id, correct_refusal}` per
+conversation. A dry run, the default, stores nothing; `dry_run=false` stores the marks and answers
+`404` (`session_analysis_correct_refusal_disabled`) while the `session_analysis_correct_refusal`
+switch is off. `409` while session analysis is off. It needs Transcript access and is audited as
+`session_analysis.correct_refusal.run`. CLI: `agnes admin session-analysis correct-refusals`
+(`--store`); no MCP tool, because it spends money. `GET .../facets` takes `correct_refusal`, and
+`GET .../summary` returns `correct_refusals`. See
+[`session-analysis.md`](session-analysis.md#correct-refusals).
+
 - /api/admin/session-analysis/summary
 - /api/admin/session-analysis/facets
 - /api/admin/session-analysis/status
@@ -2134,6 +2146,7 @@ access. CLI: `agnes admin session-analysis status`. MCP:
 - /api/admin/session-analysis/tools
 - /api/admin/session-analysis/backfill/estimate
 - /api/admin/session-analysis/run
+- /api/admin/session-analysis/correct-refusal-checks
 - /api/admin/session-analysis/prompt-disclosure
 - /api/admin/session-analysis/facets/{source}/{thread_id}/extraction
 - /api/admin/session-analysis/facets/{source}/{thread_id}/reextract
