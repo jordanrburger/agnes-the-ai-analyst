@@ -1623,6 +1623,10 @@ _Avoid_: Binding (the code's word), pairing, Teams identity
 The client secret of the Teams bot's Entra app registration, which Agnes uses to sign in to Microsoft before it sends a message. It is kept only in the vault and is never shown again once saved.
 _Avoid_: Client secret (Microsoft's name, used only when pointing to the Azure portal), Teams token, bot secret
 
+**Teams app package**:
+The zip file an admin uploads to their organization's Teams app catalog so people can find and add the Teams bot in Teams: a manifest naming the bot and the 1:1 scope, and two icons. It is built and uploaded by the admin in their own tenant; Agnes does not ship one.
+_Avoid_: Teams app (on its own), manifest (it is one file of the package), bot package
+
 ## Voice
 
 Spoken conversations with an agent, from the browser or by phone.
