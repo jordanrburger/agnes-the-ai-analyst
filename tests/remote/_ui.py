@@ -11,7 +11,7 @@ import tarfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urldefrag, urlsplit
 
 import httpx
 import yaml
@@ -525,11 +525,13 @@ class UiRunner:
                 nonlocal navigations
                 if frame == page.main_frame:
                     navigations += 1
-                    leaving.clear()
+                    committed = urldefrag(frame.url).url
+                    leaving.difference_update({req for req in leaving if urldefrag(req.url).url == committed})
 
             def note_request(req: Any) -> None:
                 started_at.setdefault(req, navigations)
                 if req.is_navigation_request() and req.frame == page.main_frame:
+                    leaving.discard(req.redirected_from)
                     leaving.add(req)
 
             def cancelled_by_navigation(req: Any) -> bool:
