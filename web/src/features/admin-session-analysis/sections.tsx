@@ -409,7 +409,7 @@ function hierarchySections(summary: Summary, ctx: PageContext): DetailSection[] 
     {
       id: 'themes',
       title: 'Themes',
-      meta: "The broadest grouping of what the work is, discovered from this instance's conversations. Select a Theme for its detail.",
+      meta: "The broadest grouping of what the work is, discovered from this instance's conversations. Unplaced is the conversations with no Category. Select a Theme for its detail.",
       body: (
         <ThemesTable
           rows={summary.by_theme}
@@ -421,7 +421,7 @@ function hierarchySections(summary: Summary, ctx: PageContext): DetailSection[] 
     {
       id: 'taxonomy',
       title: 'Conversation Taxonomy',
-      meta: `Every Theme, Category and Topic with its health over the last ${ctx.resolved.days} days, across both corpora. Select a row for its detail.${countsEveryone(ctx.search)}`,
+      meta: `Every Theme, Category and Topic with its conversations and health over the last ${ctx.resolved.days} days, across both corpora. Select a row for its detail.${countsEveryone(ctx.search)}`,
       actions: (
         <>
           {index && taxonomyFind(index, ctx.categoryTerm, ctx.setCategoryTerm)}

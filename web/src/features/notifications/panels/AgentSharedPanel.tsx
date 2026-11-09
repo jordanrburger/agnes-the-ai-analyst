@@ -16,6 +16,7 @@ export interface AgentSharedPanelProps {
   api: ApiClient
   item: NotificationItem
   agentId: string
+  agentProfiles: boolean
   now: Date
   onOpenPage: (item: NotificationItem, href: string) => void
   onMarkRead: (item: NotificationItem) => void
@@ -43,9 +44,15 @@ type Availability =
   | { state: 'gone' }
   | { state: 'unknown' }
 
-function useAvailability(api: ApiClient, agentId: string): Availability {
+function useAvailability(api: ApiClient, agentId: string, agentProfiles: boolean): Availability {
   const client = useMemo(() => agentsListApi(api), [api])
-  const index = useQuery({ queryKey: INDEX_KEY, queryFn: client.index, retry: false })
+  const index = useQuery({
+    queryKey: INDEX_KEY,
+    queryFn: client.index,
+    retry: false,
+    enabled: agentProfiles,
+  })
+  if (!agentProfiles) return { state: 'gone' }
   if (index.isPending) return { state: 'loading' }
   if (index.isError) {
     const status = index.error instanceof ApiError ? index.error.status : 0
@@ -63,11 +70,12 @@ export function AgentSharedPanel({
   api,
   item,
   agentId,
+  agentProfiles,
   now,
   onOpenPage,
   onMarkRead,
 }: AgentSharedPanelProps) {
-  const availability = useAvailability(api, agentId)
+  const availability = useAvailability(api, agentId, agentProfiles)
   const { group, actor } = sharedWithYou(item.body)
   const title = actor
     ? `${actor} shared ${item.title} with you`

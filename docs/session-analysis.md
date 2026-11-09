@@ -1786,6 +1786,16 @@ clustering on, and is Postgres-only. The scheduler registers its row at
   clear for a full window, so a stretch with the job off never reopens a
   dismissed finding by itself. `acted` is set when a
   skill proposal is drafted from a finding (see *Skill proposals* below).
+- **One finding for one piece of evidence.** A Category is not flagged when
+  one of its Topics holds the same finding with the same count: the same
+  failures, or the same missing-knowledge or teaching signals. The Topic says
+  everything the Category would. A live Category finding that becomes such a
+  repeat resolves on the next run, unless it is dismissed or a proposal
+  references it, in which case it is held. A Category finding opens again once
+  another Topic adds to the count, and resolves again without waiting a window
+  once that Topic's signal ages out, each time as a new finding. Dismissing the
+  Topic's finding does not bring the Category's back while the two counts match,
+  so nothing flags that Topic while the dismissal holds.
 - **A finding changes nothing by itself.** It is read, routed and
   dismissed; nothing is applied, proposed or filed from it here.
 
@@ -2102,9 +2112,19 @@ so they refuse too; `taxonomy refit` (`POST /topics/refit?cold=true`) does not.
   Categories with no live Theme and Topics with no live Category get their
   own groups. It reads the tree with `trend=true`: four weekly windows ending
   now, one `node_health()` call per level per week, so each node carries
-  `trend: [{since, until, conversations, success_rate}]`, oldest first. The
-  health columns cover the page's 7/30/90-day window across both corpora,
-  since `node_health()` has no corpus filter. The fit facts come from the
+  `trend: [{since, until, conversations, success_rate}]`, oldest first. Every
+  count and rate in the table, group headers, node panel and child tables reads
+  `health`, over the page's 7/30/90-day window across both corpora, since
+  `node_health()` has no corpus filter. The taxonomy routes pass
+  `window_on="conversation_start"` and `window_since(days)`, so a Theme's count
+  matches the Themes table at the "all" corpus setting; `conversations` on a
+  node stays all time and shows only under an "all time" label. A node's Impact
+  uses the same window, and its "Show the last N days in Conversations" link
+  opens both corpora, so the row's count and the list it opens agree. Topic
+  Findings keep the default `conversation_end` window. A rate with fewer than
+  `MIN_RATE_COUNT` (10) conversations shows only its count, with no percentage
+  or pill, and the trend uses only the weeks that reach it. The Topics fact is
+  the count of live Topic nodes, not the run's requested `k`. The fit facts come from the
   tree's own `run`, plus drift and pending embeddings from `/topics` when
   clustering is available.
 - **What changed** reads `/taxonomy/events` from the chosen date, a week ago

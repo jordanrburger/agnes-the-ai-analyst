@@ -158,6 +158,36 @@ PY
     [ "$_acf_egress" = "allowlist" ]
 }
 
+agnes_chat_docker_network() {
+    _acf_netdir=$1
+    _acf_network=""
+    if [ -f "$_acf_netdir/instance.yaml" ] && ! python3 -c 'import yaml' 2>/dev/null; then
+        echo "WARN: python3-yaml missing; cannot read chat.docker_network from $_acf_netdir/instance.yaml, hardening agnes-apps only" >&2
+    elif [ -f "$_acf_netdir/instance.yaml" ]; then
+        _acf_network=$(python3 - "$_acf_netdir/instance.yaml" <<'PY'
+import re
+import sys
+
+import yaml
+
+try:
+    doc = yaml.safe_load(open(sys.argv[1])) or {}
+except Exception:
+    print("WARN: instance.yaml is unreadable; hardening agnes-apps only", file=sys.stderr)
+    sys.exit(0)
+chat = doc.get("chat") if isinstance(doc, dict) else None
+network = (chat or {}).get("docker_network") if isinstance(chat, dict) else None
+name = str(network or "agnes-apps")
+if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", name):
+    print(f"WARN: chat.docker_network {name!r} is not a Docker network name; hardening agnes-apps only", file=sys.stderr)
+    sys.exit(0)
+print(name)
+PY
+)
+    fi
+    printf '%s\n' "${_acf_network:-agnes-apps}"
+}
+
 # agnes_gcp_logging_active <compose_dir>
 #
 # True (exit 0) when the GCP Cloud Logging overlay

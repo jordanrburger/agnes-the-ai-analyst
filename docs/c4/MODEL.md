@@ -3129,6 +3129,7 @@ The only container with the Docker socket mounted (host-side tooling such as the
 
 - Uses:
   - → `sandbox` Chat sandbox — Creates, pauses, resumes and removes the container; relays stdin, the frame stream and file copies [Docker socket]
+  - → `sandboxMetadataGuard` Sandbox metadata guard — Creates it in the sandbox's network namespace for every sandbox start, waits for its verdict and removes it [Docker socket]
   - → `sandbox` Chat sandbox — Reverse-proxies the kai-agent engine's envd file and command calls to local kai sandboxes [HTTPS]
   - → `api` role: api — Reports data-app container lifecycle events for the audit log [HTTP]
   - → `dataApp` Hosted data app — Creates, wakes and sleeps the container [Docker socket]
@@ -3177,7 +3178,7 @@ Long-poll bot under one telegram-poll lease: verification codes, /status and not
 
 *Container · Docker*
 
-One per chat or agent session with the caller's stack materialized (skills, data, CLAUDE.md, memory), holding no model credential: model calls go through the broker. Under the docker provider its runner selects the Claude Code or Copilot SDK engine, keeps executor state on the session mount, and applies the same approval and question gates. An enabled unpinned Copilot turn can request a different Model Tier for its next call without replaying business tools; the broker chooses the permitted actual model. An optional fixed lightweight conversation contract uses a separate model ticket, retains native adaptive history and asks the broker for disabled physical thinking without inline tier changes. Fast conversations open scoped HTTP MCP on demand and register concrete discovered tools through the existing approval gate. The runner and relay use an internal network: no egress in docker_egress_mode none (the default), egress only through the egress proxy in allowlist mode, unrestricted in open mode. Under the default kai-agent provider the engine drives it on a non-internal network or as an E2B microVM, with direct internet egress.
+One per chat or agent session with the caller's stack materialized (skills, data, CLAUDE.md, memory), holding no model credential: model calls go through the broker. Under the docker provider its runner selects the Claude Code or Copilot SDK engine, keeps executor state on the session mount, and applies the same approval and question gates. An enabled unpinned Copilot turn can request a different Model Tier for its next call without replaying business tools; the broker chooses the permitted actual model. An optional fixed lightweight conversation contract uses a separate model ticket, retains native adaptive history and asks the broker for disabled physical thinking without inline tier changes. Fast conversations open scoped HTTP MCP on demand and register concrete discovered tools through the existing approval gate. The runner and relay use an internal network: no egress in docker_egress_mode none (the default), egress only through the egress proxy in allowlist mode, unrestricted in open mode, never to the cloud metadata server. Under the default kai-agent provider the engine drives it on a non-internal network or as an E2B microVM, with direct internet egress.
 
 - Uses:
   - → `api` role: api — Docker provider: Agnes API and MCP calls over the internal network; model calls through the broker [HTTP]
@@ -3188,7 +3189,19 @@ One per chat or agent session with the caller's stack materialized (skills, data
   - → `cliMcp` Stdio MCP server — Runs the agnes stdio MCP server per session [stdio]
 - Used by:
   - ← `appsRunner` apps-runner — Creates, pauses, resumes and removes the container; relays stdin, the frame stream and file copies [Docker socket]
+  - ← `sandboxMetadataGuard` Sandbox metadata guard — Blackholes the cloud metadata routes in its network namespace, then releases its runner gate [netlink, abstract Unix socket]
   - ← `appsRunner` apps-runner — Reverse-proxies the kai-agent engine's envd file and command calls to local kai sandboxes [HTTPS]
+
+### Sandbox metadata guard — `sandboxMetadataGuard`
+
+*Container · Python*
+
+Short-lived container from the chat sandbox image, one per docker-provider sandbox start: runs as root with only NET_ADMIN inside the sandbox's network namespace, installs blackhole routes for the cloud metadata addresses over netlink, checks that they hold, then releases the sandbox's gate so its runner starts. The sandbox is removed when it fails.
+
+- Uses:
+  - → `sandbox` Chat sandbox — Blackholes the cloud metadata routes in its network namespace, then releases its runner gate [netlink, abstract Unix socket]
+- Used by:
+  - ← `appsRunner` apps-runner — Creates it in the sandbox's network namespace for every sandbox start, waits for its verdict and removes it [Docker socket]
 
 ### kai-agent engine — `kaiAgent`
 

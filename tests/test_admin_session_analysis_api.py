@@ -496,7 +496,7 @@ def test_the_window_is_the_same_instant_for_every_route_in_a_request_cycle():
     audit disagreeing with the aggregate beside it about a single row.
     Truncating to the UTC day makes repeated calls return one instant.
     """
-    from app.api.admin_session_analysis import _since
+    from app.api.admin_session_taxonomy_health import window_since as _since
 
     assert _since(30) == _since(30)
     a = _since(7)
@@ -514,7 +514,7 @@ def test_a_window_covers_exactly_that_many_calendar_days():
     """
     from datetime import UTC, datetime, timedelta
 
-    from app.api.admin_session_analysis import _since
+    from app.api.admin_session_taxonomy_health import window_since as _since
 
     today = datetime.now(UTC).date()
     for days in (1, 7, 30, 90):

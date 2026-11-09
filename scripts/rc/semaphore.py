@@ -121,6 +121,10 @@ class Baseline:
         return sorted(path for path in self.changed if is_shared_test_code(path))
 
 
+def _intermittent(known: dict[str, Any], node_id: str) -> bool:
+    return bool(getattr(known.get(node_id), "intermittent", False))
+
+
 def test_file(node_id: str) -> str:
     return TESTS_PREFIX + node_id.split("::", 1)[0]
 
@@ -197,10 +201,10 @@ def classify(
             and test_file(case.node_id) not in baseline.changed
             and not baseline.shared_changes
         )
-        if comparable and outcome == "passed":
+        if comparable and outcome == "passed" and not _intermittent(known, case.node_id):
             verdict.failures.append(Failure(case.node_id, label, CLASS_REGRESSION, REASON_KNOWN_PASSES_ON_BASELINE))
             continue
-        baseline_word = summ.baseline_label(outcome) if outcomes else "no baseline"
+        baseline_word = summ.baseline_label(outcome, _intermittent(known, case.node_id)) if outcomes else "no baseline"
         verdict.known_failing.append((case.node_id, label, baseline_word))
     verdict.known_passing = [(case.node_id, entry.label) for case, entry in summary.known_passing]
     if verdict.of(CLASS_REGRESSION) or verdict.unfinished:
@@ -678,14 +682,14 @@ def _classify_failure(
     baseline = [*([baseline_first[nid]] if nid in baseline_first else []), *reruns["baseline"].get(nid, [])]
     ran = [outcome for outcome in baseline if outcome in summ.BASELINE_RAN]
     baseline_passed = bool(ran) and all(outcome == "passed" for outcome in ran)
+    if ran and not baseline_passed and nid in known and "failed" not in baseline:
+        return REGRESSION, REASON_OUTSIDE_KNOWN_ISSUE
     if nid not in prev_nodes and not baseline_passed:
         return NEW_COVERAGE, "the test is not in the previous release"
     if not ran:
         return NEW_COVERAGE, "not run on the baseline"
     if baseline_passed:
         return REGRESSION, ""
-    if nid in known and all(outcome in ("xfailed", "skipped") for outcome in baseline):
-        return REGRESSION, REASON_OUTSIDE_KNOWN_ISSUE
     return PRE_EXISTING, ""
 
 
@@ -759,7 +763,7 @@ def final_verdict(stages_dir: Path, *, expected_shards: Sequence[str], upgrade_e
         raw.append((cls, case, reason))
     known_failing: list[tuple[str, str]] = []
     for case, label in summary.known_failing:
-        if baseline_first.get(case.node_id) == "passed":
+        if baseline_first.get(case.node_id) == "passed" and not _intermittent(known, case.node_id):
             raw.append((REGRESSION, case, REASON_KNOWN_PASSES_ON_BASELINE))
         else:
             known_failing.append((case.node_id, label))

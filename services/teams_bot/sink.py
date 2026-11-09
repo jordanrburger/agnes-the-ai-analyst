@@ -15,6 +15,7 @@ logger = logging.getLogger(__name__)
 MESSAGE_CHUNK_LIMIT = 4000
 TYPING_INTERVAL_SECONDS = 3.0
 TYPING_MAX_SECONDS = 600.0
+AWAITING_TURN_TYPING_SECONDS = 45.0
 _ERROR_DETAIL_LIMIT = 300
 _RUNNER_GONE_KINDS = frozenset({"server_restarting", "subprocess_crashed"})
 _FENCE = re.compile(r"^\s{0,3}(`{3,}|~{3,})(.*)$")
@@ -44,6 +45,23 @@ def _chart_markdown(chart: Chart) -> str:
     if chart.subtitle:
         head.append(chart.subtitle)
     return "\n".join([*head, _code_block(chart_text(chart))])
+
+
+def after_narration(content: str, narration: str) -> str:
+    target = "".join(narration.split())
+    if not target:
+        return content
+    matched = 0
+    for index, char in enumerate(content):
+        if char.isspace():
+            continue
+        if char != target[matched]:
+            return content
+        matched += 1
+        if matched == len(target):
+            rest = content[index + 1 :].strip()
+            return rest or content
+    return content
 
 
 def render_answer(content: Any) -> str:
@@ -158,8 +176,11 @@ class TeamsSinkBridge:
         }
         self._closed = asyncio.Event()
         self._typing_task: asyncio.Task[None] | None = None
+        self._typing_until = 0.0
         self._notified_turn_id: str | None = None
         self._announced: set[str] = set()
+        self._turn_text = ""
+        self._answer_start = 0
 
     @property
     def conversation_id(self) -> str:
@@ -169,9 +190,8 @@ class TeamsSinkBridge:
         await sender.send_text(self._service_url, self._conversation_id, text)
 
     async def _typing_loop(self) -> None:
-        deadline = time.monotonic() + TYPING_MAX_SECONDS
         try:
-            while not self._closed.is_set() and time.monotonic() < deadline:
+            while not self._closed.is_set() and time.monotonic() < self._typing_until:
                 await sender.send_typing(self._service_url, self._conversation_id)
                 await asyncio.sleep(TYPING_INTERVAL_SECONDS)
         except asyncio.CancelledError:
@@ -179,13 +199,16 @@ class TeamsSinkBridge:
         except Exception:
             logger.warning("Teams typing indicator stopped for %s", self._chat_id, exc_info=True)
 
-    def _start_typing(self) -> None:
+    def start_typing(self, *, for_seconds: float = TYPING_MAX_SECONDS) -> None:
         if self._closed.is_set():
             return
+        until = time.monotonic() + for_seconds
+        if self._typing_task is None or self._typing_task.done() or until > self._typing_until:
+            self._typing_until = until
         if self._typing_task is None or self._typing_task.done():
             self._typing_task = asyncio.get_running_loop().create_task(self._typing_loop())
 
-    async def _stop_typing(self) -> None:
+    async def stop_typing(self) -> None:
         task, self._typing_task = self._typing_task, None
         if task is None or task.done():
             return
@@ -208,21 +231,29 @@ class TeamsSinkBridge:
         kind = data.get("type")
         if kind in ("token", "tool_call"):
             self._notified_turn_id = None
-            self._start_typing()
+            if kind == "token":
+                self._turn_text += str(data.get("text") or "")
+            else:
+                self._answer_start = len(self._turn_text)
+            self.start_typing()
             return
         if kind == "assistant_message":
             self._notified_turn_id = None
-            await self._stop_typing()
-            content = render_answer(data.get("content"))
+            await self.stop_typing()
+            raw = str(data.get("content") or "")
+            if self._answer_start:
+                raw = after_narration(raw, self._turn_text[: self._answer_start])
+            self._turn_text, self._answer_start = "", 0
+            content = render_answer(raw)
             if not content:
                 return
             for chunk in split_message(content):
                 await self._say(chunk)
         elif kind == "error":
-            await self._stop_typing()
+            await self.stop_typing()
             await self._on_error(data)
         elif kind == "cancelled":
-            await self._stop_typing()
+            await self.stop_typing()
             await self._say("(stopped)")
         elif kind == "approval_request":
             await self._on_request(
@@ -247,7 +278,8 @@ class TeamsSinkBridge:
         elif kind == "question_resolved":
             await self._on_resolved(data, "(question closed)")
         elif kind == "done":
-            await self._stop_typing()
+            self._turn_text, self._answer_start = "", 0
+            await self.stop_typing()
 
     async def _on_error(self, data: dict) -> None:
         err_kind = str(data.get("kind") or "")
@@ -297,7 +329,7 @@ class TeamsSinkBridge:
 
     async def close(self) -> None:
         self._closed.set()
-        await self._stop_typing()
+        await self.stop_typing()
 
 
 def sink_for_origin(origin: dict, *, chat_id: str, owner_email: str) -> TeamsSinkBridge | None:

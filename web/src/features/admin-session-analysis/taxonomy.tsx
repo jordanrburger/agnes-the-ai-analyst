@@ -44,7 +44,7 @@ import type {
 } from './api'
 import { EVENTS_LIMIT } from './api'
 import { OutcomeChip } from './conversations'
-import { fmtN, humanize, pct } from './format'
+import { MIN_RATE_COUNT, fmtN, humanize, pct, rateText } from './format'
 import { SuccessCell } from './overview'
 import { hrefFor, type SaSearch } from './search'
 import { fitModeLabel, runFacts } from './topics'
@@ -100,8 +100,16 @@ export interface TaxonomyIndex {
   level: (level: TaxonomyLevel) => TaxonomyNode[]
 }
 
+function windowCount(node: TaxonomyNode): number {
+  return node.health?.conversations ?? 0
+}
+
 function byWeight(a: TaxonomyNode, b: TaxonomyNode): number {
-  return b.conversations - a.conversations || nodeName(a).localeCompare(nodeName(b))
+  return (
+    windowCount(b) - windowCount(a) ||
+    b.conversations - a.conversations ||
+    nodeName(a).localeCompare(nodeName(b))
+  )
 }
 
 export function indexTree(tree: TaxonomyTree): TaxonomyIndex {
@@ -139,28 +147,48 @@ function pathOf(index: TaxonomyIndex, node: TaxonomyNode): TaxonomyNode[] {
   return path
 }
 
-function rateOf(node: TaxonomyNode): number | null {
-  const rate = node.health?.success_rate
-  return rate == null ? null : Math.round(rate * 100)
+function NodeSuccess({ node }: { node: TaxonomyNode }) {
+  return <SuccessCell succeeded={node.health?.succeeded ?? 0} total={windowCount(node)} />
 }
 
-function share(value: number | null | undefined): string {
-  return value == null ? '—' : `${Math.round(value * 100)}%`
+function behavioralFailures(node: TaxonomyNode): string {
+  return rateText(node.health?.behavioral_failures ?? 0, node.health?.failures ?? 0)
 }
 
 function signalsPerConversation(node: TaxonomyNode): string {
   const health = node.health
   if (!health?.conversations) return '—'
   const total = Object.values(health.signals).reduce((sum, count) => sum + count, 0)
-  return formatNumber(total / health.conversations, { digits: 1, fixed: true })
+  if (total === 0) return '0'
+  const counts = `${fmtN(total)} in ${fmtN(health.conversations)}`
+  if (health.conversations < MIN_RATE_COUNT) return counts
+  return `${formatNumber(total / health.conversations, { digits: 1, fixed: true })} · ${counts}`
+}
+
+function trendWeek(week: NonNullable<TaxonomyNode['trend']>[number]): string {
+  return `${Math.round((week.success_rate ?? 0) * 100)}% of ${fmtN(week.conversations)}`
 }
 
 export function trendText(node: TaxonomyNode): string {
-  const weeks = (node.trend ?? []).filter((week) => week.conversations > 0)
-  if (weeks.length < 2) return '—'
-  const first = Math.round((weeks[0]!.success_rate ?? 0) * 100)
-  const last = Math.round((weeks[weeks.length - 1]!.success_rate ?? 0) * 100)
-  return `${first}% → ${last}%`
+  const weeks = node.trend ?? []
+  if (!weeks.some((week) => week.conversations > 0)) return '—'
+  const counted = weeks.filter((week) => week.conversations >= MIN_RATE_COUNT)
+  if (counted.length < 2) return 'Too few'
+  return `${trendWeek(counted[0]!)} → ${trendWeek(counted[counted.length - 1]!)}`
+}
+
+function healthHint(node: TaxonomyNode): string {
+  const count = windowCount(node)
+  if (count === 0) return 'None in this window'
+  const succeeded = node.health?.succeeded ?? 0
+  return [
+    pluralize(count, 'conversation', 'conversations'),
+    count < MIN_RATE_COUNT ? `${fmtN(succeeded)} succeeded` : `${pct(succeeded, count)}% success`,
+  ].join(' · ')
+}
+
+function sumWindow(nodes: TaxonomyNode[]): number {
+  return nodes.reduce((sum, node) => sum + windowCount(node), 0)
 }
 
 function nodeMatches(node: TaxonomyNode, term: string): boolean {
@@ -198,12 +226,7 @@ function shownTree(index: TaxonomyIndex, term: string, expanded: ReadonlySet<str
     groups.push({
       key: theme.id,
       label: nodeName(theme),
-      hint: [
-        pluralize(theme.conversations, 'conversation', 'conversations'),
-        theme.health?.success_rate == null ? null : `${share(theme.health.success_rate)} success`,
-      ]
-        .filter(Boolean)
-        .join(' · '),
+      hint: healthHint(theme),
       countLabel: pluralize(rows.length, 'category', 'categories'),
       rows,
     })
@@ -213,6 +236,7 @@ function shownTree(index: TaxonomyIndex, term: string, expanded: ReadonlySet<str
     groups.push({
       key: NO_PARENT_GROUP,
       label: 'Not in a Theme yet',
+      hint: `${pluralize(sumWindow(loose), 'conversation', 'conversations')} in this window`,
       countLabel: pluralize(loose.length, 'category', 'categories'),
       rows: loose,
     })
@@ -221,6 +245,7 @@ function shownTree(index: TaxonomyIndex, term: string, expanded: ReadonlySet<str
     groups.push({
       key: `${NO_PARENT_GROUP}:topics`,
       label: 'Not in a Category yet',
+      hint: `${pluralize(sumWindow(looseTopics), 'conversation', 'conversations')} in this window, counted under Unplaced`,
       countLabel: pluralize(looseTopics.length, 'topic', 'topics'),
       rows: looseTopics,
     })
@@ -248,6 +273,7 @@ function taxonomyColumns(
         const meta = [
           node.level === 'category' ? pluralize(topics.length, 'topic', 'topics') : null,
           node.status === 'dormant' ? 'quiet' : null,
+          windowCount(node) === 0 ? 'none in this window' : null,
         ]
           .filter(Boolean)
           .join(' · ')
@@ -270,21 +296,22 @@ function taxonomyColumns(
         )
       },
     },
-    { id: 'conversations', header: 'Conversations', cell: (node) => fmtN(node.conversations) },
-    { id: 'share', header: 'Share', cell: (node) => `${pct(node.conversations, placed)}%` },
     {
-      id: 'success',
-      header: 'Success',
-      cell: (node) => {
-        const rate = rateOf(node)
-        return rate == null ? '—' : <SuccessCell rate={rate} />
-      },
+      id: 'conversations',
+      header: 'Conversations',
+      cell: (node) => fmtN(node.health?.conversations),
     },
+    {
+      id: 'share',
+      header: 'Share',
+      cell: (node) => (windowCount(node) ? `${pct(windowCount(node), placed)}%` : '—'),
+    },
+    { id: 'success', header: 'Success', cell: (node) => <NodeSuccess node={node} /> },
     { id: 'trend', header: '4-week trend', cell: trendText, compact: 'hide', hideBelow: 900 },
     {
       id: 'behavioral',
       header: 'Behavioral failures',
-      cell: (node) => share(node.health?.behavioral_share),
+      cell: behavioralFailures,
       compact: 'hide',
       hideBelow: 1100,
     },
@@ -323,7 +350,7 @@ export function TaxonomyTable({
   const total = index.tree.nodes.length
   return (
     <IndexBody<TaxonomyNode>
-      columns={taxonomyColumns(index.tree.placement.placed, shown, toggle)}
+      columns={taxonomyColumns(sumWindow(index.level('category')), shown, toggle)}
       rows={shown.groups.flatMap((group) => group.rows)}
       groups={shown.groups}
       rowKey={(node) => node.id}
@@ -352,7 +379,7 @@ export function taxonomyFacts(index: TaxonomyIndex, topics: TopicsOverview | und
       value: run?.completed_at ? <Timestamp value={run.completed_at} /> : 'never',
     },
     { label: 'Fit', value: run ? fitModeLabel(run.fit_mode) : '—' },
-    { label: 'Topics', value: run?.k != null ? fmtN(run.k) : '—' },
+    { label: 'Topics', value: fmtN(index.level('topic').length) },
     ...(topics?.available ? runFacts(topics).slice(4) : []),
     { label: 'Placed, all time', value: fmtN(placement.placed) },
     { label: 'Unplaced, all time', value: fmtN(placement.unplaced) },
@@ -784,7 +811,7 @@ function PickDialog({
             value: candidate.id,
             title: nodeName(candidate),
             description: candidate.description ?? undefined,
-            detail: pluralize(candidate.conversations, 'conversation', 'conversations'),
+            detail: `${pluralize(candidate.conversations, 'conversation', 'conversations')}, all time`,
             searchText: [nodeName(candidate), candidate.description ?? ''].join(' '),
           }))}
         />
@@ -876,19 +903,14 @@ function EditDialogs({
 
 function healthFacts(node: TaxonomyNode): Fact[] {
   const health = node.health
-  const rate = rateOf(node)
   return [
-    { label: 'Conversations', value: fmtN(node.conversations) },
+    { label: 'Conversations', value: fmtN(health?.conversations) },
     { label: 'People', value: health ? fmtN(health.users) : '—' },
-    { label: 'Success', value: rate == null ? '—' : <SuccessCell rate={rate} /> },
-    { label: '4-week trend', value: trendText(node) },
-    {
-      label: 'Behavioral failures',
-      value: health?.failures
-        ? `${share(health.behavioral_share)} of ${pluralize(health.failures, 'failure', 'failures')}`
-        : '—',
-    },
+    { label: 'Success', value: <NodeSuccess node={node} /> },
+    { label: 'Behavioral failures', value: behavioralFailures(node) },
     { label: 'Signals per conversation', value: signalsPerConversation(node) },
+    { label: '4-week trend', value: trendText(node) },
+    { label: 'Conversations, all time', value: fmtN(node.conversations) },
   ]
 }
 
@@ -906,10 +928,7 @@ function memoryFacts(node: TaxonomyNode): Fact[] {
     { label: 'Knowledge missing', value: fmtN(health.knowledge_missing) },
     {
       label: 'Reached by a memory item',
-      value:
-        health.attributed_share == null
-          ? '—'
-          : `${share(health.attributed_share)} of conversations`,
+      value: rateText(health.attributed_conversations, health.conversations),
     },
     ...impactFacts(node),
   ]
@@ -921,13 +940,11 @@ function impactFacts(node: TaxonomyNode): Fact[] {
   return [
     {
       label: 'Impact: success with a memory item',
-      value: `${share(impact.attributed_success_rate)} of ${pluralize(impact.attributed, 'conversation', 'conversations')}`,
+      value: rateText(impact.attributed_succeeded, impact.attributed),
     },
     {
       label: 'Success without one, same Topics',
-      value: impact.unattributed
-        ? `${share(impact.unattributed_success_rate)} of ${pluralize(impact.unattributed, 'conversation', 'conversations')}`
-        : '—',
+      value: rateText(impact.unattributed_succeeded, impact.unattributed),
     },
   ]
 }
@@ -971,15 +988,12 @@ function NodeChildren({
           {
             id: 'conversations',
             header: 'Conversations',
-            cell: (child) => fmtN(child.conversations),
+            cell: (child) => fmtN(child.health?.conversations),
           },
           {
             id: 'success',
             header: 'Success',
-            cell: (child) => {
-              const rate = rateOf(child)
-              return rate == null ? '—' : <SuccessCell rate={rate} />
-            },
+            cell: (child) => <NodeSuccess node={child} />,
           },
         ]}
         rows={shown}
@@ -1012,13 +1026,13 @@ function NodeConversations({
   const filtered = hrefFor({
     view: 'conversations',
     days: search.days,
-    corpus: search.corpus,
     [node.level]: node.id,
   })
   const days = search.days ?? 30
   return (
     <SidePanelSection
       title={node.level === 'topic' ? 'Nearest the centre' : 'Conversations'}
+      description="From all time, not only this window."
       end={
         total > 0 ? (
           <AppLink href={filtered}>{`Show the last ${days} days in Conversations`}</AppLink>
@@ -1184,18 +1198,21 @@ export function NodePanel({
         />
       ) : node ? (
         <>
-          <SidePanelSection title="Health" description={node.description ?? undefined}>
+          <SidePanelSection
+            title={`Health, last ${days} days`}
+            description={node.description ?? undefined}
+          >
             <FactList layout="columns" facts={healthFacts(node)} />
           </SidePanelSection>
           {node.health && countFacts(node.health.failure_types).length > 0 && (
-            <SidePanelSection title="Failures by type">
+            <SidePanelSection title={`Failures by type, last ${days} days`}>
               <FactList layout="columns" facts={countFacts(node.health.failure_types)} />
             </SidePanelSection>
           )}
           {memoryFacts(node).length > 0 && (
             <SidePanelSection
               title="Memory"
-              description="Memory signals the conversations here raised, by kind."
+              description={`Memory signals the conversations here raised in the last ${days} days, by kind.`}
             >
               <FactList layout="columns" facts={memoryFacts(node)} />
             </SidePanelSection>

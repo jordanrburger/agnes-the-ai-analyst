@@ -15,6 +15,23 @@ export function pct(part: number, whole: number): number {
   return whole ? Math.round((part / whole) * 100) : 0
 }
 
+export const MIN_RATE_COUNT = 10
+
+export function rateCounts(part: number, whole: number): string {
+  return `${fmtN(part)} of ${fmtN(whole)}`
+}
+
+export function rateValue(part: number, whole: number): string {
+  if (!whole) return '—'
+  return whole < MIN_RATE_COUNT ? rateCounts(part, whole) : `${pct(part, whole)}%`
+}
+
+export function rateText(part: number, whole: number): string {
+  if (!whole) return '—'
+  if (whole < MIN_RATE_COUNT) return rateCounts(part, whole)
+  return `${pct(part, whole)}% · ${rateCounts(part, whole)}`
+}
+
 export function fmtMoney(value: number | null | undefined): string {
   if (!value) return '—'
   return formatUsd(value, value < 1 ? 3 : 2)
