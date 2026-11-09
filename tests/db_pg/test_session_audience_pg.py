@@ -98,7 +98,6 @@ def test_the_starter_is_matched_whatever_the_email_case(repo):
         {"surface": Surface.SLACK_THREAD, "origin": "session"},
         {"surface": Surface.API, "agent_id": "ag_shared", "origin": "session"},
         {"surface": Surface.API, "agent_id": "ag_missing", "origin": "session"},
-        {"surface": Surface.TEAMS_DM, "origin": None},
     ],
 )
 def test_ineligible_sessions_refuse_the_delegated_read(repo, kwargs):

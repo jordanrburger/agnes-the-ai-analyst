@@ -2533,6 +2533,7 @@ flowchart LR
   e_gwChatManager -->|"Publishes the turn record; reads broker-metered usage [in-process]"| e_gwTurnHandoff
   e_gwChatManager -->|"Hydrates routed turns from actual call records while preserving known usage…"| e_apiLlmObservability
   e_gwChatManager -->|"Streams a Slack-started turn back through SlackSinkBridge [in-process]"| e_gwSlackBot
+  e_gwChatManager -->|"Streams a Teams-started turn back through TeamsSinkBridge, built from the…"| e_gwSlackBot
   e_gwChatManager -->|"Checks the token budget; mints kai-agent engine session tokens [in-process]"| e_apiBroker
   e_gwChatManager -->|"chat_sessions, chat_messages, pending-turn dispatch claims, participants…"| e_appState
   e_gwChatManager -->|"Per-user session status pub/sub; push presence for the person's open chat…"| e_coordination
@@ -2760,6 +2761,7 @@ flowchart LR
   e_apiChatClient -->|"Voice call WebSocket [WebSocket]"| e_gwVoice
   e_gwChatApi -->|"Hands signature-verified Slack events, commands and interactivity over…"| e_gwSlackBot
   e_gwChatManager -->|"Streams a Slack-started turn back through SlackSinkBridge [in-process]"| e_gwSlackBot
+  e_gwChatManager -->|"Streams a Teams-started turn back through TeamsSinkBridge, built from the…"| e_gwSlackBot
   e_gwSlackBot -->|"Runs a direct message or mention as a chat turn [in-process]"| e_gwChatManager
   e_gwSlackBot -->|"Threaded replies, ephemeral messages and reactions [HTTPS]"| e_slack
   e_gwSlackBot -->|"Receives events over Socket Mode [WebSocket]"| e_slack

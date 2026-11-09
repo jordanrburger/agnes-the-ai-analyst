@@ -8,8 +8,12 @@ requires: teams_bot
 ---
 
 The Teams bot lets people chat with {{ brand }} in a 1:1 conversation in
-Microsoft Teams. It is still being built: today it answers in Teams and lets
-people link their Teams account, but it does not chat yet.
+Microsoft Teams. A person first links their Teams account to their {{ brand }}
+account with the link the bot sends them; after that, what they write to the
+bot is answered like a Slack direct message, with the same chat access rules.
+Sending `new` starts a conversation from scratch. Approvals and questions the
+agent needs answered are not shown in Teams; the bot sends a link to continue
+the chat on the web.
 
 Every {{ brand }} instance uses its own bot, registered in your own Microsoft
 tenant. Nothing is shared with other instances.
