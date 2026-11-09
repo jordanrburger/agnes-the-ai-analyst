@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 from enum import StrEnum
 from urllib.parse import quote
 
@@ -78,7 +79,7 @@ def list_changes(
 ):
     """List settings changes your agents made or proposed from chat, newest first.
 
-    Settings changes are server app-state, never pulled locally, so there is no --scope; output ends
+    Settings changes are kept only in Agnes, never on your computer, so there is no --scope; output ends
     with `source: server`."""
     params: dict = {"limit": limit}
     if agent.strip():
@@ -102,7 +103,7 @@ def list_changes(
     for change in rows:
         typer.echo("\n".join(_change_lines(change)))
     if body.get("next_cursor"):
-        typer.echo(f"More: agnes agent settings-change list --cursor {body['next_cursor']}")
+        typer.echo("More: " + _next_page_command(agent, status, limit, body["next_cursor"]))
     typer.echo("source: server")
 
 
@@ -110,13 +111,24 @@ def list_changes(
 def show(change_id: str = typer.Argument(..., help="Change id"), as_json: bool = typer.Option(False, "--json")):
     """Show one settings change: what changed, before and after, and where it stands.
 
-    Settings changes are server app-state, never pulled locally, so there is no --scope; output ends
+    Settings changes are kept only in Agnes, never on your computer, so there is no --scope; output ends
     with `source: server`."""
     resp = api_get(f"{BASE}/{_segment(change_id)}")
     if resp.status_code != 200:
         _fail(resp)
     _echo_change(resp.json(), as_json)
     _show_source(as_json)
+
+
+def _next_page_command(agent: str, status: StatusChoice | None, limit: int, cursor: str) -> str:
+    parts = ["agnes agent settings-change list"]
+    if agent.strip():
+        parts.append(f"--agent {shlex.quote(agent.strip())}")
+    if status is not None:
+        parts.append(f"--status {status.value}")
+    parts.append(f"--limit {limit}")
+    parts.append(f"--cursor {cursor}")
+    return " ".join(parts)
 
 
 def _show_source(as_json: bool) -> None:

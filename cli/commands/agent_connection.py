@@ -59,7 +59,7 @@ def list_connections(
 ):
     """List connections: whether you can use each and whether the agent does.
 
-    Connections and their state for you are server app-state, never pulled locally, so there is no
+    Connections and their state for you are kept only in Agnes, never on your computer, so there is no
     --scope; output ends with `source: server`."""
     resp = api_get("/api/v1/chat-connections", params={"agent": _agent_id(agent)})
     if resp.status_code != 200:
