@@ -306,6 +306,35 @@ function windowSection(summary: Summary, ctx: PageContext): DetailSection {
   }
 }
 
+function categoriesSection(
+  summary: Summary,
+  ctx: PageContext,
+  term: string,
+  setTerm: (term: string) => void,
+): DetailSection {
+  return {
+    id: 'categories',
+    title: 'Categories',
+    meta: 'What the work is, what it costs, where it breaks — select a row to read its conversations.',
+    actions: categoryActions({
+      rows: summary.by_category,
+      term,
+      setTerm,
+      ordering: ctx.ordering,
+      setOrdering: ctx.setOrdering,
+    }),
+    body: (
+      <CategoriesTable
+        rows={summary.by_category}
+        term={term}
+        ordering={ctx.ordering}
+        onOpen={(category) => showConversations(ctx, { category })}
+      />
+    ),
+    footer: toolErrorFooter(summary.by_category),
+  }
+}
+
 function taxonomySections(summary: Summary, ctx: PageContext): DetailSection[] {
   if (!summary.taxonomy.available)
     return [
@@ -328,53 +357,24 @@ function taxonomySections(summary: Summary, ctx: PageContext): DetailSection[] {
       meta: "The broadest grouping of what the work is, discovered from this instance's conversations.",
       body: <ThemesTable rows={summary.by_theme} />,
     },
-    {
-      id: 'categories',
-      title: 'Categories',
-      meta: 'What the work is, what it costs, where it breaks — select a row to read its conversations.',
-      actions: categoryActions({
-        rows: summary.by_category,
-        term: ctx.categoryTerm,
-        setTerm: ctx.setCategoryTerm,
-        ordering: ctx.ordering,
-        setOrdering: ctx.setOrdering,
-      }),
-      body: (
-        <CategoriesTable
-          rows={summary.by_category}
-          term={ctx.categoryTerm}
-          ordering={ctx.ordering}
-          onOpen={(category) =>
-            ctx.setSearch({
-              view: 'conversations',
-              category,
-              outcome: undefined,
-              sentiment: undefined,
-              failure: undefined,
-              quality: undefined,
-              thread: undefined,
-              source: undefined,
-            })
-          }
-        />
-      ),
-      footer: toolErrorFooter(summary.by_category),
-    },
+    categoriesSection(summary, ctx, ctx.categoryTerm, ctx.setCategoryTerm),
   ]
 }
 
-function showUnplaced(ctx: PageContext) {
+function showConversations(ctx: PageContext, filter: SaSearch) {
   ctx.setSearch({
     view: 'conversations',
-    category: UNPLACED,
     theme: undefined,
+    category: undefined,
     topic: undefined,
     outcome: undefined,
     sentiment: undefined,
     failure: undefined,
     quality: undefined,
+    q: undefined,
     thread: undefined,
     source: undefined,
+    ...filter,
   })
 }
 
@@ -414,7 +414,9 @@ function hierarchySections(summary: Summary, ctx: PageContext): DetailSection[] 
         <ThemesTable
           rows={summary.by_theme}
           selectedId={ctx.openNode}
-          onOpen={(id) => (id === UNPLACED ? showUnplaced(ctx) : ctx.onOpenNode(id))}
+          onOpen={(id) =>
+            id === UNPLACED ? showConversations(ctx, { category: UNPLACED }) : ctx.onOpenNode(id)
+          }
         />
       ),
     },
@@ -430,6 +432,9 @@ function hierarchySections(summary: Summary, ctx: PageContext): DetailSection[] 
       ),
       body: hierarchyBody(ctx),
     },
+    categoriesSection(summary, ctx, ctx.search.catfind ?? '', (term) =>
+      ctx.setSearch({ catfind: term || undefined }),
+    ),
     {
       id: 'changes',
       title: 'What changed',
@@ -477,12 +482,24 @@ function overviewSections(summary: Summary, ctx: PageContext): DetailSection[] {
     {
       id: 'failures',
       title: 'Why conversations failed',
-      body: <FailureTable rows={summary.by_failure_type} />,
+      meta: 'Select a row to read those conversations.',
+      body: (
+        <FailureTable
+          rows={summary.by_failure_type}
+          onOpen={(failure) => showConversations(ctx, { failure })}
+        />
+      ),
     },
     {
       id: 'sentiment',
       title: 'Sentiment in multi-turn conversations',
-      body: <SentimentTable rows={summary.by_sentiment} />,
+      meta: 'Select a row to read those conversations.',
+      body: (
+        <SentimentTable
+          rows={summary.by_sentiment}
+          onOpen={(sentiment) => showConversations(ctx, { sentiment })}
+        />
+      ),
     },
     { id: 'corpus', title: 'By corpus', body: <SourceTable rows={summary.by_source} /> },
     {
