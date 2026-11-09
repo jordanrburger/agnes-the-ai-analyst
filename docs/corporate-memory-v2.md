@@ -1372,7 +1372,7 @@ strip (nav label "Improvement", under Library in the admin sidebar):
 | Source gaps | `/admin/improvement/source-gaps` | admins | Open semantic-layer proposals and the annotations already written. |
 | Open questions | `/admin/improvement/questions` | admins | Open knowledge questions, answered or dismissed here. |
 | Loop health | `/admin/improvement/health` | admins | Whether each job of the loop runs, what memory costs, the signals arriving and how reviewers judged each kind; see *Loop health and Impact* below. |
-| Impact | `/admin/improvement/impact` | admins | Spec §10 criterion 7: proposals created and approved, the share verified, items delivered, and conversations an item reached beside ones in the same Conversation Topics that none reached, per Conversation Theme, Category and Topic. |
+| Impact | `/admin/improvement/impact` | admins | Spec §10 criterion 7: proposals created and approved, the share verified, items delivered, and conversations an item reached beside ones none reached, per Conversation Theme, Category and Topic. |
 
 Unless the `improvement_five_tabs` switch is off (TEAG-956) the strip is five tabs:
 Review, Corporate memory, Open questions, Source gaps and Health & impact.

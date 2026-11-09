@@ -36,7 +36,7 @@ function termSearch(raw: Record<string, unknown>): { q?: string } {
   return typeof raw.q === 'string' && raw.q !== '' ? { q: raw.q } : {}
 }
 const SUBTITLE =
-  'What the improvement loop changed: proposals made and approved, memory checks verified, items delivered, and how conversations an item reached went beside ones in the same Conversation Topics that none reached.'
+  'What the improvement loop changed: proposals made and approved, memory checks verified, items delivered, and how conversations an item reached went beside ones none reached.'
 
 function validateSearch(raw: Record<string, unknown>) {
   return { ...windowSearch(raw), ...termSearch(raw), ...groupSearch(raw) }

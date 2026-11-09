@@ -115,8 +115,9 @@ who receives it:
   - Impact (`/admin/improvement/impact`, admins only): proposals created and
     approved, the share their memory checks verified, items delivered, and the
     success rate of chat and analyst conversations an item reached beside ones
-    in the same Topics that none reached, per Conversation Theme, Category and
-    Topic. This is not a measure of effect: who an item reaches isn't random.
+    none reached (in the same Topics when topic clustering has an active run),
+    per Conversation Theme, Category and Topic. This is not a measure of effect:
+    who an item reaches isn't random.
   - Unless the `improvement_five_tabs` switch is off there are five tabs: Conflicts
     is Review filtered on the Resolve conflict action (an Items involved
     column appears), and Loop health and Impact are one Health & impact tab
