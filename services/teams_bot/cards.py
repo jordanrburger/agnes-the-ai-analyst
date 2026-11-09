@@ -69,7 +69,7 @@ _CODE_LANGUAGES = {
 @dataclass(frozen=True)
 class CardMessage:
     activity: dict[str, Any]
-    first_element: int
+    rest: tuple[Element, ...]
 
 
 def wants_card(card: ReplyCard) -> bool:
@@ -133,7 +133,7 @@ def _preformatted(body: str, language: str = "") -> list[dict[str, Any]]:
     return [
         {
             "type": "CodeBlock",
-            "codeSnippet": chunk.replace("\\n", "\\\\n"),
+            "codeSnippet": chunk,
             "language": _CODE_LANGUAGES.get(language.lower(), "PlainText"),
             "fallback": _text_block(chunk, fontType="Monospace"),
         }
@@ -228,36 +228,39 @@ def chart_images(card: ReplyCard) -> dict[int, str]:
     return images
 
 
-def _element_pieces(element: Element, image: str | None) -> list[list[dict[str, Any]]]:
-    if isinstance(element, Heading):
-        return [[_text_block(plain_cell(element.text, 300), weight="Bolder", size="Medium")]]
+def _split(element: Element) -> list[Element]:
     if isinstance(element, Text):
-        return [[_text_block(chunk)] for chunk in _chunks(teams_markdown(element.markdown), TEXT_BLOCK_MAX_CHARS)]
+        return [Text(markdown=chunk) for chunk in _chunks(element.markdown, TEXT_BLOCK_MAX_CHARS)]
+    if isinstance(element, Code):
+        return [Code(text=chunk, language=element.language) for chunk in _chunks(element.text, TEXT_BLOCK_MAX_CHARS)]
     if isinstance(element, Fields):
         return [
-            [
-                {
-                    "type": "FactSet",
-                    "facts": [
-                        {"title": plain_cell(label, 100), "value": teams_markdown(value)}
-                        for label, value in element.items[start : start + FACTS_PER_SET]
-                    ],
-                }
-            ]
+            Fields(items=element.items[start : start + FACTS_PER_SET])
             for start in range(0, len(element.items), FACTS_PER_SET)
         ]
+    return [element]
+
+
+def _piece(element: Element, image: str | None) -> list[dict[str, Any]]:
+    if isinstance(element, Heading):
+        return [_text_block(plain_cell(element.text, 300), weight="Bolder", size="Medium")]
+    if isinstance(element, Text):
+        return [_text_block(chunk) for chunk in _chunks(teams_markdown(element.markdown), TEXT_BLOCK_MAX_CHARS)]
+    if isinstance(element, Fields):
+        facts = [{"title": plain_cell(label, 100), "value": teams_markdown(value)} for label, value in element.items]
+        return [{"type": "FactSet", "facts": facts}]
     if isinstance(element, Table):
         if not element.rows:
-            return [_preformatted("  ".join(element.headers))]
-        return [_table_items(element, TABLE_MAX_ROWS)]
+            return _preformatted("  ".join(element.headers))
+        return _table_items(element, TABLE_MAX_ROWS)
     if isinstance(element, Chart):
         if image is not None:
-            return [[{"type": "Image", "url": image, "altText": chart_alt_text(element, CHART_ALT_MAX_CHARS)}]]
-        return [_chart_text_items(element)]
+            return [{"type": "Image", "url": image, "altText": chart_alt_text(element, CHART_ALT_MAX_CHARS)}]
+        return _chart_text_items(element)
     if isinstance(element, Code):
-        return [[block] for block in _preformatted(element.text, element.language)]
+        return _preformatted(element.text, element.language)
     if isinstance(element, Divider):
-        return [[_text_block(" ", separator=True, spacing="Medium")]]
+        return [_text_block(" ", separator=True, spacing="Medium")]
     return []
 
 
@@ -328,21 +331,24 @@ def card_messages(
     images: dict[int, str] | None = None,
 ) -> list[CardMessage]:
     actions = prompt_actions(card, web_link)
+    parts = [
+        (part, (images or {}).get(index)) for index, element in enumerate(card.elements) for part in _split(element)
+    ]
+    elements = tuple(part for part, _ in parts)
     messages: list[CardMessage] = []
     body: list[dict[str, Any]] = []
     first = 0
-    for index, element in enumerate(card.elements):
-        for piece in _element_pieces(element, (images or {}).get(index)):
-            piece = _fit_piece(element, piece, summary)
-            if body and not fits(_activity(body + piece, [], summary)):
-                messages.append(CardMessage(_activity(body, [], summary), first))
-                body = []
-            if not body:
-                first = index
-            body = body + piece
+    for position, (element, image) in enumerate(parts):
+        piece = _fit_piece(element, _piece(element, image), summary)
+        if body and not fits(_activity(body + piece, [], summary)):
+            messages.append(CardMessage(_activity(body, [], summary), elements[first:]))
+            body = []
+        if not body:
+            first = position
+        body = body + piece
     if body and actions and not fits(_activity(body, actions, summary)):
-        messages.append(CardMessage(_activity(body, [], summary), first))
-        body, first = [], len(card.elements)
+        messages.append(CardMessage(_activity(body, [], summary), elements[first:]))
+        body, first = [], len(elements)
     if body or actions:
-        messages.append(CardMessage(_activity(body, actions, summary), first))
+        messages.append(CardMessage(_activity(body, actions, summary), elements[first:]))
     return messages

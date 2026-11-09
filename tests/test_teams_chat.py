@@ -30,7 +30,7 @@ def _activity(text: str = "hello", activity_id: str = "act-1") -> events.TeamsAc
 
 @pytest.fixture
 def outbox(monkeypatch):
-    box = SimpleNamespace(sent=[], typing=[], cards=[], refuse_cards=False)
+    box = SimpleNamespace(sent=[], typing=[], cards=[], accept_cards=None)
 
     async def send_text(service_url, conversation_id, text):
         box.sent.append(text)
@@ -42,7 +42,7 @@ def outbox(monkeypatch):
 
     async def send_activity(service_url, conversation_id, activity):
         box.cards.append(activity)
-        return not box.refuse_cards
+        return box.accept_cards is None or len(box.cards) <= box.accept_cards
 
     monkeypatch.setattr(sender, "send_text", send_text)
     monkeypatch.setattr(sender, "send_typing", send_typing)
@@ -148,10 +148,17 @@ def test_sink_sends_rich_answers_as_cards_and_plain_answers_as_text(outbox):
     assert len(outbox.sent) == 1 and outbox.cards
     assert outbox.cards[0]["attachments"][0]["contentType"] == "application/vnd.microsoft.card.adaptive"
 
-    outbox.refuse_cards = True
+    outbox.accept_cards = len(outbox.cards)
     asyncio.run(run(_rich_answer(rows=2)))
     text = "\n".join(outbox.sent[1:])
     assert "Region 1" in text and "|---" not in text and "Revenue by region" in text and "chart_spec" not in text
+
+    paragraphs = "\n\n".join(f"Paragraph {i} " + "x" * 900 for i in range(40))
+    del outbox.sent[:]
+    outbox.accept_cards = len(outbox.cards) + 1
+    asyncio.run(run(f"{paragraphs}\n\n{_rich_answer(rows=2)}"))
+    text = "\n".join(outbox.sent)
+    assert "Paragraph 0 " not in text and "Paragraph 39 " in text and "Region 1" in text
 
 
 def test_sink_keeps_backticks_inside_code_intact(outbox):

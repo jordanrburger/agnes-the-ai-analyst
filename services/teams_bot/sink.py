@@ -223,7 +223,7 @@ class TeamsSinkBridge:
             if await sender.send_activity(self._service_url, self._conversation_id, message.activity):
                 continue
             logger.warning("Teams refused an answer card for %s; sending the rest as text", self._chat_id)
-            await self._say_markdown(render_elements(card.elements[message.first_element :]))
+            await self._say_markdown(render_elements(message.rest))
             return True
         return True
 
