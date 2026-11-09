@@ -108,7 +108,9 @@ function requestTiles(report: TelemetryHealth): KpiTile[] {
     {
       label: 'Refused',
       value: formatNumber(refused),
-      footnote: total ? `${percent(refused / total)} of requests` : 'of requests',
+      footnote: total
+        ? `${percent(refused / total)} of requests, not counting unauthorized`
+        : 'of requests, not counting unauthorized',
     },
     {
       label: 'Client left',
@@ -116,9 +118,9 @@ function requestTiles(report: TelemetryHealth): KpiTile[] {
       footnote: `${formatNumber(outcomes.client_gone_stored ?? 0)} stored · ${formatNumber(outcomes.client_gone_lost ?? 0)} not confirmed`,
     },
     {
-      label: 'Turned away, token refused',
+      label: 'Refused as unauthorized',
       value: formatNumber(outcomes.unauthorized ?? 0),
-      footnote: 'see tokens below',
+      footnote: 'no token the server accepts, see below',
     },
   ]
 }

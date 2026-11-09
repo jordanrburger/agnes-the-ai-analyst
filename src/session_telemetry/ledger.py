@@ -39,6 +39,7 @@ PRUNE_INTERVAL_SECONDS = 3600.0
 RETENTION_DAYS = 30
 MAX_CELLS = 4000
 MAX_REJECTED_CELLS = 500
+MAX_OVERFLOW_CELLS = 50
 MAX_USER_AGENTS_PER_MINUTE = 20
 OTHER_USER_AGENTS = "(other)"
 OTHER_SCHEME = "other"
@@ -182,6 +183,8 @@ def record_rejected_token(
             key = (minute, token_id or UNKNOWN, user_id or UNKNOWN, reason, scheme, _bounded_agent(minute, user_agent))
             if key not in _rejected and len(_rejected) >= MAX_REJECTED_CELLS:
                 key = (minute, UNKNOWN, UNKNOWN, reason, UNKNOWN, OTHER_USER_AGENTS)
+                if key not in _rejected and len(_rejected) >= MAX_REJECTED_CELLS + MAX_OVERFLOW_CELLS:
+                    return
             _rejected[key] = _rejected.get(key, 0) + 1
     except Exception:
         logger.debug("otlp outcome ledger: could not count a rejected token", exc_info=True)

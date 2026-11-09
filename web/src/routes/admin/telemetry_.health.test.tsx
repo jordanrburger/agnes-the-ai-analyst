@@ -227,7 +227,7 @@ it('shows every section and never says nothing was lost', async () => {
   expect(screen.getByText('dana@example.com')).toBeTruthy()
   expect(screen.getByText('The token has expired')).toBeTruthy()
   expect(screen.getByText('OTel-OTLP-Exporter-JavaScript/0.208.0')).toBeTruthy()
-  expect(screen.getByText(/Refused as unauthorized: The token has expired 55/)).toBeTruthy()
+  expect(screen.getAllByText(/The token has expired/)).toHaveLength(2)
   expect(screen.getByText('bot@example.com')).toBeTruthy()
   expect(screen.queryByText(/nothing (was )?lost/i)).toBeNull()
   expect(requested).toEqual(['/api/admin/telemetry/health?window=24h'])

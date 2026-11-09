@@ -155,6 +155,8 @@ def test_a_client_rotating_its_user_agent_folds_into_one_row(env, monkeypatch):
     ledger.record_rejected_token("t1", "u1", "pat_expired", user_agent="agent/1")
     monkeypatch.setattr(ledger, "MAX_REJECTED_CELLS", len(ledger._rejected))
     ledger.record_rejected_token("t1", "u1", "pat_expired")
+    monkeypatch.setattr(ledger, "MAX_OVERFLOW_CELLS", 1)
+    ledger.record_rejected_token("t1", "u1", "deactivated")
     assert ledger.flush() is True
     with engine.connect() as conn:
         rows = dict(
@@ -163,6 +165,7 @@ def test_a_client_rotating_its_user_agent_folds_into_one_row(env, monkeypatch):
     assert len(rows) == ledger.MAX_USER_AGENTS_PER_MINUTE + 4
     assert rows[f"{ledger.OTHER_USER_AGENTS}/no_header"] == 15 and rows["agent/0/no_header"] == 2
     assert rows[f"{ledger.OTHER_USER_AGENTS}/pat_expired"] == 1
+    assert f"{ledger.OTHER_USER_AGENTS}/deactivated" not in rows
     at = datetime.fromtimestamp(1_800_000_000, UTC)
     listed = telemetry_health_repo().rejected_tokens(at - timedelta(minutes=1), at + timedelta(minutes=1), 30)
     assert [(r["requests"], r["user_agents"]) for r in listed["tokens"] if r["token_id"] == "t1"] == [(2, 2)]
