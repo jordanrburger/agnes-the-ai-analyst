@@ -260,6 +260,8 @@ _READ_ONLY_AGNES_MCP_TOOLS = frozenset(
         "collection_get",
         "collections_list",
         "collections_search",
+        "data_app_alerts",
+        "data_app_alerts_deliveries",
         "data_app_collaborators",
         "data_app_deployment_get",
         "data_app_deployments_list",
