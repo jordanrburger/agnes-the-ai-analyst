@@ -1047,7 +1047,7 @@ The admin view of whether session telemetry reaches the instance for one period:
 _Avoid_: telemetry monitoring, telemetry dashboard (that is the page), data loss report
 
 **Request Outcome**:
-How the receiver answered one request carrying session telemetry: accepted, refused because every slot was busy or the database did not answer, refused for size or an undecodable body, turned away for its token, or left unanswered because the client gave up (the batch was stored or not confirmed). Counted per minute, per signal.
+How the receiver answered one request carrying session telemetry: accepted, refused because every slot was busy or the database did not answer, refused for size or an undecodable body, turned away as unauthorized (no `Authorization` header, a header that is not a Bearer token, or a token the server refuses, each counted with the client that sent it), or left unanswered because the client gave up (the batch was stored or not confirmed). Counted per minute, per signal.
 _Avoid_: status code, result, response kind
 
 **Session Projection**:
