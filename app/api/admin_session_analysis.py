@@ -34,13 +34,13 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from app.api.admin_session_taxonomy_health import hierarchy_enabled, refuse_unless_hierarchy
+from app.api.admin_session_taxonomy_health import hierarchy_enabled, refuse_unless_hierarchy, window_since
 from app.auth.access import require_admin
 from app.auth.super_admin import require_audit_log_access, require_transcript_access
 from app.cursor import MAX_OFFSET
@@ -52,9 +52,10 @@ from app.instance_config import (
 from app.switches import switch_value
 from app.worker.kinds_session_topics import FIT_IDEMPOTENCY_KEY, last_degradation_from_jobs
 from src.ingest.embeddings import embedding_capability, embedding_model_name
-from src.llm_pricing import call_cost_usd
+from src.llm_pricing import call_cost_usd, known_model
 from src.repositories import (
     RequiresPostgresBackend,
+    export_watermarks_repo,
     jobs_repo,
     session_facet_embeddings_repo,
     session_facets_repo,
@@ -68,7 +69,12 @@ from src.session_analysis.extract import (
 from src.session_analysis.facet_text import EMBEDDING_VERSION
 from src.session_analysis.fit import clustering_available
 from src.session_analysis.llm_model import extractor_model
-from src.session_analysis.prompt import system_prompt, transcript_for_extraction
+from src.session_analysis.prompt import (
+    abridgement_note,
+    ending_is_shortened,
+    system_prompt,
+    transcript_for_extraction,
+)
 from src.session_analysis.record import (
     FAILURE_TYPES,
     OUTCOME_TYPES,
@@ -283,6 +289,9 @@ class RunResult(BaseModel):
 class BackfillEstimate(BaseModel):
     enabled: bool
     model: str
+    model_priced: bool = Field(
+        description="The model has a known price. Off, the figures use the costliest tier and can be far too high."
+    )
     per_conversation_usd: float
     analyzed_count: int
     estimated_usd: float | None
@@ -291,6 +300,7 @@ class BackfillEstimate(BaseModel):
 class PromptDisclosure(BaseModel):
     prompt_version: int
     system_prompt: str
+    transcript_abridgement: str
     task_categories: list[str]
     outcome_types: list[str]
     failure_types: list[str]
@@ -308,6 +318,7 @@ class StaleExtraction(BaseModel):
     state: Literal["stale"]
     row: FacetRow
     current_prompt_version: int
+    rendered_differently: bool = False
 
 
 class GoneExtraction(BaseModel):
@@ -437,33 +448,6 @@ def _use_pg() -> bool:
     from src.repositories import use_pg
 
     return use_pg()
-
-
-def _since(days: int) -> datetime:
-    """The start of a `days`-wide window, aligned to the UTC day boundary.
-
-    Four routes take a `days` parameter and the page draws them together, so
-    they have to agree on the window. Sharing the arithmetic is not enough to
-    get that: each request evaluates `now()` at its own instant, so parallel
-    calls landed microseconds apart and a conversation sitting exactly on the
-    boundary could be inside one response and outside another — the audit
-    quietly disagreeing with the aggregate beside it about a row.
-
-    Truncating to midnight makes every request in the same UTC day compute
-    the SAME instant, so the guarantee is real rather than approximate. It
-    also lines the window up with `daily_trend`'s buckets, which group by
-    day: the earliest bar is now a whole day rather than a partial one that
-    shrinks as the day goes on.
-
-    `days - 1`, because today is one of the days. Aligning to midnight and
-    still subtracting a full `days` spans `days + 1` calendar dates — "last
-    7 days" would reach back over eight of them, and the trend chart would
-    draw eight bars — since the filter is `conversation_start >= since` and
-    the current, partial day counts too. The window is today plus the
-    `days - 1` dates before it.
-    """
-    start_of_today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
-    return start_of_today - timedelta(days=days - 1)
 
 
 #: Shape returned by ``/topics`` and ``/topics/{topic_id}`` whenever
@@ -617,7 +601,7 @@ def summary(
     first as an empty state.
     """
     cfg = get_session_analysis_config()
-    since = _since(days)
+    since = window_since(days)
     repo = _repo()
     data = repo.summary(since=since, source=source)
     # The trend rides along with the aggregate rather than living behind its
@@ -686,7 +670,7 @@ def facets(
     """
     q = q.strip() if q else None
     refuse_unless_hierarchy(q=q, theme=theme, topic=topic)
-    since = _since(days) if days else None
+    since = window_since(days) if days else None
     repo = _repo()
     filters = {
         "source": source,
@@ -731,7 +715,7 @@ def audit(
     """
     cfg = get_session_analysis_config()
     repo = _repo()
-    result = repo.audit(since=_since(days), source=source)
+    result = repo.audit(since=window_since(days), source=source)
     result["taxonomy"] = _taxonomy(repo)
     result["enabled"] = cfg is not None
     result["days"] = days
@@ -746,7 +730,7 @@ def tools(
     _user: dict = Depends(require_transcript_access),
 ) -> dict:
     """Most-used tools across analysed conversations."""
-    return {"rows": _repo().tool_usage(since=_since(days), source=source, limit=limit)}
+    return {"rows": _repo().tool_usage(since=window_since(days), source=source, limit=limit)}
 
 
 def _store_backlog(cfg: dict | None) -> dict | None:
@@ -953,6 +937,7 @@ def backfill_estimate(
     return {
         "enabled": cfg is not None,
         "model": model,
+        "model_priced": known_model(model),
         "per_conversation_usd": round(per_conversation, 6),
         "analyzed_count": analyzed_count,
         "estimated_usd": estimated_usd,
@@ -984,6 +969,9 @@ def prompt_disclosure(_user: dict = Depends(require_transcript_access)) -> dict:
     return {
         "prompt_version": version,
         "system_prompt": system_prompt(knowledge_signals=knowledge_signals, personal_signals=personal_signals),
+        "transcript_abridgement": abridgement_note(
+            knowledge_signals=knowledge_signals, personal_signals=personal_signals
+        ),
         "task_categories": list(TASK_CATEGORIES),
         "outcome_types": list(OUTCOME_TYPES),
         "failure_types": list(FAILURE_TYPES),
@@ -1207,6 +1195,8 @@ def extraction(
     current_version = facets_prompt_version(knowledge_signals=knowledge_signals, personal_signals=personal_signals)
     if row.get("prompt_version") != current_version:
         return {"state": "stale", "row": row, "current_prompt_version": current_version}
+    if personal_signals and not _rendered_as_today(row, record):
+        return {"state": "stale", "row": row, "current_prompt_version": current_version, "rendered_differently": True}
     transcript, _truncated = transcript_for_extraction(
         record, knowledge_signals=knowledge_signals, personal_signals=personal_signals
     )
@@ -1222,6 +1212,16 @@ def _personal_signals(source: str, knowledge_signals: bool) -> bool:
     from src.corporate_memory.personal_capture import personal_capture_on
 
     return knowledge_signals and source == "chat" and personal_capture_on()
+
+
+def _rendered_as_today(row: dict, record: ConversationRecord) -> bool:
+    from app.worker.kinds_session_facets import ENDING_KEPT_WATERMARK
+
+    if not ending_is_shortened(record.messages):
+        return True
+    since = export_watermarks_repo().get(ENDING_KEPT_WATERMARK)
+    extracted_at = row.get("extracted_at")
+    return since is not None and extracted_at is not None and extracted_at >= since[0]
 
 
 @router.post("/facets/{source}/{thread_id}/reextract", response_model=ReextractResult)
@@ -1264,13 +1264,18 @@ def reextract(
 
     extractor, model = _build_extractor(cfg)
     knowledge_signals = get_memory_config() is not None
+    personal_signals = _personal_signals(source, knowledge_signals)
+    if personal_signals:
+        from app.worker.kinds_session_facets import note_ending_kept_rendering
+
+        note_ending_kept_rendering()
     facets = extract_facets(
         record,
         extractor,
         model=model,
         timeout_s=120.0,
         knowledge_signals=knowledge_signals,
-        personal_signals=_personal_signals(source, knowledge_signals),
+        personal_signals=personal_signals,
     )
     if source == "analyst" and not _feeds_memory(thread_id):
         facets = replace(facets, knowledge_signals=())

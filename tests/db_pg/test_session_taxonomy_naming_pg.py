@@ -101,6 +101,7 @@ def _seed(*, embedded: bool, run_id: str = "run-1", groups=GROUPS, members: int 
                     "prompt_version": 1,
                     "task_label": label,
                     "task_summary": f"A question about {label}.",
+                    "conversation_start": NOW,
                     "conversation_end": NOW,
                 }
             )

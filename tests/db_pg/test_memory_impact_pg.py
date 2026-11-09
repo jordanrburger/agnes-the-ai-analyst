@@ -76,8 +76,8 @@ class World:
 
     def conversation(self, thread, *, topic, succeeded, used_item, source="chat"):
         self._exec(
-            "INSERT INTO session_facets (source, thread_id, conversation_end, extracted_at, model, prompt_version, "
-            "task_succeeded) VALUES (:source, :th, :end, :end, 'm', 3, :ok)",
+            "INSERT INTO session_facets (source, thread_id, conversation_start, conversation_end, extracted_at, model, "
+            "prompt_version, task_succeeded) VALUES (:source, :th, :end, :end, :end, 'm', 3, :ok)",
             source=source,
             th=thread,
             end=NOW - timedelta(days=2),

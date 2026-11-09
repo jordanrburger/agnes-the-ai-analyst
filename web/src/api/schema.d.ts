@@ -8373,7 +8373,8 @@ export interface paths {
          * Get Tree
          * @description The live Conversation Taxonomy: every active or dormant Theme, Category and Topic with its conversation count and health.
          *
-         *     `placement` counts the analysed conversations that have a Conversation
+         *     `conversations` is all time; `health` covers the `days` window, the same
+         *     one `/summary` uses. `placement` is all time and counts the analysed conversations that have a Conversation
          *     Category (`placed`), have none (`unplaced`: outside every Topic, not yet
          *     grouped, or in a Topic with no Category yet), or were set aside as probe
          *     and test traffic (`probe`).
@@ -15157,6 +15158,9 @@ export interface paths {
          *     there is one, else a Markdown/plain-text conversion — never raw markup
          *     to execute. ``"source"`` is the retained source verbatim and needs at
          *     least Editor (``manage``) access, same as the export/source routes.
+         *     ``"html"`` is the stored page of a version published as HTML, needs the
+         *     same access and the Space reader switches; ``html_available`` says when
+         *     that page exists but another representation was returned.
          *     Charges the per-artifact-per-client hourly export counter under the
          *     caller's id — one unit per version and representation per hour,
          *     whatever the ``offset`` — and only once the version is known to exist.
@@ -42831,6 +42835,11 @@ export interface components {
             /** Content */
             content: string;
             /**
+             * Html Available
+             * @description True when this version's HTML page can be read with representation=html instead.
+             */
+            html_available?: boolean | null;
+            /**
              * Links
              * @description Page links in the text with what each resolves to; absent when the text links to no page.
              */
@@ -45766,6 +45775,11 @@ export interface components {
             estimated_usd: number | null;
             /** Model */
             model: string;
+            /**
+             * Model Priced
+             * @description The model has a known price. Off, the figures use the costliest tier and can be far too high.
+             */
+            model_priced: boolean;
             /** Per Conversation Usd */
             per_conversation_usd: number;
         };
@@ -68135,6 +68149,8 @@ export interface components {
             canonical_id?: string | null;
             /** Content */
             content: string;
+            /** Html Available */
+            html_available?: boolean | null;
             /** Kind */
             kind?: ("home" | "page") | null;
             /** Links */
@@ -70001,6 +70017,8 @@ export interface components {
             system_prompt: string;
             /** Task Categories */
             task_categories: string[];
+            /** Transcript Abridgement */
+            transcript_abridgement: string;
         };
         /** PromptGetResponse */
         PromptGetResponse: {
@@ -78565,6 +78583,11 @@ export interface components {
         StaleExtraction: {
             /** Current Prompt Version */
             current_prompt_version: number;
+            /**
+             * Rendered Differently
+             * @default false
+             */
+            rendered_differently: boolean;
             row: components["schemas"]["FacetRow"];
             /**
              * State
@@ -79930,7 +79953,7 @@ export interface components {
             absent_cold_refits: number;
             /**
              * Conversations
-             * @description Placed conversations in the active run under this node.
+             * @description Placed conversations in the active run under this node, all time. For the window, read `health.conversations`.
              * @default 0
              */
             conversations: number;
@@ -116764,7 +116787,7 @@ export interface operations {
         parameters: {
             query?: {
                 version?: number | null;
-                representation?: "agent" | "source";
+                representation?: "agent" | "source" | "html";
                 offset?: number;
                 limit?: number;
             };
