@@ -680,11 +680,13 @@ def _classify_failure(
     candidate_runs = reruns["candidate"].get(nid, [])
     if "passed" in candidate_runs:
         return FLAKY, "failed once, passed on the re-run"
-    if nid in known and candidate_runs and all(outcome == "xfailed" for outcome in candidate_runs):
-        return FLAKY, REASON_KNOWN_WAY_ON_RERUN
     baseline = [*([baseline_first[nid]] if nid in baseline_first else []), *reruns["baseline"].get(nid, [])]
     ran = [outcome for outcome in baseline if outcome in summ.BASELINE_RAN]
     baseline_passed = bool(ran) and all(outcome == "passed" for outcome in ran)
+    if nid in known and candidate_runs and all(outcome == "xfailed" for outcome in candidate_runs):
+        if baseline_passed and not _intermittent(known, nid):
+            return REGRESSION, REASON_KNOWN_PASSES_ON_BASELINE
+        return FLAKY, REASON_KNOWN_WAY_ON_RERUN
     if ran and not baseline_passed and nid in known and "failed" not in baseline:
         return REGRESSION, REASON_OUTSIDE_KNOWN_ISSUE
     if nid not in prev_nodes and not baseline_passed:

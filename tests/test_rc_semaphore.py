@@ -515,22 +515,25 @@ def test_final_known_failing_counts_and_known_now_passing_is_amber(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("rerun_outcome", "verdict", "cls", "reason"),
+    ("rerun_outcome", "baseline_outcome", "verdict", "cls", "reason"),
     [
-        pytest.param(FAIL, "RED", "regression", sem.REASON_OUTSIDE_KNOWN_ISSUE, id="fails-outside-again"),
-        pytest.param(XFAIL, "GREEN", "flaky", sem.REASON_KNOWN_WAY_ON_RERUN, id="known-way-on-rerun"),
+        pytest.param(FAIL, XFAIL, "RED", "regression", sem.REASON_OUTSIDE_KNOWN_ISSUE, id="fails-outside-again"),
+        pytest.param(XFAIL, XFAIL, "GREEN", "flaky", sem.REASON_KNOWN_WAY_ON_RERUN, id="known-way-on-rerun"),
+        pytest.param(
+            XFAIL, "", "RED", "regression", sem.REASON_KNOWN_PASSES_ON_BASELINE, id="known-way-baseline-passes"
+        ),
     ],
 )
-def test_final_a_known_test_failing_outside_its_match_while_the_baseline_failed_the_known_way(
-    tmp_path, rerun_outcome, verdict, cls, reason
+def test_final_a_known_test_failing_outside_its_match_then_the_known_way(
+    tmp_path, rerun_outcome, baseline_outcome, verdict, cls, reason
 ):
     known = "test_cli.py::test_x:\n  issue: TEAG-1\n  note: one\n"
     root = _stages(
         tmp_path,
         candidate={"api": [_failing()], "ui": UI_PASS},
-        baseline={"api": [_case("test_cli", "test_x", XFAIL)], "ui": UI_PASS},
+        baseline={"api": [_case("test_cli", "test_x", baseline_outcome)], "ui": UI_PASS},
         rerun_candidate=[_case("test_cli", "test_x", rerun_outcome), _case("test_cli", "test_x", rerun_outcome)],
-        rerun_baseline=[_case("test_cli", "test_x", XFAIL), _case("test_cli", "test_x", XFAIL)],
+        rerun_baseline=[_case("test_cli", "test_x", baseline_outcome), _case("test_cli", "test_x", baseline_outcome)],
         prev=("test_cli.py::test_x",),
         known=known,
     )
