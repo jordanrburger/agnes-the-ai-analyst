@@ -35,6 +35,7 @@ REASON_ABSENT = "not run on the baseline"
 REASON_SHARED = "shared test code differs between the baseline and candidate test commits"
 REASON_KNOWN_PASSES_ON_BASELINE = "a known issue, but it passes on the baseline"
 REASON_OUTSIDE_KNOWN_ISSUE = "fails outside its known issue; the baseline failed only the known way"
+REASON_KNOWN_WAY_ON_RERUN = "failed outside its known issue once, failed only the known way on the re-run"
 NO_BASELINE_VERDICT = (
     "Without a baseline the run can be no better than AMBER, and the last green digest stays where it was."
 )
@@ -679,6 +680,8 @@ def _classify_failure(
     candidate_runs = reruns["candidate"].get(nid, [])
     if "passed" in candidate_runs:
         return FLAKY, "failed once, passed on the re-run"
+    if nid in known and candidate_runs and all(outcome == "xfailed" for outcome in candidate_runs):
+        return FLAKY, REASON_KNOWN_WAY_ON_RERUN
     baseline = [*([baseline_first[nid]] if nid in baseline_first else []), *reruns["baseline"].get(nid, [])]
     ran = [outcome for outcome in baseline if outcome in summ.BASELINE_RAN]
     baseline_passed = bool(ran) and all(outcome == "passed" for outcome in ran)
