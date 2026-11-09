@@ -4,7 +4,13 @@ import { useState } from 'react'
 import { DialogShell, KindTile, ListRow, StateView } from '../../patterns'
 import type { ChatConnectionsClient, ConnectionCard, ConnectionOffer } from './api'
 import { offerState } from './copy'
-import { offerTarget, offersMatching, serviceTarget, unlistedService, type PickTarget } from './pick'
+import {
+  offerTarget,
+  offersMatching,
+  serviceTarget,
+  unlistedService,
+  type PickTarget,
+} from './pick'
 
 const SEARCH_ID = 'chat-connection-search'
 

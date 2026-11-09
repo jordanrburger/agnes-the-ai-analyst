@@ -8,7 +8,10 @@ export const offersMatching = (
   query: string,
 ): ConnectionOffer[] => offers.filter((offer) => matchesAllTerms(offer.name, query))
 
-export const unlistedService = (offers: readonly ConnectionOffer[], query: string): string | null => {
+export const unlistedService = (
+  offers: readonly ConnectionOffer[],
+  query: string,
+): string | null => {
   const name = query.trim()
   return name && offersMatching(offers, name).length === 0 ? name : null
 }

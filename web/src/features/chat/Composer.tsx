@@ -180,7 +180,11 @@ export const Composer = ({
                 disabled={locked || sendHeld}
                 mediaHint={mediaUpload?.hint}
                 onChoose={(action) => {
-                  if (action !== 'artifact' && action !== 'connection' && attachments.refuseIfCoDrive())
+                  if (
+                    action !== 'artifact' &&
+                    action !== 'connection' &&
+                    attachments.refuseIfCoDrive()
+                  )
                     return
                   onDialogChange(action)
                 }}
