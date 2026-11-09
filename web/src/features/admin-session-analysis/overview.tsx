@@ -28,15 +28,7 @@ import {
   type ThemeRow,
   type ToolUsageRow,
 } from './api'
-import {
-  fmtMoney,
-  fmtN,
-  fmtTokens,
-  humanize,
-  pct,
-  STARTED_BY_HINTS,
-  STARTED_BY_LABELS,
-} from './format'
+import { fmtMoney, fmtN, fmtTokens, humanize, pct, STARTED_BY_LABELS } from './format'
 
 export function headlineTiles(summary: Summary): KpiTile[] {
   const failed = summary.total - summary.succeeded
@@ -382,9 +374,7 @@ const STARTED_BY_COLUMNS: Column<StartedByRow>[] = [
   {
     id: 'started_by',
     header: 'Started by',
-    cell: (row) => (
-      <span title={STARTED_BY_HINTS[row.started_by]}>{STARTED_BY_LABELS[row.started_by]}</span>
-    ),
+    cell: (row) => STARTED_BY_LABELS[row.started_by],
   },
   { id: 'total', header: 'Total', cell: (row) => fmtN(row.total) },
   { id: 'rate', header: 'Success', cell: (row) => `${pct(row.succeeded, row.total)}%` },

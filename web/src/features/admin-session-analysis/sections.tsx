@@ -22,7 +22,6 @@ import {
   type FacetFlag,
   type FacetRow,
   type SessionAnalysisApi,
-  type StartedBy,
   type Status,
   type Summary,
   type Topic,
@@ -30,6 +29,8 @@ import {
 } from './api'
 import { AuditTiles, CheckTabs, FlaggedTable, useAudit } from './audit'
 import {
+  AudienceChips,
+  AudienceFilter,
   ConversationSearch,
   ConversationsBody,
   conversationsMeta,
@@ -37,7 +38,7 @@ import {
   type ConversationFilters,
   type useConversations,
 } from './conversations'
-import { fmtN, STARTED_BY_HINTS, STARTED_BY_LABELS } from './format'
+import { fmtN } from './format'
 import {
   CategoriesTable,
   CategoriesUnavailable,
@@ -53,7 +54,7 @@ import {
   TrendTiles,
   type CategoryOrdering,
 } from './overview'
-import { hrefFor, STARTED_BY, type Resolved, type SaSearch, type View } from './search'
+import { hrefFor, type Resolved, type SaSearch, type View } from './search'
 import {
   ChangesControls,
   ChangesList,
@@ -85,29 +86,6 @@ const CORPUS_OPTIONS: TimeRangeOption<Corpus>[] = CORPORA.map((corpus) => ({
   title: corpus === 'all' ? 'Both corpora' : `${CORPUS_LABELS[corpus]} conversations only`,
 }))
 
-const STARTED_BY_ALL = 'all'
-type StartedByChoice = StartedBy | typeof STARTED_BY_ALL
-
-const STARTED_BY_OPTIONS: TimeRangeOption<StartedByChoice>[] = [
-  { value: STARTED_BY_ALL, label: 'All', title: 'Every conversation, whoever started it' },
-  ...STARTED_BY.map((value) => ({
-    value,
-    label: STARTED_BY_LABELS[value],
-    title: STARTED_BY_HINTS[value],
-  })),
-]
-
-function audienceMeta(summary: Summary, search: SaSearch): string {
-  const person = summary.by_person?.find((row) => row.user_id === search.person)?.name
-  const agent = summary.by_agent?.find((row) => row.agent_id === search.agent)?.name
-  const parts = [
-    search.started ? `started by: ${STARTED_BY_LABELS[search.started].toLowerCase()}` : null,
-    search.person ? (person ?? 'one person') : null,
-    search.agent ? (agent ?? 'one agent') : null,
-  ].filter(Boolean)
-  return parts.length ? ` · ${parts.join(' · ')}` : ''
-}
-
 function countsEveryone(search: SaSearch): string {
   return search.started || search.person || search.agent
     ? ' Counts every conversation: the Started by, Person and Agent filters do not reach this section.'
@@ -130,6 +108,7 @@ export interface PageContext {
   onRun: () => void
   onPrompt: () => void
   filters: ConversationFilters
+  audience: ConversationFilters
   startedBy: boolean
   conversations: ReturnType<typeof useConversations>
   audit: ReturnType<typeof useAudit>
@@ -274,7 +253,7 @@ function windowSection(summary: Summary, ctx: PageContext): DetailSection {
     id: 'window',
     title: 'This window',
     frame: false,
-    meta: `Last ${resolved.days} days · ${CORPUS_LABELS[resolved.corpus].toLowerCase()} conversations${audienceMeta(summary, search)}`,
+    meta: `Last ${resolved.days} days · ${CORPUS_LABELS[resolved.corpus].toLowerCase()} conversations`,
     actions: (
       <>
         <TimeRange
@@ -300,24 +279,12 @@ function windowSection(summary: Summary, ctx: PageContext): DetailSection {
             })
           }
         />
-        {ctx.startedBy && (
-          <TimeRange
-            label="Started by"
-            value={search.started ?? STARTED_BY_ALL}
-            options={STARTED_BY_OPTIONS}
-            onChange={(started) =>
-              setSearch({
-                started: started === STARTED_BY_ALL ? undefined : started,
-                thread: undefined,
-                source: undefined,
-              })
-            }
-          />
-        )}
+        {ctx.startedBy && <AudienceFilter filters={ctx.audience} />}
       </>
     ),
     body: (
       <>
+        {ctx.startedBy && <AudienceChips filters={ctx.audience} />}
         <KpiTiles label="Session analysis metrics" tiles={headlineTiles(summary)} columns={3} />
         <ViewTabs
           views={(['overview', 'conversations', 'audit'] as View[]).map((view) => ({
@@ -523,7 +490,7 @@ function overviewSections(summary: Summary, ctx: PageContext): DetailSection[] {
           {
             id: 'started-by',
             title: 'Started by',
-            meta: 'Who or what set each conversation going. Automated runs rarely get a reply, so their rates read differently.',
+            meta: 'People asked in chat or a signed-in session. Automated means a schedule, webhook, delegation, workflow or task started it. API means a call with an access token, from a person or a script.',
             body: <StartedByTable rows={summary.by_started_by ?? []} />,
           },
         ]

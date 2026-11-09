@@ -1209,8 +1209,8 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   and **API** (a call with an access token, which can be a person or a
   script). A scheduled conversation someone then replied to counts under
   **People**, and so does anything with no recorded run, including uploaded
-  sessions. The **By corpus** area of the page gains a **Started by** table,
-  and the filter menu on **Conversations** gains **Person** and **Agent**.
+  sessions. A **Filter** beside the window chooses **Started by**, **Person**
+  and **Agent** for the whole page, and Overview gains a **Started by** table.
   Private conversations stay out of all of it. These filters change the tiles,
   trend, Themes, Categories, the failure, sentiment and corpus tables and the
   list; the Conversation Taxonomy table, Topics, tools and Audit still count

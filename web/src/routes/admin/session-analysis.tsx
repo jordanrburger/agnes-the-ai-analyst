@@ -11,6 +11,7 @@ import {
 import { useAudit } from '../../features/admin-session-analysis/audit'
 import {
   rowKey,
+  useAudienceFilters,
   useConversationFilters,
   useConversations,
 } from '../../features/admin-session-analysis/conversations'
@@ -118,8 +119,8 @@ function SessionAnalysisRoute() {
     summary.data,
     setSearch,
     hierarchy ? taxonomy.data : undefined,
-    status.data?.started_by ?? false,
   )
+  const audience = useAudienceFilters(search, summary.data, setSearch)
   const conversations = useConversations(client, search, hierarchy)
 
   const run = useMutation({
@@ -150,6 +151,7 @@ function SessionAnalysisRoute() {
     onRun: () => run.mutate(),
     onPrompt: () => setPrompt(true),
     filters,
+    audience,
     startedBy: status.data?.started_by ?? false,
     conversations,
     audit,

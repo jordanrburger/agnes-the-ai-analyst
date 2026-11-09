@@ -21,11 +21,12 @@ import {
   UNPLACED_LABEL,
   type FacetRow,
   type SessionAnalysisApi,
+  type StartedBy,
   type Summary,
   type TaxonomyLevel,
   type TaxonomyTree,
 } from './api'
-import { fmtN, placementLabel } from './format'
+import { fmtN, placementLabel, STARTED_BY_LABELS } from './format'
 import { StatusMark } from '../../patterns/StatusMark'
 import { sentenceWord } from '../../patterns/statusWords'
 import {
@@ -33,6 +34,7 @@ import {
   filterKey,
   hrefFor,
   pageOffset,
+  STARTED_BY,
   type FilterKey,
   type Outcome,
   type Quality,
@@ -100,11 +102,8 @@ export function useConversationFilters(
   summary: Summary | undefined,
   setSearch: (patch: SaSearch) => void,
   tree?: TaxonomyTree,
-  startedBy = false,
 ): ConversationFilters {
   const menu = useFacetMenu()
-  const people = new Map((summary?.by_person ?? []).map((row) => [row.user_id, row] as const))
-  const agents = new Map((summary?.by_agent ?? []).map((row) => [row.agent_id, row] as const))
   const categoryNames = new Map<string, string>([[UNPLACED, UNPLACED_LABEL]])
   for (const row of summary?.by_category ?? [])
     if (row.category_id && row.category_name) categoryNames.set(row.category_id, row.category_name)
@@ -157,27 +156,6 @@ export function useConversationFilters(
           : [],
       options: Object.values(QUALITY_LABELS),
     },
-    ...(startedBy
-      ? [
-          {
-            key: 'person',
-            label: 'Person',
-            single: true,
-            values: (row: FacetRow) => present([row.user_id]),
-            options: [...people.keys()],
-            display: (id: string) => people.get(id)?.name ?? id,
-          },
-          {
-            key: 'agent',
-            label: 'Agent',
-            single: true,
-            values: (row: FacetRow) => present([row.agent_id]),
-            options: [...agents.keys()],
-            counts: Object.fromEntries([...agents].map(([id, row]) => [id, row.total])),
-            display: (id: string) => agents.get(id)?.name ?? id,
-          },
-        ]
-      : []),
   ]
   const labels: Record<FilterKey, (value: string) => string> = {
     theme: (value) => value,
@@ -187,8 +165,6 @@ export function useConversationFilters(
     sentiment: (value) => value,
     failure: (value) => value,
     quality: (value) => QUALITY_LABELS[value as Quality],
-    person: (value) => value,
-    agent: (value) => value,
   }
   const selection: Record<string, string[]> = {}
   for (const key of Object.keys(labels) as FilterKey[]) {
@@ -212,6 +188,63 @@ export function useConversationFilters(
       sentiment: pick('sentiment'),
       failure: pick('failure'),
       quality: quality ? reverse(QUALITY_LABELS, quality) : undefined,
+      thread: undefined,
+      source: undefined,
+    })
+  }
+  return { facets, selection, onChange, menu }
+}
+
+export function useAudienceFilters(
+  search: SaSearch,
+  summary: Summary | undefined,
+  setSearch: (patch: SaSearch) => void,
+): ConversationFilters {
+  const menu = useFacetMenu()
+  const people = new Map((summary?.by_person ?? []).map((row) => [row.user_id, row.name] as const))
+  const agents = new Map((summary?.by_agent ?? []).map((row) => [row.agent_id, row] as const))
+  const facets: Facet<FacetRow>[] = [
+    {
+      key: 'started',
+      label: 'Started by',
+      single: true,
+      values: (row) => present([row.started_by]),
+      options: [...STARTED_BY],
+      counts: Object.fromEntries(
+        (summary?.by_started_by ?? []).map((row) => [row.started_by, row.total]),
+      ),
+      display: (value) => STARTED_BY_LABELS[value as StartedBy] ?? value,
+    },
+    {
+      key: 'person',
+      label: 'Person',
+      single: true,
+      values: (row) => present([row.user_id]),
+      options: [...people.keys()],
+      display: (id) => people.get(id) ?? id,
+    },
+    {
+      key: 'agent',
+      label: 'Agent',
+      single: true,
+      values: (row) => present([row.agent_id]),
+      options: [...agents.keys()],
+      counts: Object.fromEntries([...agents].map(([id, row]) => [id, row.total])),
+      display: (id) => agents.get(id)?.name ?? id,
+    },
+  ]
+  const selection: Record<string, string[]> = {}
+  if (search.started) selection.started = [search.started]
+  if (search.person) selection.person = [search.person]
+  if (search.agent) selection.agent = [search.agent]
+  const onChange = (next: FacetSelection) => {
+    const pick = (key: string) => {
+      const values = next[key] ?? []
+      const current = selection[key]?.[0]
+      return values.find((value) => value !== current) ?? values[0]
+    }
+    setSearch({
+      started: pick('started') as StartedBy | undefined,
       person: pick('person'),
       agent: pick('agent'),
       thread: undefined,
@@ -219,6 +252,31 @@ export function useConversationFilters(
     })
   }
   return { facets, selection, onChange, menu }
+}
+
+export function AudienceFilter({ filters }: { filters: ConversationFilters }) {
+  return (
+    <FacetFilter
+      label="Filter the whole page by who started the conversation"
+      facets={filters.facets}
+      rows={[]}
+      selection={filters.selection}
+      onChange={filters.onChange}
+      menu={filters.menu}
+      counts={false}
+    />
+  )
+}
+
+export function AudienceChips({ filters }: { filters: ConversationFilters }) {
+  return (
+    <FacetChips
+      facets={filters.facets}
+      selection={filters.selection}
+      onChange={filters.onChange}
+      onEdit={(key) => filters.menu.openAt(key)}
+    />
+  )
 }
 
 export function FilterControl({
@@ -429,6 +487,9 @@ export function ConversationsBody({
             sentiment: undefined,
             failure: undefined,
             quality: undefined,
+            started: undefined,
+            person: undefined,
+            agent: undefined,
           })
         }
         messages={{

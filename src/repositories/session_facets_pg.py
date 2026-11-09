@@ -632,11 +632,6 @@ class SessionFacetsPgRepository:
         user_id: str | None = None,
         agent_id: str | None = None,
     ) -> dict[str, Any]:
-        """Who and what started the conversations in scope, for the page's filters.
-
-        Each breakdown leaves out its own filter, so choosing one person still
-        lists the others and the choice can be changed without clearing it first.
-        """
         table = SessionFacet.__table__
         succeeded = sa.func.sum(sa.case((table.c.task_succeeded.is_(True), 1), else_=0)).label("succeeded")
         total = sa.func.count().label("total")

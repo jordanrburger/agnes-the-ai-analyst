@@ -198,8 +198,6 @@ export const FILTER_KEYS = [
   'sentiment',
   'failure',
   'quality',
-  'person',
-  'agent',
 ] as const
 
 export type FilterKey = (typeof FILTER_KEYS)[number]
