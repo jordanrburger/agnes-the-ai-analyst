@@ -9156,7 +9156,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "quick_search", False),
             "hint": (
                 "Ctrl/Cmd K and the rail's search open one palette that finds agents, your conversations with them "
-                "and words from your earlier messages. OFF keeps the classic search."
+                "and words from your earlier plain chats with Agnes. OFF keeps the classic search."
             ),
         },
         "open_counts": {

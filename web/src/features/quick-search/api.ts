@@ -29,7 +29,10 @@ export const quickSearchApi = (api: ApiClient) => {
   const chat = chatApi(api)
   return {
     sources: async (): Promise<QuickSources> => {
-      const [agents, conversations] = await Promise.all([chat.agents(), settle(chat.rail(), [])])
+      const [agents, conversations] = await Promise.all([
+        settle(chat.agents(), []),
+        settle(chat.rail(), []),
+      ])
       return { agents, conversations }
     },
     messages: async (q: string): Promise<PastTurn[]> =>

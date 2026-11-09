@@ -149,10 +149,12 @@ suggested question sends it right away too, and **New chat** at the top of the
 list opens an empty chat. Admin pages keep the plain search.
 
 When your instance has quick search turned on, **Ctrl+K** (**Cmd+K** on a
-Mac) and **Search** in the navigation open quick search instead. It finds the
-agents you can use by name or role, your conversations with them by the agent
-or their last message, and, from two characters, words from your earlier
-messages. Results come in three groups, **Agents**, **Conversations** and
+Mac) and **Search** in the navigation open quick search instead, on every page,
+admin pages too. It finds the agents you can use by name or role, your
+conversations with them by the agent (and by their last message where the
+agents list shows it), and, from two characters, words from your earlier plain
+chats with {{ brand }}; conversations with other agents are found by the agent,
+not by their words. Results come in three groups, **Agents**, **Conversations** and
 **Messages**; use the arrow keys to move through all of them and **Enter** to
 open one. An agent opens on the Agents page, and a conversation or a message
 opens the conversation it belongs to. Messages are not searched when you chose

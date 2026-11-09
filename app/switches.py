@@ -331,7 +331,7 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Ctrl/Cmd K and the rail's search open one palette that finds the agents you can use (by name and "
             "role), your conversations with them (by agent and last message) and words from your earlier "
-            "messages, and opens the one you pick. Off: they open the classic search. Read on every page load."
+            "plain chats with Agnes, and opens the one you pick. Off: they open the classic search. Read on every page load."
         ),
     ),
     Switch(

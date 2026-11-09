@@ -4037,7 +4037,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Chat",
         "tier": "advanced",
         "help": "Ctrl/Cmd K and the rail's search open one palette that finds agents, your conversations with them "
-        "and words from your earlier messages, and opens the one you pick. Off, they open the classic search.",
+        "and words from your earlier plain chats with Agnes, and opens the one you pick. Off, they open the classic search.",
         "control": "toggle",
     },
     "features.agent_first_prompts": {
