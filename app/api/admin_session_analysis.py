@@ -144,6 +144,11 @@ class SessionAnalysisSummary(BaseModel):
     technical_failures: int
     behavioral_failures: int
     probes: int
+    verdict_only: int = Field(
+        default=0,
+        description="Conversations whose success verdict is the model's opinion alone, with no feedback, outcome "
+        "or recorded error behind it.",
+    )
     taxonomy: TaxonomyAvailability
     by_theme: list[ThemeRow]
     by_category: list[CategoryRow]

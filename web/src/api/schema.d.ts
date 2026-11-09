@@ -75407,6 +75407,12 @@ export interface components {
             technical_failures: number;
             /** Total */
             total: number;
+            /**
+             * Verdict Only
+             * @description Conversations whose success verdict is the model's opinion alone, with no feedback, outcome or recorded error behind it.
+             * @default 0
+             */
+            verdict_only: number;
         };
         /** SessionAnnotation */
         SessionAnnotation: {

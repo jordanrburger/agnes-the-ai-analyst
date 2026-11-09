@@ -1182,7 +1182,9 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
 - [Session analysis](/admin/session-analysis): what people use {{ brand }}
   for and how it went. **Run now** starts a paid run, so it asks first and gives
   an estimate of the analysis cost. The page header shows how many sessions are waiting
-  to be analyzed. Conversations are grouped into Conversation Themes and
+  to be analyzed. Beside the success rate, **model opinion only** says how many
+  verdicts rest on the model's reading alone, with no feedback, outcome or
+  recorded error behind them. Conversations are grouped into Conversation Themes and
   Conversation Categories that {{ brand }} discovers from your own
   conversations, shown as **Themes** and **Categories** on the page; select a
   Category to read its conversations. Conversations that are not in a

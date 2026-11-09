@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import {
   DisplayMenu,
   IndexBody,
+  InfoTip,
   KpiTiles,
   ListSearch,
   Note,
@@ -40,8 +41,20 @@ import {
   rateValue,
 } from './format'
 
+function SuccessFootnote({ summary }: { summary: Summary }) {
+  const counts = rateCounts(summary.succeeded, summary.total)
+  if (!summary.verdict_only) return <>{counts}</>
+  return (
+    <>
+      {`${counts} · ${rateValue(summary.verdict_only, summary.total)} model opinion only `}
+      <InfoTip label="What model opinion only means">
+        {`${rateCounts(summary.verdict_only, summary.total)} verdicts have no feedback, outcome or recorded error behind them, only the model's reading of the conversation. Treat the rate as an estimate.`}
+      </InfoTip>
+    </>
+  )
+}
+
 export function headlineTiles(summary: Summary): KpiTile[] {
-  const failed = summary.total - summary.succeeded
   return [
     {
       label: 'Analyzed',
@@ -52,13 +65,8 @@ export function headlineTiles(summary: Summary): KpiTile[] {
     },
     {
       label: 'Success rate',
-      value: summary.total ? `${pct(summary.succeeded, summary.total)}%` : '—',
-      footnote: `${fmtN(summary.succeeded)} of ${fmtN(summary.total)}`,
-    },
-    {
-      label: 'Failures',
-      value: fmtN(failed),
-      footnote: summary.total ? `${pct(failed, summary.total)}% of analyzed` : '—',
+      value: rateValue(summary.succeeded, summary.total),
+      footnote: <SuccessFootnote summary={summary} />,
     },
     {
       label: 'Technical',

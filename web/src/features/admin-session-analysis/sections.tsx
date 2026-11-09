@@ -285,7 +285,7 @@ function windowSection(summary: Summary, ctx: PageContext): DetailSection {
     ),
     body: (
       <>
-        <KpiTiles label="Session analysis metrics" tiles={headlineTiles(summary)} columns={3} />
+        <KpiTiles label="Session analysis metrics" tiles={headlineTiles(summary)} columns={4} />
         <ViewTabs
           views={(['overview', 'conversations', 'audit'] as View[]).map((view) => ({
             id: view,
