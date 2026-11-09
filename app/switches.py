@@ -5046,6 +5046,29 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="graph_record_organisations",
+        purpose="rollout",
+        issue=6500,
+        introduced="2026-11-07",
+        config_keys=("graph", "record_organisations"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Add Organisations to the Record Route from the Entity List an admin names in "
+            "`graph.organisation_list_table`: each row becomes one Organisation keyed by its id, so two rows with the "
+            "same name stay apart, and a skill or organisational memory item that names exactly one row is linked to "
+            "it. A name that matches two rows links to neither and goes on the review list. Only the id and name "
+            "columns are read, with no LLM call. A caller sees these Organisations only if they may read the list "
+            "table; while the table carries an access policy or is internal, nobody does and the next sweep removes "
+            "them. Needs `graph_record_route` and `graph_source_anchors` on too. Off: the sweep skips the list and "
+            "what it wrote is hidden from everyone."
+        ),
+    ),
+    Switch(
         name="everyone_plugins_automatic",
         purpose="rollout",
         issue=6669,

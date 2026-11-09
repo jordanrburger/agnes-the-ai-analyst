@@ -543,6 +543,7 @@ SWEEP: dict[str, SweptFlag] = {
     "graph_type_first_edges": SweptFlag(("graph", "type_first_edges")),
     "graph_source_anchors_document_mode": SweptFlag(("graph", "source_anchors_document_mode")),
     "graph_record_skills_memory": SweptFlag(("graph", "record_skills_memory")),
+    "graph_record_organisations": SweptFlag(("graph", "record_organisations")),
     "artifact_watch_manager_events": SweptFlag(("features", "artifact_watch_manager_events")),
     "chat_llm_gateway": SweptFlag(
         ("features", "chat_llm_gateway_enabled"),

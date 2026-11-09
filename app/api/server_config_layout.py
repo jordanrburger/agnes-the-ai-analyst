@@ -2131,6 +2131,42 @@ FIELDS: dict[str, _Field] = {
         "for skill and for memory.",
         "control": "toggle",
     },
+    "graph.record_organisations": {
+        "label": "Add organisations from an entity list",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "The hourly sweep also records one organisation per row of the entity list named below, keyed by the "
+        "row's id, so two organisations with the same name stay apart. A skill or organisational memory item that "
+        "names exactly one row is linked to it; a name that matches two rows links to neither and goes on the review "
+        "list. Only the id and name columns are read, with no LLM call. People see these organisations only if they "
+        "may read the list table. Needs the sweep above turned on too. Off, the sweep skips the list and what it "
+        "already wrote is hidden from everyone.",
+        "control": "toggle",
+    },
+    "graph.organisation_list_table": {
+        "label": "Entity list table",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "The registered table whose rows are the organisations the graph knows, such as a CRM accounts "
+        "table. It can't be an internal table or one with an access policy, because everyone who may read the table "
+        "sees every organisation on it. Attaching a policy later hides them at once.",
+    },
+    "graph.organisation_list_id_column": {
+        "label": "Entity list id column",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "The column that identifies a row. Two rows with the same name stay two organisations by it.",
+    },
+    "graph.organisation_list_name_column": {
+        "label": "Entity list name column",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "The column holding the organisation's name. It's the only text from the table that enters the graph.",
+    },
     "graph.library_read_timeout_s": {
         "label": "Library graph query time limit",
         "area": "knowledge",
