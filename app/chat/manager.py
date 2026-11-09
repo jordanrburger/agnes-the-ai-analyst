@@ -14045,7 +14045,7 @@ class ChatManager:
             except Exception:
                 logger.debug("orphan sandbox sweep: row lookup failed for %s", chat_id, exc_info=True)
                 continue
-            if session is not None and session.sandbox_id == name:
+            if session is not None and session.sandbox_id == name and row.get("metadata_guarded") is not False:
                 continue
             try:
                 await self._provider.destroy(sandbox_id=name)

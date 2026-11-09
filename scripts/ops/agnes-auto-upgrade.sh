@@ -945,8 +945,8 @@ if [ -n "$(_env_get KAI_SANDBOX_GATEWAY_KEY)" ] && [ -x /opt/agnes/scripts/ops/a
 fi
 
 if [ -x "$METADATA_HARDEN" ]; then
-    "$METADATA_HARDEN" agnes-apps "chat sandbox" >/dev/null 2>&1 \
-      || logger -t agnes-auto-upgrade "WARN: chat-sandbox metadata hardening helper failed"
+    { "$METADATA_HARDEN" agnes-apps "chat sandbox" 2>&1 >/dev/null \
+        || echo "WARN: chat-sandbox metadata hardening helper failed"; } | logger -t agnes-auto-upgrade
 fi
 
 # Retry the optional kai-agent engine on EVERY tick it is found down, not

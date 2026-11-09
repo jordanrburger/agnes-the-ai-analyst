@@ -1340,9 +1340,13 @@ deployment; the second does not depend on the first:
   (created before this guard existed), or one that was started again after its
   first start (a manual `docker restart` or `docker start` gives it a fresh
   network namespace without the routes and a new start time), is reported as
-  `metadata_guarded: false` and refused on resume
-  (`409 sandbox_metadata_unguarded`), and the gateway respawns it fresh with
-  restore-context. Agnes itself never restarts a sandbox. Code that runs right
+  `metadata_guarded: false`. apps-runner refuses to resume, attach to or
+  write to it (`409 sandbox_metadata_unguarded`), the gateway respawns it fresh
+  with restore-context, and the orphan sweep removes such a sandbox even while
+  a session still points at it, so a sandbox left running from before the
+  upgrade does not outlive the next reaper tick. The gateway also refuses to
+  start docker chat against an apps-runner that does not report
+  `metadata_guard_protocol: 1`. Agnes itself never restarts a sandbox. Code that runs right
   after such a manual restart is covered only by the host layer above, so do
   not restart sandbox containers by hand. The guard needs
   `python3` in the sandbox image, which every supported image has because the

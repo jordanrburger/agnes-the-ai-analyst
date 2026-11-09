@@ -6071,6 +6071,27 @@ def test_orphan_sweep_keeps_a_sandbox_its_row_still_points_at(manager: ChatManag
     asyncio.run(_run())
 
 
+def test_orphan_sweep_retires_a_referenced_sandbox_without_the_metadata_guard(manager: ChatManager):
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        manager._repo.set_sandbox_ref(s.id, sandbox_id="agnes-chatsbx-legacy-1", runner_pid=1)
+        destroyed = _orphan_provider(
+            manager,
+            [
+                {
+                    "name": "agnes-chatsbx-legacy-1",
+                    "chat_id": s.id,
+                    "age_seconds": 3600.0,
+                    "metadata_guarded": False,
+                }
+            ],
+        )
+        assert await manager.reap_orphan_sandboxes() == 1
+        assert destroyed == ["agnes-chatsbx-legacy-1"]
+
+    asyncio.run(_run())
+
+
 # ---------------------------------------------------------------------------
 # Approval-decision routing (review follow-ups on #1145)
 # ---------------------------------------------------------------------------

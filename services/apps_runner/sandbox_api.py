@@ -32,6 +32,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import fcntl
 import functools
 import io
 import json
@@ -163,6 +164,13 @@ def _require_container(name: str):
     return c
 
 
+def _require_guarded_container(name: str):
+    c = _require_container(name)
+    if not _metadata_guarded(c):
+        raise HTTPException(status_code=409, detail="sandbox_metadata_unguarded")
+    return c
+
+
 def _safe_abs_path(path: str) -> str:
     """An absolute, ``..``-free POSIX path, or 400."""
     if not path or not path.startswith("/") or ".." in PurePosixPath(path).parts:
@@ -273,6 +281,7 @@ def sandbox_probe(image: str = "", x_runner_token: str | None = Header(default=N
         "image": image_present,
         "contract_version": contract_version,
         "container_identity_protocol": 1,
+        "metadata_guard_protocol": 1,
         "detail": detail,
     }
 
@@ -287,17 +296,29 @@ def _started_at(container) -> str:
     return str(((container.attrs or {}).get("State") or {}).get("StartedAt") or "")
 
 
+@contextlib.contextmanager
+def _guard_record_lock(name: str):
+    path = _guard_record_path(name).with_suffix(".lock")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(descriptor)
+
+
 def _record_guarded(name: str, container) -> None:
     path = _guard_record_path(name)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    staged = path.with_suffix(".tmp")
-    staged.write_text(json.dumps({"container_id": str(container.id), "started_at": _started_at(container)}))
-    os.replace(staged, path)
+    with _guard_record_lock(name):
+        staged = path.with_suffix(".tmp")
+        staged.write_text(json.dumps({"container_id": str(container.id), "started_at": _started_at(container)}))
+        os.replace(staged, path)
 
 
 def _forget_guarded(name: str, container_id: str) -> None:
     path = _guard_record_path(name)
-    with contextlib.suppress(OSError, ValueError):
+    with contextlib.suppress(OSError, ValueError), _guard_record_lock(name):
         if json.loads(path.read_text()).get("container_id") == container_id:
             path.unlink()
 
@@ -479,9 +500,7 @@ def sandbox_pause(name: str, x_runner_token: str | None = Header(default=None)):
 @_docker_errors
 def sandbox_resume(name: str, x_runner_token: str | None = Header(default=None)):
     _guard(name, x_runner_token)
-    container = _require_container(name)
-    if not _metadata_guarded(container):
-        raise HTTPException(status_code=409, detail="sandbox_metadata_unguarded")
+    container = _require_guarded_container(name)
     container.unpause()
     return {"status": "running"}
 
@@ -534,7 +553,7 @@ def sandbox_status(name: str, x_runner_token: str | None = Header(default=None))
     _guard(name, x_runner_token)
     c = _api()._container(name)
     if c is None:
-        return {"container": "absent", "exit_code": None, "container_id": None}
+        return {"container": "absent", "exit_code": None, "container_id": None, "metadata_guarded": False}
     state = _state(c)
     exit_code = None
     if state == "stopped":
@@ -564,6 +583,7 @@ def list_sandboxes(x_runner_token: str | None = Header(default=None)):
                 "chat_id": labels.get(SESSION_LABEL, ""),
                 "instance_id": labels.get(INSTANCE_LABEL, ""),
                 "age_seconds": _age_seconds(c),
+                "metadata_guarded": _metadata_guarded(c),
                 "networks": sorted(((c.attrs or {}).get("NetworkSettings") or {}).get("Networks") or {}),
             }
         )
@@ -680,7 +700,7 @@ async def sandbox_stream(
         raise HTTPException(status_code=400, detail="bad_sandbox_name")
 
     def _open_attach():
-        container = _require_container(name)
+        container = _require_guarded_container(name)
         # The raw hijacked connection (rather than `attach(stream=True)`'s
         # generator): holding the socket directly is what lets teardown
         # unblock the reader thread with a shutdown(). Frames are read
@@ -799,7 +819,7 @@ def sandbox_stdin(name: str, payload: dict = Body(...), x_runner_token: str | No
     runner's stdin.
     """
     _guard(name, x_runner_token)
-    container = _require_container(name)
+    container = _require_guarded_container(name)
     data = base64.b64decode(payload.get("data_b64") or "")
     sock = container.attach_socket(params={"stdin": 1, "stream": 1})
     try:

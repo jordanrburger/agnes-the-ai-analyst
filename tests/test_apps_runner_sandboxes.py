@@ -947,7 +947,7 @@ def test_pause_resume_rm_and_status(client):
 def test_status_absent_and_exit_code(client):
     c, fake, tmp = client
     r = c.get(f"/sandboxes/{NAME}/status", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"})
-    assert r.json() == {"container": "absent", "exit_code": None, "container_id": None}
+    assert r.json() == {"container": "absent", "exit_code": None, "container_id": None, "metadata_guarded": False}
     _up(c, tmp)
     fake.by_name[NAME].status = "exited"
     fake.by_name[NAME].attrs = {"State": {"ExitCode": 3}}
@@ -1084,25 +1084,28 @@ def test_probe_reports_daemon_and_image(client):
         "image": True,
         "contract_version": 11,
         "container_identity_protocol": 1,
+        "metadata_guard_protocol": 1,
         "detail": "docker sandbox runner ready",
     }
     assert fake.pinged is True
 
 
 @pytest.mark.parametrize(
-    "harness,identity,ready,contract,expected",
+    "harness,identity,ready,contract,guard,expected",
     [
-        ("claude-code", None, True, 11, False),
-        ("claude-code", 1, True, 11, True),
-        ("copilot", None, True, 11, False),
-        ("copilot", 1, True, 11, True),
-        ("claude-code", True, True, 11, False),
-        ("claude-code", 1, False, 11, False),
-        ("copilot", 1, True, 9, False),
+        ("claude-code", None, True, 11, 1, False),
+        ("claude-code", 1, True, 11, 1, True),
+        ("copilot", None, True, 11, 1, False),
+        ("copilot", 1, True, 11, 1, True),
+        ("claude-code", True, True, 11, 1, False),
+        ("claude-code", 1, False, 11, 1, False),
+        ("copilot", 1, True, 9, 1, False),
+        ("claude-code", 1, True, 11, None, False),
+        ("copilot", 1, True, 11, True, False),
     ],
 )
 def test_docker_boot_requires_sidecar_identity_before_any_harness(
-    monkeypatch, harness, identity, ready, contract, expected
+    monkeypatch, harness, identity, ready, contract, guard, expected
 ):
     import asyncio
 
@@ -1118,7 +1121,13 @@ def test_docker_boot_requires_sidecar_identity_before_any_harness(
     def respond(request):
         responses.append((request.url.path, request.url.params.get("image")))
         return httpx.Response(
-            200, json={"ok": ready, "contract_version": contract, "container_identity_protocol": identity}
+            200,
+            json={
+                "ok": ready,
+                "contract_version": contract,
+                "container_identity_protocol": identity,
+                "metadata_guard_protocol": guard,
+            },
         )
 
     def client(*args, **kwargs):

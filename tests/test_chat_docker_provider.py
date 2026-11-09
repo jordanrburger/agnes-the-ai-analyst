@@ -650,7 +650,9 @@ def test_handle_stdin_writes_go_to_the_sidecar(tmp_path: Path):
 def test_wait_returns_the_container_exit_code(tmp_path: Path):
     async def _run():
         client = _fake_client(FakeStream())  # stream ends => container exited
-        client.status = AsyncMock(return_value={"container": "stopped", "exit_code": 3, "container_id": "a" * 64})
+        client.status = AsyncMock(
+            return_value={"container": "stopped", "exit_code": 3, "container_id": "a" * 64, "metadata_guarded": False}
+        )
         prov = _provider(client)
         handle = await prov.spawn(workdir=_session_dir(tmp_path), env=dict(ENV), argv=list(ARGV))
         assert await handle.wait() == 3
@@ -768,7 +770,9 @@ def test_pump_releases_the_stream_when_the_container_exits_on_its_own(tmp_path: 
     async def _run():
         stream = FakeStream([("stdout", b"bye\n")])
         client = _fake_client(stream)
-        client.status = AsyncMock(return_value={"container": "stopped", "exit_code": 3, "container_id": "a" * 64})
+        client.status = AsyncMock(
+            return_value={"container": "stopped", "exit_code": 3, "container_id": "a" * 64, "metadata_guarded": False}
+        )
         prov = _provider(client)
         handle = await prov.spawn(workdir=_session_dir(tmp_path), env=dict(ENV), argv=list(ARGV))
         assert await handle.wait() == 3

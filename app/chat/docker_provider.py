@@ -678,6 +678,8 @@ class DockerSandboxProvider:
         capability = await self._client.status(name)
         if "container_id" not in capability:
             raise RuntimeError("Sandbox sidecar identity protocol is required before starting a runner")
+        if "metadata_guarded" not in capability:
+            raise RuntimeError("Sandbox sidecar metadata guard protocol is required before starting a runner")
         try:
             created = await self._client.up(name, spec)
         except SandboxRunnerError as exc:

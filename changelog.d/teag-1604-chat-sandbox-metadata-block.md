@@ -8,7 +8,8 @@
   remove, and checks that they hold. If they do not, it removes the sandbox
   and refuses the create (`sandbox_metadata_guard_failed`,
   `sandbox_metadata_reachable`). A sandbox created before this release is
-  respawned fresh instead of resumed. This needs
+  respawned fresh instead of resumed, and one left running is removed by the
+  next orphan sweep. This needs
   no firewall from the deployment, and an on-prem host without a metadata
   server is not affected. As a second layer, the host firewall rule from
   `scripts/ops/agnes-metadata-harden.sh` now covers the `agnes-apps` chat
