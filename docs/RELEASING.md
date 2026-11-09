@@ -1419,12 +1419,14 @@ is one verdict message per candidate, posted at the end.
   passed on the re-run: listed, no effect on the colour), `known` (matches
   `tests/remote/known_issues.yaml`), `new coverage` (the test id is not in
   qa-baseline's build), `regression` (failed twice on the candidate, passed twice on
-  qa-baseline), `pre-existing` (failed on both), and `upgrade` (S2 failed; only once S2 is part of the run). Every
-  failed UI page variant of one test is one finding.
+  qa-baseline), `pre-existing` (failed on both), and `upgrade` (S2 failed; only once S2 is part of the run). A
+  known test that fails outside its `match` is a `regression` ahead of `new coverage` when qa-baseline ran it and
+  only passed or failed the known way. Every failed UI page variant of one test is one finding.
 - **Verdict.**
   - **RED**: any `regression` or `upgrade`.
   - **AMBER**: any `pre-existing`, `new coverage`, or a known issue that now
-    passes (remove it from `known_issues.yaml`).
+    passes (remove it from `known_issues.yaml`; an `intermittent` one does not
+    count).
   - **GREEN**: none of the above.
   - **No verdict**, naming the stage: a stage did not finish (a missing or
     unreadable artifact, a failed install, a shard that timed out, an
@@ -1469,6 +1471,9 @@ cleanup cannot remove runs only with `AGNES_RC_DISPOSABLE=1`, on a throwaway ins
 
 A `known_issues.yaml` entry is keyed by the node id relative to `tests/remote`:
 `<node id>: {issue: <TEAG-n or owner/repo#n>, note: <one line>, match: <regex>}`.
+`intermittent: true` (only with a `match`) marks a defect that fails only some
+of the time on any build: a pass on qa-baseline then does not make its failure a `regression`, and
+a pass on the candidate does not ask to remove the entry.
 The list only shrinks: the fix PR removes its entry.
 
 **Sad-path hypotheses.** A sad-path test asserts the intended behaviour for a defect the code
