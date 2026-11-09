@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import json
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -109,23 +110,32 @@ def test_recall_ignores_failures_that_were_already_present_and_counts_the_rest()
     assert shadow_recall.new_failures([behind, ahead]) == {"4": {"t/test_q.py::d"}, "5": {"t/test_r.py::e"}}
 
     queued = [
-        shadow_recall.Run(run_id, "merge_group", run_id * 40, "f" * 40, f"1{run_id}", failing, pr)
-        for run_id, pr, failing in [
-            ("6", "10", {"t/test_s.py::s", "t/test_u.py::u"}),
-            ("7", "11", {"t/test_s.py::s", "t/test_u.py::u"}),
-            ("8", "11", {"t/test_s.py::s"}),
-            ("9", "12", {"t/test_s.py::s"}),
-            ("a", "13", {"t/test_s.py::s"}),
+        shadow_recall.Run(run_id, "merge_group", run_id * 40, "f" * 40, stamp, failing, pr)
+        for run_id, pr, stamp, failing in [
+            ("6", "10", "2026-10-30T10:00:00+00:00", {"t/test_s.py::s", "t/test_u.py::u"}),
+            ("7", "11", "2026-10-30T11:00:00+00:00", {"t/test_s.py::s", "t/test_u.py::u"}),
+            ("8", "11", "2026-10-30T12:00:00+00:00", {"t/test_s.py::s"}),
+            ("9", "12", "2026-10-30T13:00:00+00:00", {"t/test_s.py::s"}),
+            ("a", "13", "2026-10-30T14:00:00+00:00", {"t/test_s.py::s"}),
+            ("b", "14", "2026-11-05T10:00:00+00:00", {"t/test_s.py::s"}),
         ]
     ]
-    changed = {"6": {"src/a.py"}, "7": {"src/b.py"}, "8": {"src/b.py"}, "9": {"src/c.py"}, "a": {"t/test_s.py"}}
-    shared = shadow_recall.shared_breakage(queued, shadow_recall.new_failures(queued), changed, 3)
+    changed = {
+        "6": {"src/a.py"},
+        "7": {"src/b.py"},
+        "8": {"src/b.py"},
+        "9": {"src/c.py"},
+        "a": {"t/test_s.py"},
+        "b": {"src/d.py"},
+    }
+    shared = shadow_recall.shared_breakage(queued, shadow_recall.new_failures(queued), changed, 3, timedelta(hours=24))
     assert shared == {
         "6": {"t/test_s.py::s"},
         "7": {"t/test_s.py::s"},
         "8": {"t/test_s.py::s"},
         "9": {"t/test_s.py::s"},
         "a": set(),
+        "b": set(),
     }
 
     replayed = [

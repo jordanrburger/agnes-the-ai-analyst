@@ -8,7 +8,7 @@ import sys
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +45,7 @@ DEFAULT_MAX_RUNS = 400
 DEFAULT_MISSES_SHOWN = 15
 DEFAULT_COVERAGE_DEFECT_RUNS = 200
 DEFAULT_COVERAGE_GREEN_SAMPLE = 60
+DEFAULT_SHARED_BREAKAGE_HOURS = 24
 PLACEHOLDER_SHA = "0" * 40
 SERIES_EVENTS = frozenset({"schedule", "workflow_dispatch", "push", "workflow_run"})
 RERUN_EVIDENCE = frozenset({RERUN_PASS, SAME_COMMIT_MIXED})
@@ -112,26 +113,44 @@ def new_failures(runs: list[Run]) -> dict[str, set[str]]:
     return found
 
 
+def recorded_moment(stamp: str) -> datetime | None:
+    try:
+        moment = datetime.fromisoformat(stamp)
+    except ValueError:
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
+
+
 def shared_breakage(
-    runs: list[Run], failures: dict[str, set[str]], changed: dict[str, set[str]], min_owners: int
+    runs: list[Run],
+    failures: dict[str, set[str]],
+    changed: dict[str, set[str]],
+    min_owners: int,
+    span: timedelta,
 ) -> dict[str, set[str]]:
-    owners: dict[str, set[str]] = defaultdict(set)
+    owners: dict[str, list[tuple[datetime, str]]] = defaultdict(list)
     for run in runs:
         files = changed.get(run.run_id)
-        if not files:
+        moment = recorded_moment(run.recorded_at)
+        if not files or moment is None:
             continue
         for test in failures[run.run_id]:
             if source_file(test) not in files:
-                owners[test].add(run.pr_number or run.run_id)
-    shared = {test for test, found in owners.items() if len(found) >= min_owners}
-    return {
-        run.run_id: {
-            test
-            for test in failures[run.run_id]
-            if test in shared and run.run_id in changed and source_file(test) not in changed[run.run_id]
-        }
-        for run in runs
-    }
+                owners[test].append((moment, run.pr_number or run.run_id))
+    shared: dict[str, set[str]] = {}
+    for run in runs:
+        files = changed.get(run.run_id)
+        moment = recorded_moment(run.recorded_at)
+        shared[run.run_id] = set()
+        if not files or moment is None:
+            continue
+        for test in failures[run.run_id]:
+            if source_file(test) in files:
+                continue
+            near = {owner for at, owner in owners[test] if abs(at - moment) <= span}
+            if len(near) >= min_owners:
+                shared[run.run_id].add(test)
+    return shared
 
 
 def rerun_flaky(
@@ -366,7 +385,8 @@ def render_markdown(report: dict[str, Any]) -> str:
             f"Replayed {total['runs_replayed']} full-result runs through the selector on this checkout "
             f"(skipped: {report['skipped']}). Failures of quarantined, flaky-scored and rerun-flaky tests, "
             f"failures already present in the previous run, and failures shared by at least "
-            f"{report['shared_breakage_prs']} pull requests that did not change the test's file are not counted "
+            f"{report['shared_breakage_prs']} pull requests that did not change the test's file within "
+            f"{report['shared_breakage_hours']} hours are not counted "
             f"({report['excluded_failures']})."
         ),
         "",
@@ -438,9 +458,10 @@ def build_report(
     coverage_green_sample: int = DEFAULT_COVERAGE_GREEN_SAMPLE,
     source_label: str = "keboola",
     shared_breakage_prs: int = DEFAULT_MULTI_CULPRITS,
+    shared_breakage_hours: int = DEFAULT_SHARED_BREAKAGE_HOURS,
 ) -> dict[str, Any]:
     failures = new_failures(runs)
-    shared = shared_breakage(runs, failures, changed, shared_breakage_prs)
+    shared = shared_breakage(runs, failures, changed, shared_breakage_prs, timedelta(hours=shared_breakage_hours))
     fill_bases(runs)
     skipped: dict[str, int] = defaultdict(int)
     jobs: list[tuple[str, str, list[str]]] = []
@@ -527,6 +548,7 @@ def build_report(
         "generated_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "window_days": window_days,
         "shared_breakage_prs": shared_breakage_prs,
+        "shared_breakage_hours": shared_breakage_hours,
         "skipped": dict(skipped),
         "excluded_failures": excluded_counts,
         "overall": summarize(replayed),
@@ -567,6 +589,12 @@ def main(argv: list[str] | None = None) -> int:
         type=int,
         default=DEFAULT_MULTI_CULPRITS,
         help="pull requests that must fail a test without changing its file before its failures stop counting",
+    )
+    parser.add_argument(
+        "--shared-breakage-hours",
+        type=int,
+        default=DEFAULT_SHARED_BREAKAGE_HOURS,
+        help="how close in time those pull requests' failures must be to the failure they excuse",
     )
     parser.add_argument(
         "--coverage-select",
@@ -621,6 +649,7 @@ def main(argv: list[str] | None = None) -> int:
         args.coverage_green_sample,
         "csv export" if args.from_dir else "keboola",
         args.shared_breakage_prs,
+        args.shared_breakage_hours,
     )
     args.json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     args.markdown.write_text(render_markdown(report), encoding="utf-8")
