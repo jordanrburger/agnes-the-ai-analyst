@@ -439,7 +439,10 @@ export function ConversationsBody({
     opened.current = key
     onOpen(first)
   }, [rows, settled, search.thread, search.source, onOpen])
-  const narrowed = Object.keys(filters.selection).length > 0 || Boolean(hierarchy && search.q)
+  const narrowed =
+    Object.keys(filters.selection).length > 0 ||
+    Boolean(hierarchy && search.q) ||
+    Boolean(search.started || search.person || search.agent)
   return (
     <>
       {search.thread && (
