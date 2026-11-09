@@ -552,9 +552,7 @@ to the rule that produced it rather than being a black box:
    `error`, `interrupted` or `output_truncated`. `unknown`, which many runs on
    the kai engine report even when they finish well, is not evidence and
    leaves the verdict to the rules below. Stored rows keep their verdict until
-   the conversation is extracted again. The same switch adds `run_end` to each
-   chat row of `GET /api/admin/session-analysis/facets`, shown as **How the run
-   ended** on the conversation panel.
+   the conversation is extracted again.
 5. **`abrupt_termination`** — the conversation ended on a tool result with
    no assistant reply after it. This fires for the analyst corpus, where a
    session can genuinely end mid-tool-call. It does not fire for the chat
@@ -677,6 +675,17 @@ conversation is, so neither enters `(conversation_end, prompt_version)`.
 Rows extracted before `0320` carry NULL until the conversation is
 re-extracted. `GET /api/admin/session-analysis/facets?agent_id=<id>` narrows
 the list to one agent.
+
+### How the run ended
+
+Each chat row of `GET /api/admin/session-analysis/facets` carries `run_end`, read
+when requested from the conversation's latest agent run, and the conversation
+panel shows it as **How the run ended**: end reason, run status, trigger,
+compactions, the model's stop reason, cause, error code and provider status. It
+is a read-only fact behind Transcript access, needs no switch, and covers rows
+extracted long ago as long as the run row exists. The kai engine mostly records
+`unknown`, even for runs that finish well, so read `unknown` as "not recorded"
+rather than as a problem; the compaction count and stop reason say more there.
 
 ## Content policy: full transcripts reach the LLM
 

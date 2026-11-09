@@ -1646,9 +1646,9 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Session analysis",
         "tier": "advanced",
-        "help": "Shows how a conversation's latest run ended on its panel, and files a run "
-        "the platform recorded as stopped as a technical failure. No AI call. Applies to "
-        "conversations analysed from now on. Off by default.",
+        "help": "Files a run the platform recorded as stopped as a technical failure, even "
+        "where the model called it a success. No AI call. Applies to conversations analysed "
+        "from now on. Off by default.",
     },
     "session_analysis.failure_issues.enabled": {
         "label": "File recurring tool failures as issue reports",

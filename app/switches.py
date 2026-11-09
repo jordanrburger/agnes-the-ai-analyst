@@ -1647,11 +1647,11 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "How a chat conversation's latest agent run ended, shown on its panel on "
-            "/admin/session-analysis, and a verdict rule that files a run the platform recorded as "
-            "stopped as a technical failure instead of taking the model's opinion. No LLM call and no "
-            "prompt change; it applies to conversations extracted from now on. Needs `session_analysis` "
-            "on. Postgres-only. Read on every request."
+            "A verdict rule that files a chat conversation as a technical failure when the platform "
+            "recorded its latest agent run as stopped, instead of taking the model's opinion. It can "
+            "turn a success into a failure. `unknown` is not evidence. No LLM call and no prompt change; "
+            "it applies to conversations extracted from now on. Needs `session_analysis` on. "
+            "Postgres-only. Read on every request."
         ),
     ),
     Switch(

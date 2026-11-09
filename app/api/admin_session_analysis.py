@@ -644,9 +644,13 @@ def summary(
 
 
 def _with_run_ends(rows: list[dict]) -> list[dict]:
-    if not switch_value("session_analysis_run_end"):
+    chat_threads = [row["thread_id"] for row in rows if row["source"] == "chat"]
+    if not chat_threads:
         return rows
-    runs = agent_runs_repo().latest_run_ends([row["thread_id"] for row in rows if row["source"] == "chat"])
+    try:
+        runs = agent_runs_repo().latest_run_ends(chat_threads)
+    except RequiresPostgresBackend:
+        return rows
     return [
         {**row, "run_end": _run_end(runs[row["thread_id"]])}
         if row["source"] == "chat" and row["thread_id"] in runs

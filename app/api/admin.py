@@ -7703,8 +7703,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "run_end": {
             "kind": "object",
             "hint": (
-                "How a conversation's latest agent run ended, on its panel on /admin/session-analysis, "
-                "and a verdict rule that files a run recorded as stopped as a technical failure."
+                "A verdict rule that files a conversation whose latest agent run was recorded as "
+                "stopped as a technical failure. It can turn a success into a failure."
             ),
             "fields": {
                 "enabled": {
