@@ -1134,6 +1134,15 @@ FIELDS: dict[str, _Field] = {
         "help": "On by default. Turn off to send aggregates only, without the recent LLM calls, sessions, "
         "audit errors, signals, proposals, memory items and checks.",
     },
+    "ops_export.include_product_events": {
+        "label": "Include product events",
+        "area": "integrations",
+        "group": "Ops export",
+        "tier": "advanced",
+        "help": "Off by default. Turn on to send the queued product events to the table agnes_event while "
+        "product events are on and have no receiver endpoint. A person appears only as a hashed id, and "
+        "product_events.include_person removes even that.",
+    },
     "artifacts.download_mode": {
         "label": "Raw download delivery",
         "area": "server",
@@ -2453,7 +2462,6 @@ FIELDS: dict[str, _Field] = {
         "unit": "characters",
         "help": "Most characters of table rows read in one call, so wide rows are cut sooner.",
     },
-
     "extraction.facts.run_timeout_s": {
         "label": "Fact pass time limit",
         "area": "server",
@@ -3181,14 +3189,6 @@ FIELDS: dict[str, _Field] = {
         "control": "seg",
         "option_labels": {"rail": ["Left side", ""], "topbar": ["Top bar", ""]},
         "essential": 43,
-    },
-    "instance.client_navigation": {
-        "label": "Menu drawn by the app",
-        "area": "look",
-        "group": "Navigation & home",
-        "tier": "advanced",
-        "help": "The new pages draw the main menu themselves, so it stays in place when you move "
-        "between pages. On by default. Turn it off to have the server draw the menu, as it did before.",
     },
     "instance.named_browse_destinations": {
         "label": "Named sections instead of Library",
@@ -5849,6 +5849,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Lets people keep a private git copy of their Scout vault in Agnes that only they can fetch and push. "
         "Admins see sizes and can erase one, never read it. Off by default. Needs the Postgres app-state backend.",
+    },
+    "features.agent_git_github_app": {
+        "label": "GitHub App as an agent's git identity",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "An agent can push to GitHub as a GitHub App instead of with a stored token: its owner saves the "
+        "App's private key, and Agnes asks GitHub for a short-lived token for each push. Off by default.",
+        "control": "toggle",
     },
     "features.scout_runtime": {
         "label": "Scout Runs in the sandbox",

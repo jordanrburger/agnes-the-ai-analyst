@@ -432,6 +432,7 @@ class EngineEntry:
     name: str
     path: str
     type: str
+    size: int | None = None
 
 
 def _sandbox_rel(path: str) -> str:
@@ -546,11 +547,13 @@ class EngineFilesHandle:
             if not isinstance(name, str) or not name:
                 continue
             raw_path = entry.get("path")
+            size = entry.get("size")
             out.append(
                 EngineEntry(
                     name=name,
                     path=raw_path if isinstance(raw_path, str) else name,
                     type="DIR" if entry.get("type") == "dir" else "FILE",
+                    size=int(size) if isinstance(size, (int, float)) else None,
                 )
             )
         return out

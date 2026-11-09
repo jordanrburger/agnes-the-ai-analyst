@@ -3483,7 +3483,7 @@ def _validate_ops_export_section(sections: dict[str, dict[str, Any]]) -> None:
             status_code=422,
             detail=f"unknown ops_export key(s): {', '.join(unknown)}. Editable: {', '.join(ops_settings.EDITABLE_KEYS)}",
         )
-    for key in ("enabled", "include_recent"):
+    for key in ("enabled", "include_recent", "include_product_events"):
         if patch.get(key) is not None and not isinstance(patch[key], bool):
             raise HTTPException(status_code=422, detail=f"ops_export.{key} must be a boolean")
     for key in ops_settings.LOCKED_KEYS:
@@ -4131,7 +4131,6 @@ def _validate_extraction_section(sections: dict[str, dict[str, Any]]) -> None:
             ("table_part_rows", 1, 100_000),
             ("table_part_chars", 1, 10_000_000),
         ):
-
             value = facts.get(key)
             if value is None:
                 continue
@@ -6375,6 +6374,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "On by default. The most recent rows (recent LLM calls, sessions, audit errors, signals, "
                 "proposals, memory items and checks) go along with the aggregates; off sends aggregates only."
+            ),
+        },
+        "include_product_events": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Off by default. On sends the queued product events, with hashed person ids unless "
+                "product_events.include_person is off, to the table agnes_event, while product_events is on "
+                "and has no receiver endpoint."
             ),
         },
     },
@@ -10251,6 +10259,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "lasts. OFF by default. Takes effect on the next request."
             ),
         },
+        "agent_git_github_app": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_git_github_app", False),
+            "hint": (
+                "An agent's git credential can be a GitHub App: the owner stores the App's private key with its "
+                "App ID and installation ID, and the git broker mints a one-hour token per request, limited to "
+                "one repository and contents: write. OFF by default. Read on every call."
+            ),
+        },
         "scout_runtime": {
             "kind": "bool",
             "default": _flag_default("features", "scout_runtime", False),
@@ -10592,15 +10609,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Agents and the connect link move behind a \u2026 menu, the setup "
                 "progress collapses to its ring. Below 1024px the rail's "
                 "mobile behaviour applies either way."
-            ),
-        },
-        "client_navigation": {
-            "kind": "bool",
-            "default": _flag_default("instance", "client_navigation", False),
-            "hint": (
-                "On by default. On: the React app draws the app rail and the admin navigation "
-                "instead of the server. Off: the server draws them, as before. Rollout switch for "
-                "client-side navigation."
             ),
         },
         # Named browse destinations — Marketplace, Data Packages, Memory and
@@ -12726,6 +12734,9 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ("data_source", "bigquery", "enforcement_mode"): (
         "it is ignored; BigQuery enforcement is set on each BigQuery source connection and, per table, "
         "in the table's settings. Send null to remove a leftover value."
+    ),
+    ("instance", "client_navigation"): (
+        "it is ignored; every instance uses client-side navigation. Send null to remove a leftover value."
     ),
 }
 

@@ -108,7 +108,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from connectors.sharepoint import fork_guard, graph_client
+from connectors.sharepoint import fork_guard, graph_client, process_tree
 from connectors.sharepoint.acl_sync import active_zone_rows
 from connectors.sharepoint.drive_paths import (
     ITEM_REL_PATH_SELECT,
@@ -3932,30 +3932,7 @@ def _own_vsize_bytes() -> int:
 
 
 def _child_rss_bytes(pid: Optional[int]) -> Optional[int]:
-    """``pid``'s current resident-set size (``VmRSS``), in bytes, read from
-    ``/proc/<pid>/status`` — the PARENT-side counterpart to
-    :func:`_peak_rss_bytes` (which only ever reads its OWN
-    ``/proc/self/status``, from inside the process being measured). Used
-    by :meth:`_ConvertProcessPool._await_reply` to watch a CHILD's live RSS
-    while a conversion is in flight — see :data:`_DEFAULT_CONVERT_CHILD_MAX_RSS_MB`.
-
-    Returns ``None`` — never raises — on any failure: an absent/vanished
-    ``pid``, no ``/proc`` at all (notably macOS, where this repo's own
-    tests run), or a malformed line. A platform without ``/proc``, or a
-    child that exited between the pool's own liveness check and this read,
-    can therefore only turn one poll of the RSS watchdog into a no-op,
-    never a broken crawl.
-    """
-    if not pid:
-        return None
-    try:
-        with open(f"/proc/{pid}/status") as f:
-            for line in f:
-                if line.startswith("VmRSS:"):
-                    return int(line.split()[1]) * 1024  # kB -> bytes
-    except (OSError, ValueError, IndexError):
-        return None
-    return None
+    return process_tree.group_rss_bytes(pid) if pid else None
 
 
 def _effective_memory_limit_bytes(limit_bytes: int) -> int:
@@ -4120,13 +4097,15 @@ def _retire_process(proc: Any, *, grace_s: float = 5.0) -> None:
     join again. Never returns with a live process it was asked to retire,
     and never leaves a zombie: both joins reap.
     """
-    if proc is None or not proc.is_alive():
+    if proc is None:
         return
-    proc.terminate()
-    proc.join(timeout=grace_s)
     if proc.is_alive():
-        proc.kill()
+        process_tree.terminate_group(proc)
         proc.join(timeout=grace_s)
+    if proc.is_alive():
+        process_tree.kill_group(proc)
+        proc.join(timeout=grace_s)
+    process_tree.kill_leftover_group(proc)
 
 
 def _convert_worker_main(conn: Connection, memory_limit_bytes: int = 0, max_output_bytes: int = 0) -> None:
@@ -4157,6 +4136,7 @@ def _convert_worker_main(conn: Connection, memory_limit_bytes: int = 0, max_outp
     ``markdown`` ever touching a :class:`_ConvertOutcome`, so it never
     crosses ``conn.send`` at all.
     """
+    process_tree.isolate_conversion_process()
     _reset_inherited_signal_handlers()
     _disable_core_dumps()
     _install_memory_limit(memory_limit_bytes)
@@ -4174,6 +4154,7 @@ def _convert_worker_main(conn: Connection, memory_limit_bytes: int = 0, max_outp
         return max(0, _peak_rss_bytes() - start_peak)
 
     while True:
+        process_tree.kill_own_group_leftovers()
         try:
             task = conn.recv()
         except (EOFError, OSError):
@@ -4182,7 +4163,8 @@ def _convert_worker_main(conn: Connection, memory_limit_bytes: int = 0, max_outp
             return
         tmp_path_str, mime, source_path = task
         try:
-            converted = convert_to_markdown(Path(tmp_path_str), mime, source_path=source_path)
+            with process_tree.converting():
+                converted = convert_to_markdown(Path(tmp_path_str), mime, source_path=source_path)
             markdown = str(getattr(converted, "markdown", "") or "")
             rescue = str(getattr(converted, "rescue", "") or "")
             image_count = int(getattr(converted, "image_count", 0) or 0)
@@ -4518,14 +4500,18 @@ class _ConvertProcessPool:
         conn = self._conns[slot]
         if proc is None or conn is None or not proc.is_alive():
             detail = self._exit_detail(proc)
-            self._swap_in_spare(slot)  # best-effort recovery for the NEXT file
-            raise _ConvertCrashed(detail)
+            process_tree.kill_leftover_group(proc)
+            if not self._swap_in_spare(slot):
+                raise _ConvertCrashed(detail)
+            proc, conn = self._procs[slot], self._conns[slot]
         effective_timeout_s = self._timeout_s if timeout_s is None else max(0.0, timeout_s)
         try:
+            baseline = _child_rss_bytes(getattr(proc, "pid", None)) if self._max_rss_bytes > 0 else None
             conn.send((str(tmp_path), mime, source_path))
-            reply = self._await_reply(slot, proc, conn, effective_timeout_s)
+            reply = self._await_reply(slot, proc, conn, effective_timeout_s, baseline)
         except (EOFError, OSError):
             detail = self._exit_detail(proc)
+            process_tree.kill_leftover_group(proc)
             self._swap_in_spare(slot)
             raise _ConvertCrashed(detail) from None
         self._doc_counts[slot] += 1
@@ -4535,7 +4521,9 @@ class _ConvertProcessPool:
             self._swap_in_spare(slot)
         return reply.outcome
 
-    def _await_reply(self, slot: int, proc: Any, conn: Connection, timeout_s: float) -> "_ConvertReply":
+    def _await_reply(
+        self, slot: int, proc: Any, conn: Connection, timeout_s: float, baseline: Optional[int]
+    ) -> "_ConvertReply":
         """Block for slot ``slot``'s reply, honoring BOTH the per-item time
         bound (``timeout_s`` — THIS call's own, not necessarily the pool's
         ``self._timeout_s``; see :meth:`convert`'s docstring) and the
@@ -4558,16 +4546,6 @@ class _ConvertProcessPool:
         if timeout_s <= 0 and self._max_rss_bytes <= 0:
             return conn.recv()
         deadline = time.monotonic() + timeout_s if timeout_s > 0 else None
-        # The watchdog bounds how much THIS conversion grows the child, never
-        # the child's absolute RSS. A forked child's ``VmRSS`` starts out as
-        # every copy-on-write page it shares with the parent — on a crawl
-        # parent that has grown for hours that alone is 9-15 GB, so an
-        # absolute ceiling killed every child at its first poll (live
-        # finding, 2026-09: ~2 200 documents failed in 15 minutes, first by
-        # the guard, then by the slots it had left dead). The baseline is the
-        # first reading of this call; ``None`` (no ``/proc``, child already
-        # gone) disarms the guard for this call exactly like a failed poll.
-        baseline = _child_rss_bytes(getattr(proc, "pid", None)) if self._max_rss_bytes > 0 else None
         while True:
             wait_for = _RSS_WATCHDOG_POLL_INTERVAL_S
             if deadline is not None:
@@ -4580,7 +4558,9 @@ class _ConvertProcessPool:
                 # tell the caller this was a TIMEOUT, not a crash.
                 self._reclaim_timed_out_slot(slot)
                 raise _ConvertTimedOut(timeout_s)
-            if self._max_rss_bytes > 0 and baseline is not None:
+            if self._max_rss_bytes > 0 and baseline is None:
+                baseline = _child_rss_bytes(getattr(proc, "pid", None))
+            elif self._max_rss_bytes > 0:
                 rss_bytes = _child_rss_bytes(getattr(proc, "pid", None))
                 growth = rss_bytes - baseline if rss_bytes is not None else None
                 if growth is not None and growth >= self._max_rss_bytes:
@@ -4628,8 +4608,9 @@ class _ConvertProcessPool:
         """
         proc = self._procs[slot]
         if proc is not None and proc.is_alive():
-            proc.kill()
+            process_tree.kill_group(proc)
             proc.join(timeout=5)
+        process_tree.kill_leftover_group(proc)
         self._swap_in_spare(slot)
 
     def _swap_in_spare(self, slot: int) -> bool:

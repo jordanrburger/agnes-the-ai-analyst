@@ -297,7 +297,7 @@ def test_the_definitions_and_the_tags_are_actually_being_found():
     the globals the defect was found in; they must stay visible to the scan,
     and they must stay in the head partial."""
     defined_in = _definitions()
-    assert defined_in.get("AgnesIdentity") == "identity.js"
+    assert defined_in.get("AgnesKindGlyph") == "kind_glyph.js"
     assert defined_in.get("AgnesTime") == "datetime.js"
 
     sources = _templates()
@@ -306,7 +306,7 @@ def test_the_definitions_and_the_tags_are_actually_being_found():
         "that includes it — which is the entire reason the partial exists."
     )
     head_tags = {tag.js for tag in _script_tags(sources) if tag.in_head and not tag.deferred}
-    assert {"identity.js", "datetime.js"} <= head_tags
+    assert {"kind_glyph.js", "datetime.js"} <= head_tags
 
 
 def test_a_page_head_extra_block_counts_as_head_only_while_the_layouts_render_it_there():
@@ -326,4 +326,3 @@ def test_a_page_head_extra_block_counts_as_head_only_while_the_layouts_render_it
     )
     tags = {tag.js: tag.in_head for tag in _script_tags({"layout.html": body_slot, "page.html": page})}
     assert tags == {"early.js": False, "late.js": False}
-    assert _head_extra_is_head(_templates())

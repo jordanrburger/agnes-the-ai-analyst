@@ -67526,6 +67526,11 @@ export interface components {
             /** Interval Hours */
             interval_hours?: number | null;
             /**
+             * Product Events
+             * @default false
+             */
+            product_events: boolean;
+            /**
              * Project Id
              * @default
              */
@@ -67539,6 +67544,11 @@ export interface components {
             enabled_by_provision: boolean;
             /** Job Id */
             job_id: string | null;
+            /**
+             * Product Events Enabled By Provision
+             * @default false
+             */
+            product_events_enabled_by_provision: boolean;
             status: components["schemas"]["OpsExportStatus"];
         };
         /** OpsExportStatus */

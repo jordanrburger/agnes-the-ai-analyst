@@ -23,7 +23,7 @@ API reference: [`api-reference.md`](api-reference.md) → *agent credential vaul
 | kind | ref | config | used by |
 |---|---|---|---|
 | `mcp_source` | an MCP source id | none | passthrough MCP calls to that source |
-| `git` | a git host alias — `github.com` only | `{"allowed_repos": ["org/repo", "org/*"]}` — each entry a literal repository or a whole owner | the [git broker](#git-broker) |
+| `git` | a git host alias — `github.com` only | `{"allowed_repos": ["org/repo", "org/*"]}` — each entry a literal repository or a whole owner; optionally `"github_app": {"app_id", "installation_id"}` (see [GitHub App credential](#github-app-credential)) | the [git broker](#git-broker) |
 
 An `mcp_source` credential is accepted only for a source that authenticates
 with `bearer` or `basic` (an OAuth source authenticates per user and is
@@ -43,6 +43,9 @@ agnes agent credential list coder
 agnes agent credential set coder --mcp-source src_tickets          # value from stdin / hidden prompt
 agnes agent credential set coder --git-host github.com \
     --allow-repo acme/app --allow-repo tools-org/*                 # repeat --allow-repo
+agnes agent credential set coder --git-host github.com --allow-repo acme/app \
+    --github-app-id 123456 --github-app-installation-id 789 \
+    --private-key-file app.private-key.pem                         # a GitHub App, not a token
 agnes agent credential remove coder --mcp-source src_tickets --yes
 ```
 
@@ -106,7 +109,12 @@ host, and `owner/repo` must match the binding's `allowed_repos` (a literal
 | 403 | `git_credential_missing` | no agent on the session, a deleted agent, or no `git` credential for the host (always the answer on the DuckDB app-state backend) |
 | 403 | `git_repo_not_allowed` | the repository is outside `allowed_repos` |
 | 403 | `git_not_available_to_co_session` | a shared (co-)session — there is no single agent to act as |
+| 403 | `git_github_app_disabled` | the credential is a GitHub App and `features.agent_git_github_app` is off |
 | 413 | `git_request_too_large` | the request body passed the broker's cap (512 MiB) |
+| 502 | `git_app_auth_failed` | GitHub refused the App's ID and key (the key was revoked, or belongs to another App) |
+| 502 | `git_app_not_installed` | the installation no longer exists (the App was uninstalled from the owner) |
+| 502 | `git_app_repo_not_installed` | the repository is not among the installation's selected repositories |
+| 502 | `git_app_unavailable` / `git_app_rejected` | GitHub could not be reached, or refused the token request for another reason |
 | 502 | `git_upstream_auth_failed` / `git_upstream_redirect` / `git_upstream_unreachable` | the host refused the token, redirected, or could not be reached |
 
 **What the host sees.** `Authorization: Basic base64("x-access-token:<token>")`
@@ -121,7 +129,61 @@ returned — an upstream `401` reaches git as a `502` without its
 **Audit.** Every call (and every refusal after the ticket resolved) writes one
 row: `agent.git.fetch` for `upload-pack` (clone, fetch, pull) and
 `agent.git.push` for `receive-pack`, with `{agent_id, host, repo, status}` —
-never the token, never a ref or pack content.
+never the token, never a ref or pack content. A call made with a GitHub App
+credential adds `auth: github_app`.
+
+### GitHub App credential
+
+A `git` credential can be a GitHub App instead of a token. Behind the rollout
+switch `features.agent_git_github_app` (off by default; with it off a write is
+refused with `409 github_app_credentials_disabled`).
+
+**Install the App first.** A GitHub App does nothing until it is installed on
+the organization (or user) that owns the repositories: open
+`https://github.com/apps/<app-slug>/installations/new`, pick the owner, and
+either all repositories or the ones the agent should reach. Creating the App,
+or being its owner, is not an installation. This is the step most often
+missed, so `credential set` checks it.
+
+The value is the App's PEM private key, and the config names the App and its
+installation on the repository owner:
+
+```json
+{"allowed_repos": ["acme/app"], "github_app": {"app_id": "123456", "installation_id": 789}}
+```
+
+`app_id` is the App's numeric ID or its client ID; the installation ID is the
+number at the end of the installation's settings URL
+(`github.com/organizations/<org>/settings/installations/<id>`). The key must be
+an unencrypted RSA key, as GitHub generates it.
+
+Before storing it, the server asks GitHub about the App and the installation
+with the key, and refuses:
+
+| Status | `code` | Meaning |
+|---|---|---|
+| 409 | `github_app_credentials_disabled` | `features.agent_git_github_app` is off |
+| 422 | `invalid_config` | the value is not an RSA PEM key, or the IDs are malformed |
+| 422 | `github_app_auth_failed` | GitHub refused the App ID and key: they belong to different Apps |
+| 422 | `github_app_not_installed` | no installation with that ID; the message carries the App's install link |
+| 422 | `github_app_owner_mismatch` | an `allowed_repos` owner is not the installation's owner (one credential holds one installation) |
+| 502 | `github_unavailable` / `github_app_check_failed` | GitHub could not be reached, or refused the check |
+
+Repositories the installation does not include are not checked here (an
+`owner/*` entry has nothing to compare against); the broker refuses them with
+`git_app_repo_not_installed`.
+
+For each request the broker signs a JWT with the key (valid 10 minutes) and
+asks `POST https://api.github.com/app/installations/{id}/access_tokens` for an
+installation token limited to the one repository of the request and to
+`contents: write`, whatever else the App may do. The token is kept in memory
+until five minutes before it expires and is then minted again; a rotated key
+starts a new one. The host then sees the installation token in the same
+`x-access-token` form as a stored token.
+
+Why an App rather than a personal or machine-user token: nothing long-lived is
+stored (the key never leaves the server, the token lasts an hour), no person's
+account or seat is involved, and pushes are attributed to the App (`<app>[bot]`).
 
 ### Native chat sandbox
 

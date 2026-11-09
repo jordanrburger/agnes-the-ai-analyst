@@ -8966,6 +8966,7 @@ class ChatManager:
                     "artifact harvest: object store not configured — skipping session %s",
                     session_id,
                 )
+                await self._record_turn_outputs(session_id, turn_id)
                 return _skip("no_object_store")
 
             session = self._repo.get_session(session_id)
@@ -9025,6 +9026,17 @@ class ChatManager:
         except Exception:
             logger.exception("artifact harvest failed for %s — the caller is unaffected", session_id)
             return _skip("error")
+
+    async def _record_turn_outputs(self, session_id: str, turn_id: str | None) -> None:
+        live = self._live.get(session_id)
+        if turn_id is None or live is None:
+            return
+        handle = await self._artifact_files_handle(live)
+        if handle is None:
+            return
+        from app.chat.turn_outputs import record_turn_outputs
+
+        await record_turn_outputs(session_id, turn_id, handle)
 
     async def _harvest_turn_artifacts(self, live: LiveSession, turn_id: str | None = None) -> None:
         """Turn-end hook: harvest this session's ``outputs/`` (#2268).

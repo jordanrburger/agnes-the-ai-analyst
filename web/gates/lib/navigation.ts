@@ -2,13 +2,6 @@ import { expect, type Page } from '@playwright/test'
 
 type Marked = Window & { agnesNavSmoke?: string }
 
-export async function setClientNavigation(page: Page, on: boolean | null): Promise<void> {
-  const saved = await page.request.post('/api/admin/server-config', {
-    data: { sections: { instance: { client_navigation: on } } },
-  })
-  if (!saved.ok()) throw new Error(`set client_navigation: ${saved.status()} ${await saved.text()}`)
-}
-
 export async function openPage(page: Page, path: string): Promise<void> {
   await page.goto(path)
   await expect(page.locator('#agnes-spa main, #agnes-spa h1').first()).toBeVisible()

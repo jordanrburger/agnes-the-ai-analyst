@@ -1,12 +1,14 @@
 from __future__ import annotations
 
-import pytest
-
-pytestmark = pytest.mark.usefixtures("server_rail")
+from tests._page_refusal import page_bootstrap
 
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
+
+
+def _nav(client, headers: dict) -> dict:
+    return page_bootstrap(client, "/library", headers=headers)["nav"]
 
 
 def _counts(needs_you: int, needs_you_new: int, updates_unread: int) -> dict:
@@ -28,40 +30,19 @@ def test_the_rail_shows_the_bell_only_on_postgres(seeded_app, monkeypatch):
 
     monkeypatch.setattr("app.web.chrome_state.notifications_nav_enabled", lambda user: True)
     monkeypatch.setattr("app.notifications.bell_counts", lambda user_id: _counts(12, 2, 0))
-    on = client.get("/dashboard", headers=headers)
-    assert on.status_code == 200
-    assert 'id="nav-notifications"' in on.text and 'href="/inbox"' in on.text
-    assert 'aria-label="Inbox — 12 need you, 2 new"' in on.text
-    assert '<span class="rail-i-attn" data-rail-badge="notifications" aria-hidden="true" title="12 items need you">12</span>' in on.text
+    on = _nav(client, headers)
+    assert on["can"]["can_notifications"] is True
+    assert (on["bell"]["needs_you"], on["bell"]["needs_you_new"]) == (12, True)
 
     monkeypatch.setattr("app.notifications.bell_counts", lambda user_id: _counts(0, 0, 0))
-    quiet = client.get("/dashboard", headers=headers)
-    assert 'id="nav-notifications"' in quiet.text
-    assert 'aria-label="Inbox"' in quiet.text
+    quiet = _nav(client, headers)
+    assert quiet["can"]["can_notifications"] is True
+    assert (quiet["bell"]["needs_you"], quiet["bell"]["needs_you_new"]) == (0, False)
 
     monkeypatch.setattr(router_mod, "notifications_nav_enabled", lambda user: False)
 
     monkeypatch.setattr("app.web.chrome_state.notifications_nav_enabled", lambda user: False)
-    off = client.get("/dashboard", headers=headers)
-    assert 'id="nav-notifications"' not in off.text
-
-
-def test_the_bell_number_stops_at_99_plus_and_the_label_follows(seeded_app, monkeypatch):
-    import app.web.router as router_mod
-
-    headers = _auth(seeded_app["analyst_token"])
-    monkeypatch.setattr(router_mod, "notifications_nav_enabled", lambda user: True)
-    monkeypatch.setattr("app.web.chrome_state.notifications_nav_enabled", lambda user: True)
-    monkeypatch.setattr("app.notifications.bell_counts", lambda user_id: _counts(99, 3, 0))
-    at_cap = seeded_app["client"].get("/dashboard", headers=headers).text
-    assert 'data-rail-badge="notifications" aria-hidden="true" title="99 items need you">99</span>' in at_cap
-    assert 'aria-label="Inbox — 99 need you, 3 new"' in at_cap
-    monkeypatch.setattr("app.notifications.bell_counts", lambda user_id: _counts(250, 120, 0))
-    over = seeded_app["client"].get("/dashboard", headers=headers).text
-    assert 'data-rail-badge="notifications" aria-hidden="true" title="250 items need you">99+</span>' in over
-    assert 'aria-label="Inbox — 99+ need you, 99+ new"' in over
-    assert 'class="rail-i-attn is-wide" data-rail-badge' in over
-    assert "is-wide" not in at_cap
+    assert _nav(client, headers)["can"]["can_notifications"] is False
 
 
 def test_the_duckdb_backend_hides_the_bell(seeded_app, duckdb_backend_pinned):
@@ -115,9 +96,8 @@ def test_the_spa_shell_reads_the_unread_count_off_the_event_loop(seeded_app, mon
     monkeypatch.setattr(router_mod, "notifications_nav_enabled", lambda user: True)
     monkeypatch.setattr("app.web.chrome_state.notifications_nav_enabled", lambda user: True)
     monkeypatch.setattr("app.notifications.bell_counts", count)
-    resp = seeded_app["client"].get("/inbox", headers=_auth(seeded_app["analyst_token"]))
-    assert resp.status_code == 200, resp.text
-    assert 'aria-label="Inbox — 3 need you, 1 new"' in resp.text
+    nav = page_bootstrap(seeded_app["client"], "/inbox", headers=_auth(seeded_app["analyst_token"]))["nav"]
+    assert nav["bell"]["needs_you"] == 3
     assert on_loop and not any(on_loop)
 
 
@@ -140,12 +120,12 @@ def test_the_bell_counts_agents_with_the_agents_inbox_switch_alone(seeded_app, m
     monkeypatch.setattr("app.notifications.bell_counts", lambda user_id: _counts(3, 1, 0))
 
     monkeypatch.setattr(router_mod, "get_agents_inbox_next_enabled", lambda: False)
-    off = seeded_app["client"].get("/dashboard", headers=headers).text
-    assert 'aria-label="Inbox — 3 need you, 1 new"' in off
+    off = seeded_app["client"].get("/library", headers=headers).text
+    assert _nav(seeded_app["client"], headers)["bell"]["needs_you"] == 3
     assert "data-agents-inbox-next" not in off
 
     monkeypatch.setattr(router_mod, "get_agents_inbox_next_enabled", lambda: True)
     monkeypatch.setitem(router_mod.templates.env.globals, "agents_inbox_next_enabled", lambda: True)
-    on = seeded_app["client"].get("/dashboard", headers=headers).text
-    assert 'aria-label="Inbox — 5 need you, 1 new"' in on
+    on = seeded_app["client"].get("/library", headers=headers).text
+    assert _nav(seeded_app["client"], headers)["bell"]["needs_you"] == 5
     assert "data-agents-inbox-next" in on

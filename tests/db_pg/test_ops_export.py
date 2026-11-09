@@ -115,6 +115,33 @@ TABLES = {
         ],
         "primaryKey": ["instance", "as_of", "window_days", "node_level", "node_id"],
     },
+    "agnes_event": {
+        "columns": [
+            "instance",
+            "captured_at",
+            "event_id",
+            "occurred_at",
+            "recorded_at",
+            "crm_account_id",
+            "person_id",
+            "email_domain",
+            "actor_kind",
+            "section",
+            "event",
+            "client_kind",
+            "client_name",
+            "object_id",
+            "agent_slug",
+            "tool_name",
+            "duration_ms",
+            "ok",
+            "error_type",
+            "trigger",
+            "attrs",
+            "schema_version",
+        ],
+        "primaryKey": ["instance", "event_id"],
+    },
 }
 
 
@@ -533,3 +560,102 @@ def test_withdrawing_consent_mid_run_stops_the_export(env):
     assert result == {"status": "disabled", "reason": "switch_off"}
     assert env.storage.order("actions_daily") == ["describe", "delete", "import"]
     assert [c[0] for c in env.storage.calls].count("describe") == 1
+
+
+def _record_message(source_id: str) -> None:
+    from src.product_events import emit
+
+    emit.record(
+        "chat.message_sent",
+        actor="ana@example.com",
+        source_ref=("chat_message", source_id),
+        attrs={"chat_surface": "web", "chars": 12},
+    )
+
+
+def test_product_events_ride_the_export_and_leave_the_outbox_once_imported(env):
+    from src.product_events import emit, sink
+    from src.repositories import product_events_repo
+
+    assert _provision(env, product_events=True).json()["product_events_enabled_by_provision"] is True
+    _record_message("m1")
+    pending = product_events_repo()
+    assert sink.delivery_status(pending.state(), pending.backlog(), 300, datetime.now(UTC)) == ("ok", None)
+
+    assert _run_ops_export({"force": True, "trigger": "provision"})["status"] == "ok"
+
+    header, *data = env.storage.of("import", "agnes_event")[0]["csv"]
+    row = dict(zip(header, data[0], strict=True))
+    assert row["instance"] == "test-instance" and row["event"] == "chat.message_sent"
+    assert row["person_id"] == emit.person_id_for("ana@example.com") and row["email_domain"] == "example.com"
+    assert json.loads(row["attrs"]) == {"chars": 12, "chat_surface": "web"}
+    assert product_events_repo().backlog()["count"] == 0
+
+    assert _run_ops_export({"force": True, "trigger": "scheduler"})["status"] == "ok"
+    assert len(env.storage.of("import", "agnes_event")) == 1
+
+
+def test_product_events_carry_no_person_when_include_person_is_off(env):
+    from app.instance_overlay import overlay_path, write_overlay_sections
+
+    _provision(env, product_events=True)
+    write_overlay_sections(overlay_path(), {"product_events": {"include_person": False}})
+    reset_cache()
+    _record_message("m2")
+
+    _run_ops_export({"force": True, "trigger": "provision"})
+
+    header, *data = env.storage.of("import", "agnes_event")[0]["csv"]
+    row = dict(zip(header, data[0], strict=True))
+    assert row["person_id"] == "" and row["email_domain"] == "" and row["event"] == "chat.message_sent"
+
+
+def test_product_events_stay_in_the_outbox_while_the_destination_table_is_missing(env, monkeypatch):
+    from src.repositories import product_events_repo
+
+    monkeypatch.delitem(TABLES, "agnes_event")
+    _provision(env, product_events=True)
+    _record_message("m3")
+
+    _run_ops_export({"force": True, "trigger": "provision"})
+
+    assert env.storage.of("import", "agnes_event") == []
+    assert product_events_repo().backlog()["count"] == 1
+    assert env.c.get(f"{ADMIN}/status", headers=env.admin).json()["tables"]["agnes_event"]["status"] == "missing"
+
+
+@pytest.mark.parametrize(
+    ("section", "patch"),
+    [
+        ("product_events", {"endpoint": "https://receiver.example.com/events"}),
+        ("product_events", {"enabled": False}),
+        ("ops_export", {"include_product_events": False}),
+    ],
+    ids=["endpoint", "switch_off", "destination_not_opted_in"],
+)
+def test_product_events_stay_out_of_the_export_unless_switched_on_opted_in_and_without_a_receiver(
+    env, section, patch
+):
+    from app.instance_overlay import overlay_path, write_overlay_sections
+    from src.repositories import product_events_repo
+
+    _provision(env, product_events=True)
+    _record_message("m4")
+    write_overlay_sections(overlay_path(), {section: patch})
+    reset_cache()
+
+    _run_ops_export({"force": True, "trigger": "provision"})
+
+    assert env.storage.order("agnes_event") == []
+    assert product_events_repo().backlog()["count"] == 1
+
+
+def test_product_events_are_not_provisioned_unless_asked_and_never_over_an_explicit_choice(env):
+    from app.instance_config import get_value
+    from app.instance_overlay import overlay_path, write_overlay_sections
+
+    assert _provision(env).json()["product_events_enabled_by_provision"] is False
+    write_overlay_sections(overlay_path(), {"product_events": {"enabled": False}})
+    reset_cache()
+    assert _provision(env, product_events=True).json()["product_events_enabled_by_provision"] is False
+    assert get_value("product_events", "enabled", default=None) is False
