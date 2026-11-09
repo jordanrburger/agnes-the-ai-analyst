@@ -30,20 +30,24 @@ def _activity(text: str = "hello", activity_id: str = "act-1") -> events.TeamsAc
 
 @pytest.fixture
 def outbox(monkeypatch):
-    sent: list[str] = []
-    typing: list[str] = []
+    box = SimpleNamespace(sent=[], typing=[], cards=[], accept_cards=None)
 
     async def send_text(service_url, conversation_id, text):
-        sent.append(text)
+        box.sent.append(text)
         return True
 
     async def send_typing(service_url, conversation_id):
-        typing.append(conversation_id)
+        box.typing.append(conversation_id)
         return True
+
+    async def send_activity(service_url, conversation_id, activity):
+        box.cards.append(activity)
+        return box.accept_cards is None or len(box.cards) <= box.accept_cards
 
     monkeypatch.setattr(sender, "send_text", send_text)
     monkeypatch.setattr(sender, "send_typing", send_typing)
-    return SimpleNamespace(sent=sent, typing=typing)
+    monkeypatch.setattr(sender, "send_activity", send_activity)
+    return box
 
 
 def test_sink_chunks_long_answers_and_strips_machinery(outbox):
@@ -64,23 +68,97 @@ def test_sink_chunks_long_answers_and_strips_machinery(outbox):
     assert not any("next_actions" in chunk for chunk in outbox.sent)
 
 
-def test_sink_writes_tables_and_charts_as_text(outbox):
+def _rich_answer(rows: int = 40) -> str:
+    table = "\n".join(f"| Region {i} | {1000 + i * 137:,} | +{i}.5% |" for i in range(rows))
+    values = ", ".join(f'{{"r": "Region {i}", "v": {1000 + i * 137}}}' for i in range(12))
     chart = (
-        '```flint\n{"data": {"values": [{"r": "EMEA", "v": 520}, {"r": "NA", "v": 310}]}, '
+        f'```flint\n{{"data": {{"values": [{values}]}}, '
         '"chart_spec": {"chartType": "Bar Chart", "title": "Revenue by region", '
         '"encodings": {"x": {"field": "r"}, "y": {"field": "v"}}}}\n```'
     )
-    content = f"| Region | Revenue |\n|---|---:|\n| EMEA | 520 |\n\n{chart}"
+    return (
+        "## Revenue\n\nRevenue grew **12%** in October.\n\n"
+        f"| Region | Revenue | MoM change |\n|---|---:|---:|\n{table}\n\n{chart}\n\n"
+        "```next_actions\n- Break revenue down by product\n- Compare with September\n```"
+    )
 
-    async def run():
+
+def _card_body(activity):
+    return activity["attachments"][0]["content"]["body"]
+
+
+def test_answer_card_has_a_table_a_chart_image_and_prompts_within_the_size_limit():
+    from app.chat.reply_cards import build_reply_card
+    from services.teams_bot import cards
+
+    card = build_reply_card(_rich_answer())
+    images = cards.chart_images(card)
+    messages = cards.card_messages(
+        card, summary="Revenue", web_link="https://agnes.example.com/chat?session=c1", images=images
+    )
+    activities = [m.activity for m in messages]
+    body = [item for a in activities for item in _card_body(a)]
+    table = next(item for item in body if item["type"] == "Table")
+    assert len(table["rows"]) == cards.TABLE_MAX_ROWS + 1
+    assert [c.get("horizontalCellContentAlignment") for c in table["columns"]] == [None, "Right", "Right"]
+    assert table["rows"][1]["cells"][2]["items"][0]["color"] == "Good"
+    assert any("10 more rows" in item.get("text", "") for item in body)
+    image = next(item for item in body if item["type"] == "Image")
+    assert image["url"].startswith("data:image/png;base64,") and len(image["url"]) <= cards.CHART_IMAGE_MAX_BYTES
+    actions = activities[-1]["attachments"][0]["content"]["actions"]
+    assert actions[0]["data"]["msteams"] == {
+        "type": "messageBack",
+        "text": "Break revenue down by product",
+        "displayText": "Break revenue down by product",
+    }
+    assert actions[-1] == {
+        "type": "Action.OpenUrl",
+        "title": "Open in web chat",
+        "url": "https://agnes.example.com/chat?session=c1",
+    }
+    for activity in activities:
+        total, text = cards.activity_sizes(activity)
+        assert total <= cards.ACTIVITY_MAX_BYTES and text <= cards.ACTIVITY_MAX_UTF16_BYTES
+
+
+def test_a_chart_image_too_large_for_the_card_becomes_a_text_chart():
+    from app.chat.reply_cards import build_reply_card
+    from services.teams_bot import cards
+
+    card = build_reply_card(_rich_answer(rows=2))
+    chart_index = next(i for i, e in enumerate(card.elements) if type(e).__name__ == "Chart")
+    huge = "data:image/png;base64," + "A" * cards.ACTIVITY_MAX_BYTES
+    messages = cards.card_messages(card, summary="Revenue", images={chart_index: huge})
+    body = [item for m in messages for item in _card_body(m.activity)]
+    assert not any(item["type"] == "Image" for item in body)
+    code = next(item for item in body if item["type"] == "CodeBlock")
+    assert "Region 11" in code["codeSnippet"] and code["fallback"]["fontType"] == "Monospace"
+
+
+def test_sink_sends_rich_answers_as_cards_and_plain_answers_as_text(outbox):
+    async def run(content):
         bridge = sink_mod.TeamsSinkBridge(service_url=SERVICE_URL, conversation_id="a:1", chat_id="c1")
         await bridge.send_json({"type": "assistant_message", "content": content})
         await bridge.close()
 
-    asyncio.run(run())
+    asyncio.run(run("MRR fell **6%**."))
+    assert outbox.sent == ["MRR fell **6%**."] and outbox.cards == []
+
+    asyncio.run(run(_rich_answer(rows=2)))
+    assert len(outbox.sent) == 1 and outbox.cards
+    assert outbox.cards[0]["attachments"][0]["contentType"] == "application/vnd.microsoft.card.adaptive"
+
+    outbox.accept_cards = len(outbox.cards)
+    asyncio.run(run(_rich_answer(rows=2)))
+    text = "\n".join(outbox.sent[1:])
+    assert "Region 1" in text and "|---" not in text and "Revenue by region" in text and "chart_spec" not in text
+
+    paragraphs = "\n\n".join(f"Paragraph {i} " + "x" * 900 for i in range(40))
+    del outbox.sent[:]
+    outbox.accept_cards = len(outbox.cards) + 1
+    asyncio.run(run(f"{paragraphs}\n\n{_rich_answer(rows=2)}"))
     text = "\n".join(outbox.sent)
-    assert "EMEA" in text and "520" in text and "|---" not in text
-    assert "Revenue by region" in text and "310" in text and "chart_spec" not in text
+    assert "Paragraph 0 " not in text and "Paragraph 39 " in text and "Region 1" in text
 
 
 def test_sink_keeps_backticks_inside_code_intact(outbox):
@@ -394,6 +472,25 @@ def test_concurrent_first_messages_share_one_teams_session():
 
     asyncio.run(run())
     assert mgr.rows == ["dana@x.com"]
+
+
+def test_a_suggested_question_click_reaches_the_chat_as_its_text(outbox, linked):
+    payload = {
+        "type": "message",
+        "id": "act-9",
+        "channelId": "msteams",
+        "serviceUrl": SERVICE_URL,
+        "conversation": {"id": "a:1", "conversationType": "personal", "tenantId": "t-1"},
+        "from": {"id": "29:1", "aadObjectId": "aad-1", "name": "Dana"},
+        "recipient": {"id": "28:bot"},
+        "text": "Compare with September",
+        "value": {},
+    }
+    activity = events.parse_activity(payload)
+    assert activity is not None
+    mgr = FakeManager()
+    asyncio.run(_dispatch(activity, _app(mgr)))
+    assert mgr.sent == [("sess-1", "Compare with September", {"client_msg_id": "teams:a:1:act-9"})]
 
 
 def test_html_paragraphs_and_breaks_keep_their_boundaries():
