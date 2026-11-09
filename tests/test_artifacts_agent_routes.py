@@ -202,8 +202,10 @@ def test_html_gives_an_editor_the_page_while_source_gives_the_companion(
     assert (source["representation"], source["content"]) == ("source_markdown", "# The companion")
     assert source["html_available"] is True
     page = client.get(url, params={"representation": "html"}, headers=auth_headers).json()
-    assert page["representation"] == "source_html"
-    assert "class=brand" in page["content"]
+    assert (page["representation"], page["content"]) == (
+        "source_html",
+        "<!doctype html><title>Page</title><h1 class=brand>The page</h1>",
+    )
     assert "html_available" not in page
 
 
