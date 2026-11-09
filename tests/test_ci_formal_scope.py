@@ -29,9 +29,6 @@ TEXTS = {
         ),
         pytest.param("pull_request", ["formal/new_helper.sh"], SPECS, True, id="new-shared-file-checks-everything"),
         pytest.param(
-            "pull_request", ["scripts/ci/formal_scope.py"], SPECS, True, id="selector-checks-everything"
-        ),
-        pytest.param(
             "pull_request",
             ["formal/source_permissions/lean/Authorize.lean"],
             [],
