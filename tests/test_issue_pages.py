@@ -7,6 +7,8 @@ button (tests/test_issue_dialog_template.py).
 
 from __future__ import annotations
 
+from tests._page_refusal import closed_guard
+
 
 def _auth_client(seeded_app, token: str):
     client = seeded_app["client"]
@@ -16,14 +18,11 @@ def _auth_client(seeded_app, token: str):
 
 class TestMeIssuesPage:
     def test_redirects_home_when_reporting_unavailable(self, seeded_app, monkeypatch):
-        monkeypatch.setattr("app.web.router.issue_reporting_available", lambda: False)
         client = _auth_client(seeded_app, seeded_app["analyst_token"])
         try:
-            resp = client.get("/me/issues", follow_redirects=False)
+            assert closed_guard(client, "/me/issues") == "issue_reports"
         finally:
             client.cookies.clear()
-        assert resp.status_code == 302, resp.text
-        assert resp.headers["location"] == "/"
 
     def test_requires_sign_in(self, seeded_app):
         client = seeded_app["client"]
@@ -34,14 +33,11 @@ class TestMeIssuesPage:
 
 class TestAdminIssuesPage:
     def test_redirects_home_when_reporting_unavailable(self, seeded_app, monkeypatch):
-        monkeypatch.setattr("app.web.router.issue_reporting_available", lambda: False)
         client = _auth_client(seeded_app, seeded_app["admin_token"])
         try:
-            resp = client.get("/admin/issues", follow_redirects=False)
+            assert closed_guard(client, "/admin/issues") == "issue_reports"
         finally:
             client.cookies.clear()
-        assert resp.status_code == 302, resp.text
-        assert resp.headers["location"] == "/"
 
     def test_refuses_non_admin(self, seeded_app, monkeypatch):
         monkeypatch.setattr("app.web.router.issue_reporting_available", lambda: True)

@@ -45,10 +45,12 @@ class OpsExportSetupBody(BaseModel):
     project_id: str = Field(default="", max_length=64)
     token: str = Field(min_length=1, max_length=512, repr=False)
     interval_hours: int | None = Field(default=None, ge=1, le=168)
+    product_events: bool = False
 
 
 class OpsExportSetupResult(BaseModel):
     enabled_by_provision: bool
+    product_events_enabled_by_provision: bool = False
     job_id: str | None
     status: OpsExportStatus
 

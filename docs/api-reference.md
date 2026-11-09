@@ -6085,7 +6085,7 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/artifacts/{artifact_id}/data/refresh
 - /api/artifacts/{artifact_id}/data/{name}/runs — `POST {filters?, time_range?}` or `POST {params}` (read level): run a verified-metric entry with the caller's own filters, or a sql entry that declares `parameters` with the caller's own values (`artifact_reader_parameters` switch, else `404 feature_disabled`; `params` typed as declared, a date `"YYYY-MM-DD"`, `"today"` or `{"days_ago": N}`; `422 invalid_parameter_value` / `parameter_out_of_range` / `parameter_not_allowed` / `unexpected_parameter`, `422 filters_not_allowed`, `422 params_not_allowed`; the result is `unverified` `sql_entry` and echoes the resolved values as `filters.params`; CLI `--param`, MCP `artifact_query(params)`). `filters` is `{dimension: value | [values]}` with typed values (string, number, boolean, `{"date": "YYYY-MM-DD"}`; one type per key, no null, no repeated value, at most 8 keys / 100 values per key / 4 KiB) and `time_range` is `{from, to}` (UTC, half-open) or `{last_days}` within the entry's own range. The entry must opt in (`reader_filters`, `reader_time_range`) and the approved contract and the metric owner's live policy must allow each filter (`403 filter_not_allowed`, `403 time_range_not_allowed`, `422 time_range_outside_entry`, `422 invalid_filters`, `422 not_filterable`). Reader filters intersect the entry's own filters; an empty intersection returns zero rows. `200` with the result when an identical run is cached (or `viewer` mode, which runs inline), `202 {run_key, status: running, result_url}` when queued (`shared`, an `artifacts-filtered-run` job) or already in flight. Reserved against `artifacts.limits.max_filtered_runs_per_hour`, `max_filtered_runs_per_identity_per_hour` and the daily refresh cap before it is enqueued (`429 filtered_runs_quota_exhausted` / `refresh_quota_exhausted`, `429 filtered_cache_full`); a failed run is charged, a cache hit or a waiter is not. Audited `artifact.data.filtered_run`. CLI `agnes artifact query --filter/--from/--to/--param`, MCP `artifact_query(filters, time_range, params)`.
 - /api/artifacts/{artifact_id}/data/{name}/runs/{run_key} — `GET` (read level): `202` while the run is in flight, `200 {run_key, status: ready|failed, columns, rows, row_count, truncated, computed_at, expires_at, result_id, filters, error, verification, verification_detail?}`. Only the principal that started the run can read it; an expired run is `404 run_not_found`. Every serve re-checks the approval, the live policy and the identity's table grants; a shared result is `verified` with evidence bound to its effective filters, a `viewer` result stays `unverified` (`viewer_mode`).
-- /api/artifacts/{artifact_id}/content — `GET [?version=N&representation=agent|source&offset=&limit=]` (read level): one version's text, paged — Ask Agnes in Artifacts phase 1's read surface. `representation=agent` (default) is the author's own Markdown when there is one, else a Markdown/plain-text conversion — never raw markup to execute; `source` is the retained source verbatim and needs at least Editor (`manage`) access (`403 insufficient_level` otherwise), same bar as the export/source routes. Returns `{artifact_id, title, share_id, url, version, representation, sha256, total_chars, offset, truncated, next_offset, content}` — `title` is the author-written title (untrusted text, the MCP/CLI notice says so) and `url` the reader-host link (`null` without a configured `artifacts.host`), so an agent can cite the document as `[title](url)` instead of the id it was handed (#2983); `limit` default 40000, max 200000. `content` is RAW here (REST callers are programs); `next_offset` is where the next page starts on the original text, `null` on the last page — page with it, never with `offset + len(content)`, because the model-facing surfaces (MCP `artifact_read`, CLI `agnes artifact read` by default) hand the same page over fenced as untrusted content (`<<<UNTRUSTED_ARTIFACT_CONTENT <nonce>>>>` … `<<<END_UNTRUSTED_ARTIFACT_CONTENT <nonce>>>>`, `src/artifacts/agent_access.py::fence_untrusted`) with `untrusted: true` and a `notice`; `sha256`/`total_chars` always describe the original text. Charges the per-artifact-per-client hourly export counter under the caller's id — one unit per (version, representation) per UTC hour, whatever the `offset`, and only once the version is known to exist (a `404` spends nothing). `version` omitted pins the head once; the returned `version` names the version the text came from. `{artifact_id}` may be the internal id or the share id. Besides a grant, a signed-in person may read a `public` artifact they hold the link to, as on the reader host — only when addressed by its CURRENT share id (the internal id opens only what a grant opens, so "Rotate link" cuts link-holders off here too), never while `artifacts.external_access` is `deny`, never a password-protected link, never for an agent or shared-session credential (`app/artifacts/access.py::agent_read_level`).
+- /api/artifacts/{artifact_id}/content — `GET [?version=N&representation=agent|source|html&offset=&limit=]` (read level): one version's text, paged — Ask Agnes in Artifacts phase 1's read surface. `representation=agent` (default) is the author's own Markdown when there is one, else a Markdown/plain-text conversion — never raw markup to execute; `source` is the retained source verbatim and needs at least Editor (`manage`) access (`403 insufficient_level` otherwise), same bar as the export/source routes; `html` is the stored page of a version published as HTML, same access, answered as `representation: source_html`, `409 not_an_html_version` on any other version and `404` while `artifact_knowledge_spaces` or `artifact_space_reader` is off. `html_available: true` marks a result the page could have been read instead of. Returns `{artifact_id, title, share_id, url, version, representation, sha256, total_chars, offset, truncated, next_offset, content}` — `title` is the author-written title (untrusted text, the MCP/CLI notice says so) and `url` the reader-host link (`null` without a configured `artifacts.host`), so an agent can cite the document as `[title](url)` instead of the id it was handed (#2983); `limit` default 40000, max 200000. `content` is RAW here (REST callers are programs); `next_offset` is where the next page starts on the original text, `null` on the last page — page with it, never with `offset + len(content)`, because the model-facing surfaces (MCP `artifact_read`, CLI `agnes artifact read` by default) hand the same page over fenced as untrusted content (`<<<UNTRUSTED_ARTIFACT_CONTENT <nonce>>>>` … `<<<END_UNTRUSTED_ARTIFACT_CONTENT <nonce>>>>`, `src/artifacts/agent_access.py::fence_untrusted`) with `untrusted: true` and a `notice`; `sha256`/`total_chars` always describe the original text. Charges the per-artifact-per-client hourly export counter under the caller's id — one unit per (version, representation) per UTC hour, whatever the `offset`, and only once the version is known to exist (a `404` spends nothing). `version` omitted pins the head once; the returned `version` names the version the text came from. `{artifact_id}` may be the internal id or the share id. Besides a grant, a signed-in person may read a `public` artifact they hold the link to, as on the reader host — only when addressed by its CURRENT share id (the internal id opens only what a grant opens, so "Rotate link" cuts link-holders off here too), never while `artifacts.external_access` is `deny`, never a password-protected link, never for an agent or shared-session credential (`app/artifacts/access.py::agent_read_level`).
 - /api/artifacts/{artifact_id}/data/{name} — `GET` (read level, or a signed-in person holding a public link, same id-or-share-id rule as `.../content`; such a link-only caller gets data exactly when the reader host would honour their data token — its `reader_level` and the backing account's audience, `403 audience_exceeded`): one published query's current result, as the CALLER would see it — the per-query counterpart of `.../data`. `data_mode == "none"` is `409 data_disabled`; an unknown query `name` is `404 no_such_query`. A `shared` artifact answers only while its backing account's audience still covers the current sharing (`409 audience_exceeded`). A `viewer`-mode query refuses with `409` while the security check holds the version's data (`src/artifacts/code_review.py::hold_error`); otherwise a caller's FIRST read computes their own rows on the spot (as a manual refresh would), subject to the artifact's refresh cadence and daily refresh cap (`409` once the cap is exhausted) — it never answers 404 just for being uncached. `404 no_snapshot` is a known query with genuinely no result after that. Returns `{artifact_id, title, share_id, url, name, mode, columns, rows, row_count, truncated, refreshed_at, description, error, stale_seconds?}` — `title`/`url` as on `.../content` — (the MCP tool adds `untrusted: true` and a `notice`: description, column names and every cell are author-controlled data; the CLI prints that notice on stderr) — `error` carries a failed or entitlement-denied query's message (still `200`, rows emptied), so that state never reads as "ran and found nothing".
 - /api/artifacts/{artifact_id}/code-review — `GET [?version=N]` (manage): the security check `viewer`-mode data waits for, for one version (head by default): `{version, state: pending|approved|flagged|needs_admin|error|null, data_released, findings: [{severity, where, trace, why, source: scan|llm}], reviewer (model id, `scan`, or `admin:<id>`), note, policy, requested_at, reviewed_at, automatic (a model is configured and the check is on), author: {user_id, approved, group}}`. `404` for a version that is not live. CLI `agnes artifact code-review`, MCP `artifact_code_review`.
 - /api/artifacts/{artifact_id}/code-review/rerun — `POST {version?}` (manage): a fresh check. An Editor may re-run only a failed (`error`), never-run or stuck (`pending` > 15 min) check — `403 code_review_rerun_forbidden` otherwise, `409 code_review_in_progress` while one runs; an admin may re-run any state. Audited `artifact.code_review.rerun`. CLI `agnes artifact code-review --rerun`, MCP `artifact_code_review(rerun=True)`.
@@ -8086,8 +8086,11 @@ recomputes the whole graph, an operator decision no analyst query needs.
 returns its report: `{"status": "ran", "kinds": [{"kind", "status", "created", "updated",
 "unchanged", "deleted", "errors", "below_floor"}], "orphans_deleted": n}`. A kind's `status`
 is `ok`, `partial`, `skipped`, `error` (the source could not be read, nothing deleted) or
-`stopped_large_delete` (with `would_delete` and `anchors`, nothing changed). Body, optional:
-`{"kind": "table"|"metric"|"artifact"|"skill"|"memory", "allow_large_delete": false}`; `allow_large_delete`
+`stopped_large_delete` (with `would_delete` and `anchors`, nothing changed), or `list_refused` for
+`organisation` while the Entity List table is internal or carries an access policy (every organisation
+is removed, past the usual share). `skill` and `memory` also report `ambiguous`, the names that matched
+two or more list rows and were linked to neither. Body, optional:
+`{"kind": "table"|"metric"|"artifact"|"organisation"|"skill"|"memory", "allow_large_delete": false}`; `allow_large_delete`
 needs `kind`. `403 sandbox_credential_not_allowed` for a chat or MCP connector token, `409
 record_route_off`, `409 record_reconcile_in_progress`, `501` on DuckDB. CLI: `agnes admin
 graph records reconcile [--kind ...] [--allow-large-delete]`; deliberately not MCP-exposed.
@@ -8096,14 +8099,36 @@ graph records reconcile [--kind ...] [--allow-large-delete]`; deliberately not M
 
 `POST /api/admin/graph/records/remove` (admin) removes every Source Record of one kind and its
 hidden collection, so an admin's graph reads return to the fast path after
-`graph.record_skills_memory` is turned off. Body: `{"kind": "skill"|"memory"}`. Returns `{"kind",
-"anchors_removed": n, "collection_removed": bool, "orphans_deleted": n}`. A second run changes
-nothing. `403 sandbox_credential_not_allowed` for a chat or MCP connector token, `409
+`graph.record_skills_memory` or `graph.record_organisations` is turned off. Body:
+`{"kind": "skill"|"memory"|"organisation"}`. Returns `{"kind",
+"anchors_removed": n, "collection_removed": bool, "orphans_deleted": n, "orphan_sweep_skipped": bool}`.
+`orphan_sweep_skipped` is true when another sweep held the lock, so no empty graph entries were cleared
+and `orphans_deleted` says nothing about them; a later sweep clears them. A second run changes
+nothing and doesn't sweep. `403 sandbox_credential_not_allowed` for a chat or MCP connector token, `409
 record_switch_on` while the switch is on, `409 record_reconcile_in_progress`, `422` for any other
 kind, `501` on DuckDB. CLI: `agnes admin graph records remove --kind skill`; deliberately not
 MCP-exposed.
 
 - /api/admin/graph/records/remove
+
+`GET /api/admin/graph/organisations/review` (admin) shows what the Entity List could not settle, and
+writes nothing. Returns `{"enabled", "table", "refusal", "rows", "names_too_short", "ambiguous": [...],
+"names_seen": [...], "proposed_merges": [{"canonical_id", "merged_id"}], "truncated": bool}`. It answers for
+the caller: `403 organisation_list_not_readable` without read access to the list table, and only the names and
+mentioning skills and memory items the caller may read are shown. `truncated` says a list was cut at `limit`.
+`refusal` is `not_configured`,
+`not_registered`, `internal_table` or `access_policy_attached`, and nothing is linked while it is set.
+`ambiguous` lists names matching two or more rows (`name`, `row_ids`, and the skills and memory items that
+mention it as `mentioned_by`), and organisations from other evidence matching several rows (`node_id`,
+`names`, `row_ids`). `names_seen` lists organisations from other evidence that match no row. Each entry of
+`proposed_merges` matches exactly one row and is ready for `POST /api/admin/graph/merges/apply`. Query:
+`limit` (1–1000, default 200). `409 organisation_list_unreadable` when the list table can't be read, `501`
+on DuckDB. CLI: `agnes admin graph organisations review [--limit N] [--plan-out FILE] [--json]`, where
+`--plan-out` writes `proposed_merges` as a plan for `agnes admin graph merge --plan`, each entry marked
+`"disjoint": true` with `"allow_disjoint": false` for the admin to set after review; deliberately not
+MCP-exposed.
+
+- /api/admin/graph/organisations/review
 
 `POST /api/admin/graph/alias-provenance/rebuild` (admin) records which
 document each existing alias came from (`node_alias_file_sources`), for
@@ -8124,8 +8149,9 @@ alias-provenance rebuild [--corpus-id ...] [--dry-run]`; not MCP-exposed.
 - /api/admin/graph/alias-provenance/rebuild
 
 **Merging duplicate Nodes.** These routes need the `graph_merge_tools` switch
-(404 while it is off) and admin rights, and are CLI-reachable but not
-MCP-exposed: a person reviews the plan first, and a wrong merge can join evidence
+(404 while it is off) and a full-surface admin credential: `403` for a `surface=stack` PAT, the
+`agnes login` default, with the fix in the message, and `403 sandbox_credential_not_allowed` for a
+chat or MCP connector token. They are CLI-reachable but not MCP-exposed: a person reviews the plan first, and a wrong merge can join evidence
 from different permission groups.
 
 `POST /api/admin/graph/merges/apply` applies up to 100 merges, each in its own
@@ -8146,7 +8172,8 @@ If the two give different values for an Attribute the merge is refused
 value then leaves the graph, is counted in `claim_attr_values_dropped` and comes
 back on undo. Other refusals: `disjoint_evidence`,
 `corrections_differ`, `edge_corrections_differ`, `claim_attrs_conflict`, `type_mismatch`,
-`node_not_found`, `same_node`, `would_lose_all_evidence`. `409` while a
+`node_not_found`, `same_node`, `would_lose_all_evidence`, and `listed_organisation` when `merged_id`
+is a row of the Entity List, because each row stays its own Organisation. `409` while a
 facts-extraction pass or submitted batch is in flight; a dry run reports that
 in `extraction_in_flight` and still returns its counts. A real run checks again
 before each merge: extraction starting mid-run stops it at the next merge, the
@@ -8161,8 +8188,8 @@ graph merge --plan <file> [--dry-run]`. Build the plan with
 - /api/admin/graph/merges/apply
 
 `GET /api/admin/graph/merges?limit=&cursor=` lists past merges and separations,
-newest first: `{"data": [...], "has_more", "next_cursor"}`. Audit:
-`graph.merge.list`. CLI: `agnes admin graph merges`.
+newest first: `{"data": [...], "has_more", "next_cursor"}`. Each entry names the aliases it moved,
+whatever collection they came from. Audit: `graph.merge.list`. CLI: `agnes admin graph merges`.
 
 - /api/admin/graph/merges
 

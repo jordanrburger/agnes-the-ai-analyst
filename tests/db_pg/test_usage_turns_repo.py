@@ -16,7 +16,7 @@ double-count a user's tokens.
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 
 import pytest
 import sqlalchemy as sa
@@ -656,6 +656,7 @@ def test_the_haiku_long_prompt_tier_lands_only_on_a_call_that_crossed_it(repo, p
     usage = UsagePgRepository(pg_engine_with_schema)
     monkeypatch.setattr(usage_stats, "usage_repo", lambda: usage)
     now = datetime.now(UTC) - timedelta(minutes=5)
+    monkeypatch.setattr(usage_stats, "period_start", lambda _days: datetime.combine(now.date(), time.min, tzinfo=UTC))
     model = "claude-haiku-5-5"
 
     def session(

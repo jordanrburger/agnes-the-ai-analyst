@@ -86,7 +86,7 @@ async def send_ephemeral(
     response_url is limited to ~30 min / 5 posts — single-shot use only.
     No bot token needed: the URL itself authorizes the post.
     """
-    payload: dict = {"response_type": "ephemeral", "text": text}
+    payload: dict = {"response_type": "ephemeral", "replace_original": False, "text": text}
     if blocks is not None:
         payload["blocks"] = blocks
     async with httpx.AsyncClient(timeout=10) as client:

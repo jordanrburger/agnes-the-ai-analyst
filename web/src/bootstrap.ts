@@ -236,7 +236,6 @@ export const BootstrapSchema = z.object({
   review_counts: z.boolean().optional(),
   telemetry_health: z.boolean().optional(),
   issue_triage: z.boolean().optional(),
-  feature_off: FeatureOffSchema.optional(),
   error: PageErrorSchema.optional(),
   web_journey_metrics: z.boolean().optional(),
   switches: z
@@ -258,6 +257,7 @@ export const BootstrapSchema = z.object({
       inline_agent_output: z.boolean().optional(),
       agent_first_prompts: z.boolean().optional(),
       simple_agents_list: z.boolean().optional(),
+      compact_agent_panel: z.boolean().optional(),
       mcp_display_names: z.boolean().optional(),
     })
     .optional(),
@@ -275,7 +275,6 @@ export const BootstrapSchema = z.object({
       auto_noted: z.array(z.object({ id: z.string(), content: z.string() })),
     })
     .optional(),
-  client_navigation: z.boolean().optional(),
   not_found: z.boolean().optional(),
   nav: NavSchema.optional(),
 })

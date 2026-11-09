@@ -307,6 +307,11 @@ class ArtifactPagesService:
             ),
             **asset_fields(parent, content),
         }
+        if representation == "source_markdown" and row.get("source_type") == "html" and row.get("source_key"):
+            from src.artifacts.spaces import reader_enabled
+
+            if reader_enabled():
+                link_fields["html_available"] = True
         return {
             **link_fields,
             "artifact_id": artifact_id,

@@ -21,7 +21,7 @@ const MARK_STYLE: Record<EditMark['kind'], string> = {
   move: 'background:var(--ds-surface-sunken)',
 }
 
-const FOCUS_STYLE = 'outline:2px solid var(--ds-primary);outline-offset:2px'
+const FOCUS_STYLE = 'outline:var(--ds-focus-outline);outline-offset:2px'
 
 function placeWidget(place: EditPlace): HTMLElement {
   const line = document.createElement('div')

@@ -14705,7 +14705,7 @@ def register_foundation_tools(
     async def artifact_read(
         artifact_id: str,
         version: int | None = None,
-        representation: Literal["agent", "source"] = "agent",
+        representation: Literal["agent", "source", "html"] = "agent",
         offset: int = 0,
         limit: int = 40000,
     ) -> dict:
@@ -14727,7 +14727,14 @@ def register_foundation_tools(
             representation: ``"agent"`` (default) — the author's own
                              Markdown, or a Markdown/plain-text conversion.
                              ``"source"`` — the retained source verbatim;
-                             needs at least Editor access.
+                             needs at least Editor access. For a page
+                             published with a Markdown companion this is the
+                             companion, and ``html_available`` is true.
+                             ``"html"`` — the stored page of a version
+                             published as HTML; needs at least Editor access.
+                             To change the page, read it here, read the
+                             companion at the same ``version``, and publish
+                             both with ``artifact_update``.
             offset:         Character offset to resume from — ``0`` for the
                              start, the previous page's ``next_offset`` to
                              continue.
@@ -14735,7 +14742,8 @@ def register_foundation_tools(
 
         Returns ``{"artifact_id", "title", "share_id", "url", "version",
         "representation", "sha256", "total_chars", "offset", "truncated",
-        "next_offset", "content", "untrusted", "notice"}``, plus ``links``
+        "next_offset", "content", "untrusted", "notice"}``, plus
+        ``html_available`` when the HTML page can be read instead, ``links``
         (``[{target, resolved_page_id, url, status}]``) when the text links to
         other pages, or ``links_omitted: "too_large"`` when the text is over
         ``artifacts.limits.max_link_rewrite_bytes``. Cite the

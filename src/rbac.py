@@ -114,7 +114,8 @@ def table_not_in_stack_message(
             f"Run `agnes stack add data_package {addable[0]['id']}`, then `agnes catalog --refresh`."
         )
     return (
-        f"Table '{table_id}' is not in your stack. Ask an admin to add it "
+        f"Table '{table_id}' is not in your stack, or does not exist. Run `agnes catalog` "
+        f"to see the tables you can query. If you need this one, ask an admin to add it "
         f"to a Data Package you have access to (Required or in your stack), "
         f"then run `agnes pull` to refresh."
     )

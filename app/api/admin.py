@@ -1809,9 +1809,34 @@ def _validate_backup_section(sections: dict[str, dict[str, Any]]) -> None:
         )
 
 
+def _validate_organisation_list(graph: dict[str, Any]) -> None:
+    from src.organisation_list import list_table_refusal
+    from src.repositories import table_registry_repo
+
+    table = str(graph.get("organisation_list_table") or "").strip()
+    if not table:
+        return
+    refusal = list_table_refusal(table, table_registry_repo().get(table))
+    if refusal is not None:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": f"organisation_list_{refusal}",
+                "field": "graph.organisation_list_table",
+                "message": (
+                    "The Entity List must be a registered table that is not internal and carries no access policy, "
+                    "because every reader of the list table sees every Organisation on it."
+                ),
+            },
+        )
+
+
 def _validate_graph_section(sections: dict[str, dict[str, Any]]) -> None:
     graph = sections.get("graph")
-    if not isinstance(graph, dict) or graph.get("library_read_timeout_s") is None:
+    if not isinstance(graph, dict):
+        return
+    _validate_organisation_list(graph)
+    if graph.get("library_read_timeout_s") is None:
         return
     try:
         check_library_read_timeout_s(graph["library_read_timeout_s"])
@@ -3460,7 +3485,7 @@ def _validate_ops_export_section(sections: dict[str, dict[str, Any]]) -> None:
             status_code=422,
             detail=f"unknown ops_export key(s): {', '.join(unknown)}. Editable: {', '.join(ops_settings.EDITABLE_KEYS)}",
         )
-    for key in ("enabled", "include_recent"):
+    for key in ("enabled", "include_recent", "include_product_events"):
         if patch.get(key) is not None and not isinstance(patch[key], bool):
             raise HTTPException(status_code=422, detail=f"ops_export.{key} must be a boolean")
     for key in ops_settings.LOCKED_KEYS:
@@ -6363,6 +6388,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "proposals, memory items and checks) go along with the aggregates; off sends aggregates only."
             ),
         },
+        "include_product_events": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Off by default. On sends the queued product events, with hashed person ids unless "
+                "product_events.include_person is off, to the table agnes_event, while product_events is on "
+                "and has no receiver endpoint."
+            ),
+        },
     },
     "knowledge_repository": {
         "enabled": {
@@ -8250,7 +8284,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "enabled": {
             "kind": "bool",
             "default": False,
-            "hint": "Microsoft Teams bot (being built): shows the Teams card for the app password and messaging endpoint. The bot answers only with a link for linking a Teams account; it does not chat yet.",
+            "hint": "Microsoft Teams bot: shows the Teams card for the app password and messaging endpoint. People chat with the bot in a 1:1 Teams chat once they have linked their Teams account.",
         },
         "app_id": {
             "kind": "string",
@@ -8476,6 +8510,34 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "makes loses its fast path, which can pass the time limit on a large graph; turning it off does not "
                 "undo that until `agnes admin graph records remove` has run for skill and for memory."
             ),
+        },
+        "record_organisations": {
+            "kind": "bool",
+            "default": _flag_default("graph", "record_organisations", False),
+            "hint": (
+                "The sweep also writes one Organisation per row of the Entity List named below, keyed by the row's "
+                "id, and links each skill or organisational memory item that names exactly one row. Needs "
+                "graph.record_route and graph.source_anchors on too. OFF: the sweep skips the list and what it wrote "
+                "is hidden from everyone."
+            ),
+        },
+        "organisation_list_table": {
+            "kind": "str",
+            "default": "",
+            "hint": (
+                "The registered table whose rows are the Organisations the graph knows. Refused while the table "
+                "carries an access policy or is internal. Only the id and name columns are read."
+            ),
+        },
+        "organisation_list_id_column": {
+            "kind": "str",
+            "default": "id",
+            "hint": "The Entity List column that identifies a row. Two rows with the same name stay apart by it.",
+        },
+        "organisation_list_name_column": {
+            "kind": "str",
+            "default": "name",
+            "hint": "The Entity List column holding the Organisation's name, the only text that enters the graph.",
         },
         "library_read_timeout_s": {
             "kind": "int",
@@ -9798,6 +9860,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Runs tab. OFF by default. Takes effect on the next page load."
             ),
         },
+        "compact_agent_panel": {
+            "kind": "bool",
+            "default": _flag_default("features", "compact_agent_panel", False),
+            "hint": (
+                "Compact agent panel: a narrow, hideable column of small collapsible cards beside the agent's chat; "
+                "settings save as you leave the field, with Undo. OFF by default. Takes effect on the next page load."
+            ),
+        },
         "simple_agents_list": {
             "kind": "bool",
             "default": _flag_default("features", "simple_agents_list", False),
@@ -10210,6 +10280,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "lasts. OFF by default. Takes effect on the next request."
             ),
         },
+        "agent_git_github_app": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_git_github_app", False),
+            "hint": (
+                "An agent's git credential can be a GitHub App: the owner stores the App's private key with its "
+                "App ID and installation ID, and the git broker mints a one-hour token per request, limited to "
+                "one repository and contents: write. OFF by default. Read on every call."
+            ),
+        },
         "scout_runtime": {
             "kind": "bool",
             "default": _flag_default("features", "scout_runtime", False),
@@ -10551,15 +10630,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Agents and the connect link move behind a \u2026 menu, the setup "
                 "progress collapses to its ring. Below 1024px the rail's "
                 "mobile behaviour applies either way."
-            ),
-        },
-        "client_navigation": {
-            "kind": "bool",
-            "default": _flag_default("instance", "client_navigation", False),
-            "hint": (
-                "On by default. On: the React app draws the app rail and the admin navigation "
-                "instead of the server. Off: the server draws them, as before. Rollout switch for "
-                "client-side navigation."
             ),
         },
         # Named browse destinations — Marketplace, Data Packages, Memory and
@@ -12686,6 +12756,9 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
         "it is ignored; BigQuery enforcement is set on each BigQuery source connection and, per table, "
         "in the table's settings. Send null to remove a leftover value."
     ),
+    ("instance", "client_navigation"): (
+        "it is ignored; every instance uses client-side navigation. Send null to remove a leftover value."
+    ),
 }
 
 
@@ -12835,6 +12908,7 @@ def _model_id_warnings(sections: dict[str, dict[str, Any]]) -> list[str]:
 
 
 def _source_anchor_warnings(sections: dict[str, dict[str, Any]]) -> list[str]:
+    from app.instance_config import get_value
     from app.switches import switch_value
     from src.sharepoint_access import read_model
     from src.source_anchors import DOCUMENT_MODE_REFUSAL
@@ -12853,6 +12927,14 @@ def _source_anchor_warnings(sections: dict[str, dict[str, Any]]) -> list[str]:
         warnings.append("graph.record_route: the sweep does nothing until graph.source_anchors is on too.")
     if patch.get("record_skills_memory") and not patch.get("record_route", switch_value("graph_record_route")):
         warnings.append("graph.record_skills_memory: nothing is written until graph.record_route is on too.")
+    if patch.get("record_organisations") and not patch.get("record_route", switch_value("graph_record_route")):
+        warnings.append("graph.record_organisations: nothing is written until graph.record_route is on too.")
+    if patch.get("record_organisations") and not patch.get(
+        "organisation_list_table", get_value("graph", "organisation_list_table", default="")
+    ):
+        warnings.append(
+            "graph.record_organisations: nothing is written until graph.organisation_list_table names a table."
+        )
     return warnings
 
 

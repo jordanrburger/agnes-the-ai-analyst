@@ -3553,7 +3553,7 @@ html[data-ui-layout='rail'] .container .sidenav-page {
 }
 
 .settings :is(a, summary):focus-visible {
-  outline: 2px solid var(--ds-primary);
+  outline: var(--ds-focus-outline);
   outline-offset: 2px;
 }
 .settings button:focus-visible {
@@ -3911,6 +3911,27 @@ p.connection__result {
   margin-top: 0;
 }
 
+.pattern-section[data-density='compact'] .pattern-section__header {
+  min-height: 0;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 0;
+}
+
+.pattern-section[data-density='compact'] .pattern-section__body {
+  padding: var(--space-1) var(--space-3) var(--space-3);
+}
+
+.pattern-section__body .activity-feed__period-head {
+  position: static;
+  padding: var(--space-2) 0 var(--space-1);
+  background: transparent;
+  line-height: 1.5;
+}
+
+.pattern-section__body .activity-feed__period:first-child .activity-feed__period-head {
+  padding-top: 0;
+}
+
 .detail-page__open-body :where(ul, ol):not([class]) {
   margin-block: 0;
   padding-left: 1.25em;
@@ -4127,7 +4148,7 @@ p.connection__result {
 }
 
 .fact-strip__hinted:focus-visible {
-  outline: 2px solid var(--ds-primary);
+  outline: var(--ds-focus-outline);
   outline-offset: 2px;
   border-radius: 2px;
 }
@@ -4307,7 +4328,7 @@ a.prompt-list__item:hover {
 }
 
 a.prompt-list__item:focus-visible {
-  outline: 2px solid var(--ds-primary);
+  outline: var(--ds-focus-outline);
   outline-offset: 0;
 }
 
@@ -4658,7 +4679,7 @@ button.resource-chip:active {
 }
 
 .pattern-code__pre:focus-visible {
-  outline: 2px solid var(--ds-primary);
+  outline: var(--ds-focus-outline);
   outline-offset: 2px;
 }
 

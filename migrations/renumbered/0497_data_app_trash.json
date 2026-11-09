@@ -11,7 +11,8 @@
     "0505_connection_access_requests",
     "0506_chat_feedback_reasons",
     "0507_teams_identities",
-    "0508_mcp_sources_display_name"
+    "0508_mcp_sources_display_name",
+    "0509_chat_turn_outputs"
   ],
-  "stamp": "0509_data_app_trash"
+  "stamp": "0510_data_app_trash"
 }

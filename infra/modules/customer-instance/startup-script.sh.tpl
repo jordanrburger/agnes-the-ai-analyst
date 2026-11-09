@@ -88,6 +88,11 @@ if [ -f /opt/agnes/runtime-control/chat-runtime-host.json ]; then
     exec systemctl start agnes-chat-runtime-boot.service
 fi
 
+exec 9>/var/lock/agnes-auto-upgrade.lock
+if ! flock -w 1800 9; then
+    echo "WARN: an auto-upgrade tick still holds /var/lock/agnes-auto-upgrade.lock after 30 minutes; booting without waiting for it"
+fi
+
 # --- 0a. VM-derived sizing: container memory ceilings + Postgres tuning ---
 # Terraform's app_mem_limit / scheduler_mem_limit / extraction_worker_mem_limit
 # accept "auto" (the default) to defer sizing to the box this script actually
@@ -912,6 +917,7 @@ else
     # sidecar, and the app's own gate refuses the ChatManager with the fix in
     # the log line rather than serving sessions that silently cannot egress.
     agnes_chat_egress_allowlist_active() { false; }
+    agnes_chat_docker_network() { echo agnes-apps; }
     echo "WARNING: $APP_DIR/scripts/ops/agnes-compose-file.sh missing from this image (AGNES_TAG predates the shared resolver?) — Cloud Logging overlay disabled" >&2
 fi
 
@@ -2545,6 +2551,11 @@ fi
     || echo "WARN: kai-sandbox metadata hardening helper failed; sandboxes may reach the cloud metadata server until the next auto-upgrade tick" >&2
 # --- kai-sandbox-metadata-hardening end ---
 %{ endif ~}
+CHAT_SANDBOX_NETWORK="$(agnes_chat_docker_network "$DATA_MNT/state")" || CHAT_SANDBOX_NETWORK=agnes-apps
+for sandbox_network in agnes-apps $([ "$CHAT_SANDBOX_NETWORK" = agnes-apps ] || printf '%s' "$CHAT_SANDBOX_NETWORK"); do
+    "$APP_DIR/scripts/ops/agnes-metadata-harden.sh" "$sandbox_network" "chat sandbox" \
+        || echo "WARN: chat-sandbox metadata hardening helper failed for $sandbox_network; sandboxes may reach the cloud metadata server until the next auto-upgrade tick" >&2
+done
 %{ if kai_agent_enabled ~}
 # Now the engine, tolerantly: the base stack (incl. Caddy/TLS) is up, and the
 # sections below (auto-upgrade cron, watchdog) must install regardless of the

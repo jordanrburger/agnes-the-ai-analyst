@@ -37,6 +37,7 @@ PER_INSTANCE_PATHS = (
     "ai.base_url",
     "wallet.discovery_url",
     "mcp.oauth_redirect_uri_allowlist",
+    "product_events.instance_slug",
     "instance.privacy_policy_url",
     "instance.favicon",
 )

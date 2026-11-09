@@ -152,10 +152,10 @@ class AccessTokenRepository:
                     agent_id=agent_id,
                     surface=surface,
                 )
-                self.conn.execute("COMMIT")
             except Exception:
                 self.conn.execute("ROLLBACK")
                 raise
+            self.conn.execute("COMMIT")
         return len(replaced)
 
     def mark_used(self, token_id: str, ip: str | None = None) -> None:

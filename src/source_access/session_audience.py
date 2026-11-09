@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 SHARED_ORIGIN = "shared"
 
 REPOSITORY_FULL_ORIGINS: frozenset[str] = frozenset({"session", "user_pat", "schedule"})
-REPOSITORY_ORIGINS: frozenset[str] = REPOSITORY_FULL_ORIGINS | {"slack_dm"}
+REPOSITORY_ORIGINS: frozenset[str] = REPOSITORY_FULL_ORIGINS | {"slack_dm", "teams_dm"}
 AGENT_TO_AGENT_ORIGINS: frozenset[str] = frozenset({"cos_thread", "cos_helper", AGENT_EXCHANGE_ORIGIN})
 REPOSITORY_HINT = (
     "Your Personal Knowledge Repository is read only in a conversation that is yours alone, with no agent "

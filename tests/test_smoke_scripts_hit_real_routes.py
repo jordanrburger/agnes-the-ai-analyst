@@ -156,8 +156,11 @@ def _leaf_routes(app) -> list[Route]:
 
 
 def _serves(app, verb: str, path: str) -> bool:
+    from app.web.spa import match_spa_route
+
     scope = {"type": "http", "method": verb, "path": path, "root_path": "", "headers": []}
-    return any(route.matches(scope)[0] is Match.FULL for route in _leaf_routes(app))
+    listed_page = verb == "GET" and match_spa_route(path) is not None
+    return listed_page or any(route.matches(scope)[0] is Match.FULL for route in _leaf_routes(app))
 
 
 def _did_you_mean(app, verb: str, path: str) -> str:

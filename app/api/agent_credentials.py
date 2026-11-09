@@ -42,11 +42,14 @@ from app.auth.access import require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
 from app.auth.human_witnessed import deny_non_human
 from app.secrets_vault import VaultKeyNotConfiguredError
+from src import github_app
 from src.agent_credentials import (
     BINDING_KINDS,
     BINDING_MCP_SOURCE,
     GIT_CREDENTIAL_HOSTS,
+    GITHUB_APP_CONFIG_KEY,
     validate_allowed_repos,
+    validate_github_app,
 )
 from src.audit_helpers import log_safe
 from src.repositories import agent_credentials_repo, mcp_sources_repo
@@ -129,7 +132,7 @@ def _validate_mcp_source(agent: dict[str, Any], ref: str, config: dict[str, Any]
     return {}
 
 
-def _validate_git(ref: str, config: dict[str, Any] | None) -> dict[str, Any]:
+def _validate_git(ref: str, config: dict[str, Any] | None, value: str) -> dict[str, Any]:
     if ref not in GIT_CREDENTIAL_HOSTS:
         raise _err(
             422,
@@ -137,14 +140,69 @@ def _validate_git(ref: str, config: dict[str, Any] | None) -> dict[str, Any]:
             f"Unknown git host {ref!r}; supported: {', '.join(sorted(GIT_CREDENTIAL_HOSTS))}",
         )
     config = config or {}
-    extra = set(config) - {"allowed_repos"}
+    extra = set(config) - {"allowed_repos", GITHUB_APP_CONFIG_KEY}
     if extra:
         raise _err(422, "invalid_config", f"Unknown config keys: {', '.join(sorted(extra))}")
     try:
         repos = validate_allowed_repos(config.get("allowed_repos"))
     except ValueError as exc:
         raise _err(422, "invalid_config", str(exc)) from exc
-    return {"allowed_repos": repos}
+    if GITHUB_APP_CONFIG_KEY not in config:
+        return {"allowed_repos": repos}
+    from app.switches import switch_value
+
+    if not switch_value("agent_git_github_app"):
+        raise _err(
+            409,
+            "github_app_credentials_disabled",
+            "GitHub App credentials are not enabled on this instance (features.agent_git_github_app)",
+        )
+    try:
+        app = validate_github_app(config[GITHUB_APP_CONFIG_KEY], value)
+    except ValueError as exc:
+        raise _err(422, "invalid_config", str(exc)) from exc
+    return {"allowed_repos": repos, GITHUB_APP_CONFIG_KEY: app}
+
+
+_GITHUB_APP_CHECK_ERRORS = {
+    github_app.AUTH_FAILED: (
+        422,
+        "github_app_auth_failed",
+        "GitHub refused this App ID and private key; check both belong to the same App",
+    ),
+    github_app.NOT_INSTALLED: (
+        422,
+        "github_app_not_installed",
+        (
+            "The App has no installation with this ID. Install the App on the repository owner first ({install}), "
+            "then use the installation ID from its settings URL"
+        ),
+    ),
+    github_app.UNAVAILABLE: (502, "github_unavailable", "GitHub could not be reached to check the App; try again"),
+    github_app.REJECTED: (502, "github_app_check_failed", "GitHub refused to describe the App or its installation"),
+}
+
+
+async def _check_github_app(config: dict[str, Any], private_key: str) -> None:
+    app = config[GITHUB_APP_CONFIG_KEY]
+    app_id = str(app["app_id"])
+    install = "https://github.com/apps/<app>/installations/new"
+    try:
+        install = github_app.install_url(await github_app.app_slug(app_id, private_key))
+        account = await github_app.installation_account(app_id, private_key, int(app["installation_id"]))
+    except github_app.GitHubAppError as exc:
+        status, code, message = _GITHUB_APP_CHECK_ERRORS.get(exc.code, _GITHUB_APP_CHECK_ERRORS[github_app.REJECTED])
+        raise _err(status, code, message.format(install=install)) from exc
+    owners = sorted(
+        {r.split("/", 1)[0] for r in config["allowed_repos"] if r.split("/", 1)[0].lower() != account.lower()}
+    )
+    if owners:
+        raise _err(
+            422,
+            "github_app_owner_mismatch",
+            f"The installation belongs to {account}; allowed_repos names {', '.join(owners)}. "
+            f"Install the App on that owner ({install}) and store one credential per installation",
+        )
 
 
 def _label(row: dict[str, Any], source_names: dict[str, str]) -> str:
@@ -229,7 +287,9 @@ async def set_agent_credential(
         refuse_purchased_access_source(ref, user_id=user["id"], surface="agent_credential")
         config = _validate_mcp_source(agent, ref, body.config)
     else:
-        config = _validate_git(ref, body.config)
+        config = _validate_git(ref, body.config, body.value)
+        if GITHUB_APP_CONFIG_KEY in config:
+            await _check_github_app(config, body.value)
     try:
         repo.upsert(agent_id, kind, ref, body.value, config=config, actor_id=user["id"])
     except VaultKeyNotConfiguredError as exc:
