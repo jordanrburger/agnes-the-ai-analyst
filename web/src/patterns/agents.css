@@ -1359,6 +1359,44 @@
   --split-view-aside-width: 440px;
 }
 
+.split-view:has(.agents-pane__aside--compact) {
+  --split-view-aside-width: 320px;
+}
+
+.agent-panel-compact {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 16px;
+}
+
+.agent-panel-compact__list {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 8px;
+  padding: 0;
+  font-size: var(--fs-13, 13px);
+  list-style: none;
+}
+
+.agent-panel-compact__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.agent-panel-compact__actions {
+  display: flex;
+  gap: 8px;
+}
+
+.agent-panel-compact__fields {
+  display: grid;
+  gap: 12px;
+}
+
 .agents-pane__aside {
   display: flex;
   flex: 1 1 auto;

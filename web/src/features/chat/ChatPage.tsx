@@ -527,7 +527,8 @@ export const ChatPage = ({
     seed: row?.agent_id ?? railRow?.agent_id ?? embeddedIdentity?.id ?? brand,
     label: isDefault
       ? brand
-      : (row?.agent_name ??
+      : (pageAgent?.name ??
+        row?.agent_name ??
         row?.agent_label ??
         railRow?.agent_name ??
         embeddedIdentity?.name ??
@@ -604,6 +605,7 @@ export const ChatPage = ({
   const panelInParent = embeddedAgent !== null && window.parent !== window
   const paneAgent = agentPanel ? panelAgent : null
   const openerAgent = panelInParent ? panelAgent : paneAgent
+  const panelToggleAgent = panelInParent ? (embeddedIdentity?.id ?? null) : paneAgent
   const conversation = useAgentConversation(client, conversationAgent, chatId, true)
   useEffect(() => {
     if (chatId !== startedHere.current) startedHere.current = null
@@ -1499,7 +1501,7 @@ export const ChatPage = ({
                 ) : undefined
               }
               panelToggle={
-                (chatId && lookNext && !panelInParent) || openerAgent ? (
+                (chatId && lookNext && !panelInParent) || panelToggleAgent ? (
                   <>
                     {chatId && lookNext && !panelInParent && (
                       <FilesPanelButton
@@ -1508,7 +1510,7 @@ export const ChatPage = ({
                         onClick={() => sidePane.set('files', !sidePane.isOpen('files'))}
                       />
                     )}
-                    {openerAgent && (
+                    {panelToggleAgent && (
                       <AgentPanelButton
                         open={panelInParent ? parentPanel.open : sidePane.isOpen('agent')}
                         onClick={
