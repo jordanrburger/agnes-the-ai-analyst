@@ -128,6 +128,8 @@ def test_facets_list_passes_filters_through(seeded_app, monkeypatch):
         "q": None,
         "theme": None,
         "topic": None,
+        "signal": None,
+        "memory_reached": False,
     }
     # `days` becomes a concrete window at the route, so every route sharing
     # `_since` agrees on it rather than each computing its own.
@@ -137,6 +139,25 @@ def test_facets_list_passes_filters_through(seeded_app, monkeypatch):
     # tell a full last page from a truncated one, so it cannot page at all.
     assert body["total"] == 7
     assert body["limit"] == 50 and body["offset"] == 0
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/admin/session-analysis/summary?started_by=automated",
+        "/api/admin/session-analysis/summary?user_id=u1",
+        "/api/admin/session-analysis/summary?agent_id=a1",
+        "/api/admin/session-analysis/facets?started_by=automated",
+        "/api/admin/session-analysis/facets?user_id=u1",
+    ],
+)
+def test_audience_filters_need_the_switch(seeded_app, monkeypatch, path):
+    import app.api.admin_session_analysis as mod
+
+    monkeypatch.setattr(mod, "_repo", lambda: _FakeRepo())
+    resp = seeded_app["client"].get(path, headers=_auth(seeded_app["admin_token"]))
+    assert resp.status_code == 404
+    assert resp.json()["detail"]["code"] == "session_analysis_started_by_disabled"
 
 
 def test_facets_defaults_leave_every_filter_unset(seeded_app, monkeypatch):
@@ -268,7 +289,7 @@ class _FakeRepo:
     def taxonomy_live(self):
         return self._taxonomy_live
 
-    def summary(self, since, source):
+    def summary(self, since, source, **_audience):
         return {
             "total": 2,
             "succeeded": 1,
@@ -304,7 +325,7 @@ class _FakeRepo:
             "by_source": [{"source": "chat", "total": 2, "succeeded": 1}],
         }
 
-    def daily_trend(self, since, source):
+    def daily_trend(self, since, source, **_audience):
         return [
             {"day": "2026-09-14", "total": 1, "succeeded": 1},
             {"day": "2026-09-15", "total": 1, "succeeded": 0},
@@ -327,6 +348,9 @@ class _FakeRepo:
         q=None,
         theme=None,
         topic=None,
+        signal=None,
+        memory_reached=False,
+        **_audience,
     ):
         self.last_list = {
             "source": source,
@@ -343,6 +367,8 @@ class _FakeRepo:
             "q": q,
             "theme": theme,
             "topic": topic,
+            "signal": signal,
+            "memory_reached": memory_reached,
         }
         return []
 
@@ -361,6 +387,9 @@ class _FakeRepo:
         q=None,
         theme=None,
         topic=None,
+        signal=None,
+        memory_reached=False,
+        **_audience,
     ):
         return 7
 
@@ -475,7 +504,7 @@ def test_the_window_is_the_same_instant_for_every_route_in_a_request_cycle():
     audit disagreeing with the aggregate beside it about a single row.
     Truncating to the UTC day makes repeated calls return one instant.
     """
-    from app.api.admin_session_analysis import _since
+    from app.api.admin_session_taxonomy_health import window_since as _since
 
     assert _since(30) == _since(30)
     a = _since(7)
@@ -493,7 +522,7 @@ def test_a_window_covers_exactly_that_many_calendar_days():
     """
     from datetime import UTC, datetime, timedelta
 
-    from app.api.admin_session_analysis import _since
+    from app.api.admin_session_taxonomy_health import window_since as _since
 
     today = datetime.now(UTC).date()
     for days in (1, 7, 30, 90):

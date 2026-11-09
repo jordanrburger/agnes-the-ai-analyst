@@ -134,6 +134,10 @@ def _provision_if_allowed(email: str) -> dict | None:
     domains = get_allowed_domains()
     if not domains:
         return None
+    from app.auth import group_sync, microsoft_group_sync
+
+    if group_sync.group_gate_configured() or microsoft_group_sync.group_gate_configured():
+        return None
     domain = email.rsplit("@", 1)[-1].lower() if "@" in email else ""
     if domain not in domains:
         return None

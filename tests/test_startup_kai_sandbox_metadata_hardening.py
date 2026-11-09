@@ -73,7 +73,7 @@ def _run(
     else:
         real = shutil.which("grep")
         coreutils_dir = str(Path(real).parent) if real else "/usr/bin:/bin"
-        path = f"{bin_dir}:{coreutils_dir}"
+        path = f"{bin_dir}:{coreutils_dir}:/bin"
     return subprocess.run(
         [bash, str(HELPER), NETWORK, "kai sandbox"], capture_output=True, text=True, env={"PATH": path}, check=False
     )
@@ -89,7 +89,7 @@ def test_helper_is_shipped_and_plain_bash():
         "no Terraform-looking interpolation in shipped bash"
     )
     assert "DOCKER-USER" in body and f'METADATA_IP="{METADATA_IP}"' in body
-    assert '-s "$subnet"' in body and '-d "$METADATA_IP/32"' in body  # source-scoped, /32 host route
+    assert '-s "$subnet" -d "$target"' in body and '"$METADATA_IP/32"' in body
     assert "docker network create" not in body  # compose owns the network (labels)
     # Baked into the image beside the other host-side ops scripts.
     assert "/app/scripts/ops/agnes-metadata-harden.sh" in Path("Dockerfile").read_text()
