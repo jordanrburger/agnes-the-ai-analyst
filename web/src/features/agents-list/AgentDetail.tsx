@@ -210,13 +210,17 @@ export function reachGroups(areas: ReachArea[], everywhere: boolean): ReachGroup
   return GROUP_ORDER.flatMap((key) => groups.get(key) ?? [])
 }
 
-export function reachChip(item: ReachItem, owner: string | null): ResourceChipProps {
+export function reachChip(
+  item: ReachItem,
+  owner: string | null,
+  connectionMarks = false,
+): ResourceChipProps {
   const base: ResourceChipProps = {
     kind: ITEM_KIND[item.type] ?? 'data',
-    name: item.display_name ?? friendly(item.name),
+    name: connectionMarks ? (item.display_name ?? friendly(item.name)) : friendly(item.name),
     href: item.href ?? undefined,
     logo:
-      item.logo || item.type === 'connection'
+      item.logo || (connectionMarks && item.type === 'connection')
         ? { src: item.logo, seed: item.id ?? item.name }
         : undefined,
   }
@@ -302,6 +306,7 @@ export function AgentDetail({
   onDrawerStep = () => undefined,
   onShare,
   onClose,
+  connectionMarks = false,
 }: {
   agent: AgentIndexRow
   brand: string
@@ -322,6 +327,7 @@ export function AgentDetail({
   onDrawerStep?: (open: boolean) => void
   onShare?: () => void
   onClose: () => void
+  connectionMarks?: boolean
 }) {
   const queryClient = useQueryClient()
   const [drawer, setDrawerState] = useState<RunDrawerView | null>(null)
@@ -820,7 +826,7 @@ export function AgentDetail({
           <ResourceChip
             key={`${item.type}:${item.id ?? item.name}`}
             size="sm"
-            {...reachChip(item, actsAs)}
+            {...reachChip(item, actsAs, connectionMarks)}
           />
         ))}
         {more > 0 || open ? (

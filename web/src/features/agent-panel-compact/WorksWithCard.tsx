@@ -13,10 +13,12 @@ export function WorksWithCard({
   agent,
   client,
   onAdd,
+  connectionMarks = false,
 }: {
   agent: AgentIndexRow
   client: AgentsListApi
   onAdd?: () => void
+  connectionMarks?: boolean
 }) {
   const reach = useQuery<AgentReach>({
     queryKey: ['agent-reach', agent.id],
@@ -58,7 +60,13 @@ export function WorksWithCard({
       {empty ? (
         <StateView state="empty" message="No connections yet." />
       ) : (
-        <ReachChips groups={groups} missing={missing} recipient={recipient} owner={owner} />
+        <ReachChips
+          groups={groups}
+          missing={missing}
+          recipient={recipient}
+          owner={owner}
+          connectionMarks={connectionMarks}
+        />
       )}
     </PanelCard>
   )

@@ -129,7 +129,6 @@ class SharePreviewItem(BaseModel):
     catalog_slug: str | None = None
     #: Whether a logo file ships for ``catalog_slug``.
     has_icon: bool = False
-    #: Connections only: the name people know the service by (the source's own display name, else its catalog name).
     display_name: str | None = None
 
 

@@ -237,6 +237,7 @@ function AgentsRoute() {
   const handoffsOn = bootstrap.flags?.guards.agent_handoff_chains === true
   const handoffs = useMemo(() => (handoffsOn ? handoffsApi(api) : undefined), [api, handoffsOn])
   const queryClient = useQueryClient()
+  const connectionMarks = bootstrap.switches?.agent_chat_setup === true
   const brand = bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'
   const userId = bootstrap.user.id ?? bootstrap.user.email ?? ''
   const landingHeld = useRef(false)
@@ -1371,6 +1372,7 @@ function AgentsRoute() {
         scrollToSchedules={view === 'scheduled'}
         fullScreen={narrow}
         onClose={close}
+        connectionMarks={connectionMarks}
         onShare={
           openAgent.mine && openAgent.ownership.kind === 'mine' && !openAgent.personal_agent
             ? () => openShare(openAgent)
@@ -1486,7 +1488,7 @@ function AgentsRoute() {
   const addConnection =
     conversationOpen &&
     connectableAgent === openAgent.id &&
-    bootstrap.switches?.agent_chat_setup === true &&
+    connectionMarks &&
     canAddConnection(openAgent)
       ? () => {
           setConnectionPick((n) => n + 1)
@@ -1511,6 +1513,7 @@ function AgentsRoute() {
         detailRunId={detail?.agentId === openAgent.id ? detail.runId : null}
         onDetailRun={(id) => setDetail(id ? { agentId: openAgent.id, runId: id } : null)}
         onAddConnection={addConnection}
+        connectionMarks={connectionMarks}
       />
     ) : openAgent && paintGate ? (
       <AgentPanel
