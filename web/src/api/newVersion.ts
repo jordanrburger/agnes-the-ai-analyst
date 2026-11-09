@@ -1,6 +1,7 @@
 import type { Middleware } from 'openapi-fetch'
 
 export const VERSION_HEADER = 'X-Agnes-Latest-Version'
+export const NOTICE_HEADER = 'X-Agnes-New-Version-Notice'
 
 type Announce = () => void
 
@@ -26,7 +27,7 @@ const sameOrigin = (response: Response) =>
 export function noticeVersion(response: Response): void {
   if (!watch.announce || !watch.loaded || watch.announced || !sameOrigin(response)) return
   const live = response.headers.get(VERSION_HEADER)
-  if (!live || live === watch.loaded) return
+  if (!live || live === watch.loaded || response.headers.get(NOTICE_HEADER) !== 'on') return
   watch.announced = true
   watch.announce()
 }

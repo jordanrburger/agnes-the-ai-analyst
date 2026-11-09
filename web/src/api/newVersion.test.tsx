@@ -1,10 +1,14 @@
 import { describe, expect, it, vi } from 'vitest'
-import { VERSION_HEADER, noticeVersion, watchNewVersion } from './newVersion'
+import { NOTICE_HEADER, VERSION_HEADER, noticeVersion, watchNewVersion } from './newVersion'
 
-const served = (version: string | null, url = `${window.location.origin}/api/me`) => {
-  const response = new Response(null, {
-    headers: version === null ? {} : { [VERSION_HEADER]: version },
-  })
+const served = (
+  version: string | null,
+  { notice = true, url = `${window.location.origin}/api/me` } = {},
+) => {
+  const headers: Record<string, string> = {}
+  if (version !== null) headers[VERSION_HEADER] = version
+  if (notice) headers[NOTICE_HEADER] = 'on'
+  const response = new Response(null, { headers })
   Object.defineProperty(response, 'url', { value: url })
   return response
 }
@@ -20,8 +24,9 @@ describe('noticeVersion', () => {
   })
 
   it.each([
-    ['no header', served(null)],
-    ['another origin', served('2.0', 'https://elsewhere.example/api/me')],
+    ['no version header', served(null)],
+    ['the switch off on the server', served('2.0', { notice: false })],
+    ['another origin', served('2.0', { url: 'https://elsewhere.example/api/me' })],
   ])('stays quiet for %s', (_name, response) => {
     const announce = vi.fn()
     watchNewVersion('1.0', announce)

@@ -32,7 +32,7 @@ window.addEventListener('vite:preloadError', (event) => {
 const bootstrap = readBootstrap()
 const api = createApiClient(bootstrap.csrf_token)
 if (bootstrap.user.id) watchSessionExpiry((href) => window.location.assign(href))
-if (bootstrap.switches?.new_version_notice && bootstrap.version)
+if (bootstrap.version)
   watchNewVersion(bootstrap.version, () =>
     toast.info(`${bootstrap.instance.brand} has been updated. Reload to use the new version.`, {
       timeout: Number.POSITIVE_INFINITY,
