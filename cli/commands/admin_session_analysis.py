@@ -77,7 +77,7 @@ def _label(node: dict) -> str:
     if count >= _MIN_RATE_COUNT:
         success = f", {succeeded / count:.0%} succeeded"
     return (
-        f"{node['id'][:8]}  {name}{pinned}{status}  {count} conversations{success}"
+        f"{node['id'][:8]}  {name}{pinned}{status}  {count} conversation{'' if count == 1 else 's'}{success}"
         f"  ({node.get('conversations', 0)} all time)"
     )
 
