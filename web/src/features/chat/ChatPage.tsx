@@ -193,9 +193,10 @@ export interface ChatPageProps {
 const liveConversation = async (
   client: Pick<ReturnType<typeof chatApi>, 'agentConversations'>,
   agentRef: string,
+  profilePending: boolean,
   profile: PickerAgent | undefined,
 ): Promise<{ session_id: string } | null> => {
-  if (profile?.is_default !== false) return null
+  if (profilePending || profile?.is_default === true) return null
   const listed = await client.agentConversations(agentRef)
   return listed.live_session_id ? { session_id: listed.live_session_id } : null
 }
@@ -245,7 +246,7 @@ export const usePaneMainConversation = ({
             return null
           return client.ensureMainConversation(agentRef)
         })
-      : liveConversation(client, agentRef, profile)
+      : liveConversation(client, agentRef, profilePending, profile)
     found.then(
       (main) => {
         if (cancelled) return
