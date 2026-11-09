@@ -3582,12 +3582,28 @@ def _own_client_msg_id(m: Any, user: dict) -> str | None:
     return getattr(m, "client_msg_id", None)
 
 
+def _recorded_turn_outputs(chat_id: str) -> list[dict]:
+    from src.repositories import chat_turn_outputs_repo
+
+    try:
+        rows = chat_turn_outputs_repo().list_for_session(chat_id)
+    except RequiresPostgresBackend:
+        return []
+    except Exception:
+        logger.exception("chat history: recorded turn outputs lookup failed for session %s", chat_id)
+        return []
+    return [{"filename": row["name"], "size_bytes": row["size_bytes"], "turn_id": row["turn_id"]} for row in rows]
+
+
 def _files_by_turn(chat_id: str) -> dict[str, list[dict]]:
     from app.api.chat_session_files import _OUTPUTS_PREFIX, _harvested_rows
     from app.chat.artifact_harvest import is_helper_script_name, sanitize_filename
 
     by_turn: dict[str, list[dict]] = {}
-    rows = _harvested_rows(chat_id)
+    harvested = _harvested_rows(chat_id)
+    harvested_turns = {row.get("turn_id") for row in harvested}
+    recorded = [row for row in _recorded_turn_outputs(chat_id) if row["turn_id"] not in harvested_turns]
+    rows = harvested + recorded
     newest_turn_by_name = {
         sanitize_filename(str(row.get("filename") or "")): row.get("turn_id") for row in rows if row.get("turn_id")
     }
