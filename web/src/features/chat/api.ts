@@ -493,7 +493,10 @@ export const chatApi = (api: ApiClient) => {
       return parsed.success ? (parsed.data.tools_unavailable ?? []).length : 0
     },
     journeys: async (samples: JourneySample[]): Promise<number> => {
-      const { response } = await api.POST('/api/telemetry/web-journeys', { body: { samples } })
+      const { response } = await api.POST('/api/telemetry/web-journeys', {
+        body: { samples },
+        keepalive: true,
+      })
       return response.status
     },
   }
