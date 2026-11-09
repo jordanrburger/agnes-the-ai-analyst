@@ -56,7 +56,7 @@ describe('spaces in the Artifacts list', () => {
     const query = listQuery({ space: 'S1', origin: 'confluence' })
     expect(query.space).toBe('S1')
     const counts = spaceFacetQuery(query)
-    expect(counts.space).toBeUndefined()
+    expect(counts.space).toBe('S1')
     expect(counts.origin).toBe('confluence')
     expect('limit' in counts).toBe(false)
   })

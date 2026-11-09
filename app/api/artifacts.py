@@ -857,8 +857,14 @@ def list_facets(
         facets.pop("origins", None)
     space_counts = facets.pop("spaces", [])
     if _spaces_on():
-        facets["spaces"] = _readable_space_counts(user, svc, space_counts)
+        facets["spaces"] = _readable_space_counts(user, svc, _with_chosen_space(space_counts, space))
     return facets
+
+
+def _with_chosen_space(counts: list[dict], space: str | None) -> list[dict]:
+    if not space or space == "-unreadable-" or any(row["space"] == space for row in counts):
+        return counts
+    return [*counts, {"space": space, "count": 0}]
 
 
 def _readable_space_counts(user: Any, svc: Any, counts: list[dict]) -> list[dict]:

@@ -330,7 +330,6 @@ export function originFacetQuery(query: ListQuery): FacetQuery {
 export function spaceFacetQuery(query: ListQuery): FacetQuery {
   const facetQuery = originFacetQuery(query)
   if (query.origin) facetQuery.origin = query.origin
-  delete facetQuery.space
   return facetQuery
 }
 

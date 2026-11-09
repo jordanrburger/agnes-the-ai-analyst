@@ -1498,3 +1498,13 @@ def test_space_counts_only_name_spaces_the_caller_can_read(monkeypatch):
         {"space": "open", "title": "Handbook", "count": 2},
     ]
     assert api._readable_space_counts(object(), svc, []) == []
+
+
+def test_space_facets_keep_naming_the_chosen_space_with_no_matches():
+    from app.api.artifacts import _with_chosen_space
+
+    counted = [{"space": "S1", "count": 4}]
+    assert _with_chosen_space(counted, "S2") == [*counted, {"space": "S2", "count": 0}]
+    assert _with_chosen_space(counted, "S1") == counted
+    assert _with_chosen_space(counted, None) == counted
+    assert _with_chosen_space(counted, "-unreadable-") == counted
