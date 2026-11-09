@@ -60,7 +60,7 @@
   }
   .modal-card textarea { min-height: 110px; resize: vertical; }
   .modal-card select[multiple] { min-height: 120px; }
-  .modal-card input:focus, .modal-card textarea:focus, .modal-card select:focus { outline: 2px solid var(--ds-primary); outline-offset: -1px; }
+  .modal-card input:focus, .modal-card textarea:focus, .modal-card select:focus { outline: var(--ds-focus-outline); outline-offset: -1px; }
   .modal-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 20px; }
 
   /* Toast — same vocabulary as the other admin pages */

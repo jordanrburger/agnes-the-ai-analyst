@@ -3553,7 +3553,7 @@ html[data-ui-layout='rail'] .container .sidenav-page {
 }
 
 .settings :is(a, summary):focus-visible {
-  outline: 2px solid var(--ds-primary);
+  outline: var(--ds-focus-outline);
   outline-offset: 2px;
 }
 .settings button:focus-visible {
@@ -4127,7 +4127,7 @@ p.connection__result {
 }
 
 .fact-strip__hinted:focus-visible {
-  outline: 2px solid var(--ds-primary);
+  outline: var(--ds-focus-outline);
   outline-offset: 2px;
   border-radius: 2px;
 }
@@ -4307,7 +4307,7 @@ a.prompt-list__item:hover {
 }
 
 a.prompt-list__item:focus-visible {
-  outline: 2px solid var(--ds-primary);
+  outline: var(--ds-focus-outline);
   outline-offset: 0;
 }
 
@@ -4658,7 +4658,7 @@ button.resource-chip:active {
 }
 
 .pattern-code__pre:focus-visible {
-  outline: 2px solid var(--ds-primary);
+  outline: var(--ds-focus-outline);
   outline-offset: 2px;
 }
 
