@@ -1185,7 +1185,9 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   to be analyzed. Conversations are grouped into Conversation Themes and
   Conversation Categories that {{ brand }} discovers from your own
   conversations, shown as **Themes** and **Categories** on the page; select a
-  Category to read its conversations. Conversations that are not in a
+  Category to read its conversations. The Categories table shows what each one
+  costs in tokens, money and tool errors. Select a row under **Why conversations
+  failed** or **Sentiment** to read those conversations. Conversations that are not in a
   Category yet are counted as **Unplaced**. Until the first grouping has been
   placed in Categories, the page shows **No Conversation Categories yet** with
   the reason (for example that **Group conversations into topics** is off under
