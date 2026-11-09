@@ -46,6 +46,7 @@ export function PromptDialog({
   return (
     <DialogShell
       open={open}
+      size="wide"
       title="Prompt & vocabularies"
       body="What actually produces these numbers: the live extraction prompt and the four closed vocabularies the model chooses from."
       onDismiss={onClose}

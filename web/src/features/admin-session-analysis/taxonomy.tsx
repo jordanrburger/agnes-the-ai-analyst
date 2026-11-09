@@ -486,6 +486,44 @@ function field(payload: Record<string, unknown> | null | undefined, key: string)
   return typeof value === 'string' ? value : null
 }
 
+const CREATION_PASS_MS = 3_600_000
+
+function completesCreation(event: TaxonomyEvent, created: TaxonomyEvent): boolean {
+  if (event.node_id !== created.node_id || event.actor_user_id) return false
+  const gap = Date.parse(event.created_at) - Date.parse(created.created_at)
+  if (gap < 0 || gap > CREATION_PASS_MS) return false
+  if (event.kind === 'renamed') return !field(event.before, 'name')
+  if (event.kind === 'moved') return !field(event.before, 'parent_id')
+  return event.kind === 'description_changed' && !field(event.before, 'description')
+}
+
+function creationParts(events: TaxonomyEvent[], created: TaxonomyEvent): TaxonomyEvent[] {
+  const kinds = new Set<string>()
+  return events
+    .filter((event) => completesCreation(event, created))
+    .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
+    .filter((event) => {
+      if (kinds.has(event.kind)) return false
+      kinds.add(event.kind)
+      return true
+    })
+}
+
+export function foldCreations(events: TaxonomyEvent[]): TaxonomyEvent[] {
+  const folded = new Set<TaxonomyEvent>()
+  const rows = events.map((event) => {
+    if (event.kind !== 'created' || event.actor_user_id) return event
+    const parts = creationParts(events, event)
+    for (const part of parts) folded.add(part)
+    const after = Object.assign({}, ...parts.map((part) => part.after), event.after, {
+      name:
+        parts.map((part) => field(part.after, 'name')).find(Boolean) ?? field(event.after, 'name'),
+    })
+    return { ...event, after }
+  })
+  return rows.filter((event) => !folded.has(event))
+}
+
 function eventNames(events: TaxonomyEvent[]): Map<string, string> {
   const names = new Map<string, string>()
   for (const event of events) {
@@ -511,10 +549,18 @@ export function eventTitle(
     node ? `a ${LEVEL_WORD[node.level]}` : 'a Theme, Category or Topic',
   )
   switch (event.kind) {
-    case 'created':
-      return node ? `New ${LEVEL_WORD[node.level]}: ${self}` : `New: ${self}`
-    case 'renamed':
-      return `Renamed “${field(event.before, 'name') ?? 'unnamed'}” to “${field(event.after, 'name') ?? 'unnamed'}”`
+    case 'created': {
+      const placed = field(event.after, 'parent_id')
+      const where = placed ? ` in ${named(placed, 'another one')}` : ''
+      return `${node ? `New ${LEVEL_WORD[node.level]}` : 'New'}: ${self}${where}`
+    }
+    case 'renamed': {
+      const before = field(event.before, 'name')
+      const after = field(event.after, 'name') ?? 'unnamed'
+      return before ? `Renamed “${before}” to “${after}”` : `Named “${after}”`
+    }
+    case 'description_changed':
+      return `Updated the description of ${self}`
     case 'moved': {
       const parent = field(event.after, 'parent_id')
       if (parent) return `Moved ${self} to ${named(parent, 'another one')}`
@@ -551,7 +597,7 @@ function eventItems(
 ): ActivityRowItem[] {
   const now = new Date()
   const names = eventNames(events)
-  return events.map((event) => ({
+  return foldCreations(events).map((event) => ({
     id: event.id,
     tone: 'ready',
     title: eventTitle(index, event, names),
@@ -632,7 +678,7 @@ export function ChangesList({
   if (query.isPending) return <StateView state="loading" message="Loading what changed…" />
   if (query.isError) return <StateView state="failed" message="Could not load what changed." />
   const names = eventNames(query.data)
-  const items = query.data.filter((event) =>
+  const items = foldCreations(query.data).filter((event) =>
     matchesAllTerms([eventTitle(index, event, names), actorText(event)].join(' '), term),
   )
   if (query.data.length === 0)
