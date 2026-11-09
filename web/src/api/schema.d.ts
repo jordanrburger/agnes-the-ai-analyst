@@ -30107,7 +30107,7 @@ export interface paths {
         };
         /**
          * List Chains
-         * @description Your chains of handed-off work, newest first, narrowed to those started in one conversation (`session_id`) or those one agent took part in (`agent_id`): which agents passed the work on (`agents`, in order, with `openable` false for an agent you cannot open), each step and where the chain stands. Needs `agent_handoff_chains`.
+         * @description Your chains of handed-off work, newest first, narrowed to those started in one conversation (`session_id`) or those one agent took part in (`agent_id`): which agents passed the work on (`agents`, in order, with `openable` false for an agent you cannot open), each step and where the chain stands. With `agent_surface_parity` on, the person may also use the CLI token or their Claude connector; an agent run never can. Needs `agent_handoff_chains`.
          */
         get: operations["list_chains_api_v1_agent_handoff_chains_get"];
         put?: never;
@@ -30127,7 +30127,7 @@ export interface paths {
         };
         /**
          * Get Chain
-         * @description One chain of handed-off work: the agents in order, each step and where it stands. Only the person the chain works for; anyone else gets `404 handoff_chain_not_found`. Needs `agent_handoff_chains`.
+         * @description One chain of handed-off work: the agents in order, each step and where it stands. Only the person the chain works for; anyone else gets `404 handoff_chain_not_found`. With `agent_surface_parity` on, the person may also use the CLI token or their Claude connector; an agent run never can. Needs `agent_handoff_chains`.
          */
         get: operations["get_chain_api_v1_agent_handoff_chains__chain_id__get"];
         put?: never;
@@ -30149,7 +30149,7 @@ export interface paths {
         put?: never;
         /**
          * Stop Chain
-         * @description Stop a whole chain of handed-off work: every agent still working on it or waiting in it stops, handoffs waiting for your permission are dropped, and a note says what was stopped. Only the person the chain works for; anyone else gets `404 handoff_chain_not_found`. Needs `agent_handoff_chains`.
+         * @description Stop a whole chain of handed-off work: every agent still working on it or waiting in it stops, handoffs waiting for your permission are dropped, and a note says what was stopped. Only the person the chain works for; anyone else gets `404 handoff_chain_not_found`. With `agent_surface_parity` on, the person may also use the CLI token or their Claude connector; an agent run never can. Needs `agent_handoff_chains`.
          */
         post: operations["stop_chain_api_v1_agent_handoff_chains__chain_id__stop_post"];
         delete?: never;
@@ -30193,7 +30193,7 @@ export interface paths {
         put?: never;
         /**
          * Allow Handoff
-         * @description Allow, once, an agent to hand work to another agent you use; this handoff starts now and later ones between the same two agents start without asking. Only the person the handoff works for, with their own sign-in; anyone else gets `404 handoff_not_found`. A handoff already decided answers `changed: false`. `409 handoff_agent_unavailable` when you can no longer use the receiving agent. Needs `agent_handoff_chains`.
+         * @description Allow, once, an agent to hand work to another agent you use; this handoff starts now and later ones between the same two agents start without asking. Only the person the handoff works for, with their own sign-in; anyone else gets `404 handoff_not_found`. A handoff already decided answers `changed: false`. `409 handoff_agent_unavailable` when you can no longer use the receiving agent. Needs a web session or a full-surface personal token (`agnes agent handoff allow`); a Claude connector, a CLI login token and an agent run cannot allow. Needs `agent_handoff_chains`.
          */
         post: operations["allow_handoff_api_v1_agent_handoffs__handoff_id__allow_post"];
         delete?: never;
@@ -30213,7 +30213,7 @@ export interface paths {
         put?: never;
         /**
          * Deny Handoff
-         * @description Refuse a handoff that waits for your permission; nothing is handed over, and an agent task waiting for it continues without it. Only the person the handoff works for; anyone else gets `404 handoff_not_found`. Needs `agent_handoff_chains`.
+         * @description Refuse a handoff that waits for your permission; nothing is handed over, and an agent task waiting for it continues without it. Only the person the handoff works for; anyone else gets `404 handoff_not_found`. With `agent_surface_parity` on, the person may also use the CLI token or their Claude connector; an agent run never can. Needs `agent_handoff_chains`.
          */
         post: operations["deny_handoff_api_v1_agent_handoffs__handoff_id__deny_post"];
         delete?: never;
