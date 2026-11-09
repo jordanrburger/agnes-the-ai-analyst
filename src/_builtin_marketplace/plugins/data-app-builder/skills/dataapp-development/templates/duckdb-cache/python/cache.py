@@ -68,13 +68,17 @@ def refresh(run_snowflake: Callable[[str], Iterable[dict]], *, force: bool = Fal
         df = pd.DataFrame(rows)
 
         _con.execute("BEGIN")
-        _con.execute("DELETE FROM items")
-        if not df.empty:
-            _con.register("incoming", df)
-            _con.execute(
-                "INSERT INTO items SELECT id, name, TRY_CAST(value AS DOUBLE) FROM incoming"
-            )
-            _con.unregister("incoming")
+        try:
+            _con.execute("DELETE FROM items")
+            if not df.empty:
+                _con.register("incoming", df)
+                _con.execute(
+                    "INSERT INTO items SELECT id, name, TRY_CAST(value AS DOUBLE) FROM incoming"
+                )
+                _con.unregister("incoming")
+        except Exception:
+            _con.execute("ROLLBACK")
+            raise
         _con.execute("COMMIT")
 
         _row_count = int(_con.execute("SELECT COUNT(*) FROM items").fetchone()[0])
@@ -82,7 +86,6 @@ def refresh(run_snowflake: Callable[[str], Iterable[dict]], *, force: bool = Fal
         _last_error = None
         print(f"[duck] refreshed {_row_count} rows in {time.time() - t0:.1f}s")
     except Exception as e:
-        _con.execute("ROLLBACK")
         _last_error = str(e)
         raise
     finally:
