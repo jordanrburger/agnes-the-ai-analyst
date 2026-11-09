@@ -49,9 +49,25 @@ a trashed page's claims and writes them again if the page is restored, which cos
 the page's keywords and text. An entity ID the agent passed would have to be stored with the page's version to survive
 this.
 
-Page keywords exist only on `rnd` so far: `artifact_page_versions.keywords`, from migration `0475_artifact_page_metadata`.
-Until that reaches `main`, the match covers only keywords on an artifact's head version. After that, a subpage with no
-keywords gets no links. Text alone doesn't start a match, because that brings back the namesake problem above.
+Page keywords reached `main` on 5 Nov through #6675 (`artifact_page_versions.keywords`, migration `0485_artifact_page_metadata`),
+so a subpage with no keywords gets no links. Text alone doesn't start a match, because that brings back the namesake problem
+above.
+
+**Keyword test (9 Nov, TEAG-1539): too poor to build on as proposed.** Read-only, on the 819 artifacts one internal credential can
+read, against the CRM account table (6,990 rows) as a candidate list, judged by hand by one reader. Pages couldn't be measured,
+because `artifact_knowledge_spaces` is off on internal.
+
+- **Coverage:** 753 artifacts have head keywords, but only 45 match any row, because keywords are topics rather than companies. Only
+  8 artifacts, 1% of the 819, get a link that's right for "about this customer". So this would not cover most of the backfill.
+- **Precision:** among keywords matching exactly one row, with the name's capitals kept in the quote check, 21 links are written:
+  9 about this customer (43%), 18 the right company (86%), and 3 namesakes (14%). The other 9 right-company links name a company used
+  as a technology or competitor. Quote checks don't stop that, because the name really is in the text.
+- **Recall:** about 26% of about 35 keyword uses that name a listed company link correctly.
+- **Best keyword-only version:** a hand-curated list gives 7 of 7 right, on only 6 artifacts (0.7%).
+- **The optional entity ID** isn't needed for ambiguity on this sample. It's the only thing that could separate "about this customer"
+  from "uses this technology", and it would reach new publishes only.
+
+The customer question in ticket 10 can't rest on this route. Whether to drop it is Jordan's ruling.
 
 Some connections need no declaring. An artifact's data queries already name the tables it
 reads (`Manifest.queries`, used by `ArtifactsService.tables_unreadable_by`), so those links can
