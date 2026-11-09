@@ -351,7 +351,7 @@ def manager(client, world, monkeypatch):
     class Spy:
         def edit_route(self, user_id, artifact, page_id=None):
             state["calls"].append(page_id)
-            return state["route"], None
+            return state["route"], None, None
 
     monkeypatch.setattr(wc, "working_copies", lambda: Spy())
     world["service"].update_settings(actor={"id": OWNER}, artifact_id=world["member"]["id"], reader_menu=True)
