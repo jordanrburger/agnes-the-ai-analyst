@@ -825,6 +825,9 @@ rest of the section on every run: `model` (blank
 uses `session_analysis.model`, then the `ai:` block's model);
 `rename_check_below` (default `0.92`, clamped `0.5`-`1.0`), the cosine below
 which a named Conversation Topic is asked whether its name still fits;
+`max_name_fit_checks_per_run` (default `5`, clamped `0`-`100`), `name_fit_below` (default `0.75`, clamped
+`0.0`-`1.0`) and `name_fit_recheck_days` (default `14`, clamped `1`-`365`), which bound the check of names against
+member labels and summaries when the `session_topic_name_fit_check` switch is on;
 `max_naming_calls_per_run` (default `200`, clamped `0`-`10000`);
 `max_new_categories_per_run` (default `3`, clamped `0`-`100`) and
 `max_new_themes_per_run` (default `1`, clamped `0`-`50`), which do not limit

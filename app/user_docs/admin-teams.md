@@ -11,6 +11,9 @@ The Teams bot lets people chat with {{ brand }} in a 1:1 conversation in
 Microsoft Teams. A person first links their Teams account to their {{ brand }}
 account with the link the bot sends them; after that, what they write to the
 bot is answered like a Slack direct message, with the same chat access rules.
+Answers with tables or charts arrive as cards with real tables and chart
+images, and suggested follow-up questions show as buttons that ask the question
+when clicked.
 Sending `new` starts a conversation from scratch. Approvals and questions the
 agent needs answered are not shown in Teams; the bot sends a link to continue
 the chat on the web.

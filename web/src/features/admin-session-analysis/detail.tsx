@@ -99,8 +99,8 @@ function Extraction({
     return (
       <>
         <Note tone="neutral">
-          This transcript is still on record and the prompt has not changed since this row was
-          extracted — what follows is exactly what the model saw.
+          This transcript is still on record and the prompt version has not changed since this row
+          was extracted — what follows is exactly the transcript the model saw.
         </Note>
         <CodeBlock code={data.transcript} label="Transcript the model saw" />
       </>
@@ -110,7 +110,9 @@ function Extraction({
     return (
       <>
         <Note tone="neutral">
-          {`The extraction prompt has changed since this row was extracted (row: v${data.row.prompt_version ?? '?'}, current: v${data.current_prompt_version}) — showing today’s prompt against yesterday’s facets would misrepresent what produced them, so no transcript is shown here.`}
+          {data.rendered_differently
+            ? 'This long conversation was shortened differently when this row was extracted, so today’s version is not what the model saw and no transcript is shown here.'
+            : `The extraction prompt has changed since this row was extracted (row: v${data.row.prompt_version ?? '?'}, current: v${data.current_prompt_version}) — showing today’s prompt against yesterday’s facets would misrepresent what produced them, so no transcript is shown here.`}
         </Note>
         <div>
           <Button
@@ -168,6 +170,21 @@ export function ConversationPanel({
               ['Technical failure', row.is_technical_failure],
             ]}
           />
+          {row.run_end && (
+            <FactSection
+              title="How the run ended"
+              pairs={[
+                ['Ended as', row.run_end.end_reason],
+                ['Run status', row.run_end.status],
+                ['Trigger', row.run_end.trigger_kind],
+                ['Compactions', row.run_end.compactions],
+                ['Model stopped on', row.run_end.stop_reason],
+                ['Cause', row.run_end.local_cause],
+                ['Error code', row.run_end.error_code],
+                ['Provider status', row.run_end.api_error_status],
+              ]}
+            />
+          )}
           <FactSection
             title="Task"
             pairs={[

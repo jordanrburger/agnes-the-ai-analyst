@@ -20,6 +20,7 @@ export type Audit = Schemas['SessionAnalysisAudit']
 export type ToolUsageRow = Schemas['ToolUsageRow']
 export type Status = Schemas['SessionAnalysisStatus']
 export type RunResult = Schemas['RunResult']
+export type RunEstimate = Schemas['BackfillEstimate']
 export type PromptDisclosure = Schemas['PromptDisclosure']
 export type Extraction =
   | Schemas['FaithfulExtraction']
@@ -108,6 +109,12 @@ export function sessionAnalysisApi(api: ApiClient) {
     run: (): Promise<RunResult> =>
       unwrap(
         api.POST('/api/admin/session-analysis/run', { params: { query: { corpus: 'both' } } }),
+      ),
+    runEstimate: (conversations: number): Promise<RunEstimate> =>
+      unwrap(
+        api.POST('/api/admin/session-analysis/backfill/estimate', {
+          params: { query: { conversations } },
+        }),
       ),
     extraction: (source: string, threadId: string): Promise<Extraction> =>
       unwrap(

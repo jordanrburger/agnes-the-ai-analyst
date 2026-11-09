@@ -792,7 +792,8 @@ class TestSendEphemeralToUser:
         captured = {}
 
         class _FakeResp:
-            pass
+            def json(self):
+                return {"ok": True}
 
         class _FakeClient:
             def __init__(self, *a, **k):
@@ -811,9 +812,9 @@ class TestSendEphemeralToUser:
                 return _FakeResp()
 
         monkeypatch.setattr(sender_mod.httpx, "AsyncClient", _FakeClient)
-        asyncio.run(sender_mod.send_ephemeral_to_user("C1", "U1", "nope"))
+        assert asyncio.run(sender_mod.send_ephemeral_to_user("C1", "U1", "nope", thread_ts="1.2")) is True
         assert captured["url"].endswith("/chat.postEphemeral")
-        assert captured["json"] == {"channel": "C1", "user": "U1", "text": "nope"}
+        assert captured["json"] == {"channel": "C1", "user": "U1", "text": "nope", "thread_ts": "1.2"}
         assert captured["headers"]["Authorization"] == "Bearer xoxb-test"
 
     def test_no_token_is_noop(self, monkeypatch, slack_vault, caplog):

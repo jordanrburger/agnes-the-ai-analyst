@@ -2011,9 +2011,11 @@ every active or dormant node with `level`, `parent_id`, `name`,
 `description`, `name_pinned`, `status`, `conversations` and `health`: the
 node's row from `GET taxonomy/health` below over the trailing `days`
 (1–365, default 30), `null` for a retired or merged node, and `impact`:
-corporate memory's impact under the node over the same window, the
-`attributed` conversations that used a memory item and the `unattributed`
-ones in the same Conversation Topics that used none, each with its
+a comparison of success with and without a memory item under the node over
+the same window, not a measure of effect because who an item reaches isn't
+random: the
+`attributed` conversations a memory item reached and the `unattributed`
+ones in the same Conversation Topics that none reached, each with its
 `_succeeded` count and `_success_rate` (`null` for a retired or merged node
 and while `corporate_memory_v2` is off; the same shape as a row of
 `GET /api/memory/impact`'s `topics`). `GET

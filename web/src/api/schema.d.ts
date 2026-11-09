@@ -25748,7 +25748,7 @@ export interface paths {
         };
         /**
          * Memory Impact
-         * @description Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations that used an item with their success rate beside conversations in the same Conversation Topics without one, per Topic and rolled up to Category and Theme. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. Admin only.
+         * @description Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations an item reached with their success rate beside conversations none reached (in the same Conversation Topics when topic clustering has an active run, otherwise all of them), per Topic and rolled up to Category and Theme. That comparison is not a measure of effect: who an item reaches is not random, and reaching a conversation does not mean it was used. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. Admin only.
          */
         get: operations["memory_impact_api_memory_impact_get"];
         put?: never;
@@ -45786,6 +45786,11 @@ export interface components {
             estimated_usd: number | null;
             /** Model */
             model: string;
+            /**
+             * Model Priced
+             * @description The model has a known price. Off, the figures use the costliest tier and can be far too high.
+             */
+            model_priced: boolean;
             /** Per Conversation Usd */
             per_conversation_usd: number;
         };
@@ -56182,6 +56187,7 @@ export interface components {
             placement?: string | null;
             /** Prompt Version */
             prompt_version?: number | null;
+            run_end?: components["schemas"]["RunEnd"] | null;
             /** Source */
             source: string;
             /** Started By */
@@ -66664,7 +66670,7 @@ export interface components {
             parent_id: string | null;
             /**
              * Unattributed
-             * @description Conversations under this node that used no item, in Conversation Topics where some conversation did.
+             * @description Conversations under this node that no item reached, in Conversation Topics where an item reached some conversation.
              */
             unattributed: number;
             /** Unattributed Succeeded */
@@ -70032,6 +70038,8 @@ export interface components {
             system_prompt: string;
             /** Task Categories */
             task_categories: string[];
+            /** Transcript Abridgement */
+            transcript_abridgement: string;
         };
         /** PromptGetResponse */
         PromptGetResponse: {
@@ -72834,6 +72842,27 @@ export interface components {
                 [key: string]: unknown;
             }[];
         };
+        /** RunEnd */
+        RunEnd: {
+            /** Api Error Status */
+            api_error_status?: number | null;
+            /** Compactions */
+            compactions?: number | null;
+            /** End Reason */
+            end_reason?: string | null;
+            /** Error Code */
+            error_code?: string | null;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Local Cause */
+            local_cause?: string | null;
+            /** Status */
+            status: string;
+            /** Stop Reason */
+            stop_reason?: string | null;
+            /** Trigger Kind */
+            trigger_kind: string;
+        };
         /**
          * RunFixOut
          * @description The next step for a failed or waiting run — see `src.agent_runs.fix_for`.
@@ -75440,6 +75469,12 @@ export interface components {
             technical_failures: number;
             /** Total */
             total: number;
+            /**
+             * Verdict Only
+             * @description Conversations whose success verdict is the model's opinion alone, with no feedback, outcome or recorded error behind it.
+             * @default 0
+             */
+            verdict_only: number;
         };
         /** SessionAnnotation */
         SessionAnnotation: {
@@ -78616,6 +78651,11 @@ export interface components {
         StaleExtraction: {
             /** Current Prompt Version */
             current_prompt_version: number;
+            /**
+             * Rendered Differently
+             * @default false
+             */
+            rendered_differently: boolean;
             row: components["schemas"]["FacetRow"];
             /**
              * State
@@ -80010,7 +80050,7 @@ export interface components {
             health?: components["schemas"]["TaxonomyNodeHealth"] | null;
             /** Id */
             id: string;
-            /** @description Corporate memory's impact under this node over the same window: conversations that used an item beside those in the same Conversation Topics that did not. Null while corporate memory is off. */
+            /** @description Success with and without a corporate memory item under this node over the same window: conversations an item reached (delivered to them, returned by a search or cited) beside those in the same Conversation Topics that none reached. Not a measure of effect: who an item reaches is not random, and reaching a conversation does not mean it was used. Null while corporate memory is off. */
             impact?: components["schemas"]["TaxonomyNodeImpact"] | null;
             /** Last Run Id */
             last_run_id: string | null;
@@ -104443,7 +104483,7 @@ export interface operations {
                 /** @description Only events before this day (UTC). */
                 until?: string | null;
                 /** @description Only events of these kinds. */
-                kind?: ("created" | "renamed" | "moved" | "merged" | "split" | "dormant" | "reactivated" | "retired")[] | null;
+                kind?: ("created" | "renamed" | "description_changed" | "moved" | "merged" | "split" | "dormant" | "reactivated" | "retired")[] | null;
                 /** @description Only events naming this node. */
                 node_id?: string | null;
                 limit?: number;

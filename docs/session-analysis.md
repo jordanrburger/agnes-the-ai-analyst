@@ -509,7 +509,7 @@ verdict. `estimated_satisfaction` is no longer asked for since prompt versions
 
 ## Reconciliation: how `task_succeeded` is decided
 
-The LLM's own verdict is not the last word. Six ordered rules run in
+The LLM's own verdict is not the last word. Seven ordered rules run in
 `src/session_analysis/reconcile.py::reconcile`; the **first** one that
 matches wins, and the winning rule name is stored on the row
 (`success_signal_source`) so a surprising verdict is always traceable back
@@ -546,20 +546,30 @@ to the rule that produced it rather than being a black box:
    (`last_run_status == "error"` or a non-empty `error_types`, sourced from
    the `llm_calls` ledger — not inferred from the transcript's tone). A hard
    override: Agnes's error signal is a fact, not a heuristic guess.
-4. **`abrupt_termination`** — the conversation ended on a tool result with
-   no assistant reply after it. This fires for the analyst corpus, where a
-   session can genuinely end mid-tool-call. It does not fire for the chat
-   corpus — `role="tool"` never occurs there, because a tool result rides
-   inside a user-role content block rather than its own role — so the
-   equivalent "died mid-flight" case on chat is caught by Rule 3 instead
-   (an incomplete streamed run surfaces as a recorded `error_types` entry;
-   see `app/worker/kinds_session_facets.py::record_from_conversation`).
-5. **`long_engaged`** — 15+ turns, the model's own confidence at least 0.5,
+4. **`run_end`** — with the `session_analysis_run_end` switch on, the
+   conversation's latest agent run ended in a way the platform recorded as a
+   stop: `timed_out`, `budget_exhausted`, `max_turns`, `context_exhausted`,
+   `error`, `interrupted` or `output_truncated`. `unknown`, which many runs on
+   the kai engine report even when they finish well, is not evidence and
+   leaves the verdict to the rules below. Stored rows keep their verdict until
+   the conversation is extracted again.
+5. **`abrupt_termination`** — the conversation ended after a tool call with no
+   assistant reply after it. On the analyst corpus that is a last message of
+   role `tool`, because a session can genuinely end mid-tool-call. The chat
+   corpus has no `role="tool"` (a tool result rides inside a user-role content
+   block), so there it is a last assistant message with no text after tools
+   ran, unless the last tool was a question waiting for a person
+   (`AskUserQuestion`) or an unattended run set the conversation going, since
+   a scheduled or webhook run can finish by acting through a tool with no
+   closing text. Those keep the model's verdict. A run that died mid-flight with an incomplete stream
+   is caught by Rule 3 first, as a recorded `error_types` entry (see
+   `app/worker/kinds_session_facets.py::record_from_conversation`).
+6. **`long_engaged`** — 15+ turns, the model's own confidence at least 0.5,
    sentiment not `"frustrated"`, and the model didn't explicitly say "no".
    People do not stay engaged for 15 turns in a conversation that is going
    nowhere, so a long, calm conversation reads as a success even when the
    model declines to commit to one.
-6. **`llm_verdict`** — falls through to the model's own `task_succeeded`
+7. **`llm_verdict`** — falls through to the model's own `task_succeeded`
    field. A **missing** verdict (the model omitted the field, or the
    response failed to parse) is treated as failure, never as success by
    default.
@@ -705,6 +715,17 @@ the headline tiles, the trend, Themes, Categories, the failure, sentiment and
 corpus tables and the list. The Conversation Taxonomy table, Topics, tools and
 Audit do not read them yet, and say so while a filter is active.
 
+### How the run ended
+
+Each chat row of `GET /api/admin/session-analysis/facets` carries `run_end`, read
+when requested from the conversation's latest agent run, and the conversation
+panel shows it as **How the run ended**: end reason, run status, trigger,
+compactions, the model's stop reason, cause, error code and provider status. It
+is a read-only fact behind Transcript access, needs no switch, and covers rows
+extracted long ago as long as the run row exists. The kai engine mostly records
+`unknown`, even for runs that finish well, so read `unknown` as "not recorded"
+rather than as a problem; the compaction count and stop reason say more there.
+
 ## Content policy: full transcripts reach the LLM
 
 Facet extraction sends each conversation's transcript to the LLM provider
@@ -848,7 +869,26 @@ arrives or is processed is still a signal), the
 results of one analysis, one-off details of a deal, the assistant's unconfirmed
 assumptions and guesses, refused requests and formatting preferences. Its transcript lines carry
 a `[tN]` turn marker (`src/session_analysis/prompt.py::render_marked_transcript`)
-so a signal can cite which turn it came from. With the switch off, extraction
+so a signal can cite which turn it came from. A personal-capture transcript over
+15,000 characters is fitted by `render_user_first_transcript`, which never shortens a
+user message. Older assistant and tool messages keep their first 300 characters,
+oldest first, each marked `[...]`. The last assistant message and anything after it
+are the conversation's ending: they are shortened only if that was not enough, and
+then keep both their start and their end around a `[...]`, because a reply cut at its
+opening reads to the model as a run that stopped. Each stays no longer than an older
+shortened message when space is that tight, so keeping the ending never pushes a
+transcript into `clip_transcript`, which elides the middle, user messages included.
+The platform metadata tells the model that a `[...]` is the platform's shortening,
+never where a message stopped, and Prompt & vocabularies shows that wording. Other
+prompt versions never take this path, so their rendered prompts and the store pass's
+`#t<hash>` skip are unaffected. This came without a prompt version change, so a
+version 7 row may predate it: the worker records when it first ran with this rendering
+(`session_facets:ending_kept` in `export_watermarks`), and the per-conversation
+extraction read answers `stale` with `rendered_differently` for a conversation whose
+ending is shortened and whose row was extracted before then, rather than showing a
+transcript the model never saw. Re-extract now brings the row up to date. A late thumb
+also moves `extracted_at`, so such a row can read as `faithful` once a thumb lands on
+it. With the switch off, extraction
 runs prompt version 2 (`PROMPT_VERSION`), with no `knowledge_signals` and no
 turn markers. The version is part of the facet cache key, so turning the switch on
 re-analyzes both corpora once (the chat walk restarts under its
@@ -1022,7 +1062,11 @@ first experience.
 
 - **Both corpora, from the admin page or the API**:
   `POST /api/admin/session-analysis/run?corpus=both|chat|analyst` — what the
-  "Run now" button on `/admin/session-analysis` calls. This is a dispatcher,
+  "Run now" button on `/admin/session-analysis` calls, after a confirmation
+  that estimates the extraction cost (`backfill/estimate`, which spends nothing,
+  at the per-corpus batch cap). Signal drafting and capture retries with
+  corporate memory on make further calls the estimate leaves out, and the dialog
+  says so. This is a dispatcher,
   not a third pipeline: it runs the analyst corpus through the same
   session-pipeline runner and enqueues the chat corpus as the same worker job
   as the two per-corpus routes below, taking the same per-processor lock and
@@ -1581,6 +1625,18 @@ places them under Conversation Categories and Conversation Themes. Design:
   the cosine between their centroid and the centroid they were named at
   (`named_centroid`) fell below `session_analysis.taxonomy.rename_check_below`
   (default 0.92).
+- **Name-fit check**, behind the `session_topic_name_fit_check` rollout switch.
+  A centroid barely moves when a Topic's members change, so after each refit the
+  job also compares each unpinned Topic's name with its members' `task_label`
+  and `task_summary`. When under `session_analysis.taxonomy.name_fit_below`
+  (default 0.75) of the members share a word with the name, and the Topic was
+  not named or checked in the last `name_fit_recheck_days` (default 14), it is
+  queued for the keep-or-rename call, worst first, at most
+  `max_name_fit_checks_per_run` (default 5) per run, with no regenerate call: a
+  colliding proposal keeps the current name and description. The word match costs nothing and
+  only picks candidates; the call decides. Its sample is spread across all
+  members rather than the nearest 15. Keeping a name stamps `named_at`; a rename
+  writes a `renamed` event with `reason: members_changed` and the share.
 - **One call per Topic.** The call sees up to 15 member conversations,
   nearest the centroid first, each as its `task_label`, `task_summary` and
   source, fenced as untrusted data, with every rule in the `system` channel.
@@ -1588,8 +1644,13 @@ places them under Conversation Categories and Conversation Themes. Design:
   five Topic names under each. It returns a 3–6 word name, a description, and
   an existing Category id or a new Category (with an existing or new Theme).
   A drifted Topic is asked whether its name still fits, and keeps its
-  Category.
+  Category. A call for a Topic that already has a Category sees neither the
+  Categories nor a request to choose one.
 - **Validation**, after the call:
+  - a description loses any JSON field that leaked in after its last sentence
+    and is cut at a sentence end, at most 400 characters; braces in ordinary
+    prose stay; a proposal with no usable name or description counts as
+    `invalid_output` and goes to the follow-up;
   - an id the call was not shown goes to the largest Category, flagged
     `unshown_id`;
   - a new Category or Theme whose normalized name matches an existing one,
@@ -1601,7 +1662,7 @@ places them under Conversation Categories and Conversation Themes. Design:
     is kept. It never falls back to the medoid's `task_label`, which is one
     person's conversation (`GENERIC_WORDS` and `disambiguate` in
     `src/session_analysis/naming.py`).
-    A drifted Topic whose new name collides keeps its current name;
+    A drifted Topic whose new name collides keeps its current name and description;
   - at most `max_new_categories_per_run` (default 3) new Categories and
     `max_new_themes_per_run` (default 1) new Themes per run. A proposal over
     the cap goes to the closest existing node, and its `moved` event records
@@ -1615,13 +1676,18 @@ places them under Conversation Categories and Conversation Themes. Design:
   `induction_max_topics` (default 400) Topics are ordered by centroid
   similarity and grouped in batches, and a final call reconciles the
   batches' Categories. The caps do not apply to this first grouping.
+- **Repairs stored descriptions.** Each run cleans the same debris from the
+  stored descriptions of live, unpinned nodes with no LLM call, writing a
+  `description_changed` event with `reason: description_repaired`. It does not
+  touch `named_at`. A Topic whose description is empty, or empty once cleaned,
+  is queued for the keep-or-rename call.
 - **Waits for embeddings.** While more than `naming_backfill_threshold`
   (default 10%) of analysed conversations lack a current embedding, the job
   returns `held` and names nothing; the previous names stay.
 - **Bounded.** At most `max_naming_calls_per_run` (default 200) calls per
   run, regenerations included. `0` turns naming off.
 - **Finishes later.** When a run is held, hits the call cap, has a failed
-  call, leaves a Topic Unplaced, or its first grouping produces no Category,
+  call or an `invalid_output` reply, leaves a Topic Unplaced, or its first grouping produces no Category,
   the job schedules a
   follow-up for the same run an hour later (keyed
   `session-taxonomy-name:<run id>:<attempt>`, at most 24), so the work does
@@ -1630,7 +1696,8 @@ places them under Conversation Categories and Conversation Themes. Design:
 - **Never writes into a newer run.** Each write locks the run's row and
   checks that it is still active, and updates only Topics the run last
   matched. A fit that becomes active mid-job stops the job.
-- **Recorded.** A name change writes a `renamed` event, a placement a
+- **Recorded.** A name change writes a `renamed` event, a description change
+  with the same name a `description_changed` event, a placement a
   `moved` event, and a new Category or Theme a `created` event, all on
   `session_taxonomy_events`.
 
@@ -2056,8 +2123,15 @@ are kept and come back when it is turned on again.
 ### Impact per node
 
 Corporate memory's Impact (`src/corporate_memory/impact.py`, design: spec
-§3.2) compares conversations that used a memory item with conversations in
-the same Conversation Topics that used none. It reads the same conversation
+§3.2) compares conversations a memory item reached with conversations in
+the same Conversation Topics that none reached: a Memory Reach Comparison. An
+item reached a conversation when it was delivered to it, a search returned it
+or the agent cited it, so this doesn't mean the item was used. The comparison
+is observational, not a measure of effect, because who an item reaches isn't
+random; a gap can come from who asks and what they ask, so the panel and the
+Improvement page show counts and say so. Memory checks are what test whether an
+item changes the answer. The API field keeps the name `impact`; the panel calls it
+"Success with and without a memory item". It reads the same conversation
 rows as node health (`session_taxonomy_repo().conversation_outcomes()`, one
 query over `session_conversation_paths`), so a conversation belongs to the
 durable taxonomy node its path names now, and a refit that keeps node ids
@@ -2079,9 +2153,9 @@ keeps every number.
   is reported as not attributable yet (`corpora[].attributable: false`) and
   left out of every comparison, because an instance whose analysts' CLIs
   predate analyst attribution would otherwise count every analyst
-  conversation as one that used no item. Within an attributable analyst
+  conversation as one that no item reached. Within an attributable analyst
   corpus the gaps above still apply: a Codex session or a telemetry-only
-  session can use an item and be counted as unattributed.
+  session can receive an item and be counted as unattributed.
 - **A run fitted before the taxonomy existed.** Its Topics carry no node id
   until the next fit matches them, so the same-topic comparison falls back to
   the run's clusters (`cluster_id` in `session_conversation_paths`) for those

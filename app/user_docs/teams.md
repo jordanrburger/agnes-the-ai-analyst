@@ -53,9 +53,13 @@ remembers what you asked before. To start over on a new topic, send `new`
 (or `/new`). Your next message then starts a new conversation. The old one is
 archived, not deleted.
 
-Answers arrive as formatted text. For the full view of a long answer, a
-table or a chart, open the conversation in {{ brand }} on the web, where it
-is listed with your other chats and marked **Teams DM**.
+Answers arrive as formatted text. An answer with a table or a chart arrives
+as a card: the table keeps its columns (up to 30 rows, with a note for the
+rest) and the chart is a picture. When {{ brand }} suggests follow-up
+questions, they show as buttons under the answer; click one to ask it. The
+**Open in web chat** button opens the conversation in {{ brand }} on the web,
+where it is listed with your other chats and marked **Teams DM**, and shows
+the full answer.
 
 ## Approvals and questions
 

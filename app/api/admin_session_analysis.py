@@ -38,7 +38,7 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.api.admin_session_taxonomy_health import hierarchy_enabled, refuse_unless_hierarchy, window_since
 from app.auth.access import require_admin
@@ -51,10 +51,14 @@ from app.instance_config import (
 )
 from app.switches import switch_value
 from app.worker.kinds_session_topics import FIT_IDEMPOTENCY_KEY, last_degradation_from_jobs
+from src.agent_runs import TASK_STILL_WAITING, end_reason, public_end_detail, yielded_to_wait
 from src.ingest.embeddings import embedding_capability, embedding_model_name
-from src.llm_pricing import call_cost_usd
+from src.llm_pricing import call_cost_usd, known_model
 from src.repositories import (
     RequiresPostgresBackend,
+    agent_runs_repo,
+    agent_tasks_repo,
+    export_watermarks_repo,
     jobs_repo,
     session_facet_embeddings_repo,
     session_facets_repo,
@@ -68,7 +72,12 @@ from src.session_analysis.extract import (
 from src.session_analysis.facet_text import EMBEDDING_VERSION
 from src.session_analysis.fit import clustering_available
 from src.session_analysis.llm_model import extractor_model
-from src.session_analysis.prompt import system_prompt, transcript_for_extraction
+from src.session_analysis.prompt import (
+    abridgement_note,
+    ending_is_shortened,
+    system_prompt,
+    transcript_for_extraction,
+)
 from src.session_analysis.record import (
     FAILURE_TYPES,
     OUTCOME_TYPES,
@@ -182,6 +191,11 @@ class SessionAnalysisSummary(BaseModel):
     technical_failures: int
     behavioral_failures: int
     probes: int
+    verdict_only: int = Field(
+        default=0,
+        description="Conversations whose success verdict is the model's opinion alone, with no feedback, outcome "
+        "or recorded error behind it.",
+    )
     taxonomy: TaxonomyAvailability
     by_theme: list[ThemeRow]
     by_category: list[CategoryRow]
@@ -196,12 +210,25 @@ class SessionAnalysisSummary(BaseModel):
 FacetFlag = Literal["low_confidence", "contradiction", "unplaced", "unlabelled"]
 
 
+class RunEnd(BaseModel):
+    trigger_kind: str
+    status: str
+    end_reason: str | None = None
+    error_code: str | None = None
+    compactions: int | None = None
+    finished_at: datetime | None = None
+    stop_reason: str | None = None
+    local_cause: str | None = None
+    api_error_status: int | None = None
+
+
 class FacetRow(BaseModel):
     source: str
     thread_id: str
     user_id: str | None = None
     agent_id: str | None = None
     started_by: StartedBy | None = None
+    run_end: RunEnd | None = None
     conversation_start: datetime | None = None
     conversation_end: datetime | None = None
     extracted_at: datetime | None = None
@@ -332,6 +359,9 @@ class RunResult(BaseModel):
 class BackfillEstimate(BaseModel):
     enabled: bool
     model: str
+    model_priced: bool = Field(
+        description="The model has a known price. Off, the figures use the costliest tier and can be far too high."
+    )
     per_conversation_usd: float
     analyzed_count: int
     estimated_usd: float | None
@@ -340,6 +370,7 @@ class BackfillEstimate(BaseModel):
 class PromptDisclosure(BaseModel):
     prompt_version: int
     system_prompt: str
+    transcript_abridgement: str
     task_categories: list[str]
     outcome_types: list[str]
     failure_types: list[str]
@@ -357,6 +388,7 @@ class StaleExtraction(BaseModel):
     state: Literal["stale"]
     row: FacetRow
     current_prompt_version: int
+    rendered_differently: bool = False
 
 
 class GoneExtraction(BaseModel):
@@ -663,6 +695,43 @@ def summary(
     }
 
 
+def _with_run_ends(rows: list[dict]) -> list[dict]:
+    chat_threads = [row["thread_id"] for row in rows if row["source"] == "chat"]
+    if not chat_threads:
+        return rows
+    try:
+        runs = agent_runs_repo().latest_run_ends(chat_threads)
+    except RequiresPostgresBackend:
+        return rows
+    waited = [str(run["id"]) for run in runs.values() if yielded_to_wait(run)]
+    waiting = agent_tasks_repo().still_waiting_runs(waited) if waited else set()
+    runs = {
+        thread: {**run, TASK_STILL_WAITING: str(run["id"]) in waiting} if yielded_to_wait(run) else run
+        for thread, run in runs.items()
+    }
+    return [
+        {**row, "run_end": _run_end(runs[row["thread_id"]])}
+        if row["source"] == "chat" and row["thread_id"] in runs
+        else row
+        for row in rows
+    ]
+
+
+def _run_end(run: dict) -> dict:
+    detail = public_end_detail(run["end_detail"]) or {}
+    return {
+        "trigger_kind": run["trigger_kind"],
+        "status": run["status"],
+        "end_reason": end_reason(run),
+        "error_code": run["error_code"],
+        "compactions": run["compactions"],
+        "finished_at": run["finished_at"],
+        "stop_reason": detail.get("stop_reason"),
+        "local_cause": detail.get("local_cause"),
+        "api_error_status": detail.get("api_error_status"),
+    }
+
+
 @router.get("/facets", response_model=FacetPage)
 def facets(
     source: str | None = Query(default=None),
@@ -742,7 +811,7 @@ def facets(
         "started_by": started_by,
         "user_id": user_id,
     }
-    rows = repo.list_facets(limit=limit, offset=offset, with_started_by=started_by_enabled(), **filters)
+    rows = _with_run_ends(repo.list_facets(limit=limit, offset=offset, with_started_by=started_by_enabled(), **filters))
     return {
         "rows": rows,
         "total": repo.count_facets(**filters),
@@ -994,6 +1063,7 @@ def backfill_estimate(
     return {
         "enabled": cfg is not None,
         "model": model,
+        "model_priced": known_model(model),
         "per_conversation_usd": round(per_conversation, 6),
         "analyzed_count": analyzed_count,
         "estimated_usd": estimated_usd,
@@ -1025,6 +1095,9 @@ def prompt_disclosure(_user: dict = Depends(require_transcript_access)) -> dict:
     return {
         "prompt_version": version,
         "system_prompt": system_prompt(knowledge_signals=knowledge_signals, personal_signals=personal_signals),
+        "transcript_abridgement": abridgement_note(
+            knowledge_signals=knowledge_signals, personal_signals=personal_signals
+        ),
         "task_categories": list(TASK_CATEGORIES),
         "outcome_types": list(OUTCOME_TYPES),
         "failure_types": list(FAILURE_TYPES),
@@ -1164,7 +1237,7 @@ def _locate_chat_record(thread_id: str) -> ConversationRecord | None:
     """
     from app.api.conversations_export import _export_denial_reason
     from app.worker.kinds_conversation_export import _repo_bundle
-    from app.worker.kinds_session_facets import record_from_conversation
+    from app.worker.kinds_session_facets import record_from_conversation, with_run_ends, with_unattended
     from src.conversation_export import ConversationExportRepoBundle, records_for_session_ids
     from src.observability.content_policy import content_export_mode, make_export_scrubber
 
@@ -1179,7 +1252,7 @@ def _locate_chat_record(thread_id: str) -> ConversationRecord | None:
     records = records_for_session_ids(bundle, [thread_id])
     if not records:
         return None
-    return record_from_conversation(records[0])
+    return with_run_ends(with_unattended([record_from_conversation(records[0])]))[0]
 
 
 def _locate_record(source: str, thread_id: str) -> ConversationRecord | None:
@@ -1248,6 +1321,8 @@ def extraction(
     current_version = facets_prompt_version(knowledge_signals=knowledge_signals, personal_signals=personal_signals)
     if row.get("prompt_version") != current_version:
         return {"state": "stale", "row": row, "current_prompt_version": current_version}
+    if personal_signals and not _rendered_as_today(row, record):
+        return {"state": "stale", "row": row, "current_prompt_version": current_version, "rendered_differently": True}
     transcript, _truncated = transcript_for_extraction(
         record, knowledge_signals=knowledge_signals, personal_signals=personal_signals
     )
@@ -1263,6 +1338,16 @@ def _personal_signals(source: str, knowledge_signals: bool) -> bool:
     from src.corporate_memory.personal_capture import personal_capture_on
 
     return knowledge_signals and source == "chat" and personal_capture_on()
+
+
+def _rendered_as_today(row: dict, record: ConversationRecord) -> bool:
+    from app.worker.kinds_session_facets import ENDING_KEPT_WATERMARK
+
+    if not ending_is_shortened(record.messages):
+        return True
+    since = export_watermarks_repo().get(ENDING_KEPT_WATERMARK)
+    extracted_at = row.get("extracted_at")
+    return since is not None and extracted_at is not None and extracted_at >= since[0]
 
 
 @router.post("/facets/{source}/{thread_id}/reextract", response_model=ReextractResult)
@@ -1305,13 +1390,18 @@ def reextract(
 
     extractor, model = _build_extractor(cfg)
     knowledge_signals = get_memory_config() is not None
+    personal_signals = _personal_signals(source, knowledge_signals)
+    if personal_signals:
+        from app.worker.kinds_session_facets import note_ending_kept_rendering
+
+        note_ending_kept_rendering()
     facets = extract_facets(
         record,
         extractor,
         model=model,
         timeout_s=120.0,
         knowledge_signals=knowledge_signals,
-        personal_signals=_personal_signals(source, knowledge_signals),
+        personal_signals=personal_signals,
     )
     if source == "analyst" and not _feeds_memory(thread_id):
         facets = replace(facets, knowledge_signals=())
@@ -1332,7 +1422,8 @@ def reextract(
                 "such as the corporate memory prompt before memory was turned off; nothing was rewritten"
             ),
         )
-    return {"row": _facet_row(source, thread_id)}
+    fresh = _facet_row(source, thread_id)
+    return {"row": _with_run_ends([fresh])[0] if fresh else None}
 
 
 def _clustering_availability(*, needs_embedder: bool = True) -> tuple[dict | None, str | None]:
