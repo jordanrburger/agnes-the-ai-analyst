@@ -510,17 +510,22 @@ class UiRunner:
             kwargs["storage_state"] = state
         context = self._browser(browser_name).new_context(**kwargs)
         base = self.base_url
+        closing = False
         try:
             page = context.new_page()
             page.on(
                 "console",
-                lambda msg: result.console_errors.append(scrub(msg.text, base)) if msg.type == "error" else None,
+                lambda msg: (
+                    result.console_errors.append(scrub(msg.text, base)) if msg.type == "error" and not closing else None
+                ),
             )
             page.on("pageerror", lambda exc: result.page_errors.append(scrub(str(exc), base)))
             page.on(
                 "requestfailed",
-                lambda req: result.failed_requests.append(
-                    f"{urlsplit(req.url).path} failed={scrub(req.failure or '', base)}"
+                lambda req: (
+                    result.failed_requests.append(f"{urlsplit(req.url).path} failed={scrub(req.failure or '', base)}")
+                    if not closing
+                    else None
                 ),
             )
             page.on(
@@ -568,6 +573,7 @@ class UiRunner:
                 except PlaywrightError as exc:
                     result.axe_error = f"{type(exc).__name__}: {scrub(str(exc).splitlines()[0], base)}"
         finally:
+            closing = True
             context.close()
         return result
 
