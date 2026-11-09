@@ -72,14 +72,25 @@ What the OAuth callback does with the list returned by `fetch_user_groups`:
    set. `Admin` keeps its mapping because it is a capability, not an
    audience: narrowing it to a Workspace group takes nothing away from
    anybody.
-3. **Login gate.** If `AGNES_GOOGLE_GROUP_PREFIX` is set AND the fetch
-   returned a non-empty list AND none of those groups match the prefix →
-   the callback redirects to `/login?error=not_in_allowed_group`. The
-   prefix gate fires only on a real, prefix-mismatched answer; if the
-   Admin SDK returned an empty list (transient failure or genuine
-   no-membership), the previous cached snapshot is preserved (fail-soft)
-   and the login proceeds — locking returning users out on a flaky API
-   call would be worse than the alternative.
+3. **Login gate.** If `AGNES_GOOGLE_GROUP_PREFIX` is set, signing in needs
+   a group under the prefix, and the check runs before an account is
+   created — a refused first sign-in leaves no account behind:
+   - Google answers with at least one group under the prefix → the user
+     signs in.
+   - Google answers with groups but none under the prefix, or with no
+     groups at all → `/login?error=not_in_allowed_group`.
+   - Google cannot be asked (an Admin SDK error, `GOOGLE_ADMIN_SDK_SUBJECT`
+     unset, the service account not resolvable, the database clock
+     unreadable) → an existing account that holds a `google_sync` membership
+     and whose last applied sync is at most **7 days** old signs in on that
+     snapshot, so an outage does not lock out confirmed members. Anyone
+     else gets `/login?error=group_check_unavailable`. On the DuckDB
+     backend, which keeps no sync clock, the membership alone admits.
+
+   While the prefix is set, the email magic link creates no new accounts
+   (an existing account still signs in by link): the link cannot check
+   group membership, and the prefix makes membership the condition for an
+   account.
 4. **Storage.** Surviving groups land in `user_group_members` with
    `source='google_sync'`. The underlying `user_groups` row's `name` is
    the **full Workspace email** (no separate `external_id` column — the
@@ -119,8 +130,9 @@ What the OAuth callback does with the list returned by `fetch_user_groups`:
      user left every allowed group — this path **drops** the user's
      `google_sync` memberships (sign-in would refuse the same user; a live
      session or PAT must not keep the last removed group's grants). An empty
-     or failed fetch never does: it is indistinguishable from an outage, so
-     the snapshot is kept;
+     or failed fetch never does, so one bad answer from Google cannot strip
+     every active session; the snapshot is kept, and a sign-in in the same
+     state is decided by the login gate above;
    - on an access **denial** (`require_resource_access` and friends), which
      resyncs synchronously and re-checks — at most once a minute per user,
      and not at all when the background path *successfully* synced the user

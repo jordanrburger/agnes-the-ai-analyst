@@ -37,6 +37,7 @@ from urllib.parse import quote
 from authlib.integrations.starlette_client import OAuth
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import RedirectResponse
+from starlette.concurrency import run_in_threadpool
 
 from app.auth.jwt import create_access_token, SESSION_COOKIE_MAX_AGE_SECONDS
 from app.auth._common import login_error_url, safe_next_path
@@ -312,6 +313,16 @@ async def microsoft_callback(request: Request):
             if domain not in allowed:
                 return RedirectResponse(url=login_error_url("domain_not_allowed", request.session.get("login_next")))
 
+        from app.auth.microsoft_group_sync import sign_in_answer, sign_in_refusal
+        from src.repositories import users_repo
+
+        access_token = str(token.get("access_token") or "")
+        answer = await run_in_threadpool(sign_in_answer, email, access_token)
+        if users_repo().get_by_email_ci(email) is None:
+            refusal = sign_in_refusal(answer, None)
+            if refusal:
+                return RedirectResponse(url=login_error_url(refusal, request.session.get("login_next")))
+
         # Find or create user. ``ensure_user`` grants Everyone membership at
         # creation time only (once) — we deliberately do NOT re-assert it on
         # every login, so an admin who later removes the membership stays
@@ -324,36 +335,14 @@ async def microsoft_callback(request: Request):
         except UserDeactivatedError:
             return RedirectResponse(url=login_error_url("deactivated", request.session.get("login_next")))
 
-        # Sync Entra ID groups → user_group_members (source='microsoft_sync').
-        # Config-gated, off by default — see app.auth.microsoft_group_sync
-        # and docs/auth-microsoft-oauth.md. Fail-soft: apply_user_groups
-        # never raises; on any failure (disabled, no Graph permission,
-        # network outage) it returns soft_failed=True and login proceeds
-        # with the previous membership snapshot untouched, exactly like the
-        # Google callback above. Unlike google.py's callback, there is no
-        # DuckDB-system-db-handle/conn dance here: apply_user_groups routes
-        # every read/write through the src.repositories factory and never
-        # touches ``conn`` (see its docstring) — opening a DuckDB handle just
-        # to pass it in and immediately discard it would be pointless work on
-        # every sign-in AND a new backend-split-guard violation
-        # (tests/test_backend_split_guard.py) on a Postgres instance.
         from app.auth.group_sources import entra
         from app.auth.microsoft_group_sync import apply_user_groups
 
         entra.note_sign_in(user["id"], user_info, email)
-        access_token = str(token.get("access_token") or "")
-        sync_result = apply_user_groups(user["id"], email, access_token, None)
-
-        # Login gate: mirrors the Google callback's not_in_allowed_group
-        # gate — denied=True means the prefix filter is configured and
-        # Graph returned a non-empty memberOf that contained zero groups
-        # matching it. soft_failed (sync disabled, empty fetch, Graph
-        # error) does NOT trigger this, so a transient Graph outage or
-        # the feature being off can never lock a user out.
-        if sync_result.denied:
-            return RedirectResponse(
-                url=login_error_url("microsoft_not_in_allowed_group", request.session.get("login_next"))
-            )
+        apply_user_groups(user["id"], email, access_token, None, answer=answer)
+        refusal = sign_in_refusal(answer, user["id"])
+        if refusal:
+            return RedirectResponse(url=login_error_url(refusal, request.session.get("login_next")))
 
         # Issue JWT — identity-only, authorization derives from
         # user_group_members at request time (see app.auth.access).
