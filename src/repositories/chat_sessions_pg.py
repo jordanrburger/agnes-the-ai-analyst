@@ -227,6 +227,11 @@ def _binding_or_none(raw: Any) -> dict | None:
 _NULL_TS_SENTINEL = datetime(1, 1, 1, tzinfo=timezone.utc)  # noqa: UP017 — module-wide style
 
 
+_AGENT_USED_SQL = (
+    "SELECT 1 FROM chat_sessions s WHERE s.agent_id = :agent_id AND (s.channel_thread_id IS NOT NULL "
+    "OR EXISTS (SELECT 1 FROM chat_messages m WHERE m.session_id = s.id AND m.role = 'user')) LIMIT 1"
+)
+
 class ChatSessionPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
@@ -389,6 +394,11 @@ class ChatSessionPgRepository:
                 {"user_email": user_email, "since": since},
             ).all()
         return [(r[0], r[1], bool(r[2])) for r in rows]
+
+    def agent_was_used(self, agent_id: str) -> bool:
+        with self._engine.connect() as conn:
+            row = conn.execute(sa.text(_AGENT_USED_SQL), {"agent_id": agent_id}).first()
+        return row is not None
 
     def list_agent_sessions(self, user_email: str, agent_id: str) -> list[ChatSession]:
         with self._engine.connect() as conn:

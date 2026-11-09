@@ -9,6 +9,6 @@
 ### Fixed
 - **Deleting an agent no longer races a message landing on it.** On Postgres
   instances, `DELETE /api/v1/agents/{agent_id}` and the new Undo wait for a
-  message or run that is being written to the agent, and a message arriving
-  after the delete is refused as `agent_deleted` instead of being stored on a
-  deleted agent.
+  message or run that is being written to the agent; a message arriving while
+  the delete runs is refused at once as `agent_deleting`, and one arriving
+  after it as `agent_deleted`, instead of being stored on a deleted agent.

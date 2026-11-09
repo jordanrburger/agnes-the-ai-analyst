@@ -67,6 +67,18 @@ def _unlock(conn: sa.Connection, statement: str, key: dict[str, str]) -> None:
         raise
 
 
+def _wait_for_lock(conn: sa.Connection, agent_id: str, key: dict[str, str]) -> None:
+    conn.execute(sa.text("SELECT set_config('lock_timeout', :t, false)"), {"t": f"{USE_FENCE_TIMEOUT_MS}ms"})
+    conn.commit()
+    try:
+        conn.execute(sa.text("SELECT pg_advisory_lock(hashtext(:k))"), key)
+    except sa.exc.OperationalError as exc:
+        conn.rollback()
+        if getattr(exc.orig, "sqlstate", None) != _LOCK_NOT_AVAILABLE:
+            raise
+        raise AgentLockBusy(agent_id) from exc
+
+
 def _decode(row: Any, now: datetime) -> dict[str, Any] | None:
     if row is None:
         return None
@@ -111,15 +123,11 @@ class AgentSettingsChangesPgRepository:
         except sa.exc.TimeoutError as exc:
             raise AgentFencePoolExhausted(agent_id) from exc
         try:
-            conn.execute(sa.text("SELECT set_config('lock_timeout', :t, false)"), {"t": f"{USE_FENCE_TIMEOUT_MS}ms"})
-            conn.commit()
-            try:
-                conn.execute(sa.text(f"SELECT pg_advisory_lock{mode}(hashtext(:k))"), key)
-            except sa.exc.OperationalError as exc:
+            if exclusive:
+                _wait_for_lock(conn, agent_id, key)
+            elif not conn.execute(sa.text("SELECT pg_try_advisory_lock_shared(hashtext(:k))"), key).scalar():
                 conn.rollback()
-                if getattr(exc.orig, "sqlstate", None) != _LOCK_NOT_AVAILABLE:
-                    raise
-                raise AgentLockBusy(agent_id) from exc
+                raise AgentLockBusy(agent_id)
             conn.commit()
             try:
                 yield

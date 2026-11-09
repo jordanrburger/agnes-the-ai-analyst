@@ -117,6 +117,11 @@ _NULL_TS_SENTINEL = datetime(1, 1, 1)  # noqa: DTZ001 — naive, matching this b
 _SESSION_LIFECYCLE_LOCK = threading.RLock()
 _STEERING_MUTATION_LOCK = threading.RLock()
 
+_AGENT_USED_SQL = (
+    "SELECT 1 FROM chat_sessions s WHERE s.agent_id = ? "
+    "AND EXISTS (SELECT 1 FROM chat_messages m WHERE m.session_id = s.id AND m.role = 'user') LIMIT 1"
+)
+
 _SESSION_GROUP = (
     " GROUP BY s.id, s.user_email, s.surface, s.slack_channel_id, s.slack_thread_ts, "
     "s.title, s.started_at, s.archived, s.is_co_session, s.ephemeral, "
@@ -1652,6 +1657,11 @@ class ChatRepository:
             [user_email, since.replace(tzinfo=None), since.replace(tzinfo=None)],
         ).fetchall()
         return [(r[0], r[1], bool(r[2])) for r in rows]
+
+    def agent_was_used(self, agent_id: str) -> bool:
+        if self._sessions_pg is not None:
+            return self._sessions_pg.agent_was_used(agent_id)
+        return self._conn.execute(_AGENT_USED_SQL, [agent_id]).fetchone() is not None
 
     def list_agent_sessions(self, user_email: str, agent_id: str) -> list[ChatSession]:
         """Every conversation (archived or not) the user has had with ``agent_id``, newest first."""

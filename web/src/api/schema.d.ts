@@ -33492,7 +33492,7 @@ export interface paths {
         put?: never;
         /**
          * Undo Agent Creation
-         * @description Undo the creation of an agent made in chat, from the owner's browser, where the created-agent card offers it. The agent is deleted as `DELETE /api/v1/agents/{agent_id}` deletes it. It works for 24 hours after a creation made in chat by any of the owner's agents (`409 creation_not_undoable` otherwise), and only while the owner has not written to the new agent and it has not run (`409 agent_in_use`). Anyone but the owner gets `404 agent_not_found`.
+         * @description Undo the creation of an agent made in chat, from the owner's browser, where the created-agent card offers it. The agent is deleted as `DELETE /api/v1/agents/{agent_id}` deletes it. It works for 24 hours after a creation made in chat by any of the owner's agents (`409 creation_not_undoable` otherwise), and only while nobody has written to the new agent in any conversation, it sits in no channel and it has not run (`409 agent_in_use`). Anyone but the owner gets `404 agent_not_found`.
          */
         post: operations["undo_agent_creation_api_v1_conversational_agents__agent_id__undo_post"];
         delete?: never;
@@ -33512,7 +33512,7 @@ export interface paths {
         put?: never;
         /**
          * Undo Agent Creation In Chat
-         * @description Undo the creation of an agent from the owner's live chat, when the person takes it back in this turn: the agent is deleted as `DELETE /api/v1/agents/{agent_id}` deletes it. It works for 24 hours after the agent of this chat made it (`409 creation_not_undoable` for any other agent), and only while the owner has not written to the new agent and it has not run (`409 agent_in_use`). `403 not_your_agent` from a chat with an agent someone else owns; `403 human_turn_required` from a scheduled, triggered or delegated run; `404 agent_not_found` for an agent the person does not own.
+         * @description Undo the creation of an agent from the owner's live chat, when the person takes it back in this turn: the agent is deleted as `DELETE /api/v1/agents/{agent_id}` deletes it. It works for 24 hours after the agent of this chat made it (`409 creation_not_undoable` for any other agent), and only while nobody has written to the new agent in any conversation, it sits in no channel and it has not run (`409 agent_in_use`). `403 not_your_agent` from a chat with an agent someone else owns; `403 human_turn_required` from a scheduled, triggered or delegated run; `404 agent_not_found` for an agent the person does not own.
          */
         post: operations["undo_agent_creation_in_chat_api_v1_conversational_agents__agent_id__undo_in_chat_post"];
         delete?: never;

@@ -390,7 +390,8 @@ def test_source_agent_cannot_create_a_target_beyond_its_own_authority(creation_w
 
 def test_undo_in_chat_deletes_an_untouched_agent_and_refuses_one_in_use(creation_world):
     from app.api.broker import _mint_identity_jwt
-    from src.repositories import agents_repo, chat_message_repo
+    from app.chat.types import Surface
+    from src.repositories import agents_repo, chat_message_repo, chat_session_repo
 
     world = creation_world
 
@@ -414,6 +415,16 @@ def test_undo_in_chat_deletes_an_untouched_agent_and_refuses_one_in_use(creation
     assert refused.status_code == 409 and refused.json()["detail"]["code"] == "agent_in_use"
     assert agents_repo().get_by_id(used["agent_id"])["deleted_at"] is None
 
+    in_channel = _create(world, _live_turn(world), key="channel-helper").json()
+    grantee_session = chat_session_repo().create_session(
+        user_email="grantee@test.com", surface=Surface.WEB, agent_id=in_channel["agent_id"]
+    )
+    chat_message_repo().append_message(
+        session_id=grantee_session.id, role="user", content="hi", sender_email="grantee@test.com"
+    )
+    used_by_grantee = undo(in_channel["agent_id"])
+    assert used_by_grantee.status_code == 409 and used_by_grantee.json()["detail"]["code"] == "agent_in_use"
+
     kept = _create(world, _live_turn(world), key="kept-helper").json()
     shared_turn = _live_turn(world, email="grantee@test.com", user_id="grantee1")
     from_shared = world.client.post(
@@ -428,44 +439,24 @@ def test_undo_in_chat_deletes_an_untouched_agent_and_refuses_one_in_use(creation
     assert agents_repo().get_by_id("by-hand")["deleted_at"] is None
 
 
-def test_a_message_landing_while_the_agent_is_deleted_waits_and_is_refused(creation_world):
-    import threading
-    import time
-
-    import sqlalchemy as sa
-
+def test_a_message_landing_while_the_agent_is_deleted_is_refused(creation_world):
     from app.chat.agent_use import AgentUnavailable, using_agent
-    from src.db_pg import get_engine
     from src.repositories import agent_settings_changes_repo, agents_repo, chat_message_repo
 
     made = _create(creation_world, _live_turn(creation_world), key="racing-helper").json()
-    held, done = threading.Event(), threading.Event()
 
-    def delete_under_fence():
-        with agent_settings_changes_repo().agent_use_fence(made["agent_id"], exclusive=True):
-            held.set()
-            with get_engine().connect() as conn:
-                waiting = sa.text(
-                    "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND objsubid = 1"
-                    " AND classid::bigint = (hashtext(:k)::bigint >> 32) & 4294967295"
-                    " AND objid::bigint = hashtext(:k)::bigint & 4294967295"
-                )
-                key = {"k": f"agent-use:{made['agent_id']}"}
-                deadline = time.monotonic() + 5
-                while not conn.execute(waiting, key).scalar() and time.monotonic() < deadline:
-                    conn.rollback()
-            agents_repo().soft_delete(made["agent_id"])
-        done.set()
-
-    deleter = threading.Thread(target=delete_under_fence)
-    deleter.start()
-    assert held.wait(5)
-    with pytest.raises(AgentUnavailable) as refused, using_agent(made["agent_id"]):
+    def land():
         chat_message_repo().append_message(
             session_id=made["conversation_id"], role="user", content="hello", sender_email=OWNER
         )
-    deleter.join(5)
-    assert done.is_set() and refused.value.reason == "deleted" and refused.value.code == "agent_deleted"
+
+    with agent_settings_changes_repo().agent_use_fence(made["agent_id"], exclusive=True):
+        with pytest.raises(AgentUnavailable) as deleting, using_agent(made["agent_id"]):
+            land()
+        agents_repo().soft_delete(made["agent_id"])
+    with pytest.raises(AgentUnavailable) as deleted, using_agent(made["agent_id"]):
+        land()
+    assert deleting.value.code == "agent_deleting" and deleted.value.code == "agent_deleted"
     assert not any(m.role == "user" for m in chat_message_repo().list_recent_messages(made["conversation_id"]))
 
 
