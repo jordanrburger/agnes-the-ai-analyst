@@ -109,6 +109,9 @@ export function waitingOnHandoff(agent: AgentIndexRow, schedules: readonly Sched
   return schedules.some((s) => s.last_run?.end_reason === TASK_WAITING_END)
 }
 
+export const withLiveWork = (agent: AgentIndexRow, working: boolean): AgentIndexRow =>
+  working && !agent.running ? { ...agent, running: true } : agent
+
 export function statusLine(
   agent: AgentIndexRow,
   schedules: readonly ScheduleRow[],

@@ -88,6 +88,11 @@ if [ -f /opt/agnes/runtime-control/chat-runtime-host.json ]; then
     exec systemctl start agnes-chat-runtime-boot.service
 fi
 
+exec 9>/var/lock/agnes-auto-upgrade.lock
+if ! flock -w 1800 9; then
+    echo "WARN: an auto-upgrade tick still holds /var/lock/agnes-auto-upgrade.lock after 30 minutes; booting without waiting for it"
+fi
+
 # --- 0a. VM-derived sizing: container memory ceilings + Postgres tuning ---
 # Terraform's app_mem_limit / scheduler_mem_limit / extraction_worker_mem_limit
 # accept "auto" (the default) to defer sizing to the box this script actually

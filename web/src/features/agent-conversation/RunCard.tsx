@@ -341,15 +341,24 @@ function Stopped({ card }: { card: RunCardData }) {
   )
 }
 
-function Waiting({ card }: { card: RunCardData }) {
+function Waiting({ card, on }: { card: RunCardData; on: RunCardHandlers }) {
   const item = card.items[0]!
   const name = item.schedule_name ? ` · ${item.schedule_name}` : ''
   return (
     <Line kind="waiting">
-      <span>
+      <Button
+        variant="invisible"
+        size="small"
+        className="run-card__toggle"
+        aria-expanded={card.expanded}
+        onClick={on.onToggle}
+      >
         <StatusMark tone="waiting" bare />
         {` ${STATUS_WORDS.waiting}${name} · ${whenText(item, card.now)}`}
-      </span>
+      </Button>
+      {card.expanded ? (
+        <Runs items={card.items} now={card.now} withSchedule onDetails={on.onDetails} />
+      ) : null}
     </Line>
   )
 }
@@ -466,7 +475,7 @@ function RunCardBody({
     case 'stopped':
       return <Stopped card={card} />
     case 'waiting':
-      return <Waiting card={card} />
+      return <Waiting card={card} on={on} />
     case 'live':
       return <Live card={card} on={on} />
     default:
