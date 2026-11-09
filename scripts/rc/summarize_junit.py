@@ -276,7 +276,7 @@ def compare(
         for case in rc_cases
         if case.outcome == "passed"
         and comparison.outcome(case.node_id) in BASELINE_FAILING
-        and case.node_id not in summary.intermittent
+        and not (case.node_id in summary.intermittent and comparison.outcome(case.node_id) == "xfailed")
     ]
     return comparison
 
@@ -427,11 +427,7 @@ def render_compared(
     else:
         baseline_line = "**Baseline ran no tests (all skipped or none): nothing could be compared.**"
     known_failing = sorted(summary.known_failing, key=lambda item: comparison.outcome(item[0].node_id) != "passed")
-    known_regressed = sum(
-        1
-        for case, _ in known_failing
-        if comparison.outcome(case.node_id) == "passed" and case.node_id not in summary.intermittent
-    )
+    known_regressed = sum(1 for case, _ in known_failing if comparison.outcome(case.node_id) == "passed")
     versions = f"RC {clean(version or 'unknown')} vs baseline {clean(baseline_version or 'unknown')}"
     header = [
         f"## RC regression: {versions} · {summary.passed}/{summary.total} passed",
