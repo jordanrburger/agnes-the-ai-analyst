@@ -146,7 +146,7 @@ import { landingApi } from './landingApi'
 import { useViewportRest } from './useViewportRest'
 import { AutoNoted } from './AutoNoted'
 import { flushDeletes } from './userNotes'
-import { FILE_ACTION_MESSAGE, statusLine } from '../agent-conversation/model'
+import { FILE_ACTION_MESSAGE, statusLine, withLiveWork } from '../agent-conversation/model'
 import { isRecipient, rowStatus } from '../agents-list/model'
 import { StatusMark } from '../../patterns'
 import { ConversationHistory } from './ConversationHistory'
@@ -606,16 +606,6 @@ export const ChatPage = ({
   const paneAgent = agentPanel ? panelAgent : null
   const openerAgent = panelInParent ? panelAgent : paneAgent
   const panelToggleAgent = panelInParent ? (embeddedIdentity?.id ?? null) : paneAgent
-  const pageLine =
-    pageAgent && !isTopic ? statusLine(pageAgent, parentPanel.schedules, new Date(), false) : null
-  const pageLoud = pageAgent && !isRecipient(pageAgent) ? rowStatus(pageAgent) : null
-  const pageStatus = pageLine ? (
-    <>
-      {pageLoud ? <StatusMark tone={pageLoud.tone} bare /> : null}
-      {pageLoud ? ' ' : null}
-      {pageLine}
-    </>
-  ) : null
   const conversation = useAgentConversation(client, conversationAgent, chatId, true)
   useEffect(() => {
     if (chatId !== startedHere.current) startedHere.current = null
@@ -667,6 +657,21 @@ export const ChatPage = ({
   })
   useShowRunRequests(showRunHere)
   const busy = chatId !== null && BUSY_PHASES.has(session.phase)
+  const agentWorking =
+    session.state.turnInFlight || runCards.views.some((view) => view.entry.type === 'live')
+  const headerAgent = pageAgent ? withLiveWork(pageAgent, agentWorking) : null
+  const pageLine =
+    headerAgent && !isTopic
+      ? statusLine(headerAgent, parentPanel.schedules, new Date(), false)
+      : null
+  const pageLoud = headerAgent && !isRecipient(headerAgent) ? rowStatus(headerAgent) : null
+  const pageStatus = pageLine ? (
+    <>
+      {pageLoud ? <StatusMark tone={pageLoud.tone} bare /> : null}
+      {pageLoud ? ' ' : null}
+      {pageLine}
+    </>
+  ) : null
   const readOnly = session.state.readOnly || topicClosed || earlier
 
   const lastAssistant = useRef<string | null>(null)
