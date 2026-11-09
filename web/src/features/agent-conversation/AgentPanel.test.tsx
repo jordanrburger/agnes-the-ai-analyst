@@ -476,13 +476,14 @@ describe('AgentPanel · Files', () => {
   })
 
   it('says there are no files yet', async () => {
-    const seen = stubFetch({
+    stubFetch({
       '/api/chat/sessions/s-live/files': { files: [], truncated: false },
       '/api/chat/agents/a1/runs?session_id=s-live': { items: [], live: true },
     })
     mount({ sessionId: 's-live' })
     await openFiles()
-    await waitFor(() => expect(seen).toContain('/api/chat/sessions/s-live/files'))
+    expect(await screen.findByText(/^No files yet\./)).toBeInTheDocument()
+    expect(screen.queryByText('Loading files…')).not.toBeInTheDocument()
     expectNoFiles()
   })
 
