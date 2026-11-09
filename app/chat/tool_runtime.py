@@ -499,6 +499,7 @@ async def await_result(*, chat_id: str, turn_id: str | None, timeout_s: float) -
 
 def dispatch_job(payload: dict, claim: Any, agent: dict[str, Any], *, run_id: str | None = None) -> bool:
     from app.chat import agent_job_turns, agent_jobs, routing
+    from app.chat.agent_use import AgentUnavailable
     from app.chat.manager import ConcurrencyCapHit
     from app.worker.kinds import CONCURRENCY_CAP_ERROR_PREFIX, _agent_response_origin
     from app.worker.kinds_agent_run import _fail_unsent
@@ -549,6 +550,10 @@ def dispatch_job(payload: dict, claim: Any, agent: dict[str, Any], *, run_id: st
             background=True,
         )
         record_prompt(turn)
+    except AgentUnavailable as exc:
+        release()
+        _fail_unsent(repo, claim, session.id, turn_id, generation, exc.code, str(exc))
+        return False
     except Exception as exc:
         logger.warning("agent_run %s: the prompt could not be recorded", claim.job_id, exc_info=True)
         release()

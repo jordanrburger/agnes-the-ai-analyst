@@ -224,6 +224,8 @@ def _dispatch(
     if generation is None:
         _kill_quietly(manager, loop, chat_id)
         return False
+    from app.chat.agent_use import AgentUnavailable
+
     initial_prompt_delivered = False
     try:
         if _on_loop(loop, manager.holds_user_message(chat_id)):
@@ -269,6 +271,10 @@ def _dispatch(
         logger.warning("agent_run %s: a dispatch step timed out after begin_dispatch; resolving", claim.job_id)
         _resolve_uncertain(repo, claim, chat_id, turn_id, generation, "dispatch_timed_out")
         _reap_created(manager, loop, created)
+        return False
+    except AgentUnavailable as exc:
+        _fail_unsent(repo, claim, chat_id, turn_id, generation, exc.code, str(exc))
+        _kill_quietly(manager, loop, chat_id)
         return False
     except SessionNotFound as exc:
         _fail_unsent(

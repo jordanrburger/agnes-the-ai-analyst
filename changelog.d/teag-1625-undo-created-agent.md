@@ -11,4 +11,5 @@
   instances, `DELETE /api/v1/agents/{agent_id}` and the new Undo wait for a
   message or run that is being written to the agent; a message arriving while
   the delete runs is refused at once as `agent_deleting`, and one arriving
-  after it as `agent_deleted`, instead of being stored on a deleted agent.
+  after it as `agent_deleted` (`409` from `/responses`), instead of being
+  stored on a deleted agent.
