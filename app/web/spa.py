@@ -1847,11 +1847,9 @@ ISLAND_ENTRIES: Final = frozenset(
         "src/islands/agent-avatar/main.ts",
         "src/islands/thinking-orb/main.tsx",
         "src/islands/ask-anywhere/main.ts",
-        "src/islands/chat-starters/main.ts",
         "src/islands/decision-panel/main.tsx",
         "src/islands/transcript-items/main.tsx",
         "src/islands/run-cards/main.tsx",
-        "src/islands/agent-panel/main.tsx",
         "src/islands/space-map/main.tsx",
     }
 )

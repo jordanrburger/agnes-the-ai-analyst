@@ -1,7 +1,7 @@
 import { FactList, ReadMore, ResourceChip, type Fact } from '../../patterns'
 import type { ResourceKind } from '../../patterns/ResourceChip'
-import type { AgentPanel } from '../../features/agent-panel/api'
-import { openEndedLine, otherChannelsLine } from '../../features/agent-panel/model'
+import type { AgentPanel } from './api'
+import { openEndedLine, otherChannelsLine } from './model'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 type Area = NonNullable<AgentPanel['reach']>['areas'][number]

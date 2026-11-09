@@ -292,6 +292,7 @@ export interface ArtifactsFiltersPageProps {
   instanceSettings?: ArtifactSettings
   newArtifactRequest?: number
   canChat?: boolean
+  agentProfiles: boolean
   onSearch: (next: FiltersSearch, options?: { replace?: boolean }) => void
 }
 
@@ -319,6 +320,7 @@ export function ArtifactsFiltersPage({
   instanceSettings,
   newArtifactRequest = 0,
   canChat = false,
+  agentProfiles,
   onSearch,
 }: ArtifactsFiltersPageProps) {
   const reportsOn = instanceSettings?.metric_governance === true
@@ -2384,6 +2386,7 @@ export function ArtifactsFiltersPage({
             onOpenChange={setWatchDialogOpen}
             client={client}
             artifact={watchTarget}
+            agentProfiles={agentProfiles}
             canManage={watchTarget.canManage}
             onWatched={(channelId, isDefault, events) => {
               setNeedsChannel(false)

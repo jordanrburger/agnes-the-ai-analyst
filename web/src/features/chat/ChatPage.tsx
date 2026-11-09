@@ -337,9 +337,9 @@ export const ChatPage = ({
     : undefined
   const row = sessions.data?.find((s) => s.id === chatId)
   const rowThread = row?.agent_thread
-  const lookupThread = row
-    ? rowThread === 'main' || rowThread === 'topic'
-    : chatId !== null && !sessions.isPending
+  const lookupThread =
+    agentConversations &&
+    (row ? rowThread === 'main' || rowThread === 'topic' : chatId !== null && !sessions.isPending)
   const rail = useQuery({
     queryKey: ['chat', 'rail'],
     queryFn: () => client.rail(),
@@ -360,7 +360,8 @@ export const ChatPage = ({
   const isTopic = threadKind === 'topic'
   const threadKnown =
     row !== undefined ||
-    (!sessions.isPending && !rail.isPending && (railRow !== undefined || !topic.isPending))
+    (!sessions.isPending &&
+      (!lookupThread || (!rail.isPending && (railRow !== undefined || !topic.isPending))))
   const newestFirst = threadKind === 'main' || threadKind === 'topic'
   const personal = railRow?.is_personal_agent === true
   const patchTopic = useMutation({
@@ -576,7 +577,7 @@ export const ChatPage = ({
     artifactBound: isArtifactBound(row),
   })
   const conversationAgent = panelAgent && !isTopic && threadKnown ? agentRef : null
-  const runsAgent = backgroundRuns && chatId ? agentRef : conversationAgent
+  const runsAgent = !agentProfiles ? null : backgroundRuns && chatId ? agentRef : conversationAgent
   const [detailRunId, setDetailRunId] = useState<string | null>(null)
   const runDetail = useQuery({
     queryKey: ['chat', 'run-card', runsAgent, detailRunId],
@@ -606,7 +607,7 @@ export const ChatPage = ({
   const paneAgent = agentPanel ? panelAgent : null
   const openerAgent = panelInParent ? panelAgent : paneAgent
   const panelToggleAgent = panelInParent ? (embeddedIdentity?.id ?? null) : paneAgent
-  const conversation = useAgentConversation(client, conversationAgent, chatId, true)
+  const conversation = useAgentConversation(client, conversationAgent, chatId, agentProfiles)
   useEffect(() => {
     if (chatId !== startedHere.current) startedHere.current = null
   }, [chatId])
