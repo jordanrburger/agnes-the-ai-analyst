@@ -16,10 +16,12 @@ import {
   type FacetSelection,
 } from '../../patterns'
 import {
+  MEMORY_SIGNALS,
   PAGE_SIZE,
   UNPLACED,
   UNPLACED_LABEL,
   type FacetRow,
+  type MemorySignalKind,
   type SessionAnalysisApi,
   type Summary,
   type TaxonomyLevel,
@@ -46,6 +48,8 @@ export const QUALITY_LABELS: Record<Quality, string> = {
   unplaced: 'Unplaced',
   unlabelled: 'Missing label or summary',
 }
+
+const MEMORY_REACHED = 'Reached by a memory item'
 
 const OUTCOME_LABELS: Record<Outcome, string> = { succeeded: 'Succeeded', failed: 'Failed' }
 
@@ -145,6 +149,21 @@ export function useConversationFilters(
       options: present((summary?.by_failure_type ?? []).map((row) => row.failure_type)),
     },
     {
+      key: 'signal',
+      label: 'Memory signal',
+      single: true,
+      values: () => [],
+      options: [...MEMORY_SIGNALS],
+      display: sentenceWord,
+    },
+    {
+      key: 'memory',
+      label: 'Memory item',
+      single: true,
+      values: () => [],
+      options: [MEMORY_REACHED],
+    },
+    {
       key: 'quality',
       label: 'Quality',
       single: true,
@@ -162,6 +181,8 @@ export function useConversationFilters(
     outcome: (value) => OUTCOME_LABELS[value as Outcome],
     sentiment: (value) => value,
     failure: (value) => value,
+    signal: (value) => value,
+    memory: () => MEMORY_REACHED,
     quality: (value) => QUALITY_LABELS[value as Quality],
   }
   const selection: Record<string, string[]> = {}
@@ -185,6 +206,8 @@ export function useConversationFilters(
       outcome: outcome ? reverse(OUTCOME_LABELS, outcome) : undefined,
       sentiment: pick('sentiment'),
       failure: pick('failure'),
+      signal: pick('signal') as MemorySignalKind | undefined,
+      memory: pick('memory') ? 'reached' : undefined,
       quality: quality ? reverse(QUALITY_LABELS, quality) : undefined,
       thread: undefined,
       source: undefined,
@@ -400,6 +423,8 @@ export function ConversationsBody({
             outcome: undefined,
             sentiment: undefined,
             failure: undefined,
+            signal: undefined,
+            memory: undefined,
             quality: undefined,
           })
         }

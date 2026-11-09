@@ -25,7 +25,7 @@ from sqlalchemy.engine import Engine
 from src.models.session_facets import SessionFacet
 from src.models.session_taxonomy import SessionTaxonomyNode
 from src.models.session_topics import SessionTopic, SessionTopicAssignment
-from src.repositories.session_taxonomy_pg import not_private_sql
+from src.repositories.session_taxonomy_pg import CURRENT_SIGNAL_SQL, not_private_sql
 from src.session_analysis.record import MULTI_TURN_MIN_TURNS
 
 _DELETE_CHUNK = 1000
@@ -839,6 +839,8 @@ class SessionFacetsPgRepository:
         q: str | None = None,
         theme: str | None = None,
         topic: str | None = None,
+        signal: str | None = None,
+        memory_reached: bool = False,
     ) -> list[Any]:
         """The WHERE terms shared by `list_facets` and `count_facets`.
 
@@ -875,6 +877,21 @@ class SessionFacetsPgRepository:
             terms.append(self._multi_turn())
         if failure_type:
             terms.append(table.c.failure_type == failure_type)
+        if signal:
+            terms.append(
+                sa.text(
+                    f"EXISTS (SELECT 1 FROM memory_signals ms WHERE ms.source = {table.name}.source "
+                    f"AND ms.thread_id = {table.name}.thread_id AND {CURRENT_SIGNAL_SQL} "
+                    "AND ms.signal_kind = :signal_kind)"
+                ).bindparams(signal_kind=signal)
+            )
+        if memory_reached:
+            terms.append(
+                sa.text(
+                    f"EXISTS (SELECT 1 FROM memory_item_usage u WHERE u.source = {table.name}.source "
+                    f"AND u.thread_id = {table.name}.thread_id)"
+                )
+            )
         if since is not None:
             terms.append(table.c.conversation_start >= since)
         if flag:
@@ -903,6 +920,8 @@ class SessionFacetsPgRepository:
         q: str | None = None,
         theme: str | None = None,
         topic: str | None = None,
+        signal: str | None = None,
+        memory_reached: bool = False,
     ) -> list[dict[str, Any]]:
         """One page of rows, newest conversation first.
 
@@ -933,6 +952,8 @@ class SessionFacetsPgRepository:
             q=q,
             theme=theme,
             topic=topic,
+            signal=signal,
+            memory_reached=memory_reached,
         ):
             stmt = stmt.where(term)
         stmt = (
@@ -967,6 +988,8 @@ class SessionFacetsPgRepository:
         q: str | None = None,
         theme: str | None = None,
         topic: str | None = None,
+        signal: str | None = None,
+        memory_reached: bool = False,
     ) -> int:
         """How many rows the same filters match, for paging."""
         stmt = sa.select(sa.func.count()).select_from(SessionFacet.__table__)
@@ -983,6 +1006,8 @@ class SessionFacetsPgRepository:
             q=q,
             theme=theme,
             topic=topic,
+            signal=signal,
+            memory_reached=memory_reached,
         ):
             stmt = stmt.where(term)
         with self._engine.connect() as conn:

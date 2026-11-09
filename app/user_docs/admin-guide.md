@@ -1306,12 +1306,15 @@ Taxonomy on [Session analysis](/admin/session-analysis):
   default).
 - Selecting a Theme, Category or Topic opens its detail: health, failure
   types, memory signals and, with corporate memory on, success with and without a memory item (with counts; not a measure of effect, because who an item reaches isn't random and an item reaching a conversation doesn't mean it was used), all for the chosen window, then what it
-  contains, its conversations count all time, the conversations nearest its
-  centre from all time with a link to its conversations in the chosen window, and its history. Its ⋯ menu renames,
+  contains, its conversations count all time, its most typical
+  conversations from all time with a link to its conversations in the chosen window, and its history. Its ⋯ menu renames,
   moves, merges or retires it. Each asks you to confirm and is recorded with
   your name.
-- On **Conversations**, filter by Theme, Category or Topic, and search the
-  labels and summaries. Every word you type must appear.
+- In that detail, each failure type, memory signal and **Reached by a memory
+  item** count opens the conversations behind it.
+- On **Conversations**, filter by Theme, Category or Topic, by memory signal or
+  by whether a memory item reached the conversation, and search the labels and
+  summaries. Every word you type must appear.
 
 ### Curating the Conversation Taxonomy (technical)
 

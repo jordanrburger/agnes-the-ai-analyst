@@ -39,6 +39,14 @@ export type TaxonomyEvent = Schemas['TaxonomyEvent']
 export type TaxonomyEditResult = Schemas['TaxonomyEditResult']
 export type RebuildResult = Schemas['RebuildResult']
 
+export const MEMORY_SIGNALS = [
+  'knowledge_missing',
+  'source_gap',
+  'user_corrected',
+  'user_taught',
+] as const
+export type MemorySignalKind = (typeof MEMORY_SIGNALS)[number]
+
 export const WINDOWS = ['7', '30', '90'] as const
 export type Window = (typeof WINDOWS)[number]
 export const CORPORA = ['all', 'chat', 'analyst'] as const
@@ -62,6 +70,8 @@ export interface FacetQuery {
   q?: string
   theme?: string
   topic?: string
+  signal?: MemorySignalKind
+  memory_reached?: boolean
   limit: number
   offset: number
 }

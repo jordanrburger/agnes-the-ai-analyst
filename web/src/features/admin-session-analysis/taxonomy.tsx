@@ -34,6 +34,7 @@ import {
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import type {
+  MemorySignalKind,
   SessionAnalysisApi,
   TaxonomyConversation,
   TaxonomyEvent,
@@ -961,20 +962,57 @@ function healthFacts(node: TaxonomyNode): Fact[] {
   ]
 }
 
-function countFacts(counts: Record<string, number>): Fact[] {
-  return Object.entries(counts)
-    .filter(([, count]) => count > 0)
-    .map(([kind, count]) => ({ label: sentenceWord(kind), value: fmtN(count) }))
+function conversationsHref(node: TaxonomyNode, search: SaSearch, filter: SaSearch): string {
+  return hrefFor({
+    view: 'conversations',
+    days: search.days,
+    [node.level]: node.id,
+    ...filter,
+  })
 }
 
-function memoryFacts(node: TaxonomyNode): Fact[] {
+function countFacts(
+  counts: Record<string, number>,
+  href: (kind: string) => string,
+  hint: string,
+): Fact[] {
+  return Object.entries(counts)
+    .filter(([, count]) => count > 0)
+    .map(([kind, count]) => ({
+      label: sentenceWord(kind),
+      value: (
+        <AppLink href={href(kind)} title={hint}>
+          {fmtN(count)}
+        </AppLink>
+      ),
+    }))
+}
+
+function failureFacts(node: TaxonomyNode, search: SaSearch): Fact[] {
+  return countFacts(
+    node.health?.failure_types ?? {},
+    (failure) => conversationsHref(node, search, { failure }),
+    'Show these conversations',
+  )
+}
+
+function memoryFacts(node: TaxonomyNode, search: SaSearch): Fact[] {
   const health = node.health
   if (!health) return []
+  const reached = rateText(health.attributed_conversations, health.conversations)
   return [
-    ...countFacts(health.signals),
+    ...countFacts(
+      health.signals,
+      (signal) => conversationsHref(node, search, { signal: signal as MemorySignalKind }),
+      'Show the conversations that raised these signals',
+    ),
     {
       label: 'Reached by a memory item',
-      value: rateText(health.attributed_conversations, health.conversations),
+      value: health.attributed_conversations ? (
+        <AppLink href={conversationsHref(node, search, { memory: 'reached' })}>{reached}</AppLink>
+      ) : (
+        reached
+      ),
     },
   ]
 }
@@ -1249,17 +1287,17 @@ export function NodePanel({
           >
             <FactList layout="columns" facts={healthFacts(node)} />
           </SidePanelSection>
-          {node.health && countFacts(node.health.failure_types).length > 0 && (
+          {failureFacts(node, search).length > 0 && (
             <SidePanelSection title={`Failures by type, last ${days} days`}>
-              <FactList layout="columns" facts={countFacts(node.health.failure_types)} />
+              <FactList layout="columns" facts={failureFacts(node, search)} />
             </SidePanelSection>
           )}
-          {memoryFacts(node).length > 0 && (
+          {memoryFacts(node, search).length > 0 && (
             <SidePanelSection
               title="Memory"
               description={`Memory signals the conversations here raised in the last ${days} days, by kind.`}
             >
-              <FactList layout="columns" facts={memoryFacts(node)} />
+              <FactList layout="columns" facts={memoryFacts(node, search)} />
             </SidePanelSection>
           )}
           {memoryReachFacts(node).length > 0 && (
