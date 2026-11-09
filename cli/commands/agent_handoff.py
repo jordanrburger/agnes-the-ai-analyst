@@ -79,7 +79,7 @@ def chains(
     session: str = typer.Option("", "--session", help="Only chains started in this conversation"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """List chains of work your agents passed on, with every step and where each stands."""
+    """List chains of work your agents passed on, step by step."""
     params = {key: value.strip() for key, value in (("agent_id", agent), ("session_id", session)) if value.strip()}
     resp = api_get("/api/v1/agent-handoff-chains", params=params)
     if resp.status_code != 200:
@@ -148,7 +148,7 @@ def allow(
     handoff_id: str = typer.Argument(..., help="Id of a step waiting for your permission"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Allow one agent to hand work to another; later handoffs between the two start without asking.
+    """Allow one agent to hand work to another, now and from then on.
 
     Needs a full-surface personal token (`agnes auth import-token`): the token `agnes auth login` stores
     cannot give agents new permissions."""
