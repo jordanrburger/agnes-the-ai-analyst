@@ -14048,13 +14048,14 @@ class ChatManager:
             referenced = session is not None and session.sandbox_id == name
             if referenced and row.get("metadata_guarded") is not False:
                 continue
-            retire_unguarded = getattr(self._provider, "retire_unguarded", None)
+            destroy_exact = getattr(self._provider, "destroy_exact", None)
             container_id = str(row.get("container_id") or "")
-            if referenced and not (inspect.iscoroutinefunction(retire_unguarded) and container_id):
+            exact = inspect.iscoroutinefunction(destroy_exact) and bool(container_id)
+            if referenced and not exact:
                 continue
             try:
-                if referenced and retire_unguarded is not None:
-                    await retire_unguarded(sandbox_id=name, container_id=container_id)
+                if exact and destroy_exact is not None:
+                    await destroy_exact(sandbox_id=name, container_id=container_id)
                 else:
                     await self._provider.destroy(sandbox_id=name)
             except Exception:

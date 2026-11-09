@@ -780,7 +780,7 @@ class DockerSandboxProvider:
         """No-op: a local container has no external timeout to extend."""
         return
 
-    async def retire_unguarded(self, *, sandbox_id: str, container_id: str) -> None:
+    async def destroy_exact(self, *, sandbox_id: str, container_id: str) -> None:
         await self._client.rm(sandbox_id, expected_container_id=container_id)
 
     async def destroy(self, *, sandbox_id: str) -> None:

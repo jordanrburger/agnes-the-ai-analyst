@@ -930,7 +930,8 @@ if [ -n "$EXTRACT_CID" ]; then
     if extract_host_artifact scripts/ops/agnes-metadata-harden.sh "$METADATA_HARDEN"; then
         chmod 0755 "$METADATA_HARDEN"
     else
-        logger -t agnes-auto-upgrade "WARN: failed to extract scripts/ops/agnes-metadata-harden.sh from $IMAGE — keeping existing $METADATA_HARDEN"
+        logger -t agnes-auto-upgrade "WARN: failed to extract scripts/ops/agnes-metadata-harden.sh from $IMAGE — keeping existing $METADATA_HARDEN" \
+          || echo "WARN: failed to extract scripts/ops/agnes-metadata-harden.sh from $IMAGE" >&2
     fi
 fi
 
@@ -945,9 +946,13 @@ if [ -n "$(_env_get KAI_SANDBOX_GATEWAY_KEY)" ] && [ -x /opt/agnes/scripts/ops/a
 fi
 
 if [ -x "$METADATA_HARDEN" ]; then
-    { "$METADATA_HARDEN" agnes-apps "chat sandbox" 2>&1 >/dev/null \
-        || echo "WARN: chat-sandbox metadata hardening helper failed"; } | logger -t agnes-auto-upgrade \
-        || echo "WARN: could not log the chat-sandbox metadata hardening output" >&2
+    METADATA_HARDEN_OUTPUT="$("$METADATA_HARDEN" agnes-apps "chat sandbox" 2>&1 >/dev/null)" \
+      || METADATA_HARDEN_OUTPUT="${METADATA_HARDEN_OUTPUT}${METADATA_HARDEN_OUTPUT:+
+}WARN: chat-sandbox metadata hardening helper failed"
+    if [ -n "$METADATA_HARDEN_OUTPUT" ]; then
+        printf '%s\n' "$METADATA_HARDEN_OUTPUT" | logger -t agnes-auto-upgrade \
+          || printf '%s\n' "$METADATA_HARDEN_OUTPUT" >&2
+    fi
 fi
 
 # Retry the optional kai-agent engine on EVERY tick it is found down, not

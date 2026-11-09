@@ -6092,7 +6092,7 @@ def test_orphan_sweep_retires_a_referenced_sandbox_without_the_metadata_guard(ma
         async def _retire(*, sandbox_id, container_id):
             retired.append((sandbox_id, container_id))
 
-        manager._provider.retire_unguarded = _retire
+        manager._provider.destroy_exact = _retire
         assert await manager.reap_orphan_sandboxes() == 1
         assert retired == [("agnes-chatsbx-legacy-1", "c" * 64)]
         assert destroyed == []
