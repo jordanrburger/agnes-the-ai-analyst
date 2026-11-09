@@ -6,7 +6,12 @@ import { SideNav, SidePanel, StateView } from '../../../patterns'
 import { KEYS, artifactDetailApi } from '../../artifact-detail/api'
 import { PagesSection } from '../../artifact-detail/PagesSection'
 import { SpaceSettings } from './SpaceSettings'
-import { AnalyticsRows, WebhookRows } from './EngagementSections'
+import {
+  AnalyticsRows,
+  OwnershipRows,
+  WebhookRows,
+  type OwnershipActions,
+} from './EngagementSections'
 import { useRouteContext } from '@tanstack/react-router'
 import { NotificationsSection, TransferSection } from './OtherSections'
 import { DataSection } from './DataSection'
@@ -134,7 +139,9 @@ export function SettingsSheet({
   canManage,
   spacePath = [],
   page,
+  ownership,
 }: {
+  ownership?: OwnershipActions
   canManage?: boolean
   spacePath?: string[]
   page?: string
@@ -446,7 +453,25 @@ export function SettingsSheet({
           </div>
         ),
       })
-    if (isAdmin)
+    if (manage && ownership)
+      items.push({
+        id: 'ownership',
+        label: 'Ownership',
+        hint: trashed ? 'In trash' : undefined,
+        body: (
+          <div id="sheet-pd-transfer">
+            <OwnershipRows
+              actions={ownership}
+              hasPassword={a.has_password === true}
+              isPublic={a.visibility === 'public'}
+              trashed={trashed}
+              owner={owner}
+              transfer={isAdmin ? <TransferSection api={api} id={id} /> : undefined}
+            />
+          </div>
+        ),
+      })
+    else if (isAdmin)
       items.push({
         id: 'ownership',
         label: 'Ownership',

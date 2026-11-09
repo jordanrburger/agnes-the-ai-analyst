@@ -1,6 +1,6 @@
 import { Button } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../../api/client'
 import { humanError } from '../../../api/errorMessages'
 import {
@@ -12,7 +12,7 @@ import {
   relativeAgo,
 } from '../../../patterns'
 import { pluralize } from '../../../patterns/pluralize'
-import { SettingGroup } from '../../../patterns/SettingRow'
+import { SettingGroup, SettingRow } from '../../../patterns/SettingRow'
 import { toast } from '../../../patterns/toast'
 import {
   artifactDetailApi,
@@ -417,6 +417,111 @@ export function WebhookRows({
           onConfirm={() => remove.mutate(removing)}
         />
       )}
+    </SidePanelSection>
+  )
+}
+
+export interface OwnershipActions {
+  rename: () => void
+  rotate: () => void
+  setPassword: () => void
+  clearPassword: () => void
+  trash: () => void
+  restore: () => void
+  purge: () => void
+}
+
+export function OwnershipRows({
+  actions,
+  hasPassword,
+  isPublic,
+  trashed,
+  owner,
+  transfer,
+}: {
+  actions: OwnershipActions
+  hasPassword: boolean
+  isPublic: boolean
+  trashed: boolean
+  owner: boolean
+  transfer?: ReactNode
+}) {
+  const button =
+    (label: string, onClick: () => void, quiet = false) =>
+    () => (
+      <Button variant={quiet ? 'invisible' : 'secondary'} size="small" onClick={onClick}>
+        {label}
+      </Button>
+    )
+  return (
+    <SidePanelSection title="Ownership">
+      {!trashed && (
+        <SettingGroup>
+          <SettingRow
+            label="Name"
+            description="The title readers see in the list and at the top of the page."
+            control={button('Rename…', actions.rename)}
+          />
+          {owner && (
+            <SettingRow
+              label="Link"
+              description="A new link stops the old one from working. People who still have access open it from Agnes."
+              control={button('Get a new link…', actions.rotate)}
+            />
+          )}
+          {owner && (hasPassword || isPublic) && (
+            <SettingRow
+              label="Password"
+              description={
+                hasPassword
+                  ? 'Readers of the link need the password. Signed-in people with access don’t.'
+                  : 'Ask for a password before the link opens.'
+              }
+              control={() => (
+                <span className="tw:flex tw:gap-2">
+                  {isPublic && (
+                    <Button variant="secondary" size="small" onClick={actions.setPassword}>
+                      {hasPassword ? 'Change…' : 'Set password…'}
+                    </Button>
+                  )}
+                  {hasPassword && (
+                    <Button variant="invisible" size="small" onClick={actions.clearPassword}>
+                      Clear
+                    </Button>
+                  )}
+                </span>
+              )}
+            />
+          )}
+        </SettingGroup>
+      )}
+      {transfer}
+      <SettingGroup>
+        {trashed ? (
+          <SettingRow
+            label="In the trash"
+            description="Readers can’t open it until it’s restored."
+            control={() => (
+              <span className="tw:flex tw:gap-2">
+                <Button variant="secondary" size="small" onClick={actions.restore}>
+                  Restore
+                </Button>
+                {owner && (
+                  <Button variant="invisible" size="small" onClick={actions.purge}>
+                    Delete forever…
+                  </Button>
+                )}
+              </span>
+            )}
+          />
+        ) : (
+          <SettingRow
+            label="Trash"
+            description="Readers lose access until it’s restored. You can restore it from the trash."
+            control={button('Move to trash…', actions.trash, true)}
+          />
+        )}
+      </SettingGroup>
     </SidePanelSection>
   )
 }

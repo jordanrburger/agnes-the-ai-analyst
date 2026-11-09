@@ -877,6 +877,15 @@ export function useArtifactViewer(
           spacePath={trail.steps.map((s) => s.shareId)}
           page={search.page}
           onShare={() => setSharing(true)}
+          ownership={{
+            rename: () => setDialog({ kind: 'rename' }),
+            rotate: () => setDialog({ kind: 'confirm', action: 'rotate' }),
+            setPassword: () => setDialog({ kind: 'password' }),
+            clearPassword: () => setDialog({ kind: 'confirm', action: 'clear-password' }),
+            trash: () => setDialog({ kind: 'confirm', action: 'trash' }),
+            restore: () => setDialog({ kind: 'confirm', action: 'restore' }),
+            purge: () => setDialog({ kind: 'confirm', action: 'purge' }),
+          }}
           details={data ? { api, artifact: data, viewer, manage, head } : undefined}
           versions={{
             ctx: {
