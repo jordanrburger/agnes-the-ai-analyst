@@ -94,6 +94,10 @@ export function signalSourceLabel(value: string | null | undefined): string {
   return (value && SIGNAL_SOURCE_LABELS[value]) || sentence(value, 'Unclassified')
 }
 
+export function memorySignalLabel(value: string | null | undefined): string {
+  return sentence(value, 'Unclassified')
+}
+
 export function sourceLabel(value: string | null | undefined): string {
   return (value && SOURCE_LABELS[value]) || sentence(value, 'Unclassified')
 }

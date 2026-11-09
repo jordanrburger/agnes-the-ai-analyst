@@ -28,7 +28,7 @@ from src.models.rbac import User
 from src.models.session_facets import SessionFacet
 from src.models.session_taxonomy import SessionTaxonomyNode
 from src.models.session_topics import SessionTopic, SessionTopicAssignment
-from src.repositories.session_taxonomy_pg import not_private_sql
+from src.repositories.session_taxonomy_pg import CURRENT_SIGNAL_SQL, not_private_sql
 from src.session_analysis.record import MULTI_TURN_MIN_TURNS
 
 _DELETE_CHUNK = 1000
@@ -514,7 +514,7 @@ class SessionFacetsPgRepository:
 
         not_probe = table.c.is_probe.is_(False)
         probes_sum = sa.func.sum(sa.case((table.c.is_probe.is_(True), 1), else_=0))
-        succeeded_sum = sa.func.sum(sa.case((table.c.task_succeeded.is_(True), 1), else_=0))
+        succeeded_sum = sa.func.sum(sa.case((sa.and_(not_probe, table.c.task_succeeded.is_(True)), 1), else_=0))
         verdict_only_sum = sa.func.sum(
             sa.case((sa.and_(not_probe, table.c.success_signal_source == "llm_verdict"), 1), else_=0)
         )
@@ -525,7 +525,7 @@ class SessionFacetsPgRepository:
         # that re-derives it — including the admin page's JavaScript — is a
         # duplicate definition that silently diverges the first time the
         # vocabulary changes.
-        technical_sum = sa.func.sum(sa.case((table.c.is_technical_failure.is_(True), 1), else_=0))
+        technical_sum = sa.func.sum(sa.case((sa.and_(not_probe, table.c.is_technical_failure.is_(True)), 1), else_=0))
         behavioral_sum = sa.func.sum(
             sa.case(
                 (
@@ -959,6 +959,8 @@ class SessionFacetsPgRepository:
         topic: str | None = None,
         started_by: str | None = None,
         user_id: str | None = None,
+        signal: str | None = None,
+        memory_reached: bool = False,
     ) -> list[Any]:
         """The WHERE terms shared by `list_facets` and `count_facets`.
 
@@ -994,6 +996,21 @@ class SessionFacetsPgRepository:
             terms.append(self._multi_turn())
         if failure_type:
             terms.append(table.c.failure_type == failure_type)
+        if signal:
+            terms.append(
+                sa.text(
+                    f"EXISTS (SELECT 1 FROM memory_signals ms WHERE ms.source = {table.name}.source "
+                    f"AND ms.thread_id = {table.name}.thread_id AND {CURRENT_SIGNAL_SQL} "
+                    "AND ms.signal_kind = :signal_kind)"
+                ).bindparams(signal_kind=signal)
+            )
+        if memory_reached:
+            terms.append(
+                sa.text(
+                    f"EXISTS (SELECT 1 FROM memory_item_usage u WHERE u.source = {table.name}.source "
+                    f"AND u.thread_id = {table.name}.thread_id)"
+                )
+            )
         if since is not None:
             terms.append(table.c.conversation_start >= since)
         if flag:
@@ -1025,6 +1042,8 @@ class SessionFacetsPgRepository:
         started_by: str | None = None,
         user_id: str | None = None,
         with_started_by: bool = False,
+        signal: str | None = None,
+        memory_reached: bool = False,
     ) -> list[dict[str, Any]]:
         """One page of rows, newest conversation first.
 
@@ -1058,6 +1077,8 @@ class SessionFacetsPgRepository:
             topic=topic,
             started_by=started_by,
             user_id=user_id,
+            signal=signal,
+            memory_reached=memory_reached,
         ):
             stmt = stmt.where(term)
         stmt = (
@@ -1094,6 +1115,8 @@ class SessionFacetsPgRepository:
         topic: str | None = None,
         started_by: str | None = None,
         user_id: str | None = None,
+        signal: str | None = None,
+        memory_reached: bool = False,
     ) -> int:
         """How many rows the same filters match, for paging."""
         stmt = sa.select(sa.func.count()).select_from(SessionFacet.__table__)
@@ -1112,6 +1135,8 @@ class SessionFacetsPgRepository:
             topic=topic,
             started_by=started_by,
             user_id=user_id,
+            signal=signal,
+            memory_reached=memory_reached,
         ):
             stmt = stmt.where(term)
         with self._engine.connect() as conn:

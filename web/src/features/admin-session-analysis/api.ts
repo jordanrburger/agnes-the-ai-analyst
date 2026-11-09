@@ -40,6 +40,15 @@ export type TaxonomyConversation = Schemas['TaxonomyConversation']
 export type TaxonomyEvent = Schemas['TaxonomyEvent']
 export type TaxonomyEditResult = Schemas['TaxonomyEditResult']
 export type RebuildResult = Schemas['RebuildResult']
+export type LiveFindings = Schemas['TopicFindings']
+
+export const MEMORY_SIGNALS = [
+  'knowledge_missing',
+  'source_gap',
+  'user_corrected',
+  'user_taught',
+] as const
+export type MemorySignalKind = (typeof MEMORY_SIGNALS)[number]
 
 export const WINDOWS = ['7', '30', '90'] as const
 export type Window = (typeof WINDOWS)[number]
@@ -67,6 +76,8 @@ export interface FacetQuery {
   started_by?: StartedBy
   user_id?: string
   agent_id?: string
+  signal?: MemorySignalKind
+  memory_reached?: boolean
   limit: number
   offset: number
 }
@@ -193,6 +204,12 @@ export function sessionAnalysisApi(api: ApiClient) {
           params: { path: { node_id: nodeId } },
         }),
       ),
+    liveFindings: (): Promise<LiveFindings['findings']> =>
+      unwrap(
+        api.GET('/api/admin/session-analysis/taxonomy/findings', {
+          params: { query: { status: ['open', 'acted'], limit: 200 } },
+        }),
+      ).then((response) => response.findings),
     rebuild: (): Promise<RebuildResult> =>
       unwrap(api.POST('/api/admin/session-analysis/taxonomy/rebuilds')),
   }

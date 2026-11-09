@@ -75413,6 +75413,12 @@ export interface components {
             max_conversations_per_run: number | null;
             /** Model */
             model: string;
+            /**
+             * Needs Attention
+             * @description The `session_analysis_needs_attention` switch: the page shows Needs attention.
+             * @default false
+             */
+            needs_attention: boolean;
             /** Oldest Waiting At */
             oldest_waiting_at?: string | null;
             /**
@@ -104092,6 +104098,10 @@ export interface operations {
                 theme?: string | null;
                 /** @description Only conversations in this Conversation Topic id. Needs the `session_analysis_hierarchy` switch. */
                 topic?: string | null;
+                /** @description Only conversations that raised this kind of memory signal. */
+                signal?: ("knowledge_missing" | "source_gap" | "user_corrected" | "user_taught") | null;
+                /** @description Only conversations a memory item reached. */
+                memory_reached?: boolean;
                 limit?: number;
                 offset?: number;
             };

@@ -1180,7 +1180,12 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   `agnes admin memory-domain`. See
   [Knowledge and memory](/documentation/corporate-memory).
 - [Session analysis](/admin/session-analysis): what people use {{ brand }}
-  for and how it went. **Run now** starts a paid run, so it asks first and gives
+  for and how it went. With **Open the page with what needs attention** on under
+  Session analysis in [Instance settings](/admin/server-config), the Overview
+  tab opens with **Needs attention**: up to three open Topic Findings, then the
+  worst problems in the window and source you chose (a Category that succeeds
+  far less often than the rest, the most common failure, and frustrated or
+  unhappy people), each linking to the conversations behind it. **Run now** starts a paid run, so it asks first and gives
   an estimate of the analysis cost. The page header shows how many sessions are waiting
   to be analyzed. Beside the success rate, **model opinion only** says how many
   verdicts rest on the model's reading alone, with no feedback, outcome or
@@ -1330,12 +1335,15 @@ Taxonomy on [Session analysis](/admin/session-analysis):
   default).
 - Selecting a Theme, Category or Topic opens its detail: health, failure
   types, memory signals and, with corporate memory on, success with and without a memory item (with counts; not a measure of effect, because who an item reaches isn't random and an item reaching a conversation doesn't mean it was used), all for the chosen window, then what it
-  contains, its conversations count all time, the conversations nearest its
-  centre from all time with a link to its conversations in the chosen window, and its history. Its ⋯ menu renames,
+  contains, its conversations count all time, its most typical
+  conversations from all time with a link to its conversations in the chosen window, and its history. Its ⋯ menu renames,
   moves, merges or retires it. Each asks you to confirm and is recorded with
   your name.
-- On **Conversations**, filter by Theme, Category or Topic, and search the
-  labels and summaries. Every word you type must appear.
+- In that detail, each failure type, memory signal and **Reached by a memory
+  item** count opens the conversations behind it.
+- On **Conversations**, filter by Theme, Category or Topic, by memory signal or
+  by whether a memory item reached the conversation, and search the labels and
+  summaries. Every word you type must appear.
 
 ### Curating the Conversation Taxonomy (technical)
 

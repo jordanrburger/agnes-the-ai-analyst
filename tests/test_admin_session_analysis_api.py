@@ -128,6 +128,8 @@ def test_facets_list_passes_filters_through(seeded_app, monkeypatch):
         "q": None,
         "theme": None,
         "topic": None,
+        "signal": None,
+        "memory_reached": False,
     }
     # `days` becomes a concrete window at the route, so every route sharing
     # `_since` agrees on it rather than each computing its own.
@@ -346,6 +348,8 @@ class _FakeRepo:
         q=None,
         theme=None,
         topic=None,
+        signal=None,
+        memory_reached=False,
         **_audience,
     ):
         self.last_list = {
@@ -363,6 +367,8 @@ class _FakeRepo:
             "q": q,
             "theme": theme,
             "topic": topic,
+            "signal": signal,
+            "memory_reached": memory_reached,
         }
         return []
 
@@ -381,6 +387,8 @@ class _FakeRepo:
         q=None,
         theme=None,
         topic=None,
+        signal=None,
+        memory_reached=False,
         **_audience,
     ):
         return 7
