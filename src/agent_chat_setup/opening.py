@@ -83,20 +83,26 @@ def seed_opening(agent: dict[str, Any], conversation_id: str) -> None:
     from app.chat.types import DuplicateClientMessage
     from src.repositories import chat_message_repo
 
-    if not open_questions(agent):
+    greeting = str(agent.get("greeting") or "").strip()
+    if open_questions(agent):
+        text = opening_text(
+            str(agent.get("name") or "your agent"),
+            ask_job=not _job(agent),
+            language=_owner_language(agent),
+            greeting=greeting,
+        )
+        client_msg_id = f"agent-setup-{agent['id']}"
+    else:
+        text = greeting
+        client_msg_id = f"agent-greeting-{agent['id']}"
+    if not text:
         return
-    text = opening_text(
-        str(agent.get("name") or "your agent"),
-        ask_job=not _job(agent),
-        language=_owner_language(agent),
-        greeting=str(agent.get("greeting") or ""),
-    )
     try:
         chat_message_repo().append_message(
             session_id=conversation_id,
             role="assistant",
             content=text,
-            client_msg_id=f"agent-setup-{agent['id']}",
+            client_msg_id=client_msg_id,
         )
     except DuplicateClientMessage:
         return

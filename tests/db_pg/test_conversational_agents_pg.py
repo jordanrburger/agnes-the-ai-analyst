@@ -401,13 +401,13 @@ def test_a_greeting_leads_the_open_check_and_a_settled_agent_asks_nothing(creati
         messages = chat_message_repo().list_recent_messages(body["conversation_id"])
         return agents_repo().get_by_id(body["agent_id"]), [m.content for m in messages]
 
-    settled, nothing = opened(
+    settled, greeted = opened(
         key="settled",
         name="Settled",
         instructions="Check invoices.\n\nBefore acting, check with me: before any write, send or delete.",
         greeting=greeting,
     )
-    assert settled["greeting"] == greeting and nothing == []
+    assert settled["greeting"] == greeting and greeted == [greeting]
 
     _agent, asked = opened(key="check-open", name="Check Open", greeting=greeting)
     assert len(asked) == 1 and asked[0].startswith(greeting) and "check with you before acting" in asked[0]

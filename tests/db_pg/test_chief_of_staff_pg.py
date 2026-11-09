@@ -251,6 +251,7 @@ def test_the_chief_of_staff_carries_the_craft_only_while_agent_chat_setup_is_on(
     tokens = _make_owner_and_group()
     from app import switches
     from app.chat.agent_profile import build_profile
+    from src.agent_craft import craft_text
     from src.chief_of_staff.making import SECTION_TITLE
     from src.repositories import agents_repo
 
@@ -258,9 +259,9 @@ def test_the_chief_of_staff_carries_the_craft_only_while_agent_chat_setup_is_on(
     assert mine.status_code == 200, mine.text
     agent = agents_repo().get_by_id(mine.json()["id"])
     on = build_profile(agent, surface="web")
-    assert on is not None and SECTION_TITLE in on.claude_md and "# How a good agent is made" in on.claude_md
+    assert on is not None and SECTION_TITLE in on.claude_md and craft_text() in on.claude_md
 
     real = switches.switch_value
     monkeypatch.setattr(switches, "switch_value", lambda name: name != "agent_chat_setup" and real(name))
     off = build_profile(agent, surface="web")
-    assert off is not None and SECTION_TITLE not in off.claude_md and "# How a good agent is made" not in off.claude_md
+    assert off is not None and SECTION_TITLE not in off.claude_md and craft_text() not in off.claude_md

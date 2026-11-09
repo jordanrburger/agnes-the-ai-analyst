@@ -33473,8 +33473,8 @@ export interface paths {
          *     and main conversation. Changed terms under the same key return `409 idempotency_conflict`.
          *     Requested resources must be available to both the human and the current agent session.
          *     `greeting` is the sentence the new agent opens its conversation with. When `instructions` already
-         *     say what to check before acting (their last line), the conversation asks no setup questions; when
-         *     only that check is open, the greeting leads the one question.
+         *     say what to check before acting (their last line), the conversation opens with the greeting alone and
+         *     asks no setup questions; when only that check is open, the greeting leads the one question.
          *     No owner, scope modes, model policy, credentials, approvals or unattended permissions are accepted.
          */
         post: operations["create_from_conversation_api_v1_conversational_agents_post"];
