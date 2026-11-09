@@ -1342,13 +1342,18 @@ deployment; the second does not depend on the first:
   network namespace without the routes and a new start time), is reported as
   `metadata_guarded: false`. apps-runner refuses to resume, attach to or
   write to it (`409 sandbox_metadata_unguarded`), the gateway respawns it fresh
-  with restore-context, and the orphan sweep removes such a sandbox even while
-  a session still points at it, so a sandbox left running from before the
-  upgrade does not outlive the next reaper tick. The gateway also refuses to
+  with restore-context, and the orphan sweep removes such a sandbox (by its
+  exact container id) even while a session still points at it. The sweep
+  skips sandboxes younger than two minutes and chats the gateway is serving
+  right now, so a sandbox left running from before the upgrade goes at the
+  first reaper tick after both no longer apply. The gateway also refuses to
   start docker chat against an apps-runner that does not report
-  `metadata_guard_protocol: 1`. Agnes itself never restarts a sandbox. Code that runs right
-  after such a manual restart is covered only by the host layer above, so do
-  not restart sandbox containers by hand. The guard needs
+  `metadata_guard_protocol: 1`. Agnes itself never restarts a sandbox. A
+  manually restarted guarded sandbox starts its gate again, which never
+  releases without a guard and exits; but the gate is launched through the
+  container's own `python3`, which agent code inside that container could
+  have replaced, so after a manual restart only the host layer above is a
+  guarantee. Do not restart sandbox containers by hand. The guard needs
   `python3` in the sandbox image, which every supported image has because the
   runner is Python. This holds in every egress mode and whatever the
   deployment's own infrastructure does. On a host without a metadata server
