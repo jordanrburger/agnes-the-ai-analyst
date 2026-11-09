@@ -1594,7 +1594,7 @@ destination records `suppressed`. Destinations are per app: the bell, the owner'
 A webhook is delivered by the `data-app-alert-deliver` job through the pinned-IP transport of
 `app/chat/webhook_delivery.py` (https only, public addresses, re-validated before each send), with three attempts a
 minute apart; its signing key and full address are sealed together with the vault key, and the table keeps only the host (`https://host/…`). Every delivery lands in `data_app_alert_deliveries`
-(last 50 per app). On an ownership transfer the webhooks are switched off and the Telegram and Slack destinations are
+(last 50 per app). A Slack channel or webhook belongs to the app's owner when it is added (an admin adding one for someone else records that owner; the audit entry names the admin) and is used only while that person is still the owner. On an ownership transfer the webhooks are switched off and the Telegram and Slack destinations are
 cleared. The tables are Postgres-only.
 
 ### Secrets and runtime settings

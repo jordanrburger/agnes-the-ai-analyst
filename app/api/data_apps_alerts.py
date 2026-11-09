@@ -248,7 +248,9 @@ async def add_slack_channel(slug: str, body: DataAppSlackChannelAdd, user: dict 
         channel_id = alerts.parse_slack_channel(body.channel)
     except alerts.InvalidSlackChannel as exc:
         raise HTTPException(status_code=422, detail={"error": "invalid_slack_channel", "message": str(exc)}) from exc
-    _, created = await run_in_threadpool(lambda: repo.add_slack_channel(row["id"], channel_id, user_id=user["id"]))
+    _, created = await run_in_threadpool(
+        lambda: repo.add_slack_channel(row["id"], channel_id, user_id=row["owner_user_id"])
+    )
     log_safe(
         user_id=user["id"],
         action="data_app.alert_slack_channel_add",
@@ -307,7 +309,7 @@ async def add_webhook(slug: str, body: DataAppWebhookAdd, user: dict = Depends(g
                 url=alerts.mask_webhook_url(body.url),
                 signing_key_enc=sealed,
                 events=body.events if body.events is not None else list(alerts.EVENTS),
-                user_id=user["id"],
+                user_id=row["owner_user_id"],
             )
         )
     except WebhookCapReached:

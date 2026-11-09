@@ -147,3 +147,15 @@ def test_a_webhook_url_is_sealed_and_only_its_host_is_kept(monkeypatch):
     assert alerts.open_webhook_secret(hook) == ("s3cret", url)
     assert alerts.open_webhook_secret({**hook, "id": "whk_2"}) is None
     assert alerts.mask_webhook_url("https://example.com:abc/x") == "https://…"
+
+
+def test_only_destinations_that_belong_to_the_current_owner_are_used(setup):
+    repo, _published = setup()
+    repo.list_slack_channels = lambda app_id: [
+        {"channel_id": "C0123ABCDEF", "created_by": "u1"},
+        {"channel_id": "C0999ZZZZZZ", "created_by": "someone-else"},
+    ]
+    destinations = alerts._destinations(
+        repo, {"id": "a1", "owner_user_id": "u1"}, alerts.EVENT_DEPLOY_FAILED, repo.get_settings("a1")
+    )
+    assert [d for d in destinations if d[0] == "slack"] == [("slack", "C0123ABCDEF", None)]
