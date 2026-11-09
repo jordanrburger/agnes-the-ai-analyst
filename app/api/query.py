@@ -5634,21 +5634,6 @@ def _bq_policied_execution_sql(
     """Build the final, executable BigQuery-native SQL for a query that
     touches a policied `query_mode='remote'` table (§7.1-§7.3).
 
-    Ordering (§7.3): the policy substitution runs FIRST -- via `rewrite_sql`
-    (Task 6) with its `resolve` callable bound to
-    `policied_relation(..., dialect='bigquery')`, so the policied table's
-    node is replaced by its policy body already transpiled to BigQuery
-    dialect (§7.2) -- and the existing bare-name -> physical-path pass
-    (`_rewrite_bq_table_refs_to_native`, the same one the non-policied
-    push-down uses) runs SECOND, over the whole substituted result. Reversing the order would
-    leave the AST substitution nothing to match (a prior bare-name pass
-    would have already turned the caller's own reference into an opaque
-    backtick path sqlglot no longer recognises as the same table, §7.3).
-
-    `name_lookups` is the SAME bare-name -> (dataset, table, project)
-    mapping the non-policied push-down already computed from the
-    caller's original SQL (`_bq_guardrail_inputs`).
-
     Returns `(bq_sql, params, policied_table_ids)` -- `params` are the
     RAW identity values (§6.2), not yet BigQuery `QueryParameter` objects;
     convert via `bq_query_parameters_from_policy_params` before binding.
@@ -5681,6 +5666,10 @@ def _bq_policy_body_to_native(body_sql: str, table_id: str, data_project: str) -
     if named is None:
         logger.warning("bigquery policy of %s: the transpiled body names no table Agnes can read", table_id)
         raise PolicyError(table_id)
+    ctes = _bq_cte_names(body_sql)
+    if ctes is None or named & ctes:
+        logger.warning("bigquery policy of %s defines a CTE named after a table it reads", table_id)
+        raise PolicyError(table_id)
     rows: dict[str, list[dict]] = {}
     for row in table_registry_repo().list_by_source("bigquery"):
         name = str(row.get("name") or "").lower()
@@ -5700,6 +5689,17 @@ def _bq_policy_body_to_native(body_sql: str, table_id: str, data_project: str) -
             raise PolicyError(table_id)
         lookups.append((name, *target))
     return _rewrite_bq_table_refs_to_native(body_sql, lookups, data_project)
+
+
+def _bq_cte_names(sql: str) -> frozenset[str] | None:
+    import sqlglot
+    from sqlglot import exp
+
+    try:
+        statement = sqlglot.parse_one(sql, read="bigquery")
+    except (sqlglot.errors.SqlglotError, RecursionError, ValueError):
+        return None
+    return frozenset(c.alias_or_name.lower() for c in statement.find_all(exp.CTE) if c.alias_or_name)
 
 
 def _bq_addressable(dataset: str, table: str, project: str | None) -> bool:

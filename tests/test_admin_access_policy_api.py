@@ -2968,24 +2968,41 @@ def remote_bq_with_mappings(seeded_app, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("mapping", "status"),
-    [("map_remote", 200), ("map_local", 422), ("map_passthrough", 422)],
+    ("policy", "refusal"),
+    [
+        ("SELECT * FROM orders_bq WHERE id IN (SELECT id FROM map_remote WHERE email = $user_email)", None),
+        (
+            "SELECT * FROM orders_bq WHERE id IN (SELECT id FROM map_local WHERE email = $user_email)",
+            "policy_mapping_unreadable: mapping table 'map_local'",
+        ),
+        (
+            "SELECT * FROM orders_bq WHERE id IN (SELECT id FROM map_passthrough WHERE email = $user_email)",
+            "policy_mapping_unreadable: mapping table 'map_passthrough'",
+        ),
+        (
+            (
+                "WITH map_remote AS (SELECT * FROM map_remote WHERE email = $user_email) "
+                "SELECT * FROM orders_bq WHERE id IN (SELECT id FROM map_remote)"
+            ),
+            "policy_cte_shadows_table: policy defines a CTE named 'map_remote'",
+        ),
+    ],
+    ids=["remote", "local", "passthrough", "cte-shadows-mapping"],
 )
 def test_a_remote_bigquery_policy_refuses_a_mapping_table_bigquery_cannot_read(
-    remote_bq_with_mappings, mapping, status
+    remote_bq_with_mappings, policy, refusal
 ):
     resp = remote_bq_with_mappings["client"].put(
         "/api/admin/registry/orders_bq",
-        json={
-            "access_policy_sql": f"SELECT * FROM orders_bq WHERE id IN (SELECT id FROM {mapping} WHERE email = $user_email)",
-            "access_policy_note": "mapping",
-        },
+        json={"access_policy_sql": policy, "access_policy_note": "mapping"},
         headers=_auth(remote_bq_with_mappings["admin_token"]),
     )
 
-    assert resp.status_code == status, resp.text
-    if status == 422:
-        assert resp.json()["detail"].startswith(f"policy_mapping_unreadable: mapping table '{mapping}'")
+    if refusal is None:
+        assert resp.status_code == 200, resp.text
+    else:
+        assert resp.status_code == 422, resp.text
+        assert resp.json()["detail"].startswith(refusal)
 
 
 def test_moving_a_policied_table_to_remote_bigquery_rechecks_its_mapping_tables(remote_bq_with_mappings):

@@ -18896,6 +18896,7 @@ _POLICY_ENGINE_FIELDS = frozenset({"source_type", "query_mode", "connection_id",
 def _validate_policy_for_row(policy_sql: str, *, table_id: str, row: dict, mappings_only: bool = False) -> None:
     from src.access_policy_validate import (
         PolicyValidationError,
+        bigquery_rewritten_mapping_names,
         bigquery_unreadable_mapping_tables,
         reject_unreadable_mapping_tables,
         validate_policy_sql,
@@ -18906,10 +18907,15 @@ def _validate_policy_for_row(policy_sql: str, *, table_id: str, row: dict, mappi
     table_name = row.get("name") or table_id
     view_name = view_name_for_registry_row(row)
     unreadable = bigquery_unreadable_mapping_tables(row, registry_rows)
+    rewritten = bigquery_rewritten_mapping_names(row, registry_rows)
     try:
         if mappings_only:
             reject_unreadable_mapping_tables(
-                policy_sql, table_name=table_name, view_name=view_name, unreadable_mapping_tables=unreadable
+                policy_sql,
+                table_name=table_name,
+                view_name=view_name,
+                unreadable_mapping_tables=unreadable,
+                rewritten_mapping_names=rewritten,
             )
         else:
             validate_policy_sql(
@@ -18920,6 +18926,7 @@ def _validate_policy_for_row(policy_sql: str, *, table_id: str, row: dict, mappi
                 for_remote=(row.get("query_mode") == "remote"),
                 view_name=view_name,
                 unreadable_mapping_tables=unreadable,
+                rewritten_mapping_names=rewritten,
             )
     except PolicyValidationError as e:
         raise HTTPException(status_code=422, detail=f"{e.reason}: {e.detail}") from e

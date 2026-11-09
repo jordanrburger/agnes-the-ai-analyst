@@ -636,18 +636,27 @@ def test_a_policy_reading_a_mapping_table_runs_for_a_non_admin(mapped_policy):
     assert "analyst@test.com" not in executed
 
 
-@pytest.mark.parametrize("mapping", ["nowhere", "svc_map"], ids=["unregistered", "unmarked"])
-def test_a_policy_reading_a_table_that_is_not_a_mapping_table_denies(mapped_policy, mapping):
+@pytest.mark.parametrize(
+    "policy, marked",
+    [
+        ("SELECT * FROM svc WHERE id IN (SELECT id FROM nowhere WHERE email = $user_email)", True),
+        ("SELECT * FROM svc WHERE id IN (SELECT id FROM svc_map WHERE email = $user_email)", False),
+        (
+            (
+                "WITH svc_map AS (SELECT * FROM svc_map WHERE email = $user_email) "
+                "SELECT * FROM svc WHERE id IN (SELECT id FROM svc_map)"
+            ),
+            True,
+        ),
+    ],
+    ids=["unregistered", "unmarked", "cte-shadows-mapping"],
+)
+def test_a_policy_body_bigquery_cannot_resolve_safely_denies(mapped_policy, policy, marked):
     from src.repositories import table_registry_repo
 
     registry = table_registry_repo()
-    registry.set_policy_mapping("bq.ops.svc_map", False)
-    registry.set_access_policy(
-        "bq.ops.svc",
-        sql=f"SELECT * FROM svc WHERE id IN (SELECT id FROM {mapping} WHERE email = $user_email)",
-        note="mapping",
-        updated_by="admin",
-    )
+    registry.set_policy_mapping("bq.ops.svc_map", marked)
+    registry.set_access_policy("bq.ops.svc", sql=policy, note="mapping", updated_by="admin")
 
     r = mapped_policy.client.post("/api/query", json={"sql": "SELECT * FROM svc"}, headers=_auth(mapped_policy.analyst))
 

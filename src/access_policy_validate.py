@@ -222,6 +222,7 @@ def validate_policy_sql(
     for_remote: bool,
     view_name: str | None = None,
     unreadable_mapping_tables: Mapping[str, str] | None = None,
+    rewritten_mapping_names: frozenset[str] = frozenset(),
 ) -> None:
     """Validate an admin-authored access-policy SQL body (design doc §14).
 
@@ -244,7 +245,11 @@ def validate_policy_sql(
         view_name=view_name,
     )
     _reject_unreadable_mapping_tables(
-        statement, table_name=table_name, view_name=view_name, unreadable=unreadable_mapping_tables or {}
+        statement,
+        table_name=table_name,
+        view_name=view_name,
+        unreadable=unreadable_mapping_tables or {},
+        rewritten=rewritten_mapping_names,
     )
     _reject_bad_variables(statement)
     if for_remote:
@@ -779,19 +784,49 @@ def _bigquery_mapping_unreadable_reason(
 
 
 def reject_unreadable_mapping_tables(
-    sql: str, *, table_name: str, view_name: str | None, unreadable_mapping_tables: Mapping[str, str]
+    sql: str,
+    *,
+    table_name: str,
+    view_name: str | None,
+    unreadable_mapping_tables: Mapping[str, str],
+    rewritten_mapping_names: frozenset[str] = frozenset(),
 ) -> None:
-    if unreadable_mapping_tables:
+    if unreadable_mapping_tables or rewritten_mapping_names:
         _reject_unreadable_mapping_tables(
-            _parse_as_select(sql), table_name=table_name, view_name=view_name, unreadable=unreadable_mapping_tables
+            _parse_as_select(sql),
+            table_name=table_name,
+            view_name=view_name,
+            unreadable=unreadable_mapping_tables,
+            rewritten=rewritten_mapping_names,
         )
 
 
+def bigquery_rewritten_mapping_names(
+    row: Mapping[str, Any], registry_rows: Iterable[Mapping[str, Any]]
+) -> frozenset[str]:
+    from src.source_access.modes import is_bigquery_row
+
+    if not is_bigquery_row(row) or (row.get("query_mode") or "") != "remote":
+        return frozenset()
+    return frozenset(str(r["name"]).lower() for r in registry_rows if r.get("policy_mapping") and r.get("name"))
+
+
 def _reject_unreadable_mapping_tables(
-    statement: exp.Select, *, table_name: str, view_name: str | None, unreadable: Mapping[str, str]
+    statement: exp.Select,
+    *,
+    table_name: str,
+    view_name: str | None,
+    unreadable: Mapping[str, str],
+    rewritten: frozenset[str],
 ) -> None:
     own_names = {table_name.lower()} | ({view_name.lower()} if view_name else set())
     cte_names = {c.alias_or_name.lower() for c in statement.find_all(exp.CTE) if c.alias_or_name}
+    for cte_name in sorted(cte_names & rewritten):
+        raise PolicyValidationError(
+            "policy_cte_shadows_table",
+            f"policy defines a CTE named {cte_name!r}, which is the name of a mapping table; on a remote "
+            "BigQuery table that name is read as the mapping table itself, so rename the CTE",
+        )
     for table in statement.find_all(exp.Table):
         name = table.name.lower()
         if name in own_names or (name in cte_names and not table.db):
