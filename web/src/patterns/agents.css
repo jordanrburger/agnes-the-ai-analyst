@@ -1846,7 +1846,7 @@
 }
 
 .agents-simple .list-row[data-action-reveal] {
-  --list-row-action-size: 28px;
+  --list-row-action-size: 36px;
   --list-row-action-gap: 8px;
   --list-row-action-reserve: 0px;
 }
