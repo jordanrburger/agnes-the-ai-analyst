@@ -69,11 +69,11 @@ def settings() -> dict[str, Any]:
     return out
 
 
-def explicit_enabled() -> bool | None:
+def explicit_enabled(section: str = SECTION) -> bool | None:
     from app.instance_config import coerce_flag_value, get_value, reset_cache
 
     reset_cache()
-    raw = get_value(SECTION, "enabled", default=None)
+    raw = get_value(section, "enabled", default=None)
     return None if raw is None else coerce_flag_value(raw, False)
 
 

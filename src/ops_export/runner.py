@@ -113,7 +113,13 @@ def _export_table(
     description = client.describe(table_id)
     if table == product_events.TABLE:
         return product_events.export(
-            client=client, table_id=table_id, description=description, cfg=cfg, now=now, totals=totals, checkpoint=checkpoint
+            client=client,
+            table_id=table_id,
+            description=description,
+            cfg=cfg,
+            now=now,
+            totals=totals,
+            checkpoint=checkpoint,
         )
     kind = rows.table_kind(description.primary_key)
     today = now.date()

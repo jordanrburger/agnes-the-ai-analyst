@@ -14,15 +14,16 @@ MAX_BATCHES = 100
 
 
 def carries_events() -> bool:
-    from src.product_events import emit, sink
+    from src.product_events import sink
 
-    return emit.enabled() and not sink.settings()["endpoint"]
+    cfg = sink.settings()
+    return bool(cfg["enabled"]) and not cfg["endpoint"]
 
 
-def delivers() -> bool:
+def provisioned() -> bool:
     from src.repositories import ops_export_repo
 
-    return settings.enabled() and carries_events() and ops_export_repo().is_provisioned()
+    return settings.enabled() and ops_export_repo().is_provisioned()
 
 
 def _flat(wire: dict[str, Any]) -> dict[str, Any]:
@@ -47,9 +48,9 @@ def export(
     imported = 0
     for _ in range(MAX_BATCHES):
         checkpoint(True)
-        if not carries_events():
+        events_cfg = sink.settings()
+        if not events_cfg["enabled"] or events_cfg["endpoint"]:
             break
-        include_person = bool(sink.settings()["include_person"])
         claimed_at = datetime.now(UTC)
         claimed = repo.claim(limit=BATCH_ROWS, now=claimed_at, lease_s=settings.RUN_LEASE_S)
         if not claimed:
@@ -58,7 +59,7 @@ def export(
             description.columns,
             description.primary_key,
             view_columns,
-            [_flat(sink.wire_row(row, include_person=include_person)) for row in claimed],
+            [_flat(sink.wire_row(row, include_person=events_cfg["include_person"])) for row in claimed],
             instance=cfg["instance_slug"],
             captured_at=now,
             as_of=now.date(),

@@ -80,33 +80,34 @@ def store_token(token: str) -> None:
         raise Refused(409, "vault_key_not_configured", VAULT_KEY_HINT) from exc
 
 
-def _write_overlay_locked(values: dict[str, Any], *, enable_if_unset: bool) -> bool:
+def _write_section(section: str, patch: dict[str, Any]) -> None:
     from app.instance_config import reset_cache
     from app.instance_overlay import overlay_path, write_overlay_sections
 
+    path = overlay_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_overlay_sections(path, {section: patch})
+    reset_cache()
+
+
+def _write_overlay_locked(values: dict[str, Any], *, enable_if_unset: bool) -> bool:
     patch = dict(values)
     enabled_by_provision = enable_if_unset and settings.explicit_enabled() is None
     if enabled_by_provision:
         patch["enabled"] = True
-    path = overlay_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    write_overlay_sections(path, {settings.SECTION: patch})
-    reset_cache()
+    _write_section(settings.SECTION, patch)
     return enabled_by_provision
 
 
 def _enable_product_events(instance_slug: str) -> bool:
-    from app.instance_config import get_value, reset_cache
-    from app.instance_overlay import overlay_path, write_overlay_sections
+    from src.product_events import sink
 
-    reset_cache()
-    if get_value("product_events", "enabled", default=None) is not None:
+    if settings.explicit_enabled("product_events") is not None:
         return False
     patch: dict[str, Any] = {"enabled": True}
-    if not get_value("product_events", "instance_slug", default=""):
+    if not sink.settings()["instance_slug"]:
         patch["instance_slug"] = instance_slug
-    write_overlay_sections(overlay_path(), {"product_events": patch})
-    reset_cache()
+    _write_section("product_events", patch)
     return True
 
 

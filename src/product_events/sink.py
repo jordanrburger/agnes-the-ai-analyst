@@ -426,7 +426,9 @@ def flush(*, now: datetime | None = None, rand: Any = random.random) -> dict[str
             continue
         error = str(result.get("error") or "delivery failed")
         attempts = max(int(by_id[event_id].get("attempts") or 0) for event_id in ids)
-        repo.defer(ids, error=error, next_at=now + timedelta(seconds=backoff_seconds(attempts, rand())), lease=claimed_until)
+        repo.defer(
+            ids, error=error, next_at=now + timedelta(seconds=backoff_seconds(attempts, rand())), lease=claimed_until
+        )
         stored = repo.record_failure(error=error, pause_after=PAUSE_AFTER_EXHAUSTED)
         deferred += len(ids)
         paused = bool(stored.get("paused"))
@@ -479,7 +481,7 @@ def delivery_status(
     if oldest is not None and not _setting(settings(), "endpoint"):
         from src.ops_export import product_events as ops_export_events
 
-        if ops_export_events.delivers():
+        if ops_export_events.provisioned():
             return "ok", None
         return "stalled", "endpoint_not_configured"
     if oldest is not None:
