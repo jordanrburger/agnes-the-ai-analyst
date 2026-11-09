@@ -64,7 +64,7 @@ def chains(
 ):
     """List chains of work your agents passed on, step by step.
 
-    Chains are server app-state, never pulled locally, so there is no --scope; output ends with
+    Chains are kept only in Agnes, never on your computer, so there is no --scope; output ends with
     `source: server`."""
     params: dict = {
         key: value.strip() for key, value in (("agent_id", agent), ("session_id", session)) if value.strip()
@@ -94,7 +94,7 @@ def show(
 ):
     """Show one chain: the agents in order, each step and where it stands.
 
-    Chains are server app-state, never pulled locally, so there is no --scope; output ends with
+    Chains are kept only in Agnes, never on your computer, so there is no --scope; output ends with
     `source: server`."""
     resp = api_get(f"/api/v1/agent-handoff-chains/{_segment(chain_id, 'chain id')}")
     if resp.status_code != 200:
