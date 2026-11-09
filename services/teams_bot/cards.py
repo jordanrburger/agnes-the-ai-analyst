@@ -110,6 +110,7 @@ def _text_block(text: str, **extra: Any) -> dict[str, Any]:
 
 def _spans(text: str, limit: int, *, soft: bool = False) -> list[tuple[int, int]]:
     spans: list[tuple[int, int]] = []
+    links = [m.span() for m in _LINK_RE.finditer(text)] if soft else []
     start, size = 0, len(text)
     while start < size:
         end, skip = min(start + limit, size), 0
@@ -120,6 +121,9 @@ def _spans(text: str, limit: int, *, soft: bool = False) -> list[tuple[int, int]
                 end, skip = newline, 1
             elif space > start:
                 end, skip = space, 1
+        for link_start, link_end in links:
+            if link_start < end < link_end:
+                end, skip = (link_start if link_start > start else link_end), 0
         if text[start:end].strip():
             spans.append((start, end))
         start = end + skip
