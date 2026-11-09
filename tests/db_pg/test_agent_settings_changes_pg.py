@@ -312,3 +312,4 @@ def test_without_the_parity_switch_a_personal_token_cannot_confirm(settings_worl
     proposed = _chat(world, _scheduled(world), "post", PATH, json={"patch": {"tone": "formal"}}).json()
 
     assert world.client.post(f"{PATH}/{proposed['id']}/confirm", headers=_person_token(world, "all")).status_code == 403
+    assert world.client.get(PATH, headers=_auth(world.owner)).status_code == 404

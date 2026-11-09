@@ -32,6 +32,9 @@ from app.api.agent_settings_policy import action_tool_choices, grant_key_name, p
 from app.api.agent_topics import require_posting_session
 from app.auth.access import require_agent_profiles_enabled
 from app.auth.agent_surface_parity import (
+    require_enabled as require_surface_parity,
+)
+from app.auth.agent_surface_parity import (
     require_human_credential_to_raise,
     require_person_credential_for_agents,
     require_session_or_person_credential,
@@ -992,14 +995,14 @@ def secret_card(
     }
 
 
-@router.get("", response_model=AgentSettingsChangeListOut)
+@router.get("", response_model=AgentSettingsChangeListOut, dependencies=[Depends(require_surface_parity)])
 def list_settings_changes(
     agent_id: str | None = Query(default=None, min_length=1, max_length=200),
     status: Literal["pending", "applied", "declined", "undone", "expired"] | None = None,
     limit: int = Query(default=50, ge=1, le=200),
     user: dict = Depends(require_person_credential_for_agents),
 ) -> dict:
-    """Settings changes made from chat to the caller's own agents, newest first: what changed, and whether it was applied, waits for the owner (`pending`), was declined, undone or `expired`. Narrow to one agent with `agent_id` and to one `status`. With `agent_surface_parity` on, also readable with the CLI login token and the person's Claude connector; never from an agent run."""
+    """Settings changes made from chat to the caller's own agents, newest first: what changed, and whether it was applied, waits for the owner (`pending`), was declined, undone or `expired`. Narrow to one agent with `agent_id` and to one `status`. With `agent_surface_parity` on, also readable with the CLI login token and the person's Claude connector; never from an agent run. Behind `agent_surface_parity` (`404 agent_surface_parity_disabled`)."""
     rows = agent_settings_changes_repo().list_for_owner(str(user["id"]), agent_id=agent_id, status=status, limit=limit)
     return {"data": [change_view(row) for row in rows]}
 

@@ -30462,7 +30462,7 @@ export interface paths {
         };
         /**
          * List Settings Changes
-         * @description Settings changes made from chat to the caller's own agents, newest first: what changed, and whether it was applied, waits for the owner (`pending`), was declined, undone or `expired`. Narrow to one agent with `agent_id` and to one `status`. With `agent_surface_parity` on, also readable with the CLI login token and the person's Claude connector; never from an agent run.
+         * @description Settings changes made from chat to the caller's own agents, newest first: what changed, and whether it was applied, waits for the owner (`pending`), was declined, undone or `expired`. Narrow to one agent with `agent_id` and to one `status`. With `agent_surface_parity` on, also readable with the CLI login token and the person's Claude connector; never from an agent run. Behind `agent_surface_parity` (`404 agent_surface_parity_disabled`).
          */
         get: operations["list_settings_changes_api_v1_agent_settings_changes_get"];
         put?: never;

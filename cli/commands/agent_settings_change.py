@@ -45,8 +45,16 @@ def _echo_json(body: object) -> None:
 
 def _change_lines(change: dict) -> list[str]:
     head = f"{change['id']}  {change['status']:<9} {change.get('agent_name') or change['agent_id']}"
-    rows = [f"    {item['label']}: {item['before']} -> {item['after']}" for item in change.get("changes") or []]
-    return [head, *rows]
+    return [head, *(f"    {item['label']}: {_change_text(item)}" for item in change.get("changes") or [])]
+
+
+def _change_text(item: dict) -> str:
+    if item.get("added") or item.get("removed"):
+        added = [f"+{name}" for name in item.get("added") or []]
+        removed = [f"-{name}" for name in item.get("removed") or []]
+        return ", ".join([*added, *removed])
+    before = "—" if item.get("before") in (None, "") else item["before"]
+    return f"{before} -> {item.get('after')}"
 
 
 def _echo_change(change: dict, as_json: bool) -> None:
@@ -55,7 +63,8 @@ def _echo_change(change: dict, as_json: bool) -> None:
         return
     typer.echo("\n".join(_change_lines(change)))
     for item in change.get("revealed") or []:
-        typer.echo(f"    {item.get('label')}: {item.get('value')}")
+        extra = " ".join(str(item[key]) for key in ("url", "secret") if item.get(key))
+        typer.echo(f"    {item['label']} {extra}".rstrip())
 
 
 @settings_change_app.command("list")

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from fastapi import Depends, Request
+from fastapi import Depends, HTTPException, Request
 
 from app.auth.agent_management import person_agent_credential
 from app.auth.dependencies import (
@@ -14,6 +14,7 @@ from app.auth.dependencies import (
 )
 
 SWITCH = "agent_surface_parity"
+DISABLED_CODE = "agent_surface_parity_disabled"
 
 Gate = Callable[[Request, dict], dict]
 
@@ -22,6 +23,11 @@ def enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value(SWITCH))
+
+
+def require_enabled() -> None:
+    if not enabled():
+        raise HTTPException(status_code=404, detail={"code": DISABLED_CODE})
 
 
 def parity_gate(off: Gate, on: Gate) -> Callable[..., dict]:
