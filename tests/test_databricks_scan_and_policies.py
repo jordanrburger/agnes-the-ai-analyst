@@ -1104,6 +1104,40 @@ class TestReviewFindings:
         assert "`main`.`sec`.`region_map` AS r" not in submitted, submitted
         assert "`main`.`sales`.`orders_raw`" in submitted
 
+    def test_a_policy_body_cte_stays_a_cte_when_the_caller_reads_a_table_of_that_name(
+        self, seeded_app, warehouse, monkeypatch
+    ):
+        from src.db import get_system_db
+        from tests.conftest import grant_table_via_package
+
+        wh, _settings = warehouse
+        self._setup_with_region_map(
+            monkeypatch,
+            (
+                "WITH allowed AS (SELECT c FROM region_map) "
+                "SELECT * FROM orders_raw WHERE country IN (SELECT c FROM allowed)"
+            ),
+            mapping=True,
+        )
+        _register(
+            id="dbx.other.allowed", name="allowed", source_type="databricks", bucket="other", source_table="allowed"
+        )
+        conn = get_system_db()
+        try:
+            grant_table_via_package(conn, "dbx.other.allowed", "analyst1")
+        finally:
+            conn.close()
+
+        r = seeded_app["client"].post(
+            "/api/query",
+            json={"sql": "SELECT o.country, a.c FROM orders_raw AS o CROSS JOIN allowed AS a"},
+            headers=_auth(seeded_app["analyst_token"]),
+        )
+        assert r.status_code == 200, r.text
+        submitted = wh.statements[-1]
+        assert submitted.count("`main`.`other`.`allowed`") == 1, submitted
+        assert "`main`.`other`.`allowed` AS a" in submitted, submitted
+
     @pytest.mark.parametrize(
         ("policy_sql", "mapping"),
         [
@@ -1642,9 +1676,9 @@ class TestPolicyBodyRewriteStaysInTablePosition:
     ]
 
     def _rewrite(self, sql: str) -> str:
-        from connectors.databricks.remote import rewrite_policy_body_to_native
+        from connectors.databricks.remote import rewrite_table_references_to_native
 
-        return rewrite_policy_body_to_native(sql, self.LOOKUPS, "main")
+        return rewrite_table_references_to_native(sql, self.LOOKUPS, "main")
 
     def test_a_qualifier_style_body_does_not_become_a_four_part_column(self):
         """The finding, verbatim. `main.sales.orders_raw.country` is a
@@ -1711,10 +1745,10 @@ class TestPolicyBodyRewriteStaysInTablePosition:
         """Moving off the textual path must not drop `quote_dbx_path`'s
         safe-alphabet check — that is what stops a backtick in a registry row
         from breaking out of the quoting."""
-        from connectors.databricks.remote import rewrite_policy_body_to_native
+        from connectors.databricks.remote import rewrite_table_references_to_native
 
         with pytest.raises(DatabricksRemoteError) as exc:
-            rewrite_policy_body_to_native(
+            rewrite_table_references_to_native(
                 "SELECT * FROM orders_raw", [("orders_raw", "main", "sa`les", "orders_raw")], "main"
             )
         assert exc.value.reason == "databricks_unsafe_identifier"

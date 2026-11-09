@@ -3009,8 +3009,22 @@ def remote_bq_with_mappings(seeded_app, monkeypatch):
             ),
             "policy_cte_shadows_table: policy defines a CTE named 'map_dbx'",
         ),
+        (
+            "orders_dbx",
+            "SELECT * FROM main.orders_dbx WHERE id IN (SELECT id FROM map_dbx WHERE email = $user_email)",
+            "policy_qualified_table_reference",
+        ),
     ],
-    ids=["remote", "local", "passthrough", "cte-shadows-mapping", "dbx-remote", "dbx-other-engine", "dbx-cte-shadows"],
+    ids=[
+        "remote",
+        "local",
+        "passthrough",
+        "cte-shadows-mapping",
+        "dbx-remote",
+        "dbx-other-engine",
+        "dbx-cte-shadows",
+        "dbx-qualified",
+    ],
 )
 def test_a_remote_policy_refuses_a_mapping_table_its_engine_cannot_read(
     remote_bq_with_mappings, table, policy, refusal

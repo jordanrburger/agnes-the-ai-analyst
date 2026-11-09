@@ -184,8 +184,8 @@ ID or an email), attach an access policy to the table.
 - **Mapping tables on a live Databricks table.** The mapping table must
   also be a live (`remote`) Databricks table. Saving a policy whose mapping
   table is copied to the server or comes from another source fails with
-  `policy_mapping_unreadable`, and a `WITH` block named after a mapping
-  table is refused too.
+  `policy_mapping_unreadable`. A `WITH` block named after a mapping table,
+  or a table written with a schema such as `main.orders`, is refused too.
 - **Preview before you trust it.** The editor previews the result as a
   specific person or as a set of groups. Try more than one person,
   including someone who should see nothing. For a live BigQuery table,

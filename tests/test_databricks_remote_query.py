@@ -840,8 +840,19 @@ class TestServiceCredentialContainment:
         assert blocked is not None
         assert blocked["reason"] == "databricks_table_not_registered"
 
-    def test_unqualified_unregistered_name_cannot_ride_along(self):
-        _lookups, blocked = self._gate("SELECT * FROM orders JOIN payroll USING (id)")
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "SELECT * FROM orders JOIN payroll USING (id)",
+            (
+                "SELECT * FROM orders CROSS JOIN (WITH payroll AS (SELECT 1 AS a) SELECT a FROM payroll) x "
+                "CROSS JOIN payroll p"
+            ),
+        ],
+        ids=["bare", "outside-its-cte-scope"],
+    )
+    def test_unqualified_unregistered_name_cannot_ride_along(self, sql):
+        _lookups, blocked = self._gate(sql)
         assert blocked is not None
         assert blocked["reason"] == "databricks_table_not_registered"
 

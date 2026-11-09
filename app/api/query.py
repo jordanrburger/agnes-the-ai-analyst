@@ -4932,7 +4932,11 @@ def _databricks_policy_resolver(*, default_catalog: str):
         DatabricksPolicyBindingError,
         bind_policy_parameters,
     )
-    from connectors.databricks.remote import DatabricksPolicyRewriteError, rewrite_policy_body_to_native
+    from connectors.databricks.remote import (
+        DatabricksPolicyRewriteError,
+        policy_body_lookups,
+        rewrite_table_references_to_native,
+    )
 
     def resolve(table_id: str, principal):
         try:
@@ -4960,7 +4964,6 @@ def _databricks_policy_resolver(*, default_catalog: str):
             # dropping the policy and executing the caller's unfiltered
             # statement.
             raise _PolicyResolutionFailed(relation.table_id) from exc
-        lookups = _databricks_policy_body_lookups(relation.table_id, body_sql, default_catalog)
         try:
             # The AST rewriter and not `rewrite_to_native`: the textual one
             # replaces every occurrence of the name, and in a policy body the
@@ -4969,7 +4972,8 @@ def _databricks_policy_resolver(*, default_catalog: str):
             # reference. The outer pass avoids this by excluding the policied
             # name; the body cannot, because the body is where that table must
             # actually be rewritten.
-            native_body = rewrite_policy_body_to_native(body_sql, lookups, default_catalog)
+            lookups = policy_body_lookups(relation.table_id, body_sql, default_catalog)
+            native_body = rewrite_table_references_to_native(body_sql, lookups, default_catalog)
         except DatabricksPolicyRewriteError as exc:
             # Same reasoning as the binding failure above: anything other than
             # the non-swallowed type would execute the caller's SQL unfiltered.
@@ -4992,69 +4996,6 @@ def _databricks_policy_resolver(*, default_catalog: str):
     return resolve
 
 
-def _databricks_policy_body_lookups(table_id: str, body_sql: str, default_catalog: str) -> list:
-    from connectors.databricks.remote import row_target
-
-    names = _databricks_policy_body_table_names(body_sql)
-    if names is None:
-        logger.warning("databricks policy of %s names a table Agnes cannot resolve to a registered name", table_id)
-        raise _PolicyResolutionFailed(table_id)
-    read, ctes = names
-    if read & ctes:
-        logger.warning("databricks policy of %s defines a CTE named after a table it reads", table_id)
-        raise _PolicyResolutionFailed(table_id)
-    own = table_registry_repo().get(table_id) or {}
-    own_name = str(own.get("name") or "").lower()
-    if not own_name:
-        raise _PolicyResolutionFailed(table_id)
-    mappings: dict[str, list[dict]] = {}
-    for row in table_registry_repo().list_by_source("databricks"):
-        name = str(row.get("name") or "").lower()
-        if name in read and name != own_name and row.get("policy_mapping") and row.get("query_mode") == "remote":
-            mappings.setdefault(name, []).append(row)
-    lookups = []
-    for name in sorted(read):
-        matches = [own] if name == own_name else mappings.get(name, [])
-        if len(matches) != 1 or not (matches[0].get("bucket") and matches[0].get("source_table")):
-            logger.warning(
-                "databricks policy of %s names %r, which is not this table or exactly one remote Databricks "
-                "mapping table",
-                table_id,
-                name,
-            )
-            raise _PolicyResolutionFailed(table_id)
-        lookups.append((name, *row_target(matches[0], default_catalog)))
-    return lookups
-
-
-def _databricks_policy_body_table_names(body_sql: str) -> tuple[frozenset[str], frozenset[str]] | None:
-    import sqlglot
-    from sqlglot import exp
-    from sqlglot.optimizer.scope import traverse_scope
-
-    try:
-        tree = sqlglot.parse_one(body_sql, dialect="databricks")
-        scopes = traverse_scope(tree) if tree is not None else []
-    except (sqlglot.errors.SqlglotError, RecursionError, ValueError):
-        return None
-    if tree is None:
-        return None
-    read: set[str] = set()
-    resolved: set[int] = set()
-    for scope in scopes:
-        ctes = {str(name).lower() for name in scope.cte_sources}
-        for table in scope.tables:
-            resolved.add(id(table))
-            if not isinstance(table.this, exp.Identifier) or table.db or table.catalog:
-                return None
-            if table.name.lower() not in ctes:
-                read.add(table.name.lower())
-    if any(id(table) not in resolved for table in tree.find_all(exp.Table)):
-        return None
-    defined = frozenset(c.alias_or_name.lower() for c in tree.find_all(exp.CTE) if c.alias_or_name)
-    return frozenset(read), defined
-
-
 def _apply_databricks_policies(plan: dict, sql: str, principal, *, expected_ids=None) -> list[str]:
     """Rewrite ``plan`` in place so a policied table is read through its
     policy, and return the policied registry ids.
@@ -5067,29 +5008,17 @@ def _apply_databricks_policies(plan: dict, sql: str, principal, *, expected_ids=
     Where this diverges from BigQuery is *which* text gets the native rewrite,
     and it has to: the policy body is rewritten inside the resolver, before
     splicing, and the spliced statement is then rewritten with the policied
-    table's own name excluded. See the comment below for why one wholesale
-    pass over the result does not work here.
+    table's own name excluded.
     """
-    from connectors.databricks.remote import DatabricksRemoteError, guardrail_inputs, rewrite_to_native
+    from connectors.databricks.remote import (
+        DatabricksPolicyRewriteError,
+        DatabricksRemoteError,
+        rewrite_table_references_to_native,
+    )
 
     default_catalog = plan["default_catalog"]
     name_lookups = plan["name_lookups"]
 
-    # The policy body is rewritten to native paths BEFORE it is spliced, and
-    # the spliced statement is then rewritten with the policied table's own
-    # name excluded. Both halves matter:
-    #
-    #   `rewrite_sql` aliases the substituted subquery with the table's own
-    #   name (its rule 2, so a caller's `orders_raw.country` qualifier still
-    #   resolves), and the name rewriter replaces EVERY occurrence of a
-    #   registered name outside backticks. Rewriting the spliced statement
-    #   wholesale therefore rewrites the alias too, producing
-    #   `... ) AS `main`.`sales`.`orders_raw`` — a three-part path in alias
-    #   position, which is a syntax error, caught by
-    #   TestAccessPolicyInterlock rather than by review.
-    #
-    # After the exclusion the policied name survives only where it should: as
-    # the subquery's alias and as column qualifiers pointing at it.
     try:
         resolve = _databricks_policy_resolver(default_catalog=default_catalog)
         spliced_sql, policy_params, policied_table_ids = rewrite_sql(
@@ -5118,23 +5047,11 @@ def _apply_databricks_policies(plan: dict, sql: str, principal, *, expected_ids=
                 raise PolicyError(tid)
             policied_names.add(name.lower())
 
-        _, blocked = guardrail_inputs(
-            spliced_sql,
-            spliced_sql.lower(),
-            allowed=None,
-            is_admin=True,
-            default_catalog=default_catalog,
-        )
-        if blocked is not None:
-            logger.warning(
-                "databricks policy gate refused the substituted statement for %s: %s",
-                policied_table_ids[0],
-                blocked,
-            )
-            raise PolicyError(policied_table_ids[0])
-
         outer_lookups = [entry for entry in name_lookups if entry[0].lower() not in policied_names]
-        native_sql = rewrite_to_native(spliced_sql, outer_lookups, default_catalog)
+        try:
+            native_sql = rewrite_table_references_to_native(spliced_sql, outer_lookups, default_catalog)
+        except DatabricksPolicyRewriteError as exc:
+            raise PolicyError(policied_table_ids[0]) from exc
     except _PolicyResolutionFailed as exc:
         raise PolicyError(exc.table_id) from exc
     except DatabricksRemoteError as exc:
