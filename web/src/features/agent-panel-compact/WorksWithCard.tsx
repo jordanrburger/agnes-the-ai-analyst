@@ -1,5 +1,6 @@
 import { ButtonInline } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
+import { StateView } from '../../patterns'
 import type { AgentReach, AgentsListApi } from '../agents-list/api'
 import { reachGroups } from '../agents-list/AgentDetail'
 import { isRecipient, type AgentIndexRow } from '../agents-list/model'
@@ -55,7 +56,7 @@ export function WorksWithCard({
       actions={add}
     >
       {empty ? (
-        <p className="agent-panel-about__state">No connections yet.</p>
+        <StateView state="empty" message="No connections yet." />
       ) : (
         <ReachChips groups={groups} missing={missing} recipient={recipient} owner={owner} />
       )}

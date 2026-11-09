@@ -60,9 +60,9 @@ export const ConnectionPickerDialog = ({
       body={`Pick a service for ${agentName} to work with. The next step shows in the chat.`}
       onDismiss={onClose}
       initialFocusId={SEARCH_ID}
-      error={error || (offers.isError ? 'The services could not be loaded. Try again.' : '')}
+      error={error}
       actions={
-        <Button type="button" variant="secondary" onClick={onClose}>
+        <Button type="button" variant="invisible" onClick={onClose}>
           Close
         </Button>
       }
@@ -76,10 +76,19 @@ export const ConnectionPickerDialog = ({
         onValueChange={setQuery}
       />
       {offers.isPending && <StateView state="loading" message="Loading services…" />}
+      {offers.isError && (
+        <StateView
+          state="failed"
+          message="The services could not be loaded."
+          action={
+            <Button type="button" variant="secondary" onClick={() => void offers.refetch()}>
+              Try again
+            </Button>
+          }
+        />
+      )}
       {offers.isSuccess && all.length === 0 && !query.trim() && (
-        <p className="tw:text-sm tw:text-muted-foreground">
-          No services are set up yet. Type the one you need.
-        </p>
+        <StateView state="empty" message="No services are set up yet. Type the one you need." />
       )}
       <div className="tw:flex tw:flex-col">
         {rows.map((offer) => (
