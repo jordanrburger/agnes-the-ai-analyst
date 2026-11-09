@@ -2935,3 +2935,102 @@ class TestPolicyPreviewNativeBigQuery:
         assert by_group["Ops"]["rows_visible"] is None
         assert by_group["Ops"]["error"].startswith("policy_preview_failed:")
         assert "oops" not in by_group["Ops"]["error"]
+
+
+@pytest.fixture
+def remote_bq_with_mappings(seeded_app, monkeypatch):
+    from src.repositories import table_registry_repo
+    from tests.helpers.bigquery_mode import set_bigquery_connection_mode
+
+    monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "1")
+    monkeypatch.setattr("connectors.bigquery.access.bigquery_data_project", lambda: "test-data-prj")
+    set_bigquery_connection_mode("service")
+    set_bigquery_connection_mode("passthrough", connection_id="bq-people", default=False)
+    registry = table_registry_repo()
+    for table_id, source_type, query_mode, connection_id in (
+        ("orders_bq", "bigquery", "remote", None),
+        ("map_remote", "bigquery", "remote", None),
+        ("map_local", "keboola", "local", None),
+        ("map_passthrough", "bigquery", "remote", "bq-people"),
+    ):
+        registry.register(
+            id=table_id,
+            name=table_id,
+            source_type=source_type,
+            bucket="fin",
+            source_table=table_id,
+            query_mode=query_mode,
+            connection_id=connection_id,
+        )
+        if table_id.startswith("map_"):
+            registry.set_policy_mapping(table_id, True)
+    return seeded_app
+
+
+@pytest.mark.parametrize(
+    ("policy", "refusal"),
+    [
+        ("SELECT * FROM orders_bq WHERE id IN (SELECT id FROM map_remote WHERE email = $user_email)", None),
+        (
+            "SELECT * FROM orders_bq WHERE id IN (SELECT id FROM map_local WHERE email = $user_email)",
+            "policy_mapping_unreadable: mapping table 'map_local'",
+        ),
+        (
+            "SELECT * FROM orders_bq WHERE id IN (SELECT id FROM map_passthrough WHERE email = $user_email)",
+            "policy_mapping_unreadable: mapping table 'map_passthrough'",
+        ),
+        (
+            (
+                "WITH map_remote AS (SELECT * FROM map_remote WHERE email = $user_email) "
+                "SELECT * FROM orders_bq WHERE id IN (SELECT id FROM map_remote)"
+            ),
+            "policy_cte_shadows_table: policy defines a CTE named 'map_remote'",
+        ),
+    ],
+    ids=["remote", "local", "passthrough", "cte-shadows-mapping"],
+)
+def test_a_remote_bigquery_policy_refuses_a_mapping_table_bigquery_cannot_read(
+    remote_bq_with_mappings, policy, refusal
+):
+    resp = remote_bq_with_mappings["client"].put(
+        "/api/admin/registry/orders_bq",
+        json={"access_policy_sql": policy, "access_policy_note": "mapping"},
+        headers=_auth(remote_bq_with_mappings["admin_token"]),
+    )
+
+    if refusal is None:
+        assert resp.status_code == 200, resp.text
+    else:
+        assert resp.status_code == 422, resp.text
+        assert resp.json()["detail"].startswith(refusal)
+
+
+def test_moving_a_policied_table_to_remote_bigquery_rechecks_its_mapping_tables(remote_bq_with_mappings):
+    from src.repositories import table_registry_repo
+
+    registry = table_registry_repo()
+    registry.register(
+        id="orders_flip",
+        name="orders_flip",
+        source_type="bigquery",
+        bucket="fin",
+        source_table="orders_flip",
+        query_mode="materialized",
+        server_only=True,
+    )
+    registry.set_access_policy(
+        "orders_flip",
+        sql="SELECT * FROM orders_flip WHERE id IN (SELECT id FROM map_local WHERE email = $user_email)",
+        note="mapping",
+        updated_by="admin",
+    )
+
+    resp = remote_bq_with_mappings["client"].put(
+        "/api/admin/registry/orders_flip",
+        json={"query_mode": "remote", "server_only": False},
+        headers=_auth(remote_bq_with_mappings["admin_token"]),
+    )
+
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"].startswith("policy_mapping_unreadable: mapping table 'map_local'")
+    assert registry.get("orders_flip")["query_mode"] == "materialized"

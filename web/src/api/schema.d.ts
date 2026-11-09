@@ -8152,6 +8152,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/session-analysis/correct-refusal-checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Correct Refusals
+         * @description Read failed conversations for a Correct Refusal: the assistant rightly withheld what was asked, such as one person's salary or a credential. Each costs one small AI call on stored text, with no transcript. `dry_run=true` (the default) returns the labels, tokens and cost and writes nothing; `dry_run=false` stores the marks and needs the `session_analysis_correct_refusal` switch on (`404 session_analysis_correct_refusal_disabled` otherwise). `409 session_analysis_disabled` while session analysis is off.
+         */
+        post: operations["run_correct_refusals_api_admin_session_analysis_correct_refusal_checks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/session-analysis/facets": {
         parameters: {
             query?: never;
@@ -50951,6 +50971,38 @@ export interface components {
              */
             corpus: "chat" | "analyst";
         };
+        /** CorrectRefusalLabel */
+        CorrectRefusalLabel: {
+            /** Correct Refusal */
+            correct_refusal?: boolean | null;
+            /** Source */
+            source: string;
+            /** Thread Id */
+            thread_id: string;
+        };
+        /** CorrectRefusalRun */
+        CorrectRefusalRun: {
+            /** Calls */
+            calls: number;
+            /** Checked */
+            checked: number;
+            /** Cost Usd */
+            cost_usd: number;
+            /** Dry Run */
+            dry_run: boolean;
+            /** Failed Calls */
+            failed_calls: number;
+            /** Input Tokens */
+            input_tokens: number;
+            /** Marked */
+            marked: number;
+            /** Model */
+            model?: string | null;
+            /** Output Tokens */
+            output_tokens: number;
+            /** Results */
+            results: components["schemas"]["CorrectRefusalLabel"][];
+        };
         /** CostRowOut */
         CostRowOut: {
             /** Calls */
@@ -56135,6 +56187,8 @@ export interface components {
             conversation_language?: string | null;
             /** Conversation Start */
             conversation_start?: string | null;
+            /** Correct Refusal */
+            correct_refusal?: boolean | null;
             /** Estimated Satisfaction */
             estimated_satisfaction?: number | null;
             /** Explicit Feedback */
@@ -75496,6 +75550,11 @@ export interface components {
             by_started_by: components["schemas"]["StartedByRow"][];
             /** By Theme */
             by_theme: components["schemas"]["ThemeRow"][];
+            /**
+             * Correct Refusals
+             * @default 0
+             */
+            correct_refusals: number;
             /** Days */
             days: number;
             /** Enabled */
@@ -104103,6 +104162,56 @@ export interface operations {
             };
         };
     };
+    run_correct_refusals_api_admin_session_analysis_correct_refusal_checks_post: {
+        parameters: {
+            query?: {
+                /** @description Classify and report, writing nothing. */
+                dry_run?: boolean;
+                /** @description How many unchecked failed conversations to read. */
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorrectRefusalRun"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     facets_api_admin_session_analysis_facets_get: {
         parameters: {
             query?: {
@@ -104136,6 +104245,8 @@ export interface operations {
                 signal?: ("knowledge_missing" | "source_gap" | "user_corrected" | "user_taught") | null;
                 /** @description Only conversations a memory item reached. */
                 memory_reached?: boolean;
+                /** @description Only conversations marked as a Correct Refusal (`true`) or not (`false`). */
+                correct_refusal?: boolean | null;
                 limit?: number;
                 offset?: number;
             };

@@ -1,2 +1,0 @@
-### Fixed
-- **Moving the last file out of a collection no longer deletes it for its owner when an Editor does it.** Only the owner or an admin can now empty a collection into deletion, and the deletion also removes the collection's grants, which used to stay behind in access administration. When an Editor moves the last file out, the empty collection stays. A collection a source connection feeds is never deleted this way. (TEAG-1205)

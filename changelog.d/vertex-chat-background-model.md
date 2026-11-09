@@ -1,2 +1,0 @@
-### Added
-- New setting `chat.vertex_background_model` (editable in `/admin/server-config`) for chat on Vertex AI: the Vertex model id the chat CLI uses for its background work such as session titles. Blank keeps today's behavior. Set it when the logs show `404 Publisher model ... was not found` for `claude-sonnet-4-5@20250929`, the CLI's default for that work, in a project that has not enabled that model. The value is read when a chat session starts.

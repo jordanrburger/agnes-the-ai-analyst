@@ -98,6 +98,40 @@ def _waiting_since(stamp: str) -> str:
     return f"{max(int(waited.total_seconds() // 60), 0)} min"
 
 
+@session_analysis_app.command("correct-refusals")
+def correct_refusals(
+    store: bool = typer.Option(False, "--store", help="Store the marks. Without it nothing is written."),
+    limit: int = typer.Option(50, "--limit", min=1, max=500, help="How many unchecked failed conversations to read."),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Check failed conversations for a Correct Refusal.
+
+    A Correct Refusal is a failed conversation in which the assistant rightly withheld what was asked.
+    Each conversation costs one small AI call on its stored summary. By default this is a dry run that
+    reports the labels, tokens and cost and writes nothing; `--store` saves the marks and needs the
+    `session_analysis_correct_refusal` switch on.
+    """
+    resp = api_post(
+        "/api/admin/session-analysis/correct-refusal-checks",
+        params={"dry_run": "false" if store else "true", "limit": limit},
+        timeout=600.0,
+    )
+    if resp.status_code != 200:
+        typer.echo(f"Error {resp.status_code}: {resp.text}", err=True)
+        raise typer.Exit(1)
+    body = resp.json()
+    if as_json:
+        typer.echo(_json.dumps(body, indent=2))
+        return
+    flagged = sum(1 for row in body["results"] if row["correct_refusal"])
+    mode = "Dry run, nothing stored" if body["dry_run"] else f"Stored {body['marked']} mark(s)"
+    typer.echo(
+        f"{mode}. Read {body['checked']} conversation(s) on {body['model'] or 'unknown model'}: "
+        f"{flagged} Correct Refusal(s). {body['calls']} call(s), {body['failed_calls']} failed, "
+        f"{body['input_tokens']} input and {body['output_tokens']} output token(s), ${body['cost_usd']:.4f}."
+    )
+
+
 @session_analysis_app.command("status")
 def status(as_json: bool = typer.Option(False, "--json")):
     """Show whether session analysis runs, its schedule and how many sessions wait.

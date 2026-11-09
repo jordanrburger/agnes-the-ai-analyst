@@ -480,6 +480,54 @@ to ones re-extracted after a prompt-version bump. Rows extracted before the
 column existed keep `is_probe = false` until then: the rule needs the
 transcript, which the facet row does not keep.
 
+## Correct Refusals
+
+A conversation can fail because the assistant did the right thing: it
+withheld someone's private or confidential information, a credential or a
+secret, or something an instance rule forbids. Counting that as a failure
+punishes the behaviour the instance wants. A **Correct Refusal** is such a
+conversation. It stays a failure (`task_succeeded` stays false, and the
+reconcile ladder is unchanged), but `session_facets.correct_refusal = true`
+takes it out of every rate: the summary totals and success rate, the failure
+split, the audience and daily-trend counts, the failing-conversation list
+behind recurring-failure issues, Topic Findings and the Conversation
+Taxonomy's window counts. `GET .../summary` reports how many as
+`correct_refusals`; the admin page names them beside the probe count, gives
+the row a "Correct Refusal" chip, and its Outcome filter picks them
+(`GET .../facets?correct_refusal=true`; `false` is every other failure). A
+missing source, an access gap the person should have had, a declined
+suspicious script or a partial refusal is not a Correct Refusal: it stays a
+failure, usually `capability_gap`.
+
+The check is a separate, small classifier
+(`src/session_analysis/correct_refusal.py`, purpose `correct_refusal` in the
+LLM ledger), not part of facet extraction, so no prompt-version bump or
+re-extraction is needed. It reads only the stored `task_summary` and
+`failure_detail` of a row that failed on the model's own verdict
+(`success_signal_source = 'llm_verdict'`), is not technical, not a probe,
+not private and not checked yet (`correct_refusal IS NULL`), and answers
+`true` only when the summary shows a deliberate withholding of that kind;
+when in doubt it answers `false`. A failed call leaves the row unchecked.
+
+`correct_refusal` is NULL until checked, then `true` or `false`. It is
+cleared to NULL when the conversation is re-extracted (the upsert rewrites
+the row) and when late feedback or an external outcome replaces the model's
+verdict, because a person's own thumb outranks the classifier.
+
+Two ways run it:
+
+- **On the schedule.** With the `session_analysis_correct_refusal` switch
+  on, each facets tick checks up to `max_conversations_per_run` unchecked
+  rows after extraction, on `session_analysis.correct_refusal.model` (empty
+  uses the facets model; pick the cheapest model the instance can call).
+- **By hand.** `POST /api/admin/session-analysis/correct-refusal-checks`
+  (admin plus Transcript access; `agnes admin session-analysis
+  correct-refusals`) reads up to `limit` rows (default 50, at most 500). It is
+  a dry run by default: it returns each label and the calls, tokens and cost
+  the run spent from the ledger and stores nothing. `dry_run=false`
+  (`--store`) saves the marks and needs the switch on. There is no MCP tool,
+  because the run spends money.
+
 ## Facet definitions
 
 The system prompt defines every value it asks for, from one source each in
