@@ -63,7 +63,7 @@ def show(
 ):
     """Show your default approval level, or the one that applies to one agent.
 
-    Approval levels are per-person server app-state, never pulled locally, so there is no --scope;
+    Your approval levels are kept only in Agnes, never on your computer, so there is no --scope;
     output ends with `source: server`."""
     path = "/api/me/preferences/approval-level"
     if agent.strip():
