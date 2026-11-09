@@ -164,6 +164,8 @@ def load_known(path: Path | None) -> dict[str, KnownIssue]:
             raise InputError(f"{path}: entry {key!r} takes `intermittent` as true or false")
         if value.get("intermittent") is True and not _text(value.get("match")).strip():
             raise InputError(f"{path}: entry {key!r} is `intermittent` and needs a `match`")
+        if value.get("intermittent") is True:
+            _compile_match(path, key, value)
         if not finding:
             _check_tracked_entry(path, key, value)
         known[key] = KnownIssue(
@@ -180,11 +182,13 @@ def _check_tracked_entry(path: Path, key: str, value: dict) -> None:
         raise InputError(f"{path}: entry {key!r} needs a tracker id in `issue` and a `note`")
     if set(value) - set(TRACKED_ENTRY_KEYS):
         raise InputError(f"{path}: entry {key!r} takes only {', '.join(TRACKED_ENTRY_KEYS)}")
-    pattern = value.get("match")
-    if pattern is None:
-        return
+    if value.get("match") is not None:
+        _compile_match(path, key, value)
+
+
+def _compile_match(path: Path, key: str, value: dict) -> None:
     try:
-        re.compile(_text(pattern) or "(")
+        re.compile(_text(value.get("match")) or "(")
     except (re.error, OverflowError, RecursionError) as exc:
         raise InputError(f"{path}: entry {key!r} has an invalid `match`") from exc
 
