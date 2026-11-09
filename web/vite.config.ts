@@ -35,10 +35,8 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: 'src/main.tsx',
-        // Widget islands (ADR-FE-7) — each also listed in app/web/spa.py::ISLAND_ENTRIES.
-        'ask-anywhere': 'src/islands/ask-anywhere/main.ts',
         'agent-panel': 'src/islands/agent-panel/main.tsx',
-        'space-map': 'src/islands/space-map/main.tsx',
+        'space-map': 'src/reader/space-map/main.tsx',
       },
     },
   },

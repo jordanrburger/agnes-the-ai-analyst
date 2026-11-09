@@ -2,6 +2,7 @@ import { createRootRouteWithContext, Outlet, useLocation } from '@tanstack/react
 import { useEffect } from 'react'
 import type { RouterContext } from '../router'
 import { RailPortal } from '../chrome/RailPortal'
+import { useAskAnywhere } from '../chrome/askAnywhere/useAskAnywhere'
 import { ShellLayout } from '../chrome/ShellLayout'
 import { ErrorPage } from '../features/error-page/ErrorPage'
 import { FORBIDDEN } from '../features/error-page/forbidden'
@@ -55,6 +56,7 @@ export const handoff = { go: (url: string) => window.location.assign(url) }
 function ServerGate() {
   const { bootstrap, embedded } = Route.useRouteContext()
   const { pathname } = useLocation()
+  useAskAnywhere(bootstrap.user.can_chat === true && !embedded)
   const page = !embedded ? (
     <ShellLayout bootstrap={bootstrap} pathname={pathname}>
       <GatedPage />
