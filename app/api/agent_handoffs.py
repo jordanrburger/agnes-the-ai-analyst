@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from app.api.agent_exchanges import require_asking_principal
 from app.api.agent_topics import require_posting_session
 from app.auth.access import require_agent_profiles_enabled
+from app.auth.agent_surface_parity import require_person_credential_for_agents
 from app.auth.dependencies import require_human_credential
 from src.agent_handoffs import service, settings
 from src.agent_tasks.commands import TaskRefusal
@@ -134,7 +135,7 @@ class ChainListOut(BaseModel):
 
 @router.post("/agent-handoffs/{handoff_id}/allow", response_model=PermissionDecisionOut)
 def allow_handoff(handoff_id: str, user: dict = Depends(require_human_credential)) -> dict:
-    """Allow, once, an agent to hand work to another agent you use; this handoff starts now and later ones between the same two agents start without asking. Only the person the handoff works for, with their own sign-in; anyone else gets `404 handoff_not_found`. A handoff already decided answers `changed: false`. `409 handoff_agent_unavailable` when you can no longer use the receiving agent. Needs `agent_handoff_chains`."""
+    """Allow, once, an agent to hand work to another agent you use; this handoff starts now and later ones between the same two agents start without asking. Only the person the handoff works for, with their own sign-in; anyone else gets `404 handoff_not_found`. A handoff already decided answers `changed: false`. `409 handoff_agent_unavailable` when you can no longer use the receiving agent. Needs a web session or a full-surface personal token (`agnes agent handoff allow`); a Claude connector, a CLI login token and an agent run cannot allow. Needs `agent_handoff_chains`."""
     try:
         return service.decide_permission(handoff_id, str(user["id"]), allow=True)
     except TaskRefusal as exc:
@@ -142,8 +143,8 @@ def allow_handoff(handoff_id: str, user: dict = Depends(require_human_credential
 
 
 @router.post("/agent-handoffs/{handoff_id}/deny", response_model=PermissionDecisionOut)
-def deny_handoff(handoff_id: str, user: dict = Depends(require_human_credential)) -> dict:
-    """Refuse a handoff that waits for your permission; nothing is handed over, and an agent task waiting for it continues without it. Only the person the handoff works for; anyone else gets `404 handoff_not_found`. Needs `agent_handoff_chains`."""
+def deny_handoff(handoff_id: str, user: dict = Depends(require_person_credential_for_agents)) -> dict:
+    """Refuse a handoff that waits for your permission; nothing is handed over, and an agent task waiting for it continues without it. Only the person the handoff works for; anyone else gets `404 handoff_not_found`. With `agent_surface_parity` on, the person may also use the CLI token or their Claude connector; an agent run never can. Needs `agent_handoff_chains`."""
     try:
         return service.decide_permission(handoff_id, str(user["id"]), allow=False)
     except TaskRefusal as exc:
@@ -154,9 +155,9 @@ def deny_handoff(handoff_id: str, user: dict = Depends(require_human_credential)
 def list_chains(
     session_id: str | None = Query(default=None, min_length=1, max_length=200),
     agent_id: str | None = Query(default=None, min_length=1, max_length=200),
-    user: dict = Depends(require_human_credential),
+    user: dict = Depends(require_person_credential_for_agents),
 ) -> dict:
-    """Your chains of handed-off work, newest first, narrowed to those started in one conversation (`session_id`) or those one agent took part in (`agent_id`): which agents passed the work on (`agents`, in order, with `openable` false for an agent you cannot open), each step and where the chain stands. Needs `agent_handoff_chains`."""
+    """Your chains of handed-off work, newest first, narrowed to those started in one conversation (`session_id`) or those one agent took part in (`agent_id`): which agents passed the work on (`agents`, in order, with `openable` false for an agent you cannot open), each step and where the chain stands. With `agent_surface_parity` on, the person may also use the CLI token or their Claude connector; an agent run never can. Needs `agent_handoff_chains`."""
     try:
         return {"data": service.chains_for(str(user["id"]), session_id=session_id, agent_id=agent_id)}
     except TaskRefusal as exc:
@@ -164,8 +165,8 @@ def list_chains(
 
 
 @router.get("/agent-handoff-chains/{chain_id}", response_model=ChainOut, dependencies=[Depends(request_memo_scope)])
-def get_chain(chain_id: str, user: dict = Depends(require_human_credential)) -> dict:
-    """One chain of handed-off work: the agents in order, each step and where it stands. Only the person the chain works for; anyone else gets `404 handoff_chain_not_found`. Needs `agent_handoff_chains`."""
+def get_chain(chain_id: str, user: dict = Depends(require_person_credential_for_agents)) -> dict:
+    """One chain of handed-off work: the agents in order, each step and where it stands. Only the person the chain works for; anyone else gets `404 handoff_chain_not_found`. With `agent_surface_parity` on, the person may also use the CLI token or their Claude connector; an agent run never can. Needs `agent_handoff_chains`."""
     try:
         return service.chain_view(chain_id, str(user["id"]))
     except TaskRefusal as exc:
@@ -173,8 +174,8 @@ def get_chain(chain_id: str, user: dict = Depends(require_human_credential)) -> 
 
 
 @router.post("/agent-handoff-chains/{chain_id}/stop", response_model=ChainOut)
-def stop_chain(chain_id: str, user: dict = Depends(require_human_credential)) -> dict:
-    """Stop a whole chain of handed-off work: every agent still working on it or waiting in it stops, handoffs waiting for your permission are dropped, and a note says what was stopped. Only the person the chain works for; anyone else gets `404 handoff_chain_not_found`. Needs `agent_handoff_chains`."""
+def stop_chain(chain_id: str, user: dict = Depends(require_person_credential_for_agents)) -> dict:
+    """Stop a whole chain of handed-off work: every agent still working on it or waiting in it stops, handoffs waiting for your permission are dropped, and a note says what was stopped. Only the person the chain works for; anyone else gets `404 handoff_chain_not_found`. With `agent_surface_parity` on, the person may also use the CLI token or their Claude connector; an agent run never can. Needs `agent_handoff_chains`."""
     try:
         return service.stop_chain(chain_id, str(user["id"]))
     except TaskRefusal as exc:

@@ -9905,6 +9905,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "OFF by default. Takes effect on the next approval card."
             ),
         },
+        "agent_surface_parity": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_surface_parity", False),
+            "hint": (
+                "Manage agents from the CLI and Claude too: handoffs, approval level, settings changes and "
+                "connection access requests. OFF by default. Takes effect on the next request."
+            ),
+        },
         "quick_choices": {
             "kind": "bool",
             "default": _flag_default("features", "quick_choices", False),

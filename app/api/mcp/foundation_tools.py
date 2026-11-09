@@ -1033,6 +1033,10 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "hand_off_to_agent",
     "agent_handoffs_list",
     "task_wait",
+    "agent_handoff_chains_list",
+    "agent_handoff_chain_get",
+    "agent_handoff_chain_stop",
+    "agent_handoff_deny",
     "my_schedules_list",
     "my_schedule_set",
     "my_schedule_delete",
@@ -1856,6 +1860,10 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
         "agent_exchange_reply",
         "agent_exchange_withdraw",
         "agent_handoffs_list",
+        "agent_handoff_chains_list",
+        "agent_handoff_chain_get",
+        "agent_handoff_chain_stop",
+        "agent_handoff_deny",
         "agent_schedule_list",
     }
 )
@@ -1880,6 +1888,12 @@ RETIRED_TOOL_ALIASES: dict[str, str] = {
 RETIRED_TOOL_NAMES: frozenset[str] = frozenset(RETIRED_TOOL_ALIASES)
 
 PERSON_AGENT_TOOL_NAMES: frozenset[str] = frozenset({"agent_create", "agent_update", "agent_duplicate"})
+
+PERSON_HANDOFF_TOOL_NAMES: frozenset[str] = frozenset(
+    {"agent_handoff_chains_list", "agent_handoff_chain_get", "agent_handoff_chain_stop", "agent_handoff_deny"}
+)
+
+PERSON_PARITY_TOOL_NAMES: frozenset[str] = PERSON_HANDOFF_TOOL_NAMES
 
 INTERACTIVE_SESSION_ONLY_TOOL_NAMES: frozenset[str] = frozenset(
     {
@@ -2486,6 +2500,15 @@ def feature_hidden_tool_names() -> frozenset[str]:
         handoffs_on = False
     if not handoffs_on:
         hidden |= AGENT_HANDOFF_TOOL_NAMES
+    try:
+        from app.auth.agent_surface_parity import enabled as surface_parity_enabled
+        from src.agent_handoffs.settings import chains_enabled as handoff_chains_enabled
+
+        person_handoffs_on = handoffs_on and handoff_chains_enabled() and surface_parity_enabled()
+    except Exception:  # noqa: BLE001
+        person_handoffs_on = False
+    if not person_handoffs_on:
+        hidden |= PERSON_HANDOFF_TOOL_NAMES
     try:
         from src.standing_instructions.settings import enabled as standing_instructions_enabled
 
@@ -5423,6 +5446,58 @@ def register_foundation_tools(
         status, data = await _wallet_call(
             "GET", "/api/v1/agent-handoffs", params={"limit": max(1, min(int(limit), 200))}
         )
+        return _exchange_result(status, data)
+
+    @tool(read_only=True)
+    async def agent_handoff_chains_list(session_id: str = "", agent_id: str = "") -> dict:
+        """The person's chains of work their agents handed to each other, newest first: which agents passed it on (`agents`, in order), each step with its `goal` and `status`, and where the chain stands (`working`, `waiting_for_permission`, `done`, `failed`, `denied`, `stopped`, `queued`). Narrow to one conversation with `session_id` or to the chains one agent took part in with `agent_id`. For the person themselves from their Claude connector; an agent run gets `sandbox_credential_not_allowed`. Free and read-only.
+
+        Args:
+            session_id: Only chains started in this conversation.
+            agent_id: Only chains this agent took part in.
+
+        Mirrors ``GET /api/v1/agent-handoff-chains``.
+        """
+        params = {key: value.strip() for key, value in (("session_id", session_id), ("agent_id", agent_id))}
+        status, data = await _wallet_call(
+            "GET", "/api/v1/agent-handoff-chains", params={k: v for k, v in params.items() if v}
+        )
+        return _exchange_result(status, data)
+
+    @tool(read_only=True)
+    async def agent_handoff_chain_get(chain_id: str) -> dict:
+        """One chain of handed-off work: the agents in order, each step and where it stands, and `stoppable`. For the person themselves from their Claude connector. Free and read-only.
+
+        Args:
+            chain_id: The chain's id from `agent_handoff_chains_list`.
+
+        Mirrors ``GET /api/v1/agent-handoff-chains/{chain_id}``.
+        """
+        status, data = await _wallet_call("GET", f"/api/v1/agent-handoff-chains/{_path_segment(chain_id)}")
+        return _exchange_result(status, data)
+
+    @tool(read_only=False, idempotent=True)
+    async def agent_handoff_chain_stop(chain_id: str) -> dict:
+        """Stop a whole chain of handed-off work when the person asks: every agent still working or waiting in it stops and handoffs waiting for their permission are dropped. Only for the person themselves from their Claude connector; an agent run cannot stop a chain. Confirm with the person before you call it.
+
+        Args:
+            chain_id: The chain's id from `agent_handoff_chains_list`.
+
+        Mirrors ``POST /api/v1/agent-handoff-chains/{chain_id}/stop``.
+        """
+        status, data = await _wallet_call("POST", f"/api/v1/agent-handoff-chains/{_path_segment(chain_id)}/stop")
+        return _exchange_result(status, data)
+
+    @tool(read_only=False, idempotent=True)
+    async def agent_handoff_deny(handoff_id: str) -> dict:
+        """Refuse a handoff that waits for the person's permission (a step with status `waiting_for_permission`); nothing is handed over. Only for the person themselves from their Claude connector. There is no tool to allow a handoff: the person allows it on the chat card or with `agnes agent handoff allow`.
+
+        Args:
+            handoff_id: The waiting step's `handoff_id` from `agent_handoff_chains_list`.
+
+        Mirrors ``POST /api/v1/agent-handoffs/{handoff_id}/deny``.
+        """
+        status, data = await _wallet_call("POST", f"/api/v1/agent-handoffs/{_path_segment(handoff_id)}/deny")
         return _exchange_result(status, data)
 
     @tool(read_only=True)

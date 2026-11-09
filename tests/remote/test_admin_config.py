@@ -404,6 +404,7 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "approval_levels"),
         (StatusProbe("admin", "/api/me/preferences/approval-level", (404,), (200,)),),
     ),
+    "agent_surface_parity": SweptFlag(("features", "agent_surface_parity")),
     "semantic_drafter_access": SweptFlag(
         ("features", "semantic_drafter_access"),
         (StatusProbe("admin", "/api/admin/semantic-coverage/drafter-access", (404,), (200,)),),

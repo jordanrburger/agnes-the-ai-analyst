@@ -416,6 +416,10 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/v1/agent-exchanges/{exchange_id}/withdraw": ("agent exchange withdraw", "agent_exchange_withdraw"),
     "/api/v1/colleagues": ("agent exchange colleagues", "colleagues_find"),
     "/api/v1/agent-handoffs": ("agent exchange handoffs", "agent_handoffs_list"),
+    "/api/v1/agent-handoffs/{handoff_id}/deny": ("agent handoff deny", "agent_handoff_deny"),
+    "/api/v1/agent-handoff-chains": ("agent handoff chains", "agent_handoff_chains_list"),
+    "/api/v1/agent-handoff-chains/{chain_id}": ("agent handoff show", "agent_handoff_chain_get"),
+    "/api/v1/agent-handoff-chains/{chain_id}/stop": ("agent handoff stop", "agent_handoff_chain_stop"),
     # Hosted data apps control-plane (data-apps platform plan, Task 7/10/11) —
     # list/get are any-authenticated-user (RBAC-filtered by view access);
     # deploy/logs are owner-or-Admin. CLI landed in Task 10 (`agnes app …`),
@@ -1511,24 +1515,9 @@ _COLLAB_SESSIONS_REASON = (
 )
 _EXEMPT: dict[str, str] = {
     "/api/v1/agent-handoffs/{handoff_id}/allow": (
-        "the person's one-time permission for one agent to hand work to another, answered in the chat card. No CLI "
-        "or MCP analogue by design: an agent must never be able to grant its own permission"
-    ),
-    "/api/v1/agent-handoffs/{handoff_id}/deny": (
-        "the person's one-time permission for one agent to hand work to another, answered in the chat card. No CLI "
-        "or MCP analogue by design: an agent must never be able to grant its own permission"
-    ),
-    "/api/v1/agent-handoff-chains": (
-        "the handoff chain line and the agent panel's Handoffs tab in the web chat; agents read their handoffs with "
-        "`agent_handoffs_list` and the CLI with `agnes agent exchange handoffs`"
-    ),
-    "/api/v1/agent-handoff-chains/{chain_id}": (
-        "the handoff chain line and the agent panel's Handoffs tab in the web chat; agents read their handoffs with "
-        "`agent_handoffs_list` and the CLI with `agnes agent exchange handoffs`"
-    ),
-    "/api/v1/agent-handoff-chains/{chain_id}/stop": (
-        "the Stop on the handoff chain line in the web chat, a person's control over agents running for them; an "
-        "agent stopping a chain it is part of is not offered"
+        "the person's one-time permission for one agent to hand work to another: the chat card or `agnes agent "
+        "handoff allow` with a full-surface personal token. No MCP analogue by design: an agent, or a model behind "
+        "a connector, must never grant a handoff permission"
     ),
     "/api/admin/semantic-coverage/drafter-access": (
         "grants the semantic-drafter system group Data Packages; the CLI is `agnes admin semantic coverage "
