@@ -31,6 +31,7 @@ export const ARTIFACTS_MESSAGE = 'agnes:agent-conversation-artifacts'
 export const FILE_ACTION_MESSAGE = 'agnes:agent-conversation-file-action'
 export const CONNECTION_PICK_MESSAGE = 'agnes:agent-connection-pick'
 export const CONNECTIONS_CHANGED_MESSAGE = 'agnes:agent-connections-changed'
+export const CONNECTION_AVAILABLE_MESSAGE = 'agnes:agent-connection-available'
 
 export type PanelFileAction =
   | { action: 'preview' | 'save' | 'publish'; file: SessionFile }

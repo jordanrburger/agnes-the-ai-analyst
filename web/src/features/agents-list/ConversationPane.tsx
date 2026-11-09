@@ -22,6 +22,7 @@ import {
   FILE_ACTION_MESSAGE,
   CONNECTION_PICK_MESSAGE,
   CONNECTIONS_CHANGED_MESSAGE,
+  CONNECTION_AVAILABLE_MESSAGE,
   panelConversationOf,
   type PanelConversation,
   type PanelFileAction,
@@ -62,6 +63,7 @@ export function ConversationPane({
   fileAction = null,
   connectionPick = 0,
   onConnectionsChanged,
+  onConnectionAvailable,
   onSaveTemplate,
   onChangeLook,
   onShare,
@@ -91,6 +93,7 @@ export function ConversationPane({
   fileAction?: { n: number; request: PanelFileAction } | null
   connectionPick?: number
   onConnectionsChanged?: () => void
+  onConnectionAvailable?: (available: boolean) => void
   onSaveTemplate?: () => void
   onChangeLook?: () => void
   onShare?: () => void
@@ -261,6 +264,8 @@ export function ConversationPane({
         if (message.agentId === agentId) onDelete?.()
       } else if (message.type === SCHEDULES_CHANGED_MESSAGE) {
         if (message.agentId === agentId) onSchedulesChanged?.()
+      } else if (message.type === CONNECTION_AVAILABLE_MESSAGE) {
+        if (message.agentId === agentId) onConnectionAvailable?.(message.available === true)
       } else if (message.type === CONNECTIONS_CHANGED_MESSAGE) {
         if (message.agentId === agentId) onConnectionsChanged?.()
       } else if (message.type === AGENT_CREATED_MESSAGE) {
@@ -278,6 +283,7 @@ export function ConversationPane({
       onSchedulesChanged,
       onAgentCreated,
       onConnectionsChanged,
+      onConnectionAvailable,
       onRunDetails,
       onSaveTemplate,
       onChangeLook,

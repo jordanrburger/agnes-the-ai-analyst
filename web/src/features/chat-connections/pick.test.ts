@@ -20,5 +20,7 @@ describe('connection picker', () => {
     expect(unlistedService(offers, '  Salesforce ')).toBe('Salesforce')
     expect(unlistedService(offers, 'google calendar')).toBe('google calendar')
     expect(unlistedService(offers, ' ')).toBeNull()
+    expect(offersMatching(offers, 'Slack bot').map(offerTarget)).toEqual([{ sourceId: 'slack' }])
+    expect(unlistedService(offers, 'Slack bot')).toBeNull()
   })
 })

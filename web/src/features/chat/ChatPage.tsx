@@ -682,8 +682,8 @@ export const ChatPage = ({
   ) : null
   const readOnly = session.state.readOnly || topicClosed || earlier
   const canConnect = agentChatSetup && panelInParent && canAddConnection(pageAgent) && !readOnly
-  const picked = usePickedConnections(chatId, session.state)
-  useParentConnectionPick(canConnect, () => setTool('connection'))
+  const picked = usePickedConnections(agentChatSetup, chatId, session.state)
+  useParentConnectionPick(pageAgent?.id ?? null, canConnect, () => setTool('connection'))
 
   const lastAssistant = useRef<string | null>(null)
   const assistantIds = session.state.items.flatMap((item) =>

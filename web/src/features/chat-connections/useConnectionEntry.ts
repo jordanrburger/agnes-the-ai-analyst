@@ -2,11 +2,19 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CONNECTION_PICK_MESSAGE } from '../agent-conversation/model'
 import type { TranscriptState } from '../chat/model'
 import type { ConnectionCard } from './api'
+import { tellConnectionAvailable } from './parentBridge'
 import { loadPicked, savePicked, withPickedState, type PickedCard } from './pickedCards'
 
-export const useParentConnectionPick = (enabled: boolean, open: () => void) => {
+export const useParentConnectionPick = (
+  agentId: string | null,
+  enabled: boolean,
+  open: () => void,
+) => {
   const latest = useRef(open)
   latest.current = open
+  useEffect(() => {
+    if (agentId) tellConnectionAvailable(agentId, enabled)
+  }, [agentId, enabled])
   useEffect(() => {
     if (!enabled) return
     const onMessage = (event: MessageEvent) => {
@@ -25,7 +33,11 @@ const pickedFor = (chatId: string | null) => ({
   cards: chatId ? loadPicked(chatId) : [],
 })
 
-export const usePickedConnections = (chatId: string | null, state: TranscriptState) => {
+export const usePickedConnections = (
+  enabled: boolean,
+  chatId: string | null,
+  state: TranscriptState,
+) => {
   const [shown, setShown] = useState<{ chatId: string | null; cards: PickedCard[] }>(() =>
     pickedFor(chatId),
   )
@@ -35,7 +47,7 @@ export const usePickedConnections = (chatId: string | null, state: TranscriptSta
     savePicked(card.session_id, cards)
     setShown({ chatId: card.session_id, cards })
   }, [])
-  const cards = shown.chatId === chatId ? shown.cards : null
+  const cards = enabled && shown.chatId === chatId ? shown.cards : null
   const merged = useMemo(() => (cards ? withPickedState(state, cards) : state), [state, cards])
   return { add, state: merged }
 }

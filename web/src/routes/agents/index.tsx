@@ -836,6 +836,7 @@ function AgentsRoute() {
   >(null)
   const [fileAction, setFileAction] = useState<{ n: number; request: PanelFileAction } | null>(null)
   const [connectionPick, setConnectionPick] = useState(0)
+  const [connectableAgent, setConnectableAgent] = useState<string | null>(null)
   const panelConversation =
     openAgent &&
     shownConversation?.agentId === openAgent.id &&
@@ -1419,6 +1420,11 @@ function AgentsRoute() {
         }
         fileAction={fileAction}
         connectionPick={connectionPick}
+        onConnectionAvailable={(available) =>
+          setConnectableAgent((current) =>
+            available ? openAgent.id : current === openAgent.id ? null : current,
+          )
+        }
         onConnectionsChanged={() =>
           void queryClient.invalidateQueries({ queryKey: ['agent-reach', openAgent.id] })
         }
@@ -1478,7 +1484,10 @@ function AgentsRoute() {
     !templatesView &&
     agentStatus(openAgent).key !== 'paused'
   const addConnection =
-    conversationOpen && bootstrap.switches?.agent_chat_setup === true && canAddConnection(openAgent)
+    conversationOpen &&
+    connectableAgent === openAgent.id &&
+    bootstrap.switches?.agent_chat_setup === true &&
+    canAddConnection(openAgent)
       ? () => {
           setConnectionPick((n) => n + 1)
           if (!agentPanel.docked) agentPanel.set(false)
