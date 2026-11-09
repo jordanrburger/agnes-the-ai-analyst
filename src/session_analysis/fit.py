@@ -120,7 +120,7 @@ def split_start_centres(
     import numpy as np
 
     matrix = np.asarray(vectors, dtype=np.float32)
-    step = max(1, len(matrix) // MAX_SEED_CANDIDATES)
+    step = max(1, (len(matrix) + MAX_SEED_CANDIDATES - 1) // MAX_SEED_CANDIDATES)
     candidates = matrix[::step]
     to_candidate = np.sum(matrix**2, axis=1, keepdims=True) + np.sum(candidates**2, axis=1) - 2 * matrix @ candidates.T
     centres = [np.asarray(c, dtype=np.float32) for c in previous]
