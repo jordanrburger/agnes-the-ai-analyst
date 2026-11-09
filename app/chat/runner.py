@@ -1177,8 +1177,8 @@ def _action_copy(advice: str) -> _ApprovalCopy:
         timeout_retry=(
             "{prefix}The user did not approve this action: the request timed out after {seconds}s. "
             "The action was NOT performed. Do not retry it on your own and do not call any other tools. "
-            "If the person later asks you to try it again, call the tool again: they get a fresh "
-            "approval request."
+            "If the person later asks you to try it again, call the tool again in that turn: a new call "
+            "is the only way they get a fresh approval request."
         ),
         unattended=(
             "{prefix}This action needs a human to approve it, and this session has no "
@@ -1222,7 +1222,8 @@ _PLAN_COPY = _ApprovalCopy(
         "The user did not approve this plan: the request timed out after {seconds}s. The plan was NOT "
         "approved and you are still in plan mode. Do not implement anything, do not present it again on "
         "your own and do not call any other tools. If the person later asks you to try it again, present "
-        "the plan again with ExitPlanMode."
+        "the plan again with ExitPlanMode in that turn: a new call is the only way they get a fresh approval "
+        "request."
     ),
     unattended=(
         "This plan needs a human to approve it and this session has no interactive client that "

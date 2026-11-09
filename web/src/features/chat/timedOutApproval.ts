@@ -13,7 +13,7 @@ export interface TimedOutApproval {
 const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1)
 
 export const askAgainMessage = (title: string) =>
-  `Please try that again and ask me for the OK: ${lowerFirst(title)}.`
+  `Please try again now: ${lowerFirst(title)}. The earlier request timed out before I could answer, so show me a new approval card.`
 
 export const timedOutTitle = (card: ApprovalCard, brand: string) =>
   approvalView(card, brand).question.replace(/\?$/, '')

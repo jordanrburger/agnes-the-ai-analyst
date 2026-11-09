@@ -66,7 +66,7 @@ describe('timed-out approval card', () => {
     render(<TimedOutApprovalCard title="Create the agent “Access Auditor”" onSend={onSend} />)
     fireEvent.click(screen.getByRole('button', { name: 'Ask again' }))
     expect(onSend).toHaveBeenCalledWith(
-      'Please try that again and ask me for the OK: create the agent “Access Auditor”.',
+      'Please try again now: create the agent “Access Auditor”. The earlier request timed out before I could answer, so show me a new approval card.',
     )
   })
 
