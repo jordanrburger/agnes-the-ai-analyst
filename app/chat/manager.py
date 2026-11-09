@@ -62,6 +62,8 @@ from app.chat.agent_run_chat import (
     record_turn_end_frame,
 )
 from app.chat.answer_card import attach_card
+from app.chat.approval_timeout import plain_refused_result, stamp_action
+from app.chat.approval_timeout import reply_mode as approval_timeout_reply
 from app.chat.artifact_chat import is_artifact_bound, is_artifact_profile
 from app.chat.artifact_chat import validate_bound_session as validate_companion_session
 from app.chat.artifact_companion import (
@@ -7285,6 +7287,7 @@ class ChatManager:
             # entry would have left the switch unsettable anywhere while the
             # docs still advertised it (Devin Review on #1157).
             "AGNES_APPROVALS": self._approvals_env(session),
+            runner.TIMEOUT_REPLY_ENV: approval_timeout_reply(session.surface),
             # Both surviving providers own their workspace delivery
             # (syncs_workspace=True: docker bind-mounts it, the kai engine
             # fetches the tarball itself), so there is never an upload to
@@ -8329,6 +8332,8 @@ class ChatManager:
                     pending[rid] = frame
             if ftype == "tool_call" and live.unpaired_approvals:
                 _apply_unpaired_approval(live.unpaired_approvals, frame)
+            if ftype == "tool_result":
+                plain_refused_result(live.turn_buffer, frame)
             if ftype == "done":
                 frame["completion"] = self._done_completion(frame, live)
                 await asyncio.to_thread(critical_actions.revoke_person_ok, live.chat_id, str(_executing_turn_id(live)))
@@ -8365,6 +8370,7 @@ class ChatManager:
                     )
                 if not _record_approval_on_tool_call(live.turn_buffer, frame):
                     _hold_unpaired_approval(live.unpaired_approvals, frame)
+                stamp_action(live.turn_buffer, frame, retired_request)
                 if frame.get("decision") == runner.UNATTENDED:
                     # `_resolve_if_unattended` denied this on behalf of an
                     # owner who was never asked — see that method's

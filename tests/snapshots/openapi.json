@@ -30450,6 +30450,10 @@
             "title": "Agent Conversations",
             "type": "boolean"
           },
+          "approval_ask_again": {
+            "title": "Approval Ask Again",
+            "type": "boolean"
+          },
           "artifacts": {
             "$ref": "#/components/schemas/ArtifactsPageData"
           },
@@ -30493,7 +30497,8 @@
           "voice",
           "stream_block_sealing",
           "merge_follow_ups",
-          "quick_choices"
+          "quick_choices",
+          "approval_ask_again"
         ],
         "title": "ChatPageData",
         "type": "object"
@@ -80324,6 +80329,17 @@
               }
             ],
             "title": "Approval"
+          },
+          "approval_action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval Action"
           },
           "args": {
             "additionalProperties": {

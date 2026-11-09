@@ -399,6 +399,7 @@ SWEEP: dict[str, SweptFlag] = {
     "agent_chat_setup": SweptFlag(("features", "agent_chat_setup")),
     "chat_artifact_sharing": SweptFlag(("features", "chat_artifact_sharing")),
     "plain_approval_cards": SweptFlag(("features", "plain_approval_cards")),
+    "approval_ask_again": SweptFlag(("features", "approval_ask_again")),
     "approval_levels": SweptFlag(
         ("features", "approval_levels"),
         (StatusProbe("admin", "/api/me/preferences/approval-level", (404,), (200,)),),

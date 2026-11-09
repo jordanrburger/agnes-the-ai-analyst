@@ -1361,6 +1361,11 @@ export interface components {
              * @default null
              */
             approval?: string | null;
+            /**
+             * Approval Action
+             * @default null
+             */
+            approval_action?: string | null;
             /** Args */
             args?: {
                 [key: string]: components["schemas"]["JsonValue"];

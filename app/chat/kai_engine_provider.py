@@ -154,6 +154,7 @@ _TOKEN_REFRESH_MARGIN_SECONDS = 15 * 60
 #: manager threads to every provider); the engine enforces its own window
 #: server-side, this value only labels the card.
 _APPROVAL_TIMEOUT_FALLBACK_SECONDS = 300
+_ENGINE_APPROVAL_WINDOW_SECONDS = 300.0
 #: Same, for the question card — its own knob (``AGNES_QUESTION_TIMEOUT_
 #: SECONDS``) and, unlike the approval one, a window this provider actually
 #: ENFORCES: the engine never auto-denies an interactive approval, so the
@@ -485,6 +486,7 @@ class _TurnState:
         #: Approval cards raised and not yet resolved (by a web decision, an
         #: engine-side outcome, or turn-end retirement — whichever is first).
         self.pending_approvals: set[str] = set()
+        self.approval_raised_at: dict[str, float] = {}
         #: toolCallId → ``_session_key`` of the call a raised card is about,
         #: so an ``allow_session`` decision knows WHICH call to remember.
         self.approval_keys: dict[str, str] = {}
@@ -543,6 +545,12 @@ class _TurnState:
         # Blank line between parts — the same block join the runner applies
         # to consolidated TextBlocks.
         return "\n\n".join(p for p in ("".join(deltas).strip() for deltas in self.parts.values()) if p)
+
+
+def _engine_resolution(raised_at: float | None) -> str:
+    if raised_at is not None and time.monotonic() - raised_at >= _ENGINE_APPROVAL_WINDOW_SECONDS - 1:
+        return "timeout"
+    return "cancelled"
 
 
 def _resolution_label(decision: str, approved: bool) -> str:
@@ -1434,6 +1442,7 @@ class KaiEngineHandle:
                 )
                 return
             state.pending_approvals.discard(request_id)
+            state.approval_raised_at.pop(request_id, None)
         # The resolution goes out BEFORE the POST, not after it.
         #
         # What the frame MEANS, precisely: this card is retired and the
@@ -2276,6 +2285,7 @@ class KaiEngineHandle:
                     self._spawn_side_task(self._refuse_plan(tool_call_id, runner.plan_too_long_message(len(raw_plan))))
                     return
             state.pending_approvals.add(tool_call_id)
+            state.approval_raised_at[tool_call_id] = time.monotonic()
             # A plan exit carries the plan itself. Clients branch on this
             # FIELD, not on the tool name, so lifting it out of `args` here
             # is the whole of what makes the engine provider draw the same
@@ -2348,7 +2358,7 @@ class KaiEngineHandle:
                     {
                         "type": "approval_resolved",
                         "request_id": tool_call_id,
-                        "decision": "cancelled",
+                        "decision": _engine_resolution(state.approval_raised_at.pop(tool_call_id, None)),
                         "reason": ENGINE_RESOLVED_APPROVAL_REASON,
                     }
                 )

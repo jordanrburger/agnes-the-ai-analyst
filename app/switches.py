@@ -479,6 +479,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="approval_ask_again",
+        purpose="rollout",
+        issue=None,
+        introduced="2026-11-09",
+        config_keys=("features", "approval_ask_again"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "An approval card nobody answered in time stays in the web chat as timed out, says what was not "
+            "done and offers Ask again, which sends a message asking the agent to request it again (a fresh "
+            "card; nothing runs without it). It is rebuilt from history after a reload. The agent ends such a "
+            "web turn without writing anything, keeps one short sentence on Slack and Teams, and retries only "
+            'when the person asks. Off: the card shows only "No answer in time" and is gone after a reload, '
+            "and the agent explains the timeout itself."
+        ),
+    ),
+    Switch(
         name="semantic_drafter_access",
         purpose="rollout",
         issue=6583,

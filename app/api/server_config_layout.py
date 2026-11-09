@@ -4109,6 +4109,16 @@ FIELDS: dict[str, _Field] = {
         "and sandbox command; the raw call stays under Details. Off by default.",
         "control": "toggle",
     },
+    "features.approval_ask_again": {
+        "label": "Ask again on timed-out approvals",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "An approval card nobody answered in time stays in the chat as timed out, with an Ask again button "
+        "that asks the agent to request it again. The agent no longer writes its own note about the timeout in "
+        "web chat. Off by default.",
+        "control": "toggle",
+    },
     "features.semantic_drafter_access": {
         "label": "Show tables the auto-draft sweep cannot read",
         "area": "knowledge",

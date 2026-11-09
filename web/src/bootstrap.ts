@@ -265,6 +265,7 @@ export const BootstrapSchema = z.object({
   chat_stream_block_sealing: z.boolean().optional(),
   chat_merge_follow_ups: z.boolean().optional(),
   chat_quick_choices: z.boolean().optional(),
+  chat_approval_ask_again: z.boolean().optional(),
   voice: z.object({ available: z.boolean(), ready: z.boolean() }).optional(),
   user_memory: z
     .object({

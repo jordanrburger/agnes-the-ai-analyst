@@ -41,6 +41,7 @@ export interface ToolPart {
   args: Record<string, JsonValue>
   result?: JsonValue
   approval?: ApprovalDecision | 'waiting'
+  approvalAction?: string
   startedAt?: number
   endedAt?: number
   stopped?: boolean

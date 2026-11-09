@@ -133,6 +133,7 @@ function ChatRoute() {
       agentPanel={bootstrap.flags?.guards.agent_panel === true}
       agentFirstPrompts={bootstrap.switches?.agent_first_prompts === true}
       quickChoices={bootstrap.chat_quick_choices === true}
+      approvalAskAgain={bootstrap.chat_approval_ask_again === true}
       onCreated={(id) => void navigate({ search: { session: id, ...paneAgent }, replace: true })}
       onOpen={(id) => void navigate({ search: { session: id, ...paneAgent } })}
       onClearLink={() => void navigate({ search: workflow ? { workflow } : {}, replace: true })}

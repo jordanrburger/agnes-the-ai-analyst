@@ -48419,6 +48419,8 @@ export interface components {
         ChatPageData: {
             /** Agent Conversations */
             agent_conversations: boolean;
+            /** Approval Ask Again */
+            approval_ask_again: boolean;
             artifacts: components["schemas"]["ArtifactsPageData"];
             media_upload: components["schemas"]["MediaUpload"];
             /** Merge Follow Ups */
@@ -65868,6 +65870,8 @@ export interface components {
         MessageToolPart: {
             /** Approval */
             approval?: string | null;
+            /** Approval Action */
+            approval_action?: string | null;
             /** Args */
             args?: {
                 [key: string]: components["schemas"]["JsonValue"];

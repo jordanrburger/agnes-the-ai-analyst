@@ -181,6 +181,7 @@ class ToolPart(_Open):
     result: JsonValue = None
     is_error: bool | None = None
     approval: str | None = None
+    approval_action: str | None = None
 
 
 MessagePart = Annotated[TextPart | ToolPart, Field(discriminator="type")]

@@ -86,6 +86,7 @@ class ChatPageData(BaseModel):
     stream_block_sealing: bool
     merge_follow_ups: bool
     quick_choices: bool
+    approval_ask_again: bool
 
 
 class PersonalAgentPageData(BaseModel):
@@ -192,6 +193,7 @@ def chat_page_data(request: Request, user: dict = Depends(get_current_user)):
         "stream_block_sealing": bool(switch_value("chat_stream_block_sealing")),
         "merge_follow_ups": bool(switch_value("chat_merge_follow_ups")),
         "quick_choices": bool(switch_value("quick_choices")),
+        "approval_ask_again": bool(switch_value("approval_ask_again")),
     }
 
 

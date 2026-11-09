@@ -3281,6 +3281,18 @@
             "default": null,
             "title": "Approval"
           },
+          "approval_action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Approval Action"
+          },
           "args": {
             "additionalProperties": {
               "$ref": "#/components/schemas/JsonValue"
