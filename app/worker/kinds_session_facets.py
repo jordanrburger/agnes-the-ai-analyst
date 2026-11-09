@@ -463,7 +463,10 @@ def record_from_conversation(conv: dict) -> ConversationRecord:
 def with_run_ends(records: list[ConversationRecord]) -> list[ConversationRecord]:
     if not switch_value("session_analysis_run_end"):
         return records
-    runs = agent_runs_repo().latest_run_ends([record.thread_id for record in records])
+    try:
+        runs = agent_runs_repo().latest_run_ends([record.thread_id for record in records])
+    except RequiresPostgresBackend:
+        return records
     return [
         replace(record, run_end_reason=end_reason(runs[record.thread_id])) if record.thread_id in runs else record
         for record in records
