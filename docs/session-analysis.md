@@ -1750,6 +1750,13 @@ clustering on, and is Postgres-only. The scheduler registers its row at
   clear for a full window, so a stretch with the job off never reopens a
   dismissed finding by itself. `acted` is set when a
   skill proposal is drafted from a finding (see *Skill proposals* below).
+- **One finding for one piece of evidence.** A Category is not flagged when
+  one of its Topics holds the same finding with the same count: the same
+  failures, or the same missing-knowledge or teaching signals. The Topic says
+  everything the Category would. A live Category finding that becomes such a
+  repeat resolves on the next run, unless it is dismissed or a proposal
+  references it, in which case it is held. A Category finding opens again once
+  another Topic adds to the count.
 - **A finding changes nothing by itself.** It is read, routed and
   dismissed; nothing is applied, proposed or filed from it here.
 
