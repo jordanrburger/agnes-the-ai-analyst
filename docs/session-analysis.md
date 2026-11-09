@@ -2010,8 +2010,15 @@ are kept and come back when it is turned on again.
 ### Impact per node
 
 Corporate memory's Impact (`src/corporate_memory/impact.py`, design: spec
-§3.2) compares conversations that used a memory item with conversations in
-the same Conversation Topics that used none. It reads the same conversation
+§3.2) compares conversations a memory item reached with conversations in
+the same Conversation Topics that none reached: a Memory Reach Comparison. An
+item reached a conversation when it was delivered to it, a search returned it
+or the agent cited it, so this doesn't mean the item was used. The comparison
+is observational, not a measure of effect, because who an item reaches isn't
+random; a gap can come from who asks and what they ask, so the panel and the
+Improvement page show counts and say so. Memory checks are what test whether an
+item changes the answer. The API field keeps the name `impact`; the panel calls it
+"Success with and without a memory item". It reads the same conversation
 rows as node health (`session_taxonomy_repo().conversation_outcomes()`, one
 query over `session_conversation_paths`), so a conversation belongs to the
 durable taxonomy node its path names now, and a refit that keeps node ids
@@ -2033,9 +2040,9 @@ keeps every number.
   is reported as not attributable yet (`corpora[].attributable: false`) and
   left out of every comparison, because an instance whose analysts' CLIs
   predate analyst attribution would otherwise count every analyst
-  conversation as one that used no item. Within an attributable analyst
+  conversation as one that no item reached. Within an attributable analyst
   corpus the gaps above still apply: a Codex session or a telemetry-only
-  session can use an item and be counted as unattributed.
+  session can receive an item and be counted as unattributed.
 - **A run fitted before the taxonomy existed.** Its Topics carry no node id
   until the next fit matches them, so the same-topic comparison falls back to
   the run's clusters (`cluster_id` in `session_conversation_paths`) for those

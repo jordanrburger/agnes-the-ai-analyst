@@ -25744,7 +25744,7 @@ export interface paths {
         };
         /**
          * Memory Impact
-         * @description Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations that used an item with their success rate beside conversations in the same Conversation Topics without one, per Topic and rolled up to Category and Theme. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. Admin only.
+         * @description Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations an item reached with their success rate beside conversations in the same Conversation Topics that none reached, per Topic and rolled up to Category and Theme. That comparison is not a measure of effect: who an item reaches is not random, and reaching a conversation does not mean it was used. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. Admin only.
          */
         get: operations["memory_impact_api_memory_impact_get"];
         put?: never;
@@ -66642,7 +66642,7 @@ export interface components {
             parent_id: string | null;
             /**
              * Unattributed
-             * @description Conversations under this node that used no item, in Conversation Topics where some conversation did.
+             * @description Conversations under this node that no item reached, in Conversation Topics where an item reached some conversation.
              */
             unattributed: number;
             /** Unattributed Succeeded */
@@ -79947,7 +79947,7 @@ export interface components {
             health?: components["schemas"]["TaxonomyNodeHealth"] | null;
             /** Id */
             id: string;
-            /** @description Corporate memory's impact under this node over the same window: conversations that used an item beside those in the same Conversation Topics that did not. Null while corporate memory is off. */
+            /** @description Success with and without a corporate memory item under this node over the same window: conversations an item reached (delivered to them, returned by a search or cited) beside those in the same Conversation Topics that none reached. Not a measure of effect: who an item reaches is not random, and reaching a conversation does not mean it was used. Null while corporate memory is off. */
             impact?: components["schemas"]["TaxonomyNodeImpact"] | null;
             /** Last Run Id */
             last_run_id: string | null;

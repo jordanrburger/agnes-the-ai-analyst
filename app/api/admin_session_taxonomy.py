@@ -73,7 +73,7 @@ class TaxonomyNode(BaseModel):
     )
     impact: TaxonomyNodeImpact | None = Field(
         default=None,
-        description="Corporate memory's impact under this node over the same window: conversations that used an item beside those in the same Conversation Topics that did not. Null while corporate memory is off.",
+        description="Success with and without a corporate memory item under this node over the same window: conversations an item reached (delivered to them, returned by a search or cited) beside those in the same Conversation Topics that none reached. Not a measure of effect: who an item reaches is not random, and reaching a conversation does not mean it was used. Null while corporate memory is off.",
     )
 
 
