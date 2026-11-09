@@ -40,6 +40,7 @@ export function AgnesRow({
           rowMenu.items.length > 0 ? (
             <OverflowMenu
               label={`More for ${brand}`}
+              tooltip="More actions"
               items={rowMenu.items}
               open={rowMenu.open}
               onOpenChange={rowMenu.setOpen}
