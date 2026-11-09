@@ -47,7 +47,7 @@ export function ArtifactQuickLook({
           </Button>
           {row.url && (
             <Button asChild>
-              <AppLink href={row.url} target="_blank" rel="noopener noreferrer">
+              <AppLink href={row.url} external>
                 Open ↗
               </AppLink>
             </Button>

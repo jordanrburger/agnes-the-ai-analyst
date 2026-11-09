@@ -3,6 +3,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import { ApiError } from '../../../../api/errors'
 import { decisionsApi } from '../../../../features/decisions/api'
+import { deciderField } from '../../../../features/decisions/decider'
+import { forSomeoneElse } from '../../../../features/decisions/form'
 import {
   decisionRequestsApi,
   requestErrorText,
@@ -74,7 +76,7 @@ function decidedText(result: DecisionRequestDecided): string {
 }
 
 function DecideRequestRoute() {
-  const { api } = Route.useRouteContext()
+  const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => decisionRequestsApi(api), [api])
   const decisions = useMemo(() => decisionsApi(api), [api])
   const queryClient = useQueryClient()
@@ -181,14 +183,11 @@ function DecideRequestRoute() {
         maxLength: 4000,
         visibleWhen: recording,
       },
-      {
-        kind: 'text',
-        name: 'decided_by_user_id',
-        label: 'Decided by (user id)',
-        placeholder: 'Leave empty if you decided it',
+      deciderField(decisions, bootstrap.user, {
         visibleWhen: (values) => recording(values) && !isConflict(data.request),
-        help: 'Someone else decided it? Name them; the decision stays pending, and the request open, until they confirm.',
-      },
+        help: 'Someone else decided it? Pick them; the decision stays pending, and the request open, until they confirm.',
+        areaOf: () => data.request.domain_id ?? undefined,
+      }),
       {
         kind: 'text',
         name: 'review_by',
@@ -202,10 +201,10 @@ function DecideRequestRoute() {
     values: {
       mode: RECORD,
       link_decision_id: data.active[0]?.id ?? '',
-      title: '',
+      title: data.request.question.slice(0, 200),
       statement: '',
       rationale: '',
-      decided_by_user_id: '',
+      decided_by_user_id: bootstrap.user.id ?? '',
       review_by: '',
       memory_conflict_choice: '',
     },
@@ -218,7 +217,7 @@ function DecideRequestRoute() {
             body: 'The request closes as decided, and everyone who asked is told.',
             label: 'Answer',
           }
-        : String(values.decided_by_user_id ?? '').trim() === ''
+        : !forSomeoneElse(values.decided_by_user_id, bootstrap.user.id ?? '')
           ? {
               title: 'Record this decision?',
               body: 'It binds at once, every agent follows it, and the request closes as decided.',
@@ -251,7 +250,15 @@ function DecideRequestRoute() {
       sections={(data) => [section(data)]}
       loading="Loading the request"
       failed={
-        <StateView state="failed" message="This request does not exist or you cannot see it." />
+        query.error instanceof ApiError &&
+        (query.error.status === 404 || query.error.status === 403) ? (
+          <StateView
+            state="not_found"
+            message="This request does not exist or you cannot see it."
+          />
+        ) : (
+          <StateView state="failed" message="Failed to load the request. Reload to try again." />
+        )
       }
     />
   )

@@ -76,6 +76,10 @@ const QUESTIONS: [RegExp, string[]][] = [
       'chat.rate_messages_per_hour',
     ],
   ],
+  [
+    /\b(subprocessors?|residency|(another|second|extra|more) (ai |llm )?(providers?|gateways?|compan(y|ies))|(another|second) ai)\b/i,
+    ['ai.providers'],
+  ],
   [/\b(ai|model|claude|gpt|llm)\b/i, ['ai.provider', 'ai.model', 'ai.api_key']],
   [
     /\b(logo|brand|name|colou?r|theme)\b/i,
@@ -345,8 +349,6 @@ export function groupNote(group: string, view: SettingsView): string | undefined
       return 'These apply to every Snowflake table, whatever the main data source is.'
     case 'Keboola':
       return `Used for Keboola tables, and as the fallback address for Keboola sign-in.${main === 'keboola' ? ' Keboola is the main data source.' : ''}`
-    case 'Email':
-      return "Sending email needs a mail relay, which is set on the server, not here. Ask your operator to set SMTP_HOST, SMTP_USER and SMTP_PASSWORD. Until then sign-in links can't be emailed."
     default:
       return undefined
   }
@@ -354,6 +356,8 @@ export function groupNote(group: string, view: SettingsView): string | undefined
 
 export const EXAMPLES: Record<string, string> = {
   'ai.prices': '{\n  "gemini-2.5-flash": "input=0.30 output=2.50 cache_read=0.03"\n}',
+  'ai.providers':
+    '{\n  "eu-gateway": {\n    "provider": "openai_compat",\n    "base_url": "https://llm.eu.example.com/v1",\n    "models": ["mistral-large-2"]\n  }\n}',
   'ai.vertex.model_regions': '{\n  "claude-haiku-5-5": "us-east5"\n}',
   'connectors.globals': '{\n  "AGNES_INSTANCE_BRAND": "Acme"\n}',
 }

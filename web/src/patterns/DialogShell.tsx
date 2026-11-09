@@ -12,6 +12,22 @@ export function dialogOpener(): HTMLElement | null {
   return (menu && document.getElementById(menu)) || active
 }
 
+export function useDialogOpenerFocus() {
+  const opener = useRef<HTMLElement | null>(null)
+  return {
+    onOpenAutoFocus: () => {
+      opener.current = dialogOpener()
+    },
+    onCloseAutoFocus: (event: Event) => {
+      const target = opener.current
+      opener.current = null
+      if (!target?.isConnected) return
+      event.preventDefault()
+      target.focus()
+    },
+  }
+}
+
 let seenBootstrap: string | null = null
 let guardOn = false
 

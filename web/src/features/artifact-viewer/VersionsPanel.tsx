@@ -1,3 +1,4 @@
+import { humanError } from '../../api/errorMessages'
 import { Button, Label, Select } from '@keboola/design'
 import { ChevronDown, ChevronUp } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -170,7 +171,7 @@ export function VersionsBody({ ctx }: { ctx: VersionsContext }) {
           confirmLabel={pending.kind === 'pin' ? 'Make current' : 'Delete'}
           busy={act.isPending}
           tone={pending.kind === 'pin' ? 'primary' : 'danger'}
-          error={act.error instanceof Error ? act.error.message : undefined}
+          error={act.error instanceof Error ? humanError(act.error) : undefined}
           onCancel={() => {
             act.reset()
             setPending(null)

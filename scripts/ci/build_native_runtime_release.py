@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import gzip
 import hashlib
+import importlib.util
 import json
 import re
 import subprocess
@@ -54,6 +55,13 @@ def archive_identity(path, tag):
         return "sha256:" + hashlib.sha256(content).hexdigest()
 
 
+def prepare_cli_artifact(context, source):
+    spec = importlib.util.spec_from_file_location("native_cli_artifact", context / "cli_artifact.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.prepare(source, context / "cli-wheel")
+
+
 def build(image, revision, output):
     if not re.fullmatch(re.escape(APP_REPOSITORY) + r"@sha256:[0-9a-f]{64}", image):
         raise ValueError("An immutable application digest is required")
@@ -82,6 +90,8 @@ def build(image, revision, output):
     with tempfile.TemporaryDirectory(prefix="agnes-release-") as temporary:
         context = Path(temporary) / "context"
         context.mkdir()
+        distribution = Path(temporary) / "dist"
+        distribution.mkdir()
         container = run(["docker", "create", image, "true"]).strip()
         try:
             run(
@@ -92,8 +102,12 @@ def build(image, revision, output):
                     str(context),
                 ]
             )
+            run(["docker", "cp", container + ":/app/dist/.", str(distribution)])
         finally:
             run(["docker", "rm", container])
+        cli_artifact = prepare_cli_artifact(context, distribution)
+        if cli_artifact is None:
+            raise ValueError("Native release requires the application CLI wheel")
         run(
             [
                 "docker",
@@ -102,6 +116,12 @@ def build(image, revision, output):
                 "linux/amd64",
                 "--label",
                 "agnes.migration.source=" + revision,
+                "--build-arg",
+                "AGNES_CLI_WHEEL_SHA256=" + cli_artifact["sha256"],
+                "--build-arg",
+                "AGNES_CLI_WHEEL_FILENAME=" + cli_artifact["filename"],
+                "--build-arg",
+                "AGNES_CLI_WHEEL_VERSION=" + cli_artifact["version"],
                 "--tag",
                 tag,
                 str(context),
@@ -116,8 +136,10 @@ def build(image, revision, output):
     labels = sandbox["Config"].get("Labels") or {}
     if (sandbox["Os"], sandbox["Architecture"]) != ("linux", "amd64") or labels.get(
         "agnes.chat-sandbox.contract"
-    ) != "9":
+    ) != "11":
         raise ValueError("Unsupported native sandbox contract")
+    if any(labels.get("agnes.cli-wheel." + key) != cli_artifact[key] for key in ("sha256", "filename", "version")):
+        raise ValueError("Native sandbox CLI artifact differs")
     run(
         [
             "docker",
@@ -137,11 +159,17 @@ def build(image, revision, output):
             "no-new-privileges:true",
             "--user",
             "65534:65534",
+            "--env",
+            "PATH=/opt/agnes-cli/venv/bin:/usr/local/bin:/usr/bin:/bin",
+            "--env",
+            "VIRTUAL_ENV=/opt/agnes-cli/venv",
             "--entrypoint",
-            "python",
+            "/opt/agnes-cli/venv/bin/python",
             tag,
             "-c",
-            "import claude_agent_sdk, mcp, sqlglot; from importlib.metadata import version; print(version('claude-agent-sdk'))",
+            "import claude_agent_sdk, mcp, sqlglot, runpy, subprocess; from importlib.metadata import version; subprocess.run(['/usr/local/bin/python3', '-c', 'import importlib.util; assert importlib.util.find_spec(\"cli\") is None; assert importlib.util.find_spec(\"app\") is None'], check=True); a=runpy.run_path('/opt/agnes-cli/cli_artifact.py'); assert a['verify_installed']('"
+            + cli_artifact["sha256"]
+            + "'); import app.chat.relay, cli.main; print(version('agnes-the-ai-analyst'))",
         ],
         timeout=120,
     )
@@ -174,10 +202,12 @@ def build(image, revision, output):
         "sandbox_archive_sha256": digest(archive),
         "sandbox_archive_bytes": archive.stat().st_size,
         "sandbox_contract": labels["agnes.chat-sandbox.contract"],
+        "cli_artifact": cli_artifact,
         "checks": {
             "application_revision": True,
             "migration_imports": True,
             "offline_sdk_imports": True,
+            "offline_cli_identity": True,
         },
         "native_load_rehearsal": False,
         "production_ready": False,

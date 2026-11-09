@@ -1,11 +1,14 @@
 import { Button, FormGroup, Label, Select, Textarea, TextInput } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Pencil } from '@keboola/design/icons'
+import { useRouteContext } from '@tanstack/react-router'
 import { useCallback, useId, useState } from 'react'
 import {
   AppLink,
   ConfirmAction,
   DialogShell,
   IndexSection,
+  IconButton,
   Note,
   StateView,
   Timestamp,
@@ -15,8 +18,11 @@ import { useFormSections, type FormValues } from '../../patterns/FormPage'
 import { LeaveGuard } from '../../patterns/leaveGuard'
 import { ProseBlock } from '../../patterns/ProseView'
 import { toast } from '../../patterns/toast'
+import { pageDepths } from '../artifact-editor/pageTree'
+import { TreeIndent } from '../artifact-editor/TreeIndent'
 import { spaceReaderHref } from './model'
 import { KEYS, type ArtifactDetailApi, type PageSource, type SpacePage } from './api'
+import { humanError } from '../../api/errorMessages'
 
 const HTML_EDIT_UNAVAILABLE =
   'HTML Page editing is disabled. Ask an admin to enable it, then reopen this Page.'
@@ -191,6 +197,7 @@ function PageRead({
   page,
   pageVersion,
   canEdit,
+  editorEnabled,
   readerEnabled,
   readerHref,
   onClose,
@@ -201,6 +208,7 @@ function PageRead({
   page: SpacePage
   pageVersion?: number
   canEdit: boolean
+  editorEnabled: boolean
   readerEnabled: boolean
   readerHref: (url: string | null | undefined) => string | null | undefined
   onClose: () => void
@@ -208,6 +216,13 @@ function PageRead({
 }) {
   const [version, setVersion] = useState<number | undefined>()
   const [search, setSearch] = useState('')
+  const openInEditor = useMutation({
+    mutationFn: () => client.openEditor(artifactId, page.id),
+    onSuccess: (copy) => {
+      window.location.assign(`/artifacts/edit/${encodeURIComponent(copy.id)}`)
+    },
+    meta: { errorShownInline: true, success: { inPlace: true } },
+  })
   const content = useQuery({
     queryKey: ['artifact-detail', artifactId, 'page-content', page.id, version, readerEnabled],
     enabled: canEdit || !readerEnabled,
@@ -260,6 +275,7 @@ function PageRead({
     queryFn: () => client.pageVersions(artifactId, page.id),
   })
   const htmlEditingUnavailable = !readerEnabled && content.data?.source_type === 'html'
+  const viaEditor = editorEnabled && page.source_type === 'markdown' && version === undefined
   const openUrl = pageVersion
     ? history.data?.find((row) => row.number === pageVersion)?.reader_url
     : page.reader_url
@@ -273,21 +289,26 @@ function PageRead({
         <>
           {readerEnabled && openUrl && (
             <Button asChild variant="primary">
-              <AppLink
-                href={readerHref(openUrl) ?? openUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                {pageVersion ? `Open Page v${pageVersion} ↗` : 'Open Page ↗'}
+              <AppLink href={readerHref(openUrl) ?? openUrl} external>
+                {pageVersion ? `Open Page v${pageVersion}` : 'Open Page'}
               </AppLink>
             </Button>
           )}
           <Button variant="invisible" onClick={onClose}>
             Close
           </Button>
-          {canEdit && content.data && version === undefined && (
+          {canEdit && viaEditor && (
             <Button
               variant="secondary"
+              disabled={openInEditor.isPending}
+              onClick={() => openInEditor.mutate()}
+            >
+              {openInEditor.isPending ? 'Opening…' : 'Edit in editor'}
+            </Button>
+          )}
+          {canEdit && content.data && version === undefined && (
+            <Button
+              variant={viaEditor ? 'invisible' : 'secondary'}
               disabledReason={
                 htmlEditingUnavailable
                   ? 'HTML pages can be edited only when the reader is on.'
@@ -306,7 +327,7 @@ function PageRead({
                 })
               }
             >
-              Edit page
+              {viaEditor ? 'Edit as text' : 'Edit page'}
             </Button>
           )}
         </>
@@ -320,11 +341,16 @@ function PageRead({
       ) : content.isPending ? (
         <StateView state="loading" message="Loading page" />
       ) : content.error ? (
-        <Note tone="danger">{content.error.message}</Note>
+        <Note tone="danger">{humanError(content.error)}</Note>
       ) : (
         content.data && <ProseBlock source={content.data.content} />
       )}
       {canEdit && htmlEditingUnavailable && <Note tone="neutral">{HTML_EDIT_UNAVAILABLE}</Note>}
+      {openInEditor.isError && (
+        <Note tone="danger" action={{ label: 'Retry', onClick: () => openInEditor.mutate() }}>
+          Could not open the editor. Try again, or edit the page as text.
+        </Note>
+      )}
       {!readerEnabled && version !== undefined && (
         <Button variant="secondary" onClick={() => setVersion(undefined)}>
           Show current version
@@ -340,7 +366,7 @@ function PageRead({
       )}
       {readerEnabled && content.error && (
         <Note tone="danger">
-          Could not load the Page source. Close and reopen to try again. {content.error.message}
+          Could not load the Page source. Close and reopen to try again. {humanError(content.error)}
         </Note>
       )}
       <IndexSection
@@ -366,11 +392,7 @@ function PageRead({
               header: 'Version',
               cell: (row) =>
                 readerEnabled && row.reader_url ? (
-                  <AppLink
-                    href={readerHref(row.reader_url) ?? row.reader_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
+                  <AppLink href={readerHref(row.reader_url) ?? row.reader_url} external>
                     v{row.number}
                   </AppLink>
                 ) : (
@@ -398,6 +420,7 @@ export function PagesSection({
   pageId,
   pageVersion,
   readerEnabled,
+  treeEnabled = false,
   readerUrl,
   spacePath,
   viewHints,
@@ -409,6 +432,7 @@ export function PagesSection({
   pageId?: string
   pageVersion?: number
   readerEnabled: boolean
+  treeEnabled?: boolean
   readerUrl?: string | null
   spacePath: string[]
   viewHints: Record<string, string>
@@ -417,14 +441,24 @@ export function PagesSection({
   const readerHref = (url: string | null | undefined) =>
     spaceReaderHref(url, readerUrl, spacePath.at(-1), spacePath, viewHints)
   const cache = useQueryClient()
+  const webEditor = useRouteContext({ from: '__root__' }).bootstrap.artifacts?.web_editor === true
   const [search, setSearch] = useState('')
   const [draft, setDraft] = useState<Draft | null>(null)
   const [removing, setRemoving] = useState<SpacePage | null>(null)
+  const editPage = useMutation({
+    mutationFn: (pageId: string) => client.openEditor(artifactId, pageId),
+    onSuccess: (copy) => {
+      window.location.assign(`/artifacts/edit/${encodeURIComponent(copy.id)}`)
+    },
+    onError: () => toast.error('Could not open the editor. Try again, or edit the page as text.'),
+    meta: { success: { inPlace: true } },
+  })
   const pages = useQuery({
     queryKey: ['artifact-detail', artifactId, 'pages', canEdit],
     queryFn: async () =>
       (await client.pages(artifactId, canEdit)).filter((page) => page.id !== 'home'),
   })
+  const depths = treeEnabled ? pageDepths(pages.data ?? []) : null
   const selected = pages.data?.find((page) => page.id === pageId && !page.trashed_at)
   const refresh = () => {
     void cache.invalidateQueries({ queryKey: KEYS.detail(artifactId) })
@@ -502,15 +536,19 @@ export function PagesSection({
             {
               id: 'title',
               header: 'Page',
-              cell: (row) =>
-                readerEnabled && !row.trashed_at && row.reader_url ? (
-                  <TitleCell
-                    href={readerHref(row.reader_url) ?? row.reader_url}
-                    title={row.title}
-                  />
-                ) : (
-                  row.title
-                ),
+              cell: (row) => {
+                const title =
+                  readerEnabled && !row.trashed_at && row.reader_url ? (
+                    <TitleCell
+                      href={readerHref(row.reader_url) ?? row.reader_url}
+                      title={row.title}
+                    />
+                  ) : (
+                    row.title
+                  )
+                const depth = depths?.get(row.id) ?? 0
+                return <TreeIndent depth={depth}>{title}</TreeIndent>
+              },
             },
             {
               id: 'version',
@@ -530,11 +568,28 @@ export function PagesSection({
             else onSelectPage(row.id)
           },
           rowActions: {
+            quick: (row) => {
+              const editPending = editPage.isPending && editPage.variables === row.id
+              return canEdit && !row.trashed_at && webEditor && row.source_type === 'markdown' ? (
+                <IconButton
+                  label={`Edit ${row.title}`}
+                  variant="invisible"
+                  size="icon-sm"
+                  disabled={editPending}
+                  onClick={() => editPage.mutate(row.id)}
+                >
+                  <Pencil aria-hidden size={16} />
+                </IconButton>
+              ) : null
+            },
             menu: (row) =>
               canEdit
                 ? [
                     ...(!row.trashed_at
-                      ? [{ label: 'Manage Page', onSelect: () => onSelectPage(row.id) }]
+                      ? [
+                          { label: 'Manage Page', onSelect: () => onSelectPage(row.id) },
+                          { label: 'Edit as text', onSelect: () => onSelectPage(row.id) },
+                        ]
                       : []),
                     {
                       label: row.trashed_at ? 'Restore page' : 'Move to trash',
@@ -559,7 +614,7 @@ export function PagesSection({
           This page is unavailable. It may have been removed or you may no longer have access.
         </Note>
       )}
-      {lifecycle.error && <Note tone="danger">{lifecycle.error.message}</Note>}
+      {lifecycle.error && <Note tone="danger">{humanError(lifecycle.error)}</Note>}
       {selected && (
         <PageRead
           key={selected.id}
@@ -568,6 +623,7 @@ export function PagesSection({
           page={selected}
           pageVersion={pageVersion}
           canEdit={canEdit}
+          editorEnabled={canEdit && webEditor}
           readerEnabled={readerEnabled}
           readerHref={readerHref}
           onClose={() => onSelectPage(undefined)}
@@ -583,7 +639,7 @@ export function PagesSection({
           initial={draft}
           readerEnabled={readerEnabled}
           busy={save.isPending}
-          error={save.error?.message}
+          error={save.error ? humanError(save.error) : undefined}
           onSave={(value) => save.mutate(value)}
           onCancel={() => setDraft(null)}
         />
@@ -594,7 +650,7 @@ export function PagesSection({
         body="The page can be restored with its history."
         confirmLabel="Move to trash"
         busy={lifecycle.isPending}
-        error={lifecycle.error?.message}
+        error={lifecycle.error ? humanError(lifecycle.error) : undefined}
         onCancel={() => setRemoving(null)}
         onConfirm={() => removing && lifecycle.mutate(removing)}
       />

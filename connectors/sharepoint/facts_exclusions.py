@@ -176,7 +176,10 @@ def _has_kept_copy(selection: ExcludedSelection) -> str:
         "JOIN corpus_file_sources copy ON copy.corpus_id = own.corpus_id "
         "AND copy.source_doc_id = own.source_doc_id AND copy.corpus_file_id <> own.corpus_file_id "
         "JOIN corpus_files k ON k.id = copy.corpus_file_id "
-        f"WHERE own.corpus_file_id = f.id AND ({kept_where}) IS NOT TRUE)"
+        f"WHERE own.corpus_file_id = f.id AND ({kept_where}) IS NOT TRUE "
+        "AND (k.processing_status = 'indexed' OR EXISTS (SELECT 1 FROM sharepoint_connection_state s "
+        "WHERE s.kind = 'facts' AND s.payload -> 'docs' -> k.id ->> 'status' = 'done') "
+        "OR k.id = ANY(:legacy_done)))"
     )
 
 
@@ -186,7 +189,7 @@ def file_sources_present(conn: Any) -> bool:
     return bool(conn.execute(sa.text("SELECT EXISTS (SELECT 1 FROM corpus_file_sources)")).scalar())
 
 
-def count_excluded(conn: Any, selection: ExcludedSelection) -> dict[str, int]:
+def count_excluded(conn: Any, selection: ExcludedSelection, legacy_done: Sequence[str] = ()) -> dict[str, int]:
     where, params = _excluded_where(selection)
     row = conn.execute(
         sa.text(
@@ -200,7 +203,7 @@ def count_excluded(conn: Any, selection: ExcludedSelection) -> dict[str, int]:
             f"CROSS JOIN LATERAL (SELECT cc.n IS NOT NULL AND {_has_kept_copy(selection)} AS is_kept) kept "
             f"WHERE {where}"
         ),
-        params,
+        {**params, "legacy_done": list(legacy_done)},
     ).one()
     return {
         "files_excluded": int(row[0]),
@@ -224,7 +227,7 @@ def _next_files_with_claims(conn: Any, selection: ExcludedSelection, limit: int)
             "AND EXISTS (SELECT 1 FROM claims c WHERE c.corpus_file_id = f.id) "
             f"AND NOT {_has_kept_copy(selection)} ORDER BY f.id LIMIT :limit"
         ),
-        {**params, "limit": limit},
+        {**params, "limit": limit, "legacy_done": []},
     ).all()
     return [str(r[0]) for r in rows]
 
@@ -283,6 +286,16 @@ def _refuse_while_extracting(connection_ids: Iterable[str]) -> None:
             "facts_batch_in_flight",
             f"{in_flight} document(s) are still in a submitted extraction batch; prune once it is collected.",
         )
+
+
+def _unimported_done(connection_ids: Iterable[str]) -> list[str]:
+    from connectors.sharepoint.state_store import unimported_legacy
+
+    done: set[str] = set()
+    for connection_id in connection_ids:
+        docs = (unimported_legacy("facts", connection_id) or {}).get("docs") or {}
+        done.update(str(k) for k, v in docs.items() if isinstance(v, dict) and v.get("status") == "done")
+    return sorted(done)
 
 
 def _prune_plan(connection: dict[str, Any]) -> tuple[ExcludedSelection, set[str], int]:
@@ -351,7 +364,7 @@ def prune_excluded_evidence(
     engine = get_engine()
     if dry_run:
         with engine.connect() as conn:
-            summary.update(count_excluded(conn, selection))
+            summary.update(count_excluded(conn, selection, _unimported_done(feeding)))
         return summary
     _refuse_while_extracting(sorted(feeding))
     summary.update(prune_excluded_chunk(engine, graph_repo(), selection, max_files=max_files, sweep_limit=sweep_limit))

@@ -244,10 +244,12 @@ The Postgres side-car check needs a monitoring role inside each container. A
 root-owned timer (`agnes-datadog-pg-role.timer`, every 15 min) creates a
 `datadog` role with `pg_monitor`, renders the check config with its password,
 and re-converges after a side-car volume is recreated. Verify a VM with
-`sudo datadog-agent status`. The check attributes its series to the side-car's
-container IP rather than the VM host, so the module renders `env:` and the
-VM's tag list into the check's instance tags — scope Postgres monitors by
-`env` and `compose_service`, never by `host`.
+`sudo datadog-agent status`. The check reports under the VM's own hostname
+(`exclude_hostname: true`), not under the side-car's container IP: that IP
+(`172.18.0.3`) is the same on every VM of the fleet, so series attributed to
+it mixed several instances' databases. The module also renders `env:` and the
+VM's tag list into the check's instance tags. Scope Postgres monitors by `env`
+and tell the side-cars apart by `compose_service`.
 
 ### VM capacity during a replacement
 
@@ -1040,6 +1042,25 @@ supported responses, pick one:
 
 ### Upgrades (manual)
 
+The operator of the instance owns upgrade and activation. Check the instance's
+actual application digest, schema, compose overlays and update owner first;
+a tag in `.env` alone does not establish the running release. A sealed native
+release or runtime overlay may intentionally disable the ordinary upgrade tick:
+use that deployment repository's native upgrade procedure, preserving its backup
+and restore gates, rather than recreating its VM or bypassing the overlay.
+
+For ordinary releases, prepare the candidate sandbox and matching `apps-runner`
+first when Docker chat is configured. The sidecar must report integer
+`container_identity_protocol: 1` to the candidate gateway. Then run the candidate
+image's `python -m app.db_migrate` with the deployment's Postgres connection
+before replacing serving containers (the Postgres compose chain provides the
+`migrate` one-shot service). Stop on any failed preparation, capability probe or
+migration; an arbitrary cached sandbox or older overridden sidecar is not a
+fallback. [Schema rehearsal and rollback](migrations.md#copilot-upgrade-and-rollback)
+apply before upgrade even if the Copilot rollout is off.
+
+After those preflights, the source-checkout path is:
+
 ```bash
 cd /opt/agnes
 git pull
@@ -1047,7 +1068,29 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 ```
 
-Or set up a cron job — see `infra/modules/customer-instance/startup-script.sh.tpl` for the reference implementation.
+For a source-less host, extract host artifacts from the same immutable image;
+see the [on-prem upgrade sequence](on-prem-deployment.md#upgrades). The managed
+cron path uses `agnes-auto-upgrade.sh` and the startup template in
+`infra/modules/customer-instance`; it already runs candidate migrations before
+serving adoption. It does not replace a deployment repository's sealed-native
+upgrade procedure.
+
+For Copilot rollout, the instance operator first deploys and checks a branch
+canary, then verifies the normal development-channel adoption, and only then
+advances customer release channels through their release/RC checks. A merge that
+publishes the application's `:stable` build can update an instance configured to
+follow that tag; it does not advance a fleet `release_channel: stable` manifest.
+Branch-following test instances use the existing `follow_tag` contract, not a
+manual candidate-image copy for each push. Keep these decisions in the
+repository that owns the instance; changes to this reusable module do not change
+external instances by themselves.
+
+Activation uses [one validated admin save](CONFIGURATION.md#copilot-model-routing)
+for the selected Docker/Copilot engine and its independent prerequisites, followed
+by the existing process restart targets. Check ordinary chat, model pins,
+preparation, queued Stop, background completion, live-off/re-enable and retained
+usage before advancing the rollout. The rollout switch does not hide schema or
+Docker transport compatibility changes.
 
 ### Health checks & external monitoring
 
@@ -1821,15 +1864,18 @@ The `customer-instance` Terraform module's host-side scripts (deployed to
 - **`agnes-auto-upgrade.sh` does a sequential `/readyz`-gated rolling
   recreate** when it detects a role-split (m-tier) topology (dedicated
   `worker` + `gateway` services alongside 2+ named `api` replicas in the
-  resolved compose config): it pulls the new image, recreates
-  `worker`+`gateway` first, then walks the `api` replicas one at a time,
+  resolved compose config). Before serving adoption it prepares the required
+  Docker sandbox, updates and probes `apps-runner` when Docker chat uses it,
+  and runs the candidate's existing Postgres pre-migration guard. Any failed
+  preparation aborts before replacing gateway/API replicas. It then recreates
+  `worker`+`gateway`, followed by the `api` replicas one at a time,
   waiting for each to report `/readyz` ready before touching the next. A
   hard failure of the initial `worker`+`gateway` recreate, or any single
   replica that never becomes ready within the bounded timeout, **aborts the
   whole rollout** (webhook alert, non-zero exit) without touching the
   remaining replicas, which stay on the previous image and keep serving.
-  Single-container deployments are unaffected — they keep the exact
-  one-shot `docker compose up -d` recreate. The script's sync-in-flight
+  Single-container deployments use the same applicable preparation and
+  pre-migration guards before their one-shot `docker compose up -d` recreate. The script's sync-in-flight
   defer probe also now queries `GET /api/jobs?kind=data-refresh&status=running`
   (authenticated with `SCHEDULER_API_TOKEN`) alongside the existing
   `/api/sync/status` check, so it defers correctly when sync runs in a
@@ -2044,7 +2090,10 @@ the chat surfaces to gateway-role upstreams:
   into the gateway role in wave-2F);
 - `/api/slack/*` — **when Slack runs in webhook mode** (Socket Mode opens
   an outbound connection from the gateway leader and needs no inbound
-  route); and
+  route);
+- `/api/teams/messages` — the Microsoft Teams bot's messaging endpoint,
+  which the Bot Framework Connector calls from the internet (only with the
+  `teams_bot` switch on); and
 - `/api/v1/chat-channel-threads/*/messages` — posting into a Chat Channel
   thread, which starts the agent's turn and so needs a `ChatManager` (on an
   api replica the post is stored and answered `503 chat_disabled`);

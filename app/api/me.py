@@ -108,6 +108,7 @@ def _me_payload(request: Request, user: dict) -> dict:
     )
     from app.services.journey import JOURNEY_STEP_KEYS
     from src.repositories import user_journey_repo
+    from src.session_telemetry.upload_only import enabled as telemetry_off_notice
 
     auth = build_auth_context(user, request=request)
     name = str(user.get("name") or "") if isinstance(user, dict) else ""
@@ -141,7 +142,7 @@ def _me_payload(request: Request, user: dict) -> dict:
         },
         "external_identity": _external_identity_for(auth.account_id),
         "conversations": _conversation_slots(request, auth.email),
-        "telemetry": {"required": _telemetry_required(auth.account_id)},
+        "telemetry": {"required": _telemetry_required(auth.account_id), "off_notice": telemetry_off_notice()},
     }
 
 
@@ -842,6 +843,7 @@ class ProfileResponse(BaseModel):
     voice_enabled: bool
     preferred_language: str | None = None
     artifact_comment_emails: Literal["all", "mentions", "none"] | None = None
+    approval_level: Literal["ask", "except_critical", "everything"] | None = None
     telegram: ProfileTelegram
     external_identity: ProfileExternalIdentity | None = None
     google_group_prefix: str | None = None
@@ -895,6 +897,19 @@ def _profile_artifact_comment_emails(user_id: str) -> str | None:
         from src.repositories import user_preferences_repo
 
         return str(user_preferences_repo().get_artifact_comment_emails(str(user_id)))
+    except Exception:
+        return None
+
+
+def _profile_approval_level(user_id: str) -> str | None:
+    from app.switches import switch_value
+
+    if not switch_value("approval_levels"):
+        return None
+    try:
+        from src.repositories import user_preferences_repo
+
+        return str(user_preferences_repo().get_approval_level(str(user_id)))
     except Exception:
         return None
 
@@ -975,6 +990,7 @@ def get_profile(
         voice_enabled=voice_enabled,
         preferred_language=preferred_language,
         artifact_comment_emails=_profile_artifact_comment_emails(user["id"]),
+        approval_level=_profile_approval_level(user["id"]),
         telegram=ProfileTelegram(
             linked=_profile_telegram_linked(user["id"]),
             bot_username=os.environ.get("TELEGRAM_BOT_USERNAME", "").strip() or None,

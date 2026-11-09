@@ -58,10 +58,6 @@ export type ServerRoute = {
   app_screen?: boolean
 }
 
-export function clientNavigation(bootstrap: { client_navigation?: boolean }): boolean {
-  return bootstrap.client_navigation === true
-}
-
 // Whether the server answers `pathname` with the SPA shell, with the server's own precedence: a
 // literal sibling the template would also match (`/admin/data-packages/new` under
 // `/admin/data-packages/{package_id}`) is a different page, and the server serves it first. A
@@ -85,8 +81,7 @@ export function serverRouteFor<R extends ServerRoute>(routes: R[], path: string)
   )
 }
 
-export function shellKey(routes: ServerRoute[], path: string, navigation: boolean): string {
-  if (!navigation) return shellSection(path)
+export function shellKey(routes: ServerRoute[], path: string): string {
   const chrome = serverRouteFor(routes, path.split('?')[0] ?? path)?.chrome ?? 'app'
   return chrome === 'admin' ? 'app' : chrome
 }
@@ -95,23 +90,16 @@ function fullScreen(routes: ServerRoute[], path: string): boolean {
   return serverRouteFor(routes, path.split('?')[0] ?? path)?.app_screen === true
 }
 
-export function shellSection(path: string): string {
-  const parts = (path.split('?')[0] ?? '').split('/').filter(Boolean)
-  return (parts[0] === 'admin' ? parts.slice(0, 2) : parts.slice(0, 1)).join('/')
-}
-
 export function leavesShell(
   routes: ServerRoute[],
   currentRoute: string,
   href: string,
   embedded: boolean,
-  navigation = false,
 ): boolean {
   if (!href.startsWith('/') || href.startsWith('//')) return true
   const pathname = href.split(/[?#]/)[0] ?? href
   if (!servedAsSpa(routes, pathname)) return true
   if (embedded) return false
-  if (shellKey(routes, pathname, navigation) !== shellKey(routes, currentRoute, navigation))
-    return true
-  return !navigation && fullScreen(routes, pathname) !== fullScreen(routes, currentRoute)
+  if (shellKey(routes, pathname) !== shellKey(routes, currentRoute)) return true
+  return fullScreen(routes, pathname) !== fullScreen(routes, currentRoute)
 }

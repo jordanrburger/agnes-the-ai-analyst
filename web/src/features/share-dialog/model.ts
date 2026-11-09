@@ -1,3 +1,4 @@
+import { statusMessage } from '../../api/errorMessages'
 import { SHARING_PENDING, SHARING_PENDING_HELP } from '../../patterns/sharing'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 
@@ -516,7 +517,7 @@ export function notReadyToPublish(e: unknown): boolean {
   )
 }
 
-export function friendlySaveError(status: number, detail: unknown): string {
+function friendlySaveError(status: number, detail: unknown): string {
   const code =
     typeof detail === 'string'
       ? detail
@@ -536,7 +537,14 @@ export function friendlySaveError(status: number, detail: unknown): string {
   return "Sharing couldn't be saved. Try again."
 }
 
-export function peopleSaveError(detail: unknown): string | null {
+export function sharingSaveError(status: number, detail: unknown, agent: boolean): string {
+  if (status === 401) return statusMessage(status)
+  return agent
+    ? friendlySaveError(status, detail)
+    : (peopleSaveError(detail) ?? "Sharing couldn't be saved. Try again.")
+}
+
+function peopleSaveError(detail: unknown): string | null {
   if (!detail || typeof detail !== 'object') return null
   const { error, email } = detail as { error?: unknown; email?: unknown }
   if (error !== 'unknown_user') return null

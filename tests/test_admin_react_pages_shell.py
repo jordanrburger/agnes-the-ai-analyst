@@ -4,6 +4,8 @@ import uuid
 
 import pytest
 
+from tests._page_refusal import refused_with
+
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
@@ -79,9 +81,9 @@ def test_a_record_page_serves_the_shell_and_a_missing_record_is_not_found(seeded
     assert resp.status_code == 200
     assert 'id="agnes-spa"' in resp.text
     assert client.get(path, headers=_auth(seeded_app["analyst_token"]), follow_redirects=False).status_code != 200
-    assert client.get(missing, headers=admin).status_code == 404
+    assert refused_with(client, missing, headers=admin) == 404
 
 
 def test_a_missing_session_transcript_is_not_found(seeded_app):
-    resp = seeded_app["client"].get("/admin/sessions/nobody/missing.jsonl", headers=_auth(seeded_app["admin_token"]))
-    assert resp.status_code == 404
+    client, admin = seeded_app["client"], _auth(seeded_app["admin_token"])
+    assert refused_with(client, "/admin/sessions/nobody/missing.jsonl", headers=admin) == 404

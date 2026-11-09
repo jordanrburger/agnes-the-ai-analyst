@@ -234,13 +234,29 @@ person's daily spend. The answer is always delivered:
 
 The outcome is kept with the run (its end detail, cleared when the run is
 purged) and returned as `review` in the synchronous agent API answer and in
-a background job's result (`GET /api/v1/jobs/{job_id}`); the run list and
-run detail do not show it, since they carry no message text. `status`
+a background job's result (`GET /api/v1/jobs/{job_id}`). `status`
 describes the delivered answer
 (`reviewed` when it got a verdict, `failed` or `skipped` when its review did
 not run), then `reviewer`, each verdict with its reasons, `revised`, `reason`,
 `cost_usd` and `duration_ms`. A copy of the agent keeps its stored setting,
 even while the setting does not apply.
+
+The run list and the run detail show the review too, while
+`llm_model_routing` is on: `GET /api/v1/agents/{slug}/runs` and
+`.../runs/{run_id}`, `agnes agent runs` and `agnes agent run show`, the MCP
+`agent_runs` and `agent_run_get` tools, and on `/agents` the run history,
+the builder's Runs section and the agent panel's run detail (a row is marked
+only when the review revised the answer, flagged it again, sent it back
+without a finished revision, or did not run; an opened run shows the
+outcome, the reviewer model, the review's cost and how long it took). There
+`review` is `status`, `verdicts` (each review's verdict, in order),
+`revised`, `reviewer`, `cost_usd` and `duration_ms`, without the reviewer's
+reasons or `reason`, since a run row carries no message text. The review's
+cost is part of the run's own `cost_usd`. It is `null` for a run that was not
+reviewed, for a run that failed or was cancelled (it delivered no answer, even
+when it stopped during a revision), for a run whose content is withheld from
+the caller (a shared agent's run someone else started) and while the switch is
+off.
 
 **Shadow runs** (`app/chat/run_shadow.py`). A run on the tools runtime is
 eligible when it ended with an answer and no error and tried no tool whose
@@ -356,7 +372,22 @@ session or your own full-surface personal token loaded with
 `agnes auth import-token`; a stack-surface token is refused. Other write routes
 still require an interactive session. `agnes agent create` can derive the slug
 and start from `--template`; `agnes agent show` includes the prompt and warns
-when a template repo owns it. See the [API contract](api-reference.md#apiv1agents--agent-management-owner-scoped-crud-scope-agent-pats)
+when a template repo owns it.
+
+With the `agent_chat_setup` switch on, a person creates, edits and duplicates
+agents with any of their own credentials: the web session, their personal
+token (stack or full surface) or their Claude connector (`agent_create`,
+`agent_update` and `agent_duplicate` over MCP). A name is optional: without
+one the agent gets a generated name. The new agent is `ready` and owned by
+the person. An agent run, a chat sandbox, an agent token and a service token
+are refused (`person_credential_required` or `sandbox_credential_not_allowed`).
+Spending and access controls (`model`, `token_budget_monthly`, `run_review`,
+`action_policy`, `sign_in_modes` and the scope modes) still need the web
+session or a full-surface token (`full_surface_credential_required`), so the
+connector cannot set them. On every surface a new or edited agent gets no data
+package, collection, connection, memory domain or plugin its creator cannot
+use (`scope_item_not_accessible`). The REST models, the MCP tools and the CLI
+share one field list, pinned by `tests/test_agent_management_parity.py`. See the [API contract](api-reference.md#apiv1agents--agent-management-owner-scoped-crud-scope-agent-pats)
 for the options and status validation.
 
 ## Agent profiles: authority model
@@ -408,6 +439,16 @@ the `/agents` builder as clients, and run one-shot with
   agent owner's. Row-level access policies therefore bind to the caller, so a delegation
   cannot widen what the caller sees. Delegation is depth-1 (a delegate cannot delegate) and
   limited to one per turn.
+- **Handoffs and handoff chains.** `hand_off_to_agent` (`POST /api/v1/agent-handoffs`) gives
+  another agent a task to do in the background; the receiving agent runs as a task of the
+  person the work is for, never as either agent's owner. With `agent_handoff_chains` on, the
+  receiving agent may be any agent that person may use (owned or granted), and an agent
+  working on handed-off work may hand part of it on. The first handoff between two agents
+  waits for the person's one-time permission (`agent_handoff_permissions`); a handoff back to
+  an agent already in the chain is refused (`409 handoff_loop`); the chain is capped by
+  `agent_handoffs.max_chain`; and `POST /api/v1/agent-handoff-chains/{id}/stop` cancels every
+  task in the chain. A question to one of your own agents is a handoff whose result is the
+  answer; a question to someone else's agent is an Agent Exchange.
 
 ## Inbound triggers
 

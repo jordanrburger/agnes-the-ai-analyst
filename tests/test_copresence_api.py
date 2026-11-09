@@ -353,8 +353,8 @@ def co_api_revocable(e2e_env, shared_app, monkeypatch):
     tickets = []
     real_issue = chat_api._issue_ticket
 
-    def _spy_issue(session_id, email):
-        ticket = real_issue(session_id, email)
+    def _spy_issue(session_id, email, *, by_person=False):
+        ticket = real_issue(session_id, email, by_person=by_person)
         tickets.append((session_id, email))
         return ticket
 

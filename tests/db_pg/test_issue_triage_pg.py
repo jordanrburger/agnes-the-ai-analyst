@@ -321,17 +321,35 @@ def test_the_rubric_date_decides_for_a_report_with_no_triage(env):
     assert _triage_jobs(after["id"]) == ["queued"]
 
 
-def test_a_withheld_report_skips_triage(env, super_admin_on):
-    super_admin_on(["admin@test.com"])
+@pytest.mark.parametrize("mode", [True, False])
+def test_a_restricted_report_skips_triage(env, super_admin_on, mode):
+    from src.issue_triage import REASON_RESTRICTED, REASON_WITHHELD
+    from src.repositories import issue_triage_repo
+
+    if mode:
+        super_admin_on(["admin@test.com"])
     _rubric_on(env, TRACKER)
     row = file_report(env["client"], env["admin_token"], page_url="https://agnes.example.com/admin/sessions/s1")
 
     triage = _triage(row["id"])
     assert (triage["state"], triage["responder_id"]) == ("skipped", "default")
+    [move] = issue_triage_repo().list_moves(row["id"])
+    assert move["reason"] == (REASON_WITHHELD if mode else REASON_RESTRICTED)
     assert _triage_jobs(row["id"]) == []
     assert repo().get(row["id"])["external_error"] is None
     assert env["filed"] == []
     assert env["llm"].calls == []
+
+
+def test_the_rubric_as_shown_saves_back_unchanged_and_unknown_fields_are_still_refused(env):
+    _rubric_on(env, TRACKER)
+    shown = env["client"].get(RUBRIC, headers=auth(env["admin_token"])).json()
+    assert {"default_group_id", "enabled_at", "updated_at", "updated_by"} <= shown.keys()
+
+    saved = _put_rubric(env, **shown)
+    assert saved.status_code == 200, saved.text
+    assert (saved.json()["responders"], saved.json()["enabled"]) == (shown["responders"], True)
+    assert _put_rubric(env, **shown, colour="red").status_code == 422
 
 
 def test_the_rubric_refuses_coordinators_nobody_staffs(env):
@@ -439,13 +457,21 @@ def test_a_decline_hands_the_report_to_the_coordinators_and_releases_the_key(env
     row = _sent_to_tracker(env)
     body = _push(
         env,
-        _change(row["id"], "SUP-1", T0, comments=[_comment("c1", T0)], declined=DECLINED, replies_closed=True),
+        _change(
+            row["id"],
+            "SUP-1",
+            T0,
+            comments=[_comment("c1", T0)],
+            declined=DECLINED,
+            replies_closed=True,
+            resolved_by="Jana Novakova",
+        ),
     )
     assert (body["applied"], body["ignored_changes"], body["rejected_changes"]) == (1, [], [])
 
     report = repo().get(row["id"])
     assert (report["status"], report["external_key"], report["external_key_history"]) == ("open", None, ["SUP-1"])
-    assert (report["resolved_at"], report["external_replies_closed"]) == (None, False)
+    assert (report["resolved_at"], report["resolved_by"], report["external_replies_closed"]) == (None, None, False)
     assert [c["external_comment_id"] for c in repo().list_comments(row["id"])] == ["c1"]
     triage = _triage(row["id"])
     assert (triage["state"], triage["responder_id"], triage["responder_kind"]) == ("decided", "default", "group")
@@ -485,7 +511,7 @@ def test_a_decline_hands_the_report_to_the_coordinators_and_releases_the_key(env
 @pytest.mark.parametrize("off", ["switch", "rubric", "no_key"])
 def test_without_triage_a_decline_resolves_the_report_as_today(env, off):
     row = _sent_to_tracker(env)
-    change = _change(row["id"], "SUP-1", T0, declined=DECLINED)
+    change = _change(row["id"], "SUP-1", T0, declined=DECLINED, resolved_by="Jana Novakova")
     if off == "switch":
         env["flags"]["issue_triage"] = False
     elif off == "rubric":
@@ -495,7 +521,7 @@ def test_without_triage_a_decline_resolves_the_report_as_today(env, off):
 
     assert _push(env, change)["applied"] == 1
     report = repo().get(row["id"])
-    assert (report["status"], report["external_key"]) == ("resolved", "SUP-1")
+    assert (report["status"], report["external_key"], report["resolved_by"]) == ("resolved", "SUP-1", "Jana Novakova")
     assert [m["move"] for m in _moves(row["id"])] == ["triage", "support_resolve"]
 
 
@@ -522,9 +548,9 @@ def test_a_decline_after_the_report_left_the_support_tracker_applies_nothing_of_
     row = _sent_to_tracker(env)
     assert _reassign(row["id"], default_responder(load_rubric()), "taken back")
 
-    assert _push(env, _change(row["id"], "SUP-1", T0, declined=DECLINED))["applied"] == 1
+    assert _push(env, _change(row["id"], "SUP-1", T0, declined=DECLINED, resolved_by="Jana Novakova"))["applied"] == 1
     report = repo().get(row["id"])
-    assert (report["status"], report["external_key"]) == ("open", "SUP-1")
+    assert (report["status"], report["external_key"], report["resolved_by"]) == ("open", "SUP-1", None)
     assert [m["move"] for m in _moves(row["id"])] == ["triage", "reassign"]
 
 

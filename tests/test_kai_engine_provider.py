@@ -39,7 +39,7 @@ import pytest
 
 from app.chat import runner
 from app.chat.config import ChatConfig
-from app.chat.kai_engine_provider import ENGINE_RESOLVED_APPROVAL_REASON, KaiEngineProvider
+from app.chat.kai_engine_provider import ENGINE_RESOLVED_APPROVAL_REASON, KaiEngineProvider, _budget_refusal
 from app.chat.manager import ChatManager
 from app.chat.persistence import ChatRepository
 from app.chat.types import Surface
@@ -47,6 +47,11 @@ from app.chat.workdir import UPLOADS_SYNC_MARKER, WorkdirManager
 from app.coordination.factory import reset_coordination_for_tests
 from src.agent_runs import COMPLETION_NOT_SUBMITTED
 from tests._system_db import migrated_system_db
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _system_db_opened_before_any_turn_clock():
+    _budget_refusal(str(uuid.uuid4()), 1)
 
 
 @pytest.fixture(autouse=True)
@@ -2349,19 +2354,35 @@ def test_boot_provider_allowlist_admits_kai_agent():
 
 
 def test_push_ticket_frame_skips_native_mints_for_own_credentials_provider(tmp_path, monkeypatch):
+    from datetime import UTC, datetime
+
     import app.chat.manager as manager_mod
+    from app.chat.types import SessionState
 
     mgr = _make_manager(tmp_path, ChatConfig(enabled=True, provider="kai-agent"))
     mgr._provider.provides_own_credentials = True
     tickets = MagicMock()
     monkeypatch.setattr(manager_mod, "ticket_repo", lambda: tickets)
-    live = SimpleNamespace(chat_id="c-1", handle=MagicMock(), _stdin_lock=asyncio.Lock())
-    asyncio.run(mgr._push_ticket_frame(live))
+
+    async def run():
+        session = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        live = manager_mod.LiveSession(
+            chat_id=session.id,
+            user_email=session.user_email,
+            state=SessionState.ACTIVE,
+            handle=MagicMock(),
+            started_at=datetime.now(UTC),
+            last_activity=datetime.now(UTC),
+        )
+        await mgr._push_ticket_frame(live)
+        return live
+
+    live = asyncio.run(run())
     # No native scope minted, nothing written to the handle — but the session
     # is still marked current-protocol (the resume path gates on it).
     tickets.mint.assert_not_called()
     live.handle.stdin.write.assert_not_called()
-    assert "c-1" in mgr._known_protocol_sessions
+    assert mgr._known_protocol_sessions == {live.chat_id}
 
 
 # ---------------------------------------------------------------------------
@@ -3018,6 +3039,7 @@ def test_a_stop_resolving_after_its_turn_already_finished_posts_no_notice():
         turn_gate.set()
         finished = await _read_trailing(handle, quiet_for=0.3)
         assert any(f["type"] == "done" for f in finished), f"expected the turn to finish normally, got {finished}"
+        assert all(frame.get("interrupted_reason") != "stopped_by_user" for frame in finished)
         assert not [f for f in finished if f.get("kind") == "human_input_timeout"], (
             f"no notice expected before the stop even resolves: {finished}"
         )
@@ -4041,6 +4063,49 @@ def test_a_plan_exit_card_carries_the_plan_and_is_never_remembered():
         # Nothing was remembered: the identical plan would ask again.
         # (The cache lives on the handle, which owns the session.)
         assert handle._session_approved == set()
+
+    asyncio.run(_run())
+
+
+@pytest.mark.parametrize(
+    ("tool", "expected_reason"),
+    [("ExitPlanMode", True), ("mcp__agnes__send_email", False)],
+)
+def test_a_change_rides_a_denied_plan_and_nothing_else(tool, expected_reason):
+    async def _run():
+        engine = FakeEngine()
+        gate = asyncio.Event()
+        engine.turns = [
+            {
+                "pre": [
+                    {
+                        "type": "tool-input-available",
+                        "toolCallId": "call-1",
+                        "toolName": tool,
+                        "input": {"plan": "1. Do it"},
+                    },
+                    {"type": "tool-approval-request", "toolCallId": "call-1"},
+                ],
+                "gate": gate,
+                "post": [{"type": "finish"}],
+            }
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        while json.loads(await handle.stdout.readline()).get("type") != "approval_request":
+            pass
+        await _send(
+            handle,
+            {"type": "approval_decision", "request_id": "call-1", "decision": "deny", "change": "skip step 3"},
+        )
+        await _until(lambda: engine.approvals)
+        gate.set()
+        await _drain_until_done(handle)
+        await handle.kill()
+        body = engine.approvals[0]
+        assert body["approved"] is False
+        assert ("skip step 3" in body.get("reason", "")) is expected_reason
 
     asyncio.run(_run())
 
@@ -5489,6 +5554,7 @@ def test_a_queued_turn_dropped_by_a_targeted_cancel_was_never_submitted():
 
     first, second, requests = asyncio.run(_run())
     assert first[-1] == {"type": "done", "completion": "executor_end"}
+    assert all(frame.get("interrupted_reason") != "stopped_by_user" for frame in first)
     assert second == [{"type": "done", "completion": "not_submitted"}]
     assert requests == 1
 
@@ -5802,21 +5868,30 @@ def test_a_dropped_connection_records_a_crashed_turn():
     asyncio.run(_run())
 
 
-def test_a_cancelled_turn_records_the_cancel_not_a_failure():
+@pytest.mark.parametrize(
+    ("text", "terminal", "completion", "interrupted"),
+    [
+        pytest.param("thinking", True, "executor_end", True, id="verified-partial"),
+        pytest.param("", True, "executor_end", True, id="verified-before-content"),
+        pytest.param("thinking", False, "unverified", False, id="error-only-unverified"),
+    ],
+)
+def test_a_cancelled_turn_records_the_cancel_not_a_failure(text, terminal, completion, interrupted):
     async def _run():
         engine = FakeEngine()
         gate = asyncio.Event()
         engine.turns = [
             {
-                "pre": [{"type": "start"}, {"type": "text-delta", "id": "t1", "delta": "thinking"}],
+                "pre": [{"type": "start"}] + ([{"type": "text-delta", "id": "t1", "delta": text}] if text else []),
                 "gate": gate,
-                "post": [{"type": "error", "errorText": "Aborted"}, {"type": "finish", "finishReason": "stop"}],
+                "post": [{"type": "error", "errorText": "Aborted"}]
+                + ([{"type": "finish", "finishReason": "stop"}] if terminal else []),
             }
         ]
         provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
         handle = await _spawn(provider)
         await _send(handle, {"type": "user_msg", "text": "hi", "turn_id": "turn-1"})
-        for _ in range(3):
+        for _ in range(2):
             await handle.stdout.readline()
         await _send(handle, {"type": "cancel"})
         await _until(lambda: engine.stop_count)
@@ -5826,6 +5901,14 @@ def test_a_cancelled_turn_records_the_cancel_not_a_failure():
         end = _the_run_end(frames)
         assert end["facts"]["local_cause"] == "cancel_requested"
         assert end["facts"]["is_error"] is None
+        assert next(frame for frame in frames if frame["type"] == "done")["completion"] == completion
+        answers = [frame for frame in frames if frame["type"] == "assistant_message"]
+        if interrupted:
+            assert len(answers) == 1
+            assert answers[0]["content"] == text
+            assert answers[0].get("interrupted_reason") == "stopped_by_user"
+        else:
+            assert all("interrupted_reason" not in frame for frame in answers)
 
     asyncio.run(_run())
 

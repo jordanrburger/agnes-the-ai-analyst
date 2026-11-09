@@ -97,7 +97,8 @@ function SessionsRoute() {
   const client = useMemo(() => sessionsApi(api), [api])
   const queryClient = useQueryClient()
   const navigate = Route.useNavigate()
-  const search = Route.useSearch()
+  const routed = Route.useSearch()
+  const search = useMemo(() => validateSearch(routed), [routed])
   const filters: SessionsFilters = { ...DEFAULT_FILTERS, ...search }
   const page = search.page ?? 1
   const searching = isSearching(filters)
@@ -146,6 +147,7 @@ function SessionsRoute() {
 
   const saveAnnotation = useMutation({
     mutationFn: (body: Record<string, unknown>) => client.saveAnnotation(annotating!, body),
+    meta: { success: 'Annotation saved.' },
     onSuccess: () => {
       closeAnnotate()
       void refreshRows()
@@ -154,6 +156,7 @@ function SessionsRoute() {
   })
   const removeAnnotation = useMutation({
     mutationFn: (expected: string | null) => client.removeAnnotation(annotating!, expected),
+    meta: { success: 'Annotation removed.' },
     onSuccess: () => {
       setUnannotating(null)
       closeAnnotate()
@@ -166,6 +169,7 @@ function SessionsRoute() {
   })
   const saveView = useMutation({
     mutationFn: (name: string) => client.saveView(name, filters),
+    meta: { success: 'View saved.' },
     onSuccess: () => {
       setSavingView(false)
       void queryClient.invalidateQueries({ queryKey: ['admin-sessions', 'views'] })
@@ -174,6 +178,7 @@ function SessionsRoute() {
   })
   const deleteView = useMutation({
     mutationFn: (id: string) => client.deleteView(id),
+    meta: { success: 'View deleted.' },
     onSuccess: () => {
       setDeleting(null)
       void queryClient.invalidateQueries({ queryKey: ['admin-sessions', 'views'] })

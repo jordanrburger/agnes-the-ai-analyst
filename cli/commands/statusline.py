@@ -233,12 +233,16 @@ def _cli_phrase(step: dict) -> Optional[str]:
     shown_from, shown_to = _short_version(from_version), _short_version(to_version)
     if shown_from == shown_to:
         shown_from, shown_to = from_version, to_version  # a build-only bump: keep the difference visible
-    outcome = read_status().get("last_outcome") if status == "staged" else None
+    recorded = read_status() if status == "staged" else {}
+    outcome = recorded.get("last_outcome")
     if outcome == "deferred":
         status = "deferred"
     if status == "deferred":
         # The update was intentionally not applied this run (e.g. no safe
         # rollback artifact yet) — "active next session" would overpromise.
+        held = recorded.get("deferred_reason")
+        if isinstance(held, str) and held:
+            return f"CLI {shown_from} -> {shown_to} (deferred: {held})"
         return f"CLI {shown_from} -> {shown_to} (deferred, retrying next session)"
     if status == "staged":
         # Windows: the real outcome lands later, written by the detached
@@ -672,13 +676,44 @@ def _session_dir(payload: dict) -> Path:
     return Path.cwd()
 
 
-def _emit_session_start_context(workspace: Path) -> None:
+TELEMETRY_OFF_NOTICE = (
+    "Agnes: session telemetry is off on this machine, so your Activity counts only sessions uploaded from "
+    "your Agnes workspace, not Codex or other folders. Turn it on: agnes telemetry enable"
+)
+
+
+def _telemetry_off_notice(workspace: Path, source: object) -> str | None:
+    if source not in (None, "startup"):
+        return None
+    entry = _read_last_update_entry(workspace)
+    steps = entry.get("steps") if entry else None
+    if not isinstance(steps, list):
+        return None
+    if not any(isinstance(s, dict) and s.get("stage") == "telemetry" and s.get("off_notice") is True for s in steps):
+        return None
+    from cli.config import load_config
+
+    if load_config().get("telemetry_enabled"):
+        return None
+    return TELEMETRY_OFF_NOTICE
+
+
+def _emit_session_start_context(workspace: Path, source: object = None) -> None:
+    out: dict = {}
     try:
         context = _session_start_context(workspace)
     except Exception:
-        return  # a hook must never fail the session start
+        context = None
     if context:
-        typer.echo(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context}}))
+        out["hookSpecificOutput"] = {"hookEventName": "SessionStart", "additionalContext": context}
+    try:
+        notice = _telemetry_off_notice(workspace, source)
+    except Exception:
+        notice = None
+    if notice:
+        out["systemMessage"] = notice
+    if out:
+        typer.echo(json.dumps(out))
 
 
 statusline_app = typer.Typer(
@@ -724,7 +759,7 @@ def statusline(
             workspace = _update_report_workspace()
         except Exception:
             return  # a hook must never fail the session start
-        _emit_session_start_context(workspace)
+        _emit_session_start_context(workspace, payload.get("source"))
         return
 
     tag = _profile_tag()

@@ -16,8 +16,9 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any
 
+from src.plugin_component_paths import declared_entries, installable_entries
 
 # Semver, permissive. Pre-release / build-meta segments accepted (we don't
 # enforce strict semver — operators surface the version as a label, not a
@@ -27,7 +28,7 @@ _SEMVER_RE = re.compile(
 )
 
 
-def check(plugin_dir: Path, type_: str) -> Dict[str, Any]:
+def check(plugin_dir: Path, type_: str, *, new_bundle: bool = True) -> dict[str, Any]:
     """Validate the extracted bundle against per-type structural rules.
 
     ``plugin_dir`` is the *baked* plugin tree (post ``_bake_plugin_tree``),
@@ -36,7 +37,7 @@ def check(plugin_dir: Path, type_: str) -> Dict[str, Any]:
 
     Returns ``{"status": "pass"|"fail", "issues": [...]}``.
     """
-    issues: List[str] = []
+    issues: list[str] = []
 
     if not plugin_dir.is_dir():
         return {"status": "fail", "issues": ["plugin_dir_missing"]}
@@ -63,7 +64,7 @@ def check(plugin_dir: Path, type_: str) -> Dict[str, Any]:
         if not manifest_path.is_file():
             issues.append("missing_plugin_manifest")
         else:
-            issues.extend(_validate_plugin_manifest(manifest_path))
+            issues.extend(_validate_plugin_manifest(manifest_path, new_bundle=new_bundle))
 
     elif type_ == "agent":
         # Agents bake to plugin_dir/agents/*.md, but accept any .md anywhere
@@ -75,8 +76,8 @@ def check(plugin_dir: Path, type_: str) -> Dict[str, Any]:
     return {"status": "pass" if not issues else "fail", "issues": issues}
 
 
-def _validate_plugin_manifest(path: Path) -> List[str]:
-    issues: List[str] = []
+def _validate_plugin_manifest(path: Path, *, new_bundle: bool) -> list[str]:
+    issues: list[str] = []
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
@@ -95,4 +96,38 @@ def _validate_plugin_manifest(path: Path) -> List[str]:
     if version is not None and isinstance(version, str):
         if not _SEMVER_RE.fullmatch(version.strip()):
             issues.append("plugin_manifest_invalid_version")
+    if new_bundle:
+        issues.extend(_component_path_issues(data, path.parent.parent))
+    return issues
+
+
+_COMPONENT_FIX = {
+    "agents": (
+        'List the agent files (for example "./agents/reviewer.md"), or drop the key: '
+        "Claude Code reads agents/ by default."
+    ),
+    "hooks": (
+        "Drop the key: Claude Code reads hooks/hooks.json by default. "
+        'Name only other hooks files there (for example "./hooks/extra.json").'
+    ),
+}
+
+
+def _component_path_issues(data: dict[str, Any], plugin_dir: Path) -> list[str]:
+    try:
+        base = plugin_dir.resolve()
+    except OSError:
+        return []
+    issues: list[str] = []
+    for key, fix in _COMPONENT_FIX.items():
+        entries = declared_entries(key, data.get(key))
+        if entries is None:
+            continue
+        refused = [e for e in entries if installable_entries(key, [e], plugin_dir, base) != [e]]
+        if refused:
+            shown = ", ".join(json.dumps(e) for e in refused[:3])
+            issues.append(
+                f"plugin_manifest_{key}_not_installable: Claude Code refuses {shown} as {key} "
+                f"and will not install the plugin. {fix}"
+            )
     return issues

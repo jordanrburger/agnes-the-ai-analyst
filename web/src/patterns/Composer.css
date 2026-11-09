@@ -63,7 +63,7 @@
 
 .composer__icon:focus-visible,
 .composer__send:focus-visible {
-  outline: 2px solid var(--ds-primary);
+  outline: var(--ds-focus-outline);
   outline-offset: 2px;
 }
 

@@ -655,15 +655,6 @@ button.chat-agent-chip:focus-visible {
   font-size: var(--fs-12, 12px);
 }
 
-.chat-foot-toggle--static {
-  cursor: default;
-}
-
-.chat-foot-toggle--static:hover {
-  background: transparent;
-  color: var(--ds-text-secondary);
-}
-
 .chat-foot-toggle__after::before {
   content: '·';
   margin-right: 5px;
@@ -688,18 +679,10 @@ button.chat-agent-chip:focus-visible {
   font-size: var(--fs-13, 13px);
 }
 
-.conversation-contents {
-  width: 360px;
-  padding: 12px;
-  max-width: calc(100vw - 32px);
-  max-height: min(60vh, 520px);
-  overflow-y: auto;
-}
-
-.conversation-contents .group-heading {
+.conversation-files .group-heading {
   padding-top: 16px;
 }
 
-.conversation-contents > section:first-child .group-heading {
+.conversation-files > section:first-child .group-heading {
   padding-top: 0;
 }

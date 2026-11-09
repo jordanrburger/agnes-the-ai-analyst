@@ -7,6 +7,7 @@ export function panelToggles({
   open,
   active,
   openCount,
+  pageCount,
   onShow,
   onClose,
 }: {
@@ -14,17 +15,21 @@ export function panelToggles({
   open: boolean
   active: string
   openCount?: number
+  pageCount?: number
   onShow: (value: string) => void
   onClose: () => void
 }): TopBarPanel[] {
   const shown = (tabs.find((tab) => tab.value === active) ?? tabs[0])?.value
   return tabs.map((tab) => {
     const pressed = open && shown === tab.value
-    const comments = tab.value === 'comments'
+    const kind: TopBarPanel['kind'] =
+      tab.value === 'comments' || tab.value === 'pages' || tab.value === 'space'
+        ? tab.value
+        : 'assistant'
     return {
-      kind: comments ? 'comments' : 'assistant',
+      kind,
       open: pressed,
-      count: comments ? openCount : undefined,
+      count: kind === 'comments' ? openCount : kind === 'pages' ? pageCount : undefined,
       onToggle: () => (pressed ? onClose() : onShow(tab.value)),
     }
   })

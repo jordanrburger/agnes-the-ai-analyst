@@ -42,6 +42,7 @@ const KIND_SOURCES: Record<Kind, { module: string; component: string; props?: ob
 
 const ARCHETYPE_KINDS: Record<string, Kind> = {
   IndexPage: 'index',
+  ListPanePage: 'index',
   DetailPage: 'detail',
   FormPage: 'form',
   ProseView: 'prose',

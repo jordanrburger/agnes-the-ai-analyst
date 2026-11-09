@@ -86,7 +86,7 @@ def _catalog_fields(
     offered: bool,
 ) -> dict[str, Any]:
     from app.services.connection_popularity import source_catalog_entry, source_key
-    from src.mcp_catalog import catalog_family, family_member_label, readable_source_name
+    from src.mcp_catalog import catalog_family, family_member_label, source_display_name
 
     entry = source_catalog_entry(src)
     slug = entry["slug"] if entry else None
@@ -106,7 +106,7 @@ def _catalog_fields(
         can_do = list(access["tools"])
     key = source_key(src)
     return {
-        "display_name": entry["name"] if entry else readable_source_name(src["name"]),
+        "display_name": source_display_name(src, entry),
         "summary": (entry.get("summary") or entry["description"]) if entry else "",
         "category": entry["category"] if entry else "Other",
         "catalog_slug": slug,
@@ -140,7 +140,7 @@ def connection_statuses(
     ``updated_at``, ``expires_at``.
     """
     from app.api.mcp_passthrough import _visible_passthrough_tools
-    from app.markdown_render import render_safe
+    from app.documentation import render_curated
     from src.repositories import mcp_sources_repo, mcp_user_oauth_tokens_repo, per_user_secrets_repo
 
     granted_ids = {t["source_id"] for t in _visible_passthrough_tools(user)}
@@ -194,7 +194,7 @@ def connection_statuses(
                 "id": src["id"],
                 "name": src["name"],
                 "transport": src.get("transport"),
-                "hint_html": render_safe(src.get("connect_hint")),
+                "hint_html": render_curated(src.get("connect_hint")),
                 "connect_hint": src.get("connect_hint") or "",
                 "auth_kind": "oauth" if is_oauth else "secret",
                 "has_secret": has_secret,

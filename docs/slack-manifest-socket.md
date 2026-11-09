@@ -40,6 +40,7 @@ oauth_config:
     bot:
       - app_mentions:read # event: app_mention
       - chat:write # chat.postMessage / chat.postEphemeral / chat.update
+      - files:write # files.getUploadURLExternal (chart images in rich replies; without it charts stay native)
       - commands
       - im:history # event: message.im (DMs with the bot)
       - im:write # conversations.open (opening the DM channel)

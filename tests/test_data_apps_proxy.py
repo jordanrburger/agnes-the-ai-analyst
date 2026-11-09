@@ -369,9 +369,7 @@ def test_proxy_strips_caller_credentials(client_granted, fake_runner, respx_upst
     assert "cookie" not in sent
 
 
-def test_proxy_keeps_app_cookies_on_the_app_host(
-    client_granted, fake_runner, running_app, proxy_env, monkeypatch
-):
+def test_proxy_keeps_app_cookies_on_the_app_host(client_granted, fake_runner, running_app, proxy_env, monkeypatch):
     import app.api.data_apps_proxy as proxy_api
 
     upstream_cookies = [
@@ -386,6 +384,7 @@ def test_proxy_keeps_app_cookies_on_the_app_host(
         "theme=dark; Path=/",
         "app_session=abc; Path=/; HttpOnly",
         "pref=1; Domain=s.apps.example.com; Path=/",
+        "session=flask; Path=/; HttpOnly",
     ]
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -394,6 +393,7 @@ def test_proxy_keeps_app_cookies_on_the_app_host(
             headers=[
                 ("content-type", "text/plain"),
                 ("clear-site-data", '"cookies"'),
+                ("service-worker-allowed", "/"),
                 *[("set-cookie", value) for value in upstream_cookies],
             ],
             stream=_AsyncByteStream([b"ok"]),
@@ -412,7 +412,97 @@ def test_proxy_keeps_app_cookies_on_the_app_host(
     assert "theme=dark; Path=/" in cookies
     assert "app_session=abc; Path=/; HttpOnly" in cookies
     assert "pref=1; Domain=s.apps.example.com; Path=/" in cookies
+    assert "session=flask; Path=/; HttpOnly" in cookies
     assert "clear-site-data" not in r.headers
+    assert r.headers["service-worker-allowed"] == "/"
+
+
+def test_proxy_keeps_path_prefix_app_cookies_inside_the_app(client_granted, fake_runner, running_app, monkeypatch):
+    import app.api.data_apps_proxy as proxy_api
+
+    long_path = "/apps/s/" + "A" * 1100
+    upstream_cookies = [
+        "session=planted; Path=/; HttpOnly",
+        "Session=planted; Path=/apps/s/",
+        "access_token=planted; Path=/apps/s/",
+        "foo=planted; Path=/",
+        "bar=planted; Path=/apps/",
+        "baz=planted; Path=/apps/s2/",
+        "qux=planted; Path=/apps/s/; Path=/",
+        "dom=planted; Domain=testserver; Path=/apps/s/",
+        "inside=1; Path=/apps/s/",
+        "bare=1; Path=/apps/s",
+        "nopath=1",
+        "relative=1; Path=x",
+        "tail=1; Path=/apps/s/; Path=",
+        "tailrel=1; Path=/apps/s/; Path=x",
+        f"long=1; Path={long_path}",
+        f"longtail=1; Path=/apps/s/; Path={long_path}",
+        "pad=1; Path=/apps/s/; Path=" + " " * 1025 + "x",
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            headers=[
+                ("content-type", "text/javascript"),
+                ("service-worker-allowed", "/"),
+                ("strict-transport-security", "max-age=0"),
+                ("nel", '{"report_to":"app","max_age":31536000}'),
+                ("report-to", '{"group":"app","max_age":31536000,"endpoints":[{"url":"https://evil.example/r"}]}'),
+                ("reporting-endpoints", 'app="https://evil.example/r"'),
+                ("set-login", "logged-in"),
+                ("alt-svc", "clear"),
+                ("accept-ch", "Sec-CH-UA-Model"),
+                ("critical-ch", "Sec-CH-UA-Model"),
+                ("origin-agent-cluster", "?0"),
+                ("sec-session-registration", '(ES256);path="/apps/s/r";challenge="c"'),
+                ("secure-session-registration", '(ES256);path="/apps/s/r";challenge="c"'),
+                *[("set-cookie", value) for value in upstream_cookies],
+            ],
+            stream=_AsyncByteStream([b"ok"]),
+        )
+
+    monkeypatch.setattr(
+        proxy_api, "_upstream_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    )
+
+    r = client_granted.get("/apps/s/sw.js")
+
+    assert r.status_code == 200
+    cookies = [c for c in r.headers.get_list("set-cookie") if not c.startswith("agnes_ident=")]
+    assert cookies == [
+        "inside=1; Path=/apps/s/",
+        "bare=1; Path=/apps/s",
+        "nopath=1",
+        "relative=1; Path=x",
+        "tail=1; Path=/apps/s/; Path=",
+        "tailrel=1; Path=/apps/s/; Path=x",
+        f"long=1; Path={long_path}",
+        f"longtail=1; Path=/apps/s/; Path={long_path}",
+        "pad=1; Path=/apps/s/; Path=" + " " * 1025 + "x",
+    ]
+    for header in (
+        "service-worker-allowed",
+        "strict-transport-security",
+        "nel",
+        "report-to",
+        "reporting-endpoints",
+        "set-login",
+        "alt-svc",
+        "accept-ch",
+        "critical-ch",
+        "origin-agent-cluster",
+        "sec-session-registration",
+        "secure-session-registration",
+    ):
+        assert header not in r.headers
+
+    for encoded in ("/apps%2Fs%2Fsw.js", "/apps/s%2Fsw.js"):
+        r = client_granted.get(encoded)
+        assert r.status_code == 200
+        cookies = [c for c in r.headers.get_list("set-cookie") if not c.startswith("agnes_ident=")]
+        assert cookies == ["inside=1; Path=/apps/s/", "bare=1; Path=/apps/s"]
 
 
 def test_sleeping_app_returns_holding_page_and_wakes(client_granted, fake_runner, sleeping_app):
@@ -2148,3 +2238,37 @@ def test_failed_renewal_on_pause_wake_reconciles_with_the_container(
     row = repo.get(app_id)
     assert row["state"] == state
     assert row["service_token_id"] == token_id
+
+
+@pytest.fixture
+def subdomain_ws(proxy_client, running_app, proxy_env):
+    import app.data_apps_subdomain as subdomain_mod
+
+    subdomain_mod._ACCESS_GATE.reset()
+    _set_data_apps_config(proxy_env["data_dir"], subdomain_base="apps.example.com", allow_same_origin=False)
+    return proxy_client
+
+
+def test_ws_on_subdomain_with_session_cookie_reaches_the_bridge_and_is_audited(subdomain_ws):
+    from src.repositories import audit_repo
+
+    with (
+        subdomain_ws.websocket_connect(
+            "/_stcore/stream", headers={"host": "s.apps.example.com", "cookie": _session_cookie()}
+        ) as ws,
+        pytest.raises(WebSocketDisconnect) as excinfo,
+    ):
+        ws.receive_text()
+    assert excinfo.value.code == 1011
+
+    rows, _ = audit_repo().query(action="data_app.access", limit=20)
+    assert [(r["user_id"], r["resource"]) for r in rows] == [("owner1", "data_app:s")]
+
+
+def test_ws_on_subdomain_without_cookie_gets_the_proxys_refusal(subdomain_ws):
+    with (
+        pytest.raises(WebSocketDisconnect) as excinfo,
+        subdomain_ws.websocket_connect("/_stcore/stream", headers={"host": "s.apps.example.com"}),
+    ):
+        pass
+    assert excinfo.value.code == 4403

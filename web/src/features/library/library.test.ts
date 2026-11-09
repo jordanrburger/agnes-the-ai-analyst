@@ -12,6 +12,9 @@ import { addMenu, newFolderAction, offersUpload } from './addMenu'
 import { displayName, humanize, publishedByOrganization } from './display'
 import { accessLabel, inReview, ownerLine } from './sharing'
 import { describe, expect, it } from 'vitest'
+import type { ApiClient } from '../../api/client'
+import { ApiError } from '../../api/errors'
+import { libraryApi } from './api'
 import { dropKind, dragOf } from './drag'
 import { discardDraft, readDrafts } from './drafts'
 import { buildFacets } from './facets'
@@ -522,5 +525,25 @@ describe('organization trust mark', () => {
         entry('c', { trust_level: 'org' }, { section: { ...SECTION, key: 'mcp_source' } }),
       ),
     ).toBe(false)
+  })
+})
+
+describe('library upload refusal', () => {
+  const client = (status: number, error?: unknown) =>
+    libraryApi({
+      POST: async () => ({ error, response: new Response(null, { status }) }),
+    } as unknown as ApiClient)
+
+  it('keeps the server detail on a refusal and still reports a 422 as rejected files', async () => {
+    const detail = { reason: 'collection_edit_required', hint: 'Ask for the Editor level.' }
+    const refused = await client(403, { detail })
+      .uploadFiles('c1', [])
+      .catch((e: unknown) => e)
+    expect(refused).toBeInstanceOf(ApiError)
+    expect(refused).toMatchObject({ status: 403, detail })
+    await expect(client(422, { detail: [] }).uploadFiles('c1', [])).resolves.toEqual({
+      rejected: true,
+    })
+    await expect(client(200).uploadFiles('c1', [])).resolves.toEqual({ rejected: false })
   })
 })

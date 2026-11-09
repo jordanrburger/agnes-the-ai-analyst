@@ -19,6 +19,7 @@ import { embedSrc } from './embed'
 import { baseline, readSeen, whatChanged, writeSeen, type Seen } from '../artifact-reading/model'
 import { WatchChannelDialog } from '../artifacts-filters/WatchChannelDialog'
 import { ShareDialog } from '../share-dialog/ShareDialog'
+import { AccessExtras } from '../artifact-detail/AccessExtras'
 import { viewerApi, VIEWER_KEYS, type ArtifactView, type VersionRow } from './api'
 import { Banners } from './banners'
 import { CommentComposer, CommentsBody, useComments } from './CommentsPanel'
@@ -217,6 +218,8 @@ export function useArtifactViewer(
   const [changesShut, setChangesShut] = useState(false)
   const [dialog, setDialog] = useState<ViewerDialog>(null)
   const [sharing, setSharing] = useState(false)
+  const [shareExtraDirty, setShareExtraDirty] = useState(false)
+  const detailClient = useMemo(() => artifactDetailApi(api), [api])
   const [watching, setWatching] = useState(false)
   const [comparing, setComparing] = useState<{ from: number; to: number } | null>(null)
   const closeCompare = useCallback(() => setComparing(null), [])
@@ -813,17 +816,25 @@ export function useArtifactViewer(
             resourceType: 'artifact',
             resourceId: id,
             title: data.title || 'Untitled artifact',
-            linkUrl: data.url ?? null,
-            publicLinks: bootstrap.artifacts?.public_links !== false,
-            instanceName: bootstrap.instance.name,
-            isAdmin: bootstrap.user.is_admin,
+            editPeople: true,
           }}
-          onClose={() => setSharing(false)}
-          onDeclinesSeen={() => undefined}
-          onSaved={() => {
+          extraDirty={shareExtraDirty}
+          onClose={() => {
+            setShareExtraDirty(false)
             setSharing(false)
-            void refresh()
           }}
+          onDeclinesSeen={() => undefined}
+          onSaved={() => void refresh()}
+          extra={(people) => (
+            <AccessExtras
+              client={detailClient}
+              artifact={data}
+              brand={bootstrap.instance.brand_short || 'Agnes'}
+              publicLinks={bootstrap.artifacts?.public_links !== false}
+              people={people}
+              onDirtyChange={setShareExtraDirty}
+            />
+          )}
         />
       )}
       {settings && !(settings === 'pd-access' && !viewer) && (
@@ -859,9 +870,10 @@ export function useArtifactViewer(
       {watching && (
         <WatchChannelDialog
           open
-          quick
           onOpenChange={setWatching}
           client={api}
+          agentProfiles={bootstrap.flags?.guards.agent_profiles !== false}
+          canManage={manage}
           artifact={{ id, title: data.title || 'Untitled artifact' }}
           onWatched={() => toast.success('Watching')}
         />

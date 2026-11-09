@@ -221,6 +221,44 @@ def test_an_answer_persisted_before_done_leaves_the_turn_delivered_and_done_ends
     assert contents == ["answer one", ""]
 
 
+@pytest.mark.parametrize(
+    ("reason", "outcome", "live_outcome"),
+    [
+        (None, "completed", "completed"),
+        ("stopped_by_user", "stopped", "cancelled"),
+        ("turn_failed", "interrupted", "error"),
+    ],
+)
+@pytest.mark.parametrize("answer", ["Saved output", ""])
+def test_final_answer_metadata_distinguishes_user_stop_from_interruption_and_late_stop(
+    tmp_path, durable, reason, outcome, live_outcome, answer
+):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def run():
+        session, _ws, live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        frame = {"type": "assistant_message", "content": answer}
+        if reason is not None:
+            frame["interrupted_reason"] = reason
+        live.handle.emit(frame)
+        live.handle.emit({"type": "done"})
+        assert await _wait_until(lambda: fake.turn(session.id, "t1")["exec_state"] == "ended")
+        if reason is None:
+            assert await mgr.cancel(session.id, expected_turn_id="t1") == "turn_changed"
+        turn = dict(fake.turn(session.id, "t1"))
+        recorded = live.last_turn_outcome
+        await _stop(mgr, provider)
+        return turn, recorded
+
+    turn, recorded = asyncio.run(run())
+    assert (turn["outcome"], turn["outcome_reason"]) == (outcome, reason)
+    assert recorded == live_outcome
+    assert [message["content"] for message in fake.messages] == [answer]
+
+
 def test_a_done_without_an_answer_fails_the_turn_and_an_unverified_done_is_not_proof(tmp_path, durable):
     provider = FakeProvider()
     mgr = _manager(tmp_path, provider)
@@ -682,6 +720,9 @@ class TestDeriveTurnStates:
         assert derive_turn_states(rows, {**self.OWNER, "lease_live": False})[0]["state"] == "stale"
         assert derive_turn_states(rows, {**self.OWNER, "generation": 4})[0]["state"] == "stale"
         assert derive_turn_states(rows, None)[0]["state"] == "stale"
+        pending = [self._row("not-dispatched", 2, "pending", generation=None)]
+        assert derive_turn_states(pending, None)[0]["state"] == "queued"
+        assert derive_turn_states(pending, {**self.OWNER, "quiesce_generation": 3})[0]["state"] == "queued"
 
     def test_the_quiesce_flag_reports_quiescing(self):
         rows = [self._row("a", 1, "delivered")]
@@ -818,7 +859,8 @@ def test_an_engine_session_is_not_recovered_while_its_handle_could_not_be_dispos
         handle.emit_eof()
 
 
-def test_an_engine_session_whose_handle_was_disposed_recovers_as_unverified(tmp_path, durable):
+@pytest.mark.parametrize("fixed", [False, True])
+def test_an_engine_session_whose_handle_was_disposed_recovers_as_unverified(tmp_path, durable, fixed):
     provider = EngineLikeProvider()
     mgr = _manager(tmp_path, provider)
     fake = durable(mgr._repo)
@@ -826,12 +868,18 @@ def test_an_engine_session_whose_handle_was_disposed_recovers_as_unverified(tmp_
     async def run():
         session, _ws, _live = await _open(mgr)
         await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        if fixed:
+            current = mgr._repo.get_session(session.id)
+            mgr._repo._conn.execute("UPDATE chat_sessions SET relay_protocol_version = 4 WHERE id = ?", [current.id])
         await mgr.shutdown()
         return session
 
     session = asyncio.run(run())
     turn = fake.turn(session.id, "t1")
-    assert (turn["exec_state"], turn["evidence"]) == ("quiesced", "unverified")
+    assert (turn["exec_state"], turn["evidence"]) == (("delivered", "unknown") if fixed else ("quiesced", "unverified"))
+    if fixed:
+        assert mgr._repo.get_session(session.id).relay_protocol_version == 4
+        assert fake.owners[session.id]["quiesce_generation"] == 1
     for handle in provider.spawned:
         handle.emit_eof()
 

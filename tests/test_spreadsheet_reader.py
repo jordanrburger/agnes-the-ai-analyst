@@ -38,9 +38,14 @@ def test_late_text_column_falls_back_to_text_and_keeps_every_row(conn, tmp_path)
     assert filled == LATE_TEXT_ROWS
 
 
-def test_blank_row_does_not_drop_the_rows_below_it(conn, tmp_path):
+def test_only_fully_blank_rows_are_dropped(conn, tmp_path):
     reader = open_xlsx(conn, write_blank_row_workbook(tmp_path / "blank.xlsx"))
-    assert conn.execute(f"SELECT id FROM {reader.relation} ORDER BY id").fetchall() == [(1.0,), (3.0,)]
+    assert conn.execute(f"SELECT id, name FROM {reader.relation} ORDER BY id NULLS LAST").fetchall() == [
+        (1.0, "a"),
+        (2.0, None),
+        (5.0, "e"),
+        (None, "d"),
+    ]
 
 
 def test_unreadable_workbook_raises_a_plain_error(conn, tmp_path):

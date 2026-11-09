@@ -60,7 +60,7 @@ export function KindTile({
           lineHeight: 0,
         }}
       >
-        {children ?? <KindGlyph kind={kind} />}
+        {children ?? <KindGlyph kind={kind} size={Math.round(size * 0.58)} />}
       </span>
       {badge ? (
         <span className="kind-tile__badge" data-tile-badge>

@@ -8,6 +8,7 @@ import {
   type Fact,
   type RowAction,
 } from '../../patterns'
+import { sourceLabel } from '../mcp-sources/displayName'
 import type { MCPSourceDetail, MCPSourceInstructions } from './types'
 
 export interface InstructionsContext {
@@ -94,7 +95,7 @@ function body(source: MCPSourceDetail, view: MCPSourceInstructions) {
         <CodeBlock
           code={view.received_text}
           compareTo={changed ? (view.approved_text ?? '') : undefined}
-          label={`Instructions from ${source.name || source.id}`}
+          label={`Instructions from ${sourceLabel(source)}`}
           wrap
         />
       ) : (

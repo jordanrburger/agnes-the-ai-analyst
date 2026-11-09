@@ -2193,10 +2193,10 @@ class UsageRepository:
             ):
                 deleted = self.conn.execute(f"DELETE FROM {table} RETURNING 1").fetchall()
                 out[key] = len(deleted)
-            self.conn.execute("COMMIT")
         except Exception:
             self.conn.execute("ROLLBACK")
             raise
+        self.conn.execute("COMMIT")
         return out
 
     # ------------------------------------------------------------------
@@ -2338,15 +2338,18 @@ class UsageRepository:
         events = self.conn.execute(
             """
             SELECT
-                CAST(occurred_at AS DATE) AS day,
+                CAST(NULL AS DATE) AS day,
                 user_id,
-                is_error,
                 skill_name,
                 subagent_type,
                 command_name,
-                event_type
+                event_type,
+                COUNT(*) AS invocations,
+                SUM(CASE WHEN is_error THEN 1 ELSE 0 END) AS errors
             FROM usage_events
             WHERE CAST(occurred_at AS DATE) >= ?
+              AND (skill_name IS NOT NULL OR subagent_type IS NOT NULL OR command_name IS NOT NULL)
+            GROUP BY 1, user_id, skill_name, subagent_type, command_name, event_type
             """,
             [cutoff_day],
         ).fetchall()
@@ -2493,13 +2496,16 @@ class UsageRepository:
                 SELECT
                     CAST(occurred_at AS DATE) AS day,
                     user_id,
-                    is_error,
                     skill_name,
                     subagent_type,
                     command_name,
-                    event_type
+                    event_type,
+                    COUNT(*) AS invocations,
+                    SUM(CASE WHEN is_error THEN 1 ELSE 0 END) AS errors
                 FROM usage_events
                 WHERE CAST(occurred_at AS DATE) >= ?
+                  AND (skill_name IS NOT NULL OR subagent_type IS NOT NULL OR command_name IS NOT NULL)
+                GROUP BY 1, user_id, skill_name, subagent_type, command_name, event_type
                 """,
                 [since_day],
             ).fetchall()

@@ -9,7 +9,7 @@ const meta = {
     docs: {
       description: {
         component:
-          "Agnes's mark: the sparkle drawn in the same blue-to-violet as the AI beam. Every control that opens or asks Agnes uses it in place of a plain sparkle icon, so Agnes reads the same everywhere (D72).",
+          "Agnes's mark: the sparkle drawn in the same blue-to-violet as the AI beam. Every control that opens or asks Agnes uses it in place of a plain sparkle icon, so Agnes reads the same everywhere (D74).",
       },
     },
   },

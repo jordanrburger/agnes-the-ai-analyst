@@ -486,7 +486,7 @@ export function DecisionsBody({ ctx }: { ctx: DecisionsContext }) {
           confirmLabel="Delete"
           busy={remove.isPending}
           tone="danger"
-          error={remove.error instanceof Error ? remove.error.message : undefined}
+          error={remove.error instanceof Error ? humanError(remove.error) : undefined}
           onCancel={() => {
             remove.reset()
             setDeleting(null)

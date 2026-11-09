@@ -287,9 +287,9 @@ def _notify_requester_declined(row: dict) -> None:
 
 
 def _is_admin(user: Any) -> bool:
-    from app.auth.access import is_user_admin
+    from app.auth.elevation import admin_reach
 
-    return is_user_admin(str(user["id"]))
+    return admin_reach(user, rolling_out=True)
 
 
 def _may_decide(artifact: dict, decider: Any) -> bool:

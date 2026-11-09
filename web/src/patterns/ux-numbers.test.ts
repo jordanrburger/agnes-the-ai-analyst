@@ -1,14 +1,13 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
-import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
+import { SCANNED, PRINCIPLE, rawNumberFormats } from './ux-detectors/numbers'
 
 const SRC = join(__dirname, '..')
+
 const EXEMPTIONS = join(SRC, '..', 'ux-exemptions.json')
-const SCANNED = ['routes', 'features', 'chrome', 'api']
-const PRINCIPLE = 'numbers'
-const DEBT_CEILING = 1
-const RAW_METHODS = new Set(['toFixed', 'toLocaleString'])
+
+const DEBT_CEILING = 0
 
 interface Exemption {
   kind: string
@@ -24,28 +23,6 @@ function sourceFiles(dir: string): string[] {
       ? [full]
       : []
   })
-}
-
-export function rawNumberFormats(source: string): number[] {
-  const sf = ts.createSourceFile(
-    'file.tsx',
-    source,
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.TSX,
-  )
-  const lines: number[] = []
-  const visit = (node: ts.Node): void => {
-    const raw =
-      (ts.isCallExpression(node) &&
-        ts.isPropertyAccessExpression(node.expression) &&
-        RAW_METHODS.has(node.expression.name.text)) ||
-      (ts.isNewExpression(node) && node.expression.getText(sf) === 'Intl.NumberFormat')
-    if (raw) lines.push(sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1)
-    ts.forEachChild(node, visit)
-  }
-  visit(sf)
-  return lines
 }
 
 let scanned: Map<string, number[]> | undefined

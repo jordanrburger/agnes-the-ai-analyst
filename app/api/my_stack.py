@@ -23,6 +23,7 @@ import duckdb
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from app.auth.access import required_store_entity_ids
 from app.auth.dependencies import _get_db, get_current_user
 from src.marketplace_filter import (
     granted_store_entity_keys,
@@ -72,6 +73,7 @@ class StoreInstallEntry(BaseModel):
     owner_username: str
     invocation_name: str
     install_count: int
+    is_required: bool = False
     photo_url: Optional[str] = None
     installed_at: Optional[str] = None
     # v35: surface visibility so my_ai_stack.html can render an
@@ -166,6 +168,7 @@ async def get_my_stack(
         user["id"], sorted(granted_store_entity_keys(conn, user["id"]))
     )
     store_items: List[StoreInstallEntry] = []
+    required_store = required_store_entity_ids(user["id"], conn)
     from app.api.store import entity_cover_url
     from src.store_naming import strip_archive_suffix
 
@@ -196,6 +199,7 @@ async def get_my_stack(
                 # selects it explicitly from the joined store_entities row.
                 invocation_name=row["synthetic_name"],
                 install_count=int(row.get("install_count") or 0),
+                is_required=row["id"] in required_store,
                 photo_url=photo_url,
                 installed_at=_to_iso(row.get("installed_at")),
                 visibility_status=row.get("visibility_status") or "approved",

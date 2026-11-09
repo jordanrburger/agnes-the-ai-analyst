@@ -52,7 +52,7 @@ export function GroupList({
   return (
     <div className="split-view__list">
       <ListPaneHeader
-        title="Access"
+        title="Groups"
         phone={phone}
         actions={
           <Button variant="invisible" aria-label="New group" onClick={onNew}>

@@ -23,7 +23,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
@@ -74,6 +74,7 @@ class LlmCall(Base):
     #: short. ``None`` on a row whose usage was never at risk of truncation.
     response_truncated: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     error_reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    route_hop: Mapped[str | None] = mapped_column(String, nullable=True)
 
     __table_args__ = (
         Index("idx_llm_calls_created", "created_at"),
@@ -82,6 +83,23 @@ class LlmCall(Base):
         Index("idx_llm_calls_user_time", "user_id", "created_at"),
         Index("idx_llm_calls_agent_time", "agent_id", "created_at"),
         Index("idx_llm_calls_workload_time", "workload", "created_at"),
+    )
+
+
+class LlmCallIntent(Base):
+    __tablename__ = "llm_call_intents"
+
+    call_id: Mapped[str] = mapped_column(String, primary_key=True)
+    session_id: Mapped[str] = mapped_column(String, ForeignKey("chat_sessions.id", ondelete="CASCADE"), nullable=False)
+    turn_id: Mapped[str] = mapped_column(String, nullable=False)
+    policy_source: Mapped[str] = mapped_column(String, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False
+    )
+
+    __table_args__ = (
+        CheckConstraint("policy_source IN ('auto', 'fixed')", name="ck_llm_call_intents_policy"),
+        Index("idx_llm_call_intents_session_turn", "session_id", "turn_id"),
     )
 
 
@@ -106,6 +124,7 @@ class ChatMessageFeedback(Base):
     user_id: Mapped[str] = mapped_column(String, nullable=False)
     verdict: Mapped[str] = mapped_column(String, nullable=False)
     comment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reasons: Mapped[list[str] | None] = mapped_column(ARRAY(Text), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )

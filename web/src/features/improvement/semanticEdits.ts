@@ -1,5 +1,5 @@
 import { label, TARGET_LABELS } from './format'
-import { viewHref } from './listState'
+import { viewHref } from '../../patterns/listState'
 import { IMPROVEMENT_PATH } from './paths'
 import { statusTotal, type StatusCounts } from './proposalList'
 import { pluralWord } from '../../patterns/pluralize'

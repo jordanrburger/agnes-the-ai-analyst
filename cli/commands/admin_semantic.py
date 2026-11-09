@@ -58,6 +58,7 @@ _SOURCES_PATH = "/api/admin/semantic-sources"
 _COVERAGE_PATH = "/api/admin/semantic-model/coverage"
 _COVERAGE_TAGS_PATH = "/api/admin/semantic-model/coverage/tags"
 _TABLE_COVERAGE_PATH = "/api/admin/semantic-coverage"
+_DRAFTER_ACCESS_PATH = "/api/admin/semantic-coverage/drafter-access"
 _KEBOOLA_IMPORT_PATH = "/api/admin/semantic-layer/coverage"
 _HEALTH_PATH = "/api/admin/semantic-layer/health"
 _MUTES_PATH = "/api/admin/semantic-layer/mutes"
@@ -255,6 +256,9 @@ def import_model(
         _fail(resp)
     body = resp.json()
     typer.echo(f"Imported semantic model id={body.get('id')} slug={body.get('slug')}")
+    notice = body.get("reread_notice") or {}
+    if notice.get("message"):
+        typer.echo(notice["message"])
 
 
 @admin_semantic_app.command("delete", rich_help_panel=_SECTION_MODELS)
@@ -740,9 +744,60 @@ def coverage_tables(
     shown = tables[:limit] if limit and limit > 0 else tables
     typer.echo(f"{len(tables)} table(s) with no semantic-layer coverage:")
     for row in shown:
-        typer.echo(f"  {row.get('id')} ({row.get('name')})")
+        typer.echo(f"  {row.get('id')} ({row.get('name')}){_drafter_access_note(row.get('drafter_access'))}")
     if limit and limit > 0 and len(tables) > limit:
         typer.echo(f"  … and {len(tables) - limit} more — raise --limit to see them")
+    if any(row.get("drafter_access") for row in tables):
+        typer.echo("")
+        typer.echo("The auto-draft sweep skips tables marked 'drafter cannot read'.")
+        typer.echo("  Let it read them: agnes admin semantic coverage grant-drafter TABLE_ID…")
+
+
+def _drafter_access_note(access: dict | None) -> str:
+    if not access:
+        return ""
+    package = access.get("package")
+    if package:
+        return f" — drafter cannot read: Data Package {package.get('name')!r} is not granted to it"
+    return " — drafter cannot read: in no Data Package"
+
+
+@coverage_app.command("grant-drafter")
+def coverage_grant_drafter(
+    table_ids: list[str] = typer.Argument(..., help="Uncovered table ids the auto-draft sweep cannot read"),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Let the semantic auto-draft sweep read these uncovered tables.
+
+    Grants the `Semantic drafter` system group (its only member is the
+    identity the sweep runs as) the smallest Data Package holding each
+    table, so the next sweep drafts them. Every table of a granted package
+    becomes readable to the sweep. Reads `POST /api/admin/semantic-coverage/
+    drafter-access`; no MCP tool, since widening data access stays a
+    human-witnessed action.
+    """
+    if not yes and not typer.confirm(
+        f"Let the semantic drafter read {len(table_ids)} table(s)? "
+        "It is granted each table's smallest Data Package, with every table in it."
+    ):
+        raise typer.Exit(1)
+    resp = api_post(_DRAFTER_ACCESS_PATH, json={"table_ids": table_ids})
+    if resp.status_code == 404:
+        typer.echo("Drafter access is off on this instance (switch semantic_drafter_access).", err=True)
+        raise typer.Exit(1)
+    if resp.status_code != 200:
+        _fail(resp)
+
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    for entry in body.get("granted") or []:
+        typer.echo(f"Granted Data Package {entry['package_name']!r} for: {', '.join(entry['table_ids'])}")
+    unfixable = body.get("not_in_a_data_package") or []
+    if unfixable:
+        typer.echo(f"In no Data Package, add them to one first: {', '.join(unfixable)}", err=True)
 
 
 @coverage_app.command("tag")

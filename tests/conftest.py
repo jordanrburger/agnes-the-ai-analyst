@@ -664,11 +664,6 @@ def _flea_guardrails_disabled_by_default(monkeypatch):
         pass
 
 
-@pytest.fixture
-def server_rail(monkeypatch):
-    monkeypatch.setattr("app.web.spa.client_navigation_enabled", lambda: False)
-
-
 @pytest.fixture(autouse=True)
 def _disable_auth_rate_limit_in_tests():
     """Disable the slowapi auth rate limiter for every test by default.

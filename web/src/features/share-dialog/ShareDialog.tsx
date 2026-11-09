@@ -1,7 +1,15 @@
 import { Alert, AlertModal, Badge, Button, Combobox, Modal, Select } from '@keboola/design'
 import { Lock, Search, Users } from '@keboola/design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from 'react'
 import type { ApiClient } from '../../api/client'
 import { agentsListApi } from '../agents-list/api'
 import { toast } from '../../patterns/toast'
@@ -16,7 +24,6 @@ import {
   changeSummary,
   clearedDeclines,
   desiredGroupIds,
-  friendlySaveError,
   groupName,
   groupsDirty,
   needsMarkReady,
@@ -25,10 +32,10 @@ import {
   noteLines,
   notReadyToPublish,
   peopleBody,
-  peopleSaveError,
   removePerson,
   savedToast,
   setPersonLevel,
+  sharingSaveError,
   type Act,
   type Model,
   type OpenRequest,
@@ -39,25 +46,6 @@ import {
   type Tone,
 } from './model'
 import { StateView } from '../../patterns/StateView'
-import { CopyValue } from '../../patterns/CopyValue'
-import {
-  AccessPicker,
-  LinkSection,
-  OpenedBy,
-  PersonRows,
-  useGroupAudiences,
-  withAudience,
-} from './ArtifactAccess'
-import {
-  addPerson as addPersonHit,
-  peopleChanged,
-  missingEmail,
-  peopleOf,
-  reachOf,
-  reachWrites,
-  type Person,
-  type Reach,
-} from './artifactReach'
 import { StatusMark } from '../../patterns/StatusMark'
 import type { StatusTone } from '../../patterns/statusWords'
 import { formatTimestamp } from '../../patterns/timeFormat'
@@ -97,11 +85,17 @@ export interface SavedResult {
   queued: boolean
 }
 
+export interface ExtraSave {
+  check: () => boolean
+  save: () => Promise<boolean>
+}
+
 export interface PeopleEditor {
   people: SharePerson[]
   add: (person: SharePerson) => void
   setLevel: (id: string, level: string) => void
   remove: (id: string) => void
+  registerSave: (key: string, entry: ExtraSave | null) => void
 }
 
 export interface ShareDialogProps {
@@ -150,71 +144,61 @@ export function ShareDialog({
   })
 
   const [model, setModel] = useState<Model | null>(null)
-  const artifactMode = type === 'artifact' && !request.editPeople
-  const [peopleAtOpen, setPeopleAtOpen] = useState<Person[]>([])
-  const [people, setPeople] = useState<Person[]>([])
-  const [reachAtOpen, setReachAtOpen] = useState<Reach>('groups')
-  const [reach, setReach] = useState<Reach>('groups')
   useEffect(() => {
-    if (!groups.data || !state.data || model) return
-    const next = newModel(request, groups.data, state.data)
-    if (artifactMode) {
-      const listed = peopleOf(state.data)
-      setPeopleAtOpen(listed)
-      setPeople(listed)
-      const r = reachOf(state.data)
-      setReachAtOpen(r)
-      setReach(r)
-      setModel({ ...next, people: [], audience: null })
-    } else setModel(next)
-  }, [groups.data, state.data, model, request, artifactMode])
-  const peopleDirty = artifactMode && peopleChanged(peopleAtOpen, people)
-  const reachDirty = artifactMode && reach !== reachAtOpen
+    if (groups.data && state.data && !model) setModel(newModel(request, groups.data, state.data))
+  }, [groups.data, state.data, model, request])
 
   const [query, setQuery] = useState('')
   const [pickerKey, setPickerKey] = useState(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [confirmDiscard, setConfirmDiscard] = useState(false)
+  const [savedAll, setSavedAll] = useState(false)
   const [confirmBroad, setConfirmBroad] = useState<{ hint: string } | null>(null)
   const [readied, setReadied] = useState(false)
   const [notReady, setNotReady] = useState(false)
   const listRef = useRef<HTMLUListElement | null>(null)
   const focusAfter = useRef<string | null>(null)
   const opener = useRef<HTMLElement | null>(null)
+  const extraSaves = useRef(new Map<string, ExtraSave>())
+  const registerSave = useCallback((key: string, entry: ExtraSave | null) => {
+    if (entry) extraSaves.current.set(key, entry)
+    else extraSaves.current.delete(key)
+  }, [])
+  const checkExtras = () =>
+    [...extraSaves.current.values()].map((entry) => entry.check()).every(Boolean)
+  const saveExtras = async () => {
+    for (const entry of extraSaves.current.values()) {
+      if (!(await entry.save())) return false
+    }
+    return true
+  }
 
   useEffect(() => {
     if (pickerKey > 0) document.getElementById('share-dialog-search')?.focus()
   }, [pickerKey])
 
-  const audiences = useGroupAudiences(api, id, artifactMode)
+  const hasExtra = Boolean(extra)
   const rows = useMemo(
     () =>
       model
-        ? buildRows(model, (iso) => formatTimestamp(iso)).map((r) => withAudience(r, audiences))
+        ? buildRows(hasExtra ? { ...model, people: [], audience: null } : model, (iso) =>
+            formatTimestamp(iso),
+          )
         : [],
-    [model, audiences],
+    [model, hasExtra],
   )
-  const reachable = artifactMode && (people.length > 0 || reach !== 'groups')
-  const rawSummary = model ? changeSummary(model) : null
-  const groupSummary =
-    rawSummary && reachable
-      ? { ...rawSummary, text: rawSummary.text.replace(/ Only you will see it\.$/, '') }
-      : rawSummary
-  const extraParts = [
-    peopleDirty ? 'changes who has access directly' : null,
-    reachDirty ? 'changes who can open the link' : null,
-  ].filter(Boolean)
-  const summary = groupSummary
-    ? groupSummary.dirty || !extraParts.length
-      ? extraParts.length
-        ? {
-            ...groupSummary,
-            text: `${groupSummary.text.replace(/\.$/, '')}, and ${extraParts.join(' and ')}.`,
-          }
-        : groupSummary
-      : { text: `Saving ${extraParts.join(' and ')}.`, dirty: true, saveLabel: 'Save' }
-    : null
+  const summary = model ? changeSummary(model) : null
+  const dirty = Boolean(summary?.dirty) || extraDirty
+  const footerText = summary?.dirty
+    ? extraDirty
+      ? `${summary.text} Link and comment changes save too.`
+      : summary.text
+    : extraDirty
+      ? 'Changes not saved yet.'
+      : savedAll
+        ? 'All changes saved.'
+        : (summary?.text ?? '')
   const options = model ? availableGroups(model, query) : []
 
   useEffect(() => {
@@ -230,7 +214,7 @@ export function ShareDialog({
 
   const requestClose = () => {
     if (busy) return
-    if (summary?.dirty || extraDirty) setConfirmDiscard(true)
+    if (dirty) setConfirmDiscard(true)
     else onClose()
   }
 
@@ -271,58 +255,23 @@ export function ShareDialog({
     return true
   }
 
-  const saveReach = async (): Promise<boolean> => {
-    for (const write of reachWrites(reachAtOpen, reach)) {
-      const res =
-        write.path === 'audience'
-          ? await api
-              .PATCH('/api/artifacts/{artifact_id}', {
-                params: { path: { artifact_id: id } },
-                body: write.body,
-              } as never)
-              .catch(() => null)
-          : await api
-              .PUT('/api/artifacts/{artifact_id}/visibility', {
-                params: { path: { artifact_id: id } },
-                body: write.body,
-              } as never)
-              .catch(() => null)
-      if (!res?.response.ok) {
-        setError("Who can open the link couldn't be changed. Try again.")
-        return false
-      }
-    }
-    setReachAtOpen(reach)
-    return true
-  }
-
   const save = async (confirmBroadShare = false) => {
     if (!model) return
-    if (peopleDirty && missingEmail(people)) {
-      setError(
-        "Someone listed here has no email on file, so direct access can't be changed from here. Ask an admin.",
-      )
-      return
-    }
-    if (!needsSharingSave(model) && !peopleDirty && reachDirty) {
-      setBusy(true)
-      setError(null)
-      const ok = await saveReach()
-      setBusy(false)
-      if (!ok) return
-      toast('Sharing updated', 'success')
-      onSaved({ state: state.data ?? {}, queued: false })
-      return
-    }
-    if (!needsSharingSave(model) && !peopleDirty) {
+    if (!checkExtras()) return
+    const hadExtras = extraDirty
+    if (!needsSharingSave(model)) {
       setBusy(true)
       setError(null)
       const cleared = clearedDeclines(model).length
-      const ok = await clearDeclines(model)
+      const ok = (await saveExtras()) && (await clearDeclines(model))
       setBusy(false)
       if (!ok) return
-      toast(pluralWord(cleared, 'Decline cleared.', 'Declines cleared.'), 'success')
-      onClose()
+      setSavedAll(true)
+      toast(
+        cleared ? pluralWord(cleared, 'Decline cleared.', 'Declines cleared.') : 'Changes saved.',
+        'success',
+      )
+      if (!extra) onClose()
       return
     }
     const ids = desiredGroupIds(model)
@@ -375,9 +324,6 @@ export function ShareDialog({
           confirm_broad_share: confirmBroadShare,
           ...(sendGroups && levels ? { levels } : {}),
           ...(users ? { users } : {}),
-          ...(peopleDirty
-            ? { users: people.map((p) => ({ email: p.email, level: p.level })) }
-            : {}),
         },
       })
       const data = (ok ?? failed ?? {}) as { detail?: unknown } & ShareState
@@ -395,41 +341,42 @@ export function ShareDialog({
       }
       if (!res.ok) {
         await undoReady()
-        setError(
-          model.agent
-            ? friendlySaveError(res.status, data.detail)
-            : (peopleSaveError(data.detail) ?? "Sharing couldn't be saved. Try again."),
-        )
-        return
-      }
-      if (reachDirty && !(await saveReach())) {
-        setPeopleAtOpen(people)
-        setModel((m) =>
-          m
-            ? {
-                ...m,
-                granted: desiredGroupIds(m),
-                pending: [],
-                added: [],
-                removed: {},
-                levelsAtOpen: { ...m.levels },
-              }
-            : m,
-        )
-        setError("Groups and people were saved, but who can open the link wasn't. Try again.")
+        setError(sharingSaveError(res.status, data.detail, model.agent))
         return
       }
       const added = model.added
       const removed = model.granted.filter((g) => model.removed[g])
       const withdrawn = model.pending.filter((g) => model.removed[g])
       const nameOf = (g: string) => groupName(model, g) || 'this group'
-      toast(
-        savedToast(request, res.status === 202, data, added, removed, withdrawn, nameOf),
-        'success',
-      )
+      const extrasSaved = await saveExtras()
+      if (!extrasSaved) {
+        toast(
+          "People and groups saved, but the link or comment settings weren't. See the message in the dialog.",
+          'error',
+        )
+      } else {
+        toast(
+          extra
+            ? res.status === 202
+              ? 'Group share requested.'
+              : hadExtras
+                ? 'Changes saved.'
+                : model.editPeople
+                  ? 'People and groups saved.'
+                  : 'Group access saved.'
+            : savedToast(request, res.status === 202, data, added, removed, withdrawn, nameOf),
+          'success',
+        )
+        setSavedAll(true)
+      }
       if (!(await clearDeclines(model))) {
         toast("Shared, but the decline wasn't cleared. Open Share to clear it.", 'error')
       }
+      setModel((current) => {
+        if (!current) return current
+        const saved = newModel(request, current.groups, data)
+        return { ...saved, declined: current.declined, cleared: current.cleared }
+      })
       onSaved({ state: data, queued: res.status === 202 })
     } catch {
       await undoReady()
@@ -449,6 +396,7 @@ export function ShareDialog({
     add: (person) => setModel((m) => (m ? addPerson(m, person) : m)),
     setLevel: (personId, level) => setModel((m) => (m ? setPersonLevel(m, personId, level) : m)),
     remove: (personId) => setModel((m) => (m ? removePerson(m, personId) : m)),
+    registerSave,
   }
 
   return (
@@ -468,13 +416,13 @@ export function ShareDialog({
             opener.current = null
           }}
           onEscapeKeyDown={(e) => {
-            if (summary?.dirty || extraDirty) {
+            if (dirty) {
               e.preventDefault()
               requestClose()
             }
           }}
           onInteractOutside={(e) => {
-            if (summary?.dirty || extraDirty) {
+            if (dirty) {
               e.preventDefault()
               requestClose()
             }
@@ -489,7 +437,7 @@ export function ShareDialog({
             {loadFailed ? (
               <div className="tw:flex tw:items-center tw:gap-3 tw:py-2">
                 <span className="tw:text-sm" style={{ color: C.textSecondary }}>
-                  Sharing couldn't be loaded.
+                  Groups couldn't be loaded.
                 </span>
                 <Button
                   type="button"
@@ -503,11 +451,6 @@ export function ShareDialog({
                   Try again
                 </Button>
               </div>
-            ) : noGroups && !artifactMode ? (
-              <p className="tw:m-0 tw:text-sm" style={{ color: C.textSecondary }}>
-                You're not in any groups yet, so there's nobody to share with. Ask an admin to add
-                you to a group.
-              </p>
             ) : !model ? (
               <StateView state="loading" message="Loading groups…" />
             ) : (
@@ -521,21 +464,15 @@ export function ShareDialog({
                     ))}
                   </div>
                 )}
-                {artifactMode ? (
-                  <AccessPicker
-                    api={api}
-                    people={people}
-                    groups={options}
-                    query={query}
-                    onQueryChange={setQuery}
-                    onPickGroup={(g) => setModel((m) => (m ? addGroup(m, g.id) : m))}
-                    onPickPerson={(hit) => setPeople((list) => addPersonHit(list, hit))}
-                  />
+                {noGroups ? (
+                  <p className="tw:m-0 tw:text-sm" style={{ color: C.textSecondary }}>
+                    No groups are available to add. Ask an admin to add you to a group.
+                  </p>
                 ) : (
                   <>
                     <label
                       htmlFor="share-dialog-search"
-                      className="tw:mb-1.5 tw:block tw:text-sm tw:font-medium"
+                      className="tw:mb-1.5 tw:block tw:text-xs tw:font-semibold"
                       style={{ color: C.textSecondary }}
                     >
                       Add a group
@@ -577,22 +514,23 @@ export function ShareDialog({
                         setPickerKey((k) => k + 1)
                       }}
                     />
+                    {!request.isAdmin && (
+                      <p
+                        className="tw:mb-0 tw:text-xs"
+                        style={{ color: C.textMuted, marginTop: 6 }}
+                      >
+                        You can share with groups you're in. Need another team? Ask an admin.
+                      </p>
+                    )}
                   </>
-                )}
-                {!request.isAdmin && (
-                  <p className="tw:mb-0 tw:text-xs" style={{ color: C.textMuted, marginTop: 6 }}>
-                    {artifactMode
-                      ? "You can add anyone by name, and groups you're in. Need another team? Ask an admin."
-                      : "You can share with groups you're in. Need another team? Ask an admin."}
-                  </p>
                 )}
 
                 <div className="tw:mt-5 tw:mb-1 tw:flex tw:items-baseline tw:justify-between tw:gap-3">
                   <h3
-                    className="tw:m-0 tw:text-sm tw:font-medium"
+                    className="tw:m-0 tw:text-xs tw:font-semibold"
                     style={{ color: C.textSecondary }}
                   >
-                    {artifactMode ? 'Who has access' : `Who can ${verb} it`}
+                    {extra ? 'Groups with access' : `Who can ${verb} it`}
                   </h3>
                   {count && (
                     <span className="tw:text-xs" style={{ color: C.textMuted }}>
@@ -606,20 +544,25 @@ export function ShareDialog({
                   className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-1 tw:p-0"
                 >
                   {rows.length === 0 &&
-                    !(model.editPeople && model.people.length > 0) &&
-                    !(artifactMode && (people.length > 0 || reach !== 'groups')) && (
+                    (hasExtra || !(model.editPeople && model.people.length > 0)) && (
                       <li
                         className="tw:flex tw:flex-col tw:items-center tw:gap-1 tw:rounded-lg tw:px-4 tw:py-5 tw:text-center"
                         style={{ background: C.sunken }}
                       >
                         <strong className="tw:text-sm" style={{ color: C.text }}>
-                          {model.agent ? 'Only you can use it' : 'Only you can see this'}
+                          {extra
+                            ? 'Not shared with any group yet'
+                            : model.agent
+                              ? 'Only you can use it'
+                              : 'Only you can see this'}
                         </strong>
-                        <span className="tw:text-sm" style={{ color: C.textSecondary }}>
-                          {model.approval
-                            ? `Add ${artifactMode ? 'people or a group' : 'a group'} above. An admin reviews each new group before its members can use it.`
-                            : `Add ${artifactMode ? 'people or a group' : 'a group'} above to share it.`}
-                        </span>
+                        {!noGroups && (
+                          <span className="tw:text-sm" style={{ color: C.textSecondary }}>
+                            {model.approval
+                              ? 'Add a group above. An admin reviews each new group before its members can use it.'
+                              : 'Add a group above to share it.'}
+                          </span>
+                        )}
                       </li>
                     )}
                   {rows.map((r) => (
@@ -634,23 +577,7 @@ export function ShareDialog({
                       }}
                     />
                   ))}
-                  {artifactMode && <PersonRows people={people} onChange={setPeople} />}
                 </ul>
-                {artifactMode && (
-                  <LinkSection
-                    reach={reach}
-                    onChange={setReach}
-                    instance={request.instanceName}
-                    publicLinks={!!request.publicLinks}
-                    linkUrl={request.linkUrl}
-                  />
-                )}
-                {!artifactMode && request.linkUrl && (
-                  <div className="tw:mt-5">
-                    <CopyValue label="Link" value={request.linkUrl} />
-                  </div>
-                )}
-                {artifactMode && <OpenedBy api={api} artifactId={id} />}
                 {typeof extra === 'function' ? extra(editor) : extra}
               </div>
             )}
@@ -695,16 +622,16 @@ export function ShareDialog({
               className="tw:mr-auto tw:min-w-0 tw:text-xs"
               style={{ color: C.textSecondary, flex: '1 1 200px' }}
             >
-              {summary?.text ?? ''}
+              {footerText}
             </span>
             <Button type="button" variant="invisible" onClick={requestClose} disabled={busy}>
-              Cancel
+              {extra ? 'Done' : 'Cancel'}
             </Button>
             <Button
               type="button"
               variant="primary"
               disabled={busy}
-              disabledReason={summary?.dirty ? undefined : 'Nothing to save yet.'}
+              disabledReason={dirty ? undefined : 'Nothing to save yet.'}
               onClick={() => void save()}
             >
               {busy ? 'Saving…' : (summary?.saveLabel ?? 'Save')}
@@ -727,7 +654,7 @@ export function ShareDialog({
           confirmLabel="Discard"
           cancelLabel="Keep editing"
         >
-          Nothing is saved yet. If you close now, the changes you made here are lost.
+          Unsaved changes will be lost. Changes already saved will be kept.
         </AlertModal.Content>
       </AlertModal>
 

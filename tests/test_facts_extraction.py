@@ -16,6 +16,7 @@ schema itself).
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 import time
@@ -25,6 +26,7 @@ from typing import Any
 import pytest
 
 import connectors.sharepoint.facts_extraction as fe
+import connectors.sharepoint.facts_table_parts as table_parts
 from connectors.sharepoint.facts_extraction import (
     FactsExtractionUnavailable,
     _Extractor,
@@ -52,6 +54,7 @@ from connectors.sharepoint.facts_prompt import (
     QUOTE_MAX_CHARS,
     resolve_extraction_prompt,
 )
+from connectors.sharepoint.facts_quotes import UNMEANINGFUL_QUOTE_REASON, fact_identity
 
 # ---------------------------------------------------------------------------
 # Fakes
@@ -372,6 +375,20 @@ def test_a_whole_path_component_is_verbatim_but_a_fragment_is_not():
     kwargs = {"chunk_texts": ["unrelated body text"], "filename": "rollout.md", "path": "Projects/rollout.docx"}
     assert quote_is_verbatim("Projects", **kwargs)
     assert not quote_is_verbatim(".docx", **kwargs)
+
+
+def test_table_row_and_heading_quotes_pass_but_punctuation_fragments_still_fail():
+    document = "# Pricing\n\n| Client | Seats |\n| Acme | 1,200 |\n\nSee terms.pdf or /"
+    quotes = ["| Acme | 1,200 |", "# Pricing", " 2024 forecast.pdf", ".pdf", "/", "| .pdf"]
+    reply = "NODES\n" + "\n".join(
+        json.dumps({"id": f"fact:{i}", "type": "t", "evidence": [{"quote": quote}]}) for i, quote in enumerate(quotes)
+    )
+    nodes, _edges, _errors = parse_streams(reply)
+    failures = verbatim_failures(nodes, chunk_texts=[document], filename=" 2024 forecast.pdf", path=None)
+
+    assert [n["evidence"][0]["quote"] for n in nodes[:3]] == ["Acme | 1,200 |", "Pricing", " 2024 forecast.pdf"]
+    assert sorted(fact["id"] for fact, _ in failures) == ["fact:3", "fact:4", "fact:5"]
+    assert fe._retry_message("base", failures).count(UNMEANINGFUL_QUOTE_REASON) == 3
 
 
 def test_an_edge_with_no_evidence_fails():
@@ -918,7 +935,12 @@ def test_merge_retry_reply_recovers_and_drops_by_the_same_rule_as_extract_one():
     kept = [_node("rollout began in March", node_id="engagement:northwind-rollout")]
     fixed = _node("for Contoso", node_id="client:contoso")
     nodes, edges, dropped, parse_errors = fe._merge_retry_reply(
-        work=w, kept_nodes=kept, kept_edges=[], failed_count=1, retry_reply_text=_stream(fixed), parse_errors=0
+        work=w,
+        kept_nodes=kept,
+        kept_edges=[],
+        failed_identities=[fact_identity(fixed)],
+        retry_reply_text=_stream(fixed),
+        parse_errors=0,
     )
     assert sorted(n["id"] for n in nodes) == ["client:contoso", "engagement:northwind-rollout"]
     assert dropped == 0
@@ -928,10 +950,98 @@ def test_merge_retry_reply_counts_a_parse_error_from_the_retry_stream():
     w = _work()
     kept = [_node("rollout began in March")]
     nodes, edges, dropped, parse_errors = fe._merge_retry_reply(
-        work=w, kept_nodes=kept, kept_edges=[], failed_count=1, retry_reply_text="NODES\n{not json\n", parse_errors=0
+        work=w,
+        kept_nodes=kept,
+        kept_edges=[],
+        failed_identities=[fact_identity(_node("never appeared", node_id="client:x"))],
+        retry_reply_text="NODES\n{not json\n",
+        parse_errors=0,
     )
     assert parse_errors == 1
     assert dropped == 1  # the one failure the retry never addressed
+
+
+def test_a_sync_retry_that_returns_only_unrelated_facts_drops_every_failed_fact():
+    text = "The Northwind rollout began in March for Contoso. Fabrikam signed in May."
+    ok = _node("rollout began in March")
+    bad_client = _node("never appeared", node_id="client:contoso")
+    bad_edge = {
+        "src": "engagement:northwind-rollout",
+        "type": "for_client",
+        "dst": "client:contoso",
+        "attrs": {},
+        "evidence": [{"doc_id": "doc1", "quote": "invented sentence"}],
+    }
+    unrelated = _node("Fabrikam signed in May", node_id="client:fabrikam")
+    ok_again = _node("Northwind rollout")
+    extractor = StubExtractor([_stream(ok, bad_client, bad_edge), _stream(ok_again, unrelated)])
+
+    result = extract_one(extractor, _work(text), retry_mode="on_gate_fail")
+
+    assert result.retried is True
+    assert result.dropped == 2
+    assert [n["id"] for n in result.nodes] == ["engagement:northwind-rollout", "client:fabrikam"]
+    assert [e["quote"] for e in result.nodes[0]["evidence"]] == ["rollout began in March", "Northwind rollout"]
+    assert result.edges == []
+
+
+def test_a_retry_quote_for_a_kept_fact_keeps_its_own_attributes():
+    text = "The Northwind rollout was approved in March and was pending in May."
+    first = dict(_node("approved in March"), attrs={"status": "approved"})
+    bad = _node("never appeared", node_id="client:contoso")
+    again = dict(_node("pending in May"), attrs={"status": "pending"})
+    extractor = StubExtractor([_stream(first, bad), _stream(again)])
+
+    result = extract_one(extractor, _work(text), retry_mode="on_gate_fail")
+
+    assert result.dropped == 1
+    assert result.nodes[0]["attrs"] == {"status": "approved"}
+    assert [e.get("attrs") for e in result.nodes[0]["evidence"]] == [None, {"status": "pending"}]
+
+
+def test_an_always_retry_that_omits_a_repaired_fact_keeps_it():
+    text = "The client’s rollout began in March. Fabrikam signed in May."
+    repairable = _node("client's rollout")
+    unrelated = _node("Fabrikam signed in May", node_id="client:fabrikam")
+    extractor = StubExtractor([_stream(repairable), _stream(unrelated)])
+
+    result = extract_one(extractor, _work(text), retry_mode="always")
+
+    assert result.retried is True
+    assert result.dropped == 0
+    assert [n["id"] for n in result.nodes] == ["client:fabrikam", "engagement:northwind-rollout"]
+    assert result.nodes[1]["evidence"][0]["quote"] == "client’s rollout"
+
+
+def test_a_batch_retry_that_returns_only_unrelated_facts_drops_every_failed_fact():
+    text = "The Northwind rollout began in March for Contoso. Fabrikam signed in May."
+    w = _work(text)
+    ok = _node("rollout began in March")
+    bad = [_node("never appeared", node_id="client:contoso"), _node("invented", node_id="client:tailspin")]
+    failures = [(fact, fact["evidence"][0]["quote"]) for fact in bad]
+    docs_state: dict[str, Any] = {}
+    table_parts.submit_retry_batch(
+        [(w, [ok], [], [(w, failures)], 0)],
+        docs_state,
+        submit=lambda requests, messages: "batch-retry",
+        submitted_at="2026-11-07T00:00:00Z",
+        system_prompt_tokens=1_000,
+        max_prompt_tokens=100_000,
+    )
+    entry = json.loads(json.dumps(docs_state[w.file_id]))
+
+    nodes, _edges, dropped, _ = fe._merge_retry_reply(
+        work=w,
+        kept_nodes=entry["kept_nodes"],
+        kept_edges=entry["kept_edges"],
+        failed_identities=entry.get("failed_identities"),
+        failed_count=int(entry.get("failed_count") or 0),
+        retry_reply_text=_stream(ok, _node("Fabrikam signed in May", node_id="client:fabrikam")),
+        parse_errors=0,
+    )
+
+    assert dropped == 2
+    assert [n["id"] for n in nodes] == ["engagement:northwind-rollout", "client:fabrikam"]
 
 
 # ---------------------------------------------------------------------------
@@ -1461,14 +1571,77 @@ def test_an_unchanged_document_is_up_to_date():
 
 
 @pytest.mark.parametrize(
-    "sha256,model,fingerprint",
-    [("s2", "m1", "f1"), ("s1", "m2", "f1"), ("s1", "m1", "f2")],
+    "sha256,model,fingerprint,reads_by_itself",
+    [("s2", "m1", "f1", True), ("s1", "m2", "f1", False), ("s1", "m1", "f2", False)],
 )
-def test_changed_content_model_or_prompt_forces_re_extraction(sha256, model, fingerprint):
-    """All three, not just the content hash: a prompt edit or a model
-    change is exactly when an operator expects a re-extraction."""
+def test_only_changed_content_reads_a_document_by_itself(sha256, model, fingerprint, reads_by_itself):
     entry = {"status": "done", "extracted_sha": "s1", "model": "m1", "prompt_fingerprint": "f1"}
-    assert not is_up_to_date(entry, sha256=sha256, model=model, fingerprint=fingerprint)
+    assert is_up_to_date(entry, sha256=sha256, model=model, fingerprint=fingerprint) is not reads_by_itself
+    assert not is_up_to_date(entry, sha256=sha256, model=model, fingerprint=fingerprint, compare_version=True)
+
+
+def _invented_ontology(*, extra_attribute: bool) -> list[dict]:
+    fields = [{"name": "name"}] + ([{"name": "headquarters"}] if extra_attribute else [])
+    dataset = {"name": "company", "source": "ontology_node_type:company", "description": "A company.", "fields": fields}
+    return [{"slug": "invented", "name": "invented", "model": {"name": "invented", "datasets": [dataset]}}]
+
+
+def test_a_ledger_written_before_the_explicit_reread_stays_done():
+    from connectors.sharepoint.facts_extraction import _Report, _plan_documents
+    from connectors.sharepoint.facts_ontology import render_ontology
+    from connectors.sharepoint.facts_prompt import DEFAULT_EXTRACTION_PROMPT, prompt_fingerprint
+
+    ledger_written_by_b4dd02e3a3 = {
+        "cf_0": {
+            "status": "done",
+            "doc_id": "doc-0",
+            "extracted_sha": "sha-0",
+            "document_date": None,
+            "model": "claude-haiku-4-5",
+            "prompt_fingerprint": "e54746b4a199e0e3",
+            "prompt_version": "3",
+            "nodes": 0,
+            "edges": 0,
+            "dropped": 0,
+            "seconds": 0.5,
+            "at": "2026-11-04T14:24:47+00:00",
+        }
+    }
+    edited = render_ontology(_invented_ontology(extra_attribute=True))
+    fingerprint = prompt_fingerprint(fe.build_system_prompt(DEFAULT_EXTRACTION_PROMPT, edited))
+    assert fingerprint != "e54746b4a199e0e3"
+
+    entry = ledger_written_by_b4dd02e3a3["cf_0"]
+    current = {"sha256": "sha-0", "model": "claude-haiku-5-5", "fingerprint": fingerprint, "document_date": None}
+    assert not is_up_to_date(entry, **current, compare_version=True)
+    assert is_up_to_date(entry, **current)
+
+    report = _Report()
+    works = list(
+        _plan_documents(
+            connection={"config": {"scopes": [{"source_scope_id": "s1", "collection_id": "col_a"}]}},
+            docs_state=ledger_written_by_b4dd02e3a3,
+            report=report,
+            files_repo=_FakeFilesRepo(
+                [
+                    {
+                        "id": "cf_0",
+                        "path": "/shared/file-0.docx",
+                        "filename": "file-0.docx",
+                        "processing_status": "indexed",
+                        "sha256": "sha-0",
+                    }
+                ]
+            ),
+            sources_repo=_FakeSourcesRepo({"cf_0": {"source_doc_id": "doc-0"}}),
+            wanted_doc_ids=None,
+            model="claude-haiku-5-5",
+            fingerprint=fingerprint,
+            max_doc_chars=fe.DEFAULT_MAX_DOC_CHARS,
+        )
+    )
+    assert works == []
+    assert report.docs_unchanged == 1
 
 
 # ---------------------------------------------------------------------------
@@ -2948,3 +3121,146 @@ def test_an_entry_with_neither_falls_back_to_what_the_work_item_measured():
     chunks, _overlap = _real_chunks(10_000)
     work = _restore({}, _work(chunk_texts=chunks, sent_chars=111, overlap_chars=22))
     assert (work.sent_chars, work.overlap_chars) == (111, 22)
+
+
+def _price_list(rows: int) -> str:
+    body = "\n".join(f"| SKU-{i:03d} | Widget {i} | {i}.50 EUR |" for i in range(rows))
+    return "Price list, valid from May.\n\n| SKU | Item | Price |\n| --- | --- | --- |\n" + body + "\n\nPrices exclude VAT."
+
+
+def _row_facts_reply(user_message: str) -> str:
+    facts = [{"id": "concept:price-list", "type": "concept", "attrs": {}, "evidence": [{"quote": "SKU | Item | Price"}]}]
+    for line in user_message.splitlines():
+        if line.startswith("| SKU-"):
+            sku = line.split("|")[1].strip()
+            quote = line.strip("| ").strip()
+            facts.append({"id": f"product:{sku.lower()}", "type": "product", "attrs": {}, "evidence": [{"quote": quote}]})
+    return _stream(*facts)
+
+
+def test_a_table_above_the_row_limit_is_split_with_its_header_in_every_part():
+    text = _price_list(7)
+
+    parts = table_parts.split_table_parts(text, max_rows=3, max_chars=10_000)
+
+    assert len(parts) == 3
+    assert all("| SKU | Item | Price |\n| --- | --- | --- |\n| SKU-" in part for part in parts)
+    assert [part.count("| SKU-") for part in parts] == [3, 3, 1]
+    assert all(part.startswith("Price list, valid from May.") for part in parts)
+    assert parts[0].count("Price list") == 1 and parts[-1].endswith("Prices exclude VAT.")
+    assert table_parts.split_table_parts(text, max_rows=7, max_chars=10_000) == [text]
+    assert len(table_parts.split_table_parts(text, max_rows=100, max_chars=80)) == 4
+
+
+def test_merged_parts_of_a_small_table_match_one_call():
+    text = _price_list(7)
+    metadata = {"doc_id": "doc1", "name": "prices.md", "path": "Sales/prices.xlsx", "collection_id": "col_a"}
+    whole = _work(text, user_message=build_user_message(metadata, text))
+    split = table_parts.with_table_parts(
+        _work(text, user_message=build_user_message(metadata, text)), text=text, metadata=metadata, limits=(3, 10_000)
+    )
+
+    single = extract_one(StubExtractor([_row_facts_reply]), whole, retry_mode="off")
+    extractor = StubExtractor([_row_facts_reply])
+    merged = extract_one(extractor, split, retry_mode="off")
+
+    assert len(extractor.seen) == 3
+    assert sorted(map(fe._node_key, merged.nodes)) == sorted(map(fe._node_key, single.nodes))
+    assert len(merged.nodes) == 8
+    assert merged.dropped == single.dropped == 0
+
+
+def test_every_part_carries_the_opening_text_and_a_node_named_in_every_part_comes_back_once():
+    body = "\n".join(f"| SKU-{i:03d} | Widget {i} | {i}.50 EUR |" for i in range(250))
+    text = "Fernhill Mills price list, FY24\n\n| SKU | Item | Price |\n| --- | --- | --- |\n" + body
+    metadata = {"doc_id": "doc1", "name": "prices.md", "path": "Sales/prices.xlsx", "collection_id": "col_a"}
+    split = table_parts.with_table_parts(
+        _work(text, user_message=build_user_message(metadata, text)), text=text, metadata=metadata, limits=(50, 10_000)
+    )
+
+    def reply(user_message: str) -> str:
+        if "Fernhill Mills price list, FY24" not in user_message:
+            return _stream()
+        quote = "Fernhill Mills price list, FY24" if '"part": "1 of' in user_message else "Fernhill Mills price list"
+        facts = [{"id": "client:fernhill-mills", "type": "client", "attrs": {}, "evidence": [{"quote": quote}]}]
+        for line in user_message.splitlines():
+            if line.startswith("| SKU-"):
+                sku = line.split("|")[1].strip().lower()
+                facts.append(
+                    {
+                        "src": f"engagement:{sku}",
+                        "type": "for_client",
+                        "dst": "client:fernhill-mills",
+                        "attrs": {},
+                        "evidence": [{"quote": line.strip("| ").strip()}],
+                    }
+                )
+        return _stream(*facts)
+
+    result = extract_one(StubExtractor([reply]), split, retry_mode="off")
+
+    assert len(split.parts) == 5
+    assert [node["id"] for node in result.nodes] == ["client:fernhill-mills"]
+    assert sorted(entry["quote"] for entry in result.nodes[0]["evidence"]) == [
+        "Fernhill Mills price list",
+        "Fernhill Mills price list, FY24",
+    ]
+    assert len(result.edges) == 250
+    assert any(edge["src"] == "engagement:sku-120" for edge in result.edges)
+
+
+def test_a_table_part_retry_that_returns_only_unrelated_facts_drops_every_failed_fact():
+    text = _price_list(7)
+    metadata = {"doc_id": "doc1", "name": "prices.md", "path": "Sales/prices.xlsx", "collection_id": "col_a"}
+    work = table_parts.with_table_parts(
+        _work(text, user_message=build_user_message(metadata, text)), text=text, metadata=metadata, limits=(3, 10_000)
+    )
+    part = work.parts[1]
+    header = {"id": "concept:price-list", "type": "concept", "attrs": {}, "evidence": [{"quote": "SKU | Item | Price"}]}
+    bad = [
+        {
+            "id": f"product:sku-00{i}",
+            "type": "product",
+            "attrs": {},
+            "evidence": [{"quote": f"SKU-00{i} costs nothing"}],
+        }
+        for i in (3, 4)
+    ]
+    docs_state: dict[str, Any] = {}
+    table_parts.submit_retry_batch(
+        [(work, [header], [], [(part, [(fact, fact["evidence"][0]["quote"]) for fact in bad])], 0)],
+        docs_state,
+        submit=lambda requests, messages: "batch-retry",
+        submitted_at="2026-11-07T00:00:00Z",
+        system_prompt_tokens=1_000,
+        max_prompt_tokens=100_000,
+    )
+    entry = json.loads(json.dumps(docs_state[work.file_id]))
+    accepted: list[tuple] = []
+    collector = table_parts.SplitBatchCollector(
+        report=None,
+        accept=lambda *args: accepted.append(args),
+        requeue=lambda *args, **kwargs: None,
+        sync_retry=lambda *args, **kwargs: "",
+        record_message=lambda file_id, message: "",
+        load_work=lambda file_id, limits: None,
+        limits=(3, 10_000),
+        pending_retries=[],
+        docs_state=docs_state,
+        batch_attempts={},
+        retry_mode="on_gate_fail",
+        retry_transport="batch",
+        deadline=None,
+        system_prompt_tokens=1_000,
+        max_prompt_tokens=100_000,
+        provider="anthropic",
+        model="claude-haiku-4-5",
+    )
+    unrelated = {"id": "product:sku-005", "type": "product", "attrs": {}, "evidence": [{"quote": "SKU-005 | Widget 5"}]}
+
+    collector._finalize_retry(work, work.parts, entry, {1: _stream(header, unrelated)})
+
+    _work_out, nodes, _edges, dropped, retried, _repaired, _parse_errors = accepted[0]
+    assert dropped == 2
+    assert retried is True
+    assert sorted(n["id"] for n in nodes) == ["concept:price-list", "product:sku-005"]

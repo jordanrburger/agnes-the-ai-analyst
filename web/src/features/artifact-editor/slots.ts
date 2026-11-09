@@ -7,7 +7,7 @@ import type { Node as PmNode } from '@tiptap/pm/model'
 import type { EditOperation } from './assistant/blockEdit'
 import type { ApplyResult, RangeChange } from './transaction'
 
-export type EditorReadiness = 'ready' | 'saving' | 'conflict' | 'rebasing' | 'recovering'
+export type EditorReadiness = 'ready' | 'saving' | 'conflict' | 'rebasing' | 'recovering' | 'locked'
 
 export interface PanelTab {
   value: string

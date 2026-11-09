@@ -92,7 +92,7 @@ LOCAL_BUCKET_NAME = "Local / no connection"
 #: value, and a magic string copied into a second module is how the two drift.
 LOCAL_BUCKET_ID = "__local__"
 
-_BUILDER_HREF = "/admin/studio/semantic-layer"
+_BUILDER_HREF = "/semantic-layer/new"
 _DATA_SOURCES_HREF = "/admin/data-sources"
 
 

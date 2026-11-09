@@ -1,6 +1,12 @@
 import { Button, TextInput } from '@keboola/design'
 import { useState, type ReactNode } from 'react'
-import { MessageSquareIcon, Redo2Icon, Undo2Icon } from '@keboola/design/icons'
+import {
+  FileTextIcon,
+  LayersIcon,
+  MessageSquareIcon,
+  Redo2Icon,
+  Undo2Icon,
+} from '@keboola/design/icons'
 import {
   AgnesSparkle,
   IconButton,
@@ -22,9 +28,10 @@ const STATUS_WORDS: Record<SaveStatus['state'], string> = {
 }
 
 export function statusWord(status: SaveStatus): string {
-  return status.state === 'failed' && status.message
-    ? `Save failed: ${status.message}`
-    : STATUS_WORDS[status.state]
+  if (status.state === 'failed' && status.message) return `Save failed: ${status.message}`
+  if ((status.state === 'unsaved' || status.state === 'offline') && status.message)
+    return status.message
+  return STATUS_WORDS[status.state]
 }
 
 export interface TopBarHistory {
@@ -36,7 +43,7 @@ export interface TopBarHistory {
 }
 
 export interface TopBarPanel {
-  kind: 'comments' | 'assistant'
+  kind: 'comments' | 'assistant' | 'pages' | 'space'
   open: boolean
   count?: number
   onToggle: () => void
@@ -49,6 +56,7 @@ export function TopBar({
   mode,
   onMode,
   busy,
+  locked = false,
   panels,
   backLabel,
   editingVersion,
@@ -70,6 +78,7 @@ export function TopBar({
   mode: EditorMode
   onMode: (mode: EditorMode) => void
   busy: boolean
+  locked?: boolean
   panels: TopBarPanel[]
   backLabel: string
   editingVersion: number | null
@@ -109,11 +118,19 @@ export function TopBar({
           },
         ]
       : []),
-    { label: 'Rename', onSelect: () => setRenaming(true), separator: narrow && !!history },
+    {
+      label: 'Rename',
+      onSelect: () => setRenaming(true),
+      disabled: locked,
+      disabledReason: locked ? 'This page is read-only.' : undefined,
+      separator: narrow && !!history,
+    },
     { label: 'Preview', onSelect: onPreview, disabled: busy },
     {
       label: other === 'slides' ? 'Show as slides' : 'Show as a document',
       onSelect: () => onMode(other),
+      disabled: locked,
+      disabledReason: locked ? 'This page is read-only.' : undefined,
     },
     ...(narrow && onPageSettings ? [{ label: 'Page settings…', onSelect: onPageSettings }] : []),
     { label: 'Download as Markdown', onSelect: onDownload, separator: true },
@@ -234,13 +251,30 @@ export function TopBar({
               count: panel.count || undefined,
               iconOnly: true,
             }
-          : {
-              open: panel.open,
-              onToggle: panel.onToggle,
-              text: 'Agnes',
-              icon: <AgnesSparkle size={14} />,
-              ai: true,
-            },
+          : panel.kind === 'pages'
+            ? {
+                open: panel.open,
+                onToggle: panel.onToggle,
+                text: 'Pages',
+                icon: <FileTextIcon aria-hidden size={16} />,
+                count: panel.count || undefined,
+                iconOnly: true,
+              }
+            : panel.kind === 'space'
+              ? {
+                  open: panel.open,
+                  onToggle: panel.onToggle,
+                  text: 'Space',
+                  icon: <LayersIcon aria-hidden size={16} />,
+                  iconOnly: true,
+                }
+              : {
+                  open: panel.open,
+                  onToggle: panel.onToggle,
+                  text: 'Agnes',
+                  icon: <AgnesSparkle size={14} />,
+                  ai: true,
+                },
       )}
     />
   )

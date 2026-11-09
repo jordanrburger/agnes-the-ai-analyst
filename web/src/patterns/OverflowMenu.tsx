@@ -18,10 +18,13 @@ export interface OverflowMenuItem {
 
 export interface OverflowMenuProps {
   label: string
+  tooltip?: string
   items: OverflowMenuItem[]
   variant?: 'secondary' | 'invisible'
   trigger?: ReactNode
   align?: 'start' | 'end'
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
 }
 
 function Item({
@@ -88,13 +91,21 @@ function Item({
 
 export function OverflowMenu({
   label,
+  tooltip,
   items,
   variant = 'secondary',
   trigger,
   align = 'end',
+  open: openProp,
+  onOpenChange,
 }: OverflowMenuProps) {
   const keepFocus = useRef(false)
-  const [open, setOpen] = useState(false)
+  const [ownOpen, setOwnOpen] = useState(false)
+  const open = openProp ?? ownOpen
+  const setOpen = (next: boolean) => {
+    setOwnOpen(next)
+    onOpenChange?.(next)
+  }
   if (items.length === 0) return null
   const safe = items.filter((item) => !item.danger)
   const danger = items.filter((item) => item.danger)
@@ -102,7 +113,7 @@ export function OverflowMenu({
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenu.Trigger asChild>
         {trigger ?? (
-          <IconButton variant={variant} size="icon" label={label}>
+          <IconButton variant={variant} size="icon" label={label} tooltip={tooltip}>
             <EllipsisIcon aria-hidden size={16} />
           </IconButton>
         )}

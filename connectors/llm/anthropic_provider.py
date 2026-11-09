@@ -7,6 +7,7 @@ for reliable JSON extraction. Includes retry logic for transient errors.
 import json
 import logging
 import re
+import threading
 import time
 from collections.abc import Callable
 from typing import Any
@@ -163,6 +164,7 @@ class AnthropicExtractor:
         timeout_s: float | None = None,
         max_attempts: int | None = None,
         before_attempt: Callable[[], None] | None = None,
+        disable_thinking: bool = False,
     ) -> dict:
         """Extract structured JSON using the Anthropic API.
 
@@ -177,6 +179,8 @@ class AnthropicExtractor:
                 a system prompt here, the prompt-injection threat model
                 relies on the SDK's separate ``system=`` parameter so a
                 crafted user payload can't override the rules.
+            disable_thinking: Send ``thinking`` disabled, so a thinking-capable
+                model spends the whole ``max_tokens`` on the JSON answer.
             timeout_s: Optional whole-call wall-clock budget in seconds,
                 spent across every attempt AND retry/backoff below — never
                 just the first. ``None`` (the default) leaves the timeout and
@@ -233,6 +237,7 @@ class AnthropicExtractor:
                     attempt,
                     system=system,
                     deadline_at=deadline,
+                    disable_thinking=disable_thinking,
                 )
             except LLMAuthError:
                 raise
@@ -283,7 +288,19 @@ class AnthropicExtractor:
 
         raise last_exception  # type: ignore[misc]
 
-    last_usage: dict[str, int] | None = None
+    @property
+    def last_usage(self) -> dict[str, int] | None:
+        return getattr(self._usage_local(), "usage", None)
+
+    @last_usage.setter
+    def last_usage(self, value: dict[str, int] | None) -> None:
+        self._usage_local().usage = value
+
+    def _usage_local(self) -> threading.local:
+        local = self.__dict__.get("_usage_by_thread")
+        if local is None:
+            local = self.__dict__.setdefault("_usage_by_thread", threading.local())
+        return local
 
     def _add_usage(self, usage: Any) -> None:
         if usage is None:
@@ -302,6 +319,7 @@ class AnthropicExtractor:
         system: str | None = None,
         *,
         deadline_at: float | None = None,
+        disable_thinking: bool = False,
     ) -> dict:
         """Single extraction attempt against the Anthropic API.
 
@@ -344,6 +362,8 @@ class AnthropicExtractor:
                 }
                 if system:
                     create_kwargs["system"] = system
+                if disable_thinking:
+                    create_kwargs["thinking"] = {"type": "disabled"}
                 client = self._client
                 if deadline_at is not None:
                     # Measured NOW, after request preparation, so the wait

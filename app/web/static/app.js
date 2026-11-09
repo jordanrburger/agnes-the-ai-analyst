@@ -313,6 +313,9 @@
             e.stopPropagation();
             choose(btns[to].getAttribute("data-theme-choice"), true);
         });
+        window.addEventListener("storage", function (e) {
+            if (e.key === theme.key || e.key === null) reflect(theme.current());
+        });
         reflect(theme.current());
     }
 

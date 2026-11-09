@@ -353,7 +353,7 @@ class LiveDataService:
                 manifest.get(name), mode="viewer", row=served, has_object=True, now=now
             )
             withheld = verified_metrics.withholds_rows(verification)
-            connection = exposed_connection(result)
+            connection = result.get("error_connection") if result.get("error") else None
             return {
                 **({"error_connection": connection} if connection else {}),
                 "columns": [] if withheld else result.get("columns") or [],
@@ -1312,6 +1312,15 @@ class LiveDataService:
                     missing.append(table_id)
         return missing
 
+    def dependencies_of(self, manifest: Manifest | None) -> dict[str, list[str]]:
+        tables: list[str] = []
+        metrics: list[str] = []
+        for query in manifest.queries if manifest is not None else ():
+            tables.extend(self._query_table_ids(query))
+            if query.metric is not None:
+                metrics.append(query.metric_id)
+        return {"tables": tables, "metrics": metrics}
+
     def _query_table_ids(self, query: Any) -> list[str]:
         if query.metric is not None or query.certified is not None:
             tables = query.pinned_tables
@@ -2193,14 +2202,6 @@ def _json_cell(value: Any) -> Any:
     if isinstance(value, float):
         return value if math.isfinite(value) else None
     return str(value)
-
-
-def exposed_connection(result: dict) -> str | None:
-    from app.switches import switch_value
-
-    if not result.get("error") or not switch_value("home_credential_connection_link"):
-        return None
-    return result.get("error_connection")
 
 
 def _viewer_carry_forward(

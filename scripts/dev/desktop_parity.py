@@ -41,7 +41,16 @@ ID_PATTERN = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z0-9_]+)*$")
 SHA_PATTERN = re.compile(r"^[0-9a-f]{40}$")
 
 PAGES_DIR = "web/pages"
-RAIL_TEMPLATES = ("app/web/templates/_app_rail.html", "app/web/templates/_app_rail_overlays.html")
+RAIL_TEMPLATES = (
+    "web/src/chrome/AppRail.tsx",
+    "web/src/chrome/RailAccount.tsx",
+    "web/src/chrome/RailCards.tsx",
+    "web/src/chrome/RailFooter.tsx",
+    "web/src/chrome/AdminRailNav.tsx",
+    "web/src/chrome/history/RailAgents.tsx",
+    "web/src/chrome/history/RailHistory.tsx",
+    "app/web/templates/_app_rail_overlays.html",
+)
 CLI_MAIN = "cli/main.py"
 CLI_COMMANDS = "cli/commands"
 CLI_ROOT_VAR = "app"
@@ -95,6 +104,9 @@ RAIL_TOKEN = re.compile(
     r"|<(?P<tag>a|button|section)\b(?P<attrs>(?:\{%.*?%\}|\{\{.*?\}\}|[^>])*)>",
     re.DOTALL,
 )
+JSX_ROW_START = re.compile(r"<(?P<tag>[A-Z][\w.]*)\b")
+JSX_LABEL = re.compile(r'\blabel=(?:"([^"]*)"|\{)')
+JSX_GATE = re.compile(r"(?:^|[=({:]|return)\s*(?P<gate>[^=\n]*?\S)\s*(?:\?|&&)\s*\(?\s*$")
 JINJA_BLOCK = re.compile(r"\{%.*?%\}|\{#.*?#\}", re.DOTALL)
 RAIL_TAG = re.compile(r"<[^>]*>")
 RAIL_LABEL_LIMIT = 120
@@ -628,7 +640,100 @@ def rail_rows(text: str | None) -> dict[str, tuple[str, ...]]:
         label = plain_text(text[token.end() : close if close != -1 else token.end()])
         destination = href.group(1) if href else ""
         rows.setdefault(anchor, set()).add(f"href={destination}; label={label}; gate={' and '.join(gates) or '-'}")
+    for anchor, row in jsx_rail_rows(text):
+        rows.setdefault(anchor, set()).add(row)
     return {anchor: tuple(sorted(values)) for anchor, values in rows.items()}
+
+
+def jsx_balanced_end(text: str, start: int, opener: str, closer: str) -> int:
+    depth, quote, i = 0, "", start
+    while i < len(text):
+        char = text[i]
+        if quote:
+            quote = "" if char == quote else quote
+        elif char in "\"'`":
+            quote = char
+        elif char == opener:
+            depth += 1
+        elif char == closer:
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return len(text)
+
+
+def jsx_opening_tag_end(text: str, start: int) -> int:
+    i = start
+    while i < len(text):
+        char = text[i]
+        if char == "{":
+            i = jsx_balanced_end(text, i, "{", "}")
+        elif char == '"':
+            close = text.find('"', i + 1)
+            i = close if close != -1 else len(text)
+        elif char == ">":
+            return i
+        i += 1
+    return len(text)
+
+
+def jsx_gate(text: str, start: int) -> str:
+    line = text[text.rfind("\n", 0, start) + 1 : start]
+    if not line.strip():
+        previous = text.rfind("\n", 0, max(text.rfind("\n", 0, start), 0))
+        line = text[previous + 1 : text.rfind("\n", 0, start)]
+    match = JSX_GATE.search(line)
+    return " ".join(match.group("gate").lstrip("{( ").split()) if match else "-"
+
+
+def jsx_child_text(text: str, start: int) -> str:
+    parts: list[str] = []
+    depth, i = 0, start
+    while i < len(text):
+        char = text[i]
+        if char == "{":
+            i = jsx_balanced_end(text, i, "{", "}")
+        elif char == "<" and text.startswith("</", i):
+            if depth == 0:
+                break
+            depth -= 1
+            close = text.find(">", i)
+            i = close if close != -1 else len(text)
+        elif char == "<":
+            i = jsx_opening_tag_end(text, i + 1)
+            depth += 0 if text[i - 1 : i] == "/" else 1
+        else:
+            parts.append(char)
+            i += 1
+            continue
+        parts.append(" ")
+        i += 1
+    return " ".join("".join(parts).split())
+
+
+def jsx_rail_rows(text: str) -> list[tuple[str, str]]:
+    found: list[tuple[str, str]] = []
+    for start in JSX_ROW_START.finditer(text):
+        tag_end = jsx_opening_tag_end(text, start.end())
+        attributes = text[start.end() : tag_end]
+        ident = RAIL_ID.search(attributes)
+        href = RAIL_HREF_ANY.search(attributes)
+        anchor = ident.group(1) if ident else href.group(1) if href and href.group(1).startswith("/") else None
+        if anchor is None:
+            continue
+        label_match = JSX_LABEL.search(attributes)
+        if label_match is None:
+            label = "" if attributes.rstrip().endswith("/") else jsx_child_text(text, tag_end + 1)
+        elif label_match.group(1) is not None:
+            label = label_match.group(1)
+        else:
+            brace = label_match.end() - 1
+            label = " ".join(attributes[brace : jsx_balanced_end(attributes, brace, "{", "}") + 1].split())
+        destination = href.group(1) if href else ""
+        row = f"href={destination}; label={label[:RAIL_LABEL_LIMIT]}; gate={jsx_gate(text, start.start())}"
+        found.append((anchor, row))
+    return found
 
 
 def strip_schema(node: Any, in_properties: bool = False) -> Any:

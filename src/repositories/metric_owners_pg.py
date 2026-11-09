@@ -16,7 +16,7 @@ class MetricOwnersPgRepository:
                 conn.execute(
                     sa.text(
                         """
-                        SELECT o.metric_id, o.owner_user_id, u.email AS owner_email,
+                        SELECT o.metric_id, o.owner_user_id, u.email AS owner_email, u.name AS owner_name,
                                o.assigned_by, o.assigned_at
                         FROM metric_owners o
                         LEFT JOIN users u ON u.id = o.owner_user_id
@@ -36,7 +36,7 @@ class MetricOwnersPgRepository:
                 conn.execute(
                     sa.text(
                         """
-                        SELECT o.metric_id, o.owner_user_id, u.email AS owner_email,
+                        SELECT o.metric_id, o.owner_user_id, u.email AS owner_email, u.name AS owner_name,
                                o.assigned_by, o.assigned_at
                         FROM metric_owners o
                         LEFT JOIN users u ON u.id = o.owner_user_id

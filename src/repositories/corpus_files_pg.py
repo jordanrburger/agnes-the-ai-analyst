@@ -23,6 +23,8 @@ from typing import TYPE_CHECKING, Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.source_anchors import not_anchor_sql
+
 if TYPE_CHECKING:
     from src.sharepoint_access.scope import ReadScope
 
@@ -321,7 +323,8 @@ class CorpusFilesPgRepository:
                 conn.execute(
                     sa.text(
                         f"SELECT * FROM {source_sql} "
-                        "WHERE LOWER(filename) LIKE LOWER(:q) ESCAPE '\\' OR LOWER(path) LIKE LOWER(:q) ESCAPE '\\' "
+                        "WHERE (LOWER(filename) LIKE LOWER(:q) ESCAPE '\\' OR LOWER(path) LIKE LOWER(:q) ESCAPE '\\') "
+                        f"AND {not_anchor_sql('corpus_id')} "
                         "ORDER BY LOWER(filename) ASC, id ASC LIMIT :limit"
                     ),
                     {**params, "q": pattern, "limit": limit},
@@ -363,6 +366,7 @@ class CorpusFilesPgRepository:
                 )
         else:
             source_sql = "corpus_files cf"
+            where.append(not_anchor_sql("cf.corpus_id"))
             corpus_ids = scope.accessible_collection_ids
             if corpus_ids is not None and not corpus_ids and not extra_file_ids:
                 return []

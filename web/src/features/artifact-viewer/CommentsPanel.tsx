@@ -280,7 +280,7 @@ function ReplyBox({ t, state, onDone }: { t: Thread; state: CommentsState; onDon
       />
       {send.error && (
         <Note tone="danger">
-          {send.error instanceof Error ? send.error.message : 'The reply couldn’t be posted.'}
+          {send.error instanceof Error ? humanError(send.error) : 'The reply couldn’t be posted.'}
         </Note>
       )}
       <div className="tw:flex tw:justify-end tw:gap-2">
@@ -549,7 +549,7 @@ export function CommentComposer({
       </FormGroup>
       {post.error && (
         <Note tone="danger">
-          {post.error instanceof Error ? post.error.message : 'The comment couldn’t be posted.'}
+          {post.error instanceof Error ? humanError(post.error) : 'The comment couldn’t be posted.'}
         </Note>
       )}
       {expanded && (

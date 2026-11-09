@@ -1,0 +1,2 @@
+### Added
+- Exporting an artifact as a ZIP now includes the images, video, audio and files its pages use, in an `assets` folder, and importing the ZIP restores them. The reading files point at them with relative paths, `--scope history` carries the files of every kept version and `--scope current` only those of the displayed ones, and an import over the artifact's asset limits is refused before anything is stored. Archives without assets are unchanged and still import. Behind the `artifact_knowledge_spaces` switch.

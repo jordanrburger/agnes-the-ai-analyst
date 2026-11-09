@@ -8,6 +8,7 @@ import { CHAT_SESSION_COLUMNS, chatSessionRowActions } from '../../features/admi
 import { SessionTail } from '../../features/admin-chat/SessionTail'
 import type { ChatSession } from '../../features/admin-chat/types'
 import { humanError } from '../../api/errorMessages'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 const QUERY_KEY = ['admin-chat-sessions'] as const
 const REFRESH_MS = 5000
@@ -22,7 +23,7 @@ function AdminChatRoute() {
   const queryClient = useQueryClient()
   const [killing, setKilling] = useState<ChatSession | null>(null)
   const [tailing, setTailing] = useState<ChatSession | null>(null)
-  const [term, setTerm] = useState('')
+  const { term, setTerm } = useUrlSearchTerm()
 
   const sessions = useQuery({
     queryKey: QUERY_KEY,

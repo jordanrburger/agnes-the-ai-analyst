@@ -157,7 +157,7 @@ export function DataSection({
     : null
   const d = data.data
   const accountsLink = isAdmin ? (
-    <AppLink href="/admin/users#sa-table" target="_blank" rel="noopener noreferrer">
+    <AppLink href="/admin/users#sa-table" external>
       {ctx.other_service_accounts > 0
         ? `${pluralize(ctx.other_service_accounts, 'other service account')} ${pluralWord(ctx.other_service_accounts, 'is', 'are')} not enabled. Enable one in Service accounts ↗`
         : 'Manage service accounts ↗'}
@@ -239,8 +239,7 @@ export function DataSection({
                   {isAdmin && account && (
                     <AppLink
                       href={`/admin/users/${encodeURIComponent(account.id)}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
+                      external
                     >
                       Open account ↗
                     </AppLink>

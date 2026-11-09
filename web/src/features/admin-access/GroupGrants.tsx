@@ -6,8 +6,10 @@ import {
   IndexBody,
   ResourceName,
   ResourcePicker,
+  TIER_HELP,
   TIER_LABEL,
   selectColumn,
+  useSectionSubheadingLevel,
   type Column,
   type GrantTier,
   type IndexGroup,
@@ -16,7 +18,14 @@ import {
 import { toast } from '../../patterns/toast'
 import type { AccessApi, AccessOverview, OverviewGroup } from './api'
 import { curatedDomainName, warnUnreachedCuration } from './curationWarning'
-import { loses, notRequirable, pickerKinds, unavailableFor, type GroupGrant } from './groups'
+import {
+  heldBy,
+  loses,
+  notRequirable,
+  pickerKinds,
+  unavailableFor,
+  type GroupGrant,
+} from './groups'
 import { groupName, isTiered, kindGlyph, resourceKey } from './model'
 import { pluralize } from '../../patterns/pluralize'
 
@@ -67,10 +76,11 @@ export function GrantTable({ items, mode, group, client, refresh }: GrantTablePr
   const [revoking, setRevoking] = useState<GroupGrant | null>(null)
   const [busy, setBusy] = useState(false)
   const name = groupName(group)
+  const subheadingLevel = useSectionSubheadingLevel()
 
   const tierColumn = selectColumn<GroupGrant, GrantTier>({
     id: 'tier',
-    header: 'Tier',
+    header: <abbr title={TIER_HELP}>How they get it</abbr>,
     options: TIERS,
     value: ({ holder }) => holder.tier,
     label: ({ row }) => `Tier of ${row.name} for ${name}`,
@@ -120,6 +130,7 @@ export function GrantTable({ items, mode, group, client, refresh }: GrantTablePr
         rows={items}
         rowKey={(item) => item.key}
         groups={mode === 'change' ? byKind(items) : undefined}
+        groupHeadingLevel={subheadingLevel}
         tableExtraClassName="data-table--stack"
         state={items.length === 0 ? 'empty' : 'ready'}
         messages={{ loading: 'Loading grants', empty: `${name} is granted nothing here yet.` }}
@@ -190,6 +201,7 @@ export function GrantPicker({
       source={`grant-${group.id}`}
       kinds={pickerKinds(overview, search)}
       unavailable={unavailableFor(overview, group)}
+      held={heldBy(overview, group)}
       empty="Nothing on this instance can be granted yet."
       footer={
         <ToggleGroup

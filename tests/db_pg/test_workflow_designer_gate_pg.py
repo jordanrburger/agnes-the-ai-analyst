@@ -256,6 +256,7 @@ def test_a_crash_respawn_is_refused_once_the_editor_lost_access(state_backend, s
     from unittest.mock import MagicMock
 
     from app.chat.artifact_companion import CompanionRefused
+    from app.chat.config import ChatConfig
     from app.chat.manager import ChatManager
     from app.chat.persistence import ChatRepository
     from app.chat.types import Surface
@@ -265,9 +266,7 @@ def test_a_crash_respawn_is_refused_once_the_editor_lost_access(state_backend, s
     session = repo.create_session(
         user_email="analyst@test.com", surface=Surface.WEB, profile="workflow-designer", profile_subject_id=wf
     )
-    manager = ChatManager.__new__(ChatManager)
-    manager._repo = repo
-    manager._workdir_mgr = MagicMock()
+    manager = ChatManager(provider=MagicMock(), workdir_mgr=MagicMock(), repo=repo, config=ChatConfig())
     manager._workdir_mgr.prepare_session_dir.return_value = "/tmp/designer"
     live = SimpleNamespace(chat_id=session.id, session_dir=None)
 

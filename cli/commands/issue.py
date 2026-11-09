@@ -284,7 +284,7 @@ def show_issue(
         # `author_display_name` first — a synced comment has no local
         # identity, so the other two are None and this printed "None".
         _who = c.get("author_display_name") or c.get("author_email") or c.get("author_id") or "—"
-        typer.echo(f"[{c.get('author_kind')}] {_who} {c.get('created_at')}")
+        typer.echo(f"[{c.get('author_team') or c.get('author_kind')}] {_who} {c.get('created_at')}")
         typer.echo(f"  {c.get('body')}")
 
 

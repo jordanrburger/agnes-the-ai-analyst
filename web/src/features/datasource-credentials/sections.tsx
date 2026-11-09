@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Alert, Badge } from '@keboola/design'
 import type { DangerAction, FormSection, SecretState } from '../../patterns/FormPage'
 import {
@@ -97,7 +98,7 @@ function GwsIntro({ brand }: { brand: string }) {
         <code>agnes init</code> writes them into the analyst&apos;s workspace, and each analyst then
         signs in to their own Drive, Gmail and Calendar. Nothing here is extracted onto this
         instance, so the connector produces no tables in{' '}
-        <a href="/admin/data-sources">Data sources</a>.
+        <AppLink href="/admin/data-sources">Data sources</AppLink>.
       </p>
       <p>
         This is <b>not</b> Workspace sign-in. Sign-in uses a separate OAuth client, set by the{' '}
@@ -114,13 +115,9 @@ function GwsIntro({ brand }: { brand: string }) {
           <li>
             <strong>Pick or create a GCP project</strong>
             <br />
-            <a
-              href="https://console.cloud.google.com/projectselector2/home"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
+            <AppLink href="https://console.cloud.google.com/projectselector2/home" external>
               Open GCP project selector →
-            </a>
+            </AppLink>
           </li>
           <li>
             <strong>Configure the OAuth consent screen</strong>
@@ -128,37 +125,28 @@ function GwsIntro({ brand }: { brand: string }) {
             User type: <em>Internal</em>. App name: <em>{brand}</em>. Support email: your admin
             email.
             <br />
-            <a
-              href="https://console.cloud.google.com/apis/credentials/consent"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
+            <AppLink href="https://console.cloud.google.com/apis/credentials/consent" external>
               Open OAuth consent screen →
-            </a>
+            </AppLink>
           </li>
           <li>
             <strong>Enable the required APIs</strong> (one click):
             <br />
-            <a
+            <AppLink
               href="https://console.cloud.google.com/apis/enableflow?apiid=drive.googleapis.com,gmail.googleapis.com,calendar-json.googleapis.com,chat.googleapis.com"
-              target="_blank"
-              rel="noopener noreferrer"
+              external
             >
               Enable Drive, Gmail, Calendar, Chat APIs →
-            </a>
+            </AppLink>
           </li>
           <li>
             <strong>Create an OAuth client</strong>
             <br />
             Type: <em>Desktop app</em>. Name: <em>{brand}</em>.
             <br />
-            <a
-              href="https://console.cloud.google.com/apis/credentials/oauthclient"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
+            <AppLink href="https://console.cloud.google.com/apis/credentials/oauthclient" external>
               Open Credentials → Create OAuth client →
-            </a>
+            </AppLink>
           </li>
           <li>
             <strong>Copy the credentials</strong>
@@ -278,8 +266,9 @@ export function bigQuerySection(status: SecretsStatus, deps: SectionDeps): FormS
         label: 'Project / billing / location',
         value: (
           <>
-            Read-only — configure via <a href="/admin/server-config">Instance settings</a>{' '}
-            (data_source → bigquery).
+            Read-only — configure via{' '}
+            <AppLink href="/admin/server-config">Instance settings</AppLink> (data_source →
+            bigquery).
           </>
         ),
       },

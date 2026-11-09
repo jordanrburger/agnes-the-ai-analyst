@@ -62,11 +62,11 @@ def _should_audit_access(user_id: str, slug: str) -> bool:
 def _user_from_session_cookie(scope) -> "str | None":
     """The ``sub`` claim of a valid ``access_token`` session cookie, or
     ``None`` — no DB lookup, see module docstring."""
-    from starlette.requests import Request
+    from starlette.requests import HTTPConnection
 
     from app.auth.jwt import verify_token
 
-    token = Request(scope).cookies.get("access_token")
+    token = HTTPConnection(scope).cookies.get("access_token")
     if not token:
         return None
     payload = verify_token(token)

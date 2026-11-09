@@ -36,6 +36,10 @@ class SpaceItem(BaseModel):
     position: int | None = None
     group_label: str | None = None
     url: str | None = None
+    can_edit: bool = Field(
+        default=False,
+        description="True when the viewer may open this artifact in the web editor: Editor level, editor switched on, not frozen.",
+    )
 
 
 class SpaceItems(BaseModel):

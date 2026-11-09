@@ -1,0 +1,9 @@
+== project: agnes
+== ref:    claude/rnd-main-port
+== commit: 0e9b8c5dc2 Fail the export-timeout test instead of hanging when the bound is missing
+== box:    64 CPUs, 223 GB RAM
+== args:   tests/ connectors/ --lane smoke --broad-local
+== log:    /home/keboola-user/agnes-petr/agnes-runs/20261105-174557-claude_rnd-main-port.log
+== workers: 32 on CPUs 0-31
+== pytest exit code: 0 after 58s
+867 passed, 3 skipped, 33 warnings in 57.53s

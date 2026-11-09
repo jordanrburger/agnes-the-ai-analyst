@@ -17,14 +17,12 @@ from app.instance_config import (
     logo_markup_element,
 )
 from app.library_page import data_apps_nav_enabled
-from app.switches import switch_value
-from app.web.admin_nav import ADMIN_NAV_DOCS, ADMIN_NAV_HOME, ADMIN_NAV_SECTIONS, visible_sections
+from app.web.admin_nav import ADMIN_NAV_DOCS, ADMIN_NAV_HOME, ADMIN_NAV_SECTIONS
 from app.web.chrome_state import (
     admin_nav_attention,
     admin_nav_attention_hints,
     admin_nav_holder_entries,
-    admin_nav_rights,
-    admin_nav_user,
+    admin_nav_visible_sections,
     admin_setup_rail,
     journey_rail,
 )
@@ -45,15 +43,12 @@ CAPABILITIES: tuple[str, ...] = (
     "can_news",
     "named_browse_destinations",
     "rail_library_bands",
+    "knowledge_enabled",
     "can_workflows",
     "can_agent_conversations",
     "can_agent_topics",
     "can_chat_channels",
 )
-
-
-def client_navigation_enabled() -> bool:
-    return bool(switch_value("spa_client_navigation"))
 
 
 _IMG_SOURCE = re.compile(r"""\bsrc\s*=\s*["'](data:image/[^"']*)["']""", re.IGNORECASE)
@@ -95,12 +90,9 @@ def _section(section: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _admin_model(ctx: Mapping[str, Any], *, attention: bool) -> dict[str, Any]:
-    rights = admin_nav_rights(admin_nav_user(ctx))
     return {
         "home": {"label": ADMIN_NAV_HOME["label"], "href": ADMIN_NAV_HOME["href"]},
-        "sections": [
-            _section(s) for s in visible_sections(lambda flag: rights[flag] if flag in rights else bool(ctx.get(flag)))
-        ],
+        "sections": [_section(s) for s in admin_nav_visible_sections(ctx)],
         "docs": [{"label": d["label"], "href": d["href"]} for d in ADMIN_NAV_DOCS],
         "attention": admin_nav_attention(ctx) if attention else {},
         "hints": admin_nav_attention_hints(ctx) if attention else {},

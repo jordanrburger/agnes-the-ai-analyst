@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any, Literal, TypedDict
 from urllib.parse import quote, urlencode
 
+from src.artifacts import page_tree
 from src.artifacts.errors import ArtifactError, InvalidContent, NotFound
 
 MAX_MAP_NODES = 400
@@ -338,7 +339,9 @@ class _Snapshot:
         if len(self.nodes) >= MAX_MAP_NODES:
             self.partial = True
             return []
-        page_rows, page_more = self.pages.navigation_pages(artifact["id"], limit=limit, offset=offset)
+        page_rows, page_more = self.pages.navigation_pages(
+            artifact["id"], limit=limit, offset=offset, tree=page_tree.enabled()
+        )
         clipped = False
         for page in page_rows:
             if len(self.nodes) >= MAX_MAP_NODES:
@@ -378,6 +381,19 @@ class _Snapshot:
     def build(self) -> dict:
         focus = self._validate_path(self.focus_path)
         current = self._validate_path(self.current_path)
+        from src.artifacts.pages import resolve_page
+
+        if self.current_page_id is not None:
+            try:
+                ref = resolve_page(current[-1]["id"], self.current_page_id, repo=self.pages)
+            except NotFound:
+                ref = None
+            if ref is not None and ref.is_home:
+                self.current_page_id = None
+                self.current_id = occurrence_id(self.current_path, None)
+            elif ref is not None:
+                self.current_page_id = ref.canonical_id
+                self.current_id = occurrence_id(self.current_path, self.current_page_id)
         root = focus[0]
         space = self._space(root)
         if space is None:

@@ -130,13 +130,18 @@ class Spaces:
             raise InvalidState("remove the space's members before disabling it") from exc
 
     def _visible(self, user: Any, rows: list[dict], id_key: str) -> tuple[list[dict], bool]:
-        from app.artifacts.access import effective_level
+        from app.artifacts.access import at_least, effective_level
+        from app.auth.session_principal import PRINCIPAL_TYPES
+        from app.switches import switch_value
 
+        editor_on = bool(switch_value("artifact_web_editor")) and not isinstance(user, PRINCIPAL_TYPES)
+        final_frozen = not switch_value("artifact_settings_redesign")
         visible = []
         partial = False
         for row in rows:
             artifact = self.artifacts.get(row[id_key])
-            if artifact is None or artifact.get("status") == "trashed" or effective_level(user, artifact) is None:
+            level = effective_level(user, artifact) if artifact is not None else None
+            if artifact is None or artifact.get("status") == "trashed" or level is None:
                 partial = True
                 continue
             visible.append(
@@ -146,6 +151,9 @@ class Spaces:
                     "share_id": artifact["share_id"],
                     "status": artifact["status"],
                     "position": row["position"],
+                    "can_edit": editor_on
+                    and at_least(level, "manage")
+                    and not (artifact["status"] == "final" and final_frozen),
                 }
             )
         if reader_enabled():

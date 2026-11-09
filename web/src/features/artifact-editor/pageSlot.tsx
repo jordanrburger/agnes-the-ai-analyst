@@ -90,6 +90,7 @@ export function PageButton({
         <Popover.Trigger asChild>
           <IconButton
             label="Page settings"
+            disabledReason={context.readiness === 'locked' ? 'This page is read-only.' : undefined}
             variant="invisible"
             size="icon-sm"
             {...focus.triggerProps}

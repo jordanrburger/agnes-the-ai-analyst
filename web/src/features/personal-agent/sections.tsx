@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Button } from '@keboola/design'
 import type { ReactNode } from 'react'
 import {
@@ -225,7 +226,11 @@ function wakesBody(status: AgentStatus) {
 function itemFacts(digest: Digest): Fact[] {
   return digest.items.map((item) => ({
     label: item.artifact_title ?? item.artifact_id,
-    value: item.artifact_url ? <a href={item.artifact_url}>{item.summary}</a> : item.summary,
+    value: item.artifact_url ? (
+      <AppLink href={item.artifact_url}>{item.summary}</AppLink>
+    ) : (
+      item.summary
+    ),
     key: item.id,
   }))
 }

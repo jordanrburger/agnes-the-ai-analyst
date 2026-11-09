@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Button } from '@keboola/design'
 import { useState } from 'react'
 import { ConfirmAction } from '../../patterns'
@@ -62,9 +63,9 @@ export function SourceCredentialSignIn({
         )}
         <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
           <Button asChild variant={credential.connected ? 'secondary' : 'primary'}>
-            <a href={sourceConnectHref(credential.connection)}>
+            <AppLink href={sourceConnectHref(credential.connection)}>
               {credential.stored ? 'Reconnect' : 'Connect Google account'}
-            </a>
+            </AppLink>
           </Button>
           {credential.stored && (
             <Button

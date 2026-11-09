@@ -1,4 +1,5 @@
 import json
+import re
 import shutil
 import tomllib
 
@@ -190,7 +191,7 @@ def test_each_workspace_keeps_its_own_upload_log(request, second_ws, seeder, rem
 
 
 @pytest.mark.scenario("12.5")
-def test_a_moved_workspace_keeps_its_connections_and_uploads(request, onboarded, seeder, remote_config, evidence):
+def test_a_moved_workspace_is_refused_until_bound_again(request, onboarded, seeder, remote_config, evidence):
     driver, ws = onboarded
     moved = ws.parent / "moved-ws"
     shutil.move(str(ws), str(moved))
@@ -198,6 +199,11 @@ def test_a_moved_workspace_keeps_its_connections_and_uploads(request, onboarded,
     driver.trust(moved)
     clean_uploads_after(request, seeder.client("analyst_a"), moved)
 
+    refused = driver.agnes("update", "--json", cwd=moved, timeout=300)
+    hint = re.search(r"run agnes (--profile \S+ init --force --server-url \S+)", refused.stderr)
+    assert hint, f"the refusal must name the command that binds the workspace again: {_tail(refused)}"
+    bound = driver.agnes(*hint.group(1).split(), cwd=moved, timeout=600)
+    onboarded_again = driver.onboard(moved)
     report, last = update_json(driver, moved)
     run = driver.exec("hello from the moved workspace", cwd=moved, steps=[])
     uploaded = run.thread_id and wait_for(
@@ -205,8 +211,11 @@ def test_a_moved_workspace_keeps_its_connections_and_uploads(request, onboarded,
         remote_config.upload_poll_s,
         remote_config.poll_interval_s,
     )
-    evidence(steps=(report or {}).get("steps"), thread=run.thread_id, uploaded=bool(uploaded))
+    evidence(refused=_tail(refused), steps=(report or {}).get("steps"), thread=run.thread_id, uploaded=bool(uploaded))
+    assert refused.returncode != 0, "a moved workspace must be refused until it is bound again"
+    assert bound.returncode == 0, _tail(bound)
+    assert onboarded_again.returncode == 0, _tail(onboarded_again)
     assert report is not None and last.returncode == 0, _tail(last)
     assert not _errors(report), _errors(report)
     assert run.returncode == 0 and run.thread_id, _tail(run)
-    assert uploaded, "a session in the moved workspace must still upload"
+    assert uploaded, "a session in the bound-again workspace must upload"

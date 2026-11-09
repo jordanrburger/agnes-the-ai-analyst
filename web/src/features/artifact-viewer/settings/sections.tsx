@@ -73,8 +73,7 @@ export function ReachSection({
               account ? (
                 <AppLink
                   href={`/admin/users/${encodeURIComponent(account.account_id!)}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                  external
                 >
                   {r.data.text}
                 </AppLink>

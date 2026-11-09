@@ -1,6 +1,8 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
+import { Button } from '@keboola/design'
+import { useState } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
-import { ConnectionCard } from './ConnectionCard'
+import { ConnectionCard, type ConnectionCardProps } from './ConnectionCard'
 
 const meta = {
   title: 'Patterns/ConnectionCard',
@@ -46,6 +48,31 @@ export const Connected: Story = {
     await userEvent.click(canvas.getByRole('button', { name: 'Manage' }))
     await userEvent.click(canvas.getByRole('button', { name: 'Test connection' }))
     await expect(await canvas.findByText(/Agnes reached Keboola/)).toBeInTheDocument()
+  },
+}
+
+function ChangedLater(args: ConnectionCardProps) {
+  const [outdated, setOutdated] = useState(false)
+  return (
+    <>
+      <ConnectionCard {...args} outdated={outdated} />
+      <Button type="button" variant="secondary" size="small" onClick={() => setOutdated(true)}>
+        Replace the token from the CLI
+      </Button>
+    </>
+  )
+}
+
+export const ChangedElsewhere: Story = {
+  args: Connected.args,
+  render: (args) => <ChangedLater {...args} />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await userEvent.click(canvas.getByRole('button', { name: 'Manage' }))
+    await userEvent.click(canvas.getByRole('button', { name: 'Test connection' }))
+    await expect(await canvas.findByText('Working')).toBeInTheDocument()
+    await userEvent.click(canvas.getByRole('button', { name: 'Replace the token from the CLI' }))
+    await expect(canvas.getByText('Key stored')).toBeInTheDocument()
   },
 }
 

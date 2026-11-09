@@ -58,13 +58,15 @@ describe('routePattern', () => {
       { path: '/settings/profile', spa: true },
       { path: '/settings/notifications', spa: true },
       { path: '/me/personal-agent', spa: true },
+      { path: '/login', spa: true, chrome: 'bare' as const },
     ]
     const from = '/settings/profile'
     expect(leavesShell(routes, from, '/settings/notifications', false)).toBe(false)
     expect(leavesShell(routes, from, '/settings/notifications#phone', false)).toBe(false)
     expect(leavesShell(routes, from, '/me/artifact-watches', false)).toBe(true)
-    expect(leavesShell(routes, from, '/me/personal-agent', false)).toBe(true)
-    expect(leavesShell(routes, from, '/me/personal-agent', true)).toBe(false)
+    expect(leavesShell(routes, from, '/me/personal-agent', false)).toBe(false)
+    expect(leavesShell(routes, from, '/login', false)).toBe(true)
+    expect(leavesShell(routes, from, '/login', true)).toBe(false)
     expect(leavesShell(routes, from, 'https://example.com/docs', false)).toBe(true)
   })
   it('loads the page when a link crosses between a full-screen page and a regular one', () => {

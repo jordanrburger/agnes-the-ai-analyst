@@ -371,7 +371,7 @@ export function NotificationsSection({
         <SettingGroup title="Send to a URL">
           <WebhookForm
             busy={add.isPending}
-            error={add.error instanceof Error ? add.error.message : null}
+            error={add.error instanceof Error ? humanError(add.error) : null}
             onTestUrl={(url, header) => client.testWebhookUrl(id, url, header)}
             onAdd={(body, reset) => add.mutate({ body, reset })}
           />
@@ -463,7 +463,7 @@ export function TransferSection({ api, id }: { api: ApiClient; id: string }) {
           confirmLabel="Transfer"
           busy={transfer.isPending}
           tone="danger"
-          error={transfer.error instanceof Error ? transfer.error.message : undefined}
+          error={transfer.error instanceof Error ? humanError(transfer.error) : undefined}
           onCancel={() => setConfirming(false)}
           onConfirm={() => transfer.mutate()}
         />

@@ -458,7 +458,10 @@ class UsersPgRepository:
             )
 
     def delete(self, user_id: str) -> None:
+        from src.repositories.copilot_background_runs_pg import scrub_bindings_on
+
         with self._engine.begin() as conn:
+            scrub_bindings_on(conn, actor_id=user_id)
             conn.execute(
                 sa.text("DELETE FROM user_group_members WHERE user_id = :user_id"),
                 {"user_id": user_id},
@@ -475,6 +478,13 @@ class UsersPgRepository:
                     "UPDATE voice_calls SET caller_user_id = NULL, caller_number = NULL WHERE caller_user_id = :user_id"
                 ),
                 {"user_id": user_id},
+            )
+            conn.execute(
+                sa.text(
+                    "UPDATE personal_access_tokens SET revoked_at = :now "
+                    "WHERE user_id = :user_id AND revoked_at IS NULL"
+                ),
+                {"now": datetime.now(timezone.utc), "user_id": user_id},
             )
             conn.execute(
                 sa.text("DELETE FROM users WHERE id = :user_id"),

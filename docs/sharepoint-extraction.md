@@ -959,8 +959,7 @@ Facts extraction normally runs as the tail of a crawl (`corpus-extraction`),
 so a document only gets a model call once it has been crawled and ingested
 in the SAME run. To (re)build the graph over a corpus that is already
 indexed — after turning `extraction.facts.enabled` on for the first time
-over an existing connection, or after a prompt/ontology change — trigger it
-on its own, with its own wall-clock budget
+over an existing connection — trigger it on its own, with its own wall-clock budget
 (`extraction.facts.run_timeout_s`, independent of the crawl's own
 `extraction.timeout_s`): source card → **Run a facts pass** (next to
 **Run extraction now**; disabled, with the reason, while either switch is
@@ -971,6 +970,72 @@ overrides the budget for that one run). The pass is incremental — indexed
 documents without up-to-date facts — so it is safe to repeat, and it runs
 alongside a crawl; while one is queued or running the card's Run row says
 so and the button is locked.
+
+**A re-read is explicit.** A pass reads a document that is new, or whose content
+or document date changed. A changed ontology, prompt (admin override or shipped
+default) or model reaches those documents only; the ledger's `model` and
+`prompt_fingerprint` are compared only in a run an admin starts. Existing
+ledgers need no migration: the fingerprint's inputs did not change, and a normal
+pass does not compare them.
+
+| Change | Documents already read |
+|---|---|
+| Attribute added or removed | Stay. New and changed documents get it. |
+| Description or rule line reworded, prompt edited | Stay. Offered as a re-read, because it could shift what is extracted. |
+| New Entity Type or Relationship Type | Stay, and were not read for the new type. Offered as a re-read, with the count and cost. |
+| Type removed | Stay. Re-reading adds nothing; new documents stop producing it, and its existing Claims remain. |
+| Model changed, or the default moved at an upgrade | Stay. New and changed documents use the new model. |
+| Default prompt changed in a release | Stay. A better default reaches them only through a re-read. |
+
+The source card and `GET …/extraction/status` show the standing count
+(`facts_older_version_documents`). Edit responses carry it too: `reread_notice`
+on `POST /api/admin/semantic-models`, `POST /api/admin/ontology/drafts/{id}/save`
+and `PUT /api/admin/prompts/facts-extraction`, and `warnings` on `POST
+/api/admin/server-config` when the resolved model changes. To re-read,
+`agnes admin sharepoint facts-extract <id> --reread`: the API answers `409
+facts_reread_confirmation_required` with `documents`, `estimated_cost_usd` and
+`cost_basis`, and starts only when the same count comes back as
+`confirm_documents`. It needs `extraction.facts.enabled`.
+
+**A trial on named documents needs no switch.** `--doc-id` runs with
+`extraction.facts.enabled` off, turns on no chaining, runs as one job, and reads
+only named documents inside the connection's collections and scope. It compares
+the model and fingerprint, so a prompt test reads the document. `graph.enabled`
+is still required. A confirmed re-read and a trial each write
+`sharepoint_facts.extraction_triggered` with `mode`, `documents`,
+`estimated_cost_usd` and `cost_basis`.
+
+**Every route into extraction has the same two limits**, checked in
+`run_facts_extraction`: the scheduled sweep, webhook crawls, manual runs,
+retry-empty, a sharded crawl's parent, streamed passes and folder reindexes.
+
+- `extraction.facts.max_documents_per_pass` (default 1000, 0 = off, read on
+  every pass) limits one pass. Past it the pass stops with `interrupted_reason:
+  document_limit` and `documents_left`, and does not continue. A pass that timed
+  out continues with what is left of its limit; a fan-out splits the limit
+  across its partitions and does not continue while a limit is set. A confirmed
+  re-read uses its confirmed count instead and runs as one job, which continues
+  after a timeout until that count is used up, so every confirmed document gets
+  read. It reads more slowly than a fan-out. A re-read or a trial refuses with
+  `409 facts_extraction_already_running` while any pass for the connection is
+  queued or running, because a whole-ledger save would overwrite a partition's
+  progress. A batch pass that used up its limit and timed out continues only to
+  collect what it submitted. A corpus trigger that arrives during a trial or
+  re-read dedupes onto it and reads nothing new, and status says so
+  (`facts_pass_skipped`) until the next corpus pass starts. Nothing is recorded
+  while `extraction.facts.enabled` is off, because no corpus pass could run.
+- The `extraction_facts_spend_cap` switch and
+  `extraction.facts.daily_spend_cap_usd` cap one UTC day across the instance.
+  The figure is `llm_calls` for workload `extraction`, purposes
+  `facts_extraction`, `facts_retry` and `facts_batch`, checked at most every 5
+  seconds. At the cap in-flight calls finish, the pass completes with
+  `interrupted_reason: spend_cap`, manual triggers answer `409
+  facts_spend_cap_reached` and streamed enqueues skip; nothing restarts by
+  itself. If the ledger cannot be read, or the amount is not a usable number, the pass stops with
+  `spend_cap_unreadable`. On with no amount caps nothing, and
+  `facts_spend_cap.status` says `no_cap_set`. It can overshoot by the calls in
+  flight, and batch results count only once collected, so the document limit is
+  what bounds a batch pass.
 
 **A pass continues itself until the ledger is done.** A single pass over a
 large backlog can exceed `run_timeout_s` — it stops between documents
@@ -989,7 +1054,48 @@ are still pending and whether a pass is currently chasing them ("N pending
 · continuing" vs. "N pending · not running") — the second phrase is the
 one that means an operator should intervene.
 
+### Long tables in parts
+
+One call per document caps a document's facts at what fits in one reply
+(16,000 output tokens). A price list of a few hundred rows needs more than
+that, so the reply is cut off or the model stops early, and most rows
+produce no facts. The `extraction_facts_table_parts` switch (off by
+default) reads such a table in parts:
+
+- A markdown table with more than `extraction.facts.table_part_rows` rows
+  (default 50), or more than `extraction.facts.table_part_chars` characters
+  of rows (default 10000), is cut into table parts, each a run of rows. Text before the table
+  goes with the first table part and text after it with the last.
+- Every table part after the first starts with the document's opening text (what
+  comes before its first table, up to 1,500 characters) and then the table's
+  header row and separator, all copied from the document, so each call knows
+  whose table it is and what the columns are. The metadata row says which part
+  it is (`"part": "2 of 5"`). The system prompt is the same block for every call,
+  so the prompt cache can serve it; on Haiku 5.5 each part read about 1,800
+  system-prompt tokens from the cache.
+- Each part is checked against the whole document's text, so a quote of a
+  row or of the header passes the verbatim gate in any part.
+- The facts of all parts are merged under the one document. A node that
+  several parts name comes back once, by its id, with the evidence of every
+  part; an edge is merged the same way by its endpoints and type.
+- Each part has its own response-cache entry and its own corrective retry. A
+  reply cut off at the output limit is counted per part
+  (`facts_replies_truncated`).
+- The document is done only when every part's call succeeded. A part that
+  fails fails the document (sync transport, where the parts that did answer
+  stay in the response cache for the next pass) or sends the whole document
+  back for another batch attempt (batch transport).
+
+- The run report counts `docs_in_parts` and `document_parts`; the usage and
+  cost cover every part, and `documents` still counts the document once.
+  Each part's `llm_calls` row carries the document's id.
+
+Both keys are read on every pass. A table split by ingest's chunk windows is
+still found, because the split works on lines. A document whose one table
+yields more than 5,000 claims is still refused by the ingest claim cap.
+
 ### Parallel passes (TCRD-296 gap #67)
+
 
 A facts pass used to take ONE advisory lock per CONNECTION — fine for
 several small connections, but a live incident merged seven parallel
@@ -1295,14 +1401,19 @@ feeding a collection it would prune.
 A prune does not always clear every claim from excluded files. Byte-identical
 copies in one collection share a document id, and their claims all sit on one
 copy: indexed first, then the lowest file id. When that copy is excluded and
-another copy is not, its claims are the kept copy's only evidence. Deleting them
+another copy is not, and that copy is indexed or already extracted, its claims are the kept copy's only evidence. Deleting them
 would lose that evidence for good: the kept copy's ledger entry stays `done`,
 later passes skip it, and `reset-no-claims` does not pick it up. So the prune
 leaves such a file in place on purpose and reports it as `files_kept_for_copy`
-and `claims_kept_for_copy`, in a dry run and on the final call. These facts can
+and `claims_kept_for_copy`, in a dry run and on the final call. Both read the
+facts ledger. The real run imports a connection's legacy ledger file into
+Postgres first; a dry run reads that file without importing it, so it writes
+nothing and the two count the same. These facts can
 keep citing the excluded path, and a re-extraction of the kept copy after a model
 or prompt change lands on the excluded file again. Once every copy is excluded,
-or the kept copy is gone, the next prune removes the claims.
+or the kept copy is gone or was never extracted and is not indexed, the next
+prune removes the claims, because such a copy will be extracted on its own once
+it is indexed.
 
 **Rehearsing a prune.** `scripts/ops/facts_prune_rehearsal.py` runs the same
 selection, delete and sweep code against a scratch database restored from a
@@ -1320,6 +1431,9 @@ patterns; with differing lists, it counts more than the real prune would.
 
 Its counts include `files_kept_for_copy` and `claims_kept_for_copy`. It refuses
 when `corpus_file_sources` has no rows, because the selection depends on it.
+Restore `sharepoint_connection_state` too: without the facts ledger in it, a copy
+that is being re-indexed does not count as kept, and the rehearsal counts more
+claims to delete than the real prune.
 
 Restore the whole schema first, then the data of the tables below. A plain
 `pg_dump -t` leaves out the trigger functions, so the `claims` triggers would
@@ -1328,7 +1442,7 @@ not restore and the delete would look faster than it is:
 ```bash
 pg_dump --schema-only --no-owner --no-privileges "$SOURCE_DSN" | psql "$SCRATCH_DSN"
 pg_dump --data-only --disable-triggers \
-  -t corpus_files -t corpus_file_sources -t sp_file_bindings -t claims -t nodes -t edges \
+  -t corpus_files -t corpus_file_sources -t sharepoint_connection_state -t sp_file_bindings -t claims -t nodes -t edges \
   -t node_aliases -t node_alias_sources -t node_alias_file_sources \
   -t node_collection_membership -t edge_collection_membership \
   -t node_collection_type_counts -t graph_collection_stats \

@@ -345,3 +345,23 @@ def test_update_raises_on_slug_collision(repo):
     second = repo.create(name="Second", slug="free", description=None, created_by="u")
     with pytest.raises(Exception):
         repo.update(second, slug="taken")
+
+
+def test_anchor_collections_stay_hidden_on_both_backends(repo):
+    visible = repo.create(name="Visible", slug="visible", description=None, created_by="u1")
+    hidden = repo.create(name="Hidden", slug="hidden", description=None, created_by="u1")
+    assert repo.update(hidden, slug="hidden-renamed")
+    if hasattr(repo, "conn"):
+        repo.conn.execute("UPDATE file_corpora SET id = 'anchor_artifact' WHERE id = ?", [hidden])
+    else:
+        import sqlalchemy as sa
+
+        with repo._engine.begin() as conn:
+            conn.execute(sa.text("UPDATE file_corpora SET id = 'anchor_artifact' WHERE id = :id"), {"id": hidden})
+    assert [row["id"] for row in repo.list()] == [visible]
+    assert [row["id"] for row in repo.list_all()] == [visible]
+    assert repo.get("anchor_artifact") is None
+    assert repo.get("anchor_artifact", include_deleted=True) is None
+    assert repo.get_by_slug("hidden-renamed") is None
+    assert repo.slugs_for_ids([visible, "anchor_artifact"]) == {visible: "visible"}
+

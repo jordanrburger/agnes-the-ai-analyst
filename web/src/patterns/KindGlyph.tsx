@@ -20,8 +20,13 @@ export type KindGlyphName =
   | 'page'
   | 'collection'
   | 'metric'
+  | 'metrics'
+  | 'certified'
   | 'flag'
   | 'bulb'
+  | 'question'
+  | 'chat'
+  | 'wallet'
   | 'fallback'
 
 export interface KindGlyphProps {
@@ -108,10 +113,14 @@ const SET: Partial<Record<KindGlyphName, AgnesIconName>> = {
   recipe: 'recipe',
   skill: 'skill',
   table: 'table',
+  metrics: 'metrics',
+  certified: 'certified',
   connection: 'connection',
   app: 'app',
   collection: 'folder',
   folder: 'folder',
+  chat: 'chat',
+  wallet: 'wallet',
 }
 
 function AgentTemplateShape({ size }: ShapeProps) {
@@ -154,11 +163,21 @@ function PageShape({ size }: ShapeProps) {
   )
 }
 
+function QuestionShape({ size }: ShapeProps) {
+  return (
+    <Stroked size={size}>
+      <circle cx={12} cy={12} r={9} />
+      <path d="M9.6 9.4a2.5 2.5 0 1 1 3.6 2.2c-.7.4-1.2 1-1.2 1.8M12 16.6h.01" />
+    </Stroked>
+  )
+}
+
 const OWN: Partial<Record<KindGlyphName, (props: ShapeProps) => ReactElement>> = {
   page: PageShape,
   metric: MetricShape,
   flag: FlagShape,
   bulb: BulbShape,
+  question: QuestionShape,
   fallback: FallbackShape,
   agent_template: AgentTemplateShape,
   definitions: DefinitionsShape,

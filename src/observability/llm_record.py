@@ -133,6 +133,7 @@ class LlmCallRecord:
     stream_complete: bool | None
     response_truncated: bool | None = None
     error_reason: str | None = None
+    route_hop: str | None = None
 
     def to_row(self) -> dict[str, Any]:
         """The ledger row — column names are the field names, one to one."""
@@ -148,6 +149,7 @@ class LlmCallRecord:
             agent_id=self.agent_id,
             job_id=self.job_id,
             subject_id=self.subject_id,
+            route_hop=self.route_hop,
         )
 
     def span_attributes(self) -> dict[str, Any]:
@@ -178,6 +180,7 @@ def build_record(
     created_at: datetime | None = None,
     external_rates: bool = False,
     error_reason: str | None = None,
+    call_id: str | None = None,
 ) -> LlmCallRecord:
     """Build (and price) the record for one call.
 
@@ -194,7 +197,7 @@ def build_record(
     priced_model = model_response or model_requested
     cost = round(call_cost_usd(model=priced_model, batch=batch, external_rates=external_rates, **tokens), 6)
     return LlmCallRecord(
-        id=str(uuid4()),
+        id=call_id or str(uuid4()),
         created_at=created_at or datetime.now(UTC),
         kind=kind,
         workload=context.workload,
@@ -234,6 +237,7 @@ def build_record(
         stream_complete=stream_complete,
         response_truncated=response_truncated,
         error_reason=error_reason or ("other" if status == "error" else None),
+        route_hop=context.route_hop,
         **tokens,
     )
 
