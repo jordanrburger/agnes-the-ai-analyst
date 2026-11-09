@@ -207,8 +207,6 @@ def referenced_row_ids(sql: str, rows: Sequence[dict], default_catalog: str) -> 
         tree = sqlglot.parse_one(sql, dialect="databricks")
     except Exception:
         return None
-    if tree is None:
-        return None
     tables = physical_table_references(tree)
     if tables is None:
         return None
@@ -340,7 +338,7 @@ def _gate_table_references(
             ),
             "hint": "Simplify the statement, or register the tables it needs and reference them by name.",
         }
-    tables = physical_table_references(tree) if tree is not None else None
+    tables = physical_table_references(tree)
     if tables is None:
         return {
             "reason": "databricks_sql_unparseable",
@@ -469,11 +467,6 @@ def rewrite_to_native(sql: str, name_lookups: Sequence[Tuple[str, str, str, str]
     here. That is the point of the remote path: no transpilation, no DuckDB
     semantics leaking in, so a query an analyst tested in the Databricks UI
     behaves identically through Agnes.
-
-    Textual by design, and correct for an analyst statement *because* the
-    policy path excludes the policied name before calling this. A policy BODY
-    cannot make that exclusion and must use
-    :func:`rewrite_table_references_to_native` instead — see its docstring.
     """
     name_to_target = {
         name.lower(): quote_dbx_path(catalog, schema, table) for name, catalog, schema, table in name_lookups
@@ -587,6 +580,8 @@ def physical_table_references(tree: Any) -> list[Any] | None:
     from sqlglot import exp
     from sqlglot.optimizer.scope import traverse_scope
 
+    if tree is None:
+        return None
     try:
         scopes = traverse_scope(tree)
     except Exception:  # noqa: BLE001

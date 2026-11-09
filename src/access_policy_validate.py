@@ -770,7 +770,9 @@ def _databricks_unreadable_mapping_tables(registry_rows: Iterable[Mapping[str, A
             by_name.setdefault(str(mapping["name"]).lower(), []).append(mapping)
     unreadable: dict[str, str] = {}
     for key, rows in by_name.items():
-        readable = [m for m in rows if _is_remote_databricks(m) and m.get("bucket") and m.get("source_table")]
+        readable = [
+            m for m in rows if remote_policy_engine(m) == "databricks" and m.get("bucket") and m.get("source_table")
+        ]
         if len(readable) == 1:
             continue
         reason = (
@@ -856,10 +858,6 @@ def reject_unreadable_mapping_tables(
         )
 
 
-def _is_remote_databricks(row: Mapping[str, Any]) -> bool:
-    return row.get("source_type") == "databricks" and (row.get("query_mode") or "") == "remote"
-
-
 def rewritten_mapping_names(row: Mapping[str, Any], registry_rows: Iterable[Mapping[str, Any]]) -> frozenset[str]:
     engine = remote_policy_engine(row)
     if engine is None:
@@ -876,7 +874,7 @@ def _reject_unreadable_mapping_tables(
     view_name: str | None,
     unreadable: Mapping[str, str],
     rewritten: frozenset[str],
-    refuse_qualified: bool = False,
+    refuse_qualified: bool,
 ) -> None:
     own_names = {table_name.lower()} | ({view_name.lower()} if view_name else set())
     cte_names = {c.alias_or_name.lower() for c in statement.find_all(exp.CTE) if c.alias_or_name}

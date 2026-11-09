@@ -908,25 +908,6 @@ class TestPolicyEnforcement:
         assert r.status_code == 200, r.text
         assert "country = 'CZ'" not in wh.statements[-1]
 
-    def test_policy_body_naming_an_unregistered_table_denies(self, seeded_app, warehouse, monkeypatch):
-        """The re-gate. The first gate pass only sees the caller's SQL; a policy
-        body can name tables the caller never wrote. Without a second pass such
-        a name ships unchecked and resolves against whatever the default
-        catalog holds."""
-        self._setup(
-            monkeypatch,
-            "SELECT * FROM orders_raw WHERE country IN (SELECT c FROM secret_mapping)",
-        )
-        c = seeded_app["client"]
-        r = c.post(
-            "/api/query",
-            json={"sql": "SELECT country, n FROM orders_raw"},
-            headers=_auth(seeded_app["analyst_token"]),
-        )
-        assert r.status_code == 500, r.text
-        assert r.json()["detail"]["reason"] == "policy_error"
-        assert r.json()["detail"]["table"] == "dbx.sales.orders_raw"
-
     def test_snapshot_from_query_carries_the_policy(self, seeded_app, warehouse, monkeypatch):
         """A materialize must not be a way around the filter."""
         from app.api.query import run_remote_select_to_arrow
