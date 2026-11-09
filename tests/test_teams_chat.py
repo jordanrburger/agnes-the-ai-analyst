@@ -114,6 +114,22 @@ def test_sink_sends_only_the_answer_after_the_last_tool(outbox):
     assert outbox.sent == ["MRR fell 6%.", "Next turn."]
 
 
+def test_sink_drops_narration_when_the_answer_has_several_blocks(outbox):
+    async def run():
+        bridge = sink_mod.TeamsSinkBridge(service_url=SERVICE_URL, conversation_id="a:1", chat_id="c1")
+        for frame in ("Checking the", " metric.", None, "Result A", "Result B"):
+            if frame is None:
+                await bridge.send_json({"type": "tool_call", "name": "query"})
+            else:
+                await bridge.send_json({"type": "token", "text": frame})
+        content = "Checking the metric.\n\nResult A\n\nResult B"
+        await bridge.send_json({"type": "assistant_message", "content": content})
+        await bridge.close()
+
+    asyncio.run(run())
+    assert outbox.sent == ["Result A\n\nResult B"]
+
+
 def test_sink_keeps_typing_until_the_answer_and_words_errors(outbox, monkeypatch):
     monkeypatch.setattr(sink_mod, "TYPING_INTERVAL_SECONDS", 0.001)
     beat = asyncio.Event()
@@ -176,6 +192,7 @@ class FakeManager:
         self.live_sessions: list[SimpleNamespace] = []
         self.starts_live = live
         self.kill_fails = False
+        self.send_error: Exception | None = None
         self.outbox = None
         self.typing_before_create: list[int] = []
         self.detached: list[object] = []
@@ -210,6 +227,8 @@ class FakeManager:
         return bool(self.live_sessions)
 
     async def send_user_message(self, chat_id, text, **kw):
+        if self.send_error is not None:
+            raise self.send_error
         self.sent.append((chat_id, text, kw))
 
     async def kill(self, chat_id, *, reason):
@@ -329,6 +348,19 @@ def test_linked_message_refusals_and_new_command(outbox, linked):
     repo.archive_session = archived.append
     asyncio.run(_dispatch(_activity("new", "new-3"), _app(mgr, repo)))
     assert archived == ["old-1", "old-1", "old-1"]
+
+
+def test_a_refused_or_failed_send_stops_the_typing_indicator(outbox, linked):
+    mgr = FakeManager()
+    mgr.send_error = RuntimeError("rate_limit_exceeded")
+    asyncio.run(_dispatch(_activity(), _app(mgr)))
+    sink = mgr.attached[0][1]
+    assert sink._typing_task is None
+    assert outbox.sent[-1] == events.SENDER_LIMIT_MESSAGES["rate_limit_exceeded"]
+    mgr.send_error = ValueError("boom")
+    with pytest.raises(ValueError):
+        asyncio.run(_dispatch(_activity("again", "act-2"), _app(mgr)))
+    assert sink._typing_task is None
 
 
 def test_a_relinked_teams_account_takes_over_the_conversation(outbox, linked):

@@ -12,7 +12,7 @@ from typing import Any
 
 from services.teams_bot import binding, sender
 from services.teams_bot.config import teams_settings
-from services.teams_bot.sink import TYPING_INTERVAL_SECONDS, TeamsSinkBridge
+from services.teams_bot.sink import AWAITING_TURN_TYPING_SECONDS, TYPING_INTERVAL_SECONDS, TeamsSinkBridge
 
 logger = logging.getLogger(__name__)
 
@@ -424,12 +424,15 @@ async def _deliver(app: Any, mgr: Any, activity: TeamsActivity, email: str, text
     await _drop_other_conversations(mgr, session.id, activity.conversation_id)
     sink = _conversation_sink(mgr, session.id, activity.conversation_id)
     if sink is not None:
-        sink.start_typing()
-    sent = await _send_or_explain(
-        app, activity, lambda: mgr.send_user_message(session.id, text, client_msg_id=client_msg_id)
-    )
-    if not sent and sink is not None:
-        await sink.stop_typing()
+        sink.start_typing(for_seconds=AWAITING_TURN_TYPING_SECONDS)
+    sent = False
+    try:
+        sent = await _send_or_explain(
+            app, activity, lambda: mgr.send_user_message(session.id, text, client_msg_id=client_msg_id)
+        )
+    finally:
+        if not sent and sink is not None:
+            await sink.stop_typing()
 
 
 async def dispatch_activity(activity: TeamsActivity, app: Any) -> None:
