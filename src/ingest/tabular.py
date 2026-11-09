@@ -223,7 +223,12 @@ def ingest_tabular(
     from src.orchestrator import rebuild_mutex
 
     with rebuild_mutex():
-        if _collection_is_deleted(corpus_id):
+        try:
+            deleted = _collection_is_deleted(corpus_id)
+        except Exception:
+            parquet_path.unlink(missing_ok=True)
+            raise
+        if deleted:
             parquet_path.unlink(missing_ok=True)
             raise CollectionDeleted(f"collection_deleted: {corpus_id}")
         with edit_extract(out_dir / "extract.duckdb") as ec:
