@@ -415,10 +415,15 @@ def queue_selected(value: str) -> bool:
     return value == "selected"
 
 
-def fit_argument_limit(tests: list[str], limit: int) -> list[str]:
-    if len(" ".join(tests).encode()) <= limit:
+def _fits(tests: list[str], limit: int) -> bool:
+    return len(" ".join(tests).encode()) <= limit
+
+
+def fit_argument_limit(tests: list[str], limit: int) -> list[str] | None:
+    if _fits(tests, limit):
         return tests
-    return list(dict.fromkeys(entry.split(ID_SEPARATOR, 1)[0] for entry in tests))
+    widened = list(dict.fromkeys(entry.split(ID_SEPARATOR, 1)[0] for entry in tests))
+    return widened if _fits(widened, limit) else None
 
 
 def coverage_scope(
@@ -446,10 +451,6 @@ def coverage_scope(
     tests = selection.pytest_args()
     if not tests:
         return IMPACTED, smoke_tests(repo_dir), f"coverage selector ({note}) selected nothing: the smoke set"
-    fitted = fit_argument_limit(tests, TESTS_ARG_MAX_BYTES)
-    if fitted is not tests:
-        note = f"{note}; test ids widened to their files to fit the argument limit"
-        tests = fitted
     ids = sum(1 for entry in tests if is_test_id(entry))
     sampled = (
         f"; {len(selection.hot)} hot scopes ran their close tests and a seeded sample of the rest"
@@ -686,6 +687,14 @@ def plan(
     if extra and scope in (IMPACTED, DOCS, SAMPLE):
         scope, tests = (SAMPLE if scope == SAMPLE else IMPACTED), sorted({*tests, *extra})
         reason = f"{reason}; plus {len(extra)} test files the merge queue left failed or unfinished"
+    if scope in (IMPACTED, SAMPLE):
+        fitted = fit_argument_limit(tests, TESTS_ARG_MAX_BYTES)
+        if fitted is None:
+            scope, tests = FULL, []
+            reason = f"{reason}; the selection is too long to hand to the test jobs, so the full suite runs"
+        elif fitted is not tests:
+            tests = fitted
+            reason = f"{reason}; test ids widened to their files to fit the argument limit"
     if scope == FULL:
         try:
             web = touches_web(changed_paths(repo_dir, base_sha, head_sha))

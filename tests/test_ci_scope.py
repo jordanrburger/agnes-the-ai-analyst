@@ -808,13 +808,17 @@ def test_the_coverage_selector_runs_test_ids_and_sizes_the_shards_from_them(
     assert not any("test_count" in entry for entry in result.tests)
     assert result.main_groups == [1]
     assert result.selector == "coverage" and "1 test ids" in result.summary
-    monkeypatch.setattr(ci_scope, "TESTS_ARG_MAX_BYTES", 10)
+    monkeypatch.setattr(ci_scope, "TESTS_ARG_MAX_BYTES", len(" ".join(result.tests)) - 1)
     widened = plan(
         repo, base, head, impacted=True, main_shards=4, pg_shards=4, selector="coverage", coverage_map=map_path
     )
     assert "tests/test_report.py" in widened.tests
     assert not any("::" in entry for entry in widened.tests)
-    assert "widened to their files" in widened.reason
+    monkeypatch.setattr(ci_scope, "TESTS_ARG_MAX_BYTES", 5)
+    overflowing = plan(
+        repo, base, head, impacted=True, main_shards=4, pg_shards=4, selector="coverage", coverage_map=map_path
+    )
+    assert (overflowing.scope, overflowing.tests) == (FULL, [])
 
 
 def test_the_coverage_selector_without_a_map_still_applies_the_rules(
