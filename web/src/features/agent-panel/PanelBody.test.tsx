@@ -1,15 +1,14 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
-import type { AgentPanel, AgentPanelApi } from '../../features/agent-panel/api'
-import { agentSchedulesApi } from '../../features/agent-schedules/api'
-import { handoffsApi } from '../../features/agent-handoffs/api'
-import { standingApi } from '../../features/personal-agent/standing'
+import type { AgentPanel, AgentPanelApi } from './api'
+import { agentSchedulesApi } from '../agent-schedules/api'
+import { handoffsApi } from '../agent-handoffs/api'
+import { standingApi } from '../personal-agent/standing'
 import { ApiError } from '../../api/errors'
-import { AgentPanelIsland } from './AgentPanelIsland'
-import { CLOSE, CONTEXT, OPEN, SHOWN } from './events'
+import { PanelBody } from './PanelBody'
 
 const base: AgentPanel = {
   agent_id: 'a1',
@@ -29,33 +28,24 @@ const base: AgentPanel = {
   tabs: ['about'],
 }
 
-function setup(get: AgentPanelApi['get']) {
-  const mount = document.createElement('div')
-  mount.dataset.placement = 'docked'
-  document.body.appendChild(mount)
+function open(get: AgentPanelApi['get']) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const shown: unknown[] = []
-  document.addEventListener(SHOWN, (e) => shown.push((e as CustomEvent).detail))
   render(
     <QueryClientProvider client={client}>
-      <AgentPanelIsland
-        mount={mount}
+      <PanelBody
         api={{
           panel: { get },
           schedules: agentSchedulesApi(createApiClient('', 'http://localhost')),
           standing: standingApi(createApiClient('', 'http://localhost')),
           handoffs: handoffsApi(createApiClient('', 'http://localhost')),
         }}
+        target={{ agentId: 'a1' }}
+        docked
+        onClose={() => undefined}
       />
     </QueryClientProvider>,
   )
-  return { mount, shown }
 }
-
-const open = (agentId = 'a1') =>
-  act(() => {
-    document.dispatchEvent(new CustomEvent(OPEN, { detail: { agentId } }))
-  })
 
 const OUTDATED = {
   id: 'i1',
@@ -130,20 +120,16 @@ afterEach(() => {
 
 const builderLink = () => document.querySelector('a[href="/agents/build?open=a1"]')
 
-describe('AgentPanelIsland', () => {
+describe('PanelBody', () => {
   it('shows the owner the builder link and their own channels', async () => {
-    const { mount, shown } = setup(vi.fn().mockResolvedValue(base))
-    expect(mount.dataset.ready).toBe('1')
-    open()
+    open(vi.fn().mockResolvedValue(base))
     await screen.findByText('Digests the pipeline')
     expect(builderLink()).not.toBeNull()
     expect(screen.queryByText('E2E cloud costs')).not.toBeNull()
-    expect(mount.hidden).toBe(false)
-    expect(shown).toContainEqual({ agentId: 'a1', docked: true })
   })
 
   it('gives a recipient the details with no builder link and no channels', async () => {
-    setup(
+    open(
       vi.fn().mockResolvedValue({
         ...base,
         relation: 'recipient',
@@ -153,7 +139,6 @@ describe('AgentPanelIsland', () => {
         other_channel_count: 0,
       }),
     )
-    open()
     await screen.findByText('Digests the pipeline')
     expect(builderLink()).toBeNull()
     expect(screen.queryByText('E2E cloud costs')).toBeNull()
@@ -161,49 +146,14 @@ describe('AgentPanelIsland', () => {
 
   it('shows nothing of the agent when the server refuses', async () => {
     const get = vi.fn().mockRejectedValue(new ApiError('Agent not found', 404))
-    setup(get)
-    open()
+    open(get)
     await waitFor(() => expect(get).toHaveBeenCalled())
     expect(screen.queryByText('Digests the pipeline')).toBeNull()
     expect(builderLink()).toBeNull()
   })
 
-  it('closes when the conversation moves to another agent or to none', async () => {
-    const { mount } = setup(vi.fn().mockResolvedValue(base))
-    open()
-    await screen.findByText('Digests the pipeline')
-    act(() => {
-      document.dispatchEvent(new CustomEvent(CONTEXT, { detail: { agentId: 'a1' } }))
-    })
-    expect(mount.hidden).toBe(false)
-    act(() => {
-      document.dispatchEvent(new CustomEvent(CONTEXT, { detail: { agentId: 'a2' } }))
-    })
-    expect(mount.hidden).toBe(true)
-    open()
-    await screen.findByText('Digests the pipeline')
-    act(() => {
-      document.dispatchEvent(new CustomEvent(CONTEXT, { detail: { agentId: null } }))
-    })
-    expect(mount.hidden).toBe(true)
-  })
-
-  it('asks the server again every time it opens', async () => {
-    const get = vi.fn().mockResolvedValue(base)
-    setup(get)
-    open()
-    await screen.findByText('Digests the pipeline')
-    act(() => {
-      document.dispatchEvent(new CustomEvent(CLOSE))
-    })
-    open()
-    await screen.findByText('Digests the pipeline')
-    expect(get).toHaveBeenCalledTimes(2)
-  })
-
   it('lets the owner switch a schedule off and run it now, only for this agent', async () => {
-    setup(vi.fn().mockResolvedValue({ ...base, tabs: ['about', 'schedules'] }))
-    open()
+    open(vi.fn().mockResolvedValue({ ...base, tabs: ['about', 'schedules'] }))
     await userEvent.click(await screen.findByRole('radio', { name: 'Schedules' }))
     expect(await screen.findByText('Morning digest')).toBeTruthy()
     expect(screen.queryByText('Not this agent')).toBeNull()
@@ -221,7 +171,7 @@ describe('AgentPanelIsland', () => {
   })
 
   it('offers a recipient no Schedules tab', async () => {
-    setup(
+    open(
       vi.fn().mockResolvedValue({
         ...base,
         relation: 'recipient',
@@ -232,7 +182,6 @@ describe('AgentPanelIsland', () => {
         tabs: ['about'],
       }),
     )
-    open()
     await screen.findByText('Shared by Dana Novak')
     expect(screen.queryByRole('radio', { name: 'Schedules' })).toBeNull()
     expect(calls.some((c) => c.path === '/api/v1/agent-schedules')).toBe(false)
@@ -246,8 +195,7 @@ describe('AgentPanelIsland', () => {
       limits: { max_count: 20, max_chars: 4000, count: 1, chars: 15 },
       is_agent_owner: true,
     }
-    setup(vi.fn().mockResolvedValue({ ...base, tabs: ['about', 'instructions'] }))
-    open()
+    open(vi.fn().mockResolvedValue({ ...base, tabs: ['about', 'instructions'] }))
     await userEvent.click(await screen.findByRole('radio', { name: 'Instructions' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Share again' }))
     await waitFor(() =>
@@ -265,7 +213,7 @@ describe('AgentPanelIsland', () => {
       limits: { max_count: 20, max_chars: 4000, count: 1, chars: 15 },
       is_agent_owner: false,
     }
-    setup(
+    open(
       vi.fn().mockResolvedValue({
         ...base,
         relation: 'recipient',
@@ -276,7 +224,6 @@ describe('AgentPanelIsland', () => {
         tabs: ['about', 'instructions'],
       }),
     )
-    open()
     await userEvent.click(await screen.findByRole('radio', { name: 'Instructions' }))
     await screen.findByText('Always cite the source table')
     expect(screen.queryByRole('button', { name: 'Share' })).toBeNull()
@@ -291,8 +238,7 @@ describe('AgentPanelIsland', () => {
       limits: { max_count: 20, max_chars: 4000, count: 0, chars: 0 },
       is_agent_owner: true,
     }
-    setup(vi.fn().mockResolvedValue({ ...base, tabs: ['about', 'instructions'] }))
-    open()
+    open(vi.fn().mockResolvedValue({ ...base, tabs: ['about', 'instructions'] }))
     await userEvent.click(await screen.findByRole('radio', { name: 'Instructions' }))
     const box = await screen.findByRole('textbox', { name: 'Add an instruction' })
     await userEvent.type(box, 'Answer in Czech')

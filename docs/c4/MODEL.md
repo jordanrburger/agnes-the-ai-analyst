@@ -242,7 +242,7 @@ The /workflows list and the /workflows/{id} page: the saved definition drawn in 
 
 *Component · React*
 
-The caller's agent memories, issue reports (reused by /admin/issues), the notification inbox, agent schedules and runs, the personal artifact agent page with its digests, and the agent-panel island the Jinja chat and agents pages mount, whose tabs the server decides per viewer.
+The caller's agent memories, issue reports (reused by /admin/issues), the notification inbox, agent schedules and runs, the personal artifact agent page with its digests, and the agent panel the chat docks beside an agent conversation, whose tabs the server decides per viewer.
 
 - Uses:
   - → `apiAgentsApi` Agent profiles API — Agent memories, schedules and the agent panel read model [HTTPS]
