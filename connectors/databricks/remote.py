@@ -533,62 +533,54 @@ def rewrite_table_references_to_native(
     an unrewritten body can never ship to the warehouse to resolve against
     whatever the default context holds (§17: every failure denies).
     """
-    import sqlglot
-    from sqlglot import exp
+    tree = _parse_for_rewrite(sql)
+    tables = physical_table_references(tree)
+    if tables is None:
+        raise DatabricksPolicyRewriteError("table references could not be resolved")
+    _rewrite_tables(tables, name_lookups, default_catalog)
+    return tree.sql(dialect="databricks")
 
-    name_to_target = {name.lower(): (catalog, schema, table) for name, catalog, schema, table in name_lookups if name}
+
+def _parse_for_rewrite(sql: str) -> Any:
+    import sqlglot
 
     try:
         tree = sqlglot.parse_one(sql, dialect="databricks")
     except Exception as exc:  # noqa: BLE001 — any parse failure denies
-        raise DatabricksPolicyRewriteError("policy body could not be parsed for path rewriting") from exc
+        raise DatabricksPolicyRewriteError("statement could not be parsed for path rewriting") from exc
     if tree is None:
-        raise DatabricksPolicyRewriteError("policy body parsed to nothing")
-    tables = physical_table_references(tree)
-    if tables is None:
-        raise DatabricksPolicyRewriteError("table references could not be resolved")
+        raise DatabricksPolicyRewriteError("statement parsed to nothing")
+    return tree
 
-    def _native(catalog: str, schema: str, table: str) -> exp.Table:
-        # Called for the safe-alphabet check as much as for the string: it is
-        # what refuses a registry segment carrying a backtick, and dropping it
-        # here would reintroduce that hole on the policy path alone.
-        quote_dbx_path(catalog, schema, table)
-        return exp.Table(
-            this=exp.to_identifier(table, quoted=True),
-            db=exp.to_identifier(schema, quoted=True),
-            catalog=exp.to_identifier(catalog, quoted=True),
-        )
 
+def _rewrite_tables(tables: list[Any], name_lookups: Sequence[tuple[str, str, str, str]], default_catalog: str) -> None:
+    from sqlglot import exp
+
+    name_to_target = {name.lower(): (catalog, schema, table) for name, catalog, schema, table in name_lookups if name}
     for node in tables:
-        if not isinstance(node.this, exp.Identifier):
+        if not isinstance(node.this, exp.Identifier) or not node.name:
             continue
-        name = node.name
-        if not name:
-            continue
-
         if node.catalog and node.catalog.lower() == PATH_PREFIX:
-            # `dbx."<catalog>.<schema>"."<table>"` — the explicit path form,
-            # handled here rather than by the regex so the body never needs a
-            # textual pass at all.
             bucket = node.db or ""
             if "." in bucket:
                 catalog, _, schema = bucket.partition(".")
             else:
                 catalog, schema = default_catalog, bucket
-            replacement = _native(catalog, schema, name)
+            target = (catalog, schema, node.name)
         elif not node.catalog and not node.db:
-            target = name_to_target.get(name.lower())
-            if target is None:
+            found = name_to_target.get(node.name.lower())
+            if found is None:
                 continue
-            replacement = _native(*target)
+            target = found
+            if not node.alias and node.find_ancestor(exp.From, exp.Join) is not None:
+                node.set("alias", exp.TableAlias(this=exp.to_identifier(node.name)))
         else:
             continue
-
-        if node.args.get("alias"):
-            replacement.set("alias", node.args["alias"].copy())
-        node.replace(replacement)
-
-    return tree.sql(dialect="databricks")
+        quote_dbx_path(*target)
+        catalog, schema, table = target
+        node.set("this", exp.to_identifier(table, quoted=True))
+        node.set("db", exp.to_identifier(schema, quoted=True))
+        node.set("catalog", exp.to_identifier(catalog, quoted=True))
 
 
 def physical_table_references(tree: Any) -> list[Any] | None:
@@ -609,22 +601,19 @@ def physical_table_references(tree: Any) -> list[Any] | None:
             covered.add(id(table))
             if table.db or table.catalog or (table.name or "").lower() not in ctes:
                 physical.append(table)
-    if any(id(table) not in covered for table in tree.find_all(exp.Table)):
-        return None
+    for table in tree.find_all(exp.Table):
+        if id(table) not in covered and table.find_ancestor(exp.Hint) is None:
+            physical.append(table)
     return physical
 
 
-def policy_body_lookups(table_id: str, body_sql: str, default_catalog: str) -> list[tuple[str, str, str, str]]:
-    import sqlglot
+def policy_body_to_native(table_id: str, body_sql: str, default_catalog: str) -> str:
     from sqlglot import exp
 
     from src.repositories import table_registry_repo
 
-    try:
-        tree = sqlglot.parse_one(body_sql, dialect="databricks")
-    except Exception as exc:
-        raise DatabricksPolicyRewriteError("policy body could not be parsed") from exc
-    tables = physical_table_references(tree) if tree is not None else None
+    tree = _parse_for_rewrite(body_sql)
+    tables = physical_table_references(tree)
     if tables is None or any(not isinstance(t.this, exp.Identifier) or t.db or t.catalog for t in tables):
         logger.warning("databricks policy of %s names a table Agnes cannot resolve to a registered name", table_id)
         raise DatabricksPolicyRewriteError("policy body names an unresolvable table")
@@ -639,7 +628,14 @@ def policy_body_lookups(table_id: str, body_sql: str, default_catalog: str) -> l
     candidates: dict[str, list[dict]] = {}
     for row in repo.list_by_source("databricks"):
         name = str(row.get("name") or "").lower()
-        if name in read and name != own_name and row.get("policy_mapping") and row.get("query_mode") == "remote":
+        if (
+            name in read
+            and name != own_name
+            and row.get("policy_mapping")
+            and row.get("query_mode") == "remote"
+            and row.get("bucket")
+            and row.get("source_table")
+        ):
             candidates.setdefault(name, []).append(row)
     lookups: list[tuple[str, str, str, str]] = []
     for name in sorted(read):
@@ -653,7 +649,8 @@ def policy_body_lookups(table_id: str, body_sql: str, default_catalog: str) -> l
             )
             raise DatabricksPolicyRewriteError("policy body names a table that is not a mapping table")
         lookups.append((name, *row_target(matches[0], default_catalog)))
-    return lookups
+    _rewrite_tables(tables, lookups, default_catalog)
+    return tree.sql(dialect="databricks")
 
 
 # ---------------------------------------------------------------------------

@@ -1101,7 +1101,7 @@ class TestReviewFindings:
         assert r.status_code == 200, r.text
         submitted = wh.statements[-1]
         assert submitted.count("`main`.`sec`.`region_map`") == (1 if mapping else 0), submitted
-        assert "`main`.`sec`.`region_map` AS r" not in submitted, submitted
+        assert "CROSS JOIN region_map AS r" in submitted, submitted
         assert "`main`.`sales`.`orders_raw`" in submitted
 
     def test_a_policy_body_cte_stays_a_cte_when_the_caller_reads_a_table_of_that_name(
@@ -1130,13 +1130,13 @@ class TestReviewFindings:
 
         r = seeded_app["client"].post(
             "/api/query",
-            json={"sql": "SELECT o.country, a.c FROM orders_raw AS o CROSS JOIN allowed AS a"},
+            json={"sql": "SELECT o.country, a.c FROM orders_raw AS o CROSS JOIN allowed VERSION AS OF 3 AS a"},
             headers=_auth(seeded_app["analyst_token"]),
         )
         assert r.status_code == 200, r.text
         submitted = wh.statements[-1]
         assert submitted.count("`main`.`other`.`allowed`") == 1, submitted
-        assert "`main`.`other`.`allowed` AS a" in submitted, submitted
+        assert "`main`.`other`.`allowed` VERSION AS OF 3 AS a" in submitted, submitted
 
     @pytest.mark.parametrize(
         ("policy_sql", "mapping"),

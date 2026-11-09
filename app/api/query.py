@@ -4932,11 +4932,7 @@ def _databricks_policy_resolver(*, default_catalog: str):
         DatabricksPolicyBindingError,
         bind_policy_parameters,
     )
-    from connectors.databricks.remote import (
-        DatabricksPolicyRewriteError,
-        policy_body_lookups,
-        rewrite_table_references_to_native,
-    )
+    from connectors.databricks.remote import DatabricksPolicyRewriteError, policy_body_to_native
 
     def resolve(table_id: str, principal):
         try:
@@ -4965,15 +4961,7 @@ def _databricks_policy_resolver(*, default_catalog: str):
             # statement.
             raise _PolicyResolutionFailed(relation.table_id) from exc
         try:
-            # The AST rewriter and not `rewrite_to_native`: the textual one
-            # replaces every occurrence of the name, and in a policy body the
-            # policied name is also what qualifies its own columns, so
-            # `WHERE orders_raw.country = …` became a four-part column
-            # reference. The outer pass avoids this by excluding the policied
-            # name; the body cannot, because the body is where that table must
-            # actually be rewritten.
-            lookups = policy_body_lookups(relation.table_id, body_sql, default_catalog)
-            native_body = rewrite_table_references_to_native(body_sql, lookups, default_catalog)
+            native_body = policy_body_to_native(relation.table_id, body_sql, default_catalog)
         except DatabricksPolicyRewriteError as exc:
             # Same reasoning as the binding failure above: anything other than
             # the non-swallowed type would execute the caller's SQL unfiltered.
@@ -5051,6 +5039,11 @@ def _apply_databricks_policies(plan: dict, sql: str, principal, *, expected_ids=
         try:
             native_sql = rewrite_table_references_to_native(spliced_sql, outer_lookups, default_catalog)
         except DatabricksPolicyRewriteError as exc:
+            logger.warning(
+                "databricks policied statement for %s could not be rewritten to native paths: %s",
+                policied_table_ids[0],
+                exc,
+            )
             raise PolicyError(policied_table_ids[0]) from exc
     except _PolicyResolutionFailed as exc:
         raise PolicyError(exc.table_id) from exc
