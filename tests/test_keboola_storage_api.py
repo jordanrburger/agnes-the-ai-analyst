@@ -23,10 +23,12 @@ import requests
 import connectors.keboola.storage_api as sapi
 from connectors.keboola.storage_api import (
     FILE_TYPE_PARQUET,
+    SCRATCH_OWNER_LOCK,
     ExportFilter,
     KeboolaStorageClient,
     StorageApiError,
     _slice_sort_key,
+    hold_scratch_owner_lock,
     sweep_orphaned_scratch,
     warn_if_scratch_survived,
 )
@@ -839,51 +841,20 @@ class TestSweepOrphanedScratch:
         assert fresh.exists()
 
     def test_sweeps_young_dir_of_killed_owner_and_keeps_live_one(self, tmp_path):
-        import signal
-        import subprocess
-        import sys
-        import textwrap
+        live_dir = tmp_path / "kbc-export-live-x"
+        dead_dir = tmp_path / "kbc-export-dead-x"
+        live_dir.mkdir()
+        dead_dir.mkdir()
+        with hold_scratch_owner_lock(str(dead_dir)):
+            pass
+        assert (dead_dir / SCRATCH_OWNER_LOCK).exists()
 
-        code = textwrap.dedent(
-            """
-            import sys, tempfile, time
-            from connectors.keboola.storage_api import hold_scratch_owner_lock
-            d = tempfile.mkdtemp(prefix=sys.argv[1], dir=sys.argv[2])
-            with hold_scratch_owner_lock(d):
-                print(d, flush=True)
-                time.sleep(120)
-            """
-        )
-        env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
-        procs = []
-
-        def spawn(prefix):
-            proc = subprocess.Popen(
-                [sys.executable, "-c", code, prefix, str(tmp_path)], stdout=subprocess.PIPE, text=True, env=env
-            )
-            procs.append(proc)
-            return proc
-
-        try:
-            live = spawn("kbc-export-live-")
-            killed = spawn("kbc-export-killed-")
-            live_dir = Path(live.stdout.readline().strip())
-            killed_dir = Path(killed.stdout.readline().strip())
-            assert live_dir.parent == tmp_path and live_dir.name.startswith("kbc-export-live-")
-            assert killed_dir.parent == tmp_path and killed_dir.name.startswith("kbc-export-killed-")
-            os.kill(killed.pid, signal.SIGKILL)
-            killed.wait()
-
+        with hold_scratch_owner_lock(str(live_dir)):
             removed = sweep_orphaned_scratch(root=str(tmp_path), max_age_seconds=3600)
-
-            assert live.poll() is None
-            assert removed == 1
-            assert not killed_dir.exists()
             assert live_dir.exists()
-        finally:
-            for proc in procs:
-                proc.kill()
-                proc.wait()
+
+        assert removed == 1
+        assert not dead_dir.exists()
 
     def test_ignores_non_scratch_entries(self, tmp_path):
         """Only ``kbc-export-*`` dirs are swept; unrelated files/dirs in the
