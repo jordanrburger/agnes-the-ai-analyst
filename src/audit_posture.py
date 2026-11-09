@@ -3230,6 +3230,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "agent_handoff_chain_get": "exempt:self",
     "agent_handoff_chain_stop": "agent.handoff.stop",
     "agent_handoff_deny": "agent.handoff.deny",
+    "approval_level_get": "exempt:self",
     "task_wait": "agent.task.wait",
     "my_schedules_list": "exempt:self",
     "my_schedule_set": "agent_schedules.self_set",

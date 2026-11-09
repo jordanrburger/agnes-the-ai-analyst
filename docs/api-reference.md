@@ -9975,8 +9975,12 @@ requires_postgres_backend` on DuckDB).
 `PUT /api/me/preferences/approval-level` with `{"level": ...}` → `200
 {"level": ...}`. Interactive session only: a PAT, an agent PAT or a chat
 sandbox credential gets `403`, so an agent can never raise its own level.
-Any other value → `422`. Audit action `user.approval_level.update`. No CLI or
-MCP surface; the page is `/settings/notifications`.
+Any other value → `422`. Audit action `user.approval_level.update`. The page is
+`/settings/notifications`. With `agent_surface_parity` on, `GET` also accepts the
+person's CLI login token and Claude connector (never a chat sandbox), and `PUT`
+also accepts the person's own full-surface personal token (never a stack-surface
+token, a connector or an agent run). CLI `agnes agent approval-level show|set`;
+MCP `approval_level_get` (read-only, a person's own connector only).
 
 - /api/me/preferences/approval-level
 

@@ -420,6 +420,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/v1/agent-handoff-chains": ("agent handoff chains", "agent_handoff_chains_list"),
     "/api/v1/agent-handoff-chains/{chain_id}": ("agent handoff show", "agent_handoff_chain_get"),
     "/api/v1/agent-handoff-chains/{chain_id}/stop": ("agent handoff stop", "agent_handoff_chain_stop"),
+    "/api/me/preferences/approval-level": ("agent approval-level show", "approval_level_get"),
+    "/api/me/preferences/approval-level/agents/{agent_id}": ("agent approval-level set", "approval_level_get"),
     # Hosted data apps control-plane (data-apps platform plan, Task 7/10/11) —
     # list/get are any-authenticated-user (RBAC-filtered by view access);
     # deploy/logs are owner-or-Admin. CLI landed in Task 10 (`agnes app …`),
@@ -2793,14 +2795,6 @@ _EXEMPT: dict[str, str] = {
     "/api/me/preferences/artifact-comment-emails": (
         "caller's own choice of which artifact comments email them - profile "
         "page only; a personal notification setting, never an agent's choice"
-    ),
-    "/api/me/preferences/approval-level": (
-        "caller's own choice of how much their agents may do without asking - "
-        "profile page only; raising it is session-only and never an agent's action"
-    ),
-    "/api/me/preferences/approval-level/agents/{agent_id}": (
-        "caller's own approval level for one agent - agent page only; raising it "
-        "is session-only and never an agent's action"
     ),
     "/api/me/phone-pin": (
         "caller's own personal phone PIN (status, set or change, remove) - profile "

@@ -1037,6 +1037,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "agent_handoff_chain_get",
     "agent_handoff_chain_stop",
     "agent_handoff_deny",
+    "approval_level_get",
     "my_schedules_list",
     "my_schedule_set",
     "my_schedule_delete",
@@ -1893,7 +1894,9 @@ PERSON_HANDOFF_TOOL_NAMES: frozenset[str] = frozenset(
     {"agent_handoff_chains_list", "agent_handoff_chain_get", "agent_handoff_chain_stop", "agent_handoff_deny"}
 )
 
-PERSON_PARITY_TOOL_NAMES: frozenset[str] = PERSON_HANDOFF_TOOL_NAMES
+PERSON_APPROVAL_LEVEL_TOOL_NAMES: frozenset[str] = frozenset({"approval_level_get"})
+
+PERSON_PARITY_TOOL_NAMES: frozenset[str] = PERSON_HANDOFF_TOOL_NAMES | PERSON_APPROVAL_LEVEL_TOOL_NAMES
 
 INTERACTIVE_SESSION_ONLY_TOOL_NAMES: frozenset[str] = frozenset(
     {
@@ -2509,6 +2512,15 @@ def feature_hidden_tool_names() -> frozenset[str]:
         person_handoffs_on = False
     if not person_handoffs_on:
         hidden |= PERSON_HANDOFF_TOOL_NAMES
+    try:
+        from app.auth.agent_surface_parity import enabled as surface_parity_enabled
+        from app.chat.approval_level import enabled as approval_levels_enabled
+
+        person_levels_on = approval_levels_enabled() and surface_parity_enabled()
+    except Exception:  # noqa: BLE001
+        person_levels_on = False
+    if not person_levels_on:
+        hidden |= PERSON_APPROVAL_LEVEL_TOOL_NAMES
     try:
         from src.standing_instructions.settings import enabled as standing_instructions_enabled
 
@@ -5499,6 +5511,25 @@ def register_foundation_tools(
         """
         status, data = await _wallet_call("POST", f"/api/v1/agent-handoffs/{_path_segment(handoff_id)}/deny")
         return _exchange_result(status, data)
+
+    @tool(read_only=True)
+    async def approval_level_get(agent_id: str = "") -> dict:
+        """How much the person lets their agents do without asking: `level` is their default (`ask`, `except_critical`, `everything`); with `agent_id`, also `agent` with that agent's own override (`level`, null for the default) and the `effective` level. For the person themselves from their Claude connector. Read-only: there is no tool to change it, because raising it is the person's own choice in the web UI or with `agnes agent approval-level set`.
+
+        Args:
+            agent_id: An agent the person owns or that is shared with them.
+
+        Mirrors ``GET /api/me/preferences/approval-level`` and ``GET /api/me/preferences/approval-level/agents/{agent_id}``.
+        """
+        status, data = await _wallet_call("GET", "/api/me/preferences/approval-level")
+        if status != 200 or not agent_id.strip():
+            return _exchange_result(status, data)
+        agent_status, agent_data = await _wallet_call(
+            "GET", f"/api/me/preferences/approval-level/agents/{_path_segment(agent_id.strip())}"
+        )
+        if agent_status != 200:
+            return _exchange_result(agent_status, agent_data)
+        return {**data, "agent": agent_data}
 
     @tool(read_only=True)
     async def my_sharing_rules_get() -> dict:

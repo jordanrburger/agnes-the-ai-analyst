@@ -7,7 +7,11 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from app import switches
-from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
+from app.auth.agent_surface_parity import (
+    require_human_credential_to_raise,
+    require_person_credential_to_read_own,
+)
+from app.auth.dependencies import _get_db, require_session_or_user_pat
 from app.auth.human_witnessed import deny_non_human
 from src.audit_helpers import log_safe
 from src.repositories import user_preferences_repo
@@ -134,17 +138,17 @@ def _agent_level(user_id: str, agent_id: str) -> AgentApprovalLevel:
 
 
 @router.get("/approval-level", response_model=ApprovalLevel)
-def get_approval_level(user: dict = Depends(current_user)) -> ApprovalLevel:
-    """Your default approval level for every agent you use. `ask` until you choose otherwise."""
+def get_approval_level(user: dict = Depends(require_person_credential_to_read_own)) -> ApprovalLevel:
+    """Your default approval level for every agent you use. `ask` until you choose otherwise. With `agent_surface_parity` on, also readable with the CLI login token and your Claude connector; never from an agent run."""
     _require_approval_levels()
     return ApprovalLevel(level=user_preferences_repo().get_approval_level(str(user["id"])))
 
 
 @router.put("/approval-level", response_model=ApprovalLevel)
 def set_approval_level(
-    body: ApprovalLevel, request: Request, user: dict = Depends(require_session_token)
+    body: ApprovalLevel, request: Request, user: dict = Depends(require_human_credential_to_raise)
 ) -> ApprovalLevel:
-    """Choose your default approval level. Only you, signed in, can change it: never an agent or a token."""
+    """Choose your default approval level. Only you, signed in, can change it: never an agent or a token. With `agent_surface_parity` on, also with your own full-surface personal token (`agnes agent approval-level set`); never with the CLI login token, a Claude connector or an agent run."""
     _require_approval_levels()
     deny_non_human(user, request, what="Your approval level")
     level = user_preferences_repo().set_approval_level(str(user["id"]), body.level)
@@ -160,10 +164,10 @@ def set_approval_level(
 @router.get("/approval-level/agents/{agent_id}", response_model=AgentApprovalLevel)
 def get_agent_approval_level(
     agent_id: str,
-    user: dict = Depends(current_user),
+    user: dict = Depends(require_person_credential_to_read_own),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> AgentApprovalLevel:
-    """Your approval level for one agent you own or that is shared with you."""
+    """Your approval level for one agent you own or that is shared with you. With `agent_surface_parity` on, also readable with the CLI login token and your Claude connector."""
     _require_approval_levels()
     _usable_agent(agent_id, user, conn)
     return _agent_level(str(user["id"]), agent_id)
@@ -174,10 +178,10 @@ def set_agent_approval_level(
     agent_id: str,
     body: AgentApprovalLevelUpdate,
     request: Request,
-    user: dict = Depends(require_session_token),
+    user: dict = Depends(require_human_credential_to_raise),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> AgentApprovalLevel:
-    """Set your approval level for one agent, or null to use your default. It applies to you only, also on an agent shared with you."""
+    """Set your approval level for one agent, or null to use your default. It applies to you only, also on an agent shared with you. With `agent_surface_parity` on, also with your own full-surface personal token; never with the CLI login token, a Claude connector or an agent run."""
     _require_approval_levels()
     deny_non_human(user, request, what="Your approval level")
     _usable_agent(agent_id, user, conn)

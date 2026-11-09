@@ -25148,12 +25148,12 @@ export interface paths {
         };
         /**
          * Get Approval Level
-         * @description Your default approval level for every agent you use. `ask` until you choose otherwise.
+         * @description Your default approval level for every agent you use. `ask` until you choose otherwise. With `agent_surface_parity` on, also readable with the CLI login token and your Claude connector; never from an agent run.
          */
         get: operations["get_approval_level_api_me_preferences_approval_level_get"];
         /**
          * Set Approval Level
-         * @description Choose your default approval level. Only you, signed in, can change it: never an agent or a token.
+         * @description Choose your default approval level. Only you, signed in, can change it: never an agent or a token. With `agent_surface_parity` on, also with your own full-surface personal token (`agnes agent approval-level set`); never with the CLI login token, a Claude connector or an agent run.
          */
         put: operations["set_approval_level_api_me_preferences_approval_level_put"];
         post?: never;
@@ -25172,12 +25172,12 @@ export interface paths {
         };
         /**
          * Get Agent Approval Level
-         * @description Your approval level for one agent you own or that is shared with you.
+         * @description Your approval level for one agent you own or that is shared with you. With `agent_surface_parity` on, also readable with the CLI login token and your Claude connector.
          */
         get: operations["get_agent_approval_level_api_me_preferences_approval_level_agents__agent_id__get"];
         /**
          * Set Agent Approval Level
-         * @description Set your approval level for one agent, or null to use your default. It applies to you only, also on an agent shared with you.
+         * @description Set your approval level for one agent, or null to use your default. It applies to you only, also on an agent shared with you. With `agent_surface_parity` on, also with your own full-surface personal token; never with the CLI login token, a Claude connector or an agent run.
          */
         put: operations["set_agent_approval_level_api_me_preferences_approval_level_agents__agent_id__put"];
         post?: never;
