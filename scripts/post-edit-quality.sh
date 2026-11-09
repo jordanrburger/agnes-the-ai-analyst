@@ -190,7 +190,7 @@ if ! find_tool ruff; then
     exit 2
 fi
 RUFF=("${TOOL[@]}")
-"${RUFF[@]}" check --fix --extend-select I,UP --exit-zero --quiet "$FILE_PATH" >/dev/null
+"${RUFF[@]}" check --fix --extend-select I,UP --exit-zero --quiet "$FILE_PATH" >/dev/null || true
 if ! "${RUFF[@]}" check --fix --quiet "$FILE_PATH"; then
     echo "post-edit: ruff found unresolved issues in $FILE_PATH" >&2
     FAILED=1
