@@ -15,7 +15,9 @@ export function OutputsCard({
 }) {
   const outputs = useConversationFiles(agent, sessionId, REFRESH_MS)
   const count = outputCount(outputs) + (conversation?.artifacts.length ?? 0)
-  const failed = [outputs.live, outputs.files, outputs.runs].some((q) => q.isError)
+  const failed = [outputs.live, outputs.files, outputs.runs].some(
+    (q) => q.isError || (q.errorUpdateCount > 0 && q.data === undefined),
+  )
   if (count === 0 && !failed) return null
   return (
     <PanelCard card="outputs" title="Outputs">

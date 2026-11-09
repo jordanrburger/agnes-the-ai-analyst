@@ -7,6 +7,7 @@ import { ApiError } from '../../api/errors'
 import { isRecipient, type AgentIndexRow } from '../agents-list/model'
 import { SectionHead } from '../agents-list/agentParts'
 import { conversationApi, type SessionFile } from './api'
+import { pollEvery } from './refetchBackoff'
 import { ConversationArtifactRow } from '../chat/ConversationArtifactRow'
 import { ConversationFileRow } from '../chat/ConversationFileRow'
 import { saveStamp } from '../chat/sessionFiles'
@@ -83,7 +84,7 @@ export function useConversationFiles(
     queryKey: ['agent-panel-live-session', agent.id],
     queryFn: () => conversationApi.list(agent.id),
     enabled: !sessionId && !agent.is_default,
-    refetchInterval: refreshMs,
+    refetchInterval: pollEvery(refreshMs),
     retry: false,
   })
   const session = sessionId ?? live.data?.live_session_id ?? null
@@ -91,7 +92,7 @@ export function useConversationFiles(
     queryKey: ['agent-panel-files', session],
     queryFn: () => conversationApi.files(session!),
     enabled: Boolean(session),
-    refetchInterval: refreshMs,
+    refetchInterval: pollEvery(refreshMs),
     retry: false,
   })
   const runs = useQuery({
@@ -105,7 +106,7 @@ export function useConversationFiles(
       }
     },
     enabled: Boolean(session) && !recipient,
-    refetchInterval: refreshMs,
+    refetchInterval: pollEvery(refreshMs),
     retry: false,
   })
   return { recipient, live, session, files, runs }
