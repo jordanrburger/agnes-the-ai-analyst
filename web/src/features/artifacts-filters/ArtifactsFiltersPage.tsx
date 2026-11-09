@@ -276,6 +276,16 @@ function useWidth(ref: { current: HTMLElement | null }): number | null {
   return width
 }
 
+export function spaceLabel(
+  id: string,
+  counted: readonly { space: string; title: string }[] | null | undefined,
+  known?: (id: string) => string,
+): string {
+  const title = counted?.find((s) => s.space === id)?.title ?? known?.(id)
+  if (title && title !== id) return title
+  return counted ? 'A space you can’t open' : id
+}
+
 function useFacets(api: FiltersApi, query: FacetQuery, enabled = true) {
   return useQuery({
     enabled,
@@ -670,10 +680,7 @@ export function ArtifactsFiltersPage({
               counts: Object.fromEntries(
                 (spaceCounts.data?.spaces ?? []).map((s) => [s.space, s.count]),
               ),
-              display: (id: string) =>
-                spaceCounts.data?.spaces?.find((s) => s.space === id)?.title ??
-                f.display?.(id) ??
-                id,
+              display: (id: string) => spaceLabel(id, spaceCounts.data?.spaces, f.display),
             }
           : f,
     )

@@ -81,19 +81,6 @@ export function rowFacets(
       options: [PAGE, SPACE, REPORT, APP],
     },
     {
-      key: 'space',
-      label: 'In space',
-      values: (row) => {
-        if (row.is_space && row.title) spaceTitles.set(row.id, row.title)
-        return (row.spaces ?? []).map((space) => {
-          spaceTitles.set(space.id, space.title)
-          return space.id
-        })
-      },
-      display: (id) => spaceTitles.get(id) ?? id,
-      single: true,
-    },
-    {
       key: 'hosting',
       label: 'Hosting',
       values: (row) => (row.app ? [hostingOf(row.app)] : []),
@@ -146,6 +133,19 @@ export function rowFacets(
       label: 'Origin',
       values: (row) => [row.origin ?? 'person'],
       display: originLabel,
+      single: true,
+    },
+    {
+      key: 'space',
+      label: 'In space',
+      values: (row) => {
+        if (row.is_space && row.title) spaceTitles.set(row.id, row.title)
+        return (row.spaces ?? []).map((space) => {
+          spaceTitles.set(space.id, space.title)
+          return space.id
+        })
+      },
+      display: (id) => spaceTitles.get(id) ?? id,
       single: true,
     },
     {

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { applyFacets, facetDisplay, facetOptions } from '../../patterns/facets'
 import { loadSpaces, memberPairs, spaceUnavailable } from './AddToSpaceDialog'
 import { PAGE, SPACE, APP, kindOf } from './appRows'
+import { spaceLabel } from './ArtifactsFiltersPage'
 import { spaceFacts } from './columns'
 import { rowFacets } from './rowFacets'
 import { listQuery, spaceFacetQuery, validateSearch } from './state'
@@ -58,6 +59,13 @@ describe('spaces in the Artifacts list', () => {
     expect(counts.space).toBeUndefined()
     expect(counts.origin).toBe('confluence')
     expect('limit' in counts).toBe(false)
+  })
+
+  it('never shows a raw id for a space the reader cannot open', () => {
+    const counted = [{ space: 'S1', title: 'Finance handbook', count: 4 }]
+    expect(spaceLabel('S1', counted)).toBe('Finance handbook')
+    expect(spaceLabel('S9', counted, (id) => id)).toBe('A space you can’t open')
+    expect(spaceLabel('S9', undefined, (id) => id)).toBe('S9')
   })
 
   it('keeps naming a chosen space when the results come back empty', () => {
