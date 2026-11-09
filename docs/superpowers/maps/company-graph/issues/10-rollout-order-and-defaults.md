@@ -61,7 +61,8 @@ Accepted with it as defaults:
 1. **Order:**
    1. Record route on the internal instance.
    2. Organisations from an entity list, on internal.
-   3. "About" links on artifacts, on internal, within ticket 02's limit. Jordan moved these up on 4 Nov, from "later".
+   3. "About" links on artifacts, on internal, within ticket 02's limit. Jordan moved these up on 4 Nov, from "later". On hold since
+      9 Nov: neither test in ticket 02 gives a real "about" link, so this step waits for his ruling.
    4. A customer running in collection mode.
    5. Instances in SharePoint document mode, once ticket 13 is done.
    6. Other declared claims and extraction, later and separately.
