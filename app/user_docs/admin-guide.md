@@ -1213,6 +1213,19 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   file is analysed from the file alone. This stops new analysis only and erases
   nothing: to remove a session's analysis, mark it private or purge it. Turned back
   on, sessions that waited are analysed.
+  Turn on **Filter the page by who started a conversation** under Session
+  analysis in [Instance settings](/admin/server-config) to read success rates
+  without automated runs. **Started by** splits conversations into **People**,
+  **Automated** (a schedule, webhook, delegation, workflow or task started it)
+  and **API** (a call with an access token, which can be a person or a
+  script). A scheduled conversation someone then replied to counts under
+  **People**, and so does anything with no recorded run, including uploaded
+  sessions. A **Filter** beside the window chooses **Started by**, **Person**
+  and **Agent** for the whole page, and Overview gains a **Started by** table.
+  Private conversations stay out of all of it. These filters change the tiles,
+  trend, Themes, Categories, the failure, sentiment and corpus tables and the
+  list; the Conversation Taxonomy table, Topics, tools and Audit still count
+  every conversation, and say so while a filter is on.
   A conversation's panel shows **How the run ended**, from its latest agent
   run. **unknown** means the run recorded no reason, which is common and not a
   problem by itself. Turn on **Use how a run ended in the verdict** under Session

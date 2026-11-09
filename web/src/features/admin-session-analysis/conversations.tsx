@@ -23,6 +23,7 @@ import {
   type FacetRow,
   type MemorySignalKind,
   type SessionAnalysisApi,
+  type StartedBy,
   type Summary,
   type TaxonomyLevel,
   type TaxonomyTree,
@@ -35,6 +36,7 @@ import {
   sentimentLabel,
   signalSourceLabel,
   sourceLabel,
+  STARTED_BY_LABELS,
 } from './format'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 import { StatusMark } from '../../patterns/StatusMark'
@@ -43,6 +45,7 @@ import {
   filterKey,
   hrefFor,
   pageOffset,
+  STARTED_BY,
   type FilterKey,
   type Outcome,
   type Quality,
@@ -226,6 +229,90 @@ export function useConversationFilters(
   return { facets, selection, onChange, menu }
 }
 
+export function useAudienceFilters(
+  search: SaSearch,
+  summary: Summary | undefined,
+  setSearch: (patch: SaSearch) => void,
+): ConversationFilters {
+  const menu = useFacetMenu()
+  const people = new Map((summary?.by_person ?? []).map((row) => [row.user_id, row.name] as const))
+  const agents = new Map((summary?.by_agent ?? []).map((row) => [row.agent_id, row] as const))
+  const facets: Facet<FacetRow>[] = [
+    {
+      key: 'started',
+      label: 'Started by',
+      single: true,
+      values: (row) => present([row.started_by]),
+      options: [...STARTED_BY],
+      counts: Object.fromEntries(
+        (summary?.by_started_by ?? []).map((row) => [row.started_by, row.total]),
+      ),
+      display: (value) => STARTED_BY_LABELS[value as StartedBy] ?? value,
+    },
+    {
+      key: 'person',
+      label: 'Person',
+      single: true,
+      values: (row) => present([row.user_id]),
+      options: [...people.keys()],
+      display: (id) => people.get(id) ?? id,
+    },
+    {
+      key: 'agent',
+      label: 'Agent',
+      single: true,
+      values: (row) => present([row.agent_id]),
+      options: [...agents.keys()],
+      counts: Object.fromEntries([...agents].map(([id, row]) => [id, row.total])),
+      display: (id) => agents.get(id)?.name ?? id,
+    },
+  ]
+  const selection: Record<string, string[]> = {}
+  if (search.started) selection.started = [search.started]
+  if (search.person) selection.person = [search.person]
+  if (search.agent) selection.agent = [search.agent]
+  const onChange = (next: FacetSelection) => {
+    const pick = (key: string) => {
+      const values = next[key] ?? []
+      const current = selection[key]?.[0]
+      return values.find((value) => value !== current) ?? values[0]
+    }
+    setSearch({
+      started: pick('started') as StartedBy | undefined,
+      person: pick('person'),
+      agent: pick('agent'),
+      thread: undefined,
+      source: undefined,
+    })
+  }
+  return { facets, selection, onChange, menu }
+}
+
+export function AudienceFilter({ filters }: { filters: ConversationFilters }) {
+  return (
+    <FacetFilter
+      label="Filter the whole page by who started the conversation"
+      facets={filters.facets}
+      rows={[]}
+      selection={filters.selection}
+      onChange={filters.onChange}
+      menu={filters.menu}
+      counts={false}
+    />
+  )
+}
+
+export function AudienceChips({ filters }: { filters: ConversationFilters }) {
+  return (
+    <FacetChips
+      facets={filters.facets}
+      selection={filters.selection}
+      onChange={filters.onChange}
+      onEdit={(key) => filters.menu.openAt(key)}
+    />
+  )
+}
+
 export function FilterControl({
   filters,
   rows,
@@ -388,7 +475,10 @@ export function ConversationsBody({
     opened.current = key
     onOpen(first)
   }, [rows, settled, search.thread, search.source, onOpen])
-  const narrowed = Object.keys(filters.selection).length > 0 || Boolean(hierarchy && search.q)
+  const narrowed =
+    Object.keys(filters.selection).length > 0 ||
+    Boolean(hierarchy && search.q) ||
+    Boolean(search.started || search.person || search.agent)
   return (
     <>
       {search.thread && (
@@ -438,6 +528,9 @@ export function ConversationsBody({
             signal: undefined,
             memory: undefined,
             quality: undefined,
+            started: undefined,
+            person: undefined,
+            agent: undefined,
           })
         }
         messages={{

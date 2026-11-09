@@ -30,6 +30,8 @@ import {
 import { attentionSection, type AttentionContext } from './attention'
 import { AuditTiles, CheckTabs, FlaggedTable, useAudit } from './audit'
 import {
+  AudienceChips,
+  AudienceFilter,
   ConversationSearch,
   ConversationsBody,
   conversationsMeta,
@@ -47,6 +49,7 @@ import {
   headlineTiles,
   SentimentTable,
   SourceTable,
+  StartedByTable,
   toolErrorFooter,
   ToolsTable,
   TrendTiles,
@@ -84,6 +87,12 @@ const CORPUS_OPTIONS: TimeRangeOption<Corpus>[] = CORPORA.map((corpus) => ({
   title: corpus === 'all' ? 'Chat and analyst' : `${CORPUS_LABELS[corpus]} conversations only`,
 }))
 
+function countsEveryone(search: SaSearch): string {
+  return search.started || search.person || search.agent
+    ? ' Counts every conversation: the Started by, Person and Agent filters do not reach this section.'
+    : ''
+}
+
 const VIEW_LABELS: Record<View, string> = {
   overview: 'Overview',
   conversations: 'Conversations',
@@ -100,6 +109,8 @@ export interface PageContext {
   onRun: () => void
   onPrompt: () => void
   filters: ConversationFilters
+  audience: ConversationFilters
+  startedBy: boolean
   conversations: ReturnType<typeof useConversations>
   audit: ReturnType<typeof useAudit>
   topics: ReturnType<typeof useTopics>
@@ -286,10 +297,12 @@ function windowSection(summary: Summary, ctx: PageContext): DetailSection {
             })
           }
         />
+        {ctx.startedBy && <AudienceFilter filters={ctx.audience} />}
       </>
     ),
     body: (
       <>
+        {ctx.startedBy && <AudienceChips filters={ctx.audience} />}
         <KpiTiles label="Session analysis metrics" tiles={headlineTiles(summary)} columns={4} />
         <ViewTabs
           views={(['overview', 'conversations', 'audit'] as View[]).map((view) => ({
@@ -428,7 +441,7 @@ function hierarchySections(summary: Summary, ctx: PageContext): DetailSection[] 
     {
       id: 'taxonomy',
       title: 'Conversation Taxonomy',
-      meta: `Every Theme, Category and Topic with its conversations and health over the last ${ctx.resolved.days} days, across chat and analyst. Select a row for its detail.`,
+      meta: `Every Theme, Category and Topic with its conversations and health over the last ${ctx.resolved.days} days, across chat and analyst. Select a row for its detail.${countsEveryone(ctx.search)}`,
       actions: (
         <>
           {index && taxonomyFind(index, ctx.categoryTerm, ctx.setCategoryTerm)}
@@ -519,9 +532,20 @@ function overviewSections(summary: Summary, ctx: PageContext): DetailSection[] {
       ),
     },
     { id: 'corpus', title: 'By source', body: <SourceTable rows={summary.by_source} /> },
+    ...(ctx.startedBy
+      ? [
+          {
+            id: 'started-by',
+            title: 'Started by',
+            meta: 'People asked in chat or a signed-in session. Automated means a schedule, webhook, delegation, workflow or task started it. API means a call with an access token, from a person or a script.',
+            body: <StartedByTable rows={summary.by_started_by ?? []} />,
+          },
+        ]
+      : []),
     {
       id: 'tools',
       title: 'Most-used tools',
+      meta: countsEveryone(ctx.search).trim() || undefined,
       body: <ToolsTable client={client} days={resolved.days} corpus={resolved.corpus} />,
     },
     ...(hierarchy
@@ -530,7 +554,7 @@ function overviewSections(summary: Summary, ctx: PageContext): DetailSection[] {
           {
             id: 'topics',
             title: 'Topics',
-            meta: 'Clusters over conversation embeddings — select a topic to read its conversations.',
+            meta: `Clusters over conversation embeddings — select a topic to read its conversations.${countsEveryone(ctx.search)}`,
             actions: <RefitButton client={client} topics={ctx.topics.data} />,
             body: (
               <TopicsBody query={ctx.topics} openTopic={ctx.openTopic} onOpen={ctx.onOpenTopic} />
@@ -575,7 +599,7 @@ function auditSections(ctx: PageContext): DetailSection[] {
       title: 'Extraction quality',
       frame: false,
       meta: audit.data
-        ? `${pluralize(audit.data.total, 'conversation', 'conversations')} in the last ${audit.data.days} days — can these numbers be trusted?`
+        ? `${pluralize(audit.data.total, 'conversation', 'conversations')} in the last ${audit.data.days} days — can these numbers be trusted?${countsEveryone(search)}`
         : undefined,
       body: audit.isPending ? (
         <StateView state="loading" message="Loading the audit…" />

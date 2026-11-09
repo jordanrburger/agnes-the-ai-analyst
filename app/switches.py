@@ -1695,6 +1695,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="session_analysis_started_by",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-11-09",
+        config_keys=("session_analysis", "started_by", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Started by, Person and Agent filters on /admin/session-analysis, so success rates can be "
+            "read without automated conversations, which a schedule, webhook, delegation, workflow or "
+            "task set going, or conversations started by a call with an access token (the "
+            "`started_by`, `user_id` and `agent_id` parameters of /summary and `started_by` and "
+            "`user_id` of /facets). Needs `session_analysis` on. Postgres-only. Read on every request."
+        ),
+    ),
+    Switch(
         name="session_analysis_hierarchy",
         purpose="rollout",
         issue=4330,

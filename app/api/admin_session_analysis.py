@@ -138,6 +138,50 @@ class SourceRow(BaseModel):
     succeeded: int
 
 
+StartedBy = Literal["person", "automated", "api"]
+
+_STARTED_BY_HELP = (
+    "Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, "
+    "workflow or task) or `api` (a call with an access token). Needs the `session_analysis_started_by` switch."
+)
+_USER_ID_HELP = "Only one person's conversations (`users.id`). Needs the `session_analysis_started_by` switch."
+_AGENT_ID_HELP = "Only conversations with this agent (`agents.id`). Needs the `session_analysis_started_by` switch."
+
+
+def started_by_enabled() -> bool:
+    return bool(switch_value("session_analysis_started_by"))
+
+
+def refuse_unless_started_by(**params: object) -> None:
+    used = sorted(name for name, value in params.items() if value)
+    if used and not started_by_enabled():
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "session_analysis_started_by_disabled",
+                "message": f"{', '.join(used)} needs the session_analysis_started_by switch on",
+            },
+        )
+
+
+class StartedByRow(BaseModel):
+    started_by: StartedBy
+    total: int
+    succeeded: int
+
+
+class PersonRow(BaseModel):
+    user_id: str
+    name: str
+
+
+class AgentRow(BaseModel):
+    agent_id: str
+    name: str
+    total: int
+    succeeded: int
+
+
 class SessionAnalysisSummary(BaseModel):
     enabled: bool
     days: int
@@ -158,6 +202,9 @@ class SessionAnalysisSummary(BaseModel):
     by_failure_type: list[FailureTypeRow]
     by_sentiment: list[SentimentRow]
     by_source: list[SourceRow]
+    by_started_by: list[StartedByRow] = []
+    by_person: list[PersonRow] = []
+    by_agent: list[AgentRow] = []
 
 
 FacetFlag = Literal["low_confidence", "contradiction", "unplaced", "unlabelled"]
@@ -180,6 +227,7 @@ class FacetRow(BaseModel):
     thread_id: str
     user_id: str | None = None
     agent_id: str | None = None
+    started_by: StartedBy | None = None
     run_end: RunEnd | None = None
     conversation_start: datetime | None = None
     conversation_end: datetime | None = None
@@ -294,6 +342,7 @@ class SessionAnalysisStatus(BaseModel):
     last_analyst_run: str | None
     last_failure: FacetsFailure | None
     hierarchy: bool = False
+    started_by: bool = False
     needs_attention: bool = Field(
         default=False, description="The `session_analysis_needs_attention` switch: the page shows Needs attention."
     )
@@ -607,6 +656,9 @@ def _taxonomy(repo: Any) -> dict:
 def summary(
     days: int = Query(default=30, ge=1, le=365),
     source: str | None = Query(default=None),
+    started_by: StartedBy | None = Query(default=None, description=_STARTED_BY_HELP),
+    user_id: str | None = Query(default=None, max_length=512, description=_USER_ID_HELP),
+    agent_id: str | None = Query(default=None, max_length=512, description=_AGENT_ID_HELP),
     _user: dict = Depends(require_transcript_access),
 ) -> dict:
     """Aggregates for the admin page.
@@ -625,15 +677,25 @@ def summary(
     first as an empty state.
     """
     cfg = get_session_analysis_config()
+    refuse_unless_started_by(started_by=started_by, user_id=user_id, agent_id=agent_id)
     since = window_since(days)
     repo = _repo()
-    data = repo.summary(since=since, source=source)
+    audience = {"started_by": started_by, "user_id": user_id, "agent_id": agent_id}
+    data = repo.summary(since=since, source=source, **audience)
     # The trend rides along with the aggregate rather than living behind its
     # own endpoint: the page draws both at once, and two round trips for one
     # render is a slower page and a second chance for the two halves to
     # disagree about the window.
-    trend = repo.daily_trend(since=since, source=source)
-    return {"enabled": cfg is not None, "days": days, "by_day": trend, "taxonomy": _taxonomy(repo), **data}
+    trend = repo.daily_trend(since=since, source=source, **audience)
+    breakdowns = repo.audience(since=since, source=source, **audience) if started_by_enabled() else {}
+    return {
+        "enabled": cfg is not None,
+        "days": days,
+        "by_day": trend,
+        "taxonomy": _taxonomy(repo),
+        **data,
+        **breakdowns,
+    }
 
 
 def _with_run_ends(rows: list[dict]) -> list[dict]:
@@ -696,6 +758,8 @@ def facets(
         max_length=512,
         description="Only conversations driven by this agent profile (`agents.id`).",
     ),
+    started_by: StartedBy | None = Query(default=None, description=_STARTED_BY_HELP),
+    user_id: str | None = Query(default=None, max_length=512, description=_USER_ID_HELP),
     flag: str | None = Query(
         default=None,
         pattern="^(any|low_confidence|contradiction|unplaced|unlabelled)$",
@@ -735,6 +799,7 @@ def facets(
     """
     q = q.strip() if q else None
     refuse_unless_hierarchy(q=q, theme=theme, topic=topic)
+    refuse_unless_started_by(started_by=started_by, user_id=user_id)
     since = window_since(days) if days else None
     repo = _repo()
     filters = {
@@ -750,10 +815,12 @@ def facets(
         "q": q or None,
         "theme": theme,
         "topic": topic,
+        "started_by": started_by,
+        "user_id": user_id,
         "signal": signal,
         "memory_reached": memory_reached,
     }
-    rows = _with_run_ends(repo.list_facets(limit=limit, offset=offset, **filters))
+    rows = _with_run_ends(repo.list_facets(limit=limit, offset=offset, with_started_by=started_by_enabled(), **filters))
     return {
         "rows": rows,
         "total": repo.count_facets(**filters),
@@ -857,6 +924,7 @@ def status(_user: dict = Depends(require_transcript_access)) -> dict:
         "last_analyst_run": last_run.isoformat() if last_run else None,
         "last_failure": _last_failure(),
         "hierarchy": hierarchy_enabled(),
+        "started_by": started_by_enabled(),
         "needs_attention": bool(switch_value("session_analysis_needs_attention")),
     }
 

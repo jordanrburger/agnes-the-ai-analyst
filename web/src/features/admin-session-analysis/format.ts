@@ -1,4 +1,11 @@
 import { formatNumber, formatUsd } from '../../patterns/numberFormat'
+import type { StartedBy } from './api'
+
+export const STARTED_BY_LABELS: Record<StartedBy, string> = {
+  person: 'People',
+  automated: 'Automated',
+  api: 'API',
+}
 
 export function fmtN(value: number | null | undefined): string {
   return value == null ? '—' : formatNumber(value)

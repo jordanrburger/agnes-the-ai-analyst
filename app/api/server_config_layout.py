@@ -1679,6 +1679,14 @@ FIELDS: dict[str, _Field] = {
         "where the model called it a success. No AI call. Applies to conversations analysed "
         "from now on. Off by default.",
     },
+    "session_analysis.started_by.enabled": {
+        "label": "Filter the page by who started a conversation",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Adds Started by, Person and Agent filters to Session analysis, so "
+        "success rates can be read without automated conversations. Off by default.",
+    },
     "session_analysis.failure_issues.enabled": {
         "label": "File recurring tool failures as issue reports",
         "area": "knowledge",

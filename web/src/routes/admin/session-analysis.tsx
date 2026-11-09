@@ -11,6 +11,7 @@ import {
 import { useAudit } from '../../features/admin-session-analysis/audit'
 import {
   rowKey,
+  useAudienceFilters,
   useConversationFilters,
   useConversations,
 } from '../../features/admin-session-analysis/conversations'
@@ -68,8 +69,21 @@ function SessionAnalysisRoute() {
   const [changesTerm, setChangesTerm] = useState('')
 
   const summary = useQuery({
-    queryKey: ['admin-session-analysis', 'summary', resolved.days, resolved.corpus],
-    queryFn: () => client.summary(resolved.days, resolved.corpus),
+    queryKey: [
+      'admin-session-analysis',
+      'summary',
+      resolved.days,
+      resolved.corpus,
+      search.started,
+      search.person,
+      search.agent,
+    ],
+    queryFn: () =>
+      client.summary(resolved.days, resolved.corpus, {
+        started_by: search.started,
+        user_id: search.person,
+        agent_id: search.agent,
+      }),
     placeholderData: keepPreviousData,
     retry: (failures, error) => !needsPostgres(error) && failures < 1,
   })
@@ -113,6 +127,7 @@ function SessionAnalysisRoute() {
     setSearch,
     hierarchy ? taxonomy.data : undefined,
   )
+  const audience = useAudienceFilters(search, summary.data, setSearch)
   const conversations = useConversations(client, search, hierarchy)
 
   const run = useMutation({
@@ -143,6 +158,8 @@ function SessionAnalysisRoute() {
     onRun: () => setConfirmingRun(true),
     onPrompt: () => setPrompt(true),
     filters,
+    audience,
+    startedBy: status.data?.started_by ?? false,
     conversations,
     audit,
     topics,

@@ -7749,6 +7749,20 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "started_by": {
+            "kind": "object",
+            "hint": (
+                "Started by, Person and Agent filters on /admin/session-analysis, so success rates "
+                "can be read without automated conversations."
+            ),
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("session_analysis", "started_by", "enabled"), False),
+                    "hint": "Off by default. Applies on the next page load, no restart.",
+                },
+            },
+        },
         "failure_issues": {
             "kind": "object",
             "hint": (

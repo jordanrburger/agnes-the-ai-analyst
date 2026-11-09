@@ -1090,6 +1090,10 @@ _Avoid_: error (alone), outage, provider error (it is the provider's answer, not
 The Conversation Facet for how the person reacted to the answers, judged only from what they wrote after their first request: no reaction, positive, neutral, negative or frustrated. **No reaction** means they wrote nothing after the request, or nothing that shows how they took it; it is the default and is never counted as neutral. Sentiment is reported over conversations with more than one turn, and no reaction is one of the levels counted there.
 _Avoid_: Satisfaction, mood, tone
 
+**Automated Conversation**:
+A conversation that a schedule, webhook, delegation, workflow or task set going, with no person asking at the time. One a person later replied to is theirs. Session analysis shows these apart so success rates can be read without them.
+_Avoid_: bot conversation, system conversation, scheduled conversation (a schedule is only one way it starts), Session Origin (the credential behind a session, which decides Passthrough, not who asked)
+
 **Conversation Topic**:
 A recurring kind of request on one instance, found by grouping similar conversations, with a short name and description. It keeps its identity and name from one regrouping to the next unless the conversations behind it really change. Each conversation keeps its own short label beneath its Topic.
 _Avoid_: Topic (alone; an Artifact Topic is a different thing), cluster, intent, task category

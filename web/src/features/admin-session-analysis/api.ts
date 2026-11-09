@@ -12,6 +12,8 @@ export type FailureTypeRow = Schemas['FailureTypeRow']
 export type SentimentRow = Schemas['SentimentRow']
 export type SourceRow = Schemas['SourceRow']
 export type FacetRow = Schemas['FacetRow']
+export type StartedBy = NonNullable<FacetRow['started_by']>
+export type StartedByRow = Schemas['StartedByRow']
 export type FacetFlag = NonNullable<FacetRow['flags']>[number]
 export type FacetPage = Schemas['FacetPage']
 export type Audit = Schemas['SessionAnalysisAudit']
@@ -71,10 +73,19 @@ export interface FacetQuery {
   q?: string
   theme?: string
   topic?: string
+  started_by?: StartedBy
+  user_id?: string
+  agent_id?: string
   signal?: MemorySignalKind
   memory_reached?: boolean
   limit: number
   offset: number
+}
+
+export interface Audience {
+  started_by?: StartedBy
+  user_id?: string
+  agent_id?: string
 }
 
 function corpusParam(corpus: Corpus): string | undefined {
@@ -83,10 +94,10 @@ function corpusParam(corpus: Corpus): string | undefined {
 
 export function sessionAnalysisApi(api: ApiClient) {
   return {
-    summary: (days: number, corpus: Corpus): Promise<Summary> =>
+    summary: (days: number, corpus: Corpus, audience: Audience = {}): Promise<Summary> =>
       unwrap(
         api.GET('/api/admin/session-analysis/summary', {
-          params: { query: { days, source: corpusParam(corpus) } },
+          params: { query: { days, source: corpusParam(corpus), ...audience } },
         }),
       ),
     tools: (days: number, corpus: Corpus): Promise<ToolUsageRow[]> =>

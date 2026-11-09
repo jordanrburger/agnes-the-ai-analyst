@@ -679,6 +679,42 @@ Rows extracted before `0320` carry NULL until the conversation is
 re-extracted. `GET /api/admin/session-analysis/facets?agent_id=<id>` narrows
 the list to one agent.
 
+### Who started a conversation
+
+With the `session_analysis_started_by` switch on, every chat row also answers
+who or what set it going, from the agent runs recorded for that conversation.
+It is computed when read, so it needs no column, no migration and no
+re-extraction, and it covers rows extracted long ago:
+
+- `automated` — a run whose trigger is unattended (`UNATTENDED_TRIGGER_KINDS`
+  in `src/agent_runs.py`: a schedule, webhook, delegation, workflow event or
+  task), or a session opened as a delegate. The sidebar's "Automated" label
+  reads the same set of kinds.
+- `api` — a run started by a call with an access token. It can be a person or
+  a script, so it has its own value instead of being guessed either way.
+- `person` — a run a person typed or started from a signed-in session
+  (`chat`, `manual`). This wins over the other two: a scheduled conversation
+  someone then replied to is theirs. It is also the value when no run was
+  recorded.
+
+Analyst sessions are always `person`, because they have no run rows; a
+scheduled Claude Code session uploaded from a laptop is not told apart. The
+multi-turn session API (`agnes chat`) records no run either, so it reads as
+`person`.
+
+`GET /api/admin/session-analysis/summary` takes `started_by`, `user_id` and
+`agent_id` and answers `by_started_by`, `by_person` and `by_agent`, each
+leaving out its own filter so a choice can be changed without clearing it.
+`GET .../facets` takes `started_by` and `user_id`. Both stay behind Transcript
+access. With the switch off these parameters answer
+`404 session_analysis_started_by_disabled` and the breakdowns are empty.
+`by_person` lists names only, with no counts or rates, because it exists to fill
+a filter and not to rank people; a person's rates appear only once an admin
+chooses them. Private conversations are left out of all of it. Filters reach
+the headline tiles, the trend, Themes, Categories, the failure, sentiment and
+corpus tables and the list. The Conversation Taxonomy table, Topics, tools and
+Audit do not read them yet, and say so while a filter is active.
+
 ### How the run ended
 
 Each chat row of `GET /api/admin/session-analysis/facets` carries `run_end`, read

@@ -23,6 +23,7 @@ import {
   type SentimentRow,
   type SessionAnalysisApi,
   type SourceRow,
+  type StartedByRow,
   type Summary,
   type TaxonomyAvailability,
   type ThemeRow,
@@ -42,6 +43,7 @@ import {
   rateValue,
   sentimentLabel,
   sourceLabel,
+  STARTED_BY_LABELS,
   toolLabel,
 } from './format'
 
@@ -440,6 +442,33 @@ export function SourceTable({ rows }: { rows: SourceRow[] }) {
       state={rows.length === 0 ? 'empty' : 'ready'}
       tableClassName="ds-table"
       messages={{ loading: 'Loading sources…', empty: 'No data yet.' }}
+    />
+  )
+}
+
+const STARTED_BY_COLUMNS: Column<StartedByRow>[] = [
+  {
+    id: 'started_by',
+    header: 'Started by',
+    cell: (row) => STARTED_BY_LABELS[row.started_by],
+  },
+  { id: 'total', header: 'Total', cell: (row) => fmtN(row.total) },
+  {
+    id: 'rate',
+    header: 'Success',
+    cell: (row) => <SuccessCell succeeded={row.succeeded} total={row.total} />,
+  },
+]
+
+export function StartedByTable({ rows }: { rows: StartedByRow[] }) {
+  return (
+    <IndexBody<StartedByRow>
+      columns={STARTED_BY_COLUMNS}
+      rows={rows}
+      rowKey={(row) => row.started_by}
+      state={rows.length === 0 ? 'empty' : 'ready'}
+      tableClassName="ds-table"
+      messages={{ loading: 'Loading…', empty: 'No data yet.' }}
     />
   )
 }
