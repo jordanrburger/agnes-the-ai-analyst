@@ -852,9 +852,11 @@ def _role_from_parts(user_id: str, row: dict, is_admin: bool, collaborates: bool
 
 
 def _trash_visible_to(user: dict | None, row: dict) -> bool:
+    from app.auth.elevation import admin_reach
+
     if not isinstance(user, dict):
         return False
-    return user["id"] == row["owner_user_id"] or is_user_admin(user["id"])
+    return user["id"] == row["owner_user_id"] or admin_reach(user)
 
 
 def _get_row_or_404(
@@ -2313,7 +2315,9 @@ class DataAppLogsOut(BaseModel):
 
 
 def _refuse_taken_slug(slug: str, user: dict, repo: Any) -> None:
-    code = slug_conflict(slug, repo=repo, viewer_id=user["id"], viewer_is_admin=is_user_admin(user["id"]))
+    from app.auth.elevation import admin_reach
+
+    code = slug_conflict(slug, repo=repo, viewer_id=user["id"], viewer_is_admin=admin_reach(user))
     if code:
         raise HTTPException(status_code=409, detail=code)
 
