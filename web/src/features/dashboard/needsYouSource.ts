@@ -99,9 +99,12 @@ export function useNeedsYou(
     total: settled ? total : undefined,
     failed,
     retryAgents: () => {
+      if (!agentsOn) return
       void agents.refetch()
       void schedules.refetch()
     },
-    retrySchedules: () => void schedules.refetch(),
+    retrySchedules: () => {
+      if (agentsOn) void schedules.refetch()
+    },
   }
 }
