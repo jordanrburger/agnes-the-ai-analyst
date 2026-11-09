@@ -471,7 +471,7 @@ class SessionFacetsPgRepository:
 
         not_probe = table.c.is_probe.is_(False)
         probes_sum = sa.func.sum(sa.case((table.c.is_probe.is_(True), 1), else_=0))
-        succeeded_sum = sa.func.sum(sa.case((table.c.task_succeeded.is_(True), 1), else_=0))
+        succeeded_sum = sa.func.sum(sa.case((sa.and_(not_probe, table.c.task_succeeded.is_(True)), 1), else_=0))
         verdict_only_sum = sa.func.sum(
             sa.case((sa.and_(not_probe, table.c.success_signal_source == "llm_verdict"), 1), else_=0)
         )
@@ -482,7 +482,7 @@ class SessionFacetsPgRepository:
         # that re-derives it — including the admin page's JavaScript — is a
         # duplicate definition that silently diverges the first time the
         # vocabulary changes.
-        technical_sum = sa.func.sum(sa.case((table.c.is_technical_failure.is_(True), 1), else_=0))
+        technical_sum = sa.func.sum(sa.case((sa.and_(not_probe, table.c.is_technical_failure.is_(True)), 1), else_=0))
         behavioral_sum = sa.func.sum(
             sa.case(
                 (
