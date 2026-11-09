@@ -113,6 +113,16 @@ WATERMARK_NAME = f"session_facets:v{PROMPT_VERSION}"
 def walk_watermark_name(version: int) -> str:
     return f"session_facets:v{version}"
 
+
+ENDING_KEPT_WATERMARK = "session_facets:ending_kept"
+
+
+def note_ending_kept_rendering() -> None:
+    watermarks = export_watermarks_repo()
+    if watermarks.get(ENDING_KEPT_WATERMARK) is None:
+        watermarks.set(ENDING_KEPT_WATERMARK, datetime.now(UTC), "")
+
+
 #: The late-feedback sweep's own watermark (issue #2542). A thumbs-up/down is
 #: reconciliation Rule 1 — the highest-precedence signal there is — but it
 #: lands in ``chat_message_feedback``, which moves neither
@@ -509,6 +519,8 @@ def run_session_facets(payload: dict) -> dict:
     except RequiresPostgresBackend:
         # DuckDB app-state instance: this feature does not exist there.
         return _skipped("requires the Postgres app-state backend")
+    if personal_signals:
+        note_ending_kept_rendering()
 
     # Tolerated, not fatal. Reconciling late feedback reads and writes
     # Postgres and makes no model call at all, so an instance that has facet

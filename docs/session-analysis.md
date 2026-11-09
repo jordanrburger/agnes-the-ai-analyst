@@ -818,12 +818,20 @@ user message. Older assistant and tool messages keep their first 300 characters,
 oldest first, each marked `[...]`. The last assistant message and anything after it
 are the conversation's ending: they are shortened only if that was not enough, and
 then keep both their start and their end around a `[...]`, because a reply cut at its
-opening reads to the model as a run that stopped. When the abridged conversation
-ended on an assistant reply that reads as finished and no error was recorded, the
-platform metadata says so. If user messages alone still exceed the limit,
-`clip_transcript` elides the middle and keeps the ending. Other prompt versions never
-take this path, so their rendered prompts and the store pass's `#t<hash>` skip are
-unaffected. With the switch off, extraction
+opening reads to the model as a run that stopped. Each stays no longer than an older
+shortened message when space is that tight, so keeping the ending never pushes a
+transcript into `clip_transcript`, which elides the middle, user messages included.
+The platform metadata tells the model that a `[...]` is the platform's shortening,
+never where a message stopped, and Prompt & vocabularies shows that wording. Other
+prompt versions never take this path, so their rendered prompts and the store pass's
+`#t<hash>` skip are unaffected. This came without a prompt version change, so a
+version 7 row may predate it: the worker records when it first ran with this rendering
+(`session_facets:ending_kept` in `export_watermarks`), and the per-conversation
+extraction read answers `stale` with `rendered_differently` for a conversation whose
+ending is shortened and whose row was extracted before then, rather than showing a
+transcript the model never saw. Re-extract now brings the row up to date. A late thumb
+also moves `extracted_at`, so such a row can read as `faithful` once a thumb lands on
+it. With the switch off, extraction
 runs prompt version 2 (`PROMPT_VERSION`), with no `knowledge_signals` and no
 turn markers. The version is part of the facet cache key, so turning the switch on
 re-analyzes both corpora once (the chat walk restarts under its

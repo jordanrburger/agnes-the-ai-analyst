@@ -110,7 +110,9 @@ function Extraction({
     return (
       <>
         <Note tone="neutral">
-          {`The extraction prompt has changed since this row was extracted (row: v${data.row.prompt_version ?? '?'}, current: v${data.current_prompt_version}) — showing today’s prompt against yesterday’s facets would misrepresent what produced them, so no transcript is shown here.`}
+          {data.rendered_differently
+            ? 'This long conversation was shortened differently when this row was extracted, so today’s version is not what the model saw and no transcript is shown here.'
+            : `The extraction prompt has changed since this row was extracted (row: v${data.row.prompt_version ?? '?'}, current: v${data.current_prompt_version}) — showing today’s prompt against yesterday’s facets would misrepresent what produced them, so no transcript is shown here.`}
         </Note>
         <div>
           <Button

@@ -92474,11 +92474,16 @@
             },
             "title": "Task Categories",
             "type": "array"
+          },
+          "transcript_abridgement": {
+            "title": "Transcript Abridgement",
+            "type": "string"
           }
         },
         "required": [
           "prompt_version",
           "system_prompt",
+          "transcript_abridgement",
           "task_categories",
           "outcome_types",
           "failure_types",
@@ -117609,6 +117614,11 @@
           "current_prompt_version": {
             "title": "Current Prompt Version",
             "type": "integer"
+          },
+          "rendered_differently": {
+            "default": false,
+            "title": "Rendered Differently",
+            "type": "boolean"
           },
           "row": {
             "$ref": "#/components/schemas/FacetRow"

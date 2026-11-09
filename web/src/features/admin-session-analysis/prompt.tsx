@@ -22,6 +22,10 @@ function Disclosure({ client }: { client: SessionAnalysisApi }) {
         code={data.system_prompt}
         label={`Extraction prompt — version ${data.prompt_version}`}
       />
+      <CodeBlock
+        code={data.transcript_abridgement}
+        label="What the model is told when a long transcript is shortened"
+      />
       <FactList
         facts={[
           { label: 'Task categories', value: vocabulary(data.task_categories) },
@@ -47,7 +51,7 @@ export function PromptDialog({
     <DialogShell
       open={open}
       title="Prompt & vocabularies"
-      body="What actually produces these numbers: the live extraction prompt and the four closed vocabularies the model chooses from."
+      body="What actually produces these numbers: the live extraction prompt, what the model is told about shortened transcripts, and the four closed vocabularies the model chooses from."
       onDismiss={onClose}
       actions={
         <Button variant="invisible" onClick={onClose}>

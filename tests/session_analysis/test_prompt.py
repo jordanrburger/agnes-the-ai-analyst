@@ -155,9 +155,7 @@ def test_a_signals_prompt_renders_marked_turns_and_keeps_them_when_clipped():
     assert "[t0]" not in build_prompt(rec, compute_deterministic(rec))
 
 
-def test_a_shortened_long_run_keeps_the_end_of_its_final_reply_and_says_it_finished():
-    """Replays a finished 43-tool run whose reply reached the model as "The ret [...]",
-    judged `abrupt_termination` although both deterministic facts said it had finished."""
+def test_a_shortened_long_run_keeps_the_end_of_its_final_reply():
     request = "Please pull the quarterly figures. " + "r" * 250
     reply = "The ret" + "urn" * 2000 + " The figures are in the table above."
     messages = (
@@ -167,23 +165,15 @@ def test_a_shortened_long_run_keeps_the_end_of_its_final_reply_and_says_it_finis
         Message("assistant", reply),
     )
     rec = _record(messages=messages, tool_call_count=43, tool_names=("query",) * 43)
-    deterministic = compute_deterministic(rec)
-    assert deterministic.final_assistant_message_complete and deterministic.assistant_responded_after_last_tool
 
-    prompt = build_prompt(rec, deterministic, knowledge_signals=True, personal_signals=True)
+    prompt = build_prompt(rec, compute_deterministic(rec), knowledge_signals=True, personal_signals=True)
     transcript = prompt.split("BEGIN TRANSCRIPT\n")[1].removesuffix("\nEND TRANSCRIPT\n")
 
     assert len(transcript) <= MAX_PERSONAL_TRANSCRIPT_CHARS
-    assert "omitted" not in transcript
     assert transcript.endswith("The figures are in the table above.")
     assert transcript.split("\n")[-1].startswith("[t45] assistant: The ret")
+    assert [line.split(":")[0].split()[0] for line in transcript.split("\n")] == [f"[t{i}]" for i in range(46)]
     assert request in transcript and messages[44].content in transcript
-    assert "reads as finished" in prompt
-
-    errored = _record(messages=messages, error_types=("tool_error",), last_run_status="error")
-    assert "reads as finished" not in build_prompt(
-        errored, compute_deterministic(errored), knowledge_signals=True, personal_signals=True
-    )
 
 
 def test_schema_uses_no_numeric_or_length_bounds_the_provider_rejects():
