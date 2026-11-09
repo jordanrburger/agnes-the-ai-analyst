@@ -26,9 +26,17 @@ import {
   type TaxonomyLevel,
   type TaxonomyTree,
 } from './api'
-import { fmtN, placementLabel, STARTED_BY_LABELS } from './format'
+import {
+  failureLabel,
+  fmtN,
+  placementLabel,
+  sentimentLabel,
+  signalSourceLabel,
+  sourceLabel,
+  STARTED_BY_LABELS,
+} from './format'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 import { StatusMark } from '../../patterns/StatusMark'
-import { sentenceWord } from '../../patterns/statusWords'
 import {
   conversationQuery,
   filterKey,
@@ -138,6 +146,7 @@ export function useConversationFilters(
       single: true,
       values: (row) => present([row.user_sentiment]),
       options: present((summary?.by_sentiment ?? []).map((row) => row.user_sentiment)),
+      display: sentimentLabel,
     },
     {
       key: 'failure',
@@ -145,6 +154,7 @@ export function useConversationFilters(
       single: true,
       values: (row) => present([row.failure_type]),
       options: present((summary?.by_failure_type ?? []).map((row) => row.failure_type)),
+      display: failureLabel,
     },
     {
       key: 'quality',
@@ -325,21 +335,21 @@ function signalChips(row: FacetRow): ReactNode[] {
     const bad = row.user_sentiment === 'frustrated' || row.user_sentiment === 'negative'
     chips.push(
       <Chip key="sentiment" warn={bad}>
-        {sentenceWord(row.user_sentiment)}
+        {sentimentLabel(row.user_sentiment)}
       </Chip>,
     )
   }
   if (row.estimated_satisfaction != null)
-    chips.push(<Chip key="sat">{`Sat ${row.estimated_satisfaction}/5`}</Chip>)
+    chips.push(<Chip key="sat">{`Satisfaction ${row.estimated_satisfaction}/5`}</Chip>)
   if (row.tool_error_count)
     chips.push(
       <Chip key="errors" warn>
-        {`${row.tool_error_count} tool err`}
+        {pluralize(row.tool_error_count, 'tool error', 'tool errors')}
       </Chip>,
     )
   if (row.contains_code) chips.push(<Chip key="code">Code</Chip>)
   if (row.success_signal_source)
-    chips.push(<Chip key="signal">{sentenceWord(row.success_signal_source)}</Chip>)
+    chips.push(<Chip key="signal">{signalSourceLabel(row.success_signal_source)}</Chip>)
   return chips
 }
 
@@ -372,7 +382,7 @@ function conversationColumns(search: SaSearch): Column<FacetRow>[] {
     },
     { id: 'category', header: 'Category', cell: placementLabel },
     { id: 'turns', header: 'Turns', cell: (row) => fmtN(row.turn_count) },
-    { id: 'source', header: 'Corpus', cell: (row) => row.source },
+    { id: 'source', header: 'Source', cell: (row) => sourceLabel(row.source) },
   ]
 }
 
@@ -407,7 +417,9 @@ export function ConversationSearch({
 export function conversationsMeta(search: SaSearch, total: number | undefined): string | undefined {
   if (search.thread) return undefined
   if (total === undefined) return undefined
-  return total ? `${fmtN(total)} conversation(s) match` : undefined
+  return total
+    ? `${pluralize(total, 'conversation', 'conversations')} ${pluralWord(total, 'matches', 'match')}`
+    : undefined
 }
 
 export function ConversationsBody({

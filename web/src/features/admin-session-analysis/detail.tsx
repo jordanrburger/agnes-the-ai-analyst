@@ -15,7 +15,15 @@ import {
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import type { FacetRow, SessionAnalysisApi } from './api'
-import { placementLabel } from './format'
+import {
+  failureLabel,
+  humanize,
+  placementLabel,
+  sentimentLabel,
+  signalSourceLabel,
+  sourceLabel,
+  toolLabel,
+} from './format'
 
 type Value = string | number | boolean | null | undefined | string[] | Record<string, number>
 
@@ -28,6 +36,15 @@ function shown(value: Value): ReactNode | null {
   }
   if (typeof value === 'boolean') return value ? 'yes' : 'no'
   return String(value)
+}
+
+function callsByLabel(calls: Record<string, number> | null | undefined): Record<string, number> {
+  const labelled: Record<string, number> = {}
+  for (const [tool, count] of Object.entries(calls ?? {})) {
+    const label = toolLabel(tool)
+    labelled[label] = (labelled[label] ?? 0) + count
+  }
+  return labelled
 }
 
 function facts(pairs: [string, Value][]): Fact[] {
@@ -150,7 +167,7 @@ export function ConversationPanel({
       open={row !== null}
       onOpenChange={(open) => !open && onClose()}
       title={row ? row.task_label || row.thread_id : ''}
-      subtitle={row ? `${row.source} · ${placementLabel(row)}` : undefined}
+      subtitle={row ? `${sourceLabel(row.source)} · ${placementLabel(row)}` : undefined}
     >
       {row && (
         <div className="tw:flex tw:flex-col tw:gap-6 tw:py-4">
@@ -163,9 +180,12 @@ export function ConversationPanel({
             title="Verdict"
             pairs={[
               ['Succeeded', row.task_succeeded],
-              ['Decided by', row.success_signal_source],
+              [
+                'Decided by',
+                row.success_signal_source && signalSourceLabel(row.success_signal_source),
+              ],
               ['Confidence', row.task_success_confidence],
-              ['Failure type', row.failure_type],
+              ['Failure type', row.failure_type && failureLabel(row.failure_type)],
               ['Failure detail', row.failure_detail],
               ['Technical failure', row.is_technical_failure],
             ]}
@@ -191,7 +211,7 @@ export function ConversationPanel({
               ['Topic', row.topic_name],
               ['Category', placementLabel(row)],
               ['Theme', row.theme_name],
-              ['Outcome', row.outcome_type],
+              ['Outcome', row.outcome_type && humanize(row.outcome_type)],
               ['Language', row.conversation_language],
               ['Contains code', row.contains_code],
               ['Improvement', row.improvement_suggestion],
@@ -200,7 +220,7 @@ export function ConversationPanel({
           <FactSection
             title="User signals"
             pairs={[
-              ['Sentiment', row.user_sentiment],
+              ['Sentiment', row.user_sentiment && sentimentLabel(row.user_sentiment)],
               ['Satisfaction', row.estimated_satisfaction],
               ['Acknowledged', row.user_acknowledgment],
               ['Follow-up question', row.follow_up_question],
@@ -226,8 +246,8 @@ export function ConversationPanel({
           <FactSection
             title="Tools"
             pairs={[
-              ['Used', row.tools_used],
-              ['Calls by name', row.tool_count_by_name],
+              ['Used', row.tools_used?.map(toolLabel)],
+              ['Calls by name', callsByLabel(row.tool_count_by_name)],
             ]}
           />
           <FactSection

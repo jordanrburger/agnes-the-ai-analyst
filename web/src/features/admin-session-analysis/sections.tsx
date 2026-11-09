@@ -38,7 +38,7 @@ import {
   type ConversationFilters,
   type useConversations,
 } from './conversations'
-import { fmtN } from './format'
+import { fmtN, sourceLabel } from './format'
 import {
   CategoriesTable,
   CategoriesUnavailable,
@@ -83,7 +83,7 @@ const CORPUS_LABELS: Record<Corpus, string> = { all: 'All', chat: 'Chat', analys
 const CORPUS_OPTIONS: TimeRangeOption<Corpus>[] = CORPORA.map((corpus) => ({
   value: corpus,
   label: CORPUS_LABELS[corpus],
-  title: corpus === 'all' ? 'Both corpora' : `${CORPUS_LABELS[corpus]} conversations only`,
+  title: corpus === 'all' ? 'Chat and analyst' : `${CORPUS_LABELS[corpus]} conversations only`,
 }))
 
 function countsEveryone(search: SaSearch): string {
@@ -172,7 +172,7 @@ export function sessionAnalysisHeader(ctx: PageContext): DetailHeader {
               status.interval_label ||
               (status.interval_minutes ? `${status.interval_minutes} min` : '—'),
           },
-          { label: 'Corpora', value: status.corpora.join(' + ') || '—' },
+          { label: 'Sources', value: status.corpora.map(sourceLabel).join(' + ') || '—' },
           ...(status.telemetry_sessions
             ? []
             : [{ label: 'Telemetry sessions', value: 'Not analysed' }]),
@@ -281,7 +281,7 @@ function windowSection(summary: Summary, ctx: PageContext): DetailSection {
           }
         />
         <TimeRange
-          label="Corpus"
+          label="Source"
           value={resolved.corpus}
           options={CORPUS_OPTIONS}
           onChange={(corpus) =>
@@ -436,7 +436,7 @@ function hierarchySections(summary: Summary, ctx: PageContext): DetailSection[] 
     {
       id: 'taxonomy',
       title: 'Conversation Taxonomy',
-      meta: `Every Theme, Category and Topic with its conversations and health over the last ${ctx.resolved.days} days, across both corpora. Select a row for its detail.${countsEveryone(ctx.search)}`,
+      meta: `Every Theme, Category and Topic with its conversations and health over the last ${ctx.resolved.days} days, across chat and analyst. Select a row for its detail.${countsEveryone(ctx.search)}`,
       actions: (
         <>
           {index && taxonomyFind(index, ctx.categoryTerm, ctx.setCategoryTerm)}
@@ -514,7 +514,7 @@ function overviewSections(summary: Summary, ctx: PageContext): DetailSection[] {
         />
       ),
     },
-    { id: 'corpus', title: 'By corpus', body: <SourceTable rows={summary.by_source} /> },
+    { id: 'corpus', title: 'By source', body: <SourceTable rows={summary.by_source} /> },
     ...(ctx.startedBy
       ? [
           {

@@ -318,7 +318,9 @@ function taxonomyColumns(
     },
     {
       id: 'signals',
-      header: 'Signals / conversation',
+      header: 'Memory signals',
+      headTitle:
+        'Times people taught or corrected the assistant, or needed knowledge nobody wrote down',
       cell: signalsPerConversation,
       compact: 'hide',
       hideBelow: 1100,
@@ -376,10 +378,10 @@ export function taxonomyFacts(index: TaxonomyIndex, topics: TopicsOverview | und
   const { placement, run } = index.tree
   return [
     {
-      label: 'Fitted',
+      label: 'Last grouped',
       value: run?.completed_at ? <Timestamp value={run.completed_at} /> : 'never',
     },
-    { label: 'Fit', value: run ? fitModeLabel(run.fit_mode) : '—' },
+    { label: 'How', value: run ? fitModeLabel(run.fit_mode) : '—' },
     { label: 'Topics', value: fmtN(index.level('topic').length) },
     ...(topics?.available ? runFacts(topics).slice(4) : []),
     { label: 'Placed, all time', value: fmtN(placement.placed) },
@@ -433,7 +435,9 @@ export function TaxonomyActions({
     mutationFn: () => client.refit(true),
     onSuccess: (result) => {
       if (result.status === 'enqueued')
-        toast.success('Cold refit queued. Topics are matched to the taxonomy when it finishes.')
+        toast.success(
+          'Refit from scratch queued. Topics are matched to the taxonomy when it finishes.',
+        )
       else toast.info(result.reason || 'Refit skipped.')
       done()
     },
@@ -470,7 +474,7 @@ export function TaxonomyActions({
       <ConfirmAction
         open={confirming === 'refit'}
         title="Refit Topics from scratch?"
-        body="A cold refit clusters every analyzed conversation again instead of starting from the current topics. The new topics are matched to the existing ones, so names that still fit are kept."
+        body="A refit from scratch groups every analyzed conversation again instead of starting from the current Topics. The new topics are matched to the existing ones, so names that still fit are kept."
         confirmLabel="Refit"
         busyLabel="Queuing…"
         busy={refit.isPending}
@@ -955,7 +959,7 @@ function healthFacts(node: TaxonomyNode): Fact[] {
     { label: 'People', value: health ? fmtN(health.users) : '—' },
     { label: 'Success', value: <NodeSuccess node={node} /> },
     { label: 'Behavioral failures', value: behavioralFailures(node) },
-    { label: 'Signals per conversation', value: signalsPerConversation(node) },
+    { label: 'Memory signals per conversation', value: signalsPerConversation(node) },
     { label: '4-week trend', value: trendText(node) },
     { label: 'Conversations, all time', value: fmtN(node.conversations) },
   ]
@@ -1076,7 +1080,7 @@ function NodeConversations({
   const days = search.days ?? 30
   return (
     <SidePanelSection
-      title={node.level === 'topic' ? 'Nearest the centre' : 'Conversations'}
+      title={node.level === 'topic' ? 'Most typical conversations' : 'Conversations'}
       description="From all time, not only this window."
       end={
         total > 0 ? (

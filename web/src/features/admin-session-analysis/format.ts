@@ -52,6 +52,59 @@ export function humanize(value: string | null | undefined, fallback = 'unclassif
   return value ? value.replace(/_/g, ' ') : fallback
 }
 
+const FAILURE_LABELS: Record<string, string> = {
+  capability_gap: 'Beyond what it can do',
+  tool_error: 'A tool failed',
+  misunderstanding: 'Misunderstood the question',
+  incomplete_response: 'Incomplete answer',
+  user_abandoned: 'Person stopped replying',
+  abrupt_termination: 'Cut off mid-task',
+  quality_issue: 'Poor answer',
+  context_overflow: 'Conversation grew too long',
+  rate_limit_error: 'Hit a usage limit',
+  technical_error: 'Platform error',
+  other: 'Other',
+}
+
+const SIGNAL_SOURCE_LABELS: Record<string, string> = {
+  explicit_feedback: 'Feedback from the person',
+  external_outcome: 'What happened to the result',
+  recorded_error: 'A recorded error',
+  abrupt_termination: 'The conversation being cut off',
+  long_engaged: 'A long, engaged conversation',
+  llm_verdict: "The model's opinion",
+}
+
+const SOURCE_LABELS: Record<string, string> = { chat: 'Chat', analyst: 'Analyst' }
+
+function sentence(value: string | null | undefined, fallback: string): string {
+  const text = humanize(value, fallback)
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)}`
+}
+
+export function failureLabel(value: string | null | undefined): string {
+  return (value && FAILURE_LABELS[value]) || sentence(value, 'Unclassified')
+}
+
+export function sentimentLabel(value: string | null | undefined): string {
+  return sentence(value, 'Unclassified')
+}
+
+export function signalSourceLabel(value: string | null | undefined): string {
+  return (value && SIGNAL_SOURCE_LABELS[value]) || sentence(value, 'Unclassified')
+}
+
+export function sourceLabel(value: string | null | undefined): string {
+  return (value && SOURCE_LABELS[value]) || sentence(value, 'Unclassified')
+}
+
+export function toolLabel(tool: string | null | undefined): string {
+  if (!tool) return '—'
+  const [, server, name] = /^mcp__(.+?)__(.+)$/.exec(tool) ?? []
+  if (!server || !name) return sentence(tool, '—')
+  return server === 'host' ? sentence(name, '—') : `${sentence(name, '—')} (${humanize(server)})`
+}
+
 export function placementLabel(row: {
   placement?: string | null
   category_name?: string | null
