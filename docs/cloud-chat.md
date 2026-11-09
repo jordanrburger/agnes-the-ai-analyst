@@ -1319,9 +1319,10 @@ deployment; the second does not depend on the first:
   ```
 
 - **Every sandbox blackholes it before its runner starts.** apps-runner
-  starts the sandbox behind a gate: its command is
-  `python3 -I -S -c <services/apps_runner/metadata_guard.py> gate <runner argv>`,
-  which reads nothing from `/work` or site-packages and waits on an abstract
+  starts the sandbox behind a gate: its entrypoint is
+  `python3 -I -S -c <services/apps_runner/metadata_guard.py> gate`, followed by
+  the runner argv, with the image's healthcheck disabled. The gate
+  reads nothing from `/work` or site-packages and waits on an abstract
   Unix socket in the sandbox's network namespace. A short-lived guard
   container from the sandbox image then joins that namespace
   (`network_mode: container:<id>`, root, only `NET_ADMIN`,
@@ -1333,10 +1334,17 @@ deployment; the second does not depend on the first:
   the guard cannot install the routes, a metadata address still connects, or
   the gate is not released, apps-runner removes the sandbox and the create
   fails with `503 sandbox_metadata_guard_failed` or
-  `503 sandbox_metadata_reachable`. Every guarded sandbox carries the
-  `agnes.chat-sandbox-metadata-guarded` label. A sandbox created before this
-  guard existed is refused on resume (`409 sandbox_metadata_unguarded`), and
-  the gateway respawns it fresh with restore-context. The guard needs
+  `503 sandbox_metadata_reachable`. For every guarded sandbox apps-runner
+  records its container id and start time under
+  `${STATE_DIR}/chat-sandbox-guards/`. A sandbox without a matching record
+  (created before this guard existed), or one that was started again after its
+  first start (a manual `docker restart` or `docker start` gives it a fresh
+  network namespace without the routes and a new start time), is reported as
+  `metadata_guarded: false` and refused on resume
+  (`409 sandbox_metadata_unguarded`), and the gateway respawns it fresh with
+  restore-context. Agnes itself never restarts a sandbox. Code that runs right
+  after such a manual restart is covered only by the host layer above, so do
+  not restart sandbox containers by hand. The guard needs
   `python3` in the sandbox image, which every supported image has because the
   runner is Python. This holds in every egress mode and whatever the
   deployment's own infrastructure does. On a host without a metadata server

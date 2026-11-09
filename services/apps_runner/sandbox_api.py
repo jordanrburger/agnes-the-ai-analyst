@@ -92,8 +92,9 @@ _EXIT_POLL_SECONDS = 5.0
 _EXIT_DRAIN_IDLE_SECONDS = 1.0
 
 GUARD_LABEL = "agnes.chat-sandbox-guard"
-METADATA_GUARDED_LABEL = "agnes.chat-sandbox-metadata-guarded"
 _STALE_GUARD_STATES = ("created", "exited", "dead")
+_NO_HEALTHCHECK = {"test": ["NONE"]}
+_GUARD_RECORD_DIR = "chat-sandbox-guards"
 _GUARD_NAME_SUFFIX = "-netguard"
 _GUARD_WAIT_SECONDS = 30
 _GUARD_MEM_LIMIT = "64m"
@@ -276,9 +277,43 @@ def sandbox_probe(image: str = "", x_runner_token: str | None = Header(default=N
     }
 
 
+def _guard_record_path(name: str) -> Path:
+    from app.secrets import _state_dir
+
+    return _state_dir() / _GUARD_RECORD_DIR / f"{name}.json"
+
+
+def _started_at(container) -> str:
+    return str(((container.attrs or {}).get("State") or {}).get("StartedAt") or "")
+
+
+def _record_guarded(name: str, container) -> None:
+    path = _guard_record_path(name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    staged = path.with_suffix(".tmp")
+    staged.write_text(json.dumps({"container_id": str(container.id), "started_at": _started_at(container)}))
+    os.replace(staged, path)
+
+
+def _forget_guarded(name: str, container_id: str) -> None:
+    path = _guard_record_path(name)
+    with contextlib.suppress(OSError, ValueError):
+        if json.loads(path.read_text()).get("container_id") == container_id:
+            path.unlink()
+
+
 def _metadata_guarded(container) -> bool:
-    labels = ((container.attrs or {}).get("Config") or {}).get("Labels") or {}
-    return labels.get(METADATA_GUARDED_LABEL) == "1"
+    try:
+        record = json.loads(_guard_record_path(str(container.name)).read_text())
+    except (OSError, ValueError):
+        return False
+    started = _started_at(container)
+    return (
+        isinstance(record, dict)
+        and record.get("container_id") == str(container.id)
+        and bool(started)
+        and record.get("started_at") == started
+    )
 
 
 def _guard_exit_detail(status: int) -> str:
@@ -293,8 +328,10 @@ def _guard_exit_detail(status: int) -> str:
 
 def _remove_stale_guards(client, guard_name: str) -> None:
     for container in client.containers.list(all=True, filters={"label": f"{GUARD_LABEL}=1"}):
-        if container.name == guard_name or container.status in _STALE_GUARD_STATES:
-            with contextlib.suppress(Exception):
+        with contextlib.suppress(Exception):
+            container.reload()
+            stale = container.status in _STALE_GUARD_STATES and _age_seconds(container) > 2 * _GUARD_WAIT_SECONDS
+            if container.name == guard_name or stale:
                 container.remove(force=True)
 
 
@@ -305,7 +342,8 @@ def _block_metadata(client, image: str, name: str, container_id: str) -> str:
         _remove_stale_guards(client, guard_name)
         guard = client.containers.create(
             image,
-            command=["python3", "-c", _GUARD_SOURCE, "guard"],
+            entrypoint=["python3", "-c", _GUARD_SOURCE, "guard"],
+            healthcheck=_NO_HEALTHCHECK,
             name=guard_name,
             labels={GUARD_LABEL: "1"},
             network_mode=f"container:{container_id}",
@@ -399,10 +437,12 @@ def sandbox_up(name: str, payload: dict = Body(...), x_runner_token: str | None 
             init=True,
             stdin_open=True,
             tty=False,
-            command=["python3", "-I", "-S", "-c", _GUARD_SOURCE, "gate", *cmd],
+            entrypoint=["python3", "-I", "-S", "-c", _GUARD_SOURCE, "gate"],
+            command=cmd,
+            healthcheck=_NO_HEALTHCHECK,
             working_dir=str(spec.get("working_dir") or "") or None,
             environment=spec.get("env") or {},
-            labels={**(spec.get("labels") or {}), METADATA_GUARDED_LABEL: "1"},
+            labels=spec.get("labels") or {},
             network=network or None,
             volumes=volumes,
             mem_limit=spec.get("mem_limit") or None,
@@ -414,6 +454,12 @@ def sandbox_up(name: str, payload: dict = Body(...), x_runner_token: str | None 
             extra_hosts={"host.docker.internal": "host-gateway"},
         )
         refusal = _block_metadata(client, image, name, str(created.id))
+        if not refusal:
+            try:
+                created.reload()
+                _record_guarded(name, created)
+            except Exception:  # noqa: BLE001
+                refusal = "sandbox_metadata_guard_failed"
         if refusal:
             with contextlib.suppress(Exception):
                 created.remove(force=True)
@@ -476,6 +522,7 @@ def sandbox_rm(
         except Exception:  # noqa: BLE001, S110 — a stop failure must not block removal
             pass
     c.remove(force=True)
+    _forget_guarded(confined_name, str(c.id))
     return {"status": "removed"}
 
 

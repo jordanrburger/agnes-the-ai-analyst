@@ -198,6 +198,7 @@ class FakeDocker:
         self.by_id[c.id] = c
         c.attrs["NetworkSettings"] = {"Networks": {kw["network"]: {}} if kw.get("network") else {}}
         c.attrs["Config"] = {"Labels": dict(kw.get("labels") or {})}
+        c.attrs["State"] = {"ExitCode": 0, "StartedAt": "2026-08-01T10:00:01.5Z"}
         self.by_name[kw["name"]] = c
         return c
 
@@ -241,6 +242,7 @@ class FakeDocker:
 def client(monkeypatch, tmp_path):
     monkeypatch.setenv("APPS_RUNNER_TOKEN", "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr")
     monkeypatch.setenv("CHAT_SANDBOX_IMAGE_PREFIX", "agnes-chat-sandbox")
+    monkeypatch.setenv("STATE_DIR", str(tmp_path / "runner-state"))
     from services.apps_runner import api
 
     fake = FakeDocker()
@@ -361,9 +363,9 @@ def test_up_runs_hardened_container(client):
     assert kw["detach"] is True
     assert kw["stdin_open"] is True
     assert kw["tty"] is False
-    assert kw["command"][:4] == ["python3", "-I", "-S", "-c"]
-    assert kw["command"][5:] == ["gate", "python3", "/work/runner.py", "--session-id", "chat1"]
-    assert kw["labels"]["agnes.chat-sandbox-metadata-guarded"] == "1"
+    assert kw["entrypoint"][:4] == ["python3", "-I", "-S", "-c"] and kw["entrypoint"][5:] == ["gate"]
+    assert kw["command"] == ["python3", "/work/runner.py", "--session-id", "chat1"]
+    assert kw["healthcheck"] == {"test": ["NONE"]}
     assert kw["working_dir"] == "/work"
     assert kw["user"] == "999:999"
     assert kw["labels"]["agnes.chat-sandbox"] == "1"
@@ -396,7 +398,8 @@ def test_up_blackholes_metadata_inside_the_sandbox_network_namespace(client):
     assert kw["security_opt"] == ["no-new-privileges:true"]
     assert kw["labels"] == {"agnes.chat-sandbox-guard": "1"}
     assert kw["log_config"] == {"type": "json-file"}
-    assert kw["command"][:2] == ["python3", "-c"] and "RTN_BLACKHOLE" in kw["command"][2]
+    assert kw["entrypoint"][:2] == ["python3", "-c"] and "RTN_BLACKHOLE" in kw["entrypoint"][2]
+    assert kw["entrypoint"][3:] == ["guard"] and kw["healthcheck"] == {"test": ["NONE"]}
     assert fake.guards[-1].started and fake.guards[-1].removed
     assert not fake.by_id[sandbox_id].removed
 
@@ -961,11 +964,22 @@ def test_resume_refuses_a_sandbox_that_predates_the_metadata_guard(client):
     c, fake, tmp = client
     _up(c, tmp)
     cont = fake.by_name[NAME]
-    cont.attrs["Config"] = {"Labels": {"agnes.chat-sandbox": "1"}}
+    (tmp / "runner-state" / "chat-sandbox-guards" / f"{NAME}.json").unlink()
     r = c.post(f"/sandboxes/{NAME}/resume", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"})
     assert r.status_code == 409
     assert r.json()["detail"] == "sandbox_metadata_unguarded"
     assert cont.unpaused is False
+
+
+def test_a_restarted_sandbox_is_no_longer_reported_as_guarded(client):
+    c, fake, tmp = client
+    _up(c, tmp)
+    cont = fake.by_name[NAME]
+    headers = {"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}
+    assert c.get(f"/sandboxes/{NAME}/status", headers=headers).json()["metadata_guarded"] is True
+    cont.attrs["State"]["StartedAt"] = "2026-08-01T12:00:00Z"
+    assert c.get(f"/sandboxes/{NAME}/status", headers=headers).json()["metadata_guarded"] is False
+    assert c.post(f"/sandboxes/{NAME}/resume", headers=headers).status_code == 409
 
 
 def test_up_refuses_a_spec_without_a_command(client):
