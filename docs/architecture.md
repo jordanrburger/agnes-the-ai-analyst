@@ -722,48 +722,34 @@ All routes are FastAPI `APIRouter` instances registered in `app/main.py`.
 
 ### Web UI (`app/web/`)
 
-HTML dashboard routes served by Jinja2 templates (`app/web/templates/`), registered last
-in `app/main.py` (catch-all). Route handlers live in `app/web/router.py` and return
-`templates.TemplateResponse(request, "<name>.html", ctx)`.
+Every page is React (decision D66). One catch-all `GET` (`spa_catch_all` in
+`app/web/spa.py`, installed by `install_shell_catch_all` ahead of the final
+`_catch_all_404` in `app/web/server_routes.py`) matches the path against the
+`route` records in `web/pages/` and renders the SPA document:
+`spa_document.html` for the app and admin chrome, `spa_document_bare.html` for
+the bare chrome (sign-in and other public pages). A path that another server
+route would claim gets the same handler registered ahead of it, unless that
+route renders the shell itself (`_serves_its_own_shell`, today `/admin/chat`).
+The server keeps only what the document needs before the client starts:
+whether the route is public or session-only, a signed-out caller on a
+non-public route sent to `/login?next=…`, the admin `requires` gate of an
+admin route (`_requires_refusal`, 403 before the document is served), its
+server redirect, its title and chrome, and the bootstrap JSON. Guards, other
+access checks and missing-entity 404s belong to the API the page calls (D52); the
+React router, rail and admin navigation take it from there with no document
+reload. A first document load is labelled with the matched route's path in the
+HTTP metrics (`PAGE_TEMPLATE_SCOPE_KEY`, `path_template_of` in
+`app/observability/metrics.py`).
 
-**Base-template hierarchy (the design-system page shell — #367 / #482).** Every page
-`{% extends %}` one of three bases:
-
-- **`base_ds.html` — the canonical base.** Loads the stylesheets in the required
-  order (`style-custom` → `design-tokens` → `components` → `stack_card` → the
-  attribute-scoped `rail`/`paper-skin` sheets), sets
-  `<html data-theme="{{ instance_theme | default('blue') }}" data-ui-layout="rail">`
-  + the favicon, renders the production nav (`_app_rail.html` — the only chrome;
-  the topnav chrome (`_app_header.html`) was retired in Wave 0, 2026-08 —
-  `get_ui_layout()` always returns `"rail"`, and a configured
-  `instance.ui_layout` / `AGNES_UI_LAYOUT` is ignored with a startup warning),
-  the canonical `.container` shell, the operator
-  `custom_scripts` placements (`head_start` / `head_end` / `body_end`), and the global JS
-  (`_app_scripts.html` — undo toast, modal-Esc, command palette, admin shortcuts). It
-  **auto-imports `_components.html` as `ds`**, so pages call `{{ ds.button(…) }}` without
-  importing. Body extension point: `{% block content %}`. Blocks: `title`, `head_extra`,
-  `body_attrs`, `container_modifier`, `hero`, `flash`, `content`, `extra_scripts`,
-  `scripts` (plus `layout` to opt out of the `.container` wrap entirely, e.g. full-width
-  pages like `dashboard`).
-- **`base_page.html` — content-page shell (extends `base_ds`).** Adds the standard chrome:
-  an automatic gradient hero (`_page_hero.html`, rendered from top-level
-  `page_hero_eyebrow` / `page_hero_title` / `page_hero_subtitle` vars) + `{% block toolbar %}`
-  + `{% block page %}`. Use it for pages that have a hero (and optional toolbar).
-- **`base.html` — legacy.** Only bespoke/unmigrated pages still extend it: the
-  catalog/marketplace `*_detail` card-hero pages and the `_message` partial are
-  intentionally kept; any others are migration-tail follow-ups. **Do not build new pages
-  on `base.html`.**
-
-Shared partials: `_page_hero.html` (canonical hero), `_components.html` (the `ds.*` macro
-library — buttons, panels, tabs, …), `_app_rail.html` (nav), `_app_scripts.html` (global
-JS). Component CSS lives in `app/web/static/` (`style-custom.css` + `css/*.css`); all colours
-come from `--ds-*` tokens in `css/design-tokens.css`.
-
-Anti-drift is enforced by `tests/test_design_system_contract.py`: leaf templates may **not**
-reintroduce a `.container:has()` width opt-out or a bare `:root {}` token block, must use the
-canonical primitives (not deprecated class aliases), and must reference `var(--ds-primary)`
-rather than `var(--primary)`. The build recipe is under **Extending the Platform → New Web
-Page**.
+The document's Jinja context comes from `app/web/router.py` (`_chrome_ctx`,
+`_build_context`) and its partials under `app/web/templates/`
+(`_app_scripts.html`, `_shared_globals.html`, `_app_rail_react.html`,
+`_app_rail_overlays.html`, `_issue_dialog.html`, `_footer.html`, `_theme.html`,
+`_theme_resolve.html`, `_view_as_banner.html`, `_identity_watch.html`, …). The
+only other template is `data_app_waking.html`, the data-app proxy's holding
+page. Shared CSS lives in `app/web/static/` (`style-custom.css` + `css/*.css`);
+colours come from the `--ds-*` tokens in `css/design-tokens.css`, which React
+reads too. `tests/test_design_system_contract.py` guards those stylesheets.
 
 ---
 
@@ -2000,37 +1986,6 @@ keyed on `connection_id` alone.
 
 ### New Web Page
 
-A new page is React: see [`frontend-spa.md`](frontend-spa.md) and the pattern
-catalogue [`web/src/patterns/README.md`](../web/src/patterns/README.md). No new
-Jinja page is added. The recipe below is how the existing Jinja pages are
-built, for changes to a page that has no React head yet.
-
-Jinja pages use the design-system page shell (see **Web UI** above):
-
-1. Add a route in `app/web/router.py` returning
-   `templates.TemplateResponse(request, "<name>.html", ctx)`.
-2. Create `app/web/templates/<name>.html`:
-   - **Extend `base_page.html`** if the page has a gradient hero (and optional toolbar),
-     otherwise **`base_ds.html`**. **Never `base.html`** — it is legacy.
-   - On `base_page`: declare the hero with top-level
-     `{% set page_hero_eyebrow / page_hero_title / page_hero_subtitle %}` (it renders
-     automatically — do **not** `{% include "_page_hero.html" %}` yourself), put action
-     buttons in `{% block toolbar %}`, and the page body in `{% block page %}`.
-   - On `base_ds`: put the body in `{% block content %}`.
-   - Page-specific CSS goes in `{% block head_extra %}` (a `<style>` block) — never an
-     inline `<style>` in the body. Prefer the `--ds-*` tokens + existing component classes;
-     raw `#rrggbb` literals and `var(--primary)` are rejected by the contract test.
-   - Call `{{ ds.button(…) }}` / `{% call ds.panel(…) %}…{% endcall %}` directly — `ds` is
-     auto-imported by `base_ds`; **do not** add `{% import "_components.html" as ds %}`.
-   - Wider shell? `{% block container_modifier %}container--wide{% endblock %}`. Do **not**
-     add a `.container:has(.x){max-width}` opt-out or a bare `:root {}` block — both fail
-     `tests/test_design_system_contract.py`.
-   - Nav, theme (`data-theme`), favicon, operator `custom_scripts`, and the global JS are
-     already provided by the base — don't reimplement them.
-3. Verify: `pytest tests/test_design_system_contract.py tests/test_web_ui.py -q`, then
-   render-check the route (status 200; the hero renders exactly once; the canonical
-   `.container` is present; no `.container:has(` and no `class="page-shell"` in the output).
-
-Note: the legacy `.X-page { max-width }` inner-width wrappers some migrated
-pages still carry are intentional *content* widths inside the page-width `.container` (`--width-page`, 1400px), not a
-pattern to copy for new pages.
+Every page is React: see [`frontend-spa.md`](frontend-spa.md) and the pattern
+catalogue [`web/src/patterns/README.md`](../web/src/patterns/README.md). There
+is no Jinja page to add or extend (decision D66).
