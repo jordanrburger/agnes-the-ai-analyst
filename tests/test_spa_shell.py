@@ -769,6 +769,7 @@ def test_bootstrap_hides_admin_and_switched_off_routes_from_a_visitor_who_is_not
             "query_string": b"",
             "headers": [],
             "route": SimpleNamespace(path="/"),
+            "app": SimpleNamespace(state=SimpleNamespace()),
         }
     )
 
