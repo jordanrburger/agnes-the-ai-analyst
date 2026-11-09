@@ -16,10 +16,6 @@ TYPING_INTERVAL_SECONDS = 3.0
 TYPING_MAX_SECONDS = 600.0
 _ERROR_DETAIL_LIMIT = 300
 _RUNNER_GONE_KINDS = frozenset({"server_restarting", "subprocess_crashed"})
-_RUNNER_GONE_TEXT = "Agnes restarted while answering, so this reply stopped here. Send your message again."
-_RUNNER_RETRY_TEXT = (
-    "Agnes restarted while answering and is trying again. If no answer follows, send your message again."
-)
 _FENCE = re.compile(r"^\s{0,3}(```|~~~)")
 _HEADING = re.compile(r"^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$")
 
@@ -118,12 +114,14 @@ class TeamsSinkBridge:
         chat_id: str = "",
         owner: str = "",
         web_base: str = "",
+        brand: str = "Agnes",
     ) -> None:
         self._service_url = service_url
         self._conversation_id = conversation_id
         self._chat_id = chat_id
         self._owner = owner
         self._web_base = web_base.rstrip("/")
+        self._brand = brand
         self.reply_origin: dict[str, Any] = {
             "kind": "teams",
             "service_url": service_url,
@@ -200,7 +198,7 @@ class TeamsSinkBridge:
         elif kind == "approval_request":
             await self._on_request(
                 data,
-                "Agnes needs your approval before it can continue.",
+                f"{self._brand} needs your approval before it can continue.",
                 "This deployment has no public web URL configured, so there is nowhere to answer it. "
                 "It will be denied when it times out.",
                 "to allow or deny it. It expires on its own if nobody answers.",
@@ -208,9 +206,9 @@ class TeamsSinkBridge:
         elif kind == "question_request":
             await self._on_request(
                 data,
-                "Agnes is asking you a question.",
+                f"{self._brand} is asking you a question.",
                 "This deployment has no public web URL configured, so there is nowhere to answer it. "
-                "Agnes will continue without an answer when it times out.",
+                f"{self._brand} will continue without an answer when it times out.",
                 "to answer it. It expires on its own if nobody answers.",
             )
         elif kind == "confirmation_required":
@@ -229,10 +227,16 @@ class TeamsSinkBridge:
             if not turn_id or turn_id == self._notified_turn_id:
                 return
             self._notified_turn_id = turn_id
-            await self._say(_RUNNER_RETRY_TEXT if data.get("auto_respawn") is True else _RUNNER_GONE_TEXT)
+            await self._say(self._runner_retry_text() if data.get("auto_respawn") is True else self._runner_gone_text())
             return
         detail = ": ".join(p for p in (err_kind, str(data.get("message") or "")[:_ERROR_DETAIL_LIMIT]) if p)
         await self._say(f"Warning: {detail}" if detail else "Warning: something went wrong.")
+
+    def _runner_gone_text(self) -> str:
+        return f"{self._brand} restarted while answering, so this reply stopped here. Send your message again."
+
+    def _runner_retry_text(self) -> str:
+        return f"{self._brand} restarted while answering and is trying again. If no answer follows, send your message again."
 
     async def _on_request(self, data: dict, lead: str, no_web: str, tail: str) -> None:
         if data.get("attended"):
@@ -268,7 +272,7 @@ class TeamsSinkBridge:
 
 
 def sink_for_origin(origin: dict, *, chat_id: str, owner_email: str) -> TeamsSinkBridge | None:
-    from app.instance_config import get_public_url
+    from app.instance_config import get_instance_brand, get_public_url
 
     service_url = origin.get("service_url")
     conversation_id = origin.get("conversation_id")
@@ -283,4 +287,5 @@ def sink_for_origin(origin: dict, *, chat_id: str, owner_email: str) -> TeamsSin
         chat_id=chat_id,
         owner=owner_email,
         web_base=get_public_url() or "",
+        brand=get_instance_brand(),
     )

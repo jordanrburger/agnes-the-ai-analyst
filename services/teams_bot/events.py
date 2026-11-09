@@ -89,16 +89,16 @@ def linked_message(brand: str) -> str:
     return f"You're linked to {brand}. Send me a message to chat."
 
 
-def no_access_message() -> str:
-    return "You don't have access to Agnes chat yet. Ask an admin to grant your group access."
+def no_access_message(brand: str) -> str:
+    return f"You don't have access to {brand} chat yet. Ask an admin to grant your group access."
 
 
 def chat_unavailable_message() -> str:
     return "Chat is not available right now. Try again in a few minutes."
 
 
-def starting_message() -> str:
-    return "Agnes is still starting up. Please resend your message in a few seconds."
+def starting_message(brand: str) -> str:
+    return f"{brand} is still starting up. Please resend your message in a few seconds."
 
 
 def new_conversation_message() -> str:
@@ -110,8 +110,8 @@ def at_capacity_message() -> str:
 
 
 SENDER_LIMIT_MESSAGES = {
-    "message_too_long": "This message is too long for Agnes. Upload longer documents as files.",
-    "message_empty": "Type a message for Agnes to answer.",
+    "message_too_long": "This message is too long. Upload longer documents as files.",
+    "message_empty": "Type a message to get an answer.",
     "daily_budget_exhausted": "Your daily spend cap is reached. Try again tomorrow.",
     "max_session_tokens_exhausted": "This conversation has reached its token budget. Send new to start a new one.",
     "rate_limit_exceeded": "You are sending too many messages right now. Try again in a few minutes.",
@@ -222,11 +222,11 @@ def _audit_message(user_id: str, activity: TeamsActivity) -> None:
 
 
 async def _send_or_explain(app: Any, activity: TeamsActivity, make_send: Callable[[], Awaitable[Any]]) -> None:
+    from app.chat.claim_retry import send_retrying_claim_busy
     from app.chat.manager import ConcurrencyCapHit, SessionRuntimeUnavailable
-    from services.slack_bot.events import _send_retrying_claim_busy
 
     try:
-        await _send_retrying_claim_busy(app, make_send)
+        await send_retrying_claim_busy(app, make_send)
     except ConcurrencyCapHit:
         await _reply(activity, at_capacity_message())
     except SessionRuntimeUnavailable as exc:
@@ -251,7 +251,7 @@ async def _start_new_conversation(app: Any, mgr: Any, activity: TeamsActivity, e
 
 
 async def _attach_sink(mgr: Any, activity: TeamsActivity, session: Any, email: str) -> bool:
-    from app.instance_config import get_public_url
+    from app.instance_config import get_instance_brand, get_public_url
 
     sink = TeamsSinkBridge(
         service_url=activity.service_url,
@@ -259,10 +259,11 @@ async def _attach_sink(mgr: Any, activity: TeamsActivity, session: Any, email: s
         chat_id=session.id,
         owner=email,
         web_base=get_public_url() or "",
+        brand=get_instance_brand(),
     )
     schedule(mgr.attach(session.id, sink))
     if not await mgr.wait_until_live(session.id):
-        await _reply(activity, starting_message())
+        await _reply(activity, starting_message(get_instance_brand()))
         return False
     return True
 
@@ -271,18 +272,18 @@ async def _handle_message(app: Any, activity: TeamsActivity, user_id: str) -> No
     from app.auth.access import can_access
     from app.chat.manager import ConcurrencyCapHit, is_blank_message
     from app.chat.types import Surface
-    from app.instance_config import chat_message_max_chars
+    from app.instance_config import chat_message_max_chars, get_instance_brand
     from app.resource_types import ResourceType
     from src.repositories import users_repo
 
     user = await asyncio.to_thread(users_repo().get_by_id, user_id)
     email = (user or {}).get("email")
     if not email:
-        await _reply(activity, no_access_message())
+        await _reply(activity, no_access_message(get_instance_brand()))
         return
     allowed = await asyncio.to_thread(can_access, user_id, ResourceType.CHAT.value, "chat")
     if not allowed:
-        await _reply(activity, no_access_message())
+        await _reply(activity, no_access_message(get_instance_brand()))
         return
     await asyncio.to_thread(_audit_message, user_id, activity)
     text = activity.text

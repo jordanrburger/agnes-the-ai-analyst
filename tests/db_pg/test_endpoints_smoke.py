@@ -441,7 +441,7 @@ class TestTeamsMessagesSmoke:
         assert sent[-1] == events.linked_message("Agnes")
         assert c.post(path, json=self._activity(), headers=signed).status_code == 202
         asyncio.run(scheduled.pop())
-        assert sent[-1] in (events.no_access_message(), events.chat_unavailable_message())
+        assert sent[-1] in (events.no_access_message("Agnes"), events.chat_unavailable_message())
         assert c.post(path, json=self._activity(tenant_id="other-tenant"), headers=signed).status_code == 202
         assert c.post(path, json=self._activity() | {"type": "typing"}, headers=signed).status_code == 202
         assert scheduled == [] and len(sent) == 3
