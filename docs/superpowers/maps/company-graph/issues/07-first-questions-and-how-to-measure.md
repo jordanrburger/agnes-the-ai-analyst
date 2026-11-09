@@ -151,13 +151,14 @@ What follows from that:
 ## Rerun of questions 1 to 3 (9 Nov)
 
 Same subjects as 3 Nov, on the internal instance with the record route on, skills and memory included, and organisation nodes
-off. **Of 6 answers, 4 pass and 2 are partly answered, with none failed.** On 3 Nov the same 6 were 0 passed, 4 partly and 2 failed.
-Question 2 does not pass as written, because it asks about data apps and nothing links them.
+off. **Of 6 answers, 2 pass and 4 are partly answered, with none failed.** On 3 Nov the same 6 were 0 passed, 4 partly and 2 failed.
+Question 1 stays partly because a link through a table doesn't show reliance on the metric. Question 2 does not pass as written,
+because it asks about data apps and nothing links them.
 
 | Question, subject | 3 Nov | 9 Nov | Calls, answer size | What it found and what it still misses |
 |---|---|---|---|---|
-| 1, `<metric A>` | Partly | Pass | 3, under 1 KB plus the owner read | No artifact pins the metric. One artifact reads its table, and the owner comes from the artifact list. The link is through the table, so it doesn't prove the artifact uses this metric's logic. |
-| 1, `<metric B>` | Partly | Pass | 3, under 1 KB plus the owner read | Same shape, and the same artifact as 3 Nov. |
+| 1, `<metric A>` | Partly | Partly | 3, under 1 KB plus the owner read | No artifact pins the metric. One artifact reads its table, and the owner comes from the artifact list. The link is through the table, so it doesn't show the artifact uses this metric's logic. Same limit as 3 Nov, now far cheaper to reach. |
+| 1, `<metric B>` | Partly | Partly | 3, under 1 KB plus the owner read | Same shape and limit, and the same artifact as 3 Nov. |
 | 2, `<table A>` | Failed | Partly | 1, about 3 KB | 23 of 23 declared metrics, the 1 live artifact and 5 skills. Misses 6 metrics that use it only in SQL, 1 semantic model and 2 documents. Data apps and pipelines remain unknown. |
 | 2, `<table B>` | Failed | Partly | 1, under 1 KB | 2 of 2 metrics and 1 of 2 live artifacts. The other was seen on 3 Nov only in the admin-wide list, which this credential is now refused, so I can't say whether a reader rule or a gap hid it. Data apps and pipelines remain unknown. |
 | 3, `<table A>` | Partly | Pass | 1, about 3 KB | 5 skills and no memory, matching 3 Nov on memory. It includes the Store skill that search missed, and 4 plugin skills that 3 Nov could not reach. |
@@ -174,7 +175,7 @@ Question 2 does not pass as written, because it asks about data apps and nothing
 - **It doesn't argue for a graph over a plain lookup.** Each question needed at most one extra hop, which a table of mentions could also answer. The graph's case still rests on question 4 (ticket 05).
 - **The credential reads artifacts like any analyst,** so this is closer to a normal user than 3 Nov but is not the source-parity check.
 
-**Before any customer.** The ticket 10 condition "questions 1 to 3 pass" isn't met as written, because of question 2. Getting there needs data apps to declare their tables, which no route provides, or a ruling that narrows question 2 to what records hold.
+**Before any customer.** The ticket 10 condition "questions 1 to 3 pass" isn't met as written, because of questions 1 and 2. Question 2 needs data apps to declare their tables, which no route provides, or a ruling that narrows it to what records hold. Question 1 needs an artifact that pins the metric or a link from SQL to the metric's logic, or a ruling that a labelled link through the table is enough.
 
 ### Small fixes noticed, whichever way this goes
 
