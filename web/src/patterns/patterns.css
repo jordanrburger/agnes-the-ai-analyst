@@ -6748,7 +6748,10 @@ button.resource-chip:active {
 }
 
 .activity-list[data-layout='compact'] .activity-row {
+  max-height: none;
   padding-block: 7px;
+  text-align: start;
+  white-space: normal;
 }
 
 .activity-list[data-layout='compact'] .activity-row__main {
@@ -6758,8 +6761,12 @@ button.resource-chip:active {
 }
 
 .activity-list[data-layout='compact'] .activity-row__title {
-  flex: none;
+  overflow: visible;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow-wrap: break-word;
   font-size: var(--fs-13, 13px);
+  white-space: normal;
 }
 
 .activity-list[data-layout='compact'] .activity-row__detail::before {
