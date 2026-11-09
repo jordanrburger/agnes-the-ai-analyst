@@ -1111,8 +1111,12 @@ A name an admin gave to part of the Conversation Taxonomy. Later regroupings kee
 _Avoid_: Locked, frozen, manual name
 
 **Unplaced conversation**:
-An analysed conversation with no Conversation Category right now: it fell outside every Topic, has not been grouped yet, or its Topic has no Category yet. Probe and test conversations are never Unplaced. It is counted on its own line, never folded into a Theme.
+An analysed conversation with no Conversation Category right now: it fell outside every Topic, has not been grouped yet, or its Topic has no Category yet. Probe and test conversations are never Unplaced. It is counted on its own line, never folded into a Theme. Unplaced describes conversations; a Topic with no Category is **Not in a Category yet**.
 _Avoid_: Uncategorised, unclassified, other, not placed, orphan, miscellaneous
+
+**Not in a Category yet**:
+A Conversation Topic that has no Conversation Category, listed in its own group in the Conversation Taxonomy. It describes the Topic; the Topic's conversations count as Unplaced until a naming pass places it.
+_Avoid_: Unplaced (for a Topic), orphan topic
 
 **Probe and test conversation**:
 A conversation that only checks the agent is there, such as a greeting or "reply with exactly…". It is recognised by a fixed rule, never sent for analysis or grouped, and counted on its own line.

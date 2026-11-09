@@ -17,6 +17,7 @@ session_analysis_app.add_typer(taxonomy_app, name="taxonomy")
 
 _ROOT = "/api/admin/session-analysis/taxonomy"
 _LIST_HINT = "Run `agnes admin session-analysis taxonomy list` to see node ids."
+_MIN_RATE_COUNT = 10
 _EVENT_KINDS = ("created", "renamed", "moved", "merged", "split", "dormant", "reactivated", "retired")
 
 
@@ -61,14 +62,24 @@ def _resolve(ref: str) -> str:
     raise typer.Exit(1)
 
 
+def _window_count(node: dict) -> int:
+    return int((node.get("health") or {}).get("conversations") or 0)
+
+
 def _label(node: dict) -> str:
     status = "" if node.get("status") == "active" else f" [{node.get('status')}]"
     pinned = " (pinned)" if node.get("name_pinned") else ""
     name = _plain(node.get("name")) or "(unnamed)"
     health = node.get("health") or {}
-    rate = health.get("success_rate")
-    success = f", {rate:.0%} succeeded" if rate is not None else ""
-    return f"{node['id'][:8]}  {name}{pinned}{status}  {node.get('conversations', 0)} conversations{success}"
+    count = _window_count(node)
+    succeeded = int(health.get("succeeded") or 0)
+    success = f", {succeeded} succeeded" if count else ""
+    if count >= _MIN_RATE_COUNT:
+        success = f", {succeeded / count:.0%} succeeded"
+    return (
+        f"{node['id'][:8]}  {name}{pinned}{status}  {count} conversations{success}"
+        f"  ({node.get('conversations', 0)} all time)"
+    )
 
 
 def _rate(value: float | None) -> str:
@@ -124,7 +135,9 @@ def status(as_json: bool = typer.Option(False, "--json")):
 
 @taxonomy_app.command("list")
 def taxonomy_list(
-    days: int = typer.Option(30, "--days", min=1, max=365, help="Window for each node's success rate."),
+    days: int = typer.Option(
+        30, "--days", min=1, max=365, help="Window for each node's conversations and success rate."
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Show the taxonomy as a tree: Themes, their Categories, and their Topics."""
@@ -144,18 +157,18 @@ def taxonomy_list(
     def walk(node: dict, depth: int) -> None:
         shown.add(node["id"])
         typer.echo("  " * depth + _label(node))
-        for child in sorted(children.get(node["id"], []), key=lambda n: -int(n.get("conversations") or 0)):
+        for child in sorted(children.get(node["id"], []), key=lambda n: -_window_count(n)):
             walk(child, depth + 1)
 
     for level in ("theme", "category", "topic"):
         roots = [n for n in nodes if n["level"] == level and n.get("parent_id") not in known and n["id"] not in shown]
         if roots and level != "theme":
             typer.echo(f"Without a parent ({level}s):")
-        for node in sorted(roots, key=lambda n: -int(n.get("conversations") or 0)):
+        for node in sorted(roots, key=lambda n: -_window_count(n)):
             walk(node, 1 if level != "theme" else 0)
     placement = data.get("placement") or {}
     typer.echo(
-        f"Placed: {placement.get('placed', 0)}  Unplaced: {placement.get('unplaced', 0)}"
+        f"All time: Placed: {placement.get('placed', 0)}  Unplaced: {placement.get('unplaced', 0)}"
         f"  Probe & test: {placement.get('probe', 0)}"
     )
 

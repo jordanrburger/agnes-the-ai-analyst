@@ -72,7 +72,7 @@ export function runFacts(data: TopicsOverview) {
   return [
     { label: 'Fitted', value: run ? <Timestamp value={run.completed_at} /> : 'never' },
     { label: 'Fit', value: run ? fitModeLabel(run.fit_mode) : '—' },
-    { label: 'Topics (k)', value: run?.k != null ? fmtN(run.k) : '—' },
+    { label: 'Topics', value: run ? fmtN(data.topics.length) : '—' },
     {
       label: 'Conversations',
       value: run?.n_conversations != null ? fmtN(run.n_conversations) : '—',

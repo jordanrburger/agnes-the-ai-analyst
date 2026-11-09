@@ -3,7 +3,7 @@ from __future__ import annotations
 import time
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 import sqlalchemy as sa
 from sqlalchemy import Connection, Engine, select, update
@@ -55,29 +55,36 @@ def not_private_sql(alias: str) -> str:
     )
 
 
-_WINDOW_CONVERSATIONS = (
-    "SELECT f.source, f.thread_id, f.user_id, f.task_succeeded, f.is_technical_failure, "
-    "nullif(btrim(f.failure_type), '') AS failure_type, p.run_id, p.cluster_id, p.topic_id, p.category_id, "
-    "p.theme_id, "
-    "EXISTS (SELECT 1 FROM memory_item_usage u WHERE u.source = f.source AND u.thread_id = f.thread_id) "
-    "AS attributed FROM session_conversation_paths p "
-    "JOIN session_facets f ON f.source = p.source AND f.thread_id = p.thread_id "
-    "WHERE f.is_probe IS FALSE AND f.conversation_end >= :since AND f.conversation_end < :until "
-    f"AND {not_private_sql('f')}"
-)
-_CONVERSATION_OUTCOMES = sa.text(
-    "SELECT c.source, c.thread_id, c.task_succeeded, c.attributed, c.cluster_id, "
-    "coalesce(t.is_misc, false) AS cluster_is_misc, c.topic_id, c.category_id, c.theme_id "
-    f"FROM ({_WINDOW_CONVERSATIONS}) c "
-    "LEFT JOIN session_topics t ON t.run_id = c.run_id AND t.topic_id = c.cluster_id "
-    "ORDER BY c.source, c.thread_id"
-)
+WindowOn = Literal["conversation_end", "conversation_start"]
 
 
-def _health_ctes(node_column: str, scope: str) -> str:
+def _window_conversations(window_on: WindowOn = "conversation_end") -> str:
+    return (
+        "SELECT f.source, f.thread_id, f.user_id, f.task_succeeded, f.is_technical_failure, "
+        "nullif(btrim(f.failure_type), '') AS failure_type, p.run_id, p.cluster_id, p.topic_id, p.category_id, "
+        "p.theme_id, "
+        "EXISTS (SELECT 1 FROM memory_item_usage u WHERE u.source = f.source AND u.thread_id = f.thread_id) "
+        "AS attributed FROM session_conversation_paths p "
+        "JOIN session_facets f ON f.source = p.source AND f.thread_id = p.thread_id "
+        f"WHERE f.is_probe IS FALSE AND f.{window_on} >= :since AND f.{window_on} < :until "
+        f"AND {not_private_sql('f')}"
+    )
+
+
+def _conversation_outcomes_sql(window_on: WindowOn) -> sa.TextClause:
+    return sa.text(
+        "SELECT c.source, c.thread_id, c.task_succeeded, c.attributed, c.cluster_id, "
+        "coalesce(t.is_misc, false) AS cluster_is_misc, c.topic_id, c.category_id, c.theme_id "
+        f"FROM ({_window_conversations(window_on)}) c "
+        "LEFT JOIN session_topics t ON t.run_id = c.run_id AND t.topic_id = c.cluster_id "
+        "ORDER BY c.source, c.thread_id"
+    )
+
+
+def _health_ctes(node_column: str, scope: str, window_on: WindowOn) -> str:
     return (
         "WITH conv AS (SELECT source, thread_id, user_id, task_succeeded, is_technical_failure, failure_type, "
-        f"{node_column} AS node_id, attributed FROM ({_WINDOW_CONVERSATIONS}) w WHERE {scope}), "
+        f"{node_column} AS node_id, attributed FROM ({_window_conversations(window_on)}) w WHERE {scope}), "
         "health AS (SELECT node_id, count(*) AS conversations, count(DISTINCT user_id) AS users, "
         "count(*) FILTER (WHERE task_succeeded) AS succeeded, "
         "count(*) FILTER (WHERE NOT task_succeeded) AS failures, "
@@ -101,9 +108,9 @@ _HEALTH_COLUMNS = (
 )
 
 
-def _health_sql(path_column: str) -> sa.TextClause:
+def _health_sql(path_column: str, window_on: WindowOn) -> sa.TextClause:
     return sa.text(
-        _health_ctes(path_column, f"{path_column} IS NOT NULL")
+        _health_ctes(path_column, f"{path_column} IS NOT NULL", window_on)
         + "SELECT n.id AS node_id, n.name, n.parent_id, n.status, "
         + _HEALTH_COLUMNS
         + "FROM session_taxonomy_nodes n LEFT JOIN health h ON h.node_id = n.id "
@@ -113,13 +120,14 @@ def _health_sql(path_column: str) -> sa.TextClause:
     )
 
 
-_UNPLACED_HEALTH = sa.text(
-    _health_ctes("CAST(NULL AS TEXT)", "topic_id IS NOT NULL AND category_id IS NULL")
-    + "SELECT "
-    + _HEALTH_COLUMNS
-    + "FROM (SELECT 1) one LEFT JOIN health h ON TRUE LEFT JOIN failure_mix fm ON TRUE "
-    "LEFT JOIN signal_mix sm ON TRUE"
-)
+def _unplaced_health_sql(window_on: WindowOn) -> sa.TextClause:
+    return sa.text(
+        _health_ctes("CAST(NULL AS TEXT)", "topic_id IS NOT NULL AND category_id IS NULL", window_on)
+        + "SELECT "
+        + _HEALTH_COLUMNS
+        + "FROM (SELECT 1) one LEFT JOIN health h ON TRUE LEFT JOIN failure_mix fm ON TRUE "
+        "LEFT JOIN signal_mix sm ON TRUE"
+    )
 
 
 def _ratio(part: int, whole: int) -> float | None:
@@ -493,22 +501,30 @@ class SessionTaxonomyPgRepository:
         counts.update({row.placement: int(row.n) for row in rows})
         return counts
 
-    def node_health(self, *, level: str, since: datetime, until: datetime) -> list[dict[str, Any]]:
+    def node_health(
+        self, *, level: str, since: datetime, until: datetime, window_on: WindowOn = "conversation_end"
+    ) -> list[dict[str, Any]]:
         path_column = HEALTH_LEVELS[level]
         params = {"level": level, "since": since, "until": until, "kinds": list(_HEALTH_SIGNAL_KINDS)}
         with self._engine.connect() as conn:
-            rows = conn.execute(_health_sql(path_column), params).mappings().all()
+            rows = conn.execute(_health_sql(path_column, window_on), params).mappings().all()
         return [_node_health(dict(row)) for row in rows]
 
-    def unplaced_health(self, *, since: datetime, until: datetime) -> dict[str, Any]:
+    def unplaced_health(
+        self, *, since: datetime, until: datetime, window_on: WindowOn = "conversation_end"
+    ) -> dict[str, Any]:
         params = {"since": since, "until": until, "kinds": list(_HEALTH_SIGNAL_KINDS)}
         with self._engine.connect() as conn:
-            row = conn.execute(_UNPLACED_HEALTH, params).mappings().one()
+            row = conn.execute(_unplaced_health_sql(window_on), params).mappings().one()
         return _health_metrics(dict(row))
 
-    def conversation_outcomes(self, *, since: datetime, until: datetime) -> list[dict[str, Any]]:
+    def conversation_outcomes(
+        self, *, since: datetime, until: datetime, window_on: WindowOn = "conversation_end"
+    ) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
-            rows = conn.execute(_CONVERSATION_OUTCOMES, {"since": since, "until": until}).mappings().all()
+            rows = (
+                conn.execute(_conversation_outcomes_sql(window_on), {"since": since, "until": until}).mappings().all()
+            )
         return [dict(row) for row in rows]
 
     def run_topics(self, run_id: str) -> list[dict[str, Any]]:
