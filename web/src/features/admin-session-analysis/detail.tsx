@@ -99,8 +99,8 @@ function Extraction({
     return (
       <>
         <Note tone="neutral">
-          This transcript is still on record and the prompt has not changed since this row was
-          extracted — what follows is exactly what the model saw.
+          This transcript is still on record and the prompt version has not changed since this row
+          was extracted — what follows is exactly the transcript the model saw.
         </Note>
         <CodeBlock code={data.transcript} label="Transcript the model saw" />
       </>

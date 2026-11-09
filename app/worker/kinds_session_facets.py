@@ -118,9 +118,7 @@ ENDING_KEPT_WATERMARK = "session_facets:ending_kept"
 
 
 def note_ending_kept_rendering() -> None:
-    watermarks = export_watermarks_repo()
-    if watermarks.get(ENDING_KEPT_WATERMARK) is None:
-        watermarks.set(ENDING_KEPT_WATERMARK, datetime.now(UTC), "")
+    export_watermarks_repo().set_if_absent(ENDING_KEPT_WATERMARK, datetime.now(UTC), "")
 
 
 #: The late-feedback sweep's own watermark (issue #2542). A thumbs-up/down is
