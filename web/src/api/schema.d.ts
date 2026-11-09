@@ -8373,7 +8373,8 @@ export interface paths {
          * Get Tree
          * @description The live Conversation Taxonomy: every active or dormant Theme, Category and Topic with its conversation count and health.
          *
-         *     `placement` counts the analysed conversations that have a Conversation
+         *     `conversations` is all time; `health` covers the `days` window, the same
+         *     one `/summary` uses. `placement` is all time and counts the analysed conversations that have a Conversation
          *     Category (`placed`), have none (`unplaced`: outside every Topic, not yet
          *     grouped, or in a Topic with no Category yet), or were set aside as probe
          *     and test traffic (`probe`).
@@ -79940,7 +79941,7 @@ export interface components {
             absent_cold_refits: number;
             /**
              * Conversations
-             * @description Placed conversations in the active run under this node.
+             * @description Placed conversations in the active run under this node, all time. For the window, read `health.conversations`.
              * @default 0
              */
             conversations: number;

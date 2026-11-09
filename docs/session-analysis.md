@@ -2076,9 +2076,19 @@ so they refuse too; `taxonomy refit` (`POST /topics/refit?cold=true`) does not.
   Categories with no live Theme and Topics with no live Category get their
   own groups. It reads the tree with `trend=true`: four weekly windows ending
   now, one `node_health()` call per level per week, so each node carries
-  `trend: [{since, until, conversations, success_rate}]`, oldest first. The
-  health columns cover the page's 7/30/90-day window across both corpora,
-  since `node_health()` has no corpus filter. The fit facts come from the
+  `trend: [{since, until, conversations, success_rate}]`, oldest first. Every
+  count and rate in the table, group headers, node panel and child tables reads
+  `health`, over the page's 7/30/90-day window across both corpora, since
+  `node_health()` has no corpus filter. The taxonomy routes pass
+  `window_on="conversation_start"` and `window_since(days)`, so a Theme's count
+  matches the Themes table at the "all" corpus setting; `conversations` on a
+  node stays all time and shows only under an "all time" label. A node's Impact
+  uses the same window, and its "Show the last N days in Conversations" link
+  opens both corpora, so the row's count and the list it opens agree. Topic
+  Findings keep the default `conversation_end` window. A rate with fewer than
+  `MIN_RATE_COUNT` (10) conversations shows only its count, with no percentage
+  or pill, and the trend uses only the weeks that reach it. The Topics fact is
+  the count of live Topic nodes, not the run's requested `k`. The fit facts come from the
   tree's own `run`, plus drift and pending embeddings from `/topics` when
   clustering is available.
 - **What changed** reads `/taxonomy/events` from the chosen date, a week ago

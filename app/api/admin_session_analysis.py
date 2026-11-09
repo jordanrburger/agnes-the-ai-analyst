@@ -34,13 +34,13 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
-from app.api.admin_session_taxonomy_health import hierarchy_enabled, refuse_unless_hierarchy
+from app.api.admin_session_taxonomy_health import hierarchy_enabled, refuse_unless_hierarchy, window_since
 from app.auth.access import require_admin
 from app.auth.super_admin import require_audit_log_access, require_transcript_access
 from app.cursor import MAX_OFFSET
@@ -439,33 +439,6 @@ def _use_pg() -> bool:
     return use_pg()
 
 
-def _since(days: int) -> datetime:
-    """The start of a `days`-wide window, aligned to the UTC day boundary.
-
-    Four routes take a `days` parameter and the page draws them together, so
-    they have to agree on the window. Sharing the arithmetic is not enough to
-    get that: each request evaluates `now()` at its own instant, so parallel
-    calls landed microseconds apart and a conversation sitting exactly on the
-    boundary could be inside one response and outside another — the audit
-    quietly disagreeing with the aggregate beside it about a row.
-
-    Truncating to midnight makes every request in the same UTC day compute
-    the SAME instant, so the guarantee is real rather than approximate. It
-    also lines the window up with `daily_trend`'s buckets, which group by
-    day: the earliest bar is now a whole day rather than a partial one that
-    shrinks as the day goes on.
-
-    `days - 1`, because today is one of the days. Aligning to midnight and
-    still subtracting a full `days` spans `days + 1` calendar dates — "last
-    7 days" would reach back over eight of them, and the trend chart would
-    draw eight bars — since the filter is `conversation_start >= since` and
-    the current, partial day counts too. The window is today plus the
-    `days - 1` dates before it.
-    """
-    start_of_today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
-    return start_of_today - timedelta(days=days - 1)
-
-
 #: Shape returned by ``/topics`` and ``/topics/{topic_id}`` whenever
 #: clustering is unavailable — one literal, reused so every unavailable
 #: branch answers with the exact same zeroed fields.
@@ -617,7 +590,7 @@ def summary(
     first as an empty state.
     """
     cfg = get_session_analysis_config()
-    since = _since(days)
+    since = window_since(days)
     repo = _repo()
     data = repo.summary(since=since, source=source)
     # The trend rides along with the aggregate rather than living behind its
@@ -686,7 +659,7 @@ def facets(
     """
     q = q.strip() if q else None
     refuse_unless_hierarchy(q=q, theme=theme, topic=topic)
-    since = _since(days) if days else None
+    since = window_since(days) if days else None
     repo = _repo()
     filters = {
         "source": source,
@@ -731,7 +704,7 @@ def audit(
     """
     cfg = get_session_analysis_config()
     repo = _repo()
-    result = repo.audit(since=_since(days), source=source)
+    result = repo.audit(since=window_since(days), source=source)
     result["taxonomy"] = _taxonomy(repo)
     result["enabled"] = cfg is not None
     result["days"] = days
@@ -746,7 +719,7 @@ def tools(
     _user: dict = Depends(require_transcript_access),
 ) -> dict:
     """Most-used tools across analysed conversations."""
-    return {"rows": _repo().tool_usage(since=_since(days), source=source, limit=limit)}
+    return {"rows": _repo().tool_usage(since=window_since(days), source=source, limit=limit)}
 
 
 def _store_backlog(cfg: dict | None) -> dict | None:

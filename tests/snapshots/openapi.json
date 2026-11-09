@@ -121809,7 +121809,7 @@
           },
           "conversations": {
             "default": 0,
-            "description": "Placed conversations in the active run under this node.",
+            "description": "Placed conversations in the active run under this node, all time. For the window, read `health.conversations`.",
             "title": "Conversations",
             "type": "integer"
           },
@@ -165308,7 +165308,7 @@
     },
     "/api/admin/session-analysis/taxonomy": {
       "get": {
-        "description": "The live Conversation Taxonomy: every active or dormant Theme, Category and Topic with its conversation count and health.\n\n`placement` counts the analysed conversations that have a Conversation\nCategory (`placed`), have none (`unplaced`: outside every Topic, not yet\ngrouped, or in a Topic with no Category yet), or were set aside as probe\nand test traffic (`probe`).",
+        "description": "The live Conversation Taxonomy: every active or dormant Theme, Category and Topic with its conversation count and health.\n\n`conversations` is all time; `health` covers the `days` window, the same\none `/summary` uses. `placement` is all time and counts the analysed conversations that have a Conversation\nCategory (`placed`), have none (`unplaced`: outside every Topic, not yet\ngrouped, or in a Topic with no Category yet), or were set aside as probe\nand test traffic (`probe`).",
         "operationId": "get_tree_api_admin_session_analysis_taxonomy_get",
         "parameters": [
           {
