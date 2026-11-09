@@ -746,6 +746,7 @@ def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
             },
         ],
         "flags": {"guards": {}},
+        "version": spa.APP_VERSION,
     }
 
 
