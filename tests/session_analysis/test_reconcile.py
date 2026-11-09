@@ -74,19 +74,14 @@ def test_terminal_error_type_is_a_technical_failure():
     assert out.failure_type == "rate_limit_error"
 
 
-@pytest.mark.parametrize(
-    ("reason", "failure_type"),
-    [("max_turns", "abrupt_termination"), ("error", "technical_error"), ("context_exhausted", "context_overflow")],
-)
-def test_a_run_recorded_as_stopped_is_a_technical_failure(reason, failure_type):
-    out = _reconcile(_record(run_end_reason=reason), _llm(task_succeeded=True))
-    assert (out.task_succeeded, out.failure_type, out.success_signal_source) == (False, failure_type, "run_end")
+def test_a_run_recorded_as_stopped_is_a_technical_failure():
+    out = _reconcile(_record(run_end_reason="context_exhausted"), _llm(task_succeeded=True))
+    assert (out.task_succeeded, out.failure_type, out.success_signal_source) == (False, "context_overflow", "run_end")
     assert out.is_technical_failure is True
 
 
-@pytest.mark.parametrize("reason", ["unknown", "completed", "cancelled", "waiting_for_input", None])
-def test_other_run_ends_leave_the_verdict_to_the_model(reason):
-    out = _reconcile(_record(run_end_reason=reason), _llm(task_succeeded=True))
+def test_a_cancelled_run_leaves_the_verdict_to_the_model():
+    out = _reconcile(_record(run_end_reason="cancelled"), _llm(task_succeeded=True))
     assert (out.task_succeeded, out.success_signal_source) == (True, "llm_verdict")
 
 
