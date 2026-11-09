@@ -46,13 +46,14 @@ def _echo_json(body: object) -> None:
 
 def _echo(body: dict, as_json: bool) -> None:
     if as_json:
-        _echo_json(body)
+        _echo_json({**body, "source": "server"})
         return
     if "agent_id" in body:
         own = LEVEL_TEXT.get(body.get("level") or "", "your default")
         typer.echo(f"For this agent: {own}. Applies now: {LEVEL_TEXT[body['effective']]}.")
-        return
-    typer.echo(f"Your default: {LEVEL_TEXT[body['level']]}.")
+    else:
+        typer.echo(f"Your default: {LEVEL_TEXT[body['level']]}.")
+    typer.echo("source: server")
 
 
 @approval_level_app.command("show")
@@ -60,7 +61,10 @@ def show(
     agent: str = typer.Option("", "--agent", help="One agent (slug or id) instead of your default"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Show your default approval level, or the one that applies to one agent."""
+    """Show your default approval level, or the one that applies to one agent.
+
+    Approval levels are per-person server app-state, never pulled locally, so there is no --scope;
+    output ends with `source: server`."""
     path = "/api/me/preferences/approval-level"
     if agent.strip():
         path += f"/agents/{_agent_id(agent)}"

@@ -47,8 +47,9 @@ never apply to other people who use a shared agent.
 
 ## Only you can change it
 
-Your choice can be changed only by you, signed in to Agnes. An agent cannot raise it, and neither
-can Claude or a token.
+Your choice can be changed only by you: signed in to Agnes, or, where your admin allows it, with
+your own full-surface personal token (below). An agent cannot raise it, and neither can Claude or
+the token `agnes auth login` stores.
 
 Where your admin turned it on, you can also see your choice from a terminal with
 `agnes agent approval-level show` (`--agent <name>` for one agent), and change it with
