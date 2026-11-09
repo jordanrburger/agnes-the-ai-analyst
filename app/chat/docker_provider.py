@@ -685,14 +685,14 @@ class DockerSandboxProvider:
                 raise SandboxCapacityError("docker_max_total_sandboxes reached") from exc
             if exc.status_code == 503 and exc.detail == "sandbox_metadata_reachable":
                 raise RuntimeError(
-                    f"refusing to start a chat sandbox: the {self._network_name()} network reaches the cloud "
-                    "metadata server; block it with scripts/ops/agnes-metadata-harden.sh "
-                    f"{self._network_name()} (docs/cloud-chat.md, Security)"
+                    "refusing to start a chat sandbox: the cloud metadata server stayed reachable from it "
+                    f"after the blackhole routes were installed; block it with scripts/ops/agnes-metadata-harden.sh "
+                    f"{self._network_name()} (docs/cloud-chat.md, Egress)"
                 ) from exc
-            if exc.status_code == 503 and exc.detail == "sandbox_metadata_probe_failed":
+            if exc.status_code == 503 and exc.detail == "sandbox_metadata_guard_failed":
                 raise RuntimeError(
-                    f"refusing to start a chat sandbox: could not verify that the {self._network_name()} network "
-                    "cannot reach the cloud metadata server (the probe needs python3 in the sandbox image)"
+                    "refusing to start a chat sandbox: apps-runner could not cut it off from the cloud metadata "
+                    "server (the guard needs python3 in the sandbox image and NET_ADMIN for its own helper container)"
                 ) from exc
             raise
         identity = created.get("container_id")

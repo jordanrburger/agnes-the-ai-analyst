@@ -43,7 +43,7 @@ import tempfile
 import threading
 import time
 from datetime import UTC, datetime
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 from fastapi import APIRouter, Body, Header, HTTPException
 from fastapi.responses import StreamingResponse
@@ -91,33 +91,11 @@ _STREAM_QUEUE_MAX = 1024
 _EXIT_POLL_SECONDS = 5.0
 _EXIT_DRAIN_IDLE_SECONDS = 1.0
 
-_METADATA_ADDRESSES = ("169.254.169.254", "fd00:ec2::254", "fd20:ce::254")
-_METADATA_PORT = 80
-_METADATA_PROBE_TIMEOUT_SECONDS = 2.0
-_METADATA_PROBE_TTL_SECONDS = 300.0
-_METADATA_PROBE_MEM_LIMIT = "64m"
-_METADATA_PROBE_SCRIPT = """
-import json, socket, sys, threading
-addresses, port, timeout = json.loads(sys.argv[1]), int(sys.argv[2]), float(sys.argv[3])
-reached = []
-def probe(address):
-    family = socket.AF_INET6 if ":" in address else socket.AF_INET
-    try:
-        with socket.socket(family, socket.SOCK_STREAM) as sock:
-            sock.settimeout(timeout)
-            sock.connect((address, port))
-    except OSError:
-        return
-    reached.append(address)
-threads = [threading.Thread(target=probe, args=(address,)) for address in addresses]
-for thread in threads:
-    thread.start()
-for thread in threads:
-    thread.join()
-print(json.dumps(sorted(reached)))
-"""
-_metadata_probe_lock = threading.Lock()
-_metadata_blocked_until: dict[str, float] = {}
+GUARD_LABEL = "agnes.chat-sandbox-guard"
+_GUARD_NAME_SUFFIX = "-netguard"
+_GUARD_WAIT_SECONDS = 30
+_GUARD_MEM_LIMIT = "64m"
+_GUARD_SOURCE = (Path(__file__).parent / "metadata_guard.py").read_text()
 
 
 def _api():
@@ -296,47 +274,44 @@ def sandbox_probe(image: str = "", x_runner_token: str | None = Header(default=N
     }
 
 
-def _metadata_reached_from(client, image: str, network: str) -> list[str]:
-    output = client.containers.run(
-        image,
-        command=[
-            "python3",
-            "-c",
-            _METADATA_PROBE_SCRIPT,
-            json.dumps(list(_METADATA_ADDRESSES)),
-            str(_METADATA_PORT),
-            str(_METADATA_PROBE_TIMEOUT_SECONDS),
-        ],
-        network=network or None,
-        remove=True,
-        detach=False,
-        stdout=True,
-        stderr=False,
-        mem_limit=_METADATA_PROBE_MEM_LIMIT,
-        cap_drop=["ALL"],
-        security_opt=["no-new-privileges:true"],
-    )
-    reached = json.loads(output.decode() if isinstance(output, bytes) else str(output))
-    if not isinstance(reached, list) or not all(isinstance(address, str) for address in reached):
-        raise ValueError("metadata probe printed an unexpected result")
-    return reached
+def _guard_exit_detail(status: int) -> str:
+    from services.apps_runner import metadata_guard
+
+    if status == metadata_guard.EXIT_BLOCKED:
+        return ""
+    if status == metadata_guard.EXIT_REACHABLE:
+        return "sandbox_metadata_reachable"
+    return "sandbox_metadata_guard_failed"
 
 
-def _refuse_if_metadata_reachable(client, image: str, network: str) -> None:
-    import docker.errors
-
-    key = str(client.networks.get(network).id) if network else "bridge"
-    with _metadata_probe_lock:
-        if _metadata_blocked_until.get(key, 0.0) > time.monotonic():
-            return
-        try:
-            reached = _metadata_reached_from(client, image, network)
-        except (docker.errors.ContainerError, ValueError) as exc:
-            raise HTTPException(status_code=503, detail="sandbox_metadata_probe_failed") from exc
-        if reached:
-            _metadata_blocked_until.pop(key, None)
-            raise HTTPException(status_code=503, detail="sandbox_metadata_reachable")
-        _metadata_blocked_until[key] = time.monotonic() + _METADATA_PROBE_TTL_SECONDS
+def _block_metadata(client, image: str, name: str, container_id: str) -> str:
+    guard_name = f"{name}{_GUARD_NAME_SUFFIX}"
+    with contextlib.suppress(Exception):
+        client.containers.get(guard_name).remove(force=True)
+    guard = None
+    try:
+        guard = client.containers.create(
+            image,
+            command=["python3", "-c", _GUARD_SOURCE],
+            name=guard_name,
+            labels={GUARD_LABEL: "1"},
+            network_mode=f"container:{container_id}",
+            user="0:0",
+            cap_drop=["ALL"],
+            cap_add=["NET_ADMIN"],
+            security_opt=["no-new-privileges:true"],
+            mem_limit=_GUARD_MEM_LIMIT,
+            log_config={"type": "json-file"},
+        )
+        guard.start()
+        status = int(guard.wait(timeout=_GUARD_WAIT_SECONDS).get("StatusCode", -1))
+    except Exception:  # noqa: BLE001
+        return "sandbox_metadata_guard_failed"
+    finally:
+        if guard is not None:
+            with contextlib.suppress(Exception):
+                guard.remove(force=True)
+    return _guard_exit_detail(status)
 
 
 # ---------------------------------------------------------------------------
@@ -391,7 +366,6 @@ def sandbox_up(name: str, payload: dict = Body(...), x_runner_token: str | None 
                 client.networks.create(network, driver="bridge", internal=bool(spec.get("internal_network")))
             elif spec.get("internal_network") and not (getattr(existing_nets[0], "attrs", None) or {}).get("Internal"):
                 raise HTTPException(status_code=400, detail="network_not_internal")
-        _refuse_if_metadata_reachable(client, image, network)
         if old is not None:
             old_networks = ((old.attrs or {}).get("NetworkSettings") or {}).get("Networks") or {}
             if not owned_networks.intersection(old_networks):
@@ -419,6 +393,11 @@ def sandbox_up(name: str, payload: dict = Body(...), x_runner_token: str | None 
             security_opt=["no-new-privileges:true"],
             extra_hosts={"host.docker.internal": "host-gateway"},
         )
+        refusal = _block_metadata(client, image, name, str(created.id))
+        if refusal:
+            with contextlib.suppress(Exception):
+                created.remove(force=True)
+            raise HTTPException(status_code=503, detail=refusal)
     return {"status": "started", "container_id": str(created.id)}
 
 

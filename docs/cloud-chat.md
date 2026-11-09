@@ -781,9 +781,9 @@ provider that is `chat.docker_egress_mode`: `none` joins the sandbox to
 an internal Docker network with no route off the host, and `allowlist`
 adds the egress-proxy sidecar so only `chat.docker_egress_allow_hosts`
 are reachable (see [Egress](#egress) below). In every mode, `open`
-included, a docker sandbox cannot reach the cloud metadata server: the host
-firewall drops it and apps-runner refuses to create a sandbox whose network
-still reaches it. On kai-agent, egress policy belongs to the engine's own
+included, a docker sandbox cannot reach the cloud metadata server: each
+sandbox gets blackhole routes for the metadata addresses that it cannot
+remove, and the host firewall drops the traffic as a second layer. On kai-agent, egress policy belongs to the engine's own
 sandbox. The bundled PreToolUse hook in the
 workspace template (`.claude/hooks/pre_tool_use.py`) additionally refuses
 workspace-destructive bash, and marks high-blast-radius commands as
@@ -1300,7 +1300,7 @@ had exited stayed exited and unnoticed (#1250). So:
 on a plain bridge, so without a firewall rule it could reach the metadata
 server (`169.254.169.254`, and `fd00:ec2::254` / `fd20:ce::254` over IPv6) and
 read the VM's service-account token. Two layers close that on every
-deployment:
+deployment; the second does not depend on the first:
 
 - **The host blocks it.** `scripts/ops/agnes-metadata-harden.sh` installs a
   `DOCKER-USER` DROP from the `agnes-apps` subnet (the default
@@ -1318,17 +1318,21 @@ deployment:
   sudo scripts/ops/agnes-metadata-harden.sh <chat.docker_network> "chat sandbox"
   ```
 
-- **apps-runner refuses a sandbox that could reach it.** Before it creates a
-  sandbox, the runner starts a throwaway container from the sandbox image on
-  the sandbox's network and tries a TCP connection to each metadata address.
-  If one connects, the create fails with `503 sandbox_metadata_reachable` and
-  the chat turn reports that the network must be hardened first. A probe that
-  cannot run (no `python3` in the image) fails closed too
-  (`sandbox_metadata_probe_failed`). A blocked result is reused for five
-  minutes per Docker network ID, so a recreated network is probed again at
-  once. This holds whatever the egress mode and whatever the deployment's own
-  infrastructure does. A host with no metadata server at all (on-prem) passes,
-  because nothing answers the connection.
+- **Every sandbox blackholes it itself.** Right after apps-runner starts a
+  sandbox, and before it hands the sandbox to the gateway, it runs a
+  short-lived guard container from the sandbox image in the sandbox's own
+  network namespace (`network_mode: container:<id>`, only `NET_ADMIN`,
+  `no-new-privileges`). The guard (`services/apps_runner/metadata_guard.py`)
+  adds a blackhole route for each metadata address over netlink, then checks
+  that a TCP connection to each one fails. The sandbox has no `NET_ADMIN`, so
+  agent code cannot remove the routes, and a firewall reload on the host does
+  not touch them. If the guard cannot install the routes or a metadata address
+  still connects, apps-runner removes the sandbox and the create fails with
+  `503 sandbox_metadata_guard_failed` or `503 sandbox_metadata_reachable`. The
+  guard needs `python3` in the sandbox image, which every supported image has
+  because the runner is Python. This holds in every egress mode and whatever
+  the deployment's own infrastructure does. On a host without a metadata
+  server (on-prem) the routes are harmless and nothing is refused.
 
 The in-workspace PreToolUse hook still applies in all modes as
 defense-in-depth (advisory only — see the Security model above).

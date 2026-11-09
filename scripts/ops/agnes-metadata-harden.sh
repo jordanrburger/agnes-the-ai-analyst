@@ -31,10 +31,6 @@ WHAT="${2:-$NETWORK}"
 METADATA_IP="169.254.169.254"
 METADATA_IPV6="fd00:ec2::254 fd20:ce::254"
 
-if ! command -v iptables >/dev/null 2>&1; then
-    echo "WARN: iptables not found; $WHAT containers can reach $METADATA_IP (cloud metadata) — block it manually, see docs/architecture.md" >&2
-    exit 0
-fi
 if ! docker network inspect "$NETWORK" >/dev/null 2>&1; then
     echo "WARN: docker network $NETWORK does not exist yet; $WHAT metadata egress NOT blocked on this run (compose creates the network on up; the next run picks it up)" >&2
     exit 0
@@ -60,9 +56,15 @@ drop_metadata() {
     fi
 }
 
-for subnet in $SUBNETS; do
-    drop_metadata iptables "$subnet" "$METADATA_IP/32"
-done
+if [ -n "$SUBNETS" ]; then
+    if ! command -v iptables >/dev/null 2>&1; then
+        echo "WARN: iptables not found; $WHAT containers can reach $METADATA_IP (cloud metadata) — block it manually, see docs/architecture.md" >&2
+    else
+        for subnet in $SUBNETS; do
+            drop_metadata iptables "$subnet" "$METADATA_IP/32"
+        done
+    fi
+fi
 if [ -n "$SUBNETS6" ]; then
     if ! command -v ip6tables >/dev/null 2>&1; then
         echo "WARN: ip6tables not found; $WHAT containers can reach the IPv6 cloud metadata addresses over $SUBNETS6 — block them manually" >&2

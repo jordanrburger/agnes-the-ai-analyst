@@ -73,7 +73,7 @@ def _run(
     else:
         real = shutil.which("grep")
         coreutils_dir = str(Path(real).parent) if real else "/usr/bin:/bin"
-        path = f"{bin_dir}:{coreutils_dir}"
+        path = f"{bin_dir}:{coreutils_dir}:/bin"
     return subprocess.run(
         [bash, str(HELPER), NETWORK, "kai sandbox"], capture_output=True, text=True, env={"PATH": path}, check=False
     )
