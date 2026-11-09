@@ -63,3 +63,5 @@ class AgentSettingsChangeOut(BaseModel):
 
 class AgentSettingsChangeListOut(BaseModel):
     data: list[AgentSettingsChangeOut]
+    has_more: bool
+    next_cursor: str | None = None

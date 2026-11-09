@@ -8704,10 +8704,26 @@
             },
             "title": "Data",
             "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
           }
         },
         "required": [
-          "data"
+          "data",
+          "has_more"
         ],
         "title": "AgentSettingsChangeListOut",
         "type": "object"
@@ -232939,7 +232955,7 @@
     },
     "/api/v1/agent-settings-changes": {
       "get": {
-        "description": "Settings changes made from chat to the caller's own agents, newest first: what changed, and whether it was applied, waits for the owner (`pending`), was declined, undone or `expired`. Narrow to one agent with `agent_id` and to one `status`. With `agent_surface_parity` on, also readable with the CLI login token and the person's Claude connector; never from an agent run. Behind `agent_surface_parity` (`404 agent_surface_parity_disabled`).",
+        "description": "Settings changes made from chat to the caller's own agents, newest first: what changed, and whether it was applied, waits for the owner (`pending`), was declined, undone, `expired` or `failed`. Narrow to one agent with `agent_id` and to one `status`; page with `cursor` from `next_cursor`. With `agent_surface_parity` on, also readable with the CLI login token and the person's Claude connector; never from an agent run. Behind `agent_surface_parity` (`404 agent_surface_parity_disabled`).",
         "operationId": "list_settings_changes_api_v1_agent_settings_changes_get",
         "parameters": [
           {
@@ -232972,7 +232988,8 @@
                     "applied",
                     "declined",
                     "undone",
-                    "expired"
+                    "expired",
+                    "failed"
                   ],
                   "type": "string"
                 },
@@ -232993,6 +233010,23 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 500,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
             }
           },
           {

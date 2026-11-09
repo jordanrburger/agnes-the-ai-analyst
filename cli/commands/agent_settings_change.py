@@ -20,6 +20,7 @@ class StatusChoice(StrEnum):
     declined = "declined"
     undone = "undone"
     expired = "expired"
+    failed = "failed"
 
 
 def _fail(resp) -> None:
@@ -72,9 +73,13 @@ def list_changes(
     agent: str = typer.Option("", "--agent", help="Only changes to this agent (slug or id)"),
     status: StatusChoice | None = typer.Option(None, "--status", help="Only changes in this state"),
     limit: int = typer.Option(50, "--limit", min=1, max=200),
+    cursor: str = typer.Option("", "--cursor", help="Continue from a previous page's next cursor"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """List settings changes your agents made or proposed from chat, newest first."""
+    """List settings changes your agents made or proposed from chat, newest first.
+
+    Settings changes are server app-state, never pulled locally, so there is no --scope; output ends
+    with `source: server`."""
     params: dict = {"limit": limit}
     if agent.strip():
         from cli.commands.agent import _resolve_agent
@@ -82,6 +87,8 @@ def list_changes(
         params["agent_id"] = _resolve_agent(agent.strip())["id"]
     if status is not None:
         params["status"] = status.value
+    if cursor.strip():
+        params["cursor"] = cursor.strip()
     resp = api_get(BASE, params=params)
     if resp.status_code != 200:
         _fail(resp)
@@ -92,18 +99,29 @@ def list_changes(
     rows = body.get("data") or []
     if not rows:
         typer.echo("No settings changes from chat.")
-        return
     for change in rows:
         typer.echo("\n".join(_change_lines(change)))
+    if body.get("next_cursor"):
+        typer.echo(f"More: agnes agent settings-change list --cursor {body['next_cursor']}")
+    typer.echo("source: server")
 
 
 @settings_change_app.command("show")
 def show(change_id: str = typer.Argument(..., help="Change id"), as_json: bool = typer.Option(False, "--json")):
-    """Show one settings change: what changed, before and after, and where it stands."""
+    """Show one settings change: what changed, before and after, and where it stands.
+
+    Settings changes are server app-state, never pulled locally, so there is no --scope; output ends
+    with `source: server`."""
     resp = api_get(f"{BASE}/{_segment(change_id)}")
     if resp.status_code != 200:
         _fail(resp)
     _echo_change(resp.json(), as_json)
+    _show_source(as_json)
+
+
+def _show_source(as_json: bool) -> None:
+    if not as_json:
+        typer.echo("source: server")
 
 
 def _act(change_id: str, action: str, as_json: bool) -> None:

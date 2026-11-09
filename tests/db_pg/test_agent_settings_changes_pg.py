@@ -299,6 +299,11 @@ def test_the_owner_reviews_proposals_from_a_terminal_but_only_a_full_token_confi
     listed = world.client.get(PATH, headers=connector, params={"status": "pending"})
     assert listed.status_code == 200, listed.text
     assert {c["id"] for c in listed.json()["data"]} == {first["id"], second["id"]}
+    page = world.client.get(PATH, headers=connector, params={"status": "pending", "limit": 1}).json()
+    assert page["has_more"] is True and len(page["data"]) == 1
+    rest = world.client.get(PATH, headers=connector, params={"status": "pending", "cursor": page["next_cursor"]}).json()
+    assert {page["data"][0]["id"], *(c["id"] for c in rest["data"])} == {first["id"], second["id"]}
+    assert rest["has_more"] is False and rest["next_cursor"] is None
     assert world.client.get(PATH, headers=_auth(_mint_identity_jwt(run.id))).status_code == 403
     for weak in (connector, stack):
         assert world.client.post(f"{PATH}/{first['id']}/confirm", headers=weak).status_code == 403

@@ -998,13 +998,27 @@ def secret_card(
 @router.get("", response_model=AgentSettingsChangeListOut, dependencies=[Depends(require_surface_parity)])
 def list_settings_changes(
     agent_id: str | None = Query(default=None, min_length=1, max_length=200),
-    status: Literal["pending", "applied", "declined", "undone", "expired"] | None = None,
+    status: Literal["pending", "applied", "declined", "undone", "expired", "failed"] | None = None,
     limit: int = Query(default=50, ge=1, le=200),
+    cursor: str | None = Query(default=None, max_length=500),
     user: dict = Depends(require_person_credential_for_agents),
 ) -> dict:
-    """Settings changes made from chat to the caller's own agents, newest first: what changed, and whether it was applied, waits for the owner (`pending`), was declined, undone or `expired`. Narrow to one agent with `agent_id` and to one `status`. With `agent_surface_parity` on, also readable with the CLI login token and the person's Claude connector; never from an agent run. Behind `agent_surface_parity` (`404 agent_surface_parity_disabled`)."""
-    rows = agent_settings_changes_repo().list_for_owner(str(user["id"]), agent_id=agent_id, status=status, limit=limit)
-    return {"data": [change_view(row) for row in rows]}
+    """Settings changes made from chat to the caller's own agents, newest first: what changed, and whether it was applied, waits for the owner (`pending`), was declined, undone, `expired` or `failed`. Narrow to one agent with `agent_id` and to one `status`; page with `cursor` from `next_cursor`. With `agent_surface_parity` on, also readable with the CLI login token and the person's Claude connector; never from an agent run. Behind `agent_surface_parity` (`404 agent_surface_parity_disabled`)."""
+    from app.cursor import decode_id_cursor, encode_id_cursor, raise_invalid_cursor
+
+    try:
+        after = decode_id_cursor(cursor, scope="settings-changes")
+    except ValueError:
+        raise_invalid_cursor()
+    rows = agent_settings_changes_repo().list_for_owner(
+        str(user["id"]), agent_id=agent_id, status=status, after_id=after, limit=limit + 1
+    )
+    page, has_more = rows[:limit], len(rows) > limit
+    return {
+        "data": [change_view(row) for row in page],
+        "has_more": has_more,
+        "next_cursor": encode_id_cursor(str(page[-1]["id"]), scope="settings-changes") if has_more else None,
+    }
 
 
 @router.get("/{change_id}", response_model=AgentSettingsChangeOut)

@@ -30462,7 +30462,7 @@ export interface paths {
         };
         /**
          * List Settings Changes
-         * @description Settings changes made from chat to the caller's own agents, newest first: what changed, and whether it was applied, waits for the owner (`pending`), was declined, undone or `expired`. Narrow to one agent with `agent_id` and to one `status`. With `agent_surface_parity` on, also readable with the CLI login token and the person's Claude connector; never from an agent run. Behind `agent_surface_parity` (`404 agent_surface_parity_disabled`).
+         * @description Settings changes made from chat to the caller's own agents, newest first: what changed, and whether it was applied, waits for the owner (`pending`), was declined, undone, `expired` or `failed`. Narrow to one agent with `agent_id` and to one `status`; page with `cursor` from `next_cursor`. With `agent_surface_parity` on, also readable with the CLI login token and the person's Claude connector; never from an agent run. Behind `agent_surface_parity` (`404 agent_surface_parity_disabled`).
          */
         get: operations["list_settings_changes_api_v1_agent_settings_changes_get"];
         put?: never;
@@ -41605,6 +41605,10 @@ export interface components {
         AgentSettingsChangeListOut: {
             /** Data */
             data: components["schemas"]["AgentSettingsChangeOut"][];
+            /** Has More */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
         };
         /** AgentSettingsChangeOut */
         AgentSettingsChangeOut: {
@@ -149509,8 +149513,9 @@ export interface operations {
         parameters: {
             query?: {
                 agent_id?: string | null;
-                status?: ("pending" | "applied" | "declined" | "undone" | "expired") | null;
+                status?: ("pending" | "applied" | "declined" | "undone" | "expired" | "failed") | null;
                 limit?: number;
+                cursor?: string | null;
             };
             header?: {
                 authorization?: string | null;

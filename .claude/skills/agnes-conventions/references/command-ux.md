@@ -63,6 +63,8 @@ work — that is worse than not having the flag.
 | `agnes admin kai e2b-key status` | the key's presence lives in the server's secrets vault and the domain in its config overlay, never pulled locally; output ends with `source: server`. |
 | `agnes admin product-events status\|export` | the product-event outbox, its delivery state and the presence of the receiver's credentials are server app-state, never pulled locally; `status` output ends with `source: server`. |
 | `agnes agent approval-level show` | a person's approval levels are per-user server app-state, never pulled locally; text output ends with `source: server`, `--json` carries `"source": "server"`. |
+| `agnes agent settings-change list\|show` | settings changes made from chat are per-user server app-state, never pulled locally; text output ends with `source: server`. |
+| `agnes agent connection list` | connections and their state for the person are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes agent handoff chains\|show` | chains of work handed between a person's agents are per-user server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes agent revisions list\|show` | an agent's Instruction Revisions are server app-state, written in the same transaction as the agent's instructions and never pulled locally; `list` text output ends with `source: server`. |
 | `agnes knowledge-repo search\|read\|links` | the index of a person's Personal Knowledge Repository is owner-only server app-state; the laptop vault is the person's own and is not Agnes's to search. Every hit is labelled "your repository"; text output ends with `source: server`. |

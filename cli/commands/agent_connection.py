@@ -57,7 +57,10 @@ def list_connections(
     agent: str = typer.Argument(..., help="Agent slug or id"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """List connections: whether you can use each and whether the agent does."""
+    """List connections: whether you can use each and whether the agent does.
+
+    Connections and their state for you are server app-state, never pulled locally, so there is no
+    --scope; output ends with `source: server`."""
     resp = api_get("/api/v1/chat-connections", params={"agent": _agent_id(agent)})
     if resp.status_code != 200:
         _fail(resp)
@@ -68,10 +71,10 @@ def list_connections(
     rows = body.get("connections") or []
     if not rows:
         typer.echo("No connections are registered.")
-        return
     for row in rows:
         used = "used by the agent" if row["attached"] else ""
         typer.echo(f"{row['source_id']:<28} {row['name']:<28} {STATE_TEXT.get(row['state'], row['state']):<26} {used}")
+    typer.echo("source: server")
 
 
 @connection_app.command("attach")
