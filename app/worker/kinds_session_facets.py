@@ -459,9 +459,12 @@ def record_from_conversation(conv: dict) -> ConversationRecord:
 
 
 def with_unattended(records: list[ConversationRecord]) -> list[ConversationRecord]:
-    unattended = agent_runs_repo().session_ids_for_trigger_kinds(
-        [record.thread_id for record in records], tuple(sorted(UNATTENDED_TRIGGER_KINDS))
-    )
+    try:
+        unattended = agent_runs_repo().session_ids_for_trigger_kinds(
+            [record.thread_id for record in records], tuple(sorted(UNATTENDED_TRIGGER_KINDS))
+        )
+    except RequiresPostgresBackend:
+        return records
     return [replace(record, unattended=True) if record.thread_id in unattended else record for record in records]
 
 
