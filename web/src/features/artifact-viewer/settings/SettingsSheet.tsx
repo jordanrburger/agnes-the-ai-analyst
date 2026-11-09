@@ -251,6 +251,7 @@ export function SettingsSheet({
       ),
     })
     const spaces = pageContext.data
+    const finalEditable = spaces?.settings_redesign_enabled === true
     if (spaces?.knowledge_spaces_enabled && !trashed) {
       const detailApi = artifactDetailApi(api)
       const appears = appearsIn.data?.data.length ?? 0
@@ -275,7 +276,7 @@ export function SettingsSheet({
             </div>
           ),
         })
-      if ((manage && a.status !== 'final') || spaces.has_pages)
+      if ((manage && (finalEditable || a.status !== 'final')) || spaces.has_pages)
         items.push({
           id: 'pages',
           label: 'Pages',
@@ -285,10 +286,11 @@ export function SettingsSheet({
               <PagesSection
                 client={detailApi}
                 artifactId={id}
-                canEdit={manage && a.status !== 'final'}
+                canEdit={manage && (finalEditable || a.status !== 'final')}
                 pageId={pageSel.id}
                 pageVersion={pageSel.version}
                 readerEnabled={spaces.space_reader_enabled}
+                treeEnabled={spaces.confluence_import_enabled}
                 readerUrl={a.url}
                 spacePath={spacePath}
                 viewHints={{}}

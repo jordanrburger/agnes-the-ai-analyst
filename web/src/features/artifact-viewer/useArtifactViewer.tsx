@@ -40,6 +40,7 @@ import {
 import { ConfirmDialog, TextDialog, type ConfirmKind, type ViewerDialog } from './dialogs'
 import { editorApi, KEYS as EDITOR_KEYS } from '../artifact-editor/api'
 import { artifactDetailApi, KEYS as DETAIL_KEYS } from '../artifact-detail/api'
+import { validUntilDate } from '../artifact-detail/settings'
 import { Contents, useSpaceTrail, type SpaceSearch } from './contents'
 import { SpaceHome, useSpaceHome } from './spaceHome'
 import { clearLocal, recordKey } from '../artifact-editor/localStore'
@@ -131,13 +132,10 @@ export function useArtifactViewer(
   const spaceContext = useQuery({
     queryKey: DETAIL_KEYS.context(id),
     queryFn: () => artifactDetailApi(api).context(id),
-    enabled:
-      enabled &&
-      bootstrap.artifacts?.space_reader_enabled === true &&
-      !!artifact.data &&
-      artifact.data.status !== 'trashed',
+    enabled: enabled && !!artifact.data && artifact.data.status !== 'trashed',
     staleTime: 60_000,
   })
+  const redesigned = spaceContext.data?.settings_redesign_enabled === true
   const spacesOn =
     !!spaceContext.data?.knowledge_spaces_enabled && !!spaceContext.data?.space_reader_enabled
   const trail = useSpaceTrail(api, id, data?.share_id, search, spacesOn)
@@ -400,9 +398,25 @@ export function useArtifactViewer(
   const showingRow = versions.data?.find((v) => v.number === showing)
   const manage = at(viewer?.level, 'manage')
   const hides = readerHides(data, viewer?.level)
+  const pageList = useQuery({
+    queryKey: [...DETAIL_KEYS.context(id), 'comment-pages'],
+    queryFn: () => artifactDetailApi(api).pages(id),
+    enabled: enabled && !!spaceContext.data?.has_pages,
+    staleTime: 60_000,
+  })
+  const pageTitles = useMemo(
+    () =>
+      Object.fromEntries(
+        (pageList.data ?? [])
+          .filter((p) => p.id !== 'home')
+          .map((p) => [p.id, p.title || 'Untitled page']),
+      ),
+    [pageList.data],
+  )
   const commentsCtx = {
     api,
     id: enabled ? id : '',
+    pages: pageTitles,
     manage,
     versions: (versions.data ?? []).map((v) => v.number).sort((a, b) => b - a),
     head,
@@ -534,6 +548,7 @@ export function useArtifactViewer(
             aiAvailable: viewer?.ai_available === true,
             versions: versionsCtx.versions.map((v) => v.number).sort((a, b) => b - a),
             head,
+            pages: pageTitles,
           }}
         />
       ),
@@ -696,6 +711,12 @@ export function useArtifactViewer(
             !trashed && a.viewer?.edit?.state === 'edit' ? a.viewer.edit.draft_saved_at : null
           }
           onDiscardDraft={() => setDialog({ kind: 'confirm', action: 'discard' })}
+          checks={redesigned ? (spaceContext.data?.reach?.checks ?? []) : []}
+          validUntil={redesigned ? validityNote(a) : null}
+          onReviewData={at(a.viewer?.level, 'manage') ? () => setSettings('pd-data') : undefined}
+          onReviewValidity={
+            at(a.viewer?.level, 'manage') ? () => setSettings('lifecycle') : undefined
+          }
         />
       ),
     canvas: (a) =>
@@ -898,4 +919,17 @@ export function ViewerFailed() {
       }
     />
   )
+}
+
+function validityNote(a: {
+  status?: string | null
+  expires_at?: string | null
+  effective_expiry_reminder_days?: number | null
+}): { date: string; ended: boolean } | null {
+  if (a.status === 'trashed' || !a.expires_at) return null
+  const expires = Date.parse(a.expires_at)
+  if (!Number.isFinite(expires)) return null
+  const remaining = expires - Date.now()
+  if (remaining > (a.effective_expiry_reminder_days ?? 0) * 86_400_000) return null
+  return { date: validUntilDate(a.expires_at), ended: remaining <= 0 }
 }

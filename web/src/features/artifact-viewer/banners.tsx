@@ -1,4 +1,4 @@
-import { Note, byUrgency, relativeAgo, type NoteAction, type NoteItem } from '../../patterns'
+import { Note, Timestamp, byUrgency, relativeAgo, type NoteAction, type NoteItem } from '../../patterns'
 import type { Changes } from '../artifact-reading/model'
 import type { AccessRequest } from './api'
 
@@ -19,6 +19,10 @@ export interface BannerInput {
   onDecide: (id: string, decision: 'approve' | 'decline') => void
   draftSavedAt?: string | null
   onDiscardDraft?: () => void
+  checks?: { tone: string; text: string }[]
+  validUntil?: { date: string; ended: boolean } | null
+  onReviewData?: () => void
+  onReviewValidity?: () => void
 }
 
 function requester(r: AccessRequest): string {
@@ -49,6 +53,31 @@ export function Banners(input: BannerInput) {
     onDismiss: () => input.onDecide(r.id, 'decline'),
     dismissLabel: 'Decline',
   }))
+  for (const [index, check] of (input.checks ?? []).entries()) {
+    if (check.tone === 'ok') continue
+    items.push({
+      id: `check-${index}`,
+      tone: check.tone === 'danger' ? 'danger' : 'warn',
+      title: check.text,
+      action: input.onReviewData ? { label: 'Review data', onClick: input.onReviewData } : undefined,
+    })
+  }
+  if (input.validUntil)
+    items.push({
+      id: 'validity',
+      tone: 'warn',
+      title: (
+        <>
+          {input.validUntil.ended
+            ? 'Check this artifact before relying on it.'
+            : 'This artifact’s validity ends soon.'}{' '}
+          Valid until <Timestamp value={input.validUntil.date} mode="absolute" dateOnly />.
+        </>
+      ),
+      action: input.onReviewValidity
+        ? { label: 'Review validity', onClick: input.onReviewValidity }
+        : undefined,
+    })
   const version = versionItem(input)
   if (version) items.push(version)
   if (input.draftSavedAt) {

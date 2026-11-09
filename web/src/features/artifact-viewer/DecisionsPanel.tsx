@@ -30,6 +30,7 @@ import {
 import { ProseInline } from '../../patterns/ProseView'
 import { toast } from '../../patterns/toast'
 import { humanError, placeErrors } from '../../api/errorMessages'
+import { originallyLabel } from '../artifact-detail/comments'
 import { pluralize } from '../../patterns/pluralize'
 
 type Decision = components['schemas']['app__api__artifact_decisions__DecisionOut']
@@ -48,6 +49,7 @@ export interface DecisionsContext {
   aiAvailable: boolean
   versions: number[]
   head: number | null
+  pages?: Readonly<Record<string, string>>
 }
 
 const NONE = 'none'
@@ -172,6 +174,7 @@ interface FormValues {
   rationale: string
   supersedes_id: string
   source_thread_ids: string[]
+  page_id: string
 }
 
 function blank(head: number | null): FormValues {
@@ -185,6 +188,7 @@ function blank(head: number | null): FormValues {
     rationale: '',
     supersedes_id: '',
     source_thread_ids: [],
+    page_id: '',
   }
 }
 
@@ -199,6 +203,7 @@ function fromDecision(d: Decision): FormValues {
     rationale: d.rationale,
     supersedes_id: d.supersedes_id ?? '',
     source_thread_ids: d.source_threads.map((s) => s.id ?? '').filter(Boolean),
+    page_id: d.page_id && d.page_id !== 'home' ? d.page_id : '',
   }
 }
 
@@ -378,9 +383,15 @@ export function DecisionsBody({ ctx }: { ctx: DecisionsContext }) {
                   sub={[
                     OUTCOMES.find((o) => o.value === d.outcome)?.label,
                     d.superseded ? 'superseded' : null,
+                    d.page_id === 'home' && pageChoicesShown(ctx)
+                      ? 'on the home page'
+                      : d.page_id && ctx.pages?.[d.page_id]
+                        ? `on ${ctx.pages[d.page_id]}`
+                        : null,
                     d.version_number ? `v${d.version_number}` : null,
                     d.decided_by_name,
                     d.decided_at ? relativeAgo(String(d.decided_at)) : null,
+                    originallyLabel(d),
                   ]
                     .filter(Boolean)
                     .join(' · ')}
@@ -529,7 +540,9 @@ function DecisionForm({
     statement: useId(),
     rationale: useId(),
     replaces: useId(),
+    page: useId(),
   }
+  const pageChoices = Object.entries(ctx.pages ?? {})
   const [v, setV] = useState<FormValues>(editing.values)
   const [problem, setProblem] = useState<string | undefined>()
   const set = (patch: Partial<FormValues>) => setV((cur) => ({ ...cur, ...patch }))
@@ -546,6 +559,7 @@ function DecisionForm({
         version_number: v.version_number ? Number(v.version_number) : null,
         supersedes_id: v.supersedes_id || null,
         source_thread_ids: v.source_thread_ids,
+        ...(pageChoices.length > 0 ? { page_id: v.page_id || null } : {}),
       }
       return client.save(body, editing.id)
     },
@@ -665,6 +679,20 @@ function DecisionForm({
             />
           </FormGroup>
         </div>
+        {pageChoices.length > 0 && (
+          <FormGroup>
+            <Label htmlFor={ids.page}>About</Label>
+            <Select
+              id={ids.page}
+              items={[
+                { value: NONE, label: 'The home page' },
+                ...pageChoices.map(([pid, title]) => ({ value: pid, label: title })),
+              ]}
+              value={v.page_id || NONE}
+              onValueChange={(page_id) => set({ page_id: page_id === NONE ? '' : page_id })}
+            />
+          </FormGroup>
+        )}
         <FormGroup state={server.at('statement') ? 'error' : 'default'}>
           <Label htmlFor={ids.statement}>Statement</Label>
           <Textarea
@@ -746,4 +774,8 @@ function DecisionForm({
       </div>
     </DialogShell>
   )
+}
+
+function pageChoicesShown(ctx: DecisionsContext): boolean {
+  return Object.keys(ctx.pages ?? {}).length > 0
 }

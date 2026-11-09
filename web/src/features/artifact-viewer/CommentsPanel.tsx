@@ -25,6 +25,7 @@ import { ProseInline } from '../../patterns/ProseView'
 import { toast } from '../../patterns/toast'
 import { VIEWER_KEYS } from './api'
 import { humanError, placeErrors } from '../../api/errorMessages'
+import { originallyLabel } from '../artifact-detail/comments'
 
 type Thread = components['schemas']['ArtifactCommentThread']
 type Comments = components['schemas']['ArtifactCommentsResponse']
@@ -47,9 +48,12 @@ const FILTER_WORDS: Record<Filter, string> = {
 export function commentsApi(api: ApiClient, id: string) {
   const path = { artifact_id: id }
   return {
-    list: async (status: Filter) => {
+    list: async (status: Filter, allPages = false) => {
       const { data, error, response } = await api.GET('/api/artifacts/{artifact_id}/comments', {
-        params: { path, query: status === 'all' ? {} : { status } },
+        params: {
+          path,
+          query: { ...(status === 'all' ? {} : { status }), ...(allPages ? { all_pages: true } : {}) },
+        },
       } as never)
       if (error || !response.ok) throw new Error('Comments couldn’t be loaded.')
       return data as unknown as Comments
@@ -101,6 +105,7 @@ export interface CommentsContext {
   onShowPassage?: (t: Thread) => void
   extraActions?: (t: Thread) => ReactNode
   emptyHint?: string
+  pages?: Readonly<Record<string, string>>
 }
 
 type Pending = { thread: Thread; kind: 'dismiss' | 'withdraw' | 'address' } | null
@@ -109,9 +114,10 @@ export function useComments(ctx: CommentsContext) {
   const [filter, setFilter] = useState<Filter>('open')
   const client = commentsApi(ctx.api, ctx.id)
   const queryClient = useQueryClient()
+  const allPages = Object.keys(ctx.pages ?? {}).length > 0
   const query = useQuery({
-    queryKey: [...VIEWER_KEYS.threads(ctx.id), 'panel', filter],
-    queryFn: () => client.list(filter),
+    queryKey: [...VIEWER_KEYS.threads(ctx.id), 'panel', filter, allPages],
+    queryFn: () => client.list(filter, allPages),
     enabled: !!ctx.id,
   })
   const counts = query.data?.counts
@@ -357,16 +363,24 @@ function CommentRow({ t, ctx, state }: { t: Thread; ctx: CommentsContext; state:
       onSelect: () => state.setPending({ thread: t, kind: 'withdraw' }),
     })
   const isActive = state.active === t.id
+  const subPage = t.page_id ? (ctx.pages?.[t.page_id] ?? null) : null
   const mayReply = open && state.query.data?.may_comment !== false
   return (
     <CommentThread
       author={{ name: t.author_name || 'A reader' }}
       when={t.created_at ? relativeAgo(String(t.created_at)) : undefined}
-      meta={[t.version_number ? `v${t.version_number}` : null, passage ? null : 'whole page']
+      meta={[
+        subPage ? `on ${subPage}` : null,
+        t.version_number ? `v${t.version_number}` : null,
+        passage ? null : 'whole page',
+        originallyLabel(t),
+      ]
         .filter(Boolean)
         .join(' · ')}
       quote={quoteOf(t)}
-      onShowQuote={passage && ctx.onShowPassage ? () => ctx.onShowPassage?.(t) : undefined}
+      onShowQuote={
+        passage && !subPage && ctx.onShowPassage ? () => ctx.onShowPassage?.(t) : undefined
+      }
       body={<ProseInline source={bodyOf(t)} />}
       replies={(t.replies ?? []).map((r) => ({
         id: r.id,
