@@ -40,6 +40,9 @@ memory items with no errors and no LLM call. Jordan's own type map then showed 1
 135 `mentions`, 54 `uses`), read in about 1.6 s. The Map is on Brain, so `features.knowledge_enabled` went on too. Internal's
 narrowed `/library` page never shows the graph card. Customer instances on a release channel still wait for a cut.
 
+**Step 2 is built (9 Nov).** #6833 merged organisation nodes behind `graph_record_organisations`, off by default. Before it goes on
+anywhere, rerun the live real-auth leak check on the merged code: the last run predates the review route's access fixes.
+
 ## Ruling (Jordan, 4 Nov)
 
 **The checks below must pass before any customer gets the record route.** The internal instance does not wait for them,
