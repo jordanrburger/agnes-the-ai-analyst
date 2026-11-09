@@ -1424,7 +1424,8 @@ is one verdict message per candidate, posted at the end.
 - **Verdict.**
   - **RED**: any `regression` or `upgrade`.
   - **AMBER**: any `pre-existing`, `new coverage`, or a known issue that now
-    passes (remove it from `known_issues.yaml`).
+    passes (remove it from `known_issues.yaml`; an `intermittent` one does not
+    count).
   - **GREEN**: none of the above.
   - **No verdict**, naming the stage: a stage did not finish (a missing or
     unreadable artifact, a failed install, a shard that timed out, an

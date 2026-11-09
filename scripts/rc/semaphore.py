@@ -682,14 +682,14 @@ def _classify_failure(
     baseline = [*([baseline_first[nid]] if nid in baseline_first else []), *reruns["baseline"].get(nid, [])]
     ran = [outcome for outcome in baseline if outcome in summ.BASELINE_RAN]
     baseline_passed = bool(ran) and all(outcome == "passed" for outcome in ran)
+    if ran and not baseline_passed and nid in known and "failed" not in baseline:
+        return REGRESSION, REASON_OUTSIDE_KNOWN_ISSUE
     if nid not in prev_nodes and not baseline_passed:
         return NEW_COVERAGE, "the test is not in the previous release"
     if not ran:
         return NEW_COVERAGE, "not run on the baseline"
     if baseline_passed:
         return REGRESSION, ""
-    if nid in known and "failed" not in baseline:
-        return REGRESSION, REASON_OUTSIDE_KNOWN_ISSUE
     return PRE_EXISTING, ""
 
 
