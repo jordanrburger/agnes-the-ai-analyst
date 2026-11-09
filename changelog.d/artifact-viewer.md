@@ -128,3 +128,10 @@
   a multi-line formula with a % comment is in the way. The one-question Watch dialog says where changes will
   go in plain words and tells you when you already watch the artifact. Failed panels and sheet sections offer
   Try again, and server errors in the comment, summary and decision forms show at their field.
+  With the new artifact settings on, the viewer shows data warnings and a validity note at the top (readers see
+  that it is due for review), Pages stay editable on a Final artifact, Comments list sub-page comments as
+  "on <Page>" (their passage opens the page) and Decisions say and set which page they are about; imported
+  comments and decisions say who wrote them originally. The settings sheet's Analytics adds visits and UTM
+  links, Webhooks adds delivery status, saved channels and the Marked as final and Visit ended events, and
+  Ownership holds rename, the link and password, trash and transfer. Publishing in the editor says when
+  readers still see a pinned version.
