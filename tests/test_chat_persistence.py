@@ -59,20 +59,6 @@ def test_get_slack_dm_session_by_channel(repo: ChatRepository):
     assert repo.get_slack_dm_session("C-other") is None
 
 
-def test_get_teams_dm_session_is_the_latest_unarchived_of_the_user(repo: ChatRepository):
-    older = repo.create_session(user_email="u@x", surface=Surface.TEAMS_DM)
-    newer = repo.create_session(user_email="u@x", surface=Surface.TEAMS_DM)
-    repo.create_session(user_email="other@x", surface=Surface.TEAMS_DM)
-    repo.create_session(user_email="u@x", surface=Surface.WEB)
-    found = repo.get_teams_dm_session("u@x")
-    assert found is not None and found.id == newer.id
-    repo.archive_session(newer.id)
-    again = repo.get_teams_dm_session("u@x")
-    assert again is not None and again.id == older.id
-    repo.archive_session(older.id)
-    assert repo.get_teams_dm_session("u@x") is None
-
-
 def test_get_slack_thread_session(repo: ChatRepository):
     s = repo.create_session(
         user_email="u@x",

@@ -27,7 +27,7 @@ async def claim_holder_let_go(app: Any, busy: Any) -> bool:
 async def send_retrying_claim_busy(app: Any, make_send: Callable[[], Awaitable[Any]]) -> None:
     from app.chat.manager import UserMessageClaimBusy
 
-    last_busy = None
+    last_busy: UserMessageClaimBusy | None = None
     for _ in range(CLAIM_BUSY_ATTEMPTS):
         try:
             await make_send()
@@ -36,4 +36,5 @@ async def send_retrying_claim_busy(app: Any, make_send: Callable[[], Awaitable[A
             last_busy = busy
             if not await claim_holder_let_go(app, busy):
                 return
-    raise last_busy
+    if last_busy is not None:
+        raise last_busy

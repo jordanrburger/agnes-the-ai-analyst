@@ -11812,6 +11812,16 @@ class ChatManager:
         if sink is None:
             return None
         live.sinks.append(SinkEntry(participant_email=live.user_email, sink=sink))
+        stale = [
+            entry.sink
+            for entry in live.sinks
+            if origin_kind(getattr(entry.sink, "reply_origin", None)) == reply_origin["kind"]
+            and getattr(entry.sink, "reply_origin", None) != reply_origin
+        ]
+        for old in stale:
+            await self.detach_sink(live.chat_id, old)
+            with contextlib.suppress(Exception):
+                await old.close()
         logger.info("re-established %s reply sink for %s on forwarded message", reply_origin["kind"], live.chat_id)
         await self._replay_pending_approvals_to(live, sink, include_confirmation=False)
         return sink

@@ -4,6 +4,8 @@ import asyncio
 import html
 import logging
 import re
+import time
+import uuid
 from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, replace
 from typing import Any
@@ -17,6 +19,11 @@ logger = logging.getLogger(__name__)
 TEAMS_CHANNEL_ID = "msteams"
 _NAME_LIMIT = 256
 _TAGS = re.compile(r"<[^>]*>")
+_BREAKS = re.compile(r"(?i)<br\s*/?>|</(?:p|div|li|h[1-6]|tr|blockquote|pre)\s*>")
+_BLANK_RUNS = re.compile(r"\n{3,}")
+NEW_COMMAND_TTL_SECONDS = 86400
+CREATE_LOCK_TTL_SECONDS = 30
+CREATE_LOCK_WAIT_SECONDS = 10.0
 NEW_COMMANDS = frozenset({"new", "/new"})
 _background_tasks: set[asyncio.Task[None]] = set()
 
@@ -42,7 +49,8 @@ def _text(value: Any) -> str:
 def message_text(value: Any) -> str:
     if not isinstance(value, str):
         return ""
-    return html.unescape(_TAGS.sub("", value)).strip()
+    text = html.unescape(_TAGS.sub("", _BREAKS.sub("\n", value)))
+    return _BLANK_RUNS.sub("\n\n", text).strip()
 
 
 def _dict(value: Any) -> dict[str, Any]:
@@ -99,6 +107,10 @@ def chat_unavailable_message() -> str:
 
 def starting_message(brand: str) -> str:
     return f"{brand} is still starting up. Please resend your message in a few seconds."
+
+
+def reset_failed_message() -> str:
+    return "I couldn't close your current conversation, so it keeps going. Send new again in a minute."
 
 
 def new_conversation_message() -> str:
@@ -188,15 +200,60 @@ def _client_msg_id(activity: TeamsActivity) -> str | None:
     return f"teams:{activity.conversation_id}:{activity.activity_id}"
 
 
-def _has_teams_sink(mgr: Any, chat_id: str, conversation_id: str) -> bool:
+def _teams_sinks(mgr: Any, chat_id: str) -> list[TeamsSinkBridge]:
+    sinks: list[TeamsSinkBridge] = []
     for live in mgr.list_live():
         if getattr(live, "chat_id", None) != chat_id:
             continue
         for entry in getattr(live, "sinks", []):
             sink = getattr(entry, "sink", None)
-            if isinstance(sink, TeamsSinkBridge) and sink.conversation_id == conversation_id:
-                return True
-    return False
+            if isinstance(sink, TeamsSinkBridge):
+                sinks.append(sink)
+    return sinks
+
+
+async def _drop_other_conversations(mgr: Any, chat_id: str, conversation_id: str) -> None:
+    for sink in _teams_sinks(mgr, chat_id):
+        if sink.conversation_id == conversation_id:
+            continue
+        await mgr.detach_sink(chat_id, sink)
+        await sink.close()
+
+
+async def _lease(name: str, holder: str, ttl_s: int) -> bool:
+    from app.coordination.factory import coordination
+
+    try:
+        return await asyncio.to_thread(coordination().lease_acquire, name, holder, ttl_s=ttl_s)
+    except Exception:
+        logger.warning("Teams lease %s could not be checked; going ahead", name.split(":", 2)[1], exc_info=True)
+        return True
+
+
+async def _release(name: str, holder: str) -> None:
+    from app.coordination.factory import coordination
+
+    try:
+        await asyncio.to_thread(coordination().lease_release, name, holder)
+    except Exception:
+        logger.warning("Teams lease could not be released; it expires on its own", exc_info=True)
+
+
+async def _create_dm_session(mgr: Any, email: str) -> Any:
+    from app.chat.types import Surface
+
+    name = f"teams:dm-create:{email.lower()}"
+    holder = uuid.uuid4().hex
+    deadline = time.monotonic() + CREATE_LOCK_WAIT_SECONDS
+    held = await _lease(name, holder, CREATE_LOCK_TTL_SECONDS)
+    while not held and time.monotonic() < deadline:
+        await asyncio.sleep(0.1)
+        held = await _lease(name, holder, CREATE_LOCK_TTL_SECONDS)
+    try:
+        return await mgr.create_session(user_email=email, surface=Surface.TEAMS_DM)
+    finally:
+        if held:
+            await _release(name, holder)
 
 
 async def _owned_by_other_gateway(chat_id: str) -> bool:
@@ -239,6 +296,10 @@ async def _send_or_explain(app: Any, activity: TeamsActivity, make_send: Callabl
 
 
 async def _start_new_conversation(app: Any, mgr: Any, activity: TeamsActivity, email: str) -> None:
+    receipt = f"teams:new:{activity.conversation_id}:{activity.activity_id}"
+    holder = uuid.uuid4().hex
+    if activity.activity_id and not await _lease(receipt, holder, NEW_COMMAND_TTL_SECONDS):
+        return
     repo = app.state.chat_repo
     existing = await asyncio.to_thread(repo.get_teams_dm_session, email)
     if existing is not None:
@@ -246,6 +307,10 @@ async def _start_new_conversation(app: Any, mgr: Any, activity: TeamsActivity, e
             await mgr.kill(existing.id, reason="teams_new")
         except Exception:
             logger.exception("kill failed for %s during a Teams new conversation", existing.id)
+            if activity.activity_id:
+                await _release(receipt, holder)
+            await _reply(activity, reset_failed_message())
+            return
         await asyncio.to_thread(repo.archive_session, existing.id)
     await _reply(activity, new_conversation_message())
 
@@ -271,7 +336,6 @@ async def _attach_sink(mgr: Any, activity: TeamsActivity, session: Any, email: s
 async def _handle_message(app: Any, activity: TeamsActivity, user_id: str) -> None:
     from app.auth.access import can_access
     from app.chat.manager import ConcurrencyCapHit, is_blank_message
-    from app.chat.types import Surface
     from app.instance_config import chat_message_max_chars, get_instance_brand
     from app.resource_types import ResourceType
     from src.repositories import users_repo
@@ -302,7 +366,7 @@ async def _handle_message(app: Any, activity: TeamsActivity, user_id: str) -> No
         await _start_new_conversation(app, mgr, activity, email)
         return
     try:
-        session = await mgr.create_session(user_email=email, surface=Surface.TEAMS_DM)
+        session = await _create_dm_session(mgr, email)
     except ConcurrencyCapHit:
         await _reply(activity, at_capacity_message())
         return
@@ -316,10 +380,10 @@ async def _handle_message(app: Any, activity: TeamsActivity, user_id: str) -> No
             ),
         )
         return
-    if not _has_teams_sink(mgr, session.id, activity.conversation_id) and not await _attach_sink(
-        mgr, activity, session, email
-    ):
+    attached = any(s.conversation_id == activity.conversation_id for s in _teams_sinks(mgr, session.id))
+    if not attached and not await _attach_sink(mgr, activity, session, email):
         return
+    await _drop_other_conversations(mgr, session.id, activity.conversation_id)
     await _send_or_explain(app, activity, lambda: mgr.send_user_message(session.id, text, client_msg_id=client_msg_id))
 
 

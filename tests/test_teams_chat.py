@@ -64,6 +64,25 @@ def test_sink_chunks_long_answers_and_strips_machinery(outbox):
     assert not any("next_actions" in chunk for chunk in outbox.sent)
 
 
+def test_sink_writes_tables_and_charts_as_text(outbox):
+    chart = (
+        '```flint\n{"data": {"values": [{"r": "EMEA", "v": 520}, {"r": "NA", "v": 310}]}, '
+        '"chart_spec": {"chartType": "Bar Chart", "title": "Revenue by region", '
+        '"encodings": {"x": {"field": "r"}, "y": {"field": "v"}}}}\n```'
+    )
+    content = f"| Region | Revenue |\n|---|---:|\n| EMEA | 520 |\n\n{chart}"
+
+    async def run():
+        bridge = sink_mod.TeamsSinkBridge(service_url=SERVICE_URL, conversation_id="a:1", chat_id="c1")
+        await bridge.send_json({"type": "assistant_message", "content": content})
+        await bridge.close()
+
+    asyncio.run(run())
+    text = "\n".join(outbox.sent)
+    assert "EMEA        520" in text and "| Region |" not in text
+    assert "**Revenue by region**" in text and "█" in text and "chart_spec" not in text
+
+
 def test_sink_keeps_typing_until_the_answer_and_words_errors(outbox, monkeypatch):
     monkeypatch.setattr(sink_mod, "TYPING_INTERVAL_SECONDS", 0.001)
     beat = asyncio.Event()
@@ -125,6 +144,8 @@ class FakeManager:
         self.killed: list[str] = []
         self.live_sessions: list[SimpleNamespace] = []
         self.starts_live = live
+        self.kill_fails = False
+        self.detached: list[object] = []
 
     def list_live(self):
         return self.live_sessions
@@ -157,7 +178,23 @@ class FakeManager:
         self.sent.append((chat_id, text, kw))
 
     async def kill(self, chat_id, *, reason):
+        if self.kill_fails:
+            raise RuntimeError("runner still up")
         self.killed.append(chat_id)
+
+    async def detach_sink(self, chat_id, sink):
+        self.detached.append(sink)
+        for live in self.live_sessions:
+            live.sinks = [entry for entry in live.sinks if entry.sink is not sink]
+
+
+@pytest.fixture(autouse=True)
+def fresh_coordination():
+    from app.coordination.factory import reset_coordination_for_tests
+
+    reset_coordination_for_tests()
+    yield
+    reset_coordination_for_tests()
 
 
 @pytest.fixture
@@ -231,10 +268,58 @@ def test_linked_message_refusals_and_new_command(outbox, linked):
         archive_session=archived.append,
     )
     mgr = FakeManager()
-    asyncio.run(_dispatch(_activity(" /New "), _app(mgr, repo)))
+    asyncio.run(_dispatch(_activity(" /New ", "new-1"), _app(mgr, repo)))
     assert archived == ["old-1"] and mgr.killed == ["old-1"]
     assert outbox.sent[-1] == events.new_conversation_message()
     assert mgr.created == [] and mgr.sent == []
+    asyncio.run(_dispatch(_activity("new", "new-1"), _app(mgr, repo)))
+    assert archived == ["old-1"] and mgr.killed == ["old-1"]
+
+    mgr.kill_fails = True
+    asyncio.run(_dispatch(_activity("new", "new-2"), _app(mgr, repo)))
+    assert archived == ["old-1"]
+    assert outbox.sent[-1] == events.reset_failed_message()
+    mgr.kill_fails = False
+    asyncio.run(_dispatch(_activity("new", "new-2"), _app(mgr, repo)))
+    assert archived == ["old-1", "old-1"]
+
+
+def test_a_relinked_teams_account_takes_over_the_conversation(outbox, linked):
+    mgr = FakeManager()
+    asyncio.run(_dispatch(_activity(), _app(mgr)))
+    first = mgr.attached[0][1]
+    other = _activity("from my new account", "act-9")
+    other = events.TeamsActivity(**{**other.__dict__, "conversation_id": "a:2"})
+    asyncio.run(_dispatch(other, _app(mgr)))
+    assert mgr.detached == [first]
+    assert [sink.conversation_id for _, sink in mgr.attached] == ["a:1", "a:2"]
+
+
+def test_concurrent_first_messages_share_one_teams_session():
+    class RacyManager:
+        def __init__(self):
+            self.rows: list[str] = []
+
+        async def create_session(self, *, user_email, surface):
+            found = user_email in self.rows
+            for _ in range(10):
+                await asyncio.sleep(0)
+            if not found:
+                self.rows.append(user_email)
+            return user_email
+
+    mgr = RacyManager()
+
+    async def run():
+        await asyncio.gather(events._create_dm_session(mgr, "dana@x.com"), events._create_dm_session(mgr, "dana@x.com"))
+
+    asyncio.run(run())
+    assert mgr.rows == ["dana@x.com"]
+
+
+def test_html_paragraphs_and_breaks_keep_their_boundaries():
+    assert events.message_text("<p>Check A</p><p>not B</p>") == "Check A\nnot B"
+    assert events.message_text("one<br>two<br/>three &amp; four") == "one\ntwo\nthree & four"
 
 
 def test_registry_builds_a_teams_sink_and_refuses_unknown_origins(monkeypatch):

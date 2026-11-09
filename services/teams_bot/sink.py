@@ -6,7 +6,8 @@ import re
 import time
 from typing import Any
 
-from app.chat.sources import strip_block, strip_next_actions_block, strip_run_report_block
+from app.chat.reply_cards import Chart, Code, Divider, Fields, Heading, Table, Text, parse_elements, visible_reply
+from app.chat.reply_text import chart_text, table_text
 from services.teams_bot import sender
 
 logger = logging.getLogger(__name__)
@@ -17,25 +18,39 @@ TYPING_MAX_SECONDS = 600.0
 _ERROR_DETAIL_LIMIT = 300
 _RUNNER_GONE_KINDS = frozenset({"server_restarting", "subprocess_crashed"})
 _FENCE = re.compile(r"^\s{0,3}(```|~~~)")
-_HEADING = re.compile(r"^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$")
 
 
-def visible_text(content: Any) -> str:
-    text = strip_run_report_block(strip_next_actions_block(strip_block(str(content or ""))))
-    return text.strip()
+def _code_block(body: str, language: str = "") -> str:
+    fence = "`" * 3
+    safe = body.replace(fence, "'" * 3)
+    return f"{fence}{language}\n{safe}\n{fence}"
 
 
-def to_teams_markdown(text: str) -> str:
-    out: list[str] = []
-    in_fence = False
-    for line in text.split("\n"):
-        if _FENCE.match(line):
-            in_fence = not in_fence
-            out.append(line)
-            continue
-        heading = None if in_fence else _HEADING.match(line)
-        out.append(f"**{heading.group(1)}**" if heading and heading.group(1) else line)
-    return "\n".join(out)
+def _chart_markdown(chart: Chart) -> str:
+    head = [f"**{chart.title}**"] if chart.title else []
+    if chart.subtitle:
+        head.append(chart.subtitle)
+    return "\n".join([*head, _code_block(chart_text(chart))])
+
+
+def render_answer(content: Any) -> str:
+    parts: list[str] = []
+    for element in parse_elements(visible_reply(str(content or ""))):
+        if isinstance(element, Heading):
+            parts.append(f"**{element.text}**")
+        elif isinstance(element, Text):
+            parts.append(element.markdown)
+        elif isinstance(element, Fields):
+            parts.append("\n".join(f"- **{label}**: {value}" for label, value in element.items))
+        elif isinstance(element, Table):
+            parts.append(_code_block(table_text(element)))
+        elif isinstance(element, Chart):
+            parts.append(_chart_markdown(element))
+        elif isinstance(element, Code):
+            parts.append(_code_block(element.text, element.language))
+        elif isinstance(element, Divider):
+            parts.append("---")
+    return "\n\n".join(part for part in parts if part.strip())
 
 
 def _segments(text: str) -> list[str]:
@@ -184,10 +199,10 @@ class TeamsSinkBridge:
         if kind == "assistant_message":
             self._notified_turn_id = None
             await self._stop_typing()
-            content = visible_text(data.get("content"))
+            content = render_answer(data.get("content"))
             if not content:
                 return
-            for chunk in split_message(to_teams_markdown(content)):
+            for chunk in split_message(content):
                 await self._say(chunk)
         elif kind == "error":
             await self._stop_typing()
