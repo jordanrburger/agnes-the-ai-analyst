@@ -30,6 +30,7 @@ belongs in the edit loop instead:
 * ``query_mode='remote'`` in a connector without a ``_remote_attach`` row
 * a deleted or renamed ``migrations/shipped/<revision_id>`` marker (append-only)
 * a new Alembic revision without a rewritten ``migrations/HEAD``
+* a static-stylesheet class or ``--ds-*`` token nothing uses, outside ``tests/snapshots/css_unused.txt``
 * (WARN) a new entity-scoped endpoint carrying authn but no authz dependency
 
 Usage::
@@ -69,6 +70,11 @@ try:
 except ImportError:
     from dev.desktop_parity import LEDGER_PATH as DESKTOP_PARITY_LEDGER
     from dev.desktop_parity import ledger_problems
+
+try:
+    from scripts import css_unused
+except ImportError:
+    import css_unused  # type: ignore[no-redef,import-not-found]
 
 BLOCKING = "BLOCKING"
 WARN = "WARN"
@@ -1590,6 +1596,29 @@ def check_desktop_parity_ledger(changed_paths: list[str], *, repo_root: Path = R
     return findings
 
 
+def check_css_unused() -> list[Finding]:
+    added, gone = css_unused.compare(css_unused.census(), css_unused.read_snapshot())
+    snapshot = str(css_unused.SNAPSHOT_PATH.relative_to(REPO_ROOT))
+    fix = "python3 scripts/css_unused.py --write"
+    return [
+        *(
+            Finding(
+                snapshot,
+                1,
+                BLOCKING,
+                "css-unused",
+                f"{entry} is defined in app/web/static but nothing uses it: delete its rules, or keep its consumer",
+                fix,
+            )
+            for entry in added
+        ),
+        *(
+            Finding(snapshot, 1, BLOCKING, "css-unused", f"{entry} is no longer unused: drop it from the snapshot", fix)
+            for entry in gone
+        ),
+    ]
+
+
 def check_migration_head(name_status: str) -> list[Finding]:
     added: list[str] = []
     head_changed = False
@@ -1784,6 +1813,7 @@ def collect_findings(base: str, *, agent_rules_only: bool = False) -> list[Findi
     findings += check_shipped_markers(name_status)
     findings += check_migration_head(name_status)
     findings += check_desktop_parity_ledger(changed_paths)
+    findings += check_css_unused()
     findings += check_label_exemptions(
         _git_or_empty("show", f"{base}:{LABELS_PATH}"),
         _read_or_empty(REPO_ROOT / LABELS_PATH),
