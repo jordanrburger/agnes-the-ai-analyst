@@ -6,8 +6,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0510_data_app_owner_alerts"
-down_revision: str | Sequence[str] | None = "0509_chat_turn_outputs"
+revision: str = "0511_data_app_owner_alerts"
+down_revision: str | Sequence[str] | None = "0510_otlp_refusal_sender"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

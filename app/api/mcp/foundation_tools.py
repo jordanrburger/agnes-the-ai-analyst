@@ -8152,17 +8152,18 @@ def register_foundation_tools(
         Without ``node_id`` returns ``{"run", "placement", "nodes"}``: every
         active or dormant node with ``id``, ``level`` (theme, category,
         topic), ``parent_id``, ``name``, ``description``, ``status``,
-        ``name_pinned``, ``conversations`` and ``health`` over the trailing
-        ``days`` (1-365, default 30), summarised as conversations, users,
+        ``name_pinned``, ``conversations`` (all time) and ``health`` over the
+        trailing ``days`` (1-365, default 30), summarised as conversations, users,
         success rate, behavioural failure share, knowledge-missing signals and
         attributed share; the tree leaves out descriptions. ``level`` (theme,
         category, topic) narrows the tree. A node read carries the description
         and the full health row, with the failure-type mix and memory signals
         per conversation. ``impact`` (null while corporate memory is off)
-        counts the node's conversations that used a corporate-memory item
-        and those in the same Topics that used none, with each group's
-        success rate. ``placement`` counts placed, unplaced (no Conversation Category) and
-        probe conversations in the active run.
+        counts the node's conversations a corporate-memory item reached and
+        those in the same Topics that none reached, with each group's
+        success rate; it is not a measure of effect, because who an item
+        reaches is not random. ``placement`` counts placed, unplaced (no Conversation Category) and
+        probe conversations in the active run, all time.
 
         With ``node_id`` returns that node with its ``path``, live
         ``children`` and ``conversations_total``. It never returns member
@@ -14845,7 +14846,7 @@ def register_foundation_tools(
     async def artifact_read(
         artifact_id: str,
         version: int | None = None,
-        representation: Literal["agent", "source"] = "agent",
+        representation: Literal["agent", "source", "html"] = "agent",
         offset: int = 0,
         limit: int = 40000,
     ) -> dict:
@@ -14867,7 +14868,14 @@ def register_foundation_tools(
             representation: ``"agent"`` (default) — the author's own
                              Markdown, or a Markdown/plain-text conversion.
                              ``"source"`` — the retained source verbatim;
-                             needs at least Editor access.
+                             needs at least Editor access. For a page
+                             published with a Markdown companion this is the
+                             companion, and ``html_available`` is true.
+                             ``"html"`` — the stored page of a version
+                             published as HTML; needs at least Editor access.
+                             To change the page, read it here, read the
+                             companion at the same ``version``, and publish
+                             both with ``artifact_update``.
             offset:         Character offset to resume from — ``0`` for the
                              start, the previous page's ``next_offset`` to
                              continue.
@@ -14875,7 +14883,8 @@ def register_foundation_tools(
 
         Returns ``{"artifact_id", "title", "share_id", "url", "version",
         "representation", "sha256", "total_chars", "offset", "truncated",
-        "next_offset", "content", "untrusted", "notice"}``, plus ``links``
+        "next_offset", "content", "untrusted", "notice"}``, plus
+        ``html_available`` when the HTML page can be read instead, ``links``
         (``[{target, resolved_page_id, url, status}]``) when the text links to
         other pages, or ``links_omitted: "too_large"`` when the text is over
         ``artifacts.limits.max_link_rewrite_bytes``. Cite the

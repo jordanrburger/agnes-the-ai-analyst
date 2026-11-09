@@ -114,7 +114,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "client_session_projections": ["session_id"],
     "telemetry_batches": ["received_on", "id"],
     "otlp_outcome_minutes": ["minute", "replica", "signal", "outcome"],
-    "otlp_rejected_token_minutes": ["minute", "replica", "token_id", "user_id", "reason"],
+    "otlp_rejected_token_minutes": ["minute", "replica", "token_id", "user_id", "reason", "scheme", "user_agent"],
     "otlp_lock_wait_minutes": ["minute", "replica"],
     "private_client_sessions": ["client_session_id", "user_id"],
     "artifact_user_grants": ["artifact_id", "user_id"],

@@ -368,7 +368,7 @@ _CLI_VALUE_OPTIONS = frozenset(
 )
 
 
-def _cli_positionals(argv: list[str]) -> list[str]:
+def _cli_positionals(argv: list[str], flags: frozenset[str] = frozenset()) -> list[str]:
     """The positional arguments of ``argv`` (everything after the
     subcommand), walked by INDEX: a value-taking option consumes the token
     after it, any other ``-``-prefixed token is a flag. Never by text —
@@ -381,7 +381,7 @@ def _cli_positionals(argv: list[str]) -> list[str]:
         if skip:
             skip = False
             continue
-        if tok in _CLI_VALUE_OPTIONS:
+        if tok in _CLI_VALUE_OPTIONS and tok not in flags:
             skip = True
             continue
         if tok.startswith("-"):
@@ -464,7 +464,7 @@ def _uses_from_cli(command: str, result: Any) -> list[ArtifactUse]:
             continue
         sub = argv[0]
         role = _CLI_ROLES.get(sub)
-        positionals = _cli_positionals(argv[1:])
+        positionals = _cli_positionals(argv[1:], frozenset({"--html"}) if sub == "read" else frozenset())
         if role is None or not positionals:
             continue
         if sub == "query" and len(positionals) < 2:

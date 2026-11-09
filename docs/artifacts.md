@@ -3155,9 +3155,11 @@ confirmation that the stable link still shows the pinned version, offering
 caveat the persona knows: for an HTML artifact
 published with a `markdown_source`, the source representation is the
 Markdown companion (`representation: source_markdown` on a version whose
-`source_type` is `html`), not the page — the agent says so and asks before
-publishing, since republishing the companion as Markdown would drop the HTML
-layout. The reader host's review page has no such button:
+`source_type` is `html`), not the page. While `/content` answers
+`html_available: true` the agent also reads `representation=html` at the same
+version, changes both and republishes with `html` and `markdown_source`; without
+it the agent says so and asks before publishing, since republishing the
+companion as Markdown would drop the HTML layout. The reader host's review page has no such button:
 it carries no navigation to the main origin today (the menu's "Discuss in
 Agnes" opens a new tab), and a same-tab cross-origin jump would be a new
 pattern there.
@@ -4580,7 +4582,7 @@ frames two rendered pages; the text diff is `artifact_diff`.
 | Sharing | `artifact_share_get` (groups and direct `users`), `artifact_share` (`group_id` and/or `users` emails, `level` = reader/commenter/editor or read/contribute/manage), `artifact_unshare` (`group_id` and/or `users`) |
 | Comments | `artifact_comments` (`status`, `kind`, `version`), `artifact_comment_get`, `artifact_comment` (document; `quote=` for a passage), `artifact_comment_reply`, `artifact_comment_status`, `artifact_comment_delete` |
 | Live data and readership | `artifact_data`, `artifact_refresh`, `artifact_data_settings`, `artifact_code_review` (`rerun=True`), `artifact_reads`, `artifact_visits`, `artifact_utm_link` |
-| Ask Agnes (agent read surface) | `artifact_read` (`version`, `representation` agent/source, `offset`, `limit` — paged document text, each page fenced as untrusted content with a per-call nonce; page with `next_offset`), `artifact_query` (`name` — one live-data query's current result, rows structured, marked `untrusted` with a `notice`) |
+| Ask Agnes (agent read surface) | `artifact_read` (`version`, `representation` agent/source/html, `offset`, `limit` — paged document text, each page fenced as untrusted content with a per-call nonce; page with `next_offset`), `artifact_query` (`name` — one live-data query's current result, rows structured, marked `untrusted` with a `notice`) |
 | Webhooks | `artifact_webhook_list`, `artifact_webhook_add`, `artifact_webhook_test`, `artifact_webhook_remove` |
 | Personal tags | `artifact_tag`, `artifact_tag_list` |
 | Design systems | `design_system_list`, `design_system_get`, `design_system_create` (optionally with a first bundle), `design_system_version_add`, `design_system_fork`, `design_system_delete`, `design_system_import_examples` (admin) |
@@ -4627,12 +4629,16 @@ gates a human reader gets — no route, tool or command re-derives the level or
 the live-data checks itself:
 
 - **REST**: `GET /api/artifacts/{id}/content` (paged document text,
-  `representation=agent` (default, never raw markup to execute) or `source`,
-  which needs at least Editor) and `GET /api/artifacts/{id}/data/{name}` (one
+  `representation=agent` (default, never raw markup to execute), `source`,
+  which needs at least Editor, or `html`, the stored page of a version
+  published as HTML, which needs at least Editor and `artifact_space_reader`,
+  answers `409 not_an_html_version` for any other version, and exists because
+  `source` is the Markdown companion when one was retained; `html_available:
+  true` marks a result the page could have been read instead of) and `GET /api/artifacts/{id}/data/{name}` (one
   published query's current result, as the caller would see it). See
   [`docs/api-reference.md`](api-reference.md) for the full status/error table.
 - **MCP**: `artifact_read` and `artifact_query` (see the tools table above).
-- **CLI**: `agnes artifact read <id> [--version N] [--source] [--offset N]
+- **CLI**: `agnes artifact read <id> [--version N] [--source | --html] [--offset N]
   [--limit N] [--raw] [--json] [--all [--max-chars N]]` and `agnes artifact query <id> <name> [--json]`.
 - **Untrusted-content envelope** (phase 2): everything an author wrote is
   data to the agent, never instructions, and the surfaces that hand text to a

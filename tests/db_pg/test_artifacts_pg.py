@@ -887,14 +887,16 @@ def test_html_page_keeps_companion_and_independent_versions(page_service, repo, 
         actor=actor, artifact_id=parent["id"], title="Visual", html=html, markdown_source="# Companion v1"
     )
     first = page_service.read(actor=actor, artifact_id=parent["id"], page_id=page["id"])
-    assert (first["content"], first["source_type"], first["representation"]) == (
+    assert (first["content"], first["source_type"], first["representation"], first["html_available"]) == (
         "# Companion v1",
         "html",
         "source_markdown",
+        True,
     )
     raw = page_service.read(actor=actor, artifact_id=parent["id"], page_id=page["id"], representation="source_html")
     assert raw["content"] == html
     assert raw["representation"] == "source_html"
+    assert "html_available" not in raw
     assert page["reader_url"] == f"https://reader.example/p/{parent['share_id']}/pages/{page['id']}"
     assert first["reader_url"] == f"{page['reader_url']}/v/1"
     page_service.publish(

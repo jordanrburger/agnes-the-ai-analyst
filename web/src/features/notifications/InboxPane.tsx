@@ -22,6 +22,7 @@ export interface InboxPaneProps {
   loading: boolean
   content: PaneContent
   fullScreen: boolean
+  agentProfiles: boolean
   now: Date
   onClose: () => void
   onOpenPage: (item: NotificationItem, href: string) => void
@@ -62,6 +63,7 @@ export function InboxPane({
   loading,
   content,
   fullScreen,
+  agentProfiles,
   now,
   onClose,
   onOpenPage,
@@ -257,6 +259,7 @@ export function InboxPane({
               api={api}
               item={item}
               panel={content.panel}
+              agentProfiles={agentProfiles}
               now={now}
               onMarkRead={onMarkRead}
               onViewDetails={setDetailsId}

@@ -27,7 +27,7 @@ Required env on the VM:
 
   - ``GOOGLE_ADMIN_SDK_SUBJECT`` — the Workspace admin email the SA
     impersonates. Must be a real Workspace user with directory read
-    privileges. When unset, this module fails soft and returns ``[]``.
+    privileges.
   - ``GOOGLE_ADMIN_SDK_SA_EMAIL`` (optional) — explicit SA email override.
     When unset, the SA is auto-detected from the GCE metadata server, i.e.
     whichever SA the VM is currently running as. Useful off-VM (CI, tests).
@@ -46,6 +46,7 @@ import os
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from typing import List
 
 logger = logging.getLogger(__name__)
@@ -66,13 +67,7 @@ _METADATA_SA_URL = "http://metadata.google.internal/computeMetadata/v1/instance/
 
 
 def fetch_user_groups(email: str) -> List[str]:
-    """Return the list of group emails ``email`` is a member of.
-
-    Fail-soft: returns ``[]`` on any error (missing config, metadata server
-    unreachable, API 4xx/5xx, network outage). The caller in the OAuth
-    callback treats ``[]`` as "no data" and leaves the previous membership
-    snapshot intact — so a transient outage does not wipe a user's groups.
-    """
+    """Return the list of group emails ``email`` is a member of."""
     mock = os.environ.get(MOCK_ENV)
     if mock is not None:
         return [g.strip() for g in mock.split(",") if g.strip()]
@@ -108,27 +103,18 @@ def _fetch_real(email: str) -> List[str]:
         from google.auth.transport.requests import Request
         from google.oauth2 import service_account
         from googleapiclient.discovery import build
-    except ImportError:
-        logger.warning("google-api-python-client / google-auth not installed; skipping group fetch")
-        return []
+    except ImportError as e:
+        raise GroupFetchUnavailable("google-api-python-client / google-auth not installed") from e
 
     subject = os.environ.get(SUBJECT_ENV, "").strip()
     if not subject:
-        logger.warning(
-            "%s not set; skipping group fetch (keyless DWD requires an admin email to impersonate)",
-            SUBJECT_ENV,
-        )
-        return []
+        raise GroupFetchUnavailable(f"{SUBJECT_ENV} not set (keyless DWD requires an admin email to impersonate)")
 
     sa_email = _detect_sa_email()
     if not sa_email:
-        logger.warning(
-            "Could not determine VM service account email "
-            "(metadata server unreachable and %s not set); "
-            "skipping group fetch",
-            SA_EMAIL_ENV,
+        raise GroupFetchUnavailable(
+            f"could not determine the VM service account email (metadata server unreachable and {SA_EMAIL_ENV} not set)"
         )
-        return []
 
     try:
         source, _ = default()
@@ -146,9 +132,8 @@ def _fetch_real(email: str) -> List[str]:
             credentials=creds,
             cache_discovery=False,
         )
-    except Exception as e:  # noqa: BLE001 - fail-soft by design
-        logger.warning("Admin SDK init failed: %s", e)
-        return []
+    except Exception as e:
+        raise GroupFetchUnavailable(f"Admin SDK init failed: {e}") from e
 
     groups: List[str] = []
     page_token: str | None = None
@@ -170,11 +155,77 @@ def _fetch_real(email: str) -> List[str]:
             page_token = resp.get("nextPageToken")
             if not page_token:
                 break
-    except Exception as e:  # noqa: BLE001 - fail-soft by design
-        logger.warning("Group fetch failed for %s: %s", email, e)
-        return []
+    except Exception as e:
+        raise GroupFetchUnavailable(f"Admin SDK group list failed: {e}") from e
 
     return groups
+
+
+class GroupFetchUnavailable(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class GroupAnswer:
+    started_at: datetime | None
+    groups: list[str] | None
+
+
+SNAPSHOT_GRACE = timedelta(days=7)
+
+
+def fetch_group_answer(email: str) -> GroupAnswer:
+    from app.auth.group_resync import fetch_clock
+
+    try:
+        started_at = fetch_clock()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Group sync for %s skipped: database clock unavailable: %s", email, e)
+        return GroupAnswer(None, None)
+    try:
+        groups = fetch_user_groups(email)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Group fetch failed for %s: %s", email, e)
+        return GroupAnswer(started_at, None)
+    return GroupAnswer(started_at, groups)
+
+
+def group_gate_configured() -> bool:
+    return bool(os.environ.get(PREFIX_ENV, "").strip())
+
+
+def sign_in_refusal(answer: GroupAnswer, user_id: str | None) -> str | None:
+    prefix = os.environ.get(PREFIX_ENV, "").strip().lower()
+    if not prefix:
+        return None
+    if answer.groups is None:
+        return None if user_id and _snapshot_admits(user_id, prefix) else "group_check_unavailable"
+    if any(g.lower().startswith(prefix) for g in answer.groups):
+        return None
+    return "not_in_allowed_group"
+
+
+def _snapshot_admits(user_id: str, prefix: str) -> bool:
+    from src.db import SYSTEM_ADMIN_GROUP
+    from src.repositories import RequiresPostgresBackend, google_group_sync_state_repo, user_group_members_repo
+
+    admin_under_prefix = os.environ.get(ADMIN_EMAIL_ENV, "").strip().lower().startswith(prefix)
+    rows = user_group_members_repo().list_groups_with_meta_for_user(user_id)
+    if not any(
+        row.get("source") == "google_sync"
+        and (
+            str(row.get("name") or "").lower().startswith(prefix)
+            or (admin_under_prefix and row.get("name") == SYSTEM_ADMIN_GROUP)
+        )
+        for row in rows
+    ):
+        return False
+    try:
+        repo = google_group_sync_state_repo()
+    except RequiresPostgresBackend:
+        return True
+    synced_at = (repo.get(user_id) or {}).get("synced_at")
+    return synced_at is not None and repo.db_now() - synced_at <= SNAPSHOT_GRACE
 
 
 # Env vars driving prefix filter + system-group mapping. Read per-call so
@@ -201,11 +252,6 @@ class SyncResult:
       denied: True iff prefix is configured, fetch was non-empty, and
         zero groups matched the prefix. Caller decides what to do
         (OAuth callback redirects; refresh endpoint returns 403).
-      soft_failed: True iff the Admin SDK returned an empty list. The
-        OAuth callback treats this as "no change" rather than wiping the
-        snapshot, since a transient API error and a genuinely-zero-groups
-        user are indistinguishable. ``apply_user_groups`` mirrors that:
-        no writes happen in this case.
       applied: True iff ``replace_google_sync_groups`` wrote rows. False
         when ``soft_failed`` or ``denied``.
     """
@@ -221,7 +267,13 @@ class SyncResult:
 
 
 def apply_user_groups(
-    user_id: str, email: str, conn, *, clear_on_denied: bool = False, google_sign_in: bool = False
+    user_id: str,
+    email: str,
+    conn,
+    *,
+    clear_on_denied: bool = False,
+    google_sign_in: bool = False,
+    answer: GroupAnswer | None = None,
 ) -> SyncResult:
     """Refresh this user's ``source='google_sync'`` group memberships.
 
@@ -236,7 +288,7 @@ def apply_user_groups(
     request-path resync requires before it syncs an account on its own.
     The explicit refresh endpoint deliberately does not set it.
     """
-    result = _apply_user_groups(user_id, email, conn, clear_on_denied=clear_on_denied)
+    result = _apply_user_groups(user_id, email, conn, clear_on_denied=clear_on_denied, answer=answer)
     from src.request_memo import clear as clear_request_memo
 
     clear_request_memo()
@@ -262,7 +314,9 @@ def apply_user_groups(
     return result
 
 
-def _apply_user_groups(user_id: str, email: str, conn, *, clear_on_denied: bool = False) -> SyncResult:
+def _apply_user_groups(
+    user_id: str, email: str, conn, *, clear_on_denied: bool = False, answer: GroupAnswer | None = None
+) -> SyncResult:
     """Fetch + write, without touching the sync clock.
 
     Same write path as the OAuth callback: fetch via DWD, apply prefix
@@ -315,27 +369,13 @@ def _apply_user_groups(user_id: str, email: str, conn, *, clear_on_denied: bool 
     prefix = os.environ.get(PREFIX_ENV, "").strip().lower()
     admin_email = os.environ.get(ADMIN_EMAIL_ENV, "").strip().lower()
 
-    # Stamp when this fetch started (DB clock, PG only) BEFORE calling Google:
-    # the write below is refused if a snapshot fetched later is already
-    # applied, so a slow, older answer can never overwrite a newer one —
-    # whichever caller (sign-in, refresh, self-heal, background) wrote it.
-    from app.auth.group_resync import fetch_clock
-
-    try:
-        fetch_started_at = fetch_clock()
-    except Exception as e:  # noqa: BLE001 - fail-soft by design
-        # An unordered write could let an older snapshot overwrite a newer
-        # one, so no clock means no write — the previous snapshot stays.
-        logger.warning("Group sync for %s skipped: database clock unavailable: %s", email, e)
+    if answer is None:
+        answer = fetch_group_answer(email)
+    if answer.groups is None:
         result.soft_failed = True
         return result
-
-    try:
-        group_emails = fetch_user_groups(email)
-    except Exception as e:  # noqa: BLE001 - fail-soft by design
-        logger.warning("Group fetch raised for %s: %s", email, e)
-        result.soft_failed = True
-        return result
+    fetch_started_at = answer.started_at
+    group_emails = answer.groups
 
     if not group_emails:
         logger.info(
