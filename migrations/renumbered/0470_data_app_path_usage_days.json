@@ -39,7 +39,8 @@
     "0506_chat_feedback_reasons",
     "0507_teams_identities",
     "0508_mcp_sources_display_name",
-    "0509_chat_turn_outputs"
+    "0509_chat_turn_outputs",
+    "0510_otlp_refusal_sender"
   ],
-  "stamp": "0510_data_app_path_usage_days"
+  "stamp": "0511_data_app_path_usage_days"
 }

@@ -1,0 +1,3 @@
+### Fixed
+
+- **Session analysis no longer calls success with and without a memory item "Impact".** A Theme, Category or Topic's panel now shows it as "Success with and without a memory item", with the counts behind each percentage and a short note that it isn't a measure of effect, because who a memory item reaches isn't random and reaching a conversation doesn't mean it was used. Improvement and the CLI now say an item "reached" a conversation instead of "used", since that is what is recorded. The note also appears on Improvement → Health & impact, in `agnes admin session-analysis taxonomy show` and in `agnes admin memory impact`. API fields and command names are unchanged. The panel also no longer lists "Knowledge missing" twice.
