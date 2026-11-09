@@ -445,6 +445,11 @@ CATALOG: dict[str, AuditEvent] = {
         "graph.merge.apply", "mutation", "A reviewed list of node merges was applied or dry-run."
     ),
     "graph.merge.list": AuditEvent("graph.merge.list", "read", "An admin listed past node merges and separations."),
+    "graph.organisations.review": AuditEvent(
+        "graph.organisations.review",
+        "read",
+        "An admin read the Entity List review: names matching several rows, names not on the list, proposed merges.",
+    ),
     "graph.node.separate": AuditEvent(
         "graph.node.separate", "mutation", "Claims and aliases were moved off a graph node onto a new one."
     ),

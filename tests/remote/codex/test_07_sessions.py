@@ -254,9 +254,15 @@ def test_two_concurrent_sessions_upload_once_each_without_double_usage(session_w
     for run in runs:
         assert run.returncode == 0 and run.thread_id, _ok(run)
     keys = [session_key(r.thread_id) for r in runs]
-    by_hooks = wait_for(
-        lambda: all(k in ledger_counts(ws) for k in keys), remote_config.upload_poll_s, remote_config.poll_interval_s
-    )
+    missing: list[str] = list(keys)
+
+    def _all_uploaded() -> bool:
+        counts = ledger_counts(ws)
+        missing[:] = [k for k in keys if k not in counts]
+        return not missing
+
+    by_hooks = wait_for(_all_uploaded, remote_config.upload_poll_s, remote_config.poll_interval_s)
+    assert by_hooks, f"each concurrent session's SessionEnd hook must upload it; not uploaded: {missing}"
 
     rows = ledger_rows(ws)
     repeated = [pair for pair, n in Counter(rows).items() if pair[0] in keys and n > 1]
@@ -272,7 +278,6 @@ def test_two_concurrent_sessions_upload_once_each_without_double_usage(session_w
         usage={t: row_usage(row) for t, row in processed.items()},
         expected=expected,
     )
-    assert by_hooks, "each concurrent session's SessionEnd hook must upload it"
     assert not repeated, f"the same bytes were uploaded twice: {repeated}"
     for run in runs:
         assert names.count(session_file(run.thread_id)) == 1, f"{session_file(run.thread_id)} must be listed once"

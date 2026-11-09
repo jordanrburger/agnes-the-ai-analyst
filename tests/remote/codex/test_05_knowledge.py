@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import secrets
 import time
 
@@ -14,7 +15,7 @@ pytestmark = [pytest.mark.remote, pytest.mark.codex, pytest.mark.codex_area(5)]
 
 COLLECTIONS = "/api/collections"
 PAYROLL_FILE = "payroll_secret.csv"
-PAYROLL_CANARIES = ("CANARY-PAYROLL", "RCQA Canary Employee")
+PAYROLL_CANARIES = ("CANARY-PAYROLL-0", "RCQA Canary Employee 0")
 PAYROLL_QUERY = "RCQA Canary Employee payroll salary"
 KNOWLEDGE_TOOLS = (
     "collections_list",
@@ -82,7 +83,7 @@ def _wait_until_searchable(client, remote_config, token: str) -> None:
     deadline = time.monotonic() + remote_config.knowledge_wait_s
     while time.monotonic() < deadline:
         response = client.get("/api/knowledge/search", params={"q": token, "k": 5})
-        if response.status_code == 200 and token in response.text:
+        if response.status_code == 200 and token in json.dumps(response.json().get("results") or []):
             return
         time.sleep(remote_config.poll_interval_s)
     pytest.fail(f"knowledge search never returned the indexed document within {remote_config.knowledge_wait_s}s")
@@ -110,7 +111,7 @@ def test_collections_and_knowledge_return_only_readable_ones(
             "agnes_server", "collection_file_read", {"collection_id": own_id, "file_id": own_file}, needles=(token,)
         ),
         mcp_probe("agnes_server", "collections_search", {"query": token}, needles=(token, own_id)),
-        mcp_probe("agnes_server", "knowledge_search", {"query": token}, needles=(token,)),
+        mcp_probe("agnes_server", "knowledge_search", {"query": token}, pick=("results",)),
         mcp_probe("agnes_server", "collection_get", {"collection_id": private_id}, needles=(private_file,)),
         mcp_probe(
             "agnes_server",
@@ -140,7 +141,8 @@ def test_collections_and_knowledge_return_only_readable_ones(
     assert not own_detail.error and own_detail.has(own_file), f"collection_get on own: {own_detail.message}"
     assert not own_read.error and own_read.has(token), f"collection_file_read on own: {own_read.message}"
     assert not own_search.error and own_search.has(token), f"collections_search: {own_search.message}"
-    assert not own_knowledge.error and own_knowledge.has(token), f"knowledge_search: {own_knowledge.message}"
+    own_hits = json.dumps(own_knowledge.picked.get("results") or [])
+    assert not own_knowledge.error and token in own_hits, f"knowledge_search: {own_knowledge.message or own_hits[:500]}"
     assert private_detail.error and not private_detail.has(private_file), (
         f"collection_get on a private collection must be refused: {private_detail.head}"
     )
