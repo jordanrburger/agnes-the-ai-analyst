@@ -1006,6 +1006,41 @@ class SessionFacetsPgRepository:
             for r in conn.execute(stmt):
                 yield {"source": r[0], "thread_id": r[1], "task_label": r[2], "task_summary": r[3], "is_probe": r[4]}
 
+    def pending_correct_refusal_checks(self, limit: int) -> list[dict[str, Any]]:
+        table = SessionFacet.__table__
+        stmt = (
+            sa.select(table.c.source, table.c.thread_id, table.c.task_summary, table.c.failure_detail)
+            .where(
+                table.c.task_succeeded.is_(False),
+                table.c.is_technical_failure.is_(False),
+                table.c.is_probe.is_(False),
+                table.c.success_signal_source == "llm_verdict",
+                table.c.correct_refusal.is_(None),
+                _not_private(),
+            )
+            .order_by(sa.desc(table.c.conversation_start), table.c.thread_id)
+            .limit(max(1, limit))
+        )
+        with self._engine.connect() as conn:
+            return [dict(r) for r in conn.execute(stmt).mappings()]
+
+    def mark_correct_refusal(self, source: str, thread_id: str, value: bool) -> bool:
+        table = SessionFacet.__table__
+        stmt = (
+            table.update()
+            .where(
+                table.c.source == source,
+                table.c.thread_id == thread_id,
+                table.c.correct_refusal.is_(None),
+                table.c.task_succeeded.is_(False),
+                table.c.success_signal_source == "llm_verdict",
+                _not_private(),
+            )
+            .values(correct_refusal=value)
+        )
+        with self._engine.begin() as conn:
+            return conn.execute(stmt).rowcount > 0
+
     def failing_conversations(self, failure_types: Sequence[str], since: datetime) -> list[dict[str, Any]]:
         ended = sa.func.coalesce(SessionFacet.conversation_end, SessionFacet.conversation_start).label("ended_at")
         stmt = (
@@ -1024,6 +1059,7 @@ class SessionFacetsPgRepository:
             .where(SessionFacet.failure_type.in_(list(failure_types)))
             .where(_not_private())
             .where(SessionFacet.task_succeeded.is_(False))
+            .where(SessionFacet.correct_refusal.isnot(True))
             .where(ended >= since)
             .order_by(ended, SessionFacet.source, SessionFacet.thread_id)
         )

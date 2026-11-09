@@ -1641,6 +1641,22 @@ FIELDS: dict[str, _Field] = {
         "Theme, Topic and text search on Conversations. Off by default; while off, "
         "the taxonomy CLI commands and the agent tool refuse as well.",
     },
+    "session_analysis.correct_refusal.enabled": {
+        "label": "Find correct refusals",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Reads failed conversations for a request the assistant rightly withheld, so it "
+        "leaves failure rates and stays visible. One small AI call per failed conversation, from "
+        "stored text only. Off by default.",
+    },
+    "session_analysis.correct_refusal.model": {
+        "label": "Model for finding correct refusals",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Use the cheapest model this instance can call.",
+    },
     "session_analysis.failure_issues.enabled": {
         "label": "File recurring tool failures as issue reports",
         "area": "knowledge",
