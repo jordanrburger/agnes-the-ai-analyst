@@ -715,8 +715,8 @@ def me_profile_refetch_groups(
     current_names = [r["name"] for r in current_rows]
 
     fetched_set = set(relevant)
-    would_add = sorted(fetched_set - current_external_ids)
-    would_remove = sorted(current_external_ids - fetched_set) if has_ext else []
+    would_add = [] if soft_failed else sorted(fetched_set - current_external_ids)
+    would_remove = sorted(current_external_ids - fetched_set) if has_ext and not soft_failed else []
 
     return {
         "soft_failed": soft_failed,
