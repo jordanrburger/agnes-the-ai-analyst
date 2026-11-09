@@ -179,6 +179,7 @@ class ConversationRecord:
     user_id: str | None = None
     agent_id: str | None = None
     tool_error_count_by_name: dict[str, int] | None = None
+    unattended: bool = False
 
     @property
     def has_error(self) -> bool:

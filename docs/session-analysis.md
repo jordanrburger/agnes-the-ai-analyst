@@ -552,7 +552,9 @@ to the rule that produced it rather than being a black box:
    corpus has no `role="tool"` (a tool result rides inside a user-role content
    block), so there it is a last assistant message with no text after tools
    ran, unless the last tool was a question waiting for a person
-   (`AskUserQuestion`). A run that died mid-flight with an incomplete stream
+   (`AskUserQuestion`) or an unattended run set the conversation going, since
+   a scheduled or webhook run can finish by acting through a tool with no
+   closing text. Those keep the model's verdict. A run that died mid-flight with an incomplete stream
    is caught by Rule 3 first, as a recorded `error_types` entry (see
    `app/worker/kinds_session_facets.py::record_from_conversation`).
 5. **`long_engaged`** — 15+ turns, the model's own confidence at least 0.5,

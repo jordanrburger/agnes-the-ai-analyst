@@ -54,12 +54,13 @@ import logging
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import fields
+from dataclasses import fields, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.instance_config import get_memory_config, get_session_analysis_config
 from connectors.llm.exceptions import TRANSIENT_LLM_ERRORS
+from src.agent_runs import UNATTENDED_TRIGGER_KINDS
 from src.corporate_memory.capture import (
     CaptureStatus,
     capture_memory_signals,
@@ -70,7 +71,7 @@ from src.corporate_memory.capture import (
 )
 from src.corporate_memory.llm_client import build_memory_extractor
 from src.observability.llm_context import current_llm_context, llm_context
-from src.repositories import chat_message_feedback_repo, export_watermarks_repo, session_facets_repo
+from src.repositories import agent_runs_repo, chat_message_feedback_repo, export_watermarks_repo, session_facets_repo
 from src.repository_errors import RequiresPostgresBackend
 from src.session_analysis.extract import (
     FacetExtractionError,
@@ -450,6 +451,13 @@ def record_from_conversation(conv: dict) -> ConversationRecord:
     )
 
 
+def with_unattended(records: list[ConversationRecord]) -> list[ConversationRecord]:
+    unattended = agent_runs_repo().session_ids_for_trigger_kinds(
+        [record.thread_id for record in records], tuple(sorted(UNATTENDED_TRIGGER_KINDS))
+    )
+    return [replace(record, unattended=True) if record.thread_id in unattended else record for record in records]
+
+
 def _personal_capture_on() -> bool:
     from src.corporate_memory.personal_capture import personal_capture_on
 
@@ -620,7 +628,7 @@ def run_session_facets(payload: dict) -> dict:
     last_key = raw_page[-1][1]
 
     page = [record_from_conversation(conv) for conv, _key in raw_page]
-    page = [r for r in page if r.thread_id and r.has_conversation]
+    page = with_unattended([r for r in page if r.thread_id and r.has_conversation])
 
     # Taken from the SAME export record the verdict is computed from, never
     # re-queried afterwards — a later read could return feedback this record
@@ -1195,8 +1203,8 @@ def _iter_chat_conversations(
     that comes back full (more rows exist past ``limit``) is simply picked
     up by a later tick once the watermark advances past this one.
     """
-    from app.worker.kinds_conversation_export import _repo_bundle
     from app.instance_config import session_analysis_quiet_minutes
+    from app.worker.kinds_conversation_export import _repo_bundle
     from src.conversation_export import SETTLE_WINDOW, ConversationExportRepoBundle, iter_conversations
 
     bundle = ConversationExportRepoBundle(content_mode="full", **_repo_bundle())

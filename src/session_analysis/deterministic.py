@@ -207,6 +207,7 @@ def _ended_without_a_reply(record: ConversationRecord) -> bool:
     last = record.messages[-1]
     return (
         record.source == "chat"
+        and not record.unattended
         and last.role == "assistant"
         and not last.content.strip()
         and bool(record.tool_names)

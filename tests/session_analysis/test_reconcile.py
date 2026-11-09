@@ -95,6 +95,7 @@ def test_a_chat_turn_that_ran_tools_and_left_no_text_is_an_abrupt_ending():
         {"tool_names": ("query", "AskUserQuestion")},
         {"tool_names": ()},
         {"source": "analyst"},
+        {"unattended": True},
         {"messages": (Message("user", "go"), Message("assistant", "Here it is."))},
     ],
 )
