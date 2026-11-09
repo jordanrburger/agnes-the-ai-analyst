@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import json
 import logging
+import uuid
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -964,6 +965,7 @@ def run_correct_refusals(
 ) -> dict:
     """Read failed conversations for a Correct Refusal: the assistant rightly withheld what was asked, such as one person's salary or a credential. Each costs one small AI call on stored text, with no transcript. `dry_run=true` (the default) returns the labels, tokens and cost and writes nothing; `dry_run=false` stores the marks and needs the `session_analysis_correct_refusal` switch on (`404 session_analysis_correct_refusal_disabled` otherwise). `409 session_analysis_disabled` while session analysis is off."""
     from app.worker.kinds_session_facets import check_correct_refusals
+    from src.observability.llm_context import llm_context
     from src.repositories import llm_calls_repo
     from src.session_analysis.correct_refusal import PURPOSE
 
@@ -978,13 +980,17 @@ def run_correct_refusals(
             },
         )
     started = datetime.now(UTC)
-    outcome = check_correct_refusals(limit=limit, dry_run=dry_run)
-    totals = llm_calls_repo().purpose_totals_since(workload="session_analysis", purpose=PURPOSE, since=started)
+    run_id = f"correct-refusal-check:{uuid.uuid4().hex}"
+    with llm_context(job_id=run_id):
+        outcome = check_correct_refusals(limit=limit, dry_run=dry_run)
+    totals = llm_calls_repo().purpose_totals_since(
+        workload="session_analysis", purpose=PURPOSE, run_id=run_id, since=started
+    )
     return {
         "dry_run": dry_run,
         "model": outcome["model"] or (totals["models"][0] if totals["models"] else None),
         "checked": outcome["checked"],
-        "marked": 0 if dry_run else sum(1 for r in outcome["results"] if r["correct_refusal"]),
+        "marked": outcome["marked"],
         "calls": totals["calls"],
         "failed_calls": totals["failed"],
         "input_tokens": totals["input_tokens"],

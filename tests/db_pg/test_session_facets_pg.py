@@ -284,11 +284,13 @@ def test_a_correct_refusal_leaves_the_rates_and_clears_when_feedback_decides(pg_
     repo.upsert(_row("broke", task_succeeded=False, is_technical_failure=True))
     repo.upsert(_row("thumbed", task_succeeded=False, success_signal_source="explicit_feedback"))
 
-    pending = {row["thread_id"] for row in repo.pending_correct_refusal_checks(10)}
-    assert pending == {"gap", "refused"}
-    assert repo.mark_correct_refusal("chat", "refused", True)
-    assert repo.mark_correct_refusal("chat", "gap", False)
-    assert not repo.mark_correct_refusal("chat", "refused", False)
+    pending = {row["thread_id"]: row["extracted_at"] for row in repo.pending_correct_refusal_checks(10)}
+    assert set(pending) == {"gap", "refused"}
+    stale = pending["refused"] - timedelta(hours=1)
+    assert not repo.mark_correct_refusal("chat", "refused", True, extracted_at=stale)
+    assert repo.mark_correct_refusal("chat", "refused", True, extracted_at=pending["refused"])
+    assert repo.mark_correct_refusal("chat", "gap", False, extracted_at=pending["gap"])
+    assert not repo.mark_correct_refusal("chat", "refused", False, extracted_at=pending["refused"])
     assert repo.pending_correct_refusal_checks(10) == []
 
     out = repo.summary(since=None, source=None)

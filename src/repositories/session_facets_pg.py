@@ -1180,7 +1180,13 @@ class SessionFacetsPgRepository:
     def pending_correct_refusal_checks(self, limit: int) -> list[dict[str, Any]]:
         table = SessionFacet.__table__
         stmt = (
-            sa.select(table.c.source, table.c.thread_id, table.c.task_summary, table.c.failure_detail)
+            sa.select(
+                table.c.source,
+                table.c.thread_id,
+                table.c.extracted_at,
+                table.c.task_summary,
+                table.c.failure_detail,
+            )
             .where(
                 table.c.task_succeeded.is_(False),
                 table.c.is_technical_failure.is_(False),
@@ -1195,13 +1201,14 @@ class SessionFacetsPgRepository:
         with self._engine.connect() as conn:
             return [dict(r) for r in conn.execute(stmt).mappings()]
 
-    def mark_correct_refusal(self, source: str, thread_id: str, value: bool) -> bool:
+    def mark_correct_refusal(self, source: str, thread_id: str, value: bool, *, extracted_at: datetime) -> bool:
         table = SessionFacet.__table__
         stmt = (
             table.update()
             .where(
                 table.c.source == source,
                 table.c.thread_id == thread_id,
+                table.c.extracted_at == extracted_at,
                 table.c.correct_refusal.is_(None),
                 table.c.task_succeeded.is_(False),
                 table.c.success_signal_source == "llm_verdict",
