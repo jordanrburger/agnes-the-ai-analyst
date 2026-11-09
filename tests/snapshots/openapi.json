@@ -10252,6 +10252,60 @@
         "title": "AllowanceView",
         "type": "object"
       },
+      "AmbiguousOrganisation": {
+        "properties": {
+          "mentioned_by": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Mentioned By",
+            "type": "array"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "names": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Names",
+            "type": "array"
+          },
+          "node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node Id"
+          },
+          "row_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Row Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "row_ids"
+        ],
+        "title": "AmbiguousOrganisation",
+        "type": "object"
+      },
       "AnalystInitialWorkspaceResponse": {
         "description": "PAT-authed analyst view; what ``agnes init`` consumes.",
         "properties": {
@@ -85532,6 +85586,103 @@
         "title": "OpsExportTokenPresence",
         "type": "object"
       },
+      "OrganisationNameSeen": {
+        "properties": {
+          "names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Names",
+            "type": "array"
+          },
+          "node_id": {
+            "title": "Node Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "node_id",
+          "names"
+        ],
+        "title": "OrganisationNameSeen",
+        "type": "object"
+      },
+      "OrganisationReviewResult": {
+        "properties": {
+          "ambiguous": {
+            "items": {
+              "$ref": "#/components/schemas/AmbiguousOrganisation"
+            },
+            "title": "Ambiguous",
+            "type": "array"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "names_seen": {
+            "items": {
+              "$ref": "#/components/schemas/OrganisationNameSeen"
+            },
+            "title": "Names Seen",
+            "type": "array"
+          },
+          "names_too_short": {
+            "title": "Names Too Short",
+            "type": "integer"
+          },
+          "proposed_merges": {
+            "items": {
+              "$ref": "#/components/schemas/ProposedOrganisationMerge"
+            },
+            "title": "Proposed Merges",
+            "type": "array"
+          },
+          "refusal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refusal"
+          },
+          "rows": {
+            "title": "Rows",
+            "type": "integer"
+          },
+          "table": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Table"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled",
+          "table",
+          "refusal",
+          "rows",
+          "names_too_short",
+          "ambiguous",
+          "names_seen",
+          "proposed_merges",
+          "truncated"
+        ],
+        "title": "OrganisationReviewResult",
+        "type": "object"
+      },
       "OriginSourceOut": {
         "properties": {
           "alias": {
@@ -92584,6 +92735,24 @@
         "title": "ProposeScheduleRequest",
         "type": "object"
       },
+      "ProposedOrganisationMerge": {
+        "properties": {
+          "canonical_id": {
+            "title": "Canonical Id",
+            "type": "string"
+          },
+          "merged_id": {
+            "title": "Merged Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "canonical_id",
+          "merged_id"
+        ],
+        "title": "ProposedOrganisationMerge",
+        "type": "object"
+      },
       "ProviderKeyStatus": {
         "description": "Whether a named provider's key is saved, and whether `ai.providers` names it. Never the key itself.",
         "properties": {
@@ -95373,6 +95542,17 @@
       },
       "RecordKindReport": {
         "properties": {
+          "ambiguous": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ambiguous"
+          },
           "anchors": {
             "anyOf": [
               {
@@ -95496,7 +95676,8 @@
           "kind": {
             "enum": [
               "skill",
-              "memory"
+              "memory",
+              "organisation"
             ],
             "title": "Kind",
             "type": "string"
@@ -147759,6 +147940,74 @@
           }
         },
         "summary": "Graph Node Separate",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/graph/organisations/review": {
+      "get": {
+        "description": "What the Entity List could not settle: names that match two or more rows (linked to neither), Organisations\nfrom other evidence whose name matches no row, and those that match exactly one row, as merge entries for\n`POST /api/admin/graph/merges/apply`. Answers for the caller: it needs the list table, and shows only the names\nand mentioning sources they may read. Nothing is written.",
+        "operationId": "graph_organisations_review_api_admin_graph_organisations_review_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrganisationReviewResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Graph Organisations Review",
         "tags": [
           "admin"
         ]

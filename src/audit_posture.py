@@ -1474,6 +1474,7 @@ EXEMPT_REASONS: frozenset[str] = frozenset(
 
 READ_POSTURE: dict[str, str] = {
     "GET /api/admin/graph/merges": "graph.merge.list",
+    "GET /api/admin/graph/organisations/review": "graph.organisations.review",
     "GET /api/agnes-features": "exempt:static",
     "GET /api/agnes-features/news": "exempt:static",
     "GET /api/agnes-features/{slug}": "exempt:static",

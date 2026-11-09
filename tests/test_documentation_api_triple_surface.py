@@ -4531,6 +4531,10 @@ _EXEMPT: dict[str, str] = {
         "refused to an MCP connector token on purpose: it deletes graph evidence, which an agent must not be able "
         "to reach"
     ),
+    "/api/admin/graph/organisations/review": (
+        "admin review of the Entity List, CLI-reachable (agnes admin graph organisations review) and not "
+        "MCP-exposed: it shows list row ids and names to fix rows by, and entity resolution is never an agent tool"
+    ),
     "/api/admin/graph/alias-provenance/rebuild": (
         "admin/ops maintenance trigger for per-document alias provenance — "
         "CLI-reachable (agnes admin graph alias-provenance rebuild) but not "
