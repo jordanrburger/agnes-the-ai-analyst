@@ -452,6 +452,7 @@ def ops_export_provision(request: Request, body: OpsExportSetupBody, _repo=Depen
             "endpoint_host": urlsplit(body.endpoint).hostname,
             "bucket": body.bucket,
             "enabled_by_provision": result["enabled_by_provision"],
+            "product_events_enabled_by_provision": result["product_events_enabled_by_provision"],
         },
         client_kind="api",
     )

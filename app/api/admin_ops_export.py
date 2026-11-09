@@ -89,7 +89,11 @@ def setup_ops_export(
         user_id=user["id"],
         action="ops_export.setup",
         resource="ops_export",
-        params={"bucket": body.bucket, "enabled_by_provision": result["enabled_by_provision"]},
+        params={
+            "bucket": body.bucket,
+            "enabled_by_provision": result["enabled_by_provision"],
+            "product_events_enabled_by_provision": result["product_events_enabled_by_provision"],
+        },
     )
     return {**result, "status": status.build()}
 

@@ -43,11 +43,13 @@ def export(
     from src.repositories import product_events_repo
 
     repo = product_events_repo()
-    include_person = bool(sink.settings()["include_person"])
     view_columns = [{"name": name, "type": "text"} for name in sink.WIRE_COLUMNS]
     imported = 0
     for _ in range(MAX_BATCHES):
-        checkpoint(False)
+        checkpoint(True)
+        if not carries_events():
+            break
+        include_person = bool(sink.settings()["include_person"])
         claimed_at = datetime.now(UTC)
         claimed = repo.claim(limit=BATCH_ROWS, now=claimed_at, lease_s=settings.RUN_LEASE_S)
         if not claimed:
