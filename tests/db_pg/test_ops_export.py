@@ -574,11 +574,13 @@ def _record_message(source_id: str) -> None:
 
 
 def test_product_events_ride_the_export_and_leave_the_outbox_once_imported(env):
-    from src.product_events import emit
+    from src.product_events import emit, sink
     from src.repositories import product_events_repo
 
     assert _provision(env, product_events=True).json()["product_events_enabled_by_provision"] is True
     _record_message("m1")
+    pending = product_events_repo()
+    assert sink.delivery_status(pending.state(), pending.backlog(), 300, datetime.now(UTC)) == ("ok", None)
 
     assert _run_ops_export({"force": True, "trigger": "provision"})["status"] == "ok"
 
@@ -622,10 +624,30 @@ def test_product_events_stay_in_the_outbox_while_the_destination_table_is_missin
     assert env.c.get(f"{ADMIN}/status", headers=env.admin).json()["tables"]["agnes_event"]["status"] == "missing"
 
 
+@pytest.mark.parametrize(
+    "patch", [{"endpoint": "https://receiver.example.com/events"}, {"enabled": False}], ids=["endpoint", "switch_off"]
+)
+def test_product_events_stay_out_of_the_export_once_a_receiver_is_set_or_the_switch_is_off(env, patch):
+    from app.instance_overlay import overlay_path, write_overlay_sections
+    from src.repositories import product_events_repo
+
+    _provision(env, product_events=True)
+    _record_message("m4")
+    write_overlay_sections(overlay_path(), {"product_events": patch})
+    reset_cache()
+
+    _run_ops_export({"force": True, "trigger": "provision"})
+
+    assert env.storage.order("agnes_event") == []
+    assert product_events_repo().backlog()["count"] == 1
+
+
 def test_product_events_are_not_provisioned_unless_asked_and_never_over_an_explicit_choice(env):
+    from app.instance_config import get_value
     from app.instance_overlay import overlay_path, write_overlay_sections
 
     assert _provision(env).json()["product_events_enabled_by_provision"] is False
     write_overlay_sections(overlay_path(), {"product_events": {"enabled": False}})
     reset_cache()
     assert _provision(env, product_events=True).json()["product_events_enabled_by_provision"] is False
+    assert get_value("product_events", "enabled", default=None) is False
