@@ -96,11 +96,13 @@ export function AboutTab({
   client,
   schedules,
   onManageSchedules,
+  connectionMarks = false,
 }: {
   agent: AgentIndexRow
   client: AgentsListApi
   schedules: ScheduleRow[]
   onManageSchedules?: () => void
+  connectionMarks?: boolean
 }) {
   const recipient = isRecipient(agent)
   const owner = agent.ownership.owner_name || 'its owner'
@@ -174,7 +176,13 @@ export function AboutTab({
         )}
         {groups.length > 0 || missing > 0 ? (
           <LedgerRow label="Works with" text>
-            <ReachChips groups={groups} missing={missing} recipient={recipient} owner={owner} />
+            <ReachChips
+              groups={groups}
+              missing={missing}
+              recipient={recipient}
+              owner={owner}
+              connectionMarks={connectionMarks}
+            />
           </LedgerRow>
         ) : null}
         {agent.is_default ? null : (

@@ -1526,6 +1526,7 @@ function AgentsRoute() {
         runStopping={runStopping}
         scheduleClient={scheduleClient}
         handoffs={handoffs}
+        connectionMarks={connectionMarks}
         onSchedulesChanged={() => {
           badgeTouched.current = true
           void queryClient.invalidateQueries({ queryKey: SCHEDULES_KEY })
