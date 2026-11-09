@@ -28,6 +28,7 @@ const preparationSetup = ({
   prepareFails = false,
   backgroundRuns = false,
   deferHistory = false,
+  deferAllHistory = false,
   initialChatId = null as string | null,
 } = {}) => {
   const created: { id: string; body: unknown }[] = []
@@ -47,7 +48,7 @@ const preparationSetup = ({
     if (path === '/api/chat/status/ticket') return response({ ws_url: '/status-stream' })
     if (path.endsWith('/messages')) {
       historyReads.push(path)
-      if (deferHistory && historyReads.length > 1) {
+      if (deferAllHistory || (deferHistory && historyReads.length > 1)) {
         const snapshot = structuredClone(messages)
         await new Promise<void>((resolve) => finishHistory.push(resolve))
         return response(snapshot)
@@ -166,6 +167,29 @@ const preparationSetup = ({
     cleanup,
   }
 }
+
+it('finishes opening a conversation when run cards reconcile before its first history arrives', async () => {
+  const t = preparationSetup({ enabled: false, initialChatId: 'c1', deferAllHistory: true })
+  const releaseHistory = () =>
+    act(async () => {
+      for (const finish of t.finishHistory.splice(0)) finish()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+  try {
+    await waitFor(() => expect(t.finishHistory).toHaveLength(1))
+    let reconciled: Promise<boolean> = Promise.resolve(true)
+    act(() => {
+      reconciled = t.result.current.reconcile('c1')
+    })
+    await releaseHistory()
+    await releaseHistory()
+    await act(() => reconciled)
+    await waitFor(() => expect(t.result.current.loading).toBe(false))
+    expect(t.sockets).toHaveLength(1)
+  } finally {
+    t.cleanup()
+  }
+})
 
 it('keeps the newer history when full refresh responses arrive out of order', async () => {
   const t = preparationSetup({ enabled: false, initialChatId: 'c1', deferHistory: true })
