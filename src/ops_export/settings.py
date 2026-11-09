@@ -22,7 +22,7 @@ INT_SETTINGS: dict[str, tuple[int, int, int]] = {
 }
 
 LOCKED_KEYS = ("endpoint", "bucket", "instance_slug", "project_id")
-EDITABLE_KEYS = ("enabled", "include_recent", *LOCKED_KEYS, *INT_SETTINGS)
+EDITABLE_KEYS = ("enabled", "include_recent", "include_product_events", *LOCKED_KEYS, *INT_SETTINGS)
 
 
 class EndpointRefused(ValueError):
@@ -53,6 +53,12 @@ def enabled() -> bool:
         return False
 
 
+def include_product_events() -> bool:
+    from app.instance_config import coerce_flag_value, get_value
+
+    return coerce_flag_value(get_value(SECTION, "include_product_events", default=None), False)
+
+
 def settings() -> dict[str, Any]:
     from app.instance_config import coerce_flag_value, get_value
 
@@ -63,6 +69,7 @@ def settings() -> dict[str, Any]:
         "instance_slug": _text("instance_slug").lower(),
         "project_id": _text("project_id"),
         "include_recent": coerce_flag_value(get_value(SECTION, "include_recent", default=None), True),
+        "include_product_events": include_product_events(),
     }
     for key, (default, low, high) in INT_SETTINGS.items():
         out[key] = _bounded(get_value(SECTION, key, default=default), default, low, high)

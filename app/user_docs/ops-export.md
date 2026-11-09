@@ -36,7 +36,8 @@ your work, see [Privacy and your data](/documentation/privacy-and-your-data).
   resolves to and, for each workload and purpose seen in the last 30 days or
   configured explicitly, its model, cascade model, why it was chosen and counts of
   format-check failures and of successful calls on the current cascade model.
-- **Product events**, only while product events are on and no receiver endpoint is
+- **Product events**, only while `ops_export.include_product_events` is on (it is off
+  unless the operator's provisioning turned it on), product events are on and no receiver endpoint is
   set: one row per event, with its time, name, client, tool name, outcome and the
   kind of actor, to the table `agnes_event`. A person appears only as a one-way
   hash of their e-mail address plus the e-mail domain, and `product_events.include_person`

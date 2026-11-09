@@ -625,15 +625,23 @@ def test_product_events_stay_in_the_outbox_while_the_destination_table_is_missin
 
 
 @pytest.mark.parametrize(
-    "patch", [{"endpoint": "https://receiver.example.com/events"}, {"enabled": False}], ids=["endpoint", "switch_off"]
+    ("section", "patch"),
+    [
+        ("product_events", {"endpoint": "https://receiver.example.com/events"}),
+        ("product_events", {"enabled": False}),
+        ("ops_export", {"include_product_events": False}),
+    ],
+    ids=["endpoint", "switch_off", "destination_not_opted_in"],
 )
-def test_product_events_stay_out_of_the_export_once_a_receiver_is_set_or_the_switch_is_off(env, patch):
+def test_product_events_stay_out_of_the_export_unless_switched_on_opted_in_and_without_a_receiver(
+    env, section, patch
+):
     from app.instance_overlay import overlay_path, write_overlay_sections
     from src.repositories import product_events_repo
 
     _provision(env, product_events=True)
     _record_message("m4")
-    write_overlay_sections(overlay_path(), {"product_events": patch})
+    write_overlay_sections(overlay_path(), {section: patch})
     reset_cache()
 
     _run_ops_export({"force": True, "trigger": "provision"})

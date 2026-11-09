@@ -481,9 +481,8 @@ def delivery_status(
     if oldest is not None and not _setting(settings(), "endpoint"):
         from src.ops_export import product_events as ops_export_events
 
-        if ops_export_events.provisioned():
-            return "ok", None
-        return "stalled", "endpoint_not_configured"
+        reason = ops_export_events.undelivered_reason(_utc(oldest), _utc(now))
+        return ("stalled", reason) if reason else ("ok", None)
     if oldest is not None:
         oldest = _utc(oldest)
         if oldest < _utc(now) - timedelta(seconds=2 * flush_interval_s):

@@ -3483,7 +3483,7 @@ def _validate_ops_export_section(sections: dict[str, dict[str, Any]]) -> None:
             status_code=422,
             detail=f"unknown ops_export key(s): {', '.join(unknown)}. Editable: {', '.join(ops_settings.EDITABLE_KEYS)}",
         )
-    for key in ("enabled", "include_recent"):
+    for key in ("enabled", "include_recent", "include_product_events"):
         if patch.get(key) is not None and not isinstance(patch[key], bool):
             raise HTTPException(status_code=422, detail=f"ops_export.{key} must be a boolean")
     for key in ops_settings.LOCKED_KEYS:
@@ -4131,7 +4131,6 @@ def _validate_extraction_section(sections: dict[str, dict[str, Any]]) -> None:
             ("table_part_rows", 1, 100_000),
             ("table_part_chars", 1, 10_000_000),
         ):
-
             value = facts.get(key)
             if value is None:
                 continue
@@ -6375,6 +6374,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "On by default. The most recent rows (recent LLM calls, sessions, audit errors, signals, "
                 "proposals, memory items and checks) go along with the aggregates; off sends aggregates only."
+            ),
+        },
+        "include_product_events": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Off by default. On sends the queued product events, with hashed person ids unless "
+                "product_events.include_person is off, to the table agnes_event, while product_events is on "
+                "and has no receiver endpoint."
             ),
         },
     },
