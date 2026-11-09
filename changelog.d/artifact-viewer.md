@@ -6,9 +6,8 @@
   the whole canvas, one notice area for what changed since your last visit, an older version, access
   requests and the trash, one panel button that opens Comments, Versions (with Compare), Decisions and
   Details, and a settings sheet where each change applies as soon as it is made.
-  Clicking an artifact (not an app) on Artifacts opens it in Agnes instead of a new tab. Share opens one
-  dialog for groups and their roles, people with their own access, who can open the link, the link to copy
-  and who opened it recently; apps show their link in it too. Artifacts adds Quick look (Space or the
+  Clicking an artifact (not an app) on Artifacts opens it in Agnes instead of a new tab. Share opens the
+  artifact sharing dialog: groups, people with their own access, and who can open the link. Artifacts adds Quick look (Space or the
   expand button; ← and → step through the list), and watching asks one question, "Tell me when this
   changes?", with the channel, agent, URL and timing under More options. A preview whose version content
   can't be read shows the cover and an Open button. With the switch off, the artifact page and the
@@ -35,8 +34,6 @@
   index (General, Comments, Reader view, Live data, Activity, Automations, Ownership) and shows one section at
   a time; the reader menu's items sit behind Customize. The "Unpublished in the editor" band on Artifacts is
   one line until you show its list.
-  Sharing an artifact uses one field for people and groups, one "Who has access" list, and "General access" as
-  one choice; changes still save together with Save, so a group share that needs approval is one request.
   Selecting text in the viewer shows a "Comment" button next to the selection instead of opening the panel; a
   comment's highlight stays on later versions while its passage is still there; highlights have dark-mode
   colours. The ⋯ menu groups the extra copy links under "Copy another link" and the link and password actions
@@ -125,3 +122,9 @@
   a table you're in gets its own bar. Undo, Redo and Page settings are quiet icons in the header, and
   Preview, Show as slides and Discard are in the title menu (on a phone, all of them are).
   The formatting bar over a selection starts where the selection starts, so it is never cut off at the edge.
+  The web editor also has the Pages and Space panels next to Comments and Agnes, and its / menu and selection
+  bar add a formula (in text or on its own line; not in a heading, and not on its own line inside a table),
+  "Image, video or audio" where the document can hold media, and a Numbered list that says why it is off when
+  a multi-line formula with a % comment is in the way. The one-question Watch dialog says where changes will
+  go in plain words and tells you when you already watch the artifact. Failed panels and sheet sections offer
+  Try again, and server errors in the comment, summary and decision forms show at their field.
