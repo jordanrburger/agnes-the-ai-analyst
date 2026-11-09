@@ -108,19 +108,26 @@ def _text_block(text: str, **extra: Any) -> dict[str, Any]:
     return {"type": "TextBlock", "text": text, "wrap": True, **extra}
 
 
-def _chunks(text: str, limit: int) -> list[str]:
-    out: list[str] = []
-    current: list[str] = []
-    size = 0
-    for line in text.split("\n"):
-        if current and size + len(line) + 1 > limit:
-            out.append("\n".join(current))
-            current, size = [], 0
-        current.append(line)
-        size += len(line) + 1
-    if current and any(part.strip() for part in current):
-        out.append("\n".join(current))
-    return out
+def _spans(text: str, limit: int, *, soft: bool = False) -> list[tuple[int, int]]:
+    spans: list[tuple[int, int]] = []
+    start, size = 0, len(text)
+    while start < size:
+        end, skip = min(start + limit, size), 0
+        if end < size:
+            newline = text.rfind("\n", start + 1, end + 1)
+            space = text.rfind(" ", start + limit // 2, end + 1) if soft else -1
+            if newline > start:
+                end, skip = newline, 1
+            elif space > start:
+                end, skip = space, 1
+        if text[start:end].strip():
+            spans.append((start, end))
+        start = end + skip
+    return spans
+
+
+def _chunks(text: str, limit: int, *, soft: bool = False) -> list[str]:
+    return [text[start:end] for start, end in _spans(text, limit, soft=soft)]
 
 
 def _preformatted(body: str, language: str = "") -> list[dict[str, Any]]:
@@ -222,17 +229,36 @@ def chart_images(card: ReplyCard) -> dict[int, str]:
     return images
 
 
-def _split(element: Element) -> list[Element]:
+def _split(element: Element) -> list[tuple[Element, int]]:
     if isinstance(element, Text):
-        return [Text(markdown=chunk) for chunk in _chunks(element.markdown, TEXT_BLOCK_MAX_CHARS)]
+        return [
+            (Text(markdown=element.markdown[start:end]), start)
+            for start, end in _spans(element.markdown, TEXT_BLOCK_MAX_CHARS, soft=True)
+        ]
     if isinstance(element, Code):
-        return [Code(text=chunk, language=element.language) for chunk in _chunks(element.text, TEXT_BLOCK_MAX_CHARS)]
+        return [
+            (Code(text=element.text[start:end], language=element.language), start)
+            for start, end in _spans(element.text, TEXT_BLOCK_MAX_CHARS)
+        ]
     if isinstance(element, Fields):
         return [
-            Fields(items=element.items[start : start + FACTS_PER_SET])
+            (Fields(items=element.items[start : start + FACTS_PER_SET]), start)
             for start in range(0, len(element.items), FACTS_PER_SET)
         ]
-    return [element]
+    return [(element, 0)]
+
+
+def _remaining(elements: tuple[Element, ...], index: int, start: int) -> tuple[Element, ...]:
+    if index >= len(elements):
+        return ()
+    element = elements[index]
+    if isinstance(element, Text):
+        element = Text(markdown=element.markdown[start:])
+    elif isinstance(element, Code):
+        element = Code(text=element.text[start:], language=element.language)
+    elif isinstance(element, Fields):
+        element = Fields(items=element.items[start:])
+    return (element, *elements[index + 1 :])
 
 
 def _piece(element: Element, image: str | None) -> list[dict[str, Any]]:
@@ -325,24 +351,22 @@ def card_messages(
     images: dict[int, str] | None = None,
 ) -> list[CardMessage]:
     actions = prompt_actions(card, web_link)
-    parts = [
-        (part, (images or {}).get(index)) for index, element in enumerate(card.elements) for part in _split(element)
-    ]
-    elements = tuple(part for part, _ in parts)
     messages: list[CardMessage] = []
     body: list[dict[str, Any]] = []
-    first = 0
-    for position, (element, image) in enumerate(parts):
-        piece = _fit_piece(element, _piece(element, image), summary)
-        if body and not fits(_activity(body + piece, [], summary)):
-            messages.append(CardMessage(_activity(body, [], summary), elements[first:]))
-            body = []
-        if not body:
-            first = position
-        body = body + piece
+    first = (0, 0)
+    for index, source in enumerate(card.elements):
+        image = (images or {}).get(index)
+        for element, start in _split(source):
+            piece = _fit_piece(element, _piece(element, image), summary)
+            if body and not fits(_activity(body + piece, [], summary)):
+                messages.append(CardMessage(_activity(body, [], summary), _remaining(card.elements, *first)))
+                body = []
+            if not body:
+                first = (index, start)
+            body = body + piece
     if body and actions and not fits(_activity(body, actions, summary)):
-        messages.append(CardMessage(_activity(body, [], summary), elements[first:]))
-        body, first = [], len(elements)
+        messages.append(CardMessage(_activity(body, [], summary), _remaining(card.elements, *first)))
+        body, first = [], (len(card.elements), 0)
     if body or actions:
-        messages.append(CardMessage(_activity(body, actions, summary), elements[first:]))
+        messages.append(CardMessage(_activity(body, actions, summary), _remaining(card.elements, *first)))
     return messages
