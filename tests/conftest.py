@@ -33,13 +33,6 @@ del _blas_env_var
 # but the directory still has to exist for the JSON state files.
 import tempfile as _tf
 
-# Per-xdist-worker isolation: the on-disk system.duckdb takes an exclusive
-# file lock, so two workers sharing one DATA_DIR race on every
-# get_system_db() open (sporadic "Could not set lock" failures whose
-# incidence depends on test scheduling). The xdist controller imports this
-# conftest first and its DATA_DIR is INHERITED by worker processes, so the
-# worker suffix must be applied even when DATA_DIR is already set.
-#
 # Per-CHECKOUT isolation on top of that: the worker suffix alone is not
 # enough once a second git worktree runs its own suite concurrently, because
 # `gw0` in worktree A and `gw0` in worktree B resolve to the SAME
@@ -54,9 +47,11 @@ _default_data_dir = os.path.join(_tf.gettempdir(), f".agnes-test-data-{_checkout
 _xdist_worker = os.environ.get("PYTEST_XDIST_WORKER", "")
 if "DATA_DIR" not in os.environ:
     os.environ["DATA_DIR"] = _default_data_dir
-if _xdist_worker and os.environ.get("AGNES_TEST_WORKER_DATA_DIR") != os.environ["DATA_DIR"]:
-    os.environ["DATA_DIR"] = os.path.join(os.path.normpath(os.environ["DATA_DIR"]), _xdist_worker)
-    os.environ["AGNES_TEST_WORKER_DATA_DIR"] = os.environ["DATA_DIR"]
+for _isolated_var in ("DATA_DIR", "STATE_DIR") if _xdist_worker else ():
+    _isolated_marker = f"AGNES_TEST_WORKER_{_isolated_var}"
+    if os.environ.get(_isolated_var) and os.environ.get(_isolated_marker) != os.environ[_isolated_var]:
+        os.environ[_isolated_var] = os.path.join(os.path.normpath(os.environ[_isolated_var]), _xdist_worker)
+        os.environ[_isolated_marker] = os.environ[_isolated_var]
 os.makedirs(os.path.join(os.environ["DATA_DIR"], "notifications"), exist_ok=True)
 os.makedirs(os.path.join(os.environ["DATA_DIR"], "state"), exist_ok=True)
 os.environ["UV_TOOL_DIR"] = os.path.join(os.environ["DATA_DIR"], "uv-tools")
