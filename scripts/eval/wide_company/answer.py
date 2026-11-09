@@ -63,22 +63,46 @@ class AnswerRequest:
     command: str = ""
 
 
-def set_answer_budget(driver: Driver, agent_id: str, budget_usd: float | None) -> dict[str, Any]:
+def _stored_profile(driver: Driver, path: str, token: str) -> dict[str, Any]:
+    stored = driver.admin.request("GET", path, token=token).json().get("profile") or {}
+    return {key: stored.get(key) for key in PROFILE_KEYS if stored.get(key) not in (None, [])}
+
+
+def _put_profile(driver: Driver, path: str, token: str, body: Mapping[str, Any]) -> dict[str, Any]:
+    try:
+        return dict(driver.admin.request("PUT", path, token=token, json=dict(body)).json())
+    except httpx.HTTPStatusError as exc:
+        raise CheckRefused(
+            f"the stack refused the agent's execution profile ({exc.response.status_code}: {exc.response.text[:300]}); "
+            "fix the profile by hand, then rerun"
+        ) from exc
+
+
+def set_answer_budget(driver: Driver, agent_id: str, budget_usd: float) -> float | None:
     from scripts.eval.kinds import session_token
 
     path = f"/api/v1/agents/{agent_id}/execution-profile"
     token = session_token(driver)
-    before = driver.admin.request("GET", path, token=token).json()
-    effective = before.get("effective") or {}
-    body = {key: effective.get(key) for key in PROFILE_KEYS if effective.get(key) not in (None, [])}
-    body.pop("run_budget_usd", None)
-    if budget_usd is not None:
-        body["run_budget_usd"] = budget_usd
-    saved = driver.admin.request("PUT", path, token=token, json=body).json()
+    stored = _stored_profile(driver, path, token)
+    saved = _put_profile(driver, path, token, stored | {"run_budget_usd": budget_usd})
     kept = (saved.get("effective") or {}).get("run_budget_usd")
-    if budget_usd is not None and (kept is None or abs(float(kept) - budget_usd) > 1e-9):
+    if kept is None or abs(float(kept) - budget_usd) > 1e-9:
         raise CheckRefused(f"the stack kept a run budget of {kept} for agent {agent_id}, not {budget_usd}")
-    return effective
+    return stored.get("run_budget_usd")
+
+
+def restore_answer_budget(driver: Driver, agent_id: str, ours: float, before: float | None) -> str:
+    from scripts.eval.kinds import session_token
+
+    path = f"/api/v1/agents/{agent_id}/execution-profile"
+    token = session_token(driver)
+    stored = _stored_profile(driver, path, token)
+    now = stored.get("run_budget_usd")
+    if now is None or abs(float(now) - ours) > 1e-9:
+        return f"left at {now}, since it changed during the run"
+    stored.pop("run_budget_usd")
+    _put_profile(driver, path, token, stored if before is None else stored | {"run_budget_usd": before})
+    return f"restored to {before}"
 
 
 def wide_cases(lock_path: Path, tiers: Sequence[str]) -> list[Case]:
@@ -181,8 +205,8 @@ def _answer(
     try:
         return _ask(request, lock, settings, slots, per_answer, driver, tokens, slug, transport, sleep, log, clock)
     finally:
-        set_answer_budget(driver, str(agent["id"]), before.get("run_budget_usd"))
-        log(f"answer: restored {slug}'s run budget to {before.get('run_budget_usd')}")
+        outcome = restore_answer_budget(driver, str(agent["id"]), request.answer_budget_usd, before)
+        log(f"answer: {slug}'s run budget {outcome}")
 
 
 def _ask(
