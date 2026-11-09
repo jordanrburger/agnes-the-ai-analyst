@@ -64,6 +64,7 @@ EXCLUDED_FROM_SWEEP = {
     "data_app_discuss_chat": "its surface is a header menu item of one existing hosted app, and the shared instance has none",
     "product_events": "turning it on records every action and sends batches to the external events receiver",
     "ops_export": "turning it on writes the instance's operating aggregates to an external Storage bucket",
+    "ops_export_product_events": "turning it on uploads the queued product events, with hashed person ids, to an external Storage bucket",
     "push_notifications": "turning it on delivers APNs pushes to real devices",
     "chat_durable_turns": "changes how every chat turn runs while the other tests chat",
     "chat_merge_follow_ups": "stops answers mid-turn when a second web message arrives while the other tests chat",

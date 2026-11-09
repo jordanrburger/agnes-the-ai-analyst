@@ -9,7 +9,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
-from src.ops_export import rows, settings
+from src.ops_export import product_events, rows, settings
 from src.ops_export.client import StorageClient, StorageError, TableMissing
 
 logger = logging.getLogger("src.ops_export")
@@ -111,6 +111,16 @@ def _export_table(
     table_id = f"{cfg['bucket']}.{table}"
     checkpoint(True)
     description = client.describe(table_id)
+    if table == product_events.TABLE:
+        return product_events.export(
+            client=client,
+            table_id=table_id,
+            description=description,
+            cfg=cfg,
+            now=now,
+            totals=totals,
+            checkpoint=checkpoint,
+        )
     kind = rows.table_kind(description.primary_key)
     today = now.date()
     since: date | None = None
@@ -252,6 +262,8 @@ def _tables(catalog: dict[str, list[dict[str, str]]], cfg: dict[str, Any]) -> tu
 
     instance_tables = [t for t in rows.INSTANCE_TABLES if t != rows.ROUTING_TABLE or routing_enabled()]
     names = [rows.view_table_name(v) for v in catalog] + instance_tables
+    if product_events.carries_events():
+        names.append(product_events.TABLE)
     if cfg["include_recent"]:
         return names, 0
     kept = [n for n in names if not rows.is_recent_table(n)]

@@ -3795,7 +3795,8 @@ SWITCHES: tuple[Switch, ...] = (
             "Product events: Agnes records what people and agents do (which action, when, from which "
             "client, how long it took, whether it worked; never a prompt, message, title, comment, query "
             "or file name) in a table on the instance and sends it in batches to the receiver set under "
-            "`product_events.endpoint`. People appear only as hashed ids, and `product_events.include_person` "
+            "`product_events.endpoint`, or, while none is set and `ops_export_product_events` is on, to the "
+            "ops export's table `agnes_event`. People appear only as hashed ids, and `product_events.include_person` "
             "removes even those from what is sent. Off: nothing is recorded and nothing leaves the instance; "
             "events already queued stay until the retention window ends. Postgres only; on the DuckDB "
             "app-state backend the switch has no effect."
@@ -3839,6 +3840,27 @@ SWITCHES: tuple[Switch, ...] = (
             "provisioning call may turn it on once, and an explicit off, or clearing the token, is never "
             "overwritten. Postgres only; on the DuckDB app-state backend the switch has no effect. Independent "
             "of `maintainer_ops`."
+        ),
+    ),
+    Switch(
+        name="ops_export_product_events",
+        purpose="rollout",
+        issue=6948,
+        introduced="2026-11-09",
+        config_keys=("ops_export", "include_product_events"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Product events through the ops export: while this and `product_events` are on and "
+            "`product_events.endpoint` is empty, each ops export run uploads the queued product events to the "
+            "Storage table `agnes_event` and marks them sent only after the upload succeeded. A person appears "
+            "only as a hashed id and the e-mail domain, and `product_events.include_person` removes even those. "
+            "Off by default; the operator's provisioning call may turn it on once, and an explicit off is never "
+            "overwritten. Postgres only; on the DuckDB app-state backend the switch has no effect."
         ),
     ),
     Switch(
