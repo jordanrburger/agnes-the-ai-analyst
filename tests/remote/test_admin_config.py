@@ -447,6 +447,9 @@ SWEEP: dict[str, SweptFlag] = {
     "memory_trust_upstream_approval": SweptFlag(
         ("corporate_memory_v2", "trust_upstream_approval"), inert_while_off=("corporate_memory_v2",)
     ),
+    "session_topic_name_fit_check": SweptFlag(
+        ("features", "session_topic_name_fit_check"), inert_while_off=("session_analysis",)
+    ),
     "personal_memory_capture": SweptFlag(
         ("features", "personal_memory_capture"),
         inert_while_off=("corporate_memory_v2", "session_analysis", "chat_user_memory"),
@@ -529,6 +532,22 @@ SWEEP: dict[str, SweptFlag] = {
                 (404,),
                 (200,),
                 off_code="session_analysis_hierarchy_disabled",
+            ),
+        ),
+    ),
+    "session_analysis_run_end": SweptFlag(("session_analysis", "run_end", "enabled")),
+    "session_analysis_needs_attention": SweptFlag(
+        ("session_analysis", "needs_attention", "enabled"), inert_while_off=("session_analysis",)
+    ),
+    "session_analysis_started_by": SweptFlag(
+        ("session_analysis", "started_by", "enabled"),
+        (
+            StatusProbe(
+                "admin",
+                "/api/admin/session-analysis/facets?started_by=automated",
+                (404,),
+                (200,),
+                off_code="session_analysis_started_by_disabled",
             ),
         ),
     ),

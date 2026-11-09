@@ -7048,6 +7048,34 @@
         "title": "AgentResponseRequest",
         "type": "object"
       },
+      "AgentRow": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "succeeded": {
+            "title": "Succeeded",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "agent_id",
+          "name",
+          "total",
+          "succeeded"
+        ],
+        "title": "AgentRow",
+        "type": "object"
+      },
       "AgentRunCancelOut": {
         "description": "Body of `POST /api/v1/agent-runs/{run_id}/cancel`.",
         "properties": {
@@ -22956,6 +22984,11 @@
             "title": "Model",
             "type": "string"
           },
+          "model_priced": {
+            "description": "The model has a known price. Off, the figures use the costliest tier and can be far too high.",
+            "title": "Model Priced",
+            "type": "boolean"
+          },
           "per_conversation_usd": {
             "title": "Per Conversation Usd",
             "type": "number"
@@ -22964,6 +22997,7 @@
         "required": [
           "enabled",
           "model",
+          "model_priced",
           "per_conversation_usd",
           "analyzed_count",
           "estimated_usd"
@@ -53643,9 +53677,35 @@
             ],
             "title": "Prompt Version"
           },
+          "run_end": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunEnd"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "source": {
             "title": "Source",
             "type": "string"
+          },
+          "started_by": {
+            "anyOf": [
+              {
+                "enum": [
+                  "person",
+                  "automated",
+                  "api"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started By"
           },
           "success_signal_source": {
             "anyOf": [
@@ -82619,7 +82679,7 @@
             "title": "Parent Id"
           },
           "unattributed": {
-            "description": "Conversations under this node that used no item, in Conversation Topics where some conversation did.",
+            "description": "Conversations under this node that no item reached, in Conversation Topics where an item reached some conversation.",
             "title": "Unattributed",
             "type": "integer"
           },
@@ -89060,6 +89120,24 @@
         "title": "PersonRefOut",
         "type": "object"
       },
+      "PersonRow": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "name"
+        ],
+        "title": "PersonRow",
+        "type": "object"
+      },
       "PersonalAgentPageData": {
         "properties": {
           "agent_conversations": {
@@ -92497,11 +92575,16 @@
             },
             "title": "Task Categories",
             "type": "array"
+          },
+          "transcript_abridgement": {
+            "title": "Transcript Abridgement",
+            "type": "string"
           }
         },
         "required": [
           "prompt_version",
           "system_prompt",
+          "transcript_abridgement",
           "task_categories",
           "outcome_types",
           "failure_types",
@@ -100480,6 +100563,102 @@
         "title": "RunDetailConsoleOut",
         "type": "object"
       },
+      "RunEnd": {
+        "properties": {
+          "api_error_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Error Status"
+          },
+          "compactions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compactions"
+          },
+          "end_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Reason"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "local_cause": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Local Cause"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "stop_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Reason"
+          },
+          "trigger_kind": {
+            "title": "Trigger Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trigger_kind",
+          "status"
+        ],
+        "title": "RunEnd",
+        "type": "object"
+      },
       "RunFixOut": {
         "description": "The next step for a failed or waiting run \u2014 see `src.agent_runs.fix_for`.",
         "properties": {
@@ -108100,6 +108279,12 @@
             "title": "Model",
             "type": "string"
           },
+          "needs_attention": {
+            "default": false,
+            "description": "The `session_analysis_needs_attention` switch: the page shows Needs attention.",
+            "title": "Needs Attention",
+            "type": "boolean"
+          },
           "oldest_waiting_at": {
             "anyOf": [
               {
@@ -108110,6 +108295,11 @@
               }
             ],
             "title": "Oldest Waiting At"
+          },
+          "started_by": {
+            "default": false,
+            "title": "Started By",
+            "type": "boolean"
           },
           "telemetry_sessions": {
             "title": "Telemetry Sessions",
@@ -108150,6 +108340,14 @@
             "title": "Behavioral Failures",
             "type": "integer"
           },
+          "by_agent": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/AgentRow"
+            },
+            "title": "By Agent",
+            "type": "array"
+          },
           "by_category": {
             "items": {
               "$ref": "#/components/schemas/CategoryRow"
@@ -108171,6 +108369,14 @@
             "title": "By Failure Type",
             "type": "array"
           },
+          "by_person": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/PersonRow"
+            },
+            "title": "By Person",
+            "type": "array"
+          },
           "by_sentiment": {
             "items": {
               "$ref": "#/components/schemas/SentimentRow"
@@ -108183,6 +108389,14 @@
               "$ref": "#/components/schemas/SourceRow"
             },
             "title": "By Source",
+            "type": "array"
+          },
+          "by_started_by": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/StartedByRow"
+            },
+            "title": "By Started By",
             "type": "array"
           },
           "by_theme": {
@@ -108217,6 +108431,12 @@
           },
           "total": {
             "title": "Total",
+            "type": "integer"
+          },
+          "verdict_only": {
+            "default": 0,
+            "description": "Conversations whose success verdict is the model's opinion alone, with no feedback, outcome or recorded error behind it.",
+            "title": "Verdict Only",
             "type": "integer"
           }
         },
@@ -117633,6 +117853,11 @@
             "title": "Current Prompt Version",
             "type": "integer"
           },
+          "rendered_differently": {
+            "default": false,
+            "title": "Rendered Differently",
+            "type": "boolean"
+          },
           "row": {
             "$ref": "#/components/schemas/FacetRow"
           },
@@ -117692,6 +117917,34 @@
           "undoable"
         ],
         "title": "StandingInstructionEvent",
+        "type": "object"
+      },
+      "StartedByRow": {
+        "properties": {
+          "started_by": {
+            "enum": [
+              "person",
+              "automated",
+              "api"
+            ],
+            "title": "Started By",
+            "type": "string"
+          },
+          "succeeded": {
+            "title": "Succeeded",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "started_by",
+          "total",
+          "succeeded"
+        ],
+        "title": "StartedByRow",
         "type": "object"
       },
       "StatsRebuildRequest": {
@@ -121864,7 +122117,7 @@
                 "type": "null"
               }
             ],
-            "description": "Corporate memory's impact under this node over the same window: conversations that used an item beside those in the same Conversation Topics that did not. Null while corporate memory is off."
+            "description": "Success with and without a corporate memory item under this node over the same window: conversations an item reached (delivered to them, returned by a search or cited) beside those in the same Conversation Topics that none reached. Not a measure of effect: who an item reaches is not random, and reaching a conversation does not mean it was used. Null while corporate memory is off."
           },
           "last_run_id": {
             "anyOf": [
@@ -138316,7 +138569,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.3.0"
+    "version": "2026.45.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -164732,6 +164985,48 @@
             }
           },
           {
+            "description": "Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token). Needs the `session_analysis_started_by` switch.",
+            "in": "query",
+            "name": "started_by",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "person",
+                    "automated",
+                    "api"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token). Needs the `session_analysis_started_by` switch.",
+              "title": "Started By"
+            }
+          },
+          {
+            "description": "Only one person's conversations (`users.id`). Needs the `session_analysis_started_by` switch.",
+            "in": "query",
+            "name": "user_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only one person's conversations (`users.id`). Needs the `session_analysis_started_by` switch.",
+              "title": "User Id"
+            }
+          },
+          {
             "description": "Only conversations behind one Stage-1 audit check, or `any` for the union.",
             "in": "query",
             "name": "flag",
@@ -164805,6 +165100,42 @@
               ],
               "description": "Only conversations in this Conversation Topic id. Needs the `session_analysis_hierarchy` switch.",
               "title": "Topic"
+            }
+          },
+          {
+            "description": "Only conversations that raised this kind of memory signal.",
+            "in": "query",
+            "name": "signal",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "knowledge_missing",
+                    "source_gap",
+                    "user_corrected",
+                    "user_taught"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only conversations that raised this kind of memory signal.",
+              "title": "Signal"
+            }
+          },
+          {
+            "description": "Only conversations a memory item reached.",
+            "in": "query",
+            "name": "memory_reached",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Only conversations a memory item reached.",
+              "title": "Memory Reached",
+              "type": "boolean"
             }
           },
           {
@@ -165256,6 +165587,67 @@
             }
           },
           {
+            "description": "Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token). Needs the `session_analysis_started_by` switch.",
+            "in": "query",
+            "name": "started_by",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "person",
+                    "automated",
+                    "api"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token). Needs the `session_analysis_started_by` switch.",
+              "title": "Started By"
+            }
+          },
+          {
+            "description": "Only one person's conversations (`users.id`). Needs the `session_analysis_started_by` switch.",
+            "in": "query",
+            "name": "user_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only one person's conversations (`users.id`). Needs the `session_analysis_started_by` switch.",
+              "title": "User Id"
+            }
+          },
+          {
+            "description": "Only conversations with this agent (`agents.id`). Needs the `session_analysis_started_by` switch.",
+            "in": "query",
+            "name": "agent_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only conversations with this agent (`agents.id`). Needs the `session_analysis_started_by` switch.",
+              "title": "Agent Id"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -165443,6 +165835,7 @@
                     "enum": [
                       "created",
                       "renamed",
+                      "description_changed",
                       "moved",
                       "merged",
                       "split",
@@ -218613,7 +219006,7 @@
     },
     "/api/memory/impact": {
       "get": {
-        "description": "Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations that used an item with their success rate beside conversations in the same Conversation Topics without one, per Topic and rolled up to Category and Theme. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. Admin only.",
+        "description": "Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations an item reached with their success rate beside conversations none reached (in the same Conversation Topics when topic clustering has an active run, otherwise all of them), per Topic and rolled up to Category and Theme. That comparison is not a measure of effect: who an item reaches is not random, and reaching a conversation does not mean it was used. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. Admin only.",
         "operationId": "memory_impact_api_memory_impact_get",
         "parameters": [
           {

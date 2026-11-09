@@ -18,7 +18,7 @@ session_analysis_app.add_typer(taxonomy_app, name="taxonomy")
 _ROOT = "/api/admin/session-analysis/taxonomy"
 _LIST_HINT = "Run `agnes admin session-analysis taxonomy list` to see node ids."
 _MIN_RATE_COUNT = 10
-_EVENT_KINDS = ("created", "renamed", "moved", "merged", "split", "dormant", "reactivated", "retired")
+_EVENT_KINDS = ("created", "renamed", "description_changed", "moved", "merged", "split", "dormant", "reactivated", "retired")
 
 
 def _plain(value: object) -> str:
@@ -201,8 +201,10 @@ def taxonomy_show(
     impact = current.get("impact")
     if impact:
         typer.echo(
-            f"Memory impact: {impact['attributed']} used an item, {_rate(impact['attributed_success_rate'])} succeeded;"
-            f" {impact['unattributed']} in the same Topics used none, {_rate(impact['unattributed_success_rate'])} succeeded"
+            f"Success with and without a memory item: {impact['attributed']} reached by an item,"
+            f" {_rate(impact['attributed_success_rate'])} succeeded;"
+            f" {impact['unattributed']} in the same Topics reached by none, {_rate(impact['unattributed_success_rate'])} succeeded"
+            " (not a measure of effect: who an item reaches isn't random)"
         )
     for child in data.get("children") or []:
         typer.echo(f"  {_label(child)}")

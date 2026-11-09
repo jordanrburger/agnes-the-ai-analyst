@@ -34,6 +34,7 @@ import {
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import type {
+  MemorySignalKind,
   SessionAnalysisApi,
   TaxonomyConversation,
   TaxonomyEvent,
@@ -50,6 +51,7 @@ import { hrefFor, type SaSearch } from './search'
 import { fitModeLabel, runFacts } from './topics'
 import { pluralize } from '../../patterns/pluralize'
 import { formatNumber } from '../../patterns/numberFormat'
+import { sentenceWord } from '../../patterns/statusWords'
 
 const TAXONOMY_KEY = ['admin-session-analysis', 'taxonomy'] as const
 
@@ -317,7 +319,9 @@ function taxonomyColumns(
     },
     {
       id: 'signals',
-      header: 'Signals / conversation',
+      header: 'Memory signals',
+      headTitle:
+        'Times people taught or corrected the assistant, or needed knowledge nobody wrote down',
       cell: signalsPerConversation,
       compact: 'hide',
       hideBelow: 1100,
@@ -375,10 +379,10 @@ export function taxonomyFacts(index: TaxonomyIndex, topics: TopicsOverview | und
   const { placement, run } = index.tree
   return [
     {
-      label: 'Fitted',
+      label: 'Last grouped',
       value: run?.completed_at ? <Timestamp value={run.completed_at} /> : 'never',
     },
-    { label: 'Fit', value: run ? fitModeLabel(run.fit_mode) : '—' },
+    { label: 'How', value: run ? fitModeLabel(run.fit_mode) : '—' },
     { label: 'Topics', value: fmtN(index.level('topic').length) },
     ...(topics?.available ? runFacts(topics).slice(4) : []),
     { label: 'Placed, all time', value: fmtN(placement.placed) },
@@ -432,7 +436,9 @@ export function TaxonomyActions({
     mutationFn: () => client.refit(true),
     onSuccess: (result) => {
       if (result.status === 'enqueued')
-        toast.success('Cold refit queued. Topics are matched to the taxonomy when it finishes.')
+        toast.success(
+          'Refit from scratch queued. Topics are matched to the taxonomy when it finishes.',
+        )
       else toast.info(result.reason || 'Refit skipped.')
       done()
     },
@@ -469,7 +475,7 @@ export function TaxonomyActions({
       <ConfirmAction
         open={confirming === 'refit'}
         title="Refit Topics from scratch?"
-        body="A cold refit clusters every analyzed conversation again instead of starting from the current topics. The new topics are matched to the existing ones, so names that still fit are kept."
+        body="A refit from scratch groups every analyzed conversation again instead of starting from the current Topics. The new topics are matched to the existing ones, so names that still fit are kept."
         confirmLabel="Refit"
         busyLabel="Queuing…"
         busy={refit.isPending}
@@ -484,6 +490,44 @@ export function TaxonomyActions({
 function field(payload: Record<string, unknown> | null | undefined, key: string): string | null {
   const value = payload?.[key]
   return typeof value === 'string' ? value : null
+}
+
+const CREATION_PASS_MS = 3_600_000
+
+function completesCreation(event: TaxonomyEvent, created: TaxonomyEvent): boolean {
+  if (event.node_id !== created.node_id || event.actor_user_id) return false
+  const gap = Date.parse(event.created_at) - Date.parse(created.created_at)
+  if (gap < 0 || gap > CREATION_PASS_MS) return false
+  if (event.kind === 'renamed') return !field(event.before, 'name')
+  if (event.kind === 'moved') return !field(event.before, 'parent_id')
+  return event.kind === 'description_changed' && !field(event.before, 'description')
+}
+
+function creationParts(events: TaxonomyEvent[], created: TaxonomyEvent): TaxonomyEvent[] {
+  const kinds = new Set<string>()
+  return events
+    .filter((event) => completesCreation(event, created))
+    .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
+    .filter((event) => {
+      if (kinds.has(event.kind)) return false
+      kinds.add(event.kind)
+      return true
+    })
+}
+
+export function foldCreations(events: TaxonomyEvent[]): TaxonomyEvent[] {
+  const folded = new Set<TaxonomyEvent>()
+  const rows = events.map((event) => {
+    if (event.kind !== 'created' || event.actor_user_id) return event
+    const parts = creationParts(events, event)
+    for (const part of parts) folded.add(part)
+    const after = Object.assign({}, ...parts.map((part) => part.after), event.after, {
+      name:
+        parts.map((part) => field(part.after, 'name')).find(Boolean) ?? field(event.after, 'name'),
+    })
+    return { ...event, after }
+  })
+  return rows.filter((event) => !folded.has(event))
 }
 
 function eventNames(events: TaxonomyEvent[]): Map<string, string> {
@@ -511,10 +555,18 @@ export function eventTitle(
     node ? `a ${LEVEL_WORD[node.level]}` : 'a Theme, Category or Topic',
   )
   switch (event.kind) {
-    case 'created':
-      return node ? `New ${LEVEL_WORD[node.level]}: ${self}` : `New: ${self}`
-    case 'renamed':
-      return `Renamed “${field(event.before, 'name') ?? 'unnamed'}” to “${field(event.after, 'name') ?? 'unnamed'}”`
+    case 'created': {
+      const placed = field(event.after, 'parent_id')
+      const where = placed ? ` in ${named(placed, 'another one')}` : ''
+      return `${node ? `New ${LEVEL_WORD[node.level]}` : 'New'}: ${self}${where}`
+    }
+    case 'renamed': {
+      const before = field(event.before, 'name')
+      const after = field(event.after, 'name') ?? 'unnamed'
+      return before ? `Renamed “${before}” to “${after}”` : `Named “${after}”`
+    }
+    case 'description_changed':
+      return `Updated the description of ${self}`
     case 'moved': {
       const parent = field(event.after, 'parent_id')
       if (parent) return `Moved ${self} to ${named(parent, 'another one')}`
@@ -551,7 +603,7 @@ function eventItems(
 ): ActivityRowItem[] {
   const now = new Date()
   const names = eventNames(events)
-  return events.map((event) => ({
+  return foldCreations(events).map((event) => ({
     id: event.id,
     tone: 'ready',
     title: eventTitle(index, event, names),
@@ -632,7 +684,7 @@ export function ChangesList({
   if (query.isPending) return <StateView state="loading" message="Loading what changed…" />
   if (query.isError) return <StateView state="failed" message="Could not load what changed." />
   const names = eventNames(query.data)
-  const items = query.data.filter((event) =>
+  const items = foldCreations(query.data).filter((event) =>
     matchesAllTerms([eventTitle(index, event, names), actorText(event)].join(' '), term),
   )
   if (query.data.length === 0)
@@ -908,42 +960,77 @@ function healthFacts(node: TaxonomyNode): Fact[] {
     { label: 'People', value: health ? fmtN(health.users) : '—' },
     { label: 'Success', value: <NodeSuccess node={node} /> },
     { label: 'Behavioral failures', value: behavioralFailures(node) },
-    { label: 'Signals per conversation', value: signalsPerConversation(node) },
+    { label: 'Memory signals per conversation', value: signalsPerConversation(node) },
     { label: '4-week trend', value: trendText(node) },
     { label: 'Conversations, all time', value: fmtN(node.conversations) },
   ]
 }
 
-function countFacts(counts: Record<string, number>): Fact[] {
-  return Object.entries(counts)
-    .filter(([, count]) => count > 0)
-    .map(([kind, count]) => ({ label: humanize(kind), value: fmtN(count) }))
+function conversationsHref(node: TaxonomyNode, search: SaSearch, filter: SaSearch): string {
+  return hrefFor({
+    view: 'conversations',
+    days: search.days,
+    [node.level]: node.id,
+    ...filter,
+  })
 }
 
-function memoryFacts(node: TaxonomyNode): Fact[] {
+function countFacts(
+  counts: Record<string, number>,
+  href: (kind: string) => string,
+  hint: string,
+): Fact[] {
+  return Object.entries(counts)
+    .filter(([, count]) => count > 0)
+    .map(([kind, count]) => ({
+      label: sentenceWord(kind),
+      value: (
+        <AppLink href={href(kind)} title={hint}>
+          {fmtN(count)}
+        </AppLink>
+      ),
+    }))
+}
+
+function failureFacts(node: TaxonomyNode, search: SaSearch): Fact[] {
+  return countFacts(
+    node.health?.failure_types ?? {},
+    (failure) => conversationsHref(node, search, { failure }),
+    'Show these conversations',
+  )
+}
+
+function memoryFacts(node: TaxonomyNode, search: SaSearch): Fact[] {
   const health = node.health
   if (!health) return []
+  const reached = rateText(health.attributed_conversations, health.conversations)
   return [
-    ...countFacts(health.signals),
-    { label: 'Knowledge missing', value: fmtN(health.knowledge_missing) },
+    ...countFacts(
+      health.signals,
+      (signal) => conversationsHref(node, search, { signal: signal as MemorySignalKind }),
+      'Show the conversations that raised these signals',
+    ),
     {
       label: 'Reached by a memory item',
-      value: rateText(health.attributed_conversations, health.conversations),
+      value: health.attributed_conversations ? (
+        <AppLink href={conversationsHref(node, search, { memory: 'reached' })}>{reached}</AppLink>
+      ) : (
+        reached
+      ),
     },
-    ...impactFacts(node),
   ]
 }
 
-function impactFacts(node: TaxonomyNode): Fact[] {
+function memoryReachFacts(node: TaxonomyNode): Fact[] {
   const impact = node.impact
   if (!impact?.attributed) return []
   return [
     {
-      label: 'Impact: success with a memory item',
+      label: 'With a memory item',
       value: rateText(impact.attributed_succeeded, impact.attributed),
     },
     {
-      label: 'Success without one, same Topics',
+      label: 'Without one, same Topics',
       value: rateText(impact.unattributed_succeeded, impact.unattributed),
     },
   ]
@@ -1031,7 +1118,7 @@ function NodeConversations({
   const days = search.days ?? 30
   return (
     <SidePanelSection
-      title={node.level === 'topic' ? 'Nearest the centre' : 'Conversations'}
+      title={node.level === 'topic' ? 'Most typical conversations' : 'Conversations'}
       description="From all time, not only this window."
       end={
         total > 0 ? (
@@ -1204,17 +1291,25 @@ export function NodePanel({
           >
             <FactList layout="columns" facts={healthFacts(node)} />
           </SidePanelSection>
-          {node.health && countFacts(node.health.failure_types).length > 0 && (
+          {failureFacts(node, search).length > 0 && (
             <SidePanelSection title={`Failures by type, last ${days} days`}>
-              <FactList layout="columns" facts={countFacts(node.health.failure_types)} />
+              <FactList layout="columns" facts={failureFacts(node, search)} />
             </SidePanelSection>
           )}
-          {memoryFacts(node).length > 0 && (
+          {memoryFacts(node, search).length > 0 && (
             <SidePanelSection
               title="Memory"
               description={`Memory signals the conversations here raised in the last ${days} days, by kind.`}
             >
-              <FactList layout="columns" facts={memoryFacts(node)} />
+              <FactList layout="columns" facts={memoryFacts(node, search)} />
+            </SidePanelSection>
+          )}
+          {memoryReachFacts(node).length > 0 && (
+            <SidePanelSection
+              title="Success with and without a memory item"
+              description="Not a measure of effect. Who a memory item reaches isn't random, so these groups can differ in other ways, and an item reaching a conversation doesn't mean it was used."
+            >
+              <FactList layout="columns" facts={memoryReachFacts(node)} />
             </SidePanelSection>
           )}
           <NodeChildren index={index} node={node} onOpen={onOpen} />

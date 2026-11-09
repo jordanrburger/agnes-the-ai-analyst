@@ -88,45 +88,41 @@ class TestRealPath:
         assert result == ["page1@x", "page2@x"]
         assert list_call.call_args_list[1].kwargs["pageToken"] == "tok1"
 
-    def test_api_exception_returns_empty(self, monkeypatch, real_path_env):
+    def test_api_exception_is_unavailable(self, monkeypatch, real_path_env):
         service = mock.Mock()
         service.groups.return_value.list.return_value.execute.side_effect = RuntimeError("boom")
         monkeypatch.setattr("googleapiclient.discovery.build", lambda *a, **kw: service)
 
-        from app.auth.group_sync import fetch_user_groups
+        from app.auth.group_sync import GroupFetchUnavailable, fetch_user_groups
 
-        assert fetch_user_groups("user@x") == []
+        with pytest.raises(GroupFetchUnavailable):
+            fetch_user_groups("user@x")
 
-    def test_client_init_exception_returns_empty(self, monkeypatch, real_path_env):
-        """Errors before the API call (ADC, signer, build) also fail-soft."""
-
+    def test_client_init_exception_is_unavailable(self, monkeypatch, real_path_env):
         def boom(*a, **kw):
             raise RuntimeError("adc unavailable")
 
         monkeypatch.setattr("google.auth.default", boom)
 
-        from app.auth.group_sync import fetch_user_groups
+        from app.auth.group_sync import GroupFetchUnavailable, fetch_user_groups
 
-        assert fetch_user_groups("user@x") == []
-
-
-# ---------------------------------------------------------------------------
-# Pre-flight env / metadata checks (fail-soft when config is missing)
-# ---------------------------------------------------------------------------
+        with pytest.raises(GroupFetchUnavailable):
+            fetch_user_groups("user@x")
 
 
-class TestPreflightFailSoft:
-    def test_missing_subject_returns_empty(self, monkeypatch):
+class TestPreflightUnavailable:
+    def test_missing_subject_is_unavailable(self, monkeypatch):
         """Without GOOGLE_ADMIN_SDK_SUBJECT we cannot impersonate — bail."""
         monkeypatch.delenv("GOOGLE_ADMIN_SDK_MOCK_GROUPS", raising=False)
         monkeypatch.delenv("GOOGLE_ADMIN_SDK_SUBJECT", raising=False)
         monkeypatch.setenv("GOOGLE_ADMIN_SDK_SA_EMAIL", "sa@x.iam")
 
-        from app.auth.group_sync import fetch_user_groups
+        from app.auth.group_sync import GroupFetchUnavailable, fetch_user_groups
 
-        assert fetch_user_groups("u@x") == []
+        with pytest.raises(GroupFetchUnavailable):
+            fetch_user_groups("u@x")
 
-    def test_missing_sa_and_no_metadata_returns_empty(self, monkeypatch):
+    def test_missing_sa_and_no_metadata_is_unavailable(self, monkeypatch):
         """No explicit SA + metadata server unreachable → bail."""
         monkeypatch.delenv("GOOGLE_ADMIN_SDK_MOCK_GROUPS", raising=False)
         monkeypatch.delenv("GOOGLE_ADMIN_SDK_SA_EMAIL", raising=False)
@@ -138,9 +134,10 @@ class TestPreflightFailSoft:
 
         monkeypatch.setattr("urllib.request.urlopen", boom)
 
-        from app.auth.group_sync import fetch_user_groups
+        from app.auth.group_sync import GroupFetchUnavailable, fetch_user_groups
 
-        assert fetch_user_groups("u@x") == []
+        with pytest.raises(GroupFetchUnavailable):
+            fetch_user_groups("u@x")
 
 
 # ---------------------------------------------------------------------------

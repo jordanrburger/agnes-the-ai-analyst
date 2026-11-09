@@ -186,8 +186,21 @@ a linked Teams user writes to the bot in their personal chat and `/api/teams/mes
 runs it like a Slack DM: the same chat access check, message limits and audit
 (`teams.message`). A person has one active `teams_dm` session; sending `new` kills
 and archives it so the next message starts a new one. `TeamsSinkBridge`
-(`services/teams_bot/sink.py`) posts the answer in markdown chunks of at most
-4000 characters, keeps the typing indicator alive during a turn, and sends one
+(`services/teams_bot/sink.py`) posts an answer that has a table, a chart or
+suggested questions as an Adaptive Card (schema 1.5, built by
+`services/teams_bot/cards.py`): a native `Table` (at most 30 rows and 8 columns,
+numeric columns right-aligned, signed change columns coloured, a note for what
+was cut), each chart as an inline PNG (`app/chat/chart_image.py` at zoom 1,
+quantised to 32 colours, sent as a `data:` URL of at most 18,000 bytes, else
+the chart's text rendering), code in a `CodeBlock` with a monospace fallback for
+mobile, the suggested questions as `messageBack` buttons that send the question
+back as an ordinary message, and an "Open in web chat" button. One card stays
+under 26,000 bytes of UTF-8 JSON including the image and 38,000 bytes of UTF-16
+without it, below the 28 KB webhook limit and the 40 KB bot figure Microsoft
+gives; a longer answer is split across several cards by element, and the
+buttons go on the last one. If a card cannot be built or Teams refuses it, the
+rest of the answer goes as text. Any other answer is posted in markdown chunks
+of at most 4000 characters. The sink keeps the typing indicator alive during a turn, and sends one
 nudge with a link to the chat on the web when a tool approval, a question or the
 tool-call budget needs an answer (the sink takes no part in approvals). When the
 webhook lands on a gateway that does not own the session, the message is
