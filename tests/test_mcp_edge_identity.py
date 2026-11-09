@@ -478,6 +478,25 @@ def test_config_save_without_key_url_does_not_fetch(seeded_app, monkeypatch):
     assert r.status_code == 200, r.text
 
 
+def test_reported_client_ip_is_one_plain_ip_from_the_configured_header(seeded_app, monkeypatch):
+    monkeypatch.setattr(edge, "_fetch_jwks", lambda url: {"keys": [{"kid": KID}]})
+    assert _save_edge(seeded_app, client_ip_header="X-Edge-Client").status_code == 200
+    cfg = edge.load()
+    assert cfg.client_ip_header == "X-Edge-Client"
+
+    def reported(*pairs):
+        return edge.reported_client_ip([(k.encode(), v.encode()) for k, v in pairs], cfg)
+
+    try:
+        assert reported(("x-edge-client", "203.0.113.9"), ("cf-connecting-ip", "198.51.100.7")) == "203.0.113.9"
+        assert reported(("cf-connecting-ip", "198.51.100.7")) == ""
+        assert reported(("x-edge-client", "2001:DB8::7")) == "2001:db8::7"
+        assert reported(("x-edge-client", "203.0.113.9"), ("x-edge-client", "198.51.100.7")) == ""
+        assert reported(("x-edge-client", "fe80::1%" + "x" * 400)) == ""
+    finally:
+        _save_edge(seeded_app, client_ip_header=None)
+
+
 def test_unusable_header_name_leaves_the_endpoint_untouched(seeded_app_fresh, monkeypatch, signing_key):
     from app import instance_config
 

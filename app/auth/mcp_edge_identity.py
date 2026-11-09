@@ -95,9 +95,10 @@ def reported_client_ip(headers: Iterable[tuple[bytes, bytes]], cfg: EdgeIdentity
     if len(values) != 1:
         return ""
     try:
-        return str(ipaddress.ip_address(values[0].decode("latin-1").strip()))
+        address = ipaddress.ip_address(values[0].decode("latin-1").strip())
     except ValueError:
         return ""
+    return "" if getattr(address, "scope_id", None) else str(address)
 
 
 def switched_on() -> bool:
