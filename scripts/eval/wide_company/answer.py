@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import sys
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -63,17 +63,22 @@ class AnswerRequest:
     command: str = ""
 
 
-def set_answer_budget(driver: Driver, agent_id: str, budget_usd: float) -> None:
+def set_answer_budget(driver: Driver, agent_id: str, budget_usd: float | None) -> dict[str, Any]:
     from scripts.eval.kinds import session_token
 
     path = f"/api/v1/agents/{agent_id}/execution-profile"
     token = session_token(driver)
-    current = driver.admin.request("GET", path, token=token).json().get("profile") or {}
-    body = {key: current.get(key) for key in PROFILE_KEYS if current.get(key) is not None}
-    saved = driver.admin.request("PUT", path, token=token, json=body | {"run_budget_usd": budget_usd}).json()
-    effective = (saved.get("effective") or {}).get("run_budget_usd")
-    if effective is None or abs(float(effective) - budget_usd) > 1e-9:
-        raise CheckRefused(f"the stack kept a run budget of {effective} for agent {agent_id}, not {budget_usd}")
+    before = driver.admin.request("GET", path, token=token).json()
+    effective = before.get("effective") or {}
+    body = {key: effective.get(key) for key in PROFILE_KEYS if effective.get(key) not in (None, [])}
+    body.pop("run_budget_usd", None)
+    if budget_usd is not None:
+        body["run_budget_usd"] = budget_usd
+    saved = driver.admin.request("PUT", path, token=token, json=body).json()
+    kept = (saved.get("effective") or {}).get("run_budget_usd")
+    if budget_usd is not None and (kept is None or abs(float(kept) - budget_usd) > 1e-9):
+        raise CheckRefused(f"the stack kept a run budget of {kept} for agent {agent_id}, not {budget_usd}")
+    return effective
 
 
 def wide_cases(lock_path: Path, tiers: Sequence[str]) -> list[Case]:
@@ -170,8 +175,31 @@ def _answer(
         raise CheckRefused(
             f"agent {slug!r} pins {agent.get('model')!r}, the lock's answer model is {settings.answer_model}"
         )
-    if request.answer_budget_usd is not None:
-        set_answer_budget(driver, str(agent["id"]), request.answer_budget_usd)
+    if request.answer_budget_usd is None:
+        return _ask(request, lock, settings, slots, per_answer, driver, tokens, slug, transport, sleep, log, clock)
+    before = set_answer_budget(driver, str(agent["id"]), request.answer_budget_usd)
+    try:
+        return _ask(request, lock, settings, slots, per_answer, driver, tokens, slug, transport, sleep, log, clock)
+    finally:
+        set_answer_budget(driver, str(agent["id"]), before.get("run_budget_usd"))
+        log(f"answer: restored {slug}'s run budget to {before.get('run_budget_usd')}")
+
+
+def _ask(
+    request: AnswerRequest,
+    lock: Lock,
+    settings: Settings,
+    slots: Sequence[tuple[Case, int]],
+    per_answer: float,
+    driver: Driver,
+    tokens: Mapping[str, str],
+    slug: str,
+    transport: httpx.BaseTransport | None,
+    sleep: Callable[[float], None],
+    log: Callable[[str], None],
+    clock: Callable[[], float],
+) -> dict[str, Any]:
+    scripted = request.stack == STACK_SCRIPTED
     planned = [[case_sha256(case), run] for case, run in slots]
     identity = {
         "base_url": request.base_url,

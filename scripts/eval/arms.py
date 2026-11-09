@@ -264,6 +264,19 @@ class JobFailed(ArmExecutionError):
         self.session_id = session_id
 
 
+def _response_failure(resp: httpx.Response) -> ArmExecutionError:
+    message = f"POST /responses -> {resp.status_code}: {resp.text[:500]}"
+    try:
+        body = resp.json()
+    except ValueError:
+        return ArmExecutionError(message)
+    details = body.get("detail") if isinstance(body, dict) and isinstance(body.get("detail"), dict) else body
+    if not isinstance(details, dict) or not details.get("code"):
+        return ArmExecutionError(message)
+    session_id = details.get("session_id")
+    return JobFailed(message, str(details["code"]), str(session_id) if session_id else None)
+
+
 class AskTimeLimit(ArmExecutionError):
     def __init__(self, message: str, result: dict[str, Any] | None = None) -> None:
         super().__init__(message)
@@ -309,7 +322,7 @@ class ChatSurface(AgentSurface):
             if resp.status_code == 202:
                 job_id = resp.json()["job_id"]
                 return self._poll_job(client, job_id, deadline, timeout_s)
-            raise ArmExecutionError(f"POST /responses -> {resp.status_code}: {resp.text[:500]}")
+            raise _response_failure(resp)
 
     @staticmethod
     def _session_id(result: dict[str, Any]) -> str | None:
