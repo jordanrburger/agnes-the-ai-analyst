@@ -16,6 +16,8 @@ import {
 } from '../../features/admin-session-analysis/conversations'
 import { ConversationPanel } from '../../features/admin-session-analysis/detail'
 import type { CategoryOrdering } from '../../features/admin-session-analysis/overview'
+import { useAttentionFindings } from '../../features/admin-session-analysis/attention'
+import { reviewRoles, topicFindingsOn } from '../../features/improvement/paths'
 import { PromptDialog } from '../../features/admin-session-analysis/prompt'
 import { RunConfirm } from '../../features/admin-session-analysis/run'
 import {
@@ -76,6 +78,9 @@ function SessionAnalysisRoute() {
     queryFn: () => client.status(),
   })
   const topics = useTopics(client)
+  const needsAttention = Boolean(status.data?.needs_attention) && resolved.view === 'overview'
+  const findingsOn = topicFindingsOn(bootstrap)
+  const attentionFindings = useAttentionFindings(client, needsAttention && findingsOn)
   const hierarchy = status.data?.hierarchy ?? false
   const overview = resolved.view === 'overview'
   const taxonomy = useTaxonomy(client, resolved.days, hierarchy)
@@ -151,6 +156,13 @@ function SessionAnalysisRoute() {
     setOrdering: (next: CategoryOrdering) =>
       setSearch({ order: next === 'total' ? undefined : next }),
     hierarchy,
+    attention: needsAttention
+      ? {
+          findings: attentionFindings.data,
+          findingsOn: findingsOn && !attentionFindings.isError,
+          roles: reviewRoles(bootstrap),
+        }
+      : null,
     taxonomy,
     index,
     openNode: search.node ?? null,
