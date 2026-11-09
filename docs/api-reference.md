@@ -12569,6 +12569,8 @@ Behind the `agent_handoffs` switch (needs `autonomous_agent`); Postgres only.
 
 With `agent_handoff_chains` on, the receiving agent may be any agent the caller's person may use, work handed to an agent may be handed on, and a first handoff between two agents answers `status: needs_permission` until the person allows it. `POST /api/v1/agent-handoffs/{handoff_id}/allow|deny` → `{handoff_id, state, changed}` records or refuses that one-time permission (the person only, own credential; anyone else `404 handoff_not_found`). `GET /api/v1/agent-handoff-chains?session_id=|agent_id=` lists the person's chains and `GET /api/v1/agent-handoff-chains/{chain_id}` reads one: `{chain_id, agents: [{id, name, openable}], status, stoppable, session_id, steps}`. `POST /api/v1/agent-handoff-chains/{chain_id}/stop` cancels every task in the chain. `409 handoff_loop|handoff_chain_too_long` (`agent_handoffs.max_chain`). Off: `404 agent_handoff_chains_disabled`. Audited as `agent.handoff.allow`, `agent.handoff.deny`, `agent.handoff.stop`.
 
+With `agent_surface_parity` on, the chain reads, `/stop` and `/deny` also accept the person's own CLI login token, personal token or Claude connector (never an agent run, chat sandbox or agent token); `/allow` keeps needing a web session or a full-surface personal token. MCP `agent_handoff_chains_list`, `agent_handoff_chain_get`, `agent_handoff_chain_stop`, `agent_handoff_deny` (listed to a person's own connector only); CLI `agnes agent handoff list|chains|show|stop|allow|deny`.
+
 - /api/v1/agent-handoffs
 - /api/v1/agent-handoffs/{handoff_id}/allow
 - /api/v1/agent-handoffs/{handoff_id}/deny
