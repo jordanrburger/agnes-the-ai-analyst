@@ -1471,8 +1471,8 @@ cleanup cannot remove runs only with `AGNES_RC_DISPOSABLE=1`, on a throwaway ins
 
 A `known_issues.yaml` entry is keyed by the node id relative to `tests/remote`:
 `<node id>: {issue: <TEAG-n or owner/repo#n>, note: <one line>, match: <regex>}`.
-`intermittent: true` marks a defect that fails only some of the time on any
-build: a pass on qa-baseline then does not make its failure a `regression`, and
+`intermittent: true` (only with a `match`) marks a defect that fails only some
+of the time on any build: a pass on qa-baseline then does not make its failure a `regression`, and
 a pass on the candidate does not ask to remove the entry.
 The list only shrinks: the fix PR removes its entry.
 

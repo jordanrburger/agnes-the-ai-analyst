@@ -540,7 +540,7 @@ def test_final_a_known_test_that_xfails_on_the_candidate_and_passes_on_the_basel
 
 
 def test_final_an_intermittent_known_issue_is_neither_a_regression_nor_now_passing(tmp_path):
-    known = "test_smoke.py::test_a:\n  issue: TEAG-1\n  note: one\n  intermittent: true\n"
+    known = "test_smoke.py::test_a:\n  issue: TEAG-1\n  note: one\n  match: one\n  intermittent: true\n"
     xfailed = [_case("test_smoke", "test_a", XFAIL), _case("test_smoke", "test_b")]
     final = _final_of(_stages(tmp_path, candidate={"api": xfailed, "ui": UI_PASS}, known=known))
     assert final.verdict == "GREEN"
