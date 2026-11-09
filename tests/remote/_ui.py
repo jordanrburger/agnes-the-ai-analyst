@@ -418,6 +418,7 @@ def create_admin_persona(cfg: RemoteConfig, seeder: Seeder, admin: RemoteClient)
 
 
 TEARDOWN_CANCELLATIONS = frozenset({"net::ERR_ABORTED", "Load request cancelled", "NS_BINDING_ABORTED"})
+NAVIGATION_CANCELLABLE_BEACONS = frozenset({"/api/telemetry/web-journeys"})
 
 
 @dataclass
@@ -514,8 +515,26 @@ class UiRunner:
         context = self._browser(browser_name).new_context(**kwargs)
         base = self.base_url
         closing = False
+        navigations = 0
+        started_at: dict[Any, int] = {}
         try:
             page = context.new_page()
+
+            def count_navigation(frame: Any) -> None:
+                nonlocal navigations
+                if frame == page.main_frame:
+                    navigations += 1
+
+            def cancelled_by_navigation(req: Any) -> bool:
+                if req.failure not in TEARDOWN_CANCELLATIONS:
+                    return False
+                if closing:
+                    return True
+                beacon = urlsplit(req.url).path in NAVIGATION_CANCELLABLE_BEACONS
+                return beacon and navigations > started_at.get(req, navigations)
+
+            page.on("framenavigated", count_navigation)
+            page.on("request", lambda req: started_at.setdefault(req, navigations))
             page.on(
                 "console",
                 lambda msg: result.console_errors.append(scrub(msg.text, base)) if msg.type == "error" else None,
@@ -525,7 +544,7 @@ class UiRunner:
                 "requestfailed",
                 lambda req: (
                     result.failed_requests.append(f"{urlsplit(req.url).path} failed={scrub(req.failure or '', base)}")
-                    if not (closing and req.failure in TEARDOWN_CANCELLATIONS)
+                    if not cancelled_by_navigation(req)
                     else None
                 ),
             )
