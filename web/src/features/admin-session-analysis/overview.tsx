@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import {
   DisplayMenu,
   IndexBody,
+  InfoTip,
   KpiTiles,
   ListSearch,
   Note,
@@ -28,6 +29,7 @@ import {
   type ToolUsageRow,
 } from './api'
 import { formatNumber } from '../../patterns/numberFormat'
+import { pluralize } from '../../patterns/pluralize'
 import {
   MIN_RATE_COUNT,
   fmtMoney,
@@ -40,8 +42,20 @@ import {
   rateValue,
 } from './format'
 
+function SuccessFootnote({ summary }: { summary: Summary }) {
+  const counts = rateCounts(summary.succeeded, summary.total)
+  if (!summary.total) return <>{counts}</>
+  return (
+    <>
+      {`${counts} · ${rateValue(summary.verdict_only, summary.total)} model opinion only `}
+      <InfoTip label="What model opinion only means">
+        {`${fmtN(summary.verdict_only)} of ${pluralize(summary.total, 'verdict', 'verdicts')}: the model's reading of the conversation alone, with no feedback, outcome or recorded error to back it up. Treat the rate as an estimate.`}
+      </InfoTip>
+    </>
+  )
+}
+
 export function headlineTiles(summary: Summary): KpiTile[] {
-  const failed = summary.total - summary.succeeded
   return [
     {
       label: 'Analyzed',
@@ -52,13 +66,8 @@ export function headlineTiles(summary: Summary): KpiTile[] {
     },
     {
       label: 'Success rate',
-      value: summary.total ? `${pct(summary.succeeded, summary.total)}%` : '—',
-      footnote: `${fmtN(summary.succeeded)} of ${fmtN(summary.total)}`,
-    },
-    {
-      label: 'Failures',
-      value: fmtN(failed),
-      footnote: summary.total ? `${pct(failed, summary.total)}% of analyzed` : '—',
+      value: rateValue(summary.succeeded, summary.total),
+      footnote: <SuccessFootnote summary={summary} />,
     },
     {
       label: 'Technical',

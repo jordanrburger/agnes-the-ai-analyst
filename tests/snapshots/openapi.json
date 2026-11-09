@@ -108335,6 +108335,12 @@
           "total": {
             "title": "Total",
             "type": "integer"
+          },
+          "verdict_only": {
+            "default": 0,
+            "description": "Conversations whose success verdict is the model's opinion alone, with no feedback, outcome or recorded error behind it.",
+            "title": "Verdict Only",
+            "type": "integer"
           }
         },
         "required": [
