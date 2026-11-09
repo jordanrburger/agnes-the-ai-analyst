@@ -1220,8 +1220,9 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   keep running into knowledge nobody wrote down, or people keep teaching or
   correcting the assistant. A finding closes itself once the problem has
   stayed away for the whole check window (30 days by default), and
-  **Dismiss** takes one off the list. A finding never changes anything on
-  its own. While it is on, **Open questions** shows each question's
+  **Dismiss** takes one off the list. A Category isn't listed when one of its
+  Topics already holds the same finding with the same count. A finding never
+  changes anything on its own. While it is on, **Open questions** shows each question's
   Conversation Topic and lists questions from a flagged Topic first, and a
   memory proposal shows its Topic and, when people there keep teaching the
   assistant, says so for the reviewer. `agnes admin session-analysis
