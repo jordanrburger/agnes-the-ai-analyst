@@ -73,6 +73,7 @@ class Summary:
     known_failing: list[tuple[Case, str]] = field(default_factory=list)
     known_passing: list[tuple[Case, KnownIssue]] = field(default_factory=list)
     outside_known: set[str] = field(default_factory=set)
+    intermittent: set[str] = field(default_factory=set)
     skipped: Counter[str] = field(default_factory=Counter)
 
 
@@ -159,6 +160,8 @@ def load_known(path: Path | None) -> dict[str, KnownIssue]:
         issue, finding = _text(value.get("issue")), _text(value.get("finding"))
         if not issue and not finding:
             raise InputError(f"{path}: entry {key!r} needs a string `issue` (`finding` in a list from before trackers)")
+        if not isinstance(value.get("intermittent", False), bool):
+            raise InputError(f"{path}: entry {key!r} takes `intermittent` as true or false")
         if not finding:
             _check_tracked_entry(path, key, value)
         known[key] = KnownIssue(
@@ -175,8 +178,6 @@ def _check_tracked_entry(path: Path, key: str, value: dict) -> None:
         raise InputError(f"{path}: entry {key!r} needs a tracker id in `issue` and a `note`")
     if set(value) - set(TRACKED_ENTRY_KEYS):
         raise InputError(f"{path}: entry {key!r} takes only {', '.join(TRACKED_ENTRY_KEYS)}")
-    if not isinstance(value.get("intermittent", False), bool):
-        raise InputError(f"{path}: entry {key!r} takes `intermittent` as true or false")
     pattern = value.get("match")
     if pattern is None:
         return
@@ -265,12 +266,18 @@ def compare(
             comparison.not_compared.append(case)
     comparison.absent = sum(1 for case in rc_cases if case.node_id not in comparison.baseline)
     comparison.fixed = [
-        case for case in rc_cases if case.outcome == "passed" and comparison.outcome(case.node_id) in BASELINE_FAILING
+        case
+        for case in rc_cases
+        if case.outcome == "passed"
+        and comparison.outcome(case.node_id) in BASELINE_FAILING
+        and case.node_id not in summary.intermittent
     ]
     return comparison
 
 
-def baseline_label(outcome: str) -> str:
+def baseline_label(outcome: str, intermittent: bool = False) -> str:
+    if outcome == "passed" and intermittent:
+        return "baseline passed this time (intermittent)"
     if outcome == "passed":
         return "baseline passed: regression"
     if outcome in BASELINE_FAILING:
@@ -284,6 +291,8 @@ def summarize(cases: Sequence[Case], known: dict[str, KnownIssue]) -> Summary:
     summary = Summary(total=len(cases))
     for case in cases:
         entry = match_known(case.node_id, known)
+        if entry is not None and entry.intermittent:
+            summary.intermittent.add(case.node_id)
         if case.outcome == "passed":
             summary.passed += 1
             if entry is not None and not entry.intermittent:
@@ -412,7 +421,11 @@ def render_compared(
     else:
         baseline_line = "**Baseline ran no tests (all skipped or none): nothing could be compared.**"
     known_failing = sorted(summary.known_failing, key=lambda item: comparison.outcome(item[0].node_id) != "passed")
-    known_regressed = sum(1 for case, _ in known_failing if comparison.outcome(case.node_id) == "passed")
+    known_regressed = sum(
+        1
+        for case, _ in known_failing
+        if comparison.outcome(case.node_id) == "passed" and case.node_id not in summary.intermittent
+    )
     versions = f"RC {clean(version or 'unknown')} vs baseline {clean(baseline_version or 'unknown')}"
     header = [
         f"## RC regression: {versions} · {summary.passed}/{summary.total} passed",
@@ -465,7 +478,7 @@ def render_compared(
             ],
             [
                 f"- `{clean(case.node_id)}` → {one_line(label, max_message_chars)}"
-                f" · {baseline_label(comparison.outcome(case.node_id))}"
+                f" · {baseline_label(comparison.outcome(case.node_id), case.node_id in summary.intermittent)}"
                 for case, label in known_failing
             ],
             ["</details>", ""],

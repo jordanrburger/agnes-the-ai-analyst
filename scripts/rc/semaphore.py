@@ -204,7 +204,7 @@ def classify(
         if comparable and outcome == "passed" and not _intermittent(known, case.node_id):
             verdict.failures.append(Failure(case.node_id, label, CLASS_REGRESSION, REASON_KNOWN_PASSES_ON_BASELINE))
             continue
-        baseline_word = summ.baseline_label(outcome) if outcomes else "no baseline"
+        baseline_word = summ.baseline_label(outcome, _intermittent(known, case.node_id)) if outcomes else "no baseline"
         verdict.known_failing.append((case.node_id, label, baseline_word))
     verdict.known_passing = [(case.node_id, entry.label) for case, entry in summary.known_passing]
     if verdict.of(CLASS_REGRESSION) or verdict.unfinished:
@@ -688,7 +688,7 @@ def _classify_failure(
         return NEW_COVERAGE, "not run on the baseline"
     if baseline_passed:
         return REGRESSION, ""
-    if nid in known and all(outcome in ("xfailed", "skipped") for outcome in baseline):
+    if nid in known and "failed" not in baseline:
         return REGRESSION, REASON_OUTSIDE_KNOWN_ISSUE
     return PRE_EXISTING, ""
 
