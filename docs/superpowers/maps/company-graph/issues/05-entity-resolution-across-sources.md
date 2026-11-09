@@ -79,3 +79,12 @@ Accepted with it as defaults:
 its list row automatically, because correcting the row could not undo that merge. When exactly one row matches it at `exact_core`,
 the list proposes a reviewed merge through #6288, and an admin applies it. Extracted names with no row are the names seen but not
 on the list. Automatic merging would need a new ruling from Jordan.
+
+**Rulings (Jordan, 9 Nov).**
+- **The entity list is curated:** customers, open opportunities and churned accounts, minus vendors, measured read-only first. On
+  internal, of 32 right links over skills and memory, 28 named a tool, vendor or competitor the CRM also holds as an account, so the
+  whole account table would give a graph of mostly vendors. The setting names a table, not a query, so a filtered table has to exist.
+  Customers that are also vendors drop off it, and that cost is part of the measurement.
+- **List row ids can outlive removal after a reviewed merge,** as a named limit until a customer list. They stay in `node_aliases`,
+  `corrections.natural_keys` and the merge log, are never returned to readers once #6945 lands, and no command erases them. This
+  needs revisiting before any customer's list goes in.

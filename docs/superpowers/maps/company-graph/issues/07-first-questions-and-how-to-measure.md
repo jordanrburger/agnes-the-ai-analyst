@@ -175,7 +175,15 @@ because it asks about data apps and nothing links them.
 - **It doesn't argue for a graph over a plain lookup.** Each question needed at most one extra hop, which a table of mentions could also answer. The graph's case still rests on question 4 (ticket 05).
 - **The credential reads artifacts like any analyst,** so this is closer to a normal user than 3 Nov but is not the source-parity check.
 
-**Before any customer.** The ticket 10 condition "questions 1 to 3 pass" isn't met as written, because of questions 1 and 2. Question 2 needs data apps to declare their tables, which no route provides, or a ruling that narrows it to what records hold. Question 1 needs an artifact that pins the metric or a link from SQL to the metric's logic, or a ruling that a labelled link through the table is enough.
+**Ruling (Jordan, 9 Nov): questions 1 and 2 are narrowed to what records hold.** Question 2 must name data apps as unknown, never
+none. Question 1 accepts a link through the table if it is labelled as one.
+
+**Where that leaves the rerun:**
+- **Question 1 passes on both subjects.** The path is two typed edges, `computed_from` then `uses`, so it reads as a link through the table. Whether an agent presents it that way hasn't been tested.
+- **Question 3 still passes on both,** with the plugin mentions unconfirmed.
+- **Question 2 is still open, for a smaller reason.** Records answer it, except that nothing yet says data apps are unknown: a graph answer is silent about them, and silence reads as none. It needs that said where agents read it. The second artifact on `<table B>` also stays unexplained.
+
+So 4 of 6 pass under the narrowed wording and 2 are one small change away. The 3 Nov wording's score above stays as the record of what was measured.
 
 ### Small fixes noticed, whichever way this goes
 

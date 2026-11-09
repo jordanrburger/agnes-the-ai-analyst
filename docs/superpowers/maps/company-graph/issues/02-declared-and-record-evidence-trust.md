@@ -75,7 +75,12 @@ keyword-named uses is 14%. It also has failure modes of its own: inline base64 i
 and a legal-form match picking the wrong company. These figures are by class for the 10 biggest vendor names, not exact.
 
 So this answers "which artifacts mention this company?", not "which are about it?". The customer question in ticket 10 can't rest
-on either route as an "about" link. Whether to drop "about" links, or replace them with a labelled mention, is Jordan's ruling.
+on either route as an "about" link.
+
+**Ruling (Jordan, 9 Nov): "about" links are replaced by artifact mentions of organisations, labelled as mentions,** after a read-only
+measurement on the curated entity list (ticket 05). Nothing is built until that's back. It reverses this ticket's "text alone
+doesn't start a match" for this one use, because namesakes turned out to be 2 to 5% under the conservative rule. Graph tool results
+are marked untrusted on MCP (`protect_graph_content`), and the same marking and directive scan apply to these claims.
 
 Some connections need no declaring. An artifact's data queries already name the tables it
 reads (`Manifest.queries`, used by `ArtifactsService.tables_unreadable_by`), so those links can
