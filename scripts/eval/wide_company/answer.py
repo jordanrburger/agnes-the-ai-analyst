@@ -12,6 +12,7 @@ import httpx
 import yaml
 
 from scripts.bench_memory import agnes
+from scripts.bench_memory.cbb_agnes import Driver
 from scripts.bench_memory.cost import GenerationLedger
 from scripts.eval.checks import (
     ARM_BASELINE,
@@ -43,6 +44,7 @@ from src.corporate_memory.check_expect import CheckExpect
 TIERS = ("narrow", "medium", "wide")
 STACK_SCRIPTED = "scripted"
 STACK_PAID = "paid"
+PROFILE_KEYS = ("sandbox_template", "egress_allow", "max_turns", "tool_timeout_s", "run_budget_usd", "max_run_minutes")
 NO_EXPECTATION = CheckExpect(must_contain=(), must_not_contain=(), tables=(), metrics=(), expected_source=None)
 
 
@@ -56,8 +58,22 @@ class AnswerRequest:
     base_url: str = "http://127.0.0.1:8765"
     instance_dir: Path = Path(".bench-runs/instance")
     runs: int = 1
+    answer_budget_usd: float | None = None
     plan_only: bool = False
     command: str = ""
+
+
+def set_answer_budget(driver: Driver, agent_id: str, budget_usd: float) -> None:
+    from scripts.eval.kinds import session_token
+
+    path = f"/api/v1/agents/{agent_id}/execution-profile"
+    token = session_token(driver)
+    current = driver.admin.request("GET", path, token=token).json().get("profile") or {}
+    body = {key: current.get(key) for key in PROFILE_KEYS if current.get(key) is not None}
+    saved = driver.admin.request("PUT", path, token=token, json=body | {"run_budget_usd": budget_usd}).json()
+    effective = (saved.get("effective") or {}).get("run_budget_usd")
+    if effective is None or abs(float(effective) - budget_usd) > 1e-9:
+        raise CheckRefused(f"the stack kept a run budget of {effective} for agent {agent_id}, not {budget_usd}")
 
 
 def wide_cases(lock_path: Path, tiers: Sequence[str]) -> list[Case]:
@@ -91,6 +107,10 @@ def run_answers(
         raise CheckRefused(f"stack {request.stack!r} is not {STACK_SCRIPTED} or {STACK_PAID}")
     if request.runs < 1:
         raise CheckRefused("runs must be at least 1")
+    if request.answer_budget_usd is not None and request.answer_budget_usd <= 0:
+        raise CheckRefused("--answer-budget-usd must be above zero")
+    if request.stack == STACK_PAID and request.answer_budget_usd is None:
+        raise CheckRefused("a paid run needs --answer-budget-usd, the most one answer may spend before it's stopped")
     lock = load_lock(request.lock)
     verify_lock(lock)
     settings = settings_from(lock)
@@ -100,13 +120,20 @@ def run_answers(
     slots = [(case, run) for case in cases for run in range(1, request.runs + 1)]
     scripted = request.stack == STACK_SCRIPTED
     per_answer = 0.0 if scripted else answer_estimate(settings)
+    worst = None if scripted or request.answer_budget_usd is None else round(request.answer_budget_usd * len(slots), 2)
     log(
         f"answer: command=`{request.command}` arm=A (graph off) tiers={','.join(request.tiers)} cases={len(cases)} "
         f"runs={request.runs} answers={len(slots)} model={settings.answer_model} stack={request.stack} "
-        f"est=${per_answer * len(slots):.2f} cap=${request.max_usd:.2f}"
+        f"est=${per_answer * len(slots):.2f} per_answer_limit=${request.answer_budget_usd or 0:.2f} "
+        f"all_at_limit=${worst or 0:.2f} cap=${request.max_usd:.2f}"
     )
     if request.plan_only:
-        return {"plan_only": True, "answers": len(slots), "estimate_usd": round(per_answer * len(slots), 2)}
+        return {
+            "plan_only": True,
+            "answers": len(slots),
+            "estimate_usd": round(per_answer * len(slots), 2),
+            "all_answers_at_limit_usd": worst,
+        }
     with round_lock(request.out.parent, request.out.name):
         return _answer(request, lock, settings, cases, slots, per_answer, transport, sleep, log, clock)
 
@@ -143,6 +170,8 @@ def _answer(
         raise CheckRefused(
             f"agent {slug!r} pins {agent.get('model')!r}, the lock's answer model is {settings.answer_model}"
         )
+    if request.answer_budget_usd is not None:
+        set_answer_budget(driver, str(agent["id"]), request.answer_budget_usd)
     planned = [[case_sha256(case), run] for case, run in slots]
     identity = {
         "base_url": request.base_url,
@@ -151,6 +180,7 @@ def _answer(
         "lock": lock.sha256,
         "slots": hashlib.sha256(_canonical(planned).encode()).hexdigest(),
         "stack": request.stack,
+        "answer_budget_usd": request.answer_budget_usd,
     }
     stack_now = baseline_fingerprint(stack_state(driver, slug, settings.answer_model))
     checkpoint = Checkpoint.open(request.out / CHECKPOINT_FILE, identity, _read_stack_start(driver), stack_now)

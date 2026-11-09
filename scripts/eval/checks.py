@@ -22,7 +22,14 @@ from scripts.bench_memory.cbb_agnes import Driver
 from scripts.bench_memory.cost import GenerationLedger
 from scripts.bench_memory.env import default_base_url
 from scripts.eval.a3r import evidence_block
-from scripts.eval.arms import AnthropicArm, ArmExecutionError, AskTimeLimit, ChatSurface, InteractiveChatSurface
+from scripts.eval.arms import (
+    AnthropicArm,
+    ArmExecutionError,
+    AskTimeLimit,
+    ChatSurface,
+    InteractiveChatSurface,
+    JobFailed,
+)
 from scripts.eval.card_format import CardAnswer, card_format, card_line
 from scripts.eval.company_build import BuildRefused, load_fixture, require_built_graph, require_graph_on
 from scripts.eval.extraction_score import score_extraction, score_markdown
@@ -82,6 +89,8 @@ ASK_TIMEOUT_S = 300.0
 ERROR_TIME_LIMIT = "time_limit"
 ERROR_ASK_FAILED = "ask_failed"
 ERROR_CAPTURE_FAILED = "capture_failed"
+ERROR_SPEND_LIMIT = "spend_limit"
+SPEND_STOP_CODES = frozenset({"turn_paused", "run_budget_exhausted"})
 CHECKPOINT_FILE = "checkpoint.jsonl"
 ON_STACK_KINDS = frozenset({"relay", "improve"})
 LEARNED_KINDS = frozenset({"relay", "answer"})
@@ -965,6 +974,9 @@ def ask(
     except httpx.TimeoutException as exc:
         stopped = f"stopped at the {timeout_s:.0f}s answer limit: {exc}"
         return replace(empty, error=stopped, error_kind=ERROR_TIME_LIMIT, elapsed_s=elapsed())
+    except JobFailed as exc:
+        kind = ERROR_SPEND_LIMIT if exc.code in SPEND_STOP_CODES else ERROR_ASK_FAILED
+        return replace(empty, session_id=exc.session_id, error=str(exc), error_kind=kind, elapsed_s=elapsed())
     except (ArmExecutionError, httpx.HTTPError) as exc:
         return replace(empty, error=str(exc), error_kind=ERROR_ASK_FAILED, elapsed_s=elapsed())
     answered_in = elapsed()

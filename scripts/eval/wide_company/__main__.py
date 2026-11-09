@@ -38,6 +38,12 @@ def _parser() -> argparse.ArgumentParser:
     answer.add_argument("--base-url", default="http://127.0.0.1:8765")
     answer.add_argument("--instance-dir", type=Path, default=Path(".bench-runs/instance"))
     answer.add_argument("--out", type=Path, required=True, help="Keeps checkpoint.jsonl; rerun to resume")
+    answer.add_argument(
+        "--answer-budget-usd",
+        type=float,
+        default=None,
+        help="The most one answer may spend; set as the test agent's run budget. Required with --stack paid",
+    )
     answer.add_argument("--plan-only", action="store_true", help="Print the count and estimate, then stop")
     score = sub.add_parser("score", help="Score saved answers and write the report. A paid provider calls a model.")
     score.add_argument("--lock", type=Path, default=DEFAULT_FIXTURE / "protocol.lock")
@@ -87,6 +93,7 @@ def main(argv: list[str] | None = None) -> int:
                         base_url=args.base_url,
                         instance_dir=args.instance_dir,
                         runs=args.runs,
+                        answer_budget_usd=args.answer_budget_usd,
                         plan_only=args.plan_only,
                         command=" ".join(["python -m scripts.eval.wide_company", *sys.argv[1:]]),
                     )

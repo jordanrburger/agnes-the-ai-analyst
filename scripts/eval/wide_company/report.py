@@ -95,6 +95,7 @@ def arm_stats(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         "scored": len(scored),
         **counts,
         "timed_out": sum(bool(r.get("timed_out")) for r in rows),
+        "spend_stopped": sum(bool(r.get("spend_stopped")) for r in rows),
         "harness_failed": sum(r["result"] == HARNESS_FAILED for r in rows),
         "unscored": sum(r["result"] == UNSCORED for r in rows),
         "correct_share": counts[CORRECT] / len(scored) if scored else None,
@@ -473,7 +474,7 @@ def _summary_lines(report: Mapping[str, Any]) -> list[str]:
 
 def _arm_table(report: Mapping[str, Any]) -> list[str]:
     header = (
-        "| Arm | Tier | Answers | Correct | Honest, incomplete | Confident, wrong | No answer (timed out) | Not scored | "
+        "| Arm | Tier | Answers | Correct | Honest, incomplete | Confident, wrong | No answer (timed out, over spend limit) | Not scored | "
         "Cost per correct | Median time | Within 5 min | Median tool calls | Got a graph result |"
     )
     lines = [header, "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
@@ -486,7 +487,7 @@ def _arm_table(report: Mapping[str, Any]) -> list[str]:
             seconds = f"{s['median_s']:.0f} s" if s["median_s"] is not None else "not recorded"
             lines.append(
                 f"| {arm} | {tier} | {s['answers']} | {s[CORRECT]} ({_pct(s['correct_share'])}) | {s[INCOMPLETE]} | "
-                f"{s[WRONG]} | {s[NO_ANSWER]} ({s['timed_out']}) | {s['harness_failed'] + s['unscored']} | "
+                f"{s[WRONG]} | {s[NO_ANSWER]} ({s['timed_out']}, {s['spend_stopped']}) | {s['harness_failed'] + s['unscored']} | "
                 f"{_usd(s['cost_per_correct'])} | {seconds} | {within} | {_or_unknown(s['median_tool_calls'])} | "
                 f"{s['got_graph_result']}{_unknown_note(s['tools_unknown'])} |"
             )

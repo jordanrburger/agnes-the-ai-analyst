@@ -257,6 +257,13 @@ def finished_tool_results(messages: list[dict[str, Any]]) -> list[dict[str, Any]
     return out
 
 
+class JobFailed(ArmExecutionError):
+    def __init__(self, message: str, code: str | None, session_id: str | None) -> None:
+        super().__init__(message)
+        self.code = code
+        self.session_id = session_id
+
+
 class AskTimeLimit(ArmExecutionError):
     def __init__(self, message: str, result: dict[str, Any] | None = None) -> None:
         super().__init__(message)
@@ -441,8 +448,12 @@ class ChatSurface(AgentSurface):
                 raise AskTimeLimit(f"job {job_id} did not complete in {timeout_s:.0f}s (status={job.get('status')})")
             time.sleep(self._POLL_INTERVAL_S)
         if job.get("status") != "completed":
-            raise ArmExecutionError(
-                f"job {job_id} did not complete (status={job.get('status')}, error={str(job.get('error') or '')[:500]})"
+            error = job.get("error")
+            details = error if isinstance(error, dict) else {}
+            raise JobFailed(
+                f"job {job_id} did not complete (status={job.get('status')}, error={str(error or '')[:500]})",
+                str(details["code"]) if details.get("code") else None,
+                str(details["session_id"]) if details.get("session_id") else None,
             )
         result = job.get("result") or {}
         answer = {"answer": result.get("answer"), "raw": job}
