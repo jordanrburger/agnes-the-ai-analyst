@@ -414,6 +414,14 @@ def test_undo_in_chat_deletes_an_untouched_agent_and_refuses_one_in_use(creation
     assert refused.status_code == 409 and refused.json()["detail"]["code"] == "agent_in_use"
     assert agents_repo().get_by_id(used["agent_id"])["deleted_at"] is None
 
+    kept = _create(world, _live_turn(world), key="kept-helper").json()
+    shared_turn = _live_turn(world, email="grantee@test.com", user_id="grantee1")
+    from_shared = world.client.post(
+        f"{PATH}/{kept['agent_id']}/undo-in-chat", headers=_auth(_mint_identity_jwt(shared_turn.id)), json={}
+    )
+    assert from_shared.status_code == 403 and from_shared.json()["detail"]["code"] == "not_your_agent"
+    assert agents_repo().get_by_id(kept["agent_id"])["deleted_at"] is None
+
     agents_repo().create(id="by-hand", owner_user_id="owner1", name="By Hand", slug="by-hand", status="ready")
     not_made_here = undo("by-hand")
     assert not_made_here.status_code == 409 and not_made_here.json()["detail"]["code"] == "creation_not_undoable"
