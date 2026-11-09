@@ -1,6 +1,6 @@
-import { useRouteContext } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { QUICK_SEARCH_INPUT_ID, QuickSearchDialog } from './QuickSearchDialog'
+import { quickSearchOn } from './switch'
 
 const TRIGGERS = '#rail-search-trigger, [data-search-trigger]'
 
@@ -11,8 +11,7 @@ const isOpenKey = (event: KeyboardEvent) =>
   (event.key === 'k' || event.key === 'K')
 
 export const QuickSearch = () => {
-  const { bootstrap } = useRouteContext({ from: '__root__' })
-  const on = bootstrap.switches?.quick_search === true
+  const [on] = useState(quickSearchOn)
   const [open, setOpen] = useState(false)
   const [round, setRound] = useState(0)
 

@@ -59,9 +59,9 @@ describe('quick search', () => {
       ['Agents', ['Revenue Région Bot', 'Finance Analyst']],
       ['Conversations', ['Ops Helper']],
     ])
-    expect(quickGroups('region bot', local, []).flatMap((g) => g.items.map((i) => i.key))).toEqual(
-      ['agent:rev'],
-    )
+    expect(quickGroups('region bot', local, []).flatMap((g) => g.items.map((i) => i.key))).toEqual([
+      'agent:rev',
+    ])
   })
 
   it('links agents and their conversations to the Agents page and skips empty conversations', () => {

@@ -52,7 +52,10 @@ const MESSAGE_REFUSALS: Record<string, string> = {
 }
 
 const refusalCode = (detail: unknown): string =>
-  typeof detail === 'object' && detail !== null && 'code' in detail && typeof detail.code === 'string'
+  typeof detail === 'object' &&
+  detail !== null &&
+  'code' in detail &&
+  typeof detail.code === 'string'
     ? detail.code
     : ''
 

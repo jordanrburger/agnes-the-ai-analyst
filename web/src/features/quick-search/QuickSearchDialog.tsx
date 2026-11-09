@@ -125,9 +125,7 @@ export const QuickSearchDialog = ({ open, onClose }: { open: boolean; onClose: (
         id={optionId(item)}
         item={item}
         selected={item === activeItem}
-        onHover={() =>
-          item !== activeItem && setHighlight({ query, index: items.indexOf(item) })
-        }
+        onHover={() => item !== activeItem && setHighlight({ query, index: items.indexOf(item) })}
         onChoose={() => choose(item)}
       />
     ))
@@ -179,7 +177,12 @@ export const QuickSearchDialog = ({ open, onClose }: { open: boolean; onClose: (
     return (
       <div id={listId} role="listbox" aria-label="Search results">
         {localGroups.map((group) => (
-          <QuickSearchGroup key={group.kind} listId={listId} kind={group.kind} count={group.items.length}>
+          <QuickSearchGroup
+            key={group.kind}
+            listId={listId}
+            kind={group.kind}
+            count={group.items.length}
+          >
             {rows(group.items)}
           </QuickSearchGroup>
         ))}
