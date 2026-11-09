@@ -96,6 +96,7 @@ GUARD_LABEL = "agnes.chat-sandbox-guard"
 _STALE_GUARD_STATES = ("created", "exited", "dead")
 _NO_HEALTHCHECK = {"test": ["NONE"]}
 _GUARD_RECORD_DIR = "chat-sandbox-guards"
+_GUARD_RECORD_LOCK = ".records.lock"
 _GUARD_NAME_SUFFIX = "-netguard"
 _GUARD_WAIT_SECONDS = 30
 _GUARD_MEM_LIMIT = "64m"
@@ -286,10 +287,14 @@ def sandbox_probe(image: str = "", x_runner_token: str | None = Header(default=N
     }
 
 
-def _guard_record_path(name: str) -> Path:
+def _guard_record_dir() -> Path:
     from app.secrets import _state_dir
 
-    return _state_dir() / _GUARD_RECORD_DIR / f"{name}.json"
+    return _state_dir() / _GUARD_RECORD_DIR
+
+
+def _guard_record_path(name: str) -> Path:
+    return _guard_record_dir() / f"{name}.json"
 
 
 def _started_at(container) -> str:
@@ -297,8 +302,8 @@ def _started_at(container) -> str:
 
 
 @contextlib.contextmanager
-def _guard_record_lock(name: str):
-    path = _guard_record_path(name).with_suffix(".lock")
+def _guard_record_lock():
+    path = _guard_record_dir() / _GUARD_RECORD_LOCK
     path.parent.mkdir(parents=True, exist_ok=True)
     descriptor = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     try:
@@ -310,7 +315,7 @@ def _guard_record_lock(name: str):
 
 def _record_guarded(name: str, container) -> None:
     path = _guard_record_path(name)
-    with _guard_record_lock(name):
+    with _guard_record_lock():
         staged = path.with_suffix(".tmp")
         staged.write_text(json.dumps({"container_id": str(container.id), "started_at": _started_at(container)}))
         os.replace(staged, path)
@@ -318,7 +323,7 @@ def _record_guarded(name: str, container) -> None:
 
 def _forget_guarded(name: str, container_id: str) -> None:
     path = _guard_record_path(name)
-    with contextlib.suppress(OSError, ValueError), _guard_record_lock(name):
+    with contextlib.suppress(OSError, ValueError), _guard_record_lock():
         if json.loads(path.read_text()).get("container_id") == container_id:
             path.unlink()
 
