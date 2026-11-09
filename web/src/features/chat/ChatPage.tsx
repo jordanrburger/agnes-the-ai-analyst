@@ -337,9 +337,9 @@ export const ChatPage = ({
     : undefined
   const row = sessions.data?.find((s) => s.id === chatId)
   const rowThread = row?.agent_thread
-  const lookupThread = row
-    ? rowThread === 'main' || rowThread === 'topic'
-    : chatId !== null && !sessions.isPending
+  const lookupThread =
+    agentConversations &&
+    (row ? rowThread === 'main' || rowThread === 'topic' : chatId !== null && !sessions.isPending)
   const rail = useQuery({
     queryKey: ['chat', 'rail'],
     queryFn: () => client.rail(),
@@ -360,7 +360,8 @@ export const ChatPage = ({
   const isTopic = threadKind === 'topic'
   const threadKnown =
     row !== undefined ||
-    (!sessions.isPending && !rail.isPending && (railRow !== undefined || !topic.isPending))
+    (!sessions.isPending &&
+      (!lookupThread || (!rail.isPending && (railRow !== undefined || !topic.isPending))))
   const newestFirst = threadKind === 'main' || threadKind === 'topic'
   const personal = railRow?.is_personal_agent === true
   const patchTopic = useMutation({
