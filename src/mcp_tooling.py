@@ -1255,7 +1255,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "agent_handoff_chains_list": "List My Chains Of Handed-Off Agent Work",
     "agent_handoff_chain_get": "Show One Chain Of Handed-Off Agent Work",
     "agent_handoff_chain_stop": "Stop A Chain Of Handed-Off Agent Work",
-    "agent_handoff_deny": "Refuse A Handoff Waiting For My Permission",
+    "agent_handoff_deny": "Decline A Handoff Waiting For My Permission",
     "ask_contact": "Ask A Contact A Question About My Task",
     "task_wait": "Pause My Task Until A Later Time",
     "my_schedules_list": "List My Agent's Own Schedules",

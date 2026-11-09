@@ -38,6 +38,7 @@ def world(state_backend, seeded_app_both, monkeypatch):
             "agent_conversations",
             "agent_topics",
             "agent_job_durable_runs",
+            "agent_surface_parity",
         )
     }
     monkeypatch.setattr(switches, "switch_value", lambda name: flags[name] if name in flags else real(name))
@@ -55,7 +56,9 @@ def world(state_backend, seeded_app_both, monkeypatch):
     session = chat_session_repo().create_session(
         user_email=users_repo().get_by_id(PERSON)["email"], surface=Surface.API, agent_id=pipeline
     )
-    return SimpleNamespace(pipeline=pipeline, deals=deals, session_id=session.id)
+    return SimpleNamespace(
+        pipeline=pipeline, deals=deals, session_id=session.id, flags=flags, client=seeded_app_both["client"]
+    )
 
 
 def _task_state(handoff_id: str) -> str | None:
@@ -146,3 +149,63 @@ def test_the_default_assistant_is_named_by_the_brand_in_handoffs(world):
     default = {"name": "Default", "slug": "default", "is_default": True}
     assert agent_label(default) == exchange_label(default) == get_instance_brand_short()
     assert agent_label({"name": "Pipeline Watch", "is_default": False}) == "Pipeline Watch"
+
+
+def _connector(user_id: str = PERSON) -> dict[str, str]:
+    from src.repositories import users_repo
+    from tests.helpers.auth import mint_mcp_oauth_token
+
+    return {"Authorization": f"Bearer {mint_mcp_oauth_token(user_id, users_repo().get_by_id(user_id)['email'])}"}
+
+
+def _sandbox(session_id: str) -> dict[str, str]:
+    from app.auth.access import mint_session_jwt
+    from src.repositories import users_repo
+
+    return {"Authorization": f"Bearer {mint_session_jwt(users_repo().get_by_id(PERSON)['email'], session_id)}"}
+
+
+def test_the_person_s_connector_reads_stops_and_declines_chains_but_never_allows(world):
+    from src.agent_handoffs import service
+
+    first = service.hand_off(
+        session_id=world.session_id, caller_user_id=PERSON, agent_ref="Deal Desk", goal="Price the Acme deal."
+    )
+    second = service.hand_off(
+        session_id=world.session_id, caller_user_id=PERSON, agent_ref="Deal Desk", goal="Price the Beta deal."
+    )
+    client, own = world.client, _connector()
+
+    listed = client.get("/api/v1/agent-handoff-chains", headers=own)
+    assert listed.status_code == 200, listed.text
+    assert {c["chain_id"] for c in listed.json()["data"]} >= {first["handoff_id"], second["handoff_id"]}
+    assert (
+        client.get(f"/api/v1/agent-handoff-chains/{first['handoff_id']}", headers=_connector("sharer1")).status_code
+        == 404
+    )
+    assert client.post(f"/api/v1/agent-handoffs/{first['handoff_id']}/allow", headers=own).status_code == 403
+    assert client.post(f"/api/v1/agent-handoffs/{first['handoff_id']}/deny", headers=own).json()["state"] == "denied"
+    assert (
+        client.post(f"/api/v1/agent-handoff-chains/{second['handoff_id']}/stop", headers=own).json()["status"]
+        == "stopped"
+    )
+
+
+def test_an_agent_run_cannot_read_stop_or_decline_chains(world):
+    from src.agent_handoffs import service
+
+    pending = service.hand_off(
+        session_id=world.session_id, caller_user_id=PERSON, agent_ref="Deal Desk", goal="Price the Gamma deal."
+    )
+    client, sandbox = world.client, _sandbox(world.session_id)
+
+    assert client.get("/api/v1/agent-handoff-chains", headers=sandbox).status_code == 403
+    assert client.post(f"/api/v1/agent-handoffs/{pending['handoff_id']}/deny", headers=sandbox).status_code == 403
+    assert client.post(f"/api/v1/agent-handoff-chains/{pending['handoff_id']}/stop", headers=sandbox).status_code == 403
+    assert service.chain_view(pending["handoff_id"], PERSON)["status"] == "waiting_for_permission"
+
+
+def test_without_the_parity_switch_a_connector_cannot_read_chains(world):
+    world.flags["agent_surface_parity"] = False
+
+    assert world.client.get("/api/v1/agent-handoff-chains", headers=_connector()).status_code == 403
