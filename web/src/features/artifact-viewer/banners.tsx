@@ -1,11 +1,5 @@
-import {
-  Note,
-  Timestamp,
-  byUrgency,
-  relativeAgo,
-  type NoteAction,
-  type NoteItem,
-} from '../../patterns'
+import { shortDate } from '../../patterns/moment'
+import { Note, byUrgency, relativeAgo, type NoteAction, type NoteItem } from '../../patterns'
 import type { Changes } from '../artifact-reading/model'
 import type { AccessRequest } from './api'
 
@@ -75,14 +69,10 @@ export function Banners(input: BannerInput) {
     items.push({
       id: 'validity',
       tone: 'warn',
-      title: (
-        <>
-          {input.validUntil.ended
-            ? 'Check this artifact before relying on it.'
-            : 'This artifact’s validity ends soon.'}{' '}
-          Valid until <Timestamp value={input.validUntil.date} mode="absolute" dateOnly />.
-        </>
-      ),
+      title: input.validUntil.ended
+        ? 'Check this artifact before relying on it.'
+        : 'This artifact’s validity ends soon.',
+      detail: `Valid until ${shortDate(new Date(`${input.validUntil.date}T12:00:00`))}.`,
       action: input.onReviewValidity
         ? { label: 'Review validity', onClick: input.onReviewValidity }
         : undefined,
