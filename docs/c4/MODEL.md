@@ -2064,6 +2064,7 @@ Owns every live chat and agent session on its replica: create, spawn through a s
   - → `gwTurnHandoff` Turn handoff and model credentials — Publishes the turn record; reads broker-metered usage [in-process]
   - → `apiLlmObservability` LLM observability and cost — Hydrates routed turns from actual call records while preserving known usage floors [in-process]
   - → `gwSlackBot` Slack bot — Streams a Slack-started turn back through SlackSinkBridge [in-process]
+  - → `gwSlackBot` Slack bot — Streams a Teams-started turn back through TeamsSinkBridge, built from the reply origin on a forwarded message [in-process]
   - → `apiBroker` Secret broker — Checks the token budget; mints kai-agent engine session tokens [in-process]
   - → `appState` App state — chat_sessions, chat_messages, pending-turn dispatch claims, participants, user_workdirs and unseen agent-post cursors [SQL]
   - → `coordination` Coordination backend — Per-user session status pub/sub; push presence for the person's open chat [Redis]
@@ -2331,7 +2332,7 @@ Seams the secret broker and auto-title rely on: keyless upstream credentials (An
 
 *Component · Python, Slack Bolt*
 
-The Slack surface, running inside the gateway process: signature-verified HTTP events, slash commands and interactivity, or one Socket Mode connection held under the slack-socket-mode lease. Binds Slack users to Agnes users with a six-digit code and streams turns into threaded replies. services/teams_bot holds the Microsoft Teams bot being built behind the teams_bot switch: its settings and vault-held app password, read by the admin API, the Teams Account Link (one-time hashed codes in Postgres, confirmed through /api/teams/bind), and the messaging endpoint /api/teams/messages: Bot Framework token verification, 1:1 chats only, replies through the Bot Framework Connector with a client-credentials token; it sends an unlinked person a binding link and does not run chat turns yet.
+The Slack surface, running inside the gateway process: signature-verified HTTP events, slash commands and interactivity, or one Socket Mode connection held under the slack-socket-mode lease. Binds Slack users to Agnes users with a six-digit code and streams turns into threaded replies. services/teams_bot holds the Microsoft Teams bot being built behind the teams_bot switch: its settings and vault-held app password, read by the admin API, the Teams Account Link (one-time hashed codes in Postgres, confirmed through /api/teams/bind), and the messaging endpoint /api/teams/messages: Bot Framework token verification, 1:1 chats only, replies through the Bot Framework Connector with a client-credentials token; it sends an unlinked person a binding link and runs a linked person's 1:1 messages as chat turns on a teams_dm session, posting the answer back through a sink.
 
 - Uses:
   - → `gwChatManager` ChatManager — Runs a direct message or mention as a chat turn [in-process]
@@ -2345,6 +2346,7 @@ The Slack surface, running inside the gateway process: signature-verified HTTP e
   - ← `msTeams` Microsoft Teams — Bot Framework-signed activities on /api/teams/messages [HTTPS]
   - ← `gwChatApi` Chat API — Hands signature-verified Slack events, commands and interactivity over [in-process]
   - ← `gwChatManager` ChatManager — Streams a Slack-started turn back through SlackSinkBridge [in-process]
+  - ← `gwChatManager` ChatManager — Streams a Teams-started turn back through TeamsSinkBridge, built from the reply origin on a forwarded message [in-process]
 
 ##### Voice call endpoints — `gwVoice`
 
