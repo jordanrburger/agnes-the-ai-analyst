@@ -378,10 +378,17 @@ class TestTeamsMessagesSmoke:
 
         monkeypatch.setattr(sender, "send_text", capture)
 
-        async def member_name(service_url, conversation_id, member_id):
-            return "Dana Teams" if member_id == "29:1" else ""
+        import httpx
 
-        monkeypatch.setattr(sender, "member_name", member_name)
+        def connector(request):
+            if request.url.host == "login.microsoftonline.com":
+                return httpx.Response(200, json={"access_token": "bot-token", "expires_in": 3600})
+            if request.url.path == "/emea/v3/conversations/a:1/members/29:1":
+                return httpx.Response(200, json={"id": "29:1", "name": "Dana Teams"})
+            return httpx.Response(404)
+
+        monkeypatch.setattr(sender, "_http_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(connector)))
+        sender.forget_token()
         signed = {"Authorization": f"Bearer {self._token(key, 'k1', self.SERVICE_URL)}"}
         moved = {"Authorization": f"Bearer {self._token(key, 'k1', 'https://smba.trafficmanager.net/amer/')}"}
         assert c.post(path, json=self._activity(), headers=moved).status_code == 401
@@ -410,6 +417,7 @@ class TestTeamsMessagesSmoke:
             assert accepted.status_code == 202 and accepted.json() == {"ok": True}
             self._linked_after_redeem(c, path, signed, scheduled, sent, seeded_app_both)
         finally:
+            sender.forget_token()
             _reset_ephemeral_key_for_tests()
 
     def _linked_after_redeem(self, c, path, signed, scheduled, sent, seeded):

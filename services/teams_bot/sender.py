@@ -138,17 +138,18 @@ async def send_activity(service_url: str, conversation_id: str, activity: dict[s
     return await _connector_request("POST", service_url, path, activity) is not None
 
 
-async def member_name(service_url: str, conversation_id: str, member_id: str) -> str:
+async def member_name(service_url: str, conversation_id: str, member_id: str) -> str | None:
     if not (conversation_id and member_id):
-        return ""
+        return None
     path = f"/v3/conversations/{quote(conversation_id, safe='')}/members/{quote(member_id, safe='')}"
     resp = await _connector_request("GET", service_url, path)
     if resp is None:
-        return ""
+        return None
     try:
         name = resp.json().get("name")
     except (ValueError, AttributeError):
-        return ""
+        logger.warning("Teams member lookup returned a response that could not be read")
+        return None
     return name.strip() if isinstance(name, str) else ""
 
 
