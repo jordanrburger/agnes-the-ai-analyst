@@ -417,6 +417,9 @@ def create_admin_persona(cfg: RemoteConfig, seeder: Seeder, admin: RemoteClient)
     return UiCredentials(email=email, password=password)
 
 
+TEARDOWN_CANCELLATIONS = frozenset({"net::ERR_ABORTED", "Load request cancelled", "NS_BINDING_ABORTED"})
+
+
 @dataclass
 class PageAudit:
     status: int | None = None
@@ -515,16 +518,14 @@ class UiRunner:
             page = context.new_page()
             page.on(
                 "console",
-                lambda msg: (
-                    result.console_errors.append(scrub(msg.text, base)) if msg.type == "error" and not closing else None
-                ),
+                lambda msg: result.console_errors.append(scrub(msg.text, base)) if msg.type == "error" else None,
             )
             page.on("pageerror", lambda exc: result.page_errors.append(scrub(str(exc), base)))
             page.on(
                 "requestfailed",
                 lambda req: (
                     result.failed_requests.append(f"{urlsplit(req.url).path} failed={scrub(req.failure or '', base)}")
-                    if not closing
+                    if not (closing and req.failure in TEARDOWN_CANCELLATIONS)
                     else None
                 ),
             )
