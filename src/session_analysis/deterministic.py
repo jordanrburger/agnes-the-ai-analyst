@@ -202,6 +202,21 @@ def _final_message_complete(content: str) -> bool:
     return last_word not in _INCOMPLETE_WORDS
 
 
+_TOOLS_WAITING_FOR_A_PERSON = frozenset({"AskUserQuestion"})
+
+
+def _ended_without_a_reply(record: ConversationRecord) -> bool:
+    last = record.messages[-1]
+    return (
+        record.source == "chat"
+        and not record.unattended
+        and last.role == "assistant"
+        and not last.content.strip()
+        and bool(record.last_turn_tool_names)
+        and record.last_turn_tool_names[-1] not in _TOOLS_WAITING_FOR_A_PERSON
+    )
+
+
 def compute_deterministic(record: ConversationRecord) -> DeterministicFacets:
     """Every non-LLM facet for one conversation."""
     counts = Counter(record.tool_names)
@@ -214,7 +229,7 @@ def compute_deterministic(record: ConversationRecord) -> DeterministicFacets:
         last_role = last.role
         # "Ended on a tool result with no assistant message after it" is the
         # signature of a run that died mid-flight.
-        responded_after_tool = last.role != "tool"
+        responded_after_tool = last.role != "tool" and not _ended_without_a_reply(record)
         if last.role == "assistant":
             final_complete = _final_message_complete(last.content)
 

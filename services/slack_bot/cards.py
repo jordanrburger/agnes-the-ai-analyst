@@ -20,6 +20,7 @@ from app.chat.reply_text import (
     table_text,
 )
 from app.chat.reply_text import plain_cell as _plain
+from app.chat.table_columns import column_values, delta_columns, numeric_columns, parse_number
 from services.slack_bot.blocks import ACTION_PROMPT, PROMPTS_BLOCK_ID, encode_value
 
 MAX_BLOCKS = 50
@@ -51,15 +52,7 @@ TAG_COLOR = "indigo"
 _LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
 _AUTOLINK_RE = re.compile(r"<(https?://[^\s<>|]+)>")
 _SAFE_URL_RE = re.compile(r"^(https?://|mailto:)[^\s<>|]+$", re.IGNORECASE)
-_NUMBER_RE = re.compile(
-    r"^(?P<sign>[+\-\u2212]?)\s*(?:[$\u20ac\u00a3\u00a5])?\s*(?P<num>\d[\d\s\u00a0\u202f,.]*?)\s*"
-    r"(?P<unit>[KMBkmb]|%|pp|p\.b\.|K\u010d|CZK|USD|EUR)?$"
-)
-_DELTA_HEADER_RE = re.compile(
-    r"(?i)(\bchange\b|\bchg\b|\bdelta\b|\bdiff|\u0394|\bgrowth\b|\b[qmwy]o[qmwy]\b|\bvs\.?\b|zm\u011bna|rozd\u00edl|r\u016fst)"
-)
 _SIGNED_PCT_RE = re.compile(r"^(?P<sign>[+\-\u2212])\s?\d[\d\s,.]*\s?(%|pp|p\.b\.)$")
-_EMPTY_CELLS = frozenset({"", "-", "\u2013", "\u2014", "n/a", "N/A"})
 _CELL_TOKEN_RE = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)|\*\*(.+?)\*\*|`([^`]+)`|:([a-z0-9_+\-]+):")
 
 
@@ -199,67 +192,10 @@ def viz_block(chart: Chart) -> dict[str, Any] | None:
     }
 
 
-def _number_parts(text: str) -> tuple[re.Match[str], str] | None:
-    m = _NUMBER_RE.match((text or "").strip())
-    if not m:
-        return None
-    return m, re.sub(r"[\s\u00a0\u202f]", "", m.group("num"))
-
-
-def _decimal_hint(digits: str) -> str | None:
-    if "," in digits and "." in digits:
-        return "," if digits.rfind(",") > digits.rfind(".") else "."
-    if re.fullmatch(r"\d{1,3}(\.\d{3}){2,}", digits):
-        return ","
-    if re.fullmatch(r"\d{1,3}(,\d{3}){2,}", digits):
-        return "."
-    if "," in digits and not re.fullmatch(r"\d{1,3}(,\d{3})+", digits):
-        return ","
-    if "." in digits and not re.fullmatch(r"\d{1,3}(\.\d{3})+", digits):
-        return "."
-    return None
-
-
-def parse_number(text: str, decimal: str | None = None) -> float | None:
-    parts = _number_parts(text)
-    if parts is None:
-        return None
-    m, digits = parts
-    mark = decimal or _decimal_hint(digits) or "."
-    group = "," if mark == "." else "."
-    whole, _, fraction = digits.partition(mark)
-    if mark in fraction or group in fraction:
-        return None
-    if group in whole and not re.fullmatch(rf"\d{{1,3}}(\{group}\d{{3}})+", whole):
-        return None
-    try:
-        value = float(whole.replace(group, "") + ("." + fraction if fraction else ""))
-    except ValueError:
-        return None
-    value *= {"k": 1e3, "m": 1e6, "b": 1e9}.get((m.group("unit") or "").lower(), 1)
-    return -value if m.group("sign") in ("-", "\u2212") else value
-
-
-def _column_values(table: Table, i: int) -> list[str]:
-    return [r[i].strip() for r in table.rows if i < len(r) and r[i].strip() not in _EMPTY_CELLS]
-
-
-def _numeric_columns(table: Table, cols: int) -> list[str | None]:
-    out: list[str | None] = []
-    for i in range(cols):
-        values = _column_values(table, i)
-        parts = [_number_parts(v) for v in values]
-        hints = {_decimal_hint(p[1]) for p in parts if p is not None} - {None}
-        mark = next(iter(hints)) if len(hints) == 1 else "." if not hints else None
-        numeric = bool(values) and mark is not None and all(parse_number(v, mark) is not None for v in values)
-        out.append(mark if numeric else None)
-    return out
-
-
 def _tag_columns(table: Table, cols: int, numeric: list[str | None]) -> list[bool]:
     out = []
     for i in range(cols):
-        values = _column_values(table, i)
+        values = column_values(table, i)
         distinct = set(values)
         out.append(
             i > 0
@@ -269,16 +205,6 @@ def _tag_columns(table: Table, cols: int, numeric: list[str | None]) -> list[boo
             and len(distinct) <= TAG_MAX_DISTINCT
             and all(len(v) <= TAG_MAX_CHARS for v in values)
         )
-    return out
-
-
-def _delta_columns(table: Table, cols: int, numeric: list[str | None]) -> list[bool]:
-    out = []
-    for i in range(cols):
-        values = _column_values(table, i)
-        header = table.headers[i] if i < len(table.headers) else ""
-        signed = bool(values) and all(v[:1] in "+-\u2212" for v in values) and any(v.startswith("+") for v in values)
-        out.append(numeric[i] is not None and (signed or bool(_DELTA_HEADER_RE.search(header))))
     return out
 
 
@@ -334,9 +260,9 @@ def _native_table(table: Table, *, caption: str = "", budget: int = DATA_TABLE_M
     cols = min(len(table.headers), TABLE_MAX_COLUMNS)
     if not table.rows:
         return _preformatted(table_text(table))
-    numeric = _numeric_columns(table, cols)
+    numeric = numeric_columns(table, cols)
     tags = _tag_columns(table, cols, numeric)
-    deltas = _delta_columns(table, cols, numeric)
+    deltas = delta_columns(table, cols, numeric)
     limit = min(DATA_TABLE_MAX_CHARS, budget)
     markdown_rows = table.markdown_rows or table.rows
     header = [_raw_cell(_plain(h, HEADER_MAX_CHARS)) for h in table.headers[:cols]]

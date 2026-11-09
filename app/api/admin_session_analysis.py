@@ -1164,7 +1164,7 @@ def _locate_chat_record(thread_id: str) -> ConversationRecord | None:
     """
     from app.api.conversations_export import _export_denial_reason
     from app.worker.kinds_conversation_export import _repo_bundle
-    from app.worker.kinds_session_facets import record_from_conversation, with_run_ends
+    from app.worker.kinds_session_facets import record_from_conversation, with_run_ends, with_unattended
     from src.conversation_export import ConversationExportRepoBundle, records_for_session_ids
     from src.observability.content_policy import content_export_mode, make_export_scrubber
 
@@ -1179,7 +1179,7 @@ def _locate_chat_record(thread_id: str) -> ConversationRecord | None:
     records = records_for_session_ids(bundle, [thread_id])
     if not records:
         return None
-    return with_run_ends([record_from_conversation(records[0])])[0]
+    return with_run_ends(with_unattended([record_from_conversation(records[0])]))[0]
 
 
 def _locate_record(source: str, thread_id: str) -> ConversationRecord | None:
