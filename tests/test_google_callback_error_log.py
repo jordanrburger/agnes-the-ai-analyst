@@ -127,7 +127,10 @@ AFTER_EXCHANGE = {
     "keboola": _after_keboola,
 }
 
-TOKEN = {"userinfo": {"email": "someone@example.com", "name": "Some One"}, "access_token": "tok"}
+TOKEN = {
+    "userinfo": {"email": "someone@example.com", "email_verified": True, "name": "Some One"},
+    "access_token": "tok",
+}
 
 
 @pytest.mark.parametrize("provider", sorted(PROVIDERS))
