@@ -9151,6 +9151,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "OFF keeps the technical name as the only name, typed by hand."
             ),
         },
+        "quick_search": {
+            "kind": "bool",
+            "default": _flag_default("features", "quick_search", False),
+            "hint": (
+                "Ctrl/Cmd K and the rail's search open one palette that finds agents, your conversations with them "
+                "and words from your earlier messages. OFF keeps the classic search."
+            ),
+        },
         "open_counts": {
             "kind": "bool",
             "default": _flag_default("features", "open_counts", False),

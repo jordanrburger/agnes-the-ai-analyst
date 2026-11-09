@@ -2124,6 +2124,7 @@ def build_bootstrap(
         "simple_agents_list": get_simple_agents_list_enabled(),
         "compact_agent_panel": get_compact_agent_panel_enabled(),
         "mcp_display_names": bool(switch_value("mcp_display_names")),
+        "quick_search": bool(switch_value("quick_search")),
     }
     if any(switches.values()):
         bootstrap["switches"] = switches

@@ -1,0 +1,61 @@
+import type { ApiClient } from '../../api/client'
+import { ApiError, unwrap } from '../../api/errors'
+import type { components } from '../../api/schema'
+import { chatApi, type PickerAgent, type RailConversation } from '../chat/api'
+
+export type PastTurn = components['schemas']['PastTurnOut']
+
+export interface QuickSources {
+  agents: PickerAgent[]
+  conversations: RailConversation[]
+}
+
+export const quickSearchKeys = {
+  sources: ['quick-search', 'sources'] as const,
+  messages: (q: string) => ['quick-search', 'messages', q] as const,
+}
+
+const MESSAGE_LIMIT = 8
+
+const settle = async <T>(promise: Promise<T>, fallback: T): Promise<T> => {
+  try {
+    return await promise
+  } catch {
+    return fallback
+  }
+}
+
+export const quickSearchApi = (api: ApiClient) => {
+  const chat = chatApi(api)
+  return {
+    sources: async (): Promise<QuickSources> => {
+      const [agents, conversations] = await Promise.all([chat.agents(), settle(chat.rail(), [])])
+      return { agents, conversations }
+    },
+    messages: async (q: string): Promise<PastTurn[]> =>
+      (
+        await unwrap(
+          api.GET('/api/me/conversations/search', { params: { query: { q, k: MESSAGE_LIMIT } } }),
+        )
+      ).results,
+  }
+}
+
+const MESSAGE_REFUSALS: Record<string, string> = {
+  memory_off_for_session:
+    'Messages are not searched here because this conversation was started without memory.',
+  memory_off_for_user:
+    "Messages are not searched because you chose Don't remember in your memory settings.",
+  memory_unavailable: 'Messages are not searched because personal memory is off on this instance.',
+  chat_not_granted: 'You have no chat access, so there are no messages to search.',
+  not_a_person: 'Messages can only be searched from your own signed-in session.',
+}
+
+const refusalCode = (detail: unknown): string =>
+  typeof detail === 'object' && detail !== null && 'code' in detail && typeof detail.code === 'string'
+    ? detail.code
+    : ''
+
+export const messageSearchRefusal = (error: unknown): string =>
+  MESSAGE_REFUSALS[error instanceof ApiError ? refusalCode(error.detail) : ''] ??
+  "Couldn't search messages. Try again in a moment."
