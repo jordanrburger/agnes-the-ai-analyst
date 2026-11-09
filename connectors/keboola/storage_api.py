@@ -285,13 +285,6 @@ def sweep_orphaned_scratch(
 def warn_if_scratch_survived(path: str) -> None:
     """Log a warning if a ``kbc-export-*`` staging dir is still present after
     its owning ``with tempfile.TemporaryDirectory(...)`` block exited.
-
-    Callers pass ``ignore_cleanup_errors=True`` to that context manager so a
-    cleanup failure never masks the export's real exception — but that flag
-    silently swallows the failure too, so a leaked dir was previously
-    indistinguishable from a hard-kill orphan and the only operator-visible
-    signal was the disk slowly filling (see PROD incident 2026-07-16: two
-    12 GiB dirs survived with nothing in the logs explaining why).
     """
     if os.path.isdir(path):
         logger.warning(

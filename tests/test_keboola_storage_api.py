@@ -789,12 +789,6 @@ class TestParquetPath:
 
 
 class TestSweepOrphanedScratch:
-    """Orphaned ``kbc-export-*`` staging dirs are left behind only when a
-    sync worker is hard-killed (SIGKILL/OOM/auto-upgrade container recreate)
-    mid-export, so ``TemporaryDirectory.__exit__`` never ran. The sweep
-    reclaims them on the next sync.
-    """
-
     def _mk_dir(self, parent: Path, name: str, age_seconds: float) -> Path:
         d = parent / name
         d.mkdir()
