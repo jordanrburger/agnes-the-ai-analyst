@@ -104,6 +104,9 @@ function nextRunAt(schedules: readonly ScheduleRow[]): string | null {
   )
 }
 
+export const withLiveWork = (agent: AgentIndexRow, working: boolean): AgentIndexRow =>
+  working && !agent.running ? { ...agent, running: true } : agent
+
 export function statusLine(
   agent: AgentIndexRow,
   schedules: readonly ScheduleRow[],
