@@ -5850,6 +5850,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets people keep a private git copy of their Scout vault in Agnes that only they can fetch and push. "
         "Admins see sizes and can erase one, never read it. Off by default. Needs the Postgres app-state backend.",
     },
+    "features.agent_git_github_app": {
+        "label": "GitHub App as an agent's git identity",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "An agent can push to GitHub as a GitHub App instead of with a stored token: its owner saves the "
+        "App's private key, and Agnes asks GitHub for a short-lived token for each push. Off by default.",
+        "control": "toggle",
+    },
     "features.scout_runtime": {
         "label": "Scout Runs in the sandbox",
         "area": "knowledge",

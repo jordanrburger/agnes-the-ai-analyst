@@ -4879,6 +4879,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="agent_git_github_app",
+        purpose="rollout",
+        issue=2762,
+        introduced="2026-11-03",
+        config_keys=("features", "agent_git_github_app"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "An agent's git credential can be a GitHub App instead of a token: the owner stores the App's "
+            "private key with its App ID and installation ID, and the git broker mints a one-hour installation "
+            "token per request, limited to the one repository and to `contents: write`. Commits the agent pushes "
+            "are attributed to the App, and no long-lived token is stored. Off: storing such a credential answers "
+            "409, the broker refuses a stored one with `git_github_app_disabled`, and token credentials work as "
+            "before. Postgres only."
+        ),
+    ),
+    Switch(
         name="scout_runtime",
         purpose="rollout",
         issue=5117,

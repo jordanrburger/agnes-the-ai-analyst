@@ -1585,7 +1585,7 @@ flowchart LR
   e_apiBroker -->|"Forwards the prompt with a Google access token [HTTPS]"| e_vertex
   e_apiBroker -->|"Forwards /v1/messages when a dispatcher is configured [HTTPS]"| e_llmDispatcher
   e_apiBroker -->|"Forwards Messages calls and token counts with the gateway's vault key when…"| e_llmGateway
-  e_apiBroker -->|"Git smart HTTP with the agent's git credential [HTTPS]"| e_gitHosts
+  e_apiBroker -->|"Git smart HTTP with the agent's git credential; mints a GitHub App…"| e_gitHosts
   e_apiBroker -->|"Relays the engine sandbox's OTLP batches [HTTPS]"| e_otlpCollector
   e_apiBroker -->|"Per-turn usage counters and the monthly budget cache [Redis]"| e_coordination
   e_apiBroker -->|"Broker tickets, llm_calls, the model pin, token budget and fenced durable turn…"| e_appState

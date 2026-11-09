@@ -1659,6 +1659,14 @@ _Avoid_: Hook, automation, subscription
 The conditions a trigger checks against a delivery's JSON payload before starting a run. Every condition must hold; a delivery that fails one is recorded as ignored, starts no run and does not count toward the trigger's rate limit. Works alongside the event filter, which checks only the event type.
 _Avoid_: Rule, payload match, where clause
 
+## Agent Credentials
+
+What an agent authenticates with in its own right, instead of its owner's credentials.
+
+**GitHub App** (as an agent's git credential):
+An application registered on GitHub and installed on the organization that owns the repositories, used as an agent's own git identity instead of a person's token. Not an App, which is a web app hosted in Agnes.
+_Avoid_: Bot user, machine user, GitHub integration, app (alone)
+
 ## Workflows
 
 Processes written in a declarative language, stored as Artifacts, checked before they can run and run by Agnes with the rights of one named person.

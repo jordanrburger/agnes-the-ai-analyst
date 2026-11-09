@@ -10259,6 +10259,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "lasts. OFF by default. Takes effect on the next request."
             ),
         },
+        "agent_git_github_app": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_git_github_app", False),
+            "hint": (
+                "An agent's git credential can be a GitHub App: the owner stores the App's private key with its "
+                "App ID and installation ID, and the git broker mints a one-hour token per request, limited to "
+                "one repository and contents: write. OFF by default. Read on every call."
+            ),
+        },
         "scout_runtime": {
             "kind": "bool",
             "default": _flag_default("features", "scout_runtime", False),

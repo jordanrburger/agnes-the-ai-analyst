@@ -1107,7 +1107,7 @@ Ticket-gated /api/broker/\*: the model proxy with per-agent model pin, monthly a
   - → `vertex` Google Vertex AI — Forwards the prompt with a Google access token [HTTPS]
   - → `llmDispatcher` LLM dispatcher — Forwards /v1/messages when a dispatcher is configured [HTTPS]
   - → `llmGateway` LLM gateway — Forwards Messages calls and token counts with the gateway's vault key when chat runs on a gateway [HTTPS]
-  - → `gitHosts` Git hosts — Git smart HTTP with the agent's git credential [HTTPS]
+  - → `gitHosts` Git hosts — Git smart HTTP with the agent's git credential; mints a GitHub App installation token when the credential is an App [HTTPS]
   - → `otlpCollector` OTLP collector — Relays the engine sandbox's OTLP batches [HTTPS]
   - → `coordination` Coordination backend — Per-turn usage counters and the monthly budget cache [Redis]
   - → `appState` App state — Broker tickets, llm_calls, the model pin, token budget and fenced durable turn or agent-job routing authority [SQL]
