@@ -102,6 +102,20 @@ def test_slack_dm_partial_unique_index(sessions, engine):
         sessions.create_session(user_email="other@x.com", surface=Surface.SLACK_DM, slack_channel_id="C1")
 
 
+def test_get_teams_dm_session_is_the_latest_unarchived_of_the_user(sessions):
+    older = sessions.create_session(user_email="u@x.com", surface=Surface.TEAMS_DM)
+    newer = sessions.create_session(user_email="u@x.com", surface=Surface.TEAMS_DM)
+    sessions.create_session(user_email="other@x.com", surface=Surface.TEAMS_DM)
+    sessions.create_session(user_email="u@x.com", surface=Surface.WEB)
+    found = sessions.get_teams_dm_session("u@x.com")
+    assert found is not None and found.id == newer.id
+    sessions.archive_session(newer.id)
+    again = sessions.get_teams_dm_session("u@x.com")
+    assert again is not None and again.id == older.id
+    sessions.archive_session(older.id)
+    assert sessions.get_teams_dm_session("u@x.com") is None
+
+
 def test_slack_thread_partial_unique_index(sessions):
     sessions.create_session(
         user_email="u@x.com",

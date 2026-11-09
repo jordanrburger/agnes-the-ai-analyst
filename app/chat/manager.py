@@ -914,7 +914,9 @@ _MAX_DELEGATION_DEPTH = 1
 def _default_origin_for_surface(surface, agent_id: str | None = None) -> str | None:
     if surface == Surface.SLACK_THREAD:
         return "slack_routed" if agent_id else "slack_thread"
-    return "slack_dm" if surface == Surface.SLACK_DM else None
+    if surface == Surface.SLACK_DM:
+        return "slack_dm"
+    return "teams_dm" if surface == Surface.TEAMS_DM else None
 
 
 #: Frame types that carry the turn's id to the client (spec 3.2). Only the
@@ -3298,6 +3300,10 @@ class ChatManager:
         # intentional: no await between SELECT and INSERT — Slack uniqueness without DB partial unique index
         if surface == Surface.SLACK_DM and slack_channel_id:
             existing = self._repo.get_slack_dm_session(slack_channel_id)
+            if existing is not None:
+                return existing
+        if surface == Surface.TEAMS_DM:
+            existing = self._repo.get_teams_dm_session(user_email)
             if existing is not None:
                 return existing
         if surface == Surface.SLACK_THREAD and slack_channel_id and slack_thread_ts:
@@ -11792,6 +11798,24 @@ class ChatManager:
         await self._replay_pending_approvals_to(live, sink, include_confirmation=False)
         return sink
 
+    async def _ensure_reply_origin_sink(self, live: LiveSession, reply_origin: dict) -> object | None:
+        from app.chat.reply_origins import build_sink, origin_kind
+
+        if origin_kind(reply_origin) is None:
+            logger.warning("inbound consumer: reply origin of an unknown kind ignored for %s", live.chat_id)
+            return None
+        for entry in live.sinks:
+            existing = getattr(entry.sink, "reply_origin", None)
+            if existing is not None and existing == reply_origin:
+                return None
+        sink = build_sink(reply_origin, chat_id=live.chat_id, owner_email=live.user_email)
+        if sink is None:
+            return None
+        live.sinks.append(SinkEntry(participant_email=live.user_email, sink=sink))
+        logger.info("re-established %s reply sink for %s on forwarded message", reply_origin["kind"], live.chat_id)
+        await self._replay_pending_approvals_to(live, sink, include_confirmation=False)
+        return sink
+
     async def _forward_inbound_message(
         self,
         chat_id: str,
@@ -11801,6 +11825,7 @@ class ChatManager:
         slack_origin: dict | None = None,
         client_msg_id: str | None = None,
         response_format: dict | None = None,
+        reply_origin: dict | None = None,
     ) -> None:
         """Hand a user message to whichever gateway actually owns
         ``chat_id`` (wave-2F task 4) instead of delivering it locally.
@@ -11837,6 +11862,7 @@ class ChatManager:
             sender_email=sender_email,
             slack_origin=slack_origin,
             client_msg_id=client_msg_id,
+            reply_origin=reply_origin,
             **({"response_format": response_format} if response_format is not None else {}),
         )
 
@@ -12099,6 +12125,9 @@ class ChatManager:
                         # LiveSession with sinks=[], and the non-owning
                         # webhook handler never attaches one).
                         rebuilt_slack_sink = await self._ensure_slack_sink(live, slack_origin)
+                    reply_origin = entry.get("reply_origin")
+                    if reply_origin and not slack_origin:
+                        rebuilt_slack_sink = await self._ensure_reply_origin_sink(live, reply_origin)
                     try:
                         # entry["turn_id"] (present since
                         # produce_inbound_user_message started minting it
@@ -12425,6 +12454,7 @@ class ChatManager:
         client_msg_id: str | None = None,
         turn_id: str | None = None,
         response_format: dict | None = None,
+        reply_origin: dict | None = None,
     ) -> None:
         """Deliver ``text`` to ``chat_id``'s runner, forwarding to the owning
         gateway if this process doesn't host the session (wave-2F task 4).
@@ -12570,6 +12600,7 @@ class ChatManager:
                             sender_email=sender_email,
                             slack_origin=slack_origin,
                             client_msg_id=client_msg_id,
+                            reply_origin=reply_origin,
                             **({"response_format": response_format} if response_format is not None else {}),
                         )
                         # The same-process dedup fallback the claim fails
@@ -15224,6 +15255,7 @@ async def produce_inbound_user_message(
     slack_origin: dict | None = None,
     client_msg_id: str | None = None,
     response_format: dict | None = None,
+    reply_origin: dict | None = None,
 ) -> None:
     """Thin-producer forward: enforce limits, persist the user message, emit
     telemetry, and publish to the ``chat-in:{chat_id}`` stream — the
@@ -15351,6 +15383,7 @@ async def produce_inbound_user_message(
             chat_id,
             text,
             slack=slack_origin,
+            reply_origin=reply_origin,
             turn_id=turn_id,
             message_id=message_id,
             **({"client_msg_id": client_msg_id} if client_msg_id is not None else {}),
