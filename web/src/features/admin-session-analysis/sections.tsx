@@ -130,6 +130,16 @@ function scheduleHint(status: Status): string {
     : 'Turn it on in Configure; the schedule starts within about a minute.'
 }
 
+function waitingValue(status: Status): ReactNode {
+  const count = fmtN(status.waiting_count)
+  if (!status.waiting_count || !status.oldest_waiting_at) return count
+  return (
+    <>
+      {count}, the oldest from <Timestamp value={status.oldest_waiting_at} />
+    </>
+  )
+}
+
 export function sessionAnalysisHeader(ctx: PageContext): DetailHeader {
   const { status } = ctx
   return {
@@ -170,6 +180,9 @@ export function sessionAnalysisHeader(ctx: PageContext): DetailHeader {
               'never'
             ),
           },
+          ...(status.waiting_count == null
+            ? []
+            : [{ label: 'Sessions waiting', value: waitingValue(status) }]),
         ]
       : undefined,
     secondaryAction: (
