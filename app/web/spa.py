@@ -1841,8 +1841,6 @@ def asset_tags(manifest: dict[str, Any] | None, dev_server: str | None = None) -
 # registry, and `tests/test_spa_islands.py` holds it to the Vite inputs.
 ISLAND_ENTRIES: Final = frozenset(
     {
-        "src/islands/deck-preview/main.tsx",
-        "src/islands/agent-avatar/main.ts",
         "src/islands/ask-anywhere/main.ts",
         "src/islands/agent-panel/main.tsx",
         "src/islands/space-map/main.tsx",

@@ -275,7 +275,7 @@ export function RailHistory({
   }, [rows])
 
   useEffect(() => {
-    void import('../../islands/agent-avatar/main')
+    void import('../agentAvatars')
   }, [])
 
   useEffect(() => {

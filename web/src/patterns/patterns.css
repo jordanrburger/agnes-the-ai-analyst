@@ -7535,14 +7535,11 @@ button.resource-chip:active {
   border-bottom: 0;
 }
 
-.chat-layout__side [data-agnes-island='deck-preview'] .deck-pane:not(.deck-pane--expanded) {
+.chat-layout__side .deck-host .deck-pane:not(.deck-pane--expanded) {
   border-left: 0;
 }
 
-.chat-layout__side
-  [data-agnes-island='deck-preview']
-  .deck-pane:not(.deck-pane--expanded)
-  .deck-pane__head {
+.chat-layout__side .deck-host .deck-pane:not(.deck-pane--expanded) .deck-pane__head {
   box-sizing: border-box;
   min-height: 56px;
   padding: 0;

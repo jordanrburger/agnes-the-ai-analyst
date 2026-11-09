@@ -3,10 +3,13 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
-import { DeckPreviewIsland } from './DeckPreviewIsland'
-import { SMALL_SCREEN_QUERY } from './DeckPreviewPane'
-import { DECK_LIST, OPEN, SHOWN } from './events'
-import { READY_REFRESH_MS } from './useDeck'
+import type { FileRef } from './sessionFiles'
+import type { SidePane } from './useSidePane'
+import { DeckPane } from './DeckPane'
+import { SMALL_SCREEN_QUERY } from '../../deck-preview/DeckPreviewPane'
+import type { DeckRef } from '../../deck-preview/events'
+import { READY_REFRESH_MS } from '../../deck-preview/useDeck'
+import { useDeckPane, type DeckPane as Pane } from './useDeckPane'
 
 const KEY = 'a'.repeat(64)
 const slide = (n: number) => ({ index: n, width: 1600, height: 900, image_url: `/img/${n}` })
@@ -33,12 +36,17 @@ const rendering = {
 const GONE = Symbol('404')
 const BAD_GATEWAY = Symbol('502')
 
-// Same idiom as the pilot's KnowledgeDigestsPage.test.tsx: a queue of bodies,
-// and every request's path + query recorded.
 let responses: unknown[]
 const calls: string[] = []
-let shell: HTMLElement
-let mount: HTMLElement
+let pane: Pane
+const sidePane: SidePane = {
+  active: 'deck',
+  isOpen: () => true,
+  open: vi.fn(),
+  close: vi.fn(),
+  set: vi.fn(),
+  closeAll: vi.fn(),
+}
 
 beforeEach(() => {
   responses = [ready]
@@ -54,53 +62,63 @@ beforeEach(() => {
       headers: { 'Content-Type': 'application/json' },
     })
   })
-  shell = document.createElement('div')
-  shell.className = 'cloud-chat-shell'
-  mount = document.createElement('div')
-  mount.dataset.agnesIsland = 'deck-preview'
-  mount.hidden = true
-  shell.appendChild(mount)
-  document.body.appendChild(shell)
 })
 afterEach(() => {
   vi.unstubAllGlobals()
-  shell.remove()
 })
 
-function renderIsland() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  // Node's Request rejects relative URLs, hence the absolute base in tests only.
-  const api = createApiClient('', 'http://localhost')
-  return render(
-    <QueryClientProvider client={client}>
-      <DeckPreviewIsland mount={mount} api={api} />
-    </QueryClientProvider>,
-    { container: mount },
-  )
-}
-function open(
-  detail: Record<string, unknown> = { chatId: 'c1', path: 'outputs/q3.pptx', name: 'q3.pptx' },
-) {
-  act(() => {
-    document.dispatchEvent(new CustomEvent(OPEN, { detail }))
-  })
+const Harness = ({ chatId }: { chatId: string }) => {
+  pane = useDeckPane(chatId, sidePane)
+  return <DeckPane api={createApiClient('', 'http://localhost')} pane={pane} />
 }
 
-describe('DeckPreviewIsland', () => {
-  it('stays hidden until opened, then shows slide 1 of 3 and leaves the shell to the page', async () => {
-    renderIsland()
-    expect(mount.hidden).toBe(true)
+function renderPane() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const view = render(
+    <QueryClientProvider client={client}>
+      <Harness chatId="c1" />
+    </QueryClientProvider>,
+  )
+  const switchChat = (chatId: string) =>
+    view.rerender(
+      <QueryClientProvider client={client}>
+        <Harness chatId={chatId} />
+      </QueryClientProvider>,
+    )
+  return { ...view, switchChat }
+}
+
+const Q3: FileRef = { path: 'outputs/q3.pptx', name: 'q3.pptx', size_bytes: 10 }
+
+function open(
+  file: FileRef = Q3,
+  { decks = [], auto = false }: { decks?: DeckRef[]; auto?: boolean } = {},
+) {
+  act(() => pane.open(file, decks, auto))
+}
+
+const stubSmallScreen = () =>
+  vi.stubGlobal('matchMedia', (q: string) => ({
+    matches: q === SMALL_SCREEN_QUERY,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }))
+
+const shown = () => document.querySelector('.deck-pane') !== null
+
+describe('DeckPane', () => {
+  it('stays hidden until opened, then shows slide 1 of 3 in the side pane', async () => {
+    renderPane()
+    expect(shown()).toBe(false)
     open()
     expect(await screen.findByRole('img', { name: 'Slide 1 of 3' })).toBeInTheDocument()
-    expect(mount.hidden).toBe(false)
-    // The grid track is the page's: chat.js opens it on SHOWN (ADR-FE-7 rule 2).
-    expect(shell.classList.contains('has-preview-pane')).toBe(false)
+    expect(sidePane.open).toHaveBeenCalledWith('deck')
     expect(calls[0]).toBe('/api/chat/sessions/c1/files/deck?path=outputs%2Fq3.pptx')
   })
 
   it('polls while rendering, then shows the slides', async () => {
     responses = [rendering, ready]
-    renderIsland()
+    renderPane()
     open()
     expect(await screen.findByText('Rendering slides…')).toBeInTheDocument()
     expect(await screen.findByRole('img', { name: 'Slide 1 of 3' })).toBeInTheDocument()
@@ -109,7 +127,7 @@ describe('DeckPreviewIsland', () => {
 
   it('leaves Shift+arrows alone inside the pane', async () => {
     const user = userEvent.setup()
-    renderIsland()
+    renderPane()
     open()
     await screen.findByRole('img', { name: 'Slide 1 of 3' })
     screen.getByRole('heading', { name: 'q3.pptx' }).focus()
@@ -119,7 +137,7 @@ describe('DeckPreviewIsland', () => {
 
   it('pages with the buttons and the arrow keys', async () => {
     const user = userEvent.setup()
-    renderIsland()
+    renderPane()
     open()
     await screen.findByRole('img', { name: 'Slide 1 of 3' })
     await user.click(screen.getByRole('button', { name: 'Next slide' }))
@@ -131,7 +149,7 @@ describe('DeckPreviewIsland', () => {
 
   it('enlarges to cover the viewport, keeps paging, and steps back on Esc', async () => {
     const user = userEvent.setup()
-    renderIsland()
+    renderPane()
     open()
     await screen.findByRole('img', { name: 'Slide 1 of 3' })
     await user.click(screen.getByRole('button', { name: 'Enlarge deck preview' }))
@@ -143,15 +161,15 @@ describe('DeckPreviewIsland', () => {
     // The first Esc only shrinks the pane; the second one closes it.
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    expect(mount.hidden).toBe(false)
+    expect(shown()).toBe(true)
     expect(screen.getByRole('button', { name: 'Enlarge deck preview' })).toHaveFocus()
     await user.keyboard('{Escape}')
-    expect(mount.hidden).toBe(true)
+    expect(shown()).toBe(false)
   })
 
   it('keeps focus inside the pane enlarged by a click on the slide', async () => {
     const user = userEvent.setup()
-    renderIsland()
+    renderPane()
     open()
     await user.click(await screen.findByRole('img', { name: 'Slide 1 of 3' }))
     const dialog = screen.getByRole('dialog', { name: 'Deck preview' })
@@ -169,7 +187,7 @@ describe('DeckPreviewIsland', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Close enlarged view' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    expect(mount.hidden).toBe(false)
+    expect(shown()).toBe(true)
   })
 
   it('pages with the arrow keys after a click outside the pane, but not while typing', async () => {
@@ -178,7 +196,7 @@ describe('DeckPreviewIsland', () => {
     const outside = document.createElement('p')
     outside.textContent = 'an answer'
     document.body.append(composer, outside)
-    renderIsland()
+    renderPane()
     open()
     await screen.findByRole('img', { name: 'Slide 1 of 3' })
     await user.click(composer)
@@ -193,7 +211,7 @@ describe('DeckPreviewIsland', () => {
 
   it('offers no enlarging while there are no slides to show', async () => {
     responses = [rendering]
-    renderIsland()
+    renderPane()
     open()
     await screen.findByText('Rendering slides…')
     expect(screen.queryByRole('button', { name: 'Enlarge deck preview' })).not.toBeInTheDocument()
@@ -213,7 +231,7 @@ describe('DeckPreviewIsland', () => {
     const onFilePreview = (e: Event) => openFilePreview((e as CustomEvent).detail)
     document.addEventListener('agnes:file-preview-open', onFilePreview)
     const user = userEvent.setup()
-    renderIsland()
+    renderPane()
     open()
     expect(await screen.findByText(/Rendering the slides took too long\./)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Download' })).toHaveAttribute(
@@ -232,23 +250,18 @@ describe('DeckPreviewIsland', () => {
     document.removeEventListener('agnes:file-preview-open', onFilePreview)
   })
 
-  it('closes on another side-panel tenant and on Close', async () => {
+  it('closes on Close and gives the side pane back', async () => {
     const user = userEvent.setup()
-    renderIsland()
-    open()
-    await screen.findByRole('img', { name: 'Slide 1 of 3' })
-    act(() => {
-      document.dispatchEvent(new CustomEvent('chat:side-panel-open', { detail: 'files' }))
-    })
-    await waitFor(() => expect(mount.hidden).toBe(true))
+    renderPane()
     open()
     await user.click(await screen.findByRole('button', { name: 'Close deck preview' }))
-    expect(mount.hidden).toBe(true)
+    expect(shown()).toBe(false)
+    expect(sidePane.close).toHaveBeenCalledWith('deck')
   })
 
   it('offers only Download for a damaged file', async () => {
     responses = [{ ...ready, status: 'failed', slides: [], reason: 'It may be damaged.' }]
-    renderIsland()
+    renderPane()
     open()
     expect(await screen.findByText("Couldn't show the slides")).toBeInTheDocument()
     expect(screen.getAllByRole('link', { name: 'Download' })).toHaveLength(1)
@@ -258,31 +271,30 @@ describe('DeckPreviewIsland', () => {
 
   it('keeps a closed deck closed on its next automatic open, but not another deck', async () => {
     const user = userEvent.setup()
-    renderIsland()
-    open({ chatId: 'c1', path: 'outputs/q3.pptx', name: 'q3.pptx', version: 'v1' })
+    renderPane()
+    open(Q3)
     await user.click(await screen.findByRole('button', { name: 'Close deck preview' }))
-    open({ chatId: 'c1', path: 'outputs/q3.pptx', name: 'q3.pptx', version: 'v1', auto: true })
-    expect(mount.hidden).toBe(true)
-    // A new save of the same deck is new content: it opens.
-    open({ chatId: 'c1', path: 'outputs/q3.pptx', name: 'q3.pptx', version: 'v2', auto: true })
-    await waitFor(() => expect(mount.hidden).toBe(false))
+    open(Q3, { auto: true })
+    expect(shown()).toBe(false)
+    open({ ...Q3, size_bytes: 20 }, { auto: true })
+    await waitFor(() => expect(shown()).toBe(true))
     await user.click(await screen.findByRole('button', { name: 'Close deck preview' }))
-    open({ chatId: 'c1', path: 'outputs/q4.pptx', name: 'q4.pptx', auto: true })
-    await waitFor(() => expect(mount.hidden).toBe(false))
+    open({ path: 'outputs/q4.pptx', name: 'q4.pptx', size_bytes: 10 }, { auto: true })
+    await waitFor(() => expect(shown()).toBe(true))
   })
 
   it('does not open by itself on a small screen', async () => {
-    vi.stubGlobal('matchMedia', (q: string) => ({ matches: q === SMALL_SCREEN_QUERY }))
-    renderIsland()
-    open({ chatId: 'c1', path: 'outputs/q3.pptx', name: 'q3.pptx', auto: true })
-    expect(mount.hidden).toBe(true)
+    stubSmallScreen()
+    renderPane()
+    open(Q3, { auto: true })
+    expect(shown()).toBe(false)
     open()
-    await waitFor(() => expect(mount.hidden).toBe(false))
+    await waitFor(() => expect(shown()).toBe(true))
   })
 
   it('counts against the whole deck and says how many slides are not previewed', async () => {
     responses = [{ ...ready, slide_total: 5, truncated: true }]
-    renderIsland()
+    renderPane()
     open()
     expect(await screen.findByRole('img', { name: 'Slide 1 of 5' })).toBeInTheDocument()
     expect(screen.getByText(/slides 4–5 aren't previewed/)).toBeInTheDocument()
@@ -295,8 +307,8 @@ describe('DeckPreviewIsland', () => {
       { path: 'outputs/q3.pptx', name: 'q3.pptx' },
       { path: 'outputs/q4.pptx', name: 'q4.pptx' },
     ]
-    renderIsland()
-    open({ chatId: 'c1', path: 'outputs/q3.pptx', name: 'q3.pptx', decks })
+    renderPane()
+    open(Q3, { decks })
     await screen.findByRole('img', { name: 'Slide 1 of 3' })
     await user.selectOptions(
       screen.getByRole('combobox', { name: /Deck, 2 in this chat/ }),
@@ -313,8 +325,8 @@ describe('DeckPreviewIsland', () => {
       { path: 'outputs/q3.pptx', name: 'q3.pptx' },
       { path: 'outputs/q4.pptx', name: 'q4.pptx' },
     ]
-    renderIsland()
-    open({ chatId: 'c1', path: 'outputs/q3.pptx', name: 'q3.pptx', decks })
+    renderPane()
+    open(Q3, { decks })
     await user.click(await screen.findByRole('button', { name: 'Enlarge deck preview' }))
     const select = screen.getByRole('combobox', { name: /Deck, 2 in this chat/ })
     await user.selectOptions(select, 'outputs/q4.pptx')
@@ -326,43 +338,25 @@ describe('DeckPreviewIsland', () => {
   it('remembers the version of a deck closed after a switch', async () => {
     const user = userEvent.setup()
     const decks = [
-      { path: 'outputs/q3.pptx', name: 'q3.pptx', version: 'a1' },
-      { path: 'outputs/q4.pptx', name: 'q4.pptx', version: 'b1' },
+      { path: 'outputs/q3.pptx', name: 'q3.pptx', version: 'size:10' },
+      { path: 'outputs/q4.pptx', name: 'q4.pptx', version: 'size:30' },
     ]
-    renderIsland()
-    open({ chatId: 'c1', path: 'outputs/q3.pptx', name: 'q3.pptx', version: 'a1', decks })
+    renderPane()
+    open(Q3, { decks })
     await user.selectOptions(
       await screen.findByRole('combobox', { name: /Deck, 2 in this chat/ }),
       'outputs/q4.pptx',
     )
     await user.click(screen.getByRole('button', { name: 'Close deck preview' }))
-    open({ chatId: 'c1', path: 'outputs/q4.pptx', name: 'q4.pptx', version: 'b1', auto: true })
-    expect(mount.hidden).toBe(true)
-  })
-
-  it('adds a deck the chat gained to the open switcher', async () => {
-    renderIsland()
-    open({ chatId: 'c1', path: 'outputs/q3.pptx', name: 'q3.pptx', decks: [ready] })
-    await screen.findByRole('img', { name: 'Slide 1 of 3' })
-    expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
-    act(() => {
-      document.dispatchEvent(
-        new CustomEvent(DECK_LIST, {
-          detail: {
-            chatId: 'c1',
-            decks: [ready, { path: 'outputs/q4.pptx', name: 'q4.pptx' }],
-          },
-        }),
-      )
-    })
-    expect(screen.getByRole('combobox', { name: /Deck, 2 in this chat/ })).toBeInTheDocument()
+    open({ path: 'outputs/q4.pptx', name: 'q4.pptx', size_bytes: 30 }, { auto: true })
+    expect(shown()).toBe(false)
   })
 
   it('asks the server to retry only on the first fetch after Try again', async () => {
     const failed = { ...ready, status: 'failed', slides: [], can_retry: true }
     responses = [failed, { ...rendering }, { ...rendering }, ready]
     const user = userEvent.setup()
-    renderIsland()
+    renderPane()
     open()
     await user.click(await screen.findByRole('button', { name: 'Try again' }))
     await screen.findByRole('img', { name: 'Slide 1 of 3' })
@@ -374,7 +368,7 @@ describe('DeckPreviewIsland', () => {
     const menu = document.createElement('div')
     menu.setAttribute('role', 'menu')
     document.body.appendChild(menu)
-    renderIsland()
+    renderPane()
     open()
     await screen.findByRole('img', { name: 'Slide 1 of 3' })
     // jsdom has no layout: a menu with a box is an open one.
@@ -403,27 +397,27 @@ describe('DeckPreviewIsland', () => {
     const control = document.createElement('button')
     control.textContent = 'a page control'
     document.body.appendChild(control)
-    renderIsland()
+    renderPane()
     open()
     await screen.findByRole('img', { name: 'Slide 1 of 3' })
     await user.click(screen.getByRole('button', { name: 'Enlarge deck preview' }))
     await user.click(document.body)
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    expect(mount.hidden).toBe(false)
+    expect(shown()).toBe(true)
     control.focus()
     await user.keyboard('{Escape}')
-    expect(mount.hidden).toBe(false)
+    expect(shown()).toBe(true)
     await user.click(document.body)
     await user.keyboard('{Escape}')
-    expect(mount.hidden).toBe(true)
+    expect(shown()).toBe(false)
     control.remove()
   })
 
   it('does not enlarge on a small screen, where the sheet is already full screen', async () => {
-    vi.stubGlobal('matchMedia', (q: string) => ({ matches: q === SMALL_SCREEN_QUERY }))
+    stubSmallScreen()
     const user = userEvent.setup()
-    renderIsland()
+    renderPane()
     open()
     await user.click(await screen.findByRole('img', { name: 'Slide 1 of 3' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -431,59 +425,35 @@ describe('DeckPreviewIsland', () => {
 
   it('offers no download for a deck that is gone', async () => {
     responses = [GONE]
-    renderIsland()
+    renderPane()
     open()
     expect(await screen.findByText('This deck is no longer in the chat')).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Download' })).not.toBeInTheDocument()
   })
 
-  it('tells the page which deck it shows', async () => {
-    const shown: unknown[] = []
-    const onShown = (e: Event) => shown.push((e as CustomEvent).detail)
-    document.addEventListener(SHOWN, onShown)
-    const user = userEvent.setup()
-    renderIsland()
-    open()
-    await user.click(await screen.findByRole('button', { name: 'Close deck preview' }))
-    document.removeEventListener(SHOWN, onShown)
-    expect(shown).toContainEqual({ chatId: 'c1', path: 'outputs/q3.pptx' })
-    expect(shown.at(-1)).toBeNull()
-  })
-
   it('closes when a different chat opens', async () => {
-    renderIsland()
+    const view = renderPane()
     open()
     await screen.findByRole('img', { name: 'Slide 1 of 3' })
-    act(() => {
-      document.dispatchEvent(new CustomEvent('agnes:session-open', { detail: { chatId: 'c2' } }))
-    })
-    await waitFor(() => expect(mount.hidden).toBe(true))
+    view.switchChat('c2')
+    await waitFor(() => expect(shown()).toBe(false))
   })
 
   it('re-reads the file when the same deck is opened again', async () => {
-    renderIsland()
+    renderPane()
     open()
     await screen.findByRole('img', { name: 'Slide 1 of 3' })
-    act(() => {
-      document.dispatchEvent(new CustomEvent('agnes:deck-preview-close'))
-    })
-    await waitFor(() => expect(mount.hidden).toBe(true))
+    act(() => pane.close())
+    await waitFor(() => expect(shown()).toBe(false))
     open()
     await waitFor(() => expect(calls).toHaveLength(2))
     expect(calls[1]).toBe('/api/chat/sessions/c1/files/deck?path=outputs%2Fq3.pptx')
   })
 
-  it('marks itself ready only while its listeners are installed', () => {
-    const view = renderIsland()
-    expect(mount.dataset.ready).toBe('1')
-    view.unmount()
-    expect(mount.dataset.ready).toBeUndefined()
-  })
-
   it('re-fetches a ready deck while open, renewing its slide URLs', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
-      renderIsland()
+      renderPane()
       open()
       await screen.findByRole('img', { name: 'Slide 1 of 3' })
       expect(calls).toHaveLength(1)
@@ -498,7 +468,7 @@ describe('DeckPreviewIsland', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
       responses = [ready, BAD_GATEWAY]
-      renderIsland()
+      renderPane()
       open()
       await screen.findByRole('img', { name: 'Slide 1 of 3' })
       await act(() => vi.advanceTimersByTimeAsync(READY_REFRESH_MS))
@@ -515,7 +485,7 @@ describe('DeckPreviewIsland', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
       responses = [ready, GONE]
-      renderIsland()
+      renderPane()
       open()
       await screen.findByRole('img', { name: 'Slide 1 of 3' })
       await act(() => vi.advanceTimersByTimeAsync(READY_REFRESH_MS))
@@ -530,9 +500,9 @@ describe('DeckPreviewIsland', () => {
     const composer = document.createElement('textarea')
     document.body.appendChild(composer)
     try {
-      renderIsland()
+      renderPane()
       composer.focus()
-      open({ chatId: 'c1', path: 'outputs/q3.pptx', name: 'q3.pptx', auto: true })
+      open(Q3, { auto: true })
       await screen.findByRole('img', { name: 'Slide 1 of 3' })
       expect(composer).toHaveFocus()
     } finally {
@@ -542,7 +512,7 @@ describe('DeckPreviewIsland', () => {
 
   it('re-fetches without the key when a slide image is gone, keeping the place', async () => {
     const user = userEvent.setup()
-    renderIsland()
+    renderPane()
     open()
     await screen.findByRole('img', { name: 'Slide 1 of 3' })
     await user.click(screen.getByRole('button', { name: 'Next slide' }))
@@ -558,13 +528,13 @@ describe('DeckPreviewIsland', () => {
 
   it('starts another file on slide 1 even when its bytes match the open deck', async () => {
     const user = userEvent.setup()
-    renderIsland()
+    renderPane()
     open()
     await screen.findByRole('img', { name: 'Slide 1 of 3' })
     await user.click(screen.getByRole('button', { name: 'Next slide' }))
     expect(screen.getByRole('img', { name: 'Slide 2 of 3' })).toBeInTheDocument()
     // The mock serves the same key for every path: a byte-identical copy.
-    open({ chatId: 'c1', path: 'outputs/copy.pptx', name: 'copy.pptx' })
+    open({ path: 'outputs/copy.pptx', name: 'copy.pptx', size_bytes: 10 })
     await waitFor(() => expect(calls.at(-1)).toContain('copy.pptx'))
     expect(await screen.findByRole('img', { name: 'Slide 1 of 3' })).toBeInTheDocument()
   })

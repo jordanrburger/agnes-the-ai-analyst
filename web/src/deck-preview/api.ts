@@ -1,5 +1,5 @@
-import type { createApiClient } from '../../api/client'
-import type { components } from '../../api/schema'
+import type { createApiClient } from '../api/client'
+import type { components } from '../api/schema'
 
 export type DeckPreview = components['schemas']['DeckPreviewResponse']
 /** Injected, as the pilot page does, so tests can give it an absolute base URL. */

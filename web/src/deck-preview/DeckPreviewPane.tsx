@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { DeckGoneError, type DeckPreview } from './api'
 import { FILE_PREVIEW, filesUrl, type DeckRef, type DeckTarget } from './events'
-import { pluralize } from '../../patterns/pluralize'
+import { pluralize } from '../patterns/pluralize'
 
 /** Below this width the pane is already a full-screen sheet (chat.css). */
 export const SMALL_SCREEN_QUERY = '(max-width: 768px)'

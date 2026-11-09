@@ -11,7 +11,7 @@ const domTestsInTs = [
   'src/artifact-review-helper.test.ts',
   'src/features/notifications/railBadges.test.ts',
   'src/features/wallet/overview/spend.test.ts',
-  'src/islands/agent-avatar/main.test.ts',
+  'src/chrome/agentAvatars.test.ts',
   'src/features/library/library.test.ts',
   'src/patterns/savedViews.test.ts',
   'src/patterns/askHandoff.test.ts',
@@ -36,8 +36,6 @@ export default defineConfig({
       input: {
         main: 'src/main.tsx',
         // Widget islands (ADR-FE-7) — each also listed in app/web/spa.py::ISLAND_ENTRIES.
-        'deck-preview': 'src/islands/deck-preview/main.tsx',
-        'agent-avatar': 'src/islands/agent-avatar/main.ts',
         'ask-anywhere': 'src/islands/ask-anywhere/main.ts',
         'agent-panel': 'src/islands/agent-panel/main.tsx',
         'space-map': 'src/islands/space-map/main.tsx',

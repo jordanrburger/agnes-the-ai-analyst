@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from 'react'
-import { dismissalKey, type DeckRef, type DeckTarget } from '../../islands/deck-preview/events'
-import { smallScreen } from '../../islands/deck-preview/DeckPreviewPane'
+import { dismissalKey, type DeckRef, type DeckTarget } from '../../deck-preview/events'
+import { smallScreen } from '../../deck-preview/DeckPreviewPane'
 import type { SidePane } from './useSidePane'
 import { saveStamp, type FileRef } from './sessionFiles'
 
