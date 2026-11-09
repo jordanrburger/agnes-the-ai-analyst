@@ -549,6 +549,18 @@ def install_statement_bounds(engine: sa.Engine) -> None:
         sa.event.listen(engine, "before_cursor_execute", _apply_statement_bound)
 
 
+def _pin_session_time_zone(dbapi_connection, connection_record) -> None:
+    with dbapi_connection.cursor() as cursor:
+        cursor.execute("SET TIME ZONE 'UTC'")
+    dbapi_connection.commit()
+
+
+def create_pg_engine(url: str | sa.URL, **kwargs: Any) -> sa.Engine:
+    engine = sa.create_engine(url, **kwargs)
+    sa.event.listen(engine, "connect", _pin_session_time_zone)
+    return engine
+
+
 def get_engine() -> sa.Engine:
     """Return the process-wide Engine, creating it on first call.
 
@@ -566,7 +578,7 @@ def get_engine() -> sa.Engine:
         if _engine is None:
             url = _resolve_url()
             pool_size, max_overflow, pool_timeout = _resolve_pool_settings()
-            _engine = sa.create_engine(
+            _engine = create_pg_engine(
                 url,
                 future=True,
                 poolclass=LoopReservedQueuePool,
@@ -1666,7 +1678,7 @@ def semantic_model_apply_lease(slug: str) -> Iterator[None]:
                 f"no lease connection is free for semantic model '{slug}'; too many applies are running"
             )
         try:
-            lease_engine = sa.create_engine(
+            lease_engine = create_pg_engine(
                 get_engine().url,
                 poolclass=sa.pool.NullPool,
                 connect_args={"connect_timeout": max(int(_remaining_seconds(deadline)), 1)},
