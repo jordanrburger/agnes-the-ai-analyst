@@ -1316,6 +1316,12 @@ def get_agent_first_prompts_enabled() -> bool:
     return bool(switch_value("agent_first_prompts"))
 
 
+def get_compact_agent_panel_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("compact_agent_panel"))
+
+
 def get_simple_agents_list_enabled() -> bool:
     from app.switches import switch_value
 
@@ -4509,12 +4515,15 @@ SESSION_ANALYSIS_TAXONOMY_INT_BOUNDS: dict[str, tuple[int, int]] = {
     "max_new_categories_per_run": (0, 100),
     "max_new_themes_per_run": (0, 50),
     "induction_max_topics": (20, 5_000),
+    "max_name_fit_checks_per_run": (0, 100),
+    "name_fit_recheck_days": (1, 365),
 }
 
 SESSION_ANALYSIS_TAXONOMY_FLOAT_BOUNDS: dict[str, tuple[float, float]] = {
     "match_threshold": (0.5, 1.0),
     "rename_check_below": (0.5, 1.0),
     "naming_backfill_threshold": (0.0, 1.0),
+    "name_fit_below": (0.0, 1.0),
 }
 
 
@@ -4542,6 +4551,9 @@ def get_session_analysis_taxonomy_config() -> NamingPolicy:
         max_new_themes_per_run=_int("max_new_themes_per_run", defaults.max_new_themes_per_run),
         induction_max_topics=_int("induction_max_topics", defaults.induction_max_topics),
         naming_backfill_threshold=_float("naming_backfill_threshold", defaults.naming_backfill_threshold),
+        max_name_fit_checks_per_run=_int("max_name_fit_checks_per_run", defaults.max_name_fit_checks_per_run),
+        name_fit_below=_float("name_fit_below", defaults.name_fit_below),
+        name_fit_recheck_days=_int("name_fit_recheck_days", defaults.name_fit_recheck_days),
     )
 
 

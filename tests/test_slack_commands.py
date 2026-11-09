@@ -45,6 +45,7 @@ def test_send_ephemeral_posts_to_response_url(monkeypatch):
     asyncio.run(snd.send_ephemeral("https://hooks.slack/r/1", "hi", blocks=None))
     assert posted["url"] == "https://hooks.slack/r/1"
     assert posted["json"]["response_type"] == "ephemeral"
+    assert posted["json"]["replace_original"] is False
     assert posted["json"]["text"] == "hi"
     assert "blocks" not in posted["json"]
 

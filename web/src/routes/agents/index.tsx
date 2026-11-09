@@ -44,6 +44,10 @@ import { useRailAgentCount } from '../../features/agents-list/useRailAgentCount'
 import { AgentPanel } from '../../features/agent-conversation/AgentPanel'
 import type { PanelConversation, PanelFileAction } from '../../features/agent-conversation/model'
 import { useAgentPanel } from '../../features/agent-conversation/useAgentPanel'
+import { compactPanelApi } from '../../features/agent-panel-compact/api'
+import { CompactAgentPanel } from '../../features/agent-panel-compact/CompactAgentPanel'
+import { refreshAbout } from '../../features/agent-panel-compact/useSettingsSave'
+import { COMPACT_DOCK_QUERY } from '../../features/agent-panel-compact/model'
 import { AgentsList } from '../../features/agents-list/AgentsList'
 import { SimpleAgentsList } from '../../features/agents-list/SimpleAgentsList'
 import { NewAgentDialog } from '../../features/agents-list/NewAgentDialog'
@@ -51,6 +55,7 @@ import {
   finishedRunActivity,
   latestActivity,
   mainUnread,
+  panelSessionFor,
   rowState,
   simpleListOrder,
 } from '../../features/agents-list/activity'
@@ -378,9 +383,9 @@ function AgentsRoute() {
     [index.data, pendingAcks, schedulesByAgent],
   )
   const rows = useMemo(() => orderAgents(agents ?? [], ordering, brand), [agents, ordering, brand])
-  const { activity, byAgent, conversations, markRead, markUnread } = useAgentActivity(
+  const { activity, mainSessions, byAgent, conversations, markRead, markUnread } = useAgentActivity(
     api,
-    simpleList,
+    simpleList || (bootstrap.switches?.compact_agent_panel ?? false),
   )
   const agnesHere = simpleList && conversations === true
   const agnesPending = simpleList && conversations === undefined
@@ -813,12 +818,18 @@ function AgentsRoute() {
   }
 
   const inlineOutput = bootstrap.switches?.inline_agent_output ?? false
-  const agentPanel = useAgentPanel(!inlineOutput)
+  const compactPanel = bootstrap.switches?.compact_agent_panel ?? false
+  const agentPanel = useAgentPanel(
+    compactPanel || !inlineOutput,
+    compactPanel ? COMPACT_DOCK_QUERY : undefined,
+  )
+  const panelApi = useMemo(() => compactPanelApi(api), [api])
   const [reported, setReported] = useState<{ agentId: string; sessionId: string | null } | null>(
     null,
   )
-  const panelSession =
-    openAgent && reported?.agentId === openAgent.id ? reported.sessionId : (search.session ?? null)
+  const panelSession = openAgent
+    ? panelSessionFor(openAgent.id, reported, search.session, mainSessions)
+    : (search.session ?? null)
   const [shownConversation, setShownConversation] = useState<
     (PanelConversation & { agentId: string }) | null
   >(null)
@@ -847,7 +858,7 @@ function AgentsRoute() {
   }
   const openRunDetails = (runId: string, inChat = false) => {
     if (!openAgent) return
-    const panelRuns = !inlineOutput || isRecipient(openAgent)
+    const panelRuns = compactPanel || !inlineOutput || isRecipient(openAgent)
     if (!inChat && !panelRuns) {
       toast(
         "This run isn't in the chat. Its report is under History on the agent's schedules.",
@@ -855,7 +866,7 @@ function AgentsRoute() {
       )
       return
     }
-    if (inChat && (!panelRuns || (runReadingOn() && !isRecipient(openAgent)))) {
+    if (inChat && !compactPanel && (!panelRuns || (runReadingOn() && !isRecipient(openAgent)))) {
       setDetail(null)
       setShownRun((current) => ({ id: runId, n: current?.n ?? 0 }))
       setSearch({ run: runId })
@@ -1430,6 +1441,7 @@ function AgentsRoute() {
         onSchedulesChanged={() => {
           void queryClient.invalidateQueries({ queryKey: SCHEDULES_KEY })
           void queryClient.invalidateQueries({ queryKey: QUERY_KEY })
+          void refreshAbout(queryClient, openAgent.id)
         }}
       />
     )
@@ -1460,7 +1472,24 @@ function AgentsRoute() {
     !templatesView &&
     agentStatus(openAgent).key !== 'paused'
   const panel = (placement: 'docked' | 'overlay') =>
-    openAgent && paintGate ? (
+    openAgent && paintGate && compactPanel ? (
+      <CompactAgentPanel
+        key={openAgent.id}
+        agent={openAgent}
+        brand={brand}
+        schedules={schedulesByAgent.get(openAgent.id) ?? []}
+        client={client}
+        panelApi={panelApi}
+        handoffs={handoffs}
+        sessionId={panelSession}
+        conversation={panelConversation}
+        open={agentPanel.open}
+        placement={placement}
+        onClose={() => agentPanel.set(false)}
+        detailRunId={detail?.agentId === openAgent.id ? detail.runId : null}
+        onDetailRun={(id) => setDetail(id ? { agentId: openAgent.id, runId: id } : null)}
+      />
+    ) : openAgent && paintGate ? (
       <AgentPanel
         key={openAgent.id}
         agent={openAgent}
@@ -1501,7 +1530,13 @@ function AgentsRoute() {
 
   const dockedPanel =
     conversationOpen && agentPanel.docked ? (
-      <div className="agents-pane__aside">{panel('docked')}</div>
+      <div
+        className={
+          compactPanel ? 'agents-pane__aside agents-pane__aside--compact' : 'agents-pane__aside'
+        }
+      >
+        {panel('docked')}
+      </div>
     ) : undefined
 
   return (
@@ -1513,7 +1548,7 @@ function AgentsRoute() {
         </div>
       ) : (
         <SplitView
-          resizableAside={agentsNext}
+          resizableAside={agentsNext && !compactPanel}
           listWidth={simpleList ? 'narrow' : undefined}
           list={list}
           pane={

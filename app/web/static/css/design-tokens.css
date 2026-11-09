@@ -44,8 +44,8 @@
 
     /* Brand surface — green/navy palette. Opted into via the
        `.home-mock` / `.advanced-mock` scopes. */
-    --ds-primary: #2ea877;          /* brand-dark green */
-    --ds-primary-dark: #1f8a5e;     /* hover/active */
+    --ds-primary: #15724c;
+    --ds-primary-dark: #0f5e3e;
     --ds-primary-light: #e6f9f0;    /* mint tint */
     --ds-primary-tint: color-mix(in srgb, var(--ds-primary) 10%, transparent);
     /* Label colour ON --ds-primary. White for every theme shipped here, which
@@ -87,9 +87,7 @@
     --ds-code-tag: #7ee787;       /* tag/selector name, quote */
     --ds-code-bullet: #f2cc60;    /* list bullets in md blocks */
     --ds-code-addition-ink: #7ee787;
-    --ds-code-addition-bg: rgba(46, 160, 67, 0.15);
     --ds-code-deletion-ink: #ffa198;
-    --ds-code-deletion-bg: rgba(248, 81, 73, 0.15);
 
     /* Light surface — page background, card surface, dim variant
        for inset panels. */
@@ -151,9 +149,6 @@
     --ds-hero-cta-bg: var(--ds-brand-accent);
     --ds-hero-cta-fg: var(--ds-hero-bg);
     --ds-hero-cta-bg-hover: var(--ds-primary);
-    /* On hover the bg darkens to --ds-primary; switch text to white
-       so contrast stays high (dark navy on medium-dark green ≈ 5.6:1,
-       white on --ds-primary ≈ 8.5:1). */
     --ds-hero-cta-fg-hover: #ffffff;
 
     /* Typography — system stack so weight + letterforms render
@@ -290,7 +285,6 @@
     --ds-state-selected-line: var(--ds-primary);
     --ds-focus-halo: 0 0 0 3px color-mix(in srgb, var(--ds-primary) 25%, transparent);
     --ds-disabled-opacity: 0.5;
-    --ds-provisional-opacity: 0.72;
 
     --hover: var(--ds-state-hover);
     --hover-foreground: currentColor;
@@ -410,7 +404,6 @@
 
     --ds-motion-fast: .16s;
     --ds-motion-med: .24s;
-    --ds-motion-slow: .32s;
     --ds-ease-standard: cubic-bezier(.2, .7, .2, 1);
     --ds-ease-enter: cubic-bezier(.22, .9, .22, 1);
 
@@ -1070,9 +1063,6 @@
     --ds-fs-title-1: 28px;
     --ds-fs-display: 36px;
     --ds-fs-hero: 48px;
-    --ds-fw-regular: 400;
-    --ds-fw-medium: 500;
-    --ds-fw-semibold: 600;
 }
 
 :root {
@@ -1082,10 +1072,6 @@
     --ds-ai-blue: #2f6bff;
     --ds-ai-violet: #8a5cff;
     --ds-ai-gradient: linear-gradient(95deg, #2f6bff 0%, #6a5cff 55%, #a35cff 100%);
-    --ds-aurora:
-        radial-gradient(60% 80% at 78% 18%, rgba(138, 92, 255, 0.16) 0%, transparent 62%),
-        radial-gradient(55% 70% at 18% 0%, rgba(47, 107, 255, 0.14) 0%, transparent 60%),
-        radial-gradient(40% 50% at 55% 100%, rgba(97, 228, 255, 0.10) 0%, transparent 70%);
     --ds-glow: 0 18px 48px -12px rgba(80, 92, 255, 0.35);
 }
 
@@ -1093,9 +1079,5 @@
     --ds-ai-blue: #5b8cff;
     --ds-ai-violet: #a07bff;
     --ds-ai-gradient: linear-gradient(95deg, #6f9bff 0%, #8a7bff 55%, #b98aff 100%);
-    --ds-aurora:
-        radial-gradient(60% 80% at 78% 18%, rgba(138, 92, 255, 0.22) 0%, transparent 62%),
-        radial-gradient(55% 70% at 18% 0%, rgba(47, 107, 255, 0.20) 0%, transparent 60%),
-        radial-gradient(40% 50% at 55% 100%, rgba(97, 228, 255, 0.08) 0%, transparent 70%);
     --ds-glow: 0 18px 56px -12px rgba(91, 140, 255, 0.45);
 }

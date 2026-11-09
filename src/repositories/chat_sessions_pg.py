@@ -542,6 +542,22 @@ class ChatSessionPgRepository:
             )
         return _row_to_session(row) if row else None
 
+    def get_teams_dm_session(self, user_email: str) -> Optional[ChatSession]:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM chat_sessions "
+                        "WHERE surface = 'teams_dm' AND user_email = :email AND archived = FALSE "
+                        "ORDER BY started_at DESC, id DESC LIMIT 1"
+                    ),
+                    {"email": user_email},
+                )
+                .mappings()
+                .first()
+            )
+        return _row_to_session(row) if row else None
+
     def get_slack_thread_session(
         self, slack_channel_id: str, slack_thread_ts: str, user_email: Optional[str] = None
     ) -> Optional[ChatSession]:

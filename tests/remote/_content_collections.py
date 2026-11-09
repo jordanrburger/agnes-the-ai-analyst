@@ -22,6 +22,7 @@ from tests.remote._seed import Seeder, SeedError
 UPLOAD_LIMIT_BYTES = 100 * 1024 * 1024
 NEAR_LIMIT_FRACTION = 0.96
 NEAR_LIMIT_FORMATS = ("txt", "pdf", "png", "csv")
+NEAR_LIMIT_ACCEPT_ONLY_FORMATS = frozenset({"txt", "pdf"})
 VOLUME_PROFILES: dict[str, dict] = {
     VOLUME_STANDARD: {"bulk_documents": 50, "bulk_zip": 30, "sample_size": "s"},
     VOLUME_HEAVY: {"bulk_documents": 300, "bulk_zip": 300, "sample_size": "m"},

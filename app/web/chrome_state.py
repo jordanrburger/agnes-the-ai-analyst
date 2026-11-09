@@ -6,7 +6,7 @@ import jinja2
 from fastapi import Request
 
 from app.auth.access import is_user_admin
-from app.web.admin_nav import ADMIN_NAV_RIGHT_FLAGS, attention_counts, attention_hints, holder_entries
+from app.web.admin_nav import ADMIN_NAV_RIGHT_FLAGS, attention_counts, attention_hints, holder_entries, visible_sections
 from app.web.nav_availability import (
     agent_conversations_nav_enabled,
     agent_topics_nav_enabled,
@@ -52,6 +52,12 @@ def admin_nav_holder_entries(ctx) -> list[dict]:
         return []
     rights = admin_nav_rights(user)
     return holder_entries(lambda flag: rights.get(flag, False))
+
+
+@jinja2.pass_context
+def admin_nav_visible_sections(ctx) -> list[dict]:
+    rights = admin_nav_rights(admin_nav_user(ctx))
+    return visible_sections(lambda flag: rights[flag] if flag in rights else bool(ctx.get(flag)))
 
 
 @jinja2.pass_context

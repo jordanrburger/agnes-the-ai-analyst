@@ -1134,6 +1134,15 @@ FIELDS: dict[str, _Field] = {
         "help": "On by default. Turn off to send aggregates only, without the recent LLM calls, sessions, "
         "audit errors, signals, proposals, memory items and checks.",
     },
+    "ops_export.include_product_events": {
+        "label": "Include product events",
+        "area": "integrations",
+        "group": "Ops export",
+        "tier": "advanced",
+        "help": "Off by default. Turn on to send the queued product events to the table agnes_event while "
+        "product events are on and have no receiver endpoint. A person appears only as a hashed id, and "
+        "product_events.include_person removes even that.",
+    },
     "artifacts.download_mode": {
         "label": "Raw download delivery",
         "area": "server",
@@ -1586,6 +1595,27 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "When a Conversation Topic's conversations have moved this far from where it was named, the next run asks whether the name still fits. 0.5 to 1.0.",
+    },
+    "session_analysis.taxonomy.max_name_fit_checks_per_run": {
+        "label": "Conversation Topic name checks per run",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Most Conversation Topics one naming run checks because their name no longer matches their conversations; one AI call each. 0 to 100.",
+    },
+    "session_analysis.taxonomy.name_fit_below": {
+        "label": "When a Conversation Topic's name needs checking",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "A Conversation Topic is checked when fewer than this share of its conversations' labels and summaries share a word with its name. 0 to 1.",
+    },
+    "session_analysis.taxonomy.name_fit_recheck_days": {
+        "label": "Days between Conversation Topic name checks",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Days before a Conversation Topic that was named or checked is checked again. 1 to 365.",
     },
     "session_analysis.taxonomy.max_naming_calls_per_run": {
         "label": "Naming calls per run",
@@ -2453,7 +2483,6 @@ FIELDS: dict[str, _Field] = {
         "unit": "characters",
         "help": "Most characters of table rows read in one call, so wide rows are cut sooner.",
     },
-
     "extraction.facts.run_timeout_s": {
         "label": "Fact pass time limit",
         "area": "server",
@@ -3181,14 +3210,6 @@ FIELDS: dict[str, _Field] = {
         "control": "seg",
         "option_labels": {"rail": ["Left side", ""], "topbar": ["Top bar", ""]},
         "essential": 43,
-    },
-    "instance.client_navigation": {
-        "label": "Menu drawn by the app",
-        "area": "look",
-        "group": "Navigation & home",
-        "tier": "advanced",
-        "help": "The new pages draw the main menu themselves, so it stays in place when you move "
-        "between pages. On by default. Turn it off to have the server draw the menu, as it did before.",
     },
     "instance.named_browse_destinations": {
         "label": "Named sections instead of Library",
@@ -4010,6 +4031,16 @@ FIELDS: dict[str, _Field] = {
         "help": "While an agent works, chat shows one progress line that replaces itself, and finished steps "
         "collapse into one summary line. The Agents page side panel opens closed and has no Runs tab; run history "
         "stays on the agent's schedules and in admin. Off by default.",
+        "control": "toggle",
+    },
+    "features.compact_agent_panel": {
+        "label": "Compact agent panel",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Beside an agent's chat on the Agents page, a narrow panel of small cards you can collapse or hide: "
+        "about the agent, what it works with, activity, work in progress, outputs, schedule and spending. About "
+        "fields save as you leave them, with Undo. Off by default.",
         "control": "toggle",
     },
     "features.simple_agents_list": {
@@ -5224,6 +5255,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets admins merge duplicate Nodes from a reviewed list, undo a merge, and separate evidence fused onto one Node.",
         "control": "toggle",
     },
+    "features.session_topic_name_fit_check": {
+        "label": "Recheck Conversation Topic names against their conversations",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "After each refit, Conversation Topics whose name no longer matches their conversations are asked whether the name still fits, and renamed when it does not. Pinned names never change.",
+        "control": "toggle",
+    },
     "features.personal_memory_capture": {
         "label": "Propose notes from what people say about themselves",
         "area": "chat",
@@ -5303,7 +5342,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Microsoft Teams",
         "tier": "advanced",
         "help": "Shows the Microsoft Teams card, where you store the bot's app password and copy its messaging "
-        "endpoint. The bot answers only with a link for linking a Teams account; it does not chat yet.",
+        "endpoint. People chat with the bot in a 1:1 Teams chat once they have linked their Teams account.",
     },
     "teams.app_id": {
         "label": "Teams app ID",
@@ -5839,6 +5878,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Lets people keep a private git copy of their Scout vault in Agnes that only they can fetch and push. "
         "Admins see sizes and can erase one, never read it. Off by default. Needs the Postgres app-state backend.",
+    },
+    "features.agent_git_github_app": {
+        "label": "GitHub App as an agent's git identity",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "An agent can push to GitHub as a GitHub App instead of with a stored token: its owner saves the "
+        "App's private key, and Agnes asks GitHub for a short-lived token for each push. Off by default.",
+        "control": "toggle",
     },
     "features.scout_runtime": {
         "label": "Scout Runs in the sandbox",

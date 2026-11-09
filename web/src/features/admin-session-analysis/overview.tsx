@@ -27,7 +27,18 @@ import {
   type ThemeRow,
   type ToolUsageRow,
 } from './api'
-import { fmtMoney, fmtN, fmtTokens, humanize, pct } from './format'
+import { formatNumber } from '../../patterns/numberFormat'
+import {
+  MIN_RATE_COUNT,
+  fmtMoney,
+  fmtN,
+  fmtTokens,
+  humanize,
+  pct,
+  rateCounts,
+  rateText,
+  rateValue,
+} from './format'
 
 export function headlineTiles(summary: Summary): KpiTile[] {
   const failed = summary.total - summary.succeeded
@@ -68,9 +79,12 @@ export function TrendTiles({ summary }: { summary: Summary }) {
   const data = summary.by_day.map((day) => ({
     label: formatAbsolute(day.day, { dateOnly: true }),
     total: day.total,
-    rate: pct(day.succeeded, day.total),
+    ...(day.total >= MIN_RATE_COUNT ? { rate: pct(day.succeeded, day.total) } : {}),
   }))
   const last = summary.by_day[summary.by_day.length - 1]!
+  const lastDay = formatAbsolute(last.day, { dateOnly: true })
+  const total = summary.by_day.reduce((sum, day) => sum + day.total, 0)
+  const succeeded = summary.by_day.reduce((sum, day) => sum + day.succeeded, 0)
   return (
     <KpiTiles
       label="Daily trends"
@@ -78,14 +92,14 @@ export function TrendTiles({ summary }: { summary: Summary }) {
       tiles={[
         {
           label: 'Conversations analyzed / day',
-          value: fmtN(last.total),
-          footnote: 'latest day',
+          value: formatNumber(total / summary.days, { digits: 1, fixed: true }),
+          footnote: `average over ${fmtN(summary.days)} days · ${lastDay}: ${fmtN(last.total)}`,
           spark: { data, xKey: 'label', dataKey: 'total', name: 'Conversations' },
         },
         {
-          label: 'Success rate / day',
-          value: `${pct(last.succeeded, last.total)}%`,
-          footnote: 'latest day',
+          label: 'Success rate',
+          value: rateValue(succeeded, total),
+          footnote: `${rateCounts(succeeded, total)} over ${fmtN(summary.days)} days · ${lastDay}: ${rateText(last.succeeded, last.total)}`,
           spark: { data, xKey: 'label', dataKey: 'rate', name: 'Success rate' },
         },
       ]}
@@ -130,12 +144,16 @@ function sortCategories(rows: CategoryRow[], ordering: CategoryOrdering): Catego
   return rows.slice().sort(by[ordering])
 }
 
-export function SuccessCell({ rate }: { rate: number }) {
-  if (rate >= 40) return <>{`${rate}%`}</>
+export function SuccessCell({ succeeded, total }: { succeeded: number; total: number }) {
+  const rate = pct(succeeded, total)
+  if (total < MIN_RATE_COUNT || rate >= 40) return <>{rateText(succeeded, total)}</>
   return (
-    <Badge variant="pill" color="orange-inverse">
-      {`${rate}%`}
-    </Badge>
+    <>
+      <Badge variant="pill" color="orange-inverse">
+        {`${rate}%`}
+      </Badge>
+      {` · ${rateCounts(succeeded, total)}`}
+    </>
   )
 }
 
@@ -143,7 +161,11 @@ const CATEGORY_COLUMNS: Column<CategoryRow>[] = [
   { id: 'category', header: 'Category', cell: categoryName },
   { id: 'theme', header: 'Theme', cell: (row) => (row.category_id ? themeName(row) : '—') },
   { id: 'total', header: 'Conversations', cell: (row) => fmtN(row.total) },
-  { id: 'rate', header: 'Success', cell: (row) => <SuccessCell rate={rateOf(row)} /> },
+  {
+    id: 'rate',
+    header: 'Success',
+    cell: (row) => <SuccessCell succeeded={row.succeeded} total={row.total} />,
+  },
   { id: 'tokens', header: 'Tokens', cell: (row) => fmtTokens(row.tokens) },
   { id: 'cost', header: 'Cost', cell: (row) => fmtMoney(row.cost) },
   {
@@ -207,7 +229,11 @@ export function ThemesTable({
         { id: 'theme', header: 'Theme', cell: themeName },
         { id: 'total', header: 'Conversations', cell: (row) => fmtN(row.total) },
         { id: 'share', header: 'Share', cell: (row) => `${pct(row.total, total)}%` },
-        { id: 'rate', header: 'Success', cell: (row) => <SuccessCell rate={rateOf(row)} /> },
+        {
+          id: 'rate',
+          header: 'Success',
+          cell: (row) => <SuccessCell succeeded={row.succeeded} total={row.total} />,
+        },
       ]}
       rows={rows}
       rowKey={(row) => row.theme_id ?? UNPLACED}
@@ -353,7 +379,11 @@ export function SentimentTable({ rows }: { rows: SentimentRow[] }) {
 const SOURCE_COLUMNS: Column<SourceRow>[] = [
   { id: 'source', header: 'Corpus', cell: (row) => humanize(row.source) },
   { id: 'total', header: 'Total', cell: (row) => fmtN(row.total) },
-  { id: 'rate', header: 'Success', cell: (row) => `${pct(row.succeeded, row.total)}%` },
+  {
+    id: 'rate',
+    header: 'Success',
+    cell: (row) => <SuccessCell succeeded={row.succeeded} total={row.total} />,
+  },
 ]
 
 export function SourceTable({ rows }: { rows: SourceRow[] }) {

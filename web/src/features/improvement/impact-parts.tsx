@@ -56,7 +56,7 @@ export function levelSearchText(row: LevelImpact): string {
 
 export function levelEmpty(impact: Impact | undefined): string {
   return impact?.comparison.basis === 'same_topics'
-    ? 'No conversation that used an item has a Conversation Topic yet.'
+    ? 'No conversation an item reached has a Conversation Topic yet.'
     : 'Topics appear here once topic clustering is on.'
 }
 
@@ -85,12 +85,12 @@ function basisNote(impact: Impact): string {
   const { comparison } = impact
   const lead =
     comparison.basis === 'same_topics'
-      ? 'Compared with conversations in the same Conversation Topics that used no item'
-      : 'No topic grouping is available, so this compares with all conversations that used no item'
+      ? 'Compared with conversations in the same Conversation Topics that no item reached'
+      : 'No topic grouping is available, so this compares with all conversations no item reached'
   const outcome = comparison.unattributed_conversations
     ? `${comparison.unattributed_conversations} conversations, ${percent(comparison.unattributed_success_rate)} succeeded`
     : 'no conversations'
-  return `${lead}: ${outcome}. ${corpusSentence(impact)}`
+  return `${lead}: ${outcome}. Not a measure of effect: who a memory item reaches isn't random, so these groups can differ in other ways, and an item reaching a conversation doesn't mean it was used. ${corpusSentence(impact)}`
 }
 
 export function ImpactBasisNote({
@@ -147,7 +147,7 @@ export function impactFacts(impact: Impact, days: number): StripFact[] {
       hint: `Distinct corporate memory items given to at least one conversation in the last ${days} days.`,
     },
     {
-      label: 'Conversations that used an item',
+      label: 'Conversations an item reached',
       hint: attributedHint(impact),
       value: impact.conversations_attributed
         ? `${impact.conversations_attributed} (${percent(impact.attributed_success_rate)} succeeded)`

@@ -94,6 +94,9 @@ may read:
   merge only after you've checked that the document really is about that organisation; until then the merge
   is refused. The sweep never merges these itself.
 
+A merge can take a document's organisation into a list row, but never merges a list row away, because each
+row stays its own Organisation. If two rows are the same organisation, correct the list.
+
 **Who sees them.** Someone sees the list's organisations only if they may read the list table, and then
 they see all of them. Someone who may read a memory item that mentions an organisation, but not the list,
 sees that it mentions one, without its name. While the table carries an access policy, nobody sees any of

@@ -241,6 +241,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="session_topic_name_fit_check",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-11-09",
+        config_keys=("features", "session_topic_name_fit_check"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "After each refit, Conversation Topics whose name no longer matches their conversations are asked "
+            "whether the name still fits, and renamed when it does not. At most "
+            "session_analysis.taxonomy.max_name_fit_checks_per_run LLM calls per refit; pinned names never change. "
+            "Off: only Topics whose centroid moved are rechecked."
+        ),
+    ),
+    Switch(
         name="inline_agent_output",
         purpose="rollout",
         issue=6766,
@@ -276,6 +295,25 @@ SWITCHES: tuple[Switch, ...] = (
             "An agent you have not talked to yet opens with its greeting (or one line on what it does) and "
             "suggested first prompts from the data it reaches, instead of an empty page. Off: the empty page. "
             "Read on every page load."
+        ),
+    ),
+    Switch(
+        name="compact_agent_panel",
+        purpose="rollout",
+        issue=6793,
+        introduced="2026-11-07",
+        config_keys=("features", "compact_agent_panel"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The agent's side panel on the Agents page becomes a narrow column of small cards you can collapse, "
+            "each shown only once it has something in it: about the agent, what it works with, its activity, work "
+            "in progress, outputs, schedule and spending. About fields save as you leave them, with Undo. "
+            "Off: the wider tabbed panel. Read on every page load."
         ),
     ),
     Switch(
@@ -901,7 +939,8 @@ SWITCHES: tuple[Switch, ...] = (
             "Glass-bot avatars for named agents: a body colour and shape that identify the agent, "
             "picked so an owner's agents are easy to tell apart. Owners can change the look or ask Agnes to choose "
             "again. Off: agents keep the single-colour avatar they have today and the avatar "
-            "routes answer 404. Choices are stored only on a Postgres-backed instance; on DuckDB "
+            "routes answer 404. Needs agent profiles on: while they are off, agents keep the single-colour "
+            "avatar. Choices are stored only on a Postgres-backed instance; on DuckDB "
             "the keyword look is computed on the fly and an owner's override is unavailable."
         ),
     ),
@@ -1384,7 +1423,7 @@ SWITCHES: tuple[Switch, ...] = (
             "The /chat route stamps the value on the page, so a flip reaches "
             "every chat opened after the save without a restart; a tab that is "
             "already open keeps the painter it loaded with until it reloads. "
-            "The gate is web/gates/chat-stream.spec.ts."
+            "Its test is web/src/features/chat/AnswerMarkdown.test.tsx."
         ),
     ),
     Switch(
@@ -2615,9 +2654,10 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Microsoft Teams bot (being built): the Teams card in the integrations settings, where an admin "
+            "Microsoft Teams bot: the Teams card in the integrations settings, where an admin "
             "stores the bot's app password and copies its messaging endpoint, and the Teams app ID, tenant ID "
-            "and app type settings, and the messaging endpoint, which sends a person who has not linked their Teams account a one-time link. The bot does not chat yet. Off: the Teams endpoints answer 404 "
+            "and app type settings, and the messaging endpoint. A person who has not linked their Teams account gets a "
+            "one-time link; a linked person chats with Agnes in a 1:1 Teams chat. Off: the Teams endpoints answer 404 "
             "and the Teams card is hidden. Read on every request."
         ),
     ),
@@ -3776,7 +3816,8 @@ SWITCHES: tuple[Switch, ...] = (
             "Product events: Agnes records what people and agents do (which action, when, from which "
             "client, how long it took, whether it worked; never a prompt, message, title, comment, query "
             "or file name) in a table on the instance and sends it in batches to the receiver set under "
-            "`product_events.endpoint`. People appear only as hashed ids, and `product_events.include_person` "
+            "`product_events.endpoint`, or, while none is set and `ops_export_product_events` is on, to the "
+            "ops export's table `agnes_event`. People appear only as hashed ids, and `product_events.include_person` "
             "removes even those from what is sent. Off: nothing is recorded and nothing leaves the instance; "
             "events already queued stay until the retention window ends. Postgres only; on the DuckDB "
             "app-state backend the switch has no effect."
@@ -3820,6 +3861,27 @@ SWITCHES: tuple[Switch, ...] = (
             "provisioning call may turn it on once, and an explicit off, or clearing the token, is never "
             "overwritten. Postgres only; on the DuckDB app-state backend the switch has no effect. Independent "
             "of `maintainer_ops`."
+        ),
+    ),
+    Switch(
+        name="ops_export_product_events",
+        purpose="rollout",
+        issue=6948,
+        introduced="2026-11-09",
+        config_keys=("ops_export", "include_product_events"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Product events through the ops export: while this and `product_events` are on and "
+            "`product_events.endpoint` is empty, each ops export run uploads the queued product events to the "
+            "Storage table `agnes_event` and marks them sent only after the upload succeeded. A person appears "
+            "only as a hashed id and the e-mail domain, and `product_events.include_person` removes even those. "
+            "Off by default; the operator's provisioning call may turn it on once, and an explicit off is never "
+            "overwritten. Postgres only; on the DuckDB app-state backend the switch has no effect."
         ),
     ),
     Switch(
@@ -4057,6 +4119,8 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Published Space reader: authored or generated homepages, cards, compact or list layout, "
             "optional breadcrumb navigation, HTML Pages, atomic curation and caller-filtered index reads. Requires artifact_knowledge_spaces. "
+            "It also lets an Editor read the stored HTML of any artifact (`agnes artifact read --html`, MCP "
+            '`artifact_read(representation="html")`); off, that read answers 404. '
             "Off preserves existing authored reading and stored content. Read on every request."
         ),
     ),
@@ -4819,26 +4883,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="spa_client_navigation",
-        purpose="rollout",
-        issue=3132,
-        introduced="2026-10-22",
-        default_on_since="2026-11-04",
-        config_keys=("instance", "client_navigation"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Client-side navigation for the React pages: the app rail and the admin navigation "
-            "are drawn by the React app instead of the server, from the page bootstrap. On by default after "
-            "soaking on internal instances with the per-archetype client-navigation smoke green. Off: every "
-            "page renders the server rail exactly as before. Read on every request."
-        ),
-    ),
-    Switch(
         name="graph_merge_tools",
         purpose="rollout",
         issue=6288,
@@ -4855,6 +4899,27 @@ SWITCHES: tuple[Switch, ...] = (
             "list past merges, undo one, and separate evidence that extraction fused onto one Node. A merge keeps "
             "every relationship and its evidence, and a reader still sees only what their collections allow. Off: "
             "the routes answer 404; past merges stay recorded. Postgres only."
+        ),
+    ),
+    Switch(
+        name="agent_git_github_app",
+        purpose="rollout",
+        issue=2762,
+        introduced="2026-11-03",
+        config_keys=("features", "agent_git_github_app"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "An agent's git credential can be a GitHub App instead of a token: the owner stores the App's "
+            "private key with its App ID and installation ID, and the git broker mints a one-hour installation "
+            "token per request, limited to the one repository and to `contents: write`. Commits the agent pushes "
+            "are attributed to the App, and no long-lived token is stored. Off: storing such a credential answers "
+            "409, the broker refuses a stored one with `git_github_app_disabled`, and token credentials work as "
+            "before. Postgres only."
         ),
     ),
     Switch(

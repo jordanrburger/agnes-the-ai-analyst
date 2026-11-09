@@ -2684,6 +2684,9 @@ def credential_list(
         repos = (r.get("config") or {}).get("allowed_repos")
         if repos:
             line += f"  repos: {', '.join(repos)}"
+        app = (r.get("config") or {}).get("github_app")
+        if app:
+            line += f"  github app {app.get('app_id')} (installation {app.get('installation_id')})"
         line += f"  updated {r.get('updated_at')}"
         typer.echo(line)
 
@@ -2701,11 +2704,28 @@ def credential_set(
         "--value",
         help="Credential value. Omit to read it from stdin or a hidden prompt (keeps it out of shell history).",
     ),
+    github_app_id: str | None = typer.Option(
+        None, "--github-app-id", help="GitHub App ID or client ID: the git credential is that App, not a token"
+    ),
+    github_app_installation_id: int | None = typer.Option(
+        None, "--github-app-installation-id", help="Installation ID of the GitHub App on the repository owner"
+    ),
+    private_key_file: Path | None = typer.Option(
+        None,
+        "--private-key-file",
+        exists=True,
+        dir_okay=False,
+        readable=True,
+        help="PEM private key of the GitHub App (with --github-app-id)",
+    ),
 ):
     """Store or rotate a credential the agent uses instead of yours.
 
     MCP source: the agent's passthrough calls to that source forward this
     credential. Git host: used by the git broker, limited to --allow-repo.
+    With --github-app-id, --github-app-installation-id and --private-key-file
+    the git credential is a GitHub App: the broker mints a short-lived token
+    for each request and pushes are attributed to the App.
 
     Needs an interactive (web) sign-in; the server refuses personal access tokens.
     """
@@ -2717,6 +2737,23 @@ def credential_set(
     if kind == "mcp_source" and repos:
         typer.echo("--allow-repo applies to --git-host credentials only.", err=True)
         raise typer.Exit(2)
+    app_options = (github_app_id, github_app_installation_id, private_key_file)
+    github_app = any(o is not None for o in app_options)
+    if github_app:
+        if kind != "git":
+            typer.echo("--github-app-* and --private-key-file apply to --git-host credentials only.", err=True)
+            raise typer.Exit(2)
+        if any(o is None for o in app_options):
+            typer.echo(
+                "A GitHub App credential needs --github-app-id, --github-app-installation-id and --private-key-file.",
+                err=True,
+            )
+            raise typer.Exit(2)
+        if value is not None:
+            typer.echo("--value and --private-key-file are exclusive.", err=True)
+            raise typer.Exit(2)
+        assert private_key_file is not None
+        value = read_user_text(private_key_file)
     if value is None:
         value = _read_secret_value()
     if not value:
@@ -2726,6 +2763,8 @@ def credential_set(
     body: dict = {"value": value}
     if kind == "git":
         body["config"] = {"allowed_repos": repos}
+        if github_app:
+            body["config"]["github_app"] = {"app_id": github_app_id, "installation_id": github_app_installation_id}
     resp = api_put(f"/api/v1/agents/{row['id']}/credentials/{kind}/{ref}", json=body)
     if resp.status_code not in (200, 204):
         _fail(resp)

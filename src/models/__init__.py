@@ -95,6 +95,7 @@ from src.models.chat_channels import (
     ChatChannelTurn,
 )
 from src.models.chat_broker_tickets import ChatBrokerTicket
+from src.models.chat_turn_outputs import ChatTurnOutput
 from src.models.chat_turns import ChatOwner, ChatTurn
 from src.models.chat_upload_conversions import ChatUploadConversion
 from src.models.chat_uploads import ChatUpload
@@ -471,6 +472,7 @@ __all__ = [
     "ChatChannelThread",
     "ChatChannelToolCall",
     "ChatChannelTurn",
+    "ChatTurnOutput",
     "ChatUpload",
     "ChatUploadConversion",
     "Claim",

@@ -316,6 +316,7 @@ export const useChatSession = ({
   const ownLine = useRef<string | null>(null)
   const mounted = useRef(true)
   const historyRequest = useRef(0)
+  const opening = useRef<string | null>(null)
   const deferred = useRef(new Set<ReturnType<typeof setTimeout>>())
 
   const defer = useCallback((id: string, run: () => void, delay: number) => {
@@ -523,6 +524,7 @@ export const useChatSession = ({
 
   const reconcile = useCallback(
     async (id: string): Promise<boolean> => {
+      if (opening.current === id) return true
       try {
         const page = await readHistory(id)
         if (!page) return true
@@ -1072,9 +1074,11 @@ export const useChatSession = ({
       setLoading(false)
       setRevalidating(true)
     } else setLoading(true)
+    opening.current = chatId
     readHistory(chatId).then(
       (page) => {
         if (cancelled || !page) return
+        opening.current = null
         applyHistory(chatId, page)
         setLoading(false)
         setRevalidating(false)
@@ -1084,11 +1088,14 @@ export const useChatSession = ({
         void stream.open(chatId)
       },
       (error: unknown) => {
-        if (!cancelled) historyFailure(chatId, error)
+        if (cancelled) return
+        opening.current = null
+        historyFailure(chatId, error)
       },
     )
     return () => {
       cancelled = true
+      if (opening.current === chatId) opening.current = null
     }
   }, [
     chatId,

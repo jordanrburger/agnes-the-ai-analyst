@@ -539,6 +539,17 @@ def test_final_a_known_test_that_xfails_on_the_candidate_and_passes_on_the_basel
     assert final.counts["known"] == 0
 
 
+def test_final_an_intermittent_known_issue_is_neither_a_regression_nor_now_passing(tmp_path):
+    known = "test_smoke.py::test_a:\n  issue: TEAG-1\n  note: one\n  match: one\n  intermittent: true\n"
+    xfailed = [_case("test_smoke", "test_a", XFAIL), _case("test_smoke", "test_b")]
+    final = _final_of(_stages(tmp_path, candidate={"api": xfailed, "ui": UI_PASS}, known=known))
+    assert final.verdict == "GREEN"
+    assert not final.of("regression")
+    assert final.counts["known"] == 1
+    passing = _final_of(_stages(tmp_path / "passing", known=known))
+    assert passing.counts["known_now_passing"] == 0
+
+
 def test_final_a_failed_upgrade_is_red(tmp_path):
     upgrade = {"ok": False, "checks": [{"name": "grants", "ok": False, "detail": "a grant was lost"}]}
     final = _final_of(_stages(tmp_path, upgrade=upgrade))

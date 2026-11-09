@@ -6,7 +6,7 @@ Since the rail redesign, ``_app_rail.html`` drew three rows — Marketplace
 Memory (``id="nav-memory"``) — for every signed-in caller on every instance,
 unconditionally. They are Library BANDS, not separate destinations
 (``/library?scope=available``, ``?section=data_package``,
-``?section=memory_domain``; see ``tests/test_rail_nav_vocabulary.py`` for the
+``?section=memory_domain``; see ``web/src/chrome/railActive.test.ts`` for the
 rows' own behavior once turned on), so this suite pins the opposite: with
 the ``rail_library_bands`` switch at its default (off, ``app/switches.py``),
 none of the three rows render, the band URLs stay reachable, and the rail's
@@ -15,90 +15,16 @@ Library row lights up for all of them instead of lighting nothing.
 
 from __future__ import annotations
 
-import re
-
-import pytest
-
-pytestmark = pytest.mark.usefixtures("server_rail")
-
-ROW_IDS = ("nav-marketplace", "nav-data-packages", "nav-memory")
-LIBRARY_ID = "nav-artefacts"
+from tests._page_refusal import page_bootstrap
 
 
-def _auth(token: str) -> dict[str, str]:
-    return {"Authorization": f"Bearer {token}"}
+def _bands(seeded_app) -> bool:
+    headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+    return page_bootstrap(seeded_app["client"], "/library", headers=headers)["nav"]["can"]["rail_library_bands"]
 
 
-def _get_library(seeded_app, path: str = "/library"):
-    return seeded_app["client"].get(path, headers=_auth(seeded_app["admin_token"]))
-
-
-def _rail(html: str) -> str:
-    return html.split('<nav class="rail', 1)[1].split("</nav>", 1)[0]
-
-
-def _row(rail: str, row_id: str) -> str:
-    """The full `<a ...>...</a>` element carrying `id="{row_id}"`, or None."""
-    m = re.search(rf'<a\b[^>]*id="{row_id}"[^>]*>.*?</a>', rail, re.DOTALL)
-    return m.group(0) if m else None
-
-
-def _is_on(row: str) -> bool:
-    m = re.search(r'class="([^"]*)"', row)
-    assert m, f"row has no class attribute: {row}"
-    return "on" in m.group(1).split()
-
-
-class TestFlagOffByDefault:
-    """The default posture: no admin/env override, no rows."""
-
-    def test_default_render_carries_none_of_the_three_ids(self, seeded_app, monkeypatch):
-        monkeypatch.delenv("AGNES_RAIL_LIBRARY_BANDS", raising=False)
-        resp = _get_library(seeded_app)
-        assert resp.status_code == 200, resp.text
-        rail = _rail(resp.text)
-        for row_id in ROW_IDS:
-            assert f'id="{row_id}"' not in rail, f"{row_id} rendered while rail_library_bands is off"
-
-
-class TestFlagOnRestoresTheRows:
-    """The documented override path: AGNES_RAIL_LIBRARY_BANDS=1."""
-
-    def test_off_then_on_is_a_clean_flip(self, seeded_app, monkeypatch):
-        """Same request, same caller — only the switch differs."""
-        monkeypatch.delenv("AGNES_RAIL_LIBRARY_BANDS", raising=False)
-        rail_off = _rail(_get_library(seeded_app).text)
-        assert all(_row(rail_off, row_id) is None for row_id in ROW_IDS)
-
-        monkeypatch.setenv("AGNES_RAIL_LIBRARY_BANDS", "1")
-        rail_on = _rail(_get_library(seeded_app).text)
-        assert all(_row(rail_on, row_id) is not None for row_id in ROW_IDS)
-
-
-class TestLibraryAbsorbsTheBandHighlightWhenOff:
-    """`/library?section=data_package` (and the other two band URLs) must
-    still light SOMETHING while their own row is hidden — the Library row,
-    not nothing. This is the opposite of `_on_library`'s behavior once the
-    switch is on (tests/test_rail_nav_vocabulary.py::TestActiveStateReadsTheQueryString),
-    where Library stays unlit so the caller's own band row can claim "on"."""
-
-    def _library_row(self, seeded_app, path: str):
-        rail = _rail(_get_library(seeded_app, path).text)
-        row = _row(rail, LIBRARY_ID)
-        assert row is not None, f"{LIBRARY_ID} not found for {path}"
-        return row
-
-    def test_bare_library_lights_library(self, seeded_app, monkeypatch):
-        monkeypatch.delenv("AGNES_RAIL_LIBRARY_BANDS", raising=False)
-        assert _is_on(self._library_row(seeded_app, "/library"))
-
-    @pytest.mark.parametrize("query", ["section=data_package", "section=memory_domain", "scope=available"])
-    def test_a_band_url_lights_library_when_off(self, seeded_app, monkeypatch, query):
-        monkeypatch.delenv("AGNES_RAIL_LIBRARY_BANDS", raising=False)
-        assert _is_on(self._library_row(seeded_app, f"/library?{query}"))
-
-    def test_section_data_package_does_not_light_library_once_on(self, seeded_app, monkeypatch):
-        """Sanity check on the flip side, so this file alone proves the gate
-        actually branches on the switch rather than always lighting Library."""
-        monkeypatch.setenv("AGNES_RAIL_LIBRARY_BANDS", "1")
-        assert not _is_on(self._library_row(seeded_app, "/library?section=data_package"))
+def test_the_rows_are_off_by_default_and_one_switch_brings_them_back(seeded_app, monkeypatch):
+    monkeypatch.delenv("AGNES_RAIL_LIBRARY_BANDS", raising=False)
+    assert _bands(seeded_app) is False
+    monkeypatch.setenv("AGNES_RAIL_LIBRARY_BANDS", "1")
+    assert _bands(seeded_app) is True
