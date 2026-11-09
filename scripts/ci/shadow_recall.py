@@ -220,21 +220,34 @@ def coverage_one(job: tuple[str, str, str, str]) -> dict[str, Any]:
         stage = "commit_unresolvable"
         repo = coverage_select.Repo(REPO, base_sha, head_sha)
         stage = "selector_failed"
-        selection = coverage_select.Selector(repo, loaded).run()
-        nodes: list[str] = []
-        if selection.full:
-            selected = sorted(repo.test_files_under(""))
-            share = 1.0
-            scope = "full"
-        else:
-            selected = sorted(selection.files)
-            nodes = sorted(selection.tests)
-            total = sum(durations.values())
-            share = coverage_select.estimate_seconds(selection, durations) / total if total else 0.0
-            scope = "coverage" if loaded is not None else "rules"
+        result = selection_output(repo, coverage_select.Selector(repo, loaded).run(), loaded, durations)
+        pr_lane = selection_output(repo, coverage_select.Selector(repo, loaded, True).run(), loaded, durations)
     except COVERAGE_ERRORS as error:
         return {"run_id": run_id, "error": f"{stage} ({type(error).__name__})"}
-    return {"run_id": run_id, "scope": scope, "selected": selected, "nodes": nodes, "share": share}
+    return {"run_id": run_id, **result, "pr_lane": pr_lane}
+
+
+def selection_output(
+    repo: coverage_select.Repo, selection: Any, loaded: dict | None, durations: dict[str, float]
+) -> dict[str, Any]:
+    if selection.full:
+        return {"scope": "full", "selected": sorted(repo.test_files_under("")), "nodes": [], "share": 1.0}
+    total = sum(durations.values())
+    return {
+        "scope": "coverage" if loaded is not None else "rules",
+        "selected": sorted(selection.files),
+        "nodes": sorted(selection.tests),
+        "share": coverage_select.estimate_seconds(selection, durations) / total if total else 0.0,
+    }
+
+
+def coverage_row(found: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "scope": found["scope"],
+        "share": found["share"],
+        "selected_set": set(found["selected"]),
+        "selected_nodes": set(found["nodes"]),
+    }
 
 
 def has_commit(sha: str) -> bool:
@@ -342,6 +355,7 @@ def side_by_side(replayed: list[dict[str, Any]], shown: int) -> dict[str, Any]:
     failed = [row for row in attempted if "error" in row["coverage"]]
     evaluated = [row for row in attempted if "error" not in row["coverage"]]
     swapped = [{**row, **row["coverage"]} for row in evaluated]
+    pr_lane = [{**row, **row["coverage"].get("pr_lane", row["coverage"])} for row in evaluated]
     reasons: dict[str, int] = defaultdict(int)
     for row in failed:
         reasons[row["coverage"]["error"]] += 1
@@ -361,6 +375,11 @@ def side_by_side(replayed: list[dict[str, Any]], shown: int) -> dict[str, Any]:
             for event in sorted({row["event"] for row in swapped})
         },
         "misses": misses(swapped, shown),
+        "pr_lane": {
+            "missed_run_ids": missed_run_ids(pr_lane),
+            "overall": summarize(pr_lane),
+            "misses": misses(pr_lane, shown),
+        },
     }
 
 
@@ -516,12 +535,7 @@ def build_report(
         if found is not None and "error" in found:
             coverage = {"error": found["error"]}
         elif found is not None:
-            coverage = {
-                "scope": found["scope"],
-                "share": found["share"],
-                "selected_set": set(found["selected"]),
-                "selected_nodes": set(found["nodes"]),
-            }
+            coverage = {**coverage_row(found), "pr_lane": coverage_row(found["pr_lane"])}
         replayed.append(
             {
                 **output,

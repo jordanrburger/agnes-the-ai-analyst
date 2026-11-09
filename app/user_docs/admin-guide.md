@@ -1182,10 +1182,14 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
 - [Session analysis](/admin/session-analysis): what people use {{ brand }}
   for and how it went. **Run now** starts a paid run, so it asks first and gives
   an estimate of the analysis cost. The page header shows how many sessions are waiting
-  to be analyzed. Conversations are grouped into Conversation Themes and
+  to be analyzed. Beside the success rate, **model opinion only** says how many
+  verdicts rest on the model's reading alone, with no feedback, outcome or
+  recorded error behind them. Conversations are grouped into Conversation Themes and
   Conversation Categories that {{ brand }} discovers from your own
   conversations, shown as **Themes** and **Categories** on the page; select a
-  Category to read its conversations. Conversations that are not in a
+  Category to read its conversations. The Categories table shows what each one
+  costs in tokens, money and tool errors. Select a row under **Why conversations
+  failed** or **Sentiment** to read those conversations. Conversations that are not in a
   Category yet are counted as **Unplaced**. Until the first grouping has been
   placed in Categories, the page shows **No Conversation Categories yet** with
   the reason (for example that **Group conversations into topics** is off under
@@ -1204,6 +1208,13 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   file is analysed from the file alone. This stops new analysis only and erases
   nothing: to remove a session's analysis, mark it private or purge it. Turned back
   on, sessions that waited are analysed.
+  A conversation's panel shows **How the run ended**, from its latest agent
+  run. **unknown** means the run recorded no reason, which is common and not a
+  problem by itself. Turn on **Use how a run ended in the verdict** under Session
+  analysis in [Instance settings](/admin/server-config) to count a run recorded
+  as stopped, for example by a time or budget limit, as a technical failure
+  whatever the model concluded. It costs no AI call and applies to conversations
+  analysed from then on; a thumbs up or down still decides first.
   `agnes admin session-analysis status` shows whether analysis is on, its
   model and schedule, and how many sessions are waiting, with how long the oldest
   has waited. A session waits once it has had no new event for 30 minutes. If

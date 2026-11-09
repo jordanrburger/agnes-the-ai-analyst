@@ -509,7 +509,7 @@ verdict. `estimated_satisfaction` is no longer asked for since prompt versions
 
 ## Reconciliation: how `task_succeeded` is decided
 
-The LLM's own verdict is not the last word. Six ordered rules run in
+The LLM's own verdict is not the last word. Seven ordered rules run in
 `src/session_analysis/reconcile.py::reconcile`; the **first** one that
 matches wins, and the winning rule name is stored on the row
 (`success_signal_source`) so a surprising verdict is always traceable back
@@ -546,7 +546,14 @@ to the rule that produced it rather than being a black box:
    (`last_run_status == "error"` or a non-empty `error_types`, sourced from
    the `llm_calls` ledger — not inferred from the transcript's tone). A hard
    override: Agnes's error signal is a fact, not a heuristic guess.
-4. **`abrupt_termination`** — the conversation ended after a tool call with no
+4. **`run_end`** — with the `session_analysis_run_end` switch on, the
+   conversation's latest agent run ended in a way the platform recorded as a
+   stop: `timed_out`, `budget_exhausted`, `max_turns`, `context_exhausted`,
+   `error`, `interrupted` or `output_truncated`. `unknown`, which many runs on
+   the kai engine report even when they finish well, is not evidence and
+   leaves the verdict to the rules below. Stored rows keep their verdict until
+   the conversation is extracted again.
+5. **`abrupt_termination`** — the conversation ended after a tool call with no
    assistant reply after it. On the analyst corpus that is a last message of
    role `tool`, because a session can genuinely end mid-tool-call. The chat
    corpus has no `role="tool"` (a tool result rides inside a user-role content
@@ -557,12 +564,12 @@ to the rule that produced it rather than being a black box:
    closing text. Those keep the model's verdict. A run that died mid-flight with an incomplete stream
    is caught by Rule 3 first, as a recorded `error_types` entry (see
    `app/worker/kinds_session_facets.py::record_from_conversation`).
-5. **`long_engaged`** — 15+ turns, the model's own confidence at least 0.5,
+6. **`long_engaged`** — 15+ turns, the model's own confidence at least 0.5,
    sentiment not `"frustrated"`, and the model didn't explicitly say "no".
    People do not stay engaged for 15 turns in a conversation that is going
    nowhere, so a long, calm conversation reads as a success even when the
    model declines to commit to one.
-6. **`llm_verdict`** — falls through to the model's own `task_succeeded`
+7. **`llm_verdict`** — falls through to the model's own `task_succeeded`
    field. A **missing** verdict (the model omitted the field, or the
    response failed to parse) is treated as failure, never as success by
    default.
@@ -671,6 +678,17 @@ conversation is, so neither enters `(conversation_end, prompt_version)`.
 Rows extracted before `0320` carry NULL until the conversation is
 re-extracted. `GET /api/admin/session-analysis/facets?agent_id=<id>` narrows
 the list to one agent.
+
+### How the run ended
+
+Each chat row of `GET /api/admin/session-analysis/facets` carries `run_end`, read
+when requested from the conversation's latest agent run, and the conversation
+panel shows it as **How the run ended**: end reason, run status, trigger,
+compactions, the model's stop reason, cause, error code and provider status. It
+is a read-only fact behind Transcript access, needs no switch, and covers rows
+extracted long ago as long as the run row exists. The kai engine mostly records
+`unknown`, even for runs that finish well, so read `unknown` as "not recorded"
+rather than as a problem; the compaction count and stop reason say more there.
 
 ## Content policy: full transcripts reach the LLM
 
