@@ -55,6 +55,16 @@ def _process_table() -> list[tuple[int, int, int, str]]:
     return table
 
 
+def kill_own_group_leftovers() -> None:
+    me = os.getpid()
+    for pid, _ppid, pgrp, _name in _process_table():
+        if pgrp == me and pid != me:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+
+
 def _members(leader: int) -> set[int]:
     table = _process_table()
     children: dict[int, list[int]] = {}

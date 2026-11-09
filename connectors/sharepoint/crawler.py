@@ -4154,6 +4154,7 @@ def _convert_worker_main(conn: Connection, memory_limit_bytes: int = 0, max_outp
         return max(0, _peak_rss_bytes() - start_peak)
 
     while True:
+        process_tree.kill_own_group_leftovers()
         try:
             task = conn.recv()
         except (EOFError, OSError):
