@@ -5,7 +5,8 @@
   new extract, so it is no longer replayed into the next run's database. A
   `kbc-export-*` or `kbc-slice-*` scratch directory created by this release is
   removed at the start of the next sync as soon as the process that owned it
-  is gone, instead of only once it is an hour old; one whose owner lock cannot
+  is gone, instead of only once it is older than `AGNES_SCRATCH_MAX_AGE_SEC`
+  (one hour by default); one whose owner lock cannot
   be checked is kept and logged. Directories without an owner lock (DuckDB
   spill directories, and those left by an older release) are still removed
-  only once they are an hour old.
+  only once they are older than that threshold.
