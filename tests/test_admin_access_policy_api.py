@@ -2935,3 +2935,61 @@ class TestPolicyPreviewNativeBigQuery:
         assert by_group["Ops"]["rows_visible"] is None
         assert by_group["Ops"]["error"].startswith("policy_preview_failed:")
         assert "oops" not in by_group["Ops"]["error"]
+
+
+@pytest.fixture
+def remote_bq_with_mappings(seeded_app, monkeypatch):
+    from src.repositories import table_registry_repo
+    from tests.helpers.bigquery_mode import set_bigquery_connection_mode
+
+    monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "1")
+    monkeypatch.setattr("connectors.bigquery.access.bigquery_data_project", lambda: "test-data-prj")
+    set_bigquery_connection_mode("service")
+    set_bigquery_connection_mode("passthrough", connection_id="bq-people", default=False)
+    registry = table_registry_repo()
+    for table_id, source_type, query_mode, connection_id in (
+        ("orders_bq", "bigquery", "remote", None),
+        ("map_remote", "bigquery", "remote", None),
+        ("map_local", "keboola", "local", None),
+        ("map_materialized", "bigquery", "materialized", None),
+        ("map_passthrough", "bigquery", "remote", "bq-people"),
+    ):
+        registry.register(
+            id=table_id,
+            name=table_id,
+            source_type=source_type,
+            bucket="fin",
+            source_table=table_id,
+            query_mode=query_mode,
+            connection_id=connection_id,
+        )
+        if table_id.startswith("map_"):
+            registry.set_policy_mapping(table_id, True)
+    return seeded_app
+
+
+@pytest.mark.parametrize(
+    ("mapping", "status", "says"),
+    [
+        ("map_remote", 200, None),
+        ("map_local", 422, "is a keboola table"),
+        ("map_materialized", 422, "query_mode='materialized'"),
+        ("map_passthrough", 422, "passthrough mode while this table reads in service mode"),
+    ],
+)
+def test_a_remote_bigquery_policy_refuses_a_mapping_table_bigquery_cannot_read(
+    remote_bq_with_mappings, mapping, status, says
+):
+    resp = remote_bq_with_mappings["client"].put(
+        "/api/admin/registry/orders_bq",
+        json={
+            "access_policy_sql": f"SELECT * FROM orders_bq WHERE id IN (SELECT id FROM {mapping} WHERE email = $user_email)",
+            "access_policy_note": "mapping",
+        },
+        headers=_auth(remote_bq_with_mappings["admin_token"]),
+    )
+
+    assert resp.status_code == status, resp.text
+    if says:
+        assert "policy_mapping_unreadable" in resp.text
+        assert says in resp.text

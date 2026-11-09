@@ -44,9 +44,9 @@ from connectors.bigquery.access import (
 )
 from connectors.bigquery.labels import job_labels_for
 from connectors.internal.access import (
-    InternalQueryBusy,
     SHARED_USAGE_TABLE_IDS,
     InternalAccessError,
+    InternalQueryBusy,
     execute_internal_query,
     find_internal_refs,
     is_aggregate_table,
@@ -5635,25 +5635,17 @@ def _bq_policied_execution_sql(
     touches a policied `query_mode='remote'` table (§7.1-§7.3).
 
     Ordering (§7.3): the policy substitution runs FIRST -- via `rewrite_sql`
-    (Task 6) with its `resolve` callable bound to
-    `policied_relation(..., dialect='bigquery')`, so the policied table's
-    node is replaced by its policy body already transpiled to BigQuery
-    dialect (§7.2) -- and the existing bare-name -> physical-path pass
+    (Task 6) -- and the existing bare-name -> physical-path pass
     (`_rewrite_bq_table_refs_to_native`, the same one the non-policied
-    push-down uses) runs SECOND, over the whole substituted result. That
-    second pass is what resolves the spliced-in policy body's own
-    `FROM <name>` (still a bare registry name after transpile) to its
-    physical ``\\`project.dataset.table\\``` path -- along with any OTHER
-    bare BQ table name elsewhere in the query. Reversing the order would
+    push-down uses) runs SECOND, over the whole substituted result.
+    Reversing the order would
     leave the AST substitution nothing to match (a prior bare-name pass
     would have already turned the caller's own reference into an opaque
     backtick path sqlglot no longer recognises as the same table, §7.3).
 
     `name_lookups` is the SAME bare-name -> (dataset, table, project)
     mapping the non-policied push-down already computed from the
-    caller's original SQL (`_bq_guardrail_inputs`) -- it covers every
-    registered BQ name in the query, policied or not, so it is reused
-    as-is rather than recomputed.
+    caller's original SQL (`_bq_guardrail_inputs`).
 
     Returns `(bq_sql, params, policied_table_ids)` -- `params` are the
     RAW identity values (§6.2), not yet BigQuery `QueryParameter` objects;
@@ -5666,11 +5658,45 @@ def _bq_policied_execution_sql(
     spliced_sql, params, policied_table_ids = rewrite_sql(
         _rewrite_bq_paths_to_native(sql, data_project),
         principal,
-        resolve=functools.partial(policied_relation, dialect="bigquery"),
+        resolve=functools.partial(_bq_policied_relation, data_project=data_project),
         dialect="bigquery",
     )
     bq_sql = _rewrite_bq_table_refs_to_native(spliced_sql, name_lookups, data_project)
     return bq_sql, params, policied_table_ids
+
+
+def _bq_policied_relation(table_id: str, principal, *, data_project: str):
+    relation = policied_relation(table_id, principal, dialect="bigquery")
+    if not relation.policied:
+        return relation
+    return dataclasses.replace(
+        relation, relation_sql=_bq_policy_body_to_native(relation.relation_sql, relation.table_id, data_project)
+    )
+
+
+def _bq_policy_body_to_native(body_sql: str, table_id: str, data_project: str) -> str:
+    named = _table_reference_names(body_sql.lower())
+    if named is None:
+        logger.warning("bigquery policy of %s: the transpiled body names no table Agnes can read", table_id)
+        raise PolicyError(table_id)
+    rows: dict[str, list[dict]] = {}
+    for row in table_registry_repo().list_by_source("bigquery"):
+        name = str(row.get("name") or "").lower()
+        if name in named and (row.get("query_mode") or "") == "remote":
+            rows.setdefault(name, []).append(row)
+    lookups = []
+    for name in sorted(named):
+        matches = rows.get(name, [])
+        dataset, table, project = _bq_row_target(matches[0]) if len(matches) == 1 else ("", "", None)
+        if not (dataset and table):
+            logger.warning(
+                "bigquery policy of %s names %r, which is not exactly one registered remote BigQuery table",
+                table_id,
+                name,
+            )
+            raise PolicyError(table_id)
+        lookups.append((str(matches[0]["name"]), dataset, table, project))
+    return _rewrite_bq_table_refs_to_native(body_sql, lookups, data_project)
 
 
 def _execute_policied_remote_bq(

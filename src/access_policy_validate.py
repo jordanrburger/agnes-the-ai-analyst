@@ -29,6 +29,8 @@ has already accepted the SQL's shape.
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable, Mapping
+from typing import Any
 
 import sqlglot
 from sqlglot import exp
@@ -219,6 +221,7 @@ def validate_policy_sql(
     mapping_table_names: set[str],
     for_remote: bool,
     view_name: str | None = None,
+    unreadable_mapping_tables: Mapping[str, str] | None = None,
 ) -> None:
     """Validate an admin-authored access-policy SQL body (design doc §14).
 
@@ -239,6 +242,7 @@ def validate_policy_sql(
         table_name=table_name,
         mapping_table_names=mapping_table_names,
         view_name=view_name,
+        unreadable_mapping_tables=unreadable_mapping_tables or {},
     )
     _reject_bad_variables(statement)
     if for_remote:
@@ -363,6 +367,7 @@ def _reject_bad_table_references(
     table_name: str,
     mapping_table_names: set[str],
     view_name: str | None = None,
+    unreadable_mapping_tables: Mapping[str, str],
 ) -> None:
     """Rule 4: every table reference is the policy's own table or an
     explicitly marked mapping table (§15).
@@ -405,6 +410,8 @@ def _reject_bad_table_references(
                 f"policy references table {name!r}, which is neither this "
                 f"table ({table_name!r}) nor a table marked policy_mapping=true",
             )
+        if name.lower() not in own_names and name.lower() in unreadable_mapping_tables:
+            raise PolicyValidationError("policy_mapping_unreadable", unreadable_mapping_tables[name.lower()])
 
 
 def _reject_bad_variables(statement: exp.Select) -> None:
@@ -724,3 +731,52 @@ def _reject_duplicate_output_columns(column_names: list[str]) -> None:
                 f"`SELECT * EXCLUDE ({original}), <expr> AS {original}`",
             )
         seen[key] = name
+
+
+
+def bigquery_unreadable_mapping_tables(
+    row: Mapping[str, Any], registry_rows: Iterable[Mapping[str, Any]]
+) -> dict[str, str]:
+    from src.source_access.modes import is_bigquery_row
+
+    if not is_bigquery_row(row) or (row.get("query_mode") or "") != "remote":
+        return {}
+    own_mode = _enforcement_mode(row, as_if=True)
+    unreadable: dict[str, str] = {}
+    for mapping in registry_rows:
+        name = str(mapping.get("name") or "")
+        if not (mapping.get("policy_mapping") and name) or str(mapping.get("id")) == str(row.get("id")):
+            continue
+        reason = _bigquery_mapping_unreadable_reason(mapping, own_mode)
+        if reason:
+            unreadable[name.lower()] = (
+                f"mapping table {name!r} {reason}. A policy on a remote BigQuery table runs as one BigQuery job, "
+                "which can read only mapping tables registered as remote BigQuery tables on the same enforcement "
+                "mode. Register the mapping table that way, or make this table server_only."
+            )
+    return unreadable
+
+
+def _bigquery_mapping_unreadable_reason(mapping: Mapping[str, Any], own_mode: str | None) -> str | None:
+    from src.source_access.modes import is_bigquery_row
+
+    if not is_bigquery_row(mapping):
+        return f"is a {mapping.get('source_type') or 'non-BigQuery'} table"
+    query_mode = mapping.get("query_mode") or "local"
+    if query_mode != "remote":
+        return f"has query_mode={query_mode!r}, so BigQuery cannot read its rows"
+    mapping_mode = _enforcement_mode(mapping, as_if=False)
+    if own_mode and mapping_mode and mapping_mode != own_mode:
+        return f"reads BigQuery in {mapping_mode} mode while this table reads in {own_mode} mode"
+    return None
+
+
+def _enforcement_mode(row: Mapping[str, Any], *, as_if: bool) -> str | None:
+    from src.source_access.modes import current_snapshot
+    from src.source_access.refusals import EnforcementUnresolvable
+
+    try:
+        snapshot = current_snapshot()
+        return snapshot.mode_as_if(row) if as_if else snapshot.mode(row)
+    except EnforcementUnresolvable:
+        return None
