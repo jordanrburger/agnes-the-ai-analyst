@@ -30,6 +30,7 @@ import {
 import {
   failureLabel,
   fmtN,
+  memorySignalLabel,
   placementLabel,
   sentimentLabel,
   signalSourceLabel,
@@ -163,7 +164,7 @@ export function useConversationFilters(
       single: true,
       values: () => [],
       options: [...MEMORY_SIGNALS],
-      display: sentenceWord,
+      display: memorySignalLabel,
     },
     {
       key: 'memory',
