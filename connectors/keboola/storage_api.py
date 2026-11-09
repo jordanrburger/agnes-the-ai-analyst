@@ -282,14 +282,13 @@ def warn_if_scratch_survived(path: str) -> None:
     signal was the disk slowly filling (see PROD incident 2026-07-16: two
     12 GiB dirs survived with nothing in the logs explaining why). This makes
     that failure mode visible; :func:`sweep_orphaned_scratch` still owns
-    actual reclamation once the age threshold passes.
+    actual reclamation.
     """
     if os.path.isdir(path):
         logger.warning(
             "kbc-export scratch dir %s still present after TemporaryDirectory "
             "cleanup (ignore_cleanup_errors swallowed the failure) — it will "
-            "be reclaimed by the next sweep_orphaned_scratch() pass once it "
-            "ages past AGNES_SCRATCH_MAX_AGE_SEC",
+            "be reclaimed by the next sweep_orphaned_scratch() pass",
             path,
         )
 

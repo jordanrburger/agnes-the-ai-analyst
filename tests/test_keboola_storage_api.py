@@ -873,17 +873,21 @@ class TestSweepOrphanedScratch:
         try:
             live_dir = Path(live.stdout.readline().strip())
             killed_dir = Path(killed.stdout.readline().strip())
+            assert live_dir.parent == tmp_path and live_dir.name.startswith("kbc-export-live-")
+            assert killed_dir.parent == tmp_path and killed_dir.name.startswith("kbc-export-killed-")
             os.kill(killed.pid, signal.SIGKILL)
             killed.wait()
 
             removed = sweep_orphaned_scratch(root=str(tmp_path), max_age_seconds=3600)
 
+            assert live.poll() is None
             assert removed == 1
             assert not killed_dir.exists()
             assert live_dir.exists()
         finally:
-            live.kill()
-            live.wait()
+            for proc in (live, killed):
+                proc.kill()
+                proc.wait()
 
     def test_ignores_non_scratch_entries(self, tmp_path):
         """Only ``kbc-export-*`` dirs are swept; unrelated files/dirs in the
