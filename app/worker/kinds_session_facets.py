@@ -61,6 +61,7 @@ from typing import Any
 from app.instance_config import get_memory_config, get_session_analysis_config
 from app.switches import switch_value
 from connectors.llm.exceptions import TRANSIENT_LLM_ERRORS
+from src.agent_runs import end_reason
 from src.corporate_memory.capture import (
     CaptureStatus,
     capture_memory_signals,
@@ -71,7 +72,6 @@ from src.corporate_memory.capture import (
 )
 from src.corporate_memory.llm_client import build_memory_extractor
 from src.observability.llm_context import current_llm_context, llm_context
-from src.agent_runs import end_reason
 from src.repositories import agent_runs_repo, chat_message_feedback_repo, export_watermarks_repo, session_facets_repo
 from src.repository_errors import RequiresPostgresBackend
 from src.session_analysis.extract import (
