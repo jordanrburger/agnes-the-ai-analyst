@@ -697,9 +697,9 @@ def me_profile_refetch_groups(
     auth layer means even JSON POSTs are not automatically CSRF-exempt)."""
     if not web_csrf_ok(request, request.headers.get("x-csrf-token", "")):
         raise HTTPException(status_code=403, detail="csrf_check_failed")
-    from app.auth.group_sync import fetch_user_groups
+    from app.auth.group_sync import fetch_group_answer
 
-    fetched = fetch_user_groups(user["email"])
+    fetched = fetch_group_answer(user["email"]).groups
     soft_failed = fetched is None
     fetched_list = list(fetched) if fetched else []
 

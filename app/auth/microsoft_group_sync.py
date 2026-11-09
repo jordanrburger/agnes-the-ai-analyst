@@ -229,22 +229,15 @@ def sign_in_answer(email: str, access_token: str) -> GroupAnswer | None:
     return fetch_group_answer(email, access_token)
 
 
-def sign_in_refusal(answer: GroupAnswer | None, user_id: str | None) -> str | None:
+def sign_in_refusal(answer: GroupAnswer | None) -> str | None:
     prefix = os.environ.get(PREFIX_ENV, "").strip().lower()
     if answer is None or not prefix:
         return None
     if answer.groups is None:
-        return None if user_id and _holds_synced_group(user_id) else "microsoft_group_check_unavailable"
+        return "microsoft_group_check_unavailable"
     if any(_group_label(g).startswith(prefix) for g in answer.groups):
         return None
     return "microsoft_not_in_allowed_group"
-
-
-def _holds_synced_group(user_id: str) -> bool:
-    from src.repositories import user_group_members_repo
-
-    rows = user_group_members_repo().list_groups_with_meta_for_user(user_id)
-    return any(row.get("source") == "microsoft_sync" for row in rows)
 
 
 def _ensure_entra_group(ug_repo: Any, group: Dict[str, str], adopt_legacy: bool) -> Dict[str, Any]:

@@ -199,17 +199,26 @@ def sign_in_refusal(answer: GroupAnswer, user_id: str | None) -> str | None:
     if not prefix:
         return None
     if answer.groups is None:
-        return None if user_id and _snapshot_admits(user_id) else "group_check_unavailable"
+        return None if user_id and _snapshot_admits(user_id, prefix) else "group_check_unavailable"
     if any(g.lower().startswith(prefix) for g in answer.groups):
         return None
     return "not_in_allowed_group"
 
 
-def _snapshot_admits(user_id: str) -> bool:
+def _snapshot_admits(user_id: str, prefix: str) -> bool:
+    from src.db import SYSTEM_ADMIN_GROUP
     from src.repositories import RequiresPostgresBackend, google_group_sync_state_repo, user_group_members_repo
 
+    admin_under_prefix = os.environ.get(ADMIN_EMAIL_ENV, "").strip().lower().startswith(prefix)
     rows = user_group_members_repo().list_groups_with_meta_for_user(user_id)
-    if not any(row.get("source") == "google_sync" for row in rows):
+    if not any(
+        row.get("source") == "google_sync"
+        and (
+            str(row.get("name") or "").lower().startswith(prefix)
+            or (admin_under_prefix and row.get("name") == SYSTEM_ADMIN_GROUP)
+        )
+        for row in rows
+    ):
         return False
     try:
         repo = google_group_sync_state_repo()

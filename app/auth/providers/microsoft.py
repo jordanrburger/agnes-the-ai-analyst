@@ -314,14 +314,12 @@ async def microsoft_callback(request: Request):
                 return RedirectResponse(url=login_error_url("domain_not_allowed", request.session.get("login_next")))
 
         from app.auth.microsoft_group_sync import sign_in_answer, sign_in_refusal
-        from src.repositories import users_repo
 
         access_token = str(token.get("access_token") or "")
         answer = await run_in_threadpool(sign_in_answer, email, access_token)
-        if users_repo().get_by_email_ci(email) is None:
-            refusal = sign_in_refusal(answer, None)
-            if refusal:
-                return RedirectResponse(url=login_error_url(refusal, request.session.get("login_next")))
+        refusal = sign_in_refusal(answer)
+        if refusal:
+            return RedirectResponse(url=login_error_url(refusal, request.session.get("login_next")))
 
         # Find or create user. ``ensure_user`` grants Everyone membership at
         # creation time only (once) — we deliberately do NOT re-assert it on
@@ -340,9 +338,6 @@ async def microsoft_callback(request: Request):
 
         entra.note_sign_in(user["id"], user_info, email)
         apply_user_groups(user["id"], email, access_token, None, answer=answer)
-        refusal = sign_in_refusal(answer, user["id"])
-        if refusal:
-            return RedirectResponse(url=login_error_url(refusal, request.session.get("login_next")))
 
         # Issue JWT — identity-only, authorization derives from
         # user_group_members at request time (see app.auth.access).

@@ -126,6 +126,16 @@ class TestGoogleGroupGate:
         _google_fetch(google.mp, _unavailable)
         assert _signed_in(_google_callback(google))
 
+    def test_snapshot_from_an_old_prefix_is_refused_during_an_outage(self, google):
+        _google_fetch(google.mp, lambda email: [MEMBER_GROUP])
+        assert _signed_in(_google_callback(google))
+
+        google.mp.setenv("AGNES_GOOGLE_GROUP_PREFIX", "grp_other_")
+        _google_fetch(google.mp, _unavailable)
+        resp = _google_callback(google)
+        assert resp.headers["location"] == "/login?error=group_check_unavailable"
+        assert not _signed_in(resp)
+
     def test_member_whose_groups_are_gone_is_refused(self, google):
         _google_fetch(google.mp, lambda email: [MEMBER_GROUP])
         assert _signed_in(_google_callback(google))
@@ -180,12 +190,14 @@ class TestMicrosoftGroupGate:
         assert resp.headers["location"] == "/login?error=microsoft_group_check_unavailable"
         assert _user(OUTSIDER) is None
 
-    def test_confirmed_member_signs_in_during_an_outage(self, microsoft):
+    def test_graph_error_refuses_a_synced_member_too(self, microsoft):
         _graph_fetch(microsoft.mp, lambda token: [{"id": "g1", "mail": "agnes-fin@example.com", "displayName": ""}])
         assert _signed_in(_microsoft_callback(microsoft))
 
         _graph_fetch(microsoft.mp, _unavailable)
-        assert _signed_in(_microsoft_callback(microsoft))
+        resp = _microsoft_callback(microsoft)
+        assert resp.headers["location"] == "/login?error=microsoft_group_check_unavailable"
+        assert not _signed_in(resp)
 
 
 class TestMagicLinkProvisioning:

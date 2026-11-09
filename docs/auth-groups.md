@@ -24,10 +24,12 @@ Browser → /auth/google/callback
   → set session cookie, redirect to /dashboard
 ```
 
-The fetch is **fail-soft**: any error (missing config, API 4xx/5xx, network
-outage) returns `[]`, the membership snapshot from the previous login stays
-intact, and the user is signed in regardless. A transient outage does not
-empty a user's groups.
+A failed fetch (missing config, API 4xx/5xx, network outage) is told apart
+from an empty answer and never changes the stored membership snapshot, so a
+transient outage does not empty a user's groups. Whether the user is then
+signed in is the [login gate](#filtering-and-storage)'s call: without
+`AGNES_GOOGLE_GROUP_PREFIX` they are; with it, only an existing account whose
+snapshot still holds a group under the prefix is.
 
 ## How `fetch_user_groups` authenticates to Google
 
@@ -82,8 +84,11 @@ What the OAuth callback does with the list returned by `fetch_user_groups`:
    - Google cannot be asked (an Admin SDK error, `GOOGLE_ADMIN_SDK_SUBJECT`
      unset, the service account not resolvable, the database clock
      unreadable) → an existing account that holds a `google_sync` membership
-     and whose last applied sync is at most **7 days** old signs in on that
-     snapshot, so an outage does not lock out confirmed members. Anyone
+     in a group under the current prefix (or the `Admin` row, when
+     `AGNES_GROUP_ADMIN_EMAIL` is under the prefix) and whose last applied
+     sync is at most **7 days** old signs in on that snapshot, so an outage
+     does not lock out confirmed members. A snapshot taken under an earlier
+     prefix does not count. Anyone
      else gets `/login?error=group_check_unavailable`. On the DuckDB
      backend, which keeps no sync clock, the membership alone admits.
 

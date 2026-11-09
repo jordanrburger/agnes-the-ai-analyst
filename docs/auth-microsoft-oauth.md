@@ -176,9 +176,9 @@ working the moment a user re-consents on their own:
    between "flip the switch" and "restart", nothing breaks — sign-in
    requests a Graph call with a token that doesn't carry the new scope yet,
    Graph refuses it, and the fetch fails soft (see below). With
-   `AGNES_MICROSOFT_GROUP_PREFIX` set, restart before relying on the switch:
-   until then every fetch fails, so only accounts that already hold a
-   `microsoft_sync` membership can sign in.
+   `AGNES_MICROSOFT_GROUP_PREFIX` set, restart right after flipping the
+   switch: until then every fetch fails, so every Microsoft sign-in is
+   refused.
 
 **Fail-soft for the snapshot.** Any error along the way — the feature
 disabled, an expired/insufficiently-scoped token, a Graph outage, a
@@ -200,9 +200,10 @@ no account behind:
 - Graph returns no group under the prefix, including no groups at all →
   `/login?error=microsoft_not_in_allowed_group`.
 - Graph cannot be asked (a token without the Graph scope, an outage, a
-  malformed response) → an existing account that holds a `microsoft_sync`
-  membership signs in on that snapshot; anyone else gets
-  `/login?error=microsoft_group_check_unavailable`.
+  malformed response) → `/login?error=microsoft_group_check_unavailable`,
+  existing accounts included. A stored `microsoft_sync` membership cannot
+  stand in: the external SSO Entra sign-in and the Entra group source write
+  the same rows, possibly for another tenant or without the prefix.
 
 While the gate is on, the email magic link creates no new accounts.
 
@@ -302,7 +303,7 @@ behaviours exist, but read them for what they are:
 | `domain_not_allowed` | The resolved address's domain is not in `auth.allowed_domain`. | Add the domain (CSV), or sign in with an in-domain account. Shared with the other OAuth providers. |
 | `deactivated` | The address maps to a deactivated Agnes account. | Reactivate under `/admin/users`. |
 | `microsoft_not_in_allowed_group` | Entra group sync is enabled with `AGNES_MICROSOFT_GROUP_PREFIX` set, and the user's Graph `transitiveMemberOf` fetch returned no group under it (or no groups at all). | Add the user to a matching Entra group, or widen/clear the prefix. |
-| `microsoft_group_check_unavailable` | The prefix gate is on and Graph could not be asked, for an account that holds no `microsoft_sync` membership yet. | Retry later; if it persists, check the app log for the Graph error and that the app registration has admin consent for `GroupMember.Read.All`. |
+| `microsoft_group_check_unavailable` | The prefix gate is on and Graph could not be asked. | Retry later; if it persists, check the app log for the Graph error and that the app registration has admin consent for `GroupMember.Read.All`. |
 
 ## Common failure modes
 
