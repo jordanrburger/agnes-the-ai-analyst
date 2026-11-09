@@ -1655,6 +1655,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="session_analysis_needs_attention",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-11-09",
+        config_keys=("session_analysis", "needs_attention", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A Needs attention section at the top of the Overview tab on /admin/session-analysis: "
+            "open Topic Findings and the worst problems in the selected window, each linking to its "
+            "conversations, finding, proposal or memory review. Computed in the page from existing "
+            "routes; it adds no route and makes no LLM call. Off: the page is unchanged. Needs "
+            "`session_analysis` on. Read on every request."
+        ),
+    ),
+    Switch(
         name="session_analysis_run_end",
         purpose="rollout",
         issue=4330,

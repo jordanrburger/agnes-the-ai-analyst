@@ -75393,6 +75393,12 @@ export interface components {
             max_conversations_per_run: number | null;
             /** Model */
             model: string;
+            /**
+             * Needs Attention
+             * @description The `session_analysis_needs_attention` switch: the page shows Needs attention.
+             * @default false
+             */
+            needs_attention: boolean;
             /** Oldest Waiting At */
             oldest_waiting_at?: string | null;
             /** Telemetry Sessions */

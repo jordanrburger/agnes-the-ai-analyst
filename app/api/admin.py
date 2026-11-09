@@ -7721,6 +7721,20 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "needs_attention": {
+            "kind": "object",
+            "hint": (
+                "A Needs attention section at the top of the Overview tab on /admin/session-analysis, "
+                "with open Topic Findings and the worst problems in the selected window."
+            ),
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("session_analysis", "needs_attention", "enabled"), False),
+                    "hint": "Off by default. Applies on the next page load, no restart.",
+                },
+            },
+        },
         "run_end": {
             "kind": "object",
             "hint": (

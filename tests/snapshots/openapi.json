@@ -108217,6 +108217,12 @@
             "title": "Model",
             "type": "string"
           },
+          "needs_attention": {
+            "default": false,
+            "description": "The `session_analysis_needs_attention` switch: the page shows Needs attention.",
+            "title": "Needs Attention",
+            "type": "boolean"
+          },
           "oldest_waiting_at": {
             "anyOf": [
               {

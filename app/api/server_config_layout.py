@@ -1662,6 +1662,14 @@ FIELDS: dict[str, _Field] = {
         "Theme, Topic and text search on Conversations. Off by default; while off, "
         "the taxonomy CLI commands and the agent tool refuse as well.",
     },
+    "session_analysis.needs_attention.enabled": {
+        "label": "Open the page with what needs attention",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Shows open Topic Findings and the worst problems in the selected window at the "
+        "top of Session analysis, each linking to its conversations. No AI call. Off by default.",
+    },
     "session_analysis.run_end.enabled": {
         "label": "Use how a run ended in the verdict",
         "area": "knowledge",

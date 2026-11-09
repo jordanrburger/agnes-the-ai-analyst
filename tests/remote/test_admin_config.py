@@ -536,6 +536,9 @@ SWEEP: dict[str, SweptFlag] = {
         ),
     ),
     "session_analysis_run_end": SweptFlag(("session_analysis", "run_end", "enabled")),
+    "session_analysis_needs_attention": SweptFlag(
+        ("session_analysis", "needs_attention", "enabled"), inert_while_off=("session_analysis",)
+    ),
     "telemetry_session_download": SweptFlag(("features", "telemetry_session_download")),
     "open_counts": SweptFlag(("features", "open_counts")),
     "library_upload_scan_ocr": SweptFlag(("features", "library_upload_scan_ocr")),

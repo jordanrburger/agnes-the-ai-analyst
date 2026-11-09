@@ -294,6 +294,9 @@ class SessionAnalysisStatus(BaseModel):
     last_analyst_run: str | None
     last_failure: FacetsFailure | None
     hierarchy: bool = False
+    needs_attention: bool = Field(
+        default=False, description="The `session_analysis_needs_attention` switch: the page shows Needs attention."
+    )
 
 
 class RunCorpusDetail(BaseModel):
@@ -854,6 +857,7 @@ def status(_user: dict = Depends(require_transcript_access)) -> dict:
         "last_analyst_run": last_run.isoformat() if last_run else None,
         "last_failure": _last_failure(),
         "hierarchy": hierarchy_enabled(),
+        "needs_attention": bool(switch_value("session_analysis_needs_attention")),
     }
 
 

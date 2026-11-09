@@ -27,6 +27,7 @@ import {
   type Topic,
   type Window,
 } from './api'
+import { attentionSection, type AttentionContext } from './attention'
 import { AuditTiles, CheckTabs, FlaggedTable, useAudit } from './audit'
 import {
   ConversationSearch,
@@ -111,6 +112,10 @@ export interface PageContext {
   ordering: CategoryOrdering
   setOrdering: (ordering: CategoryOrdering) => void
   hierarchy: boolean
+  attention: Omit<
+    AttentionContext,
+    'summary' | 'status' | 'hierarchy' | 'search' | 'resolved'
+  > | null
   taxonomy: ReturnType<typeof useTaxonomy>
   index: TaxonomyIndex | null
   openNode: string | null
@@ -471,6 +476,18 @@ function overviewSections(summary: Summary, ctx: PageContext): DetailSection[] {
   const { resolved, client } = ctx
   const hierarchy = ctx.hierarchy && summary.taxonomy.available
   return [
+    ...(ctx.attention
+      ? [
+          attentionSection({
+            ...ctx.attention,
+            summary,
+            status: ctx.status,
+            hierarchy,
+            search: ctx.search,
+            resolved,
+          }),
+        ]
+      : []),
     {
       id: 'trends',
       title: 'Daily trends',

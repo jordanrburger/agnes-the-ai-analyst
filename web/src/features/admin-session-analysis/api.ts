@@ -38,6 +38,7 @@ export type TaxonomyConversation = Schemas['TaxonomyConversation']
 export type TaxonomyEvent = Schemas['TaxonomyEvent']
 export type TaxonomyEditResult = Schemas['TaxonomyEditResult']
 export type RebuildResult = Schemas['RebuildResult']
+export type LiveFindings = Schemas['TopicFindings']
 
 export const MEMORY_SIGNALS = [
   'knowledge_missing',
@@ -192,6 +193,12 @@ export function sessionAnalysisApi(api: ApiClient) {
           params: { path: { node_id: nodeId } },
         }),
       ),
+    liveFindings: (): Promise<LiveFindings['findings']> =>
+      unwrap(
+        api.GET('/api/admin/session-analysis/taxonomy/findings', {
+          params: { query: { status: ['open', 'acted'], limit: 200 } },
+        }),
+      ).then((response) => response.findings),
     rebuild: (): Promise<RebuildResult> =>
       unwrap(api.POST('/api/admin/session-analysis/taxonomy/rebuilds')),
   }
