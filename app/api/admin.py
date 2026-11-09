@@ -7648,15 +7648,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "default": 5,
                     "hint": (
                         "Most Conversation Topics one naming run checks because their name no longer matches their "
-                        "conversations, worst first. One LLM call each. 0 checks none. Clamped 0-100."
+                        "conversations, worst first. One LLM call each, with no retry. 0 checks none. Clamped 0-100."
                     ),
                 },
                 "name_fit_below": {
                     "kind": "float",
-                    "default": 0.5,
+                    "default": 0.75,
                     "hint": (
                         "A Conversation Topic is checked when fewer than this share of its conversations' labels "
-                        "share a word with its name. Clamped 0.0-1.0."
+                        "and summaries share a word with its name. Clamped 0.0-1.0."
                     ),
                 },
                 "name_fit_recheck_days": {
@@ -10445,7 +10445,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "session_topic_name_fit_check", False),
             "hint": (
-                "After each refit, Conversation Topics whose name no longer matches their conversations' labels are "
+                "After each refit, Conversation Topics whose name no longer matches their conversations are "
                 "asked whether the name still fits, and renamed when it does not. Pinned names never change. "
                 "OFF by default."
             ),

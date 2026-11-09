@@ -496,17 +496,17 @@ class SessionTopicsPgRepository:
             return rows[:limit]
         return [rows[i * (len(rows) - 1) // (limit - 1)] for i in range(limit)]
 
-    def topic_member_labels(self, run_id: str) -> dict[int, list[str]]:
+    def topic_member_texts(self, run_id: str) -> dict[int, list[str]]:
         a = SessionTopicAssignment
         f = SessionFacet
         stmt = (
-            select(a.topic_id, f.task_label)
+            select(a.topic_id, f.task_label, f.task_summary)
             .select_from(a.__table__.join(f.__table__, (a.source == f.source) & (a.thread_id == f.thread_id)))
             .where(a.run_id == run_id)
             .where(sa.text(not_private_sql(a.__tablename__)))
         )
-        labels: dict[int, list[str]] = {}
+        texts: dict[int, list[str]] = {}
         with self._engine.connect() as conn:
             for row in conn.execute(stmt):
-                labels.setdefault(row.topic_id, []).append(row.task_label or "")
-        return labels
+                texts.setdefault(row.topic_id, []).append(f"{row.task_label or ''} {row.task_summary or ''}")
+        return texts

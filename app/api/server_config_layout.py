@@ -1608,7 +1608,7 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Session analysis",
         "tier": "advanced",
-        "help": "A Conversation Topic is checked when fewer than this share of its conversations' labels share a word with its name. 0 to 1.",
+        "help": "A Conversation Topic is checked when fewer than this share of its conversations' labels and summaries share a word with its name. 0 to 1.",
     },
     "session_analysis.taxonomy.name_fit_recheck_days": {
         "label": "Days between Conversation Topic name checks",

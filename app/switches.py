@@ -253,7 +253,7 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "After each refit, Conversation Topics whose name no longer matches their conversations' labels are asked "
+            "After each refit, Conversation Topics whose name no longer matches their conversations are asked "
             "whether the name still fits, and renamed when it does not. At most "
             "session_analysis.taxonomy.max_name_fit_checks_per_run LLM calls per refit; pinned names never change. "
             "Off: only Topics whose centroid moved are rechecked."

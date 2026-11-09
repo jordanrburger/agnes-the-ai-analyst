@@ -25,7 +25,7 @@ DEFAULT_MAX_NEW_THEMES_PER_RUN = 1
 DEFAULT_INDUCTION_MAX_TOPICS = 400
 DEFAULT_NAMING_BACKFILL_THRESHOLD = 0.10
 DEFAULT_MAX_NAME_FIT_CHECKS_PER_RUN = 5
-DEFAULT_NAME_FIT_BELOW = 0.5
+DEFAULT_NAME_FIT_BELOW = 0.75
 DEFAULT_NAME_FIT_RECHECK_DAYS = 14
 
 GENERIC_WORDS = frozenset(
@@ -68,7 +68,12 @@ GENERIC_WORDS = frozenset(
 
 _DELIMITER = re.compile(r"(BEGIN|END)\s+(SAMPLE|TOPICS)", re.IGNORECASE)
 _NON_WORD = re.compile(r"[^a-z0-9]+")
-_DEBRIS = re.compile(r"""['"]?\s*,?\s*['"](?:category|keep_name|theme|name|description)['"]\s*:|--\s*placeholder|[{}]""")
+STOP_WORDS = frozenset(
+    ["about", "are", "but", "can", "from", "has", "have", "how", "into", "its", "not", "that", "the", "their", "them", "they", "this", "was", "were", "what", "when", "where", "which", "who", "why", "will", "with", "you", "your"]
+)
+_LEAKED_FIELD = r"""['"]\s*(?:category|keep_name|theme)\s*['"]\s*:"""
+_LEAKED_TAIL = re.compile(rf"""(?:(?<=[.!?])|^)\s*['"]?\s*,?\s*{_LEAKED_FIELD}.*$""")
+_LEAKED_NAME = re.compile(rf"[{{}}]|{_LEAKED_FIELD}")
 _NEWLINE_TRACE = re.compile(r"(?<=[.!?])r?n(?=\s+[A-Z])")
 _GLUED_TAIL = re.compile(r"(?<=[a-z]{2})\.[a-z]\S*(?<![.!?])$")
 _SENTENCE_END = re.compile(r"[.!?](?=\s|$)")
@@ -451,19 +456,17 @@ def clean_description(value: Any) -> str:
     if not isinstance(value, str):
         return ""
     collapsed = " ".join(value.split())
-    debris = _DEBRIS.search(collapsed)
-    text = collapsed[: debris.start()].rstrip(" ,'\"-") if debris else collapsed
-    text = _GLUED_TAIL.sub(".", _NEWLINE_TRACE.sub("", text))
-    cut_short = bool(debris) or len(collapsed) >= MAX_DESCRIPTION
-    if len(text) > MAX_DESCRIPTION or (cut_short and not text.endswith((".", "!", "?"))):
+    text = _GLUED_TAIL.sub(".", _NEWLINE_TRACE.sub("", _LEAKED_TAIL.sub("", collapsed)))
+    cut_short = len(collapsed) >= MAX_DESCRIPTION and not text.endswith((".", "!", "?"))
+    if cut_short or len(text) > MAX_DESCRIPTION:
         ends = list(_SENTENCE_END.finditer(text[:MAX_DESCRIPTION]))
         text = text[: ends[-1].end()] if ends else text[:MAX_DESCRIPTION].rstrip()
-    return text
+    return text if any(char.isalpha() for char in text) else ""
 
 
 def _usable_name(value: Any) -> str:
     name = _text(value, 80)
-    return "" if _DEBRIS.search(name) else name
+    return "" if _LEAKED_NAME.search(name) else name
 
 
 def _new_node(value: Any) -> NewNode | None:
@@ -514,25 +517,30 @@ def description_repairs(nodes: Iterable[dict[str, Any]]) -> list[dict[str, Any]]
     for node in nodes:
         stored = node.get("description") or ""
         cleaned = clean_description(stored)
-        if not node.get("name_pinned") and cleaned and cleaned != " ".join(stored.split()):
+        keeps_text = cleaned or node.get("level") != "topic"
+        if not node.get("name_pinned") and keeps_text and cleaned != " ".join(stored.split()):
             repairs.append({"id": node["id"], "name": node.get("name"), "before": stored, "after": cleaned})
     return repairs
 
 
 def _name_words(text: str) -> set[str]:
-    return {word[:5] for word in normalise_name(text).split() if len(word) >= 3 and word not in GENERIC_WORDS}
+    return {
+        word[:5]
+        for word in normalise_name(text).split()
+        if len(word) >= 3 and word not in GENERIC_WORDS and word not in STOP_WORDS
+    }
 
 
-def name_fit(name: str, labels: Sequence[str]) -> float | None:
+def name_fit(name: str, members: Sequence[str]) -> float | None:
     words = _name_words(name)
-    if not words or len(labels) < MIN_NAME_FIT_MEMBERS:
+    if not words or len(members) < MIN_NAME_FIT_MEMBERS:
         return None
-    return sum(1 for label in labels if words & _name_words(label)) / len(labels)
+    return sum(1 for member in members if words & _name_words(member)) / len(members)
 
 
 def select_name_fit_checks(
     topics: Iterable[dict[str, Any]],
-    labels_by_topic: dict[int, list[str]],
+    members_by_topic: dict[int, list[str]],
     *,
     below: float,
     limit: int,
@@ -543,10 +551,10 @@ def select_name_fit_checks(
         named_at = topic["named_at"]
         if topic["name_pinned"] or not topic["name"] or named_at is None or named_at >= checked_before:
             continue
-        labels = labels_by_topic.get(topic["topic_id"], [])
-        fit = name_fit(topic["name"], labels)
+        members = members_by_topic.get(topic["topic_id"], [])
+        fit = name_fit(topic["name"], members)
         if fit is not None and fit < below:
-            scored.append((len(labels) * (1 - fit), topic["topic_id"], topic, fit))
+            scored.append((len(members) * (1 - fit), topic["topic_id"], topic, fit))
     scored.sort(key=lambda item: (-item[0], item[1]))
     return [(topic, fit) for _, _, topic, fit in scored[:limit]]
 

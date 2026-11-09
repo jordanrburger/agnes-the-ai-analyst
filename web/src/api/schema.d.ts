@@ -104370,7 +104370,7 @@ export interface operations {
                 /** @description Only events before this day (UTC). */
                 until?: string | null;
                 /** @description Only events of these kinds. */
-                kind?: ("created" | "renamed" | "moved" | "merged" | "split" | "dormant" | "reactivated" | "retired")[] | null;
+                kind?: ("created" | "renamed" | "description_changed" | "moved" | "merged" | "split" | "dormant" | "reactivated" | "retired")[] | null;
                 /** @description Only events naming this node. */
                 node_id?: string | null;
                 limit?: number;

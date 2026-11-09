@@ -603,16 +603,22 @@ class SessionTaxonomyPgRepository:
         with self._engine.begin() as conn:
             if not _run_is_active(conn, run_id):
                 return False
+            wanted = [node_id for node_id, _ in updates]
+            allowed = set(
+                conn.execute(
+                    select(n.id)
+                    .where(n.id.in_(wanted), n.name_pinned.is_(False), n.last_run_id == run_id)
+                    .order_by(n.id)
+                    .with_for_update()
+                ).scalars()
+            )
+            if wanted and not allowed:
+                return True
             _insert_nodes(conn, run_id, now, new_nodes)
-            refused: set[str] = set()
             for node_id, values in updates:
-                changed = conn.execute(
-                    update(n.__table__)
-                    .where(n.id == node_id, n.name_pinned.is_(False), n.last_run_id == run_id)
-                    .values(updated_at=now, **values)
-                ).rowcount
-                if not changed:
-                    refused.add(node_id)
+                if node_id in allowed:
+                    conn.execute(update(n.__table__).where(n.id == node_id).values(updated_at=now, **values))
+            refused = set(wanted) - allowed
             _record(conn, now, None, [e for e in events if e["node_id"] not in refused], run_id=run_id)
         return True
 
@@ -636,14 +642,10 @@ class SessionTaxonomyPgRepository:
                 if changed:
                     events.append(
                         {
-                            "kind": "renamed",
+                            "kind": "description_changed",
                             "node_id": repair["id"],
-                            "before": {"name": repair["name"], "description": repair["before"]},
-                            "after": {
-                                "name": repair["name"],
-                                "description": repair["after"],
-                                "reason": "description_repaired",
-                            },
+                            "before": {"description": repair["before"]},
+                            "after": {"description": repair["after"], "reason": "description_repaired"},
                         }
                     )
             _record(conn, now, None, events, run_id=run_id)

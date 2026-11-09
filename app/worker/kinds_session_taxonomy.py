@@ -205,7 +205,7 @@ def _name_topic(
         return proposal
     namer.bump("collisions")
     best = proposal
-    if namer.can_call():
+    if topic.get("name_fit") is None and namer.can_call():
         retry = parse_naming(
             drifted=drifted,
             payload=namer.call(
@@ -242,7 +242,7 @@ def _naming_update(topic: dict[str, Any], proposal: NamingProposal) -> tuple[dic
             after.update(reason="members_changed", name_fit=round(topic["name_fit"], 3))
         events.append(
             {
-                "kind": "renamed",
+                "kind": "renamed" if name != topic["name"] else "description_changed",
                 "node_id": topic["node_id"],
                 "before": {"name": topic["name"], "description": topic["description"]},
                 "after": after,
@@ -649,7 +649,7 @@ def _name_fit_checks(
     queued = {item["node_id"] for item in queue}
     chosen = select_name_fit_checks(
         [t for t in taxonomy.run_topics(run_id) if t["node_id"] not in queued],
-        topics.topic_member_labels(run_id),
+        topics.topic_member_texts(run_id),
         below=policy.name_fit_below,
         limit=policy.max_name_fit_checks_per_run,
         checked_before=datetime.now(UTC) - timedelta(days=policy.name_fit_recheck_days),

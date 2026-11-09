@@ -24,7 +24,9 @@ router = APIRouter(
 
 Level = Literal["theme", "category", "topic"]
 NodeStatus = Literal["active", "dormant", "retired", "merged"]
-EventKind = Literal["created", "renamed", "moved", "merged", "split", "dormant", "reactivated", "retired"]
+EventKind = Literal[
+    "created", "renamed", "description_changed", "moved", "merged", "split", "dormant", "reactivated", "retired"
+]
 
 _REFUSAL_STATUS = {"not_found": 404, "conflict": 409, "invalid": 422}
 

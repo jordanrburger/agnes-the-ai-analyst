@@ -322,8 +322,53 @@ def test_a_topic_whose_members_moved_is_renamed_and_one_that_still_fits_is_not(w
     assert run_name({"run_id": run_id}, extractor_factory=lambda policy: naming)["calls"] == 0
 
 
+def test_a_collision_on_a_name_check_keeps_the_name_and_spends_one_call(world, pg_engine_at_head):
+    from app.worker.kinds_session_taxonomy import run_name
+
+    labels = {1: ("late invoices", _vec(0.9, 0.1)), 2: ("pipeline forecast", _vec(0.1, 0.9))}
+    llm = ScriptedLLM()
+    run_name({"run_id": _seed(embedded=True, groups=labels, members=6)}, extractor_factory=lambda policy: llm)
+    _age_names(pg_engine_at_head)
+    world(features={"session_topic_name_fit_check": True})
+    llm.calls.clear()
+
+    moved = {1: ("late invoices", _vec(0.9, 0.1)), 2: ("late invoices", _vec(0.1, 0.9))}
+    result = run_name(
+        {"run_id": _seed(embedded=True, run_id="run-2", groups=moved, members=6)}, extractor_factory=lambda policy: llm
+    )
+
+    assert result["calls"] == 1 and result["name_fit_checked"] == 1
+    assert {t["name"] for t in _nodes("topic")} == {"Resolve late invoices", "Resolve pipeline forecast"}
+
+
+def test_a_topic_pinned_during_its_call_adds_no_category(world):
+    from app.worker.kinds_session_taxonomy import run_name
+    from src.repositories import session_taxonomy_repo
+
+    llm = ScriptedLLM()
+    run_name({"run_id": _seed(embedded=True)}, extractor_factory=lambda policy: llm)
+    grown = {**GROUPS, 3: ("sky forecasts", _vec(0.5, 0.5, 0.7))}
+    run_id = _seed(embedded=True, run_id="run-2", groups=grown)
+    new_topic = next(t for t in _nodes("topic") if t["named_at"] is None)
+    repo = session_taxonomy_repo()
+    repo.rename(new_topic["id"], name="Skies, pinned", description=None, actor_user_id="a", now=NOW)
+    before = len(_nodes("category"))
+
+    applied = repo.apply_naming(
+        run_id=run_id,
+        now=NOW,
+        new_nodes=[{"id": "new-cat", "level": "category", "name": "Weather", "description": "Skies.", "parent_id": None}],
+        updates=[(new_topic["id"], {"name": "Resolve sky forecasts", "parent_id": "new-cat"})],
+        events=[{"kind": "created", "node_id": "new-cat", "after": {"name": "Weather"}}],
+    )
+
+    assert applied is True and len(_nodes("category")) == before
+    assert next(t for t in _nodes("topic") if t["id"] == new_topic["id"])["name"] == "Skies, pinned"
+
+
 def test_a_new_category_recorded_beside_a_rename_does_not_lose_the_name(world):
     from app.worker.kinds_session_taxonomy import run_name
+    from src.repositories import session_taxonomy_repo
 
     llm = ScriptedLLM()
     run_name({"run_id": _seed(embedded=True)}, extractor_factory=lambda policy: llm)
@@ -333,7 +378,10 @@ def test_a_new_category_recorded_beside_a_rename_does_not_lose_the_name(world):
     result = run_name({"run_id": _seed(embedded=True, run_id="run-2", groups=grown)}, extractor_factory=lambda p: llm)
 
     assert result["new_categories"] == 1
-    assert _topic("Resolve sky forecasts")["parent_id"] == next(c["id"] for c in _nodes("category") if c["name"] == "Weather")
+    weather = next(c["id"] for c in _nodes("category") if c["name"] == "Weather")
+    assert _topic("Resolve sky forecasts")["parent_id"] == weather
+    kinds = [e["kind"] for e in session_taxonomy_repo().events(node_id=_topic("Resolve sky forecasts")["id"])]
+    assert "renamed" in kinds and "moved" in kinds
 
 
 def test_stored_junk_descriptions_are_repaired_without_a_call_and_pinned_ones_stay(world, pg_engine_at_head):
@@ -352,18 +400,16 @@ def test_stored_junk_descriptions_are_repaired_without_a_call_and_pinned_ones_st
     with pg_engine_at_head.begin() as conn:
         conn.execute(sa.text("UPDATE session_taxonomy_nodes SET name_pinned = true WHERE id = :i"), {"i": pinned})
     llm.calls.clear()
+    named_at = _topic("Resolve late invoices")["named_at"]
 
     result = run_name({"run_id": run_id}, extractor_factory=lambda policy: llm)
 
     assert result["descriptions_repaired"] == 1 and llm.calls == []
-    assert _topic("Resolve late invoices")["description"] == "People ask about bills."
+    repaired = _topic("Resolve late invoices")
+    assert repaired["description"] == "People ask about bills." and repaired["named_at"] == named_at
     assert _topic("Resolve pipeline forecast")["description"] == junk
-    (event,) = [
-        e
-        for e in session_taxonomy_repo().events(kinds=("renamed",))
-        if (e["after"] or {}).get("reason") == "description_repaired"
-    ]
-    assert event["before"]["description"] == junk and event["after"]["name"] == "Resolve late invoices"
+    (event,) = session_taxonomy_repo().events(kinds=("description_changed",))
+    assert event["before"]["description"] == junk and event["after"]["reason"] == "description_repaired"
 
 
 def test_reconciling_batches_keeps_topics_assigned_to_existing_categories():
