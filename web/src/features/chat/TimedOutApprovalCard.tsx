@@ -18,7 +18,7 @@ export const TimedOutApprovalCard = ({
 }) => (
   <div className="tailwindcss-preflight">
     <ToolCallApproval
-      status="timed-out"
+      status="cancelled"
       statusLabel={TIMED_OUT_LABEL}
       statusMessage={TIMED_OUT_MESSAGE}
       title={title}

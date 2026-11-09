@@ -32,7 +32,7 @@ export const APPROVAL_RECORD: Readonly<Record<ApprovalDecision, string>> = {
   allow: 'You allowed',
   allow_session: 'You allowed for this chat',
   deny: 'You declined',
-  timeout: 'No answer in time',
+  timeout: 'Expired',
   cancelled: 'Not answered',
   unattended: 'Nobody could answer',
 }

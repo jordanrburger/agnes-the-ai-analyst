@@ -9925,7 +9925,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "approval_ask_again", False),
             "hint": (
-                "Ask again on timed-out approvals: a timed-out approval card stays in the chat with an Ask again "
+                "Try again on expired approvals: an expired approval card stays in the chat with a Try again "
                 "button. OFF by default. Takes effect on the next chat session and page load."
             ),
         },

@@ -19,7 +19,7 @@ const STATUS: Readonly<Record<ApprovalDecision, Status>> = {
   allow: 'approved',
   allow_session: 'approved',
   deny: 'rejected',
-  timeout: 'timed-out',
+  timeout: 'cancelled',
   cancelled: 'cancelled',
   unattended: 'unattended',
 }

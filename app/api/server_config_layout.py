@@ -4110,11 +4110,11 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
     },
     "features.approval_ask_again": {
-        "label": "Ask again on timed-out approvals",
+        "label": "Try again on expired approvals",
         "area": "chat",
         "group": "Chat",
         "tier": "advanced",
-        "help": "An approval card nobody answered in time stays in the chat as timed out, with an Ask again button "
+        "help": "An approval card nobody answered in time stays in the chat as expired, with a Try again button "
         "that asks the agent to request it again. The agent no longer writes its own note about the timeout in "
         "web chat. Off by default.",
         "control": "toggle",

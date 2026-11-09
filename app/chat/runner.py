@@ -1147,11 +1147,11 @@ TIMEOUT_REPLY_SENTENCE = "sentence"
 _TIMEOUT_REPLY_ENDINGS = {
     TIMEOUT_REPLY_CARD: (
         "End your turn now without writing anything: the person's chat already shows this request as "
-        "timed out, with a button to ask again."
+        "expired, with a Try again button."
     ),
     TIMEOUT_REPLY_SENTENCE: (
         "End your turn now with one short plain sentence telling the person it was not done because "
-        "nobody approved it in time."
+        "the request expired."
     ),
 }
 

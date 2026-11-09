@@ -492,10 +492,10 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "An approval card nobody answered in time stays in the web chat as timed out, says what was not "
-            "done and offers Ask again, which sends a message asking the agent to request it again (a fresh "
+            "done and offers Try again, which sends a message asking the agent to request it again (a fresh "
             "card; nothing runs without it). It is rebuilt from history after a reload. The agent ends such a "
             "web turn without writing anything, keeps one short sentence on Slack and Teams, and retries only "
-            'when the person asks. Off: the card shows only "No answer in time" and is gone after a reload, '
+            'when the person asks. Off: the card shows only "Expired" and is gone after a reload, '
             "and the agent explains the timeout itself."
         ),
     ),

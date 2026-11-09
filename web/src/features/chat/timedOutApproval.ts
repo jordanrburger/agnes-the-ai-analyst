@@ -1,9 +1,9 @@
 import { approvalView } from './approvalView'
 import type { ApprovalCard, DecisionCard, MessagePart, ToolPart } from './model'
 
-export const TIMED_OUT_LABEL = 'No answer in time'
-export const TIMED_OUT_MESSAGE = 'Not done: nobody gave the OK in time.'
-export const ASK_AGAIN_LABEL = 'Ask again'
+export const TIMED_OUT_LABEL = 'Expired'
+export const TIMED_OUT_MESSAGE = 'Not done. The request expired.'
+export const ASK_AGAIN_LABEL = 'Try again'
 export const ASK_AGAIN_WAITS = 'Available once the current answer is finished'
 
 export interface TimedOutApproval {
@@ -14,7 +14,7 @@ export interface TimedOutApproval {
 const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1)
 
 export const askAgainMessage = (title: string) =>
-  `Please try again now: ${lowerFirst(title)}. The earlier request timed out before I could answer, so show me a new approval card.`
+  `Please try again now: ${lowerFirst(title)}. The earlier request expired before I could answer, so show me a new approval card.`
 
 export const timedOutTitle = (card: ApprovalCard, brand: string) =>
   approvalView(card, brand).question.replace(/\?$/, '')

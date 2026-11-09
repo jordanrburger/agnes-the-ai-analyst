@@ -64,9 +64,9 @@ describe('timed-out approval card', () => {
   it('asks the agent to request the action again, and never runs it itself', () => {
     const onSend = vi.fn()
     render(<TimedOutApprovalCard title="Create the agent “Access Auditor”" onSend={onSend} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Ask again' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(onSend).toHaveBeenCalledWith(
-      'Please try again now: create the agent “Access Auditor”. The earlier request timed out before I could answer, so show me a new approval card.',
+      'Please try again now: create the agent “Access Auditor”. The earlier request expired before I could answer, so show me a new approval card.',
     )
   })
 
