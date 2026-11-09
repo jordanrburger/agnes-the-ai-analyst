@@ -508,7 +508,7 @@ def _cold_start(namer: _Namer, taxonomy: Any, topics: Any, run_id: str, queue: l
         namer.bump("named")
         for item in run_topics:
             if item["node_id"] == topic["node_id"]:
-                item.update(name=proposal.name, description=proposal.description, named_at=values["named_at"])
+                item.update({key: values[key] for key in ("name", "description", "named_at") if key in values})
     if namer.counts.get("deferred"):
         return
     named = [t for t in run_topics if t["named_at"] is not None]
