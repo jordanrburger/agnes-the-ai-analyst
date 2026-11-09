@@ -3072,6 +3072,8 @@ export interface paths {
         /**
          * Graph Merges List
          * @description List past merges and separations, newest first, with what each moved.
+         *
+         *     Names every alias a merge moved, whatever collection it came from.
          */
         get: operations["graph_merges_list_api_admin_graph_merges_get"];
         put?: never;
@@ -3100,7 +3102,8 @@ export interface paths {
          *     collections without `allow_disjoint`, they carry different corrections, or
          *     a relationship links them without `drop_internal_edges`, or the same quote
          *     gives them different values for an attribute without
-         *     `keep_canonical_attr_values`. `dry_run` runs the
+         *     `keep_canonical_attr_values`, or the Node to merge away is a row of the
+         *     Entity List. `dry_run` runs the
          *     same checks and returns the same per-merge counts, then writes nothing.
          *     A real run answers `409` while a facts-extraction pass or submitted batch
          *     is in flight, and checks again before each merge: extraction starting
@@ -71093,6 +71096,8 @@ export interface components {
             collection_removed: boolean;
             /** Kind */
             kind: string;
+            /** Orphan Sweep Skipped */
+            orphan_sweep_skipped: boolean;
             /** Orphans Deleted */
             orphans_deleted: number;
         };

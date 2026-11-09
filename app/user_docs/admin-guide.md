@@ -865,6 +865,11 @@ different things into one entity. With **Knowledge Graph merge tools** on in
 quote and relationship, and each person still sees only what their collections
 allow.
 
+The `agnes admin graph` commands for merging need a full admin credential, because
+they work on entities whatever collection they came from. The token `agnes login`
+creates isn't one, so these commands answer `403` with it. Run `agnes init --as-admin`
+or use a full-surface personal access token.
+
 1. Build a list to review on the server (technical):
    `scripts/facts_merge_plan.py --out plan.json --csv plan.csv`. It only reads,
    and only uses strict name matches. Add `--anchors <file>`, a list of your real

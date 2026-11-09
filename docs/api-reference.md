@@ -8101,8 +8101,10 @@ graph records reconcile [--kind ...] [--allow-large-delete]`; deliberately not M
 hidden collection, so an admin's graph reads return to the fast path after
 `graph.record_skills_memory` or `graph.record_organisations` is turned off. Body:
 `{"kind": "skill"|"memory"|"organisation"}`. Returns `{"kind",
-"anchors_removed": n, "collection_removed": bool, "orphans_deleted": n}`. A second run changes
-nothing. `403 sandbox_credential_not_allowed` for a chat or MCP connector token, `409
+"anchors_removed": n, "collection_removed": bool, "orphans_deleted": n, "orphan_sweep_skipped": bool}`.
+`orphan_sweep_skipped` is true when another sweep held the lock, so no empty graph entries were cleared
+and `orphans_deleted` says nothing about them; a later sweep clears them. A second run changes
+nothing and doesn't sweep. `403 sandbox_credential_not_allowed` for a chat or MCP connector token, `409
 record_switch_on` while the switch is on, `409 record_reconcile_in_progress`, `422` for any other
 kind, `501` on DuckDB. CLI: `agnes admin graph records remove --kind skill`; deliberately not
 MCP-exposed.
@@ -8147,8 +8149,9 @@ alias-provenance rebuild [--corpus-id ...] [--dry-run]`; not MCP-exposed.
 - /api/admin/graph/alias-provenance/rebuild
 
 **Merging duplicate Nodes.** These routes need the `graph_merge_tools` switch
-(404 while it is off) and admin rights, and are CLI-reachable but not
-MCP-exposed: a person reviews the plan first, and a wrong merge can join evidence
+(404 while it is off) and a full-surface admin credential: `403` for a `surface=stack` PAT, the
+`agnes login` default, with the fix in the message, and `403 sandbox_credential_not_allowed` for a
+chat or MCP connector token. They are CLI-reachable but not MCP-exposed: a person reviews the plan first, and a wrong merge can join evidence
 from different permission groups.
 
 `POST /api/admin/graph/merges/apply` applies up to 100 merges, each in its own
@@ -8169,7 +8172,8 @@ If the two give different values for an Attribute the merge is refused
 value then leaves the graph, is counted in `claim_attr_values_dropped` and comes
 back on undo. Other refusals: `disjoint_evidence`,
 `corrections_differ`, `edge_corrections_differ`, `claim_attrs_conflict`, `type_mismatch`,
-`node_not_found`, `same_node`, `would_lose_all_evidence`. `409` while a
+`node_not_found`, `same_node`, `would_lose_all_evidence`, and `listed_organisation` when `merged_id`
+is a row of the Entity List, because each row stays its own Organisation. `409` while a
 facts-extraction pass or submitted batch is in flight; a dry run reports that
 in `extraction_in_flight` and still returns its counts. A real run checks again
 before each merge: extraction starting mid-run stops it at the next merge, the
@@ -8184,8 +8188,8 @@ graph merge --plan <file> [--dry-run]`. Build the plan with
 - /api/admin/graph/merges/apply
 
 `GET /api/admin/graph/merges?limit=&cursor=` lists past merges and separations,
-newest first: `{"data": [...], "has_more", "next_cursor"}`. Audit:
-`graph.merge.list`. CLI: `agnes admin graph merges`.
+newest first: `{"data": [...], "has_more", "next_cursor"}`. Each entry names the aliases it moved,
+whatever collection they came from. Audit: `graph.merge.list`. CLI: `agnes admin graph merges`.
 
 - /api/admin/graph/merges
 
