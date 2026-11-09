@@ -123,7 +123,6 @@ def provision(
     require_unprovisioned: bool = False,
     now: datetime | None = None,
 ) -> dict[str, Any]:
-    from app.instance_config import get_value
     from app.instance_overlay import overlay_write_lock
     from src.repositories import jobs_repo, ops_export_repo
 
@@ -139,8 +138,6 @@ def provision(
     }
     if interval_hours is not None:
         values["interval_hours"] = interval_hours
-    if product_events and get_value(settings.SECTION, "include_product_events", default=None) is None:
-        values["include_product_events"] = True
     with overlay_write_lock:
         if settings.explicit_enabled() is False:
             raise Refused(409, "opted_out", "ops_export.enabled is false on this instance")
@@ -152,6 +149,8 @@ def provision(
             )
         previous = settings.settings()
         store_token(token)
+        if product_events and settings.explicit_flag("include_product_events") is None:
+            values["include_product_events"] = True
         enabled_by_provision = _write_overlay_locked(values, enable_if_unset=True)
         events_enabled_by_provision = product_events and _enable_product_events(instance_slug)
         if any(previous[key] != str(values[key]) for key in ("endpoint", "bucket", "instance_slug", "project_id")):

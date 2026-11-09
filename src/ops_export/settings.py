@@ -54,9 +54,9 @@ def enabled() -> bool:
 
 
 def include_product_events() -> bool:
-    from app.instance_config import coerce_flag_value, get_value
+    from app.switches import switch_value
 
-    return coerce_flag_value(get_value(SECTION, "include_product_events", default=None), False)
+    return bool(switch_value("ops_export_product_events"))
 
 
 def settings() -> dict[str, Any]:
@@ -76,12 +76,16 @@ def settings() -> dict[str, Any]:
     return out
 
 
-def explicit_enabled(section: str = SECTION) -> bool | None:
+def explicit_flag(key: str, section: str = SECTION) -> bool | None:
     from app.instance_config import coerce_flag_value, get_value, reset_cache
 
     reset_cache()
-    raw = get_value(section, "enabled", default=None)
+    raw = get_value(section, key, default=None)
     return None if raw is None else coerce_flag_value(raw, False)
+
+
+def explicit_enabled(section: str = SECTION) -> bool | None:
+    return explicit_flag("enabled", section)
 
 
 def storage_hosts(endpoint: str) -> tuple[str, str]:
