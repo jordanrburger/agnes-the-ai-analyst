@@ -74,6 +74,7 @@ export function ResourceName({
     <a
       {...linkProps}
       href={href}
+      title={title}
       className="resource-name__title"
       data-card-title=""
       draggable={false}
@@ -81,7 +82,7 @@ export function ResourceName({
       {title}
     </a>
   ) : (
-    <span className="resource-name__title" data-card-title="">
+    <span className="resource-name__title" title={title} data-card-title="">
       {title}
     </span>
   )

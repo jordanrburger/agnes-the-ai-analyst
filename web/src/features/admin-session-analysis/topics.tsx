@@ -13,7 +13,7 @@ import {
 import { toast } from '../../patterns/toast'
 import type { SessionAnalysisApi, Topic, TopicConversation, TopicsOverview } from './api'
 import { OutcomeChip } from './conversations'
-import { fmtDistance, fmtN, pct } from './format'
+import { fmtDistance, fmtN, pct, sourceLabel } from './format'
 
 export function useTopics(client: SessionAnalysisApi) {
   return useQuery({
@@ -25,7 +25,9 @@ export function useTopics(client: SessionAnalysisApi) {
 function sources(topic: Topic): string {
   const entries = Object.entries(topic.by_source ?? {}).sort((a, b) => b[1] - a[1])
   if (entries.length === 0) return '—'
-  return entries.map(([source, count]) => `${source} ${pct(count, topic.size)}%`).join(' · ')
+  return entries
+    .map(([source, count]) => `${sourceLabel(source)} ${pct(count, topic.size)}%`)
+    .join(' · ')
 }
 
 function topicName(topic: Topic): string {
@@ -50,11 +52,11 @@ function topicColumns(total: number): Column<Topic>[] {
     },
     { id: 'size', header: 'Size', cell: (topic) => fmtN(topic.size) },
     { id: 'share', header: 'Share', cell: (topic) => `${pct(topic.size, total)}%` },
-    { id: 'distance', header: 'Mean distance', cell: (topic) => fmtDistance(topic.mean_distance) },
+    { id: 'distance', header: 'Spread', cell: (topic) => fmtDistance(topic.mean_distance) },
     { id: 'sources', header: 'Sources', cell: sources },
     {
       id: 'medoid',
-      header: 'Medoid conversation',
+      header: 'Most typical conversation',
       cell: (topic) =>
         topic.medoid_source && topic.medoid_thread_id
           ? `${topic.medoid_source} · ${topic.medoid_thread_id}`
@@ -64,28 +66,28 @@ function topicColumns(total: number): Column<Topic>[] {
 }
 
 export function fitModeLabel(mode: string | null | undefined): string {
-  return mode === 'warm' ? 'Warm, from the previous topics' : 'Cold, from scratch'
+  return mode === 'warm' ? 'Updated from the previous Topics' : 'Grouped again from scratch'
 }
 
 export function runFacts(data: TopicsOverview) {
   const { run, drift } = data
   return [
-    { label: 'Fitted', value: run ? <Timestamp value={run.completed_at} /> : 'never' },
-    { label: 'Fit', value: run ? fitModeLabel(run.fit_mode) : '—' },
+    { label: 'Last grouped', value: run ? <Timestamp value={run.completed_at} /> : 'never' },
+    { label: 'How', value: run ? fitModeLabel(run.fit_mode) : '—' },
     { label: 'Topics', value: run ? fmtN(data.topics.length) : '—' },
     {
       label: 'Conversations',
       value: run?.n_conversations != null ? fmtN(run.n_conversations) : '—',
     },
     {
-      label: 'Drift since fit',
+      label: 'Added since then',
       value: drift.total
         ? `${fmtN(drift.incremental)} / ${fmtN(drift.total)} (${pct(drift.incremental, drift.total)}%)`
         : '—',
     },
     {
-      label: 'Pending embeddings',
-      value: `${fmtN(data.pending_embeddings)} analyzed, not yet embedded`,
+      label: 'Waiting to be grouped',
+      value: `${fmtN(data.pending_embeddings)} analyzed, not yet grouped`,
     },
   ]
 }
@@ -174,7 +176,7 @@ const MEMBER_COLUMNS: Column<TopicConversation>[] = [
         <span>{row.task_label || row.task_summary || `${row.source} · ${row.thread_id}`}</span>
         {row.is_medoid && (
           <Badge variant="pill" color="gray-inverse">
-            Medoid
+            Most typical
           </Badge>
         )}
       </span>
@@ -185,7 +187,7 @@ const MEMBER_COLUMNS: Column<TopicConversation>[] = [
     header: 'Outcome',
     cell: (row) => <OutcomeChip succeeded={row.task_succeeded} />,
   },
-  { id: 'distance', header: 'Distance', cell: (row) => fmtDistance(row.distance) },
+  { id: 'distance', header: 'Distance from typical', cell: (row) => fmtDistance(row.distance) },
 ]
 
 function TopicMembers({
@@ -215,7 +217,7 @@ function TopicMembers({
       messages={{ loading: 'Loading this topic…', empty: 'No conversations in this topic yet.' }}
       footer={
         size > rows.length && rows.length > 0
-          ? `Showing the ${fmtN(rows.length)} conversations nearest the topic's centre, of ${fmtN(size)}.`
+          ? `Showing the ${fmtN(rows.length)} most typical conversations, of ${fmtN(size)}.`
           : null
       }
     />

@@ -79,7 +79,7 @@ function flaggedColumns(): Column<FacetRow>[] {
     { id: 'category', header: 'Category', cell: placementLabel },
     {
       id: 'confidence',
-      header: 'Conf.',
+      header: 'Confidence',
       cell: (row) => (row.task_success_confidence != null ? row.task_success_confidence : '—'),
     },
     {

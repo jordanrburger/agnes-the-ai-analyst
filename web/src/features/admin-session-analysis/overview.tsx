@@ -28,16 +28,20 @@ import {
   type ToolUsageRow,
 } from './api'
 import { formatNumber } from '../../patterns/numberFormat'
+import { pluralize } from '../../patterns/pluralize'
 import {
   MIN_RATE_COUNT,
   fmtMoney,
   fmtN,
   fmtTokens,
-  humanize,
+  failureLabel,
   pct,
   rateCounts,
   rateText,
   rateValue,
+  sentimentLabel,
+  sourceLabel,
+  toolLabel,
 } from './format'
 
 export function headlineTiles(summary: Summary): KpiTile[] {
@@ -315,17 +319,24 @@ export function categoryActions({
 
 export function toolErrorFooter(rows: CategoryRow[]): string | undefined {
   const errors = rows.reduce((sum, row) => sum + row.tool_errors, 0)
-  return errors ? `${fmtN(errors)} tool error(s) across all categories.` : undefined
+  return errors
+    ? `${pluralize(errors, 'tool error', 'tool errors')} across all categories.`
+    : undefined
 }
 
 interface CountRow {
   name: string
   total: number
+  hint?: string
 }
 
 function countColumns(label: string, totalOfAll: number, share: boolean): Column<CountRow>[] {
   const columns: Column<CountRow>[] = [
-    { id: 'name', header: label, cell: (row) => row.name },
+    {
+      id: 'name',
+      header: label,
+      cell: (row) => (row.hint ? <span title={row.hint}>{row.name}</span> : row.name),
+    },
     { id: 'total', header: 'Count', cell: (row) => fmtN(row.total) },
     { id: 'share', header: 'Share', cell: (row) => `${pct(row.total, totalOfAll)}%` },
   ]
@@ -348,7 +359,7 @@ function CountTable({
     <IndexBody<CountRow>
       columns={countColumns(label, total, share)}
       rows={rows}
-      rowKey={(row) => row.name}
+      rowKey={(row) => row.hint ?? row.name}
       state={rows.length === 0 ? 'empty' : 'ready'}
       tableClassName="ds-table"
       messages={{ loading: 'Loading…', empty }}
@@ -361,7 +372,7 @@ export function FailureTable({ rows }: { rows: FailureTypeRow[] }) {
     <CountTable
       label="Failure type"
       empty="No failures in this window."
-      rows={rows.map((row) => ({ name: humanize(row.failure_type), total: row.total }))}
+      rows={rows.map((row) => ({ name: failureLabel(row.failure_type), total: row.total }))}
     />
   )
 }
@@ -371,13 +382,13 @@ export function SentimentTable({ rows }: { rows: SentimentRow[] }) {
     <CountTable
       label="Sentiment"
       empty="No data yet."
-      rows={rows.map((row) => ({ name: humanize(row.user_sentiment), total: row.total }))}
+      rows={rows.map((row) => ({ name: sentimentLabel(row.user_sentiment), total: row.total }))}
     />
   )
 }
 
 const SOURCE_COLUMNS: Column<SourceRow>[] = [
-  { id: 'source', header: 'Corpus', cell: (row) => humanize(row.source) },
+  { id: 'source', header: 'Source', cell: (row) => sourceLabel(row.source) },
   { id: 'total', header: 'Total', cell: (row) => fmtN(row.total) },
   {
     id: 'rate',
@@ -394,7 +405,7 @@ export function SourceTable({ rows }: { rows: SourceRow[] }) {
       rowKey={(row) => row.source ?? UNPLACED}
       state={rows.length === 0 ? 'empty' : 'ready'}
       tableClassName="ds-table"
-      messages={{ loading: 'Loading corpora…', empty: 'No data yet.' }}
+      messages={{ loading: 'Loading sources…', empty: 'No data yet.' }}
     />
   )
 }
@@ -419,7 +430,11 @@ export function ToolsTable({
       label="Tool"
       share={false}
       empty="No tool calls recorded."
-      rows={query.data.map((row: ToolUsageRow) => ({ name: row.tool ?? '—', total: row.calls }))}
+      rows={query.data.map((row: ToolUsageRow) => ({
+        name: toolLabel(row.tool),
+        total: row.calls,
+        hint: row.tool ?? undefined,
+      }))}
     />
   )
 }
