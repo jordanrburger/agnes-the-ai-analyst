@@ -82,6 +82,30 @@ def test_abrupt_termination_after_tool():
     assert out.is_technical_failure is True
 
 
+def test_a_chat_turn_that_ran_tools_and_left_no_text_is_an_abrupt_ending():
+    rec = _record(messages=(Message("user", "go"), Message("assistant", "")), last_turn_tool_names=("query",))
+    out = _reconcile(rec, _llm(task_succeeded=True))
+    assert (out.task_succeeded, out.success_signal_source) == (False, "abrupt_termination")
+    assert out.is_technical_failure is True
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"last_turn_tool_names": ("query", "AskUserQuestion")},
+        {"last_turn_tool_names": ()},
+        {"source": "analyst"},
+        {"unattended": True},
+        {"messages": (Message("user", "go"), Message("assistant", "Here it is."))},
+    ],
+)
+def test_other_endings_leave_the_verdict_to_the_model(overrides):
+    base = {"messages": (Message("user", "go"), Message("assistant", "")), "last_turn_tool_names": ("query",)}
+    rec = _record(**{**base, **overrides})
+    out = _reconcile(rec, _llm(task_succeeded=True))
+    assert (out.task_succeeded, out.success_signal_source) == (True, "llm_verdict")
+
+
 def test_recorded_error_outranks_abrupt_termination():
     rec = _record(last_run_status="error", messages=(Message("user", "go"), Message("tool", "{}")))
     out = _reconcile(rec, _llm(task_succeeded=True))

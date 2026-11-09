@@ -257,7 +257,7 @@ def reconcile(
     if not deterministic.assistant_responded_after_last_tool:
         return _technical(
             "abrupt_termination",
-            "Conversation ended on a tool result with no assistant reply after it.",
+            "Conversation ended after a tool call with no assistant reply after it.",
             "abrupt_termination",
         )
 
