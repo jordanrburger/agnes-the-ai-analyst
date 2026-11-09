@@ -207,7 +207,19 @@ def _collection_is_gone(source_dir: Path) -> bool:
     return collection is None or collection.get("deleted_at") is not None
 
 
+def _collection_was_deleted(source_dir: Path) -> bool:
+    from src.repositories import file_corpora_repo
+
+    corpus_id = source_dir.name.removeprefix("collection_")
+    collection = file_corpora_repo().get(corpus_id, include_deleted=True)
+    return collection is not None and collection.get("deleted_at") is not None
+
+
 def _sweep_collection_extract(source_dir: Path) -> None:
+    if _collection_was_deleted(source_dir):
+        shutil.rmtree(source_dir)
+        logger.info("Removed the extract of deleted collection %s", source_dir.name)
+        return
     db_file = source_dir / "extract.duckdb"
     data_dir = source_dir / "data"
     conn = _open_duckdb(str(db_file), read_only=True)

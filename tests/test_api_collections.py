@@ -1877,6 +1877,49 @@ def test_delete_collection_cleans_extract_attached_by_a_reader(seeded_app):
     assert not source_dir.exists()
 
 
+def test_a_deleted_collection_gets_no_extract_back(seeded_app, tmp_path):
+    import io
+    from pathlib import Path
+
+    import pytest
+
+    from src.ingest import tabular
+    from src.orchestrator import SyncOrchestrator
+    from src.repositories import file_corpora_repo, table_registry_repo
+
+    c = seeded_app["client"]
+    extracts = Path(seeded_app["env"]["data_dir"]) / "extracts"
+
+    def collection_with_a_table(name: str) -> str:
+        corpus_id = c.post(
+            "/api/collections", json={"name": name}, headers=_auth(seeded_app["analyst_token"])
+        ).json()["id"]
+        _seed_collection_grant(corpus_id, "analyst1")
+        up = c.post(
+            f"/api/collections/{corpus_id}/files",
+            files={"files": ("a.csv", io.BytesIO(b"a,b\n1,2"), "text/csv")},
+            headers=_auth(seeded_app["analyst_token"]),
+        )
+        assert up.status_code == 201, up.text
+        return corpus_id
+
+    deleted = collection_with_a_table("Deleted Mid Ingest")
+    resp = c.delete(f"/api/collections/{deleted}", headers=_auth(seeded_app["admin_token"]))
+    assert resp.status_code == 204, resp.text
+    late_member = tmp_path / "member.csv"
+    late_member.write_text("a,b\n3,4\n")
+    with pytest.raises(tabular.CollectionDeleted):
+        tabular.ingest_tabular(deleted, "cf_late00000001", str(late_member), "csv", filename="member.csv")
+    assert not (extracts / f"collection_{deleted}").exists()
+    assert not [r for r in table_registry_repo().list_by_source("collection") if r.get("bucket") == deleted]
+
+    left_behind = collection_with_a_table("Deleted Before This Fix")
+    file_corpora_repo().soft_delete(left_behind)
+    assert (extracts / f"collection_{left_behind}" / "data").exists()
+    SyncOrchestrator().rebuild()
+    assert not (extracts / f"collection_{left_behind}").exists()
+
+
 def test_ingest_reingest_and_replace_succeed_while_a_reader_holds_the_extract(seeded_app):
     from pathlib import Path
 
