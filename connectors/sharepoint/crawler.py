@@ -4136,7 +4136,7 @@ def _convert_worker_main(conn: Connection, memory_limit_bytes: int = 0, max_outp
     ``markdown`` ever touching a :class:`_ConvertOutcome`, so it never
     crosses ``conn.send`` at all.
     """
-    process_tree.become_group_leader()
+    process_tree.isolate_conversion_process()
     _reset_inherited_signal_handlers()
     _disable_core_dumps()
     _install_memory_limit(memory_limit_bytes)

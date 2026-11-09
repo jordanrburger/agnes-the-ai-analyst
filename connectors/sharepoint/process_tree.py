@@ -8,11 +8,17 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 _PF_EXITING = 0x4
+_OOM_SCORE_ADJ_MAX = 1000
 
 
-def become_group_leader() -> None:
+def isolate_conversion_process() -> None:
     try:
         os.setsid()
+    except OSError:
+        pass
+    try:
+        with open("/proc/self/oom_score_adj", "w") as f:
+            f.write(str(_OOM_SCORE_ADJ_MAX))
     except OSError:
         pass
 
