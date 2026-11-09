@@ -812,7 +812,18 @@ arrives or is processed is still a signal), the
 results of one analysis, one-off details of a deal, the assistant's unconfirmed
 assumptions and guesses, refused requests and formatting preferences. Its transcript lines carry
 a `[tN]` turn marker (`src/session_analysis/prompt.py::render_marked_transcript`)
-so a signal can cite which turn it came from. With the switch off, extraction
+so a signal can cite which turn it came from. A personal-capture transcript over
+15,000 characters is fitted by `render_user_first_transcript`, which never shortens a
+user message. Older assistant and tool messages keep their first 300 characters,
+oldest first, each marked `[...]`. The last assistant message and anything after it
+are the conversation's ending: they are shortened only if that was not enough, and
+then keep both their start and their end around a `[...]`, because a reply cut at its
+opening reads to the model as a run that stopped. When the abridged conversation
+ended on an assistant reply that reads as finished and no error was recorded, the
+platform metadata says so. If user messages alone still exceed the limit,
+`clip_transcript` elides the middle and keeps the ending. Other prompt versions never
+take this path, so their rendered prompts and the store pass's `#t<hash>` skip are
+unaffected. With the switch off, extraction
 runs prompt version 2 (`PROMPT_VERSION`), with no `knowledge_signals` and no
 turn markers. The version is part of the facet cache key, so turning the switch on
 re-analyzes both corpora once (the chat walk restarts under its

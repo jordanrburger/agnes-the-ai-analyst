@@ -42,6 +42,8 @@ SHORTENED_MESSAGE_CHARS = 300
 
 _SHORTENED = " [...]"
 
+_SHORTENED_MIDDLE = " [...] "
+
 #: How much of the budget goes to the conversation's OPENING. The rest goes to
 #: its ending. Weighted toward the end on purpose — see `clip_transcript`.
 _HEAD_FRACTION = 0.4
@@ -87,10 +89,16 @@ def render_marked_transcript(messages: Sequence[Message]) -> str:
     return "\n".join(f"[t{index}] {m.role}: {m.content}" for index, m in enumerate(messages) if m.content)
 
 
+def _keep_both_ends(content: str, keep: int) -> str:
+    head = int(keep * _HEAD_FRACTION)
+    return f"{content[:head]}{_SHORTENED_MIDDLE}{content[head - keep :]}"
+
+
 def render_user_first_transcript(messages: Sequence[Message], limit: int = MAX_PERSONAL_TRANSCRIPT_CHARS) -> str:
     lines = [f"[t{index}] {m.role}: {m.content}" if m.content else "" for index, m in enumerate(messages)]
     size = len("\n".join(line for line in lines if line))
-    for index, message in enumerate(messages):
+    ending_start = max((i for i, m in enumerate(messages) if m.role == "assistant" and m.content), default=0)
+    for index, message in enumerate(messages[:ending_start]):
         if size <= limit:
             break
         if message.role == "user" or len(message.content or "") <= SHORTENED_MESSAGE_CHARS:
@@ -98,6 +106,18 @@ def render_user_first_transcript(messages: Sequence[Message], limit: int = MAX_P
         shortened = f"[t{index}] {message.role}: {message.content[:SHORTENED_MESSAGE_CHARS]}{_SHORTENED}"
         size -= len(lines[index]) - len(shortened)
         lines[index] = shortened
+    ending = [
+        index
+        for index in range(ending_start, len(messages))
+        if messages[index].role != "user" and len(messages[index].content or "") > SHORTENED_MESSAGE_CHARS
+    ]
+    if size > limit and ending:
+        room = sum(len(messages[index].content) for index in ending) - (size - limit)
+        keep = max(SHORTENED_MESSAGE_CHARS, room // len(ending) - len(_SHORTENED_MIDDLE))
+        for index in ending:
+            message = messages[index]
+            if len(message.content) > keep + len(_SHORTENED_MIDDLE):
+                lines[index] = f"[t{index}] {message.role}: {_keep_both_ends(message.content, keep)}"
     return "\n".join(line for line in lines if line)
 
 
@@ -345,6 +365,15 @@ def build_prompt(
             "and tool messages are shortened and marked [...], and if that was not "
             "enough the middle is elided and marked inline"
         )
+        if (
+            deterministic.last_message_role == "assistant"
+            and deterministic.final_assistant_message_complete
+            and not record.has_error
+        ):
+            lines.append(
+                "- the conversation ended on an assistant reply that reads as finished; "
+                "a [...] marks text removed for this abridgement, not an assistant that stopped"
+            )
     elif truncated:
         lines.append(
             "- transcript abridged to fit: its opening and its ending are both "
