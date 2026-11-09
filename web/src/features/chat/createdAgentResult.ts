@@ -8,6 +8,7 @@ export interface CreatedAgentResult {
   name: string
   conversationId: string
   href: string
+  undoAvailable: boolean
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -35,5 +36,6 @@ export const createdAgentOf = (part: ToolPart): CreatedAgentResult | null => {
     name: out.name,
     conversationId: out.conversation_id,
     href: agentHref(out.agent_id),
+    undoAvailable: out.undo_available === true,
   }
 }

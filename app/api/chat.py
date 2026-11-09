@@ -4961,6 +4961,7 @@ def _approval_change(frame: dict) -> str:
 
 
 async def _steer_on_socket(ws: WebSocket, mgr: ChatManager, chat_id: str, email: str, frame: dict) -> None:
+    from app.chat.agent_use import AgentUnavailable
     from app.chat.frames import SteerFrame
     from app.chat.steering import SteeringRefused
 
@@ -4979,6 +4980,8 @@ async def _steer_on_socket(ws: WebSocket, mgr: ChatManager, chat_id: str, email:
         await mgr.steer(chat_id, update.turn_id, update.text, sender_email=email, client_msg_id=update.client_msg_id)
     except SteeringRefused as exc:
         await _send_answer_frame(ws, chat_id, {**result, "status": "rejected", "reason": exc.reason})
+    except AgentUnavailable as exc:
+        await _send_answer_frame(ws, chat_id, {**result, "status": "rejected", "reason": exc.code, "message": str(exc)})
     except Exception:
         logger.exception("steering delivery failed for chat %s", chat_id)
         await _send_answer_frame(ws, chat_id, {**result, "status": "unconfirmed", "reason": "delivery_unconfirmed"})

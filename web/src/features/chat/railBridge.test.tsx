@@ -45,6 +45,7 @@ describe('reloadRail', () => {
             name: 'Invoice reviewer',
             conversationId: 'new-conversation',
             href: '/chat?session=new-conversation',
+            undoAvailable: false,
           }}
         />
       </QueryClientProvider>,

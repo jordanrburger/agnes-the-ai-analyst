@@ -102,6 +102,10 @@
       "kind": "reversible",
       "reason": "Removes the owner assignment of a certified query; the owner can be assigned again in the same panel."
     },
+    "features/chat/CreatedAgentLink.tsx": {
+      "kind": "undo",
+      "reason": "Undo of a creation made moments ago in the same chat; the server refuses once anyone has written to the agent or it has run, so nothing a person made is lost, and a confirm on an Undo would double the step the principle exists to spare."
+    },
     "features/chat/UserNoteLine.tsx": {
       "kind": "undo",
       "reason": "Delete is deferred (scheduleDelete) and Undo cancels it before the request is sent."

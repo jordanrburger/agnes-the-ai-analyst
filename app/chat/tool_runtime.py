@@ -219,17 +219,18 @@ def tool_turn(
 
 def record_prompt(turn: ToolTurn) -> None:
     from app.chat.audit import write_audit
-    from app.chat.manager import _record_message_sent, emit_chat_message_event
+    from app.chat.manager import _fenced_by_agent, _record_message_sent, emit_chat_message_event
     from app.chat.types import Surface
     from src.repositories import chat_message_repo
 
-    message = chat_message_repo().append_message(
-        session_id=turn.session_id,
-        role="user",
-        content=turn.prompt,
-        sender_email=turn.caller_email,
-        turn_id=turn.turn_id,
-    )
+    with _fenced_by_agent(turn.agent.get("id")):
+        message = chat_message_repo().append_message(
+            session_id=turn.session_id,
+            role="user",
+            content=turn.prompt,
+            sender_email=turn.caller_email,
+            turn_id=turn.turn_id,
+        )
     chars = len(turn.prompt)
     write_audit(
         user_email=turn.caller_email,

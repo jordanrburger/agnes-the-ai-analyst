@@ -386,3 +386,93 @@ def test_source_agent_cannot_create_a_target_beyond_its_own_authority(creation_w
     ]
     if axis == "connections":
         assert agent_action_policy_repo().policy_for_agent(allowed.json()["agent_id"]) == {"finance-read": {}}
+
+
+def test_undo_in_chat_deletes_an_untouched_agent_and_refuses_one_in_use(creation_world):
+    from app.api.broker import _mint_identity_jwt
+    from src.repositories import agents_repo, chat_message_repo
+
+    world = creation_world
+
+    def undo(agent_id):
+        session = _live_turn(world)
+        return world.client.post(
+            f"{PATH}/{agent_id}/undo-in-chat", headers=_auth(_mint_identity_jwt(session.id)), json={}
+        )
+
+    fresh = _create(world, _live_turn(world), key="fresh-helper").json()
+    undone = undo(fresh["agent_id"])
+    assert undone.status_code == 200, undone.text
+    assert undone.json() == {"agent_id": fresh["agent_id"], "undone": True}
+    assert agents_repo().get_by_id(fresh["agent_id"])["deleted_at"] is not None
+
+    used = _create(world, _live_turn(world), key="used-helper").json()
+    chat_message_repo().append_message(
+        session_id=used["conversation_id"], role="user", content="hello", sender_email=OWNER
+    )
+    refused = undo(used["agent_id"])
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == "agent_in_use"
+    assert agents_repo().get_by_id(used["agent_id"])["deleted_at"] is None
+
+    agents_repo().create(id="by-hand", owner_user_id="owner1", name="By Hand", slug="by-hand", status="ready")
+    not_made_here = undo("by-hand")
+    assert not_made_here.status_code == 409 and not_made_here.json()["detail"]["code"] == "creation_not_undoable"
+    assert agents_repo().get_by_id("by-hand")["deleted_at"] is None
+
+
+def test_a_message_landing_while_the_agent_is_deleted_waits_and_is_refused(creation_world):
+    import threading
+    import time
+
+    import sqlalchemy as sa
+
+    from app.chat.agent_use import AgentUnavailable, using_agent
+    from src.db_pg import get_engine
+    from src.repositories import agent_settings_changes_repo, agents_repo, chat_message_repo
+
+    made = _create(creation_world, _live_turn(creation_world), key="racing-helper").json()
+    held, done = threading.Event(), threading.Event()
+
+    def delete_under_fence():
+        with agent_settings_changes_repo().agent_use_fence(made["agent_id"], exclusive=True):
+            held.set()
+            with get_engine().connect() as conn:
+                waiting = sa.text(
+                    "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND objsubid = 1"
+                    " AND classid::bigint = (hashtext(:k)::bigint >> 32) & 4294967295"
+                    " AND objid::bigint = hashtext(:k)::bigint & 4294967295"
+                )
+                key = {"k": f"agent-use:{made['agent_id']}"}
+                deadline = time.monotonic() + 5
+                while not conn.execute(waiting, key).scalar() and time.monotonic() < deadline:
+                    conn.rollback()
+            agents_repo().soft_delete(made["agent_id"])
+        done.set()
+
+    deleter = threading.Thread(target=delete_under_fence)
+    deleter.start()
+    assert held.wait(5)
+    with pytest.raises(AgentUnavailable) as refused, using_agent(made["agent_id"]):
+        chat_message_repo().append_message(
+            session_id=made["conversation_id"], role="user", content="hello", sender_email=OWNER
+        )
+    deleter.join(5)
+    assert done.is_set() and refused.value.reason == "deleted" and refused.value.code == "agent_deleted"
+    assert not any(m.role == "user" for m in chat_message_repo().list_recent_messages(made["conversation_id"]))
+
+
+def test_undo_refuses_while_a_message_is_landing_on_the_agent(creation_world, monkeypatch):
+    from app.api.broker import _mint_identity_jwt
+    from app.chat.agent_use import using_agent
+    from src.repositories import agent_settings_changes_pg, agents_repo
+
+    monkeypatch.setattr(agent_settings_changes_pg, "USE_FENCE_TIMEOUT_MS", 100)
+    made = _create(creation_world, _live_turn(creation_world), key="landing-helper").json()
+    with using_agent(made["agent_id"]):
+        refused = creation_world.client.post(
+            f"{PATH}/{made['agent_id']}/undo-in-chat",
+            headers=_auth(_mint_identity_jwt(_live_turn(creation_world).id)),
+            json={},
+        )
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == "agent_in_use"
+    assert agents_repo().get_by_id(made["agent_id"])["deleted_at"] is None

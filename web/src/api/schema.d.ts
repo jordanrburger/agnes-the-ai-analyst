@@ -33481,6 +33481,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/conversational-agents/{agent_id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo Agent Creation
+         * @description Undo the creation of an agent made in chat, from the owner's browser, where the created-agent card offers it. The agent is deleted as `DELETE /api/v1/agents/{agent_id}` deletes it. It works for 24 hours after a creation made in chat by any of the owner's agents (`409 creation_not_undoable` otherwise), and only while the owner has not written to the new agent and it has not run (`409 agent_in_use`). Anyone but the owner gets `404 agent_not_found`.
+         */
+        post: operations["undo_agent_creation_api_v1_conversational_agents__agent_id__undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/conversational-agents/{agent_id}/undo-in-chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo Agent Creation In Chat
+         * @description Undo the creation of an agent from the owner's live chat, when the person takes it back in this turn: the agent is deleted as `DELETE /api/v1/agents/{agent_id}` deletes it. It works for 24 hours after the agent of this chat made it (`409 creation_not_undoable` for any other agent), and only while the owner has not written to the new agent and it has not run (`409 agent_in_use`). `403 not_your_agent` from a chat with an agent someone else owns; `403 human_turn_required` from a scheduled, triggered or delegated run; `404 agent_not_found` for an agent the person does not own.
+         */
+        post: operations["undo_agent_creation_in_chat_api_v1_conversational_agents__agent_id__undo_in_chat_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/files/shared/{token}": {
         parameters: {
             query?: never;
@@ -50892,6 +50932,13 @@ export interface components {
             template_entity_id?: string | null;
             /** Tone */
             tone?: string | null;
+        };
+        /** ConversationalAgentUndoOut */
+        ConversationalAgentUndoOut: {
+            /** Agent Id */
+            agent_id: string;
+            /** Undone */
+            undone: boolean;
         };
         /** CopyContributionsBody */
         CopyContributionsBody: {
@@ -158114,6 +158161,100 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConversationalAgentOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    undo_agent_creation_api_v1_conversational_agents__agent_id__undo_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationalAgentUndoOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    undo_agent_creation_in_chat_api_v1_conversational_agents__agent_id__undo_in_chat_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationalAgentUndoOut"];
                 };
             };
             /** @description Not authenticated */

@@ -23,7 +23,8 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
@@ -2605,6 +2606,26 @@ async def delete_agent(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     row = _load_agent(agent_id, user, conn, require_owner=True)
+    await run_in_threadpool(delete_agent_profile, row, user)
+
+
+@contextmanager
+def agent_delete_fence(agent_id: str) -> Iterator[None]:
+    from src.repositories import agent_settings_changes_repo
+    from src.repositories.agent_settings_changes_pg import AgentLockBusy
+
+    if not use_pg():
+        yield
+        return
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(agent_settings_changes_repo().agent_use_fence(agent_id, exclusive=True))
+        except AgentLockBusy as exc:
+            raise _err(409, "agent_in_use", "A message or run is landing on this agent right now; try again.") from exc
+        yield
+
+
+def refuse_undeletable(row: dict[str, Any]) -> None:
     if row.get("is_default"):
         raise _err(400, "default_agent_undeletable", "the default agent cannot be deleted")
     from src.chief_of_staff.provisioning import UNDELETABLE_CODE, is_chief_of_staff
@@ -2612,42 +2633,35 @@ async def delete_agent(
     if is_chief_of_staff(row):
         raise _err(409, UNDELETABLE_CODE, "your Chief of Staff is your personal agent and cannot be deleted")
 
-    agents_repo().soft_delete(agent_id)
+
+def delete_agent_profile(
+    row: dict[str, Any],
+    user: dict[str, Any],
+    audit_params: dict[str, Any] | None = None,
+    *,
+    soft_deleted: bool = False,
+) -> None:
+    agent_id = str(row["id"])
+    if not soft_deleted:
+        refuse_undeletable(row)
+        with agent_delete_fence(agent_id):
+            agents_repo().soft_delete(agent_id)
     from app.services.agent_share_notify import sync_owner_declines
 
     sync_owner_declines(agent_id)
-    # Revoke every PAT minted for this agent — a deleted agent must not
-    # leave live credentials behind. Belt-and-suspenders, not the sole
-    # guard: `soft_delete` and `revoke_for_agent` are two separate
-    # connections/transactions, so if this call fails after the soft-delete
-    # above already committed, an orphaned agent PAT would otherwise keep
-    # authenticating. `app.auth.pat_resolver.resolve_token_to_user` closes
-    # that gap independently — on the `typ="agent_pat"` path it loads the
-    # agent row by the JWT's `agent_id` claim and rejects
-    # (`"agent_pat_agent_deleted"`) when it is missing or soft-deleted, so a
-    # deleted agent's PAT dies even if this revoke call never runs.
     access_token_repo().revoke_for_agent(agent_id)
     _cascade_delete_agent_resources(agent_id)
-    # Same cleanup the /agents builder's own delete does (Task C1.1): drop
-    # any sharing grants too, so a later agent can never inherit a dangling
-    # grant through id reuse and /admin/access shows no orphan row.
     try:
         resource_grants_repo().delete_by_resource(ResourceType.AGENT.value, agent_id)
     except Exception:
         logger.warning("agents_admin: grant cleanup failed for %s", agent_id, exc_info=True)
-    # The builder conversations about this draft. Their marker keeps them out
-    # of the chat rail on the promise that the builder hands them back — a
-    # promise a deleted draft's builder cannot keep, which would leave the
-    # transcripts reachable from nowhere. Released and archived instead.
-    # Best-effort for the same reason as the grants above: a failure here must
-    # not undo a delete that has already committed.
     try:
         from src.repositories import chat_session_repo
 
         chat_session_repo().release_profile_subject(agent_id)
     except Exception:
         logger.warning("agents_admin: builder-session release failed for %s", agent_id, exc_info=True)
-    _audit(user["id"], "agent.delete", agent_id)
+    _audit(user["id"], "agent.delete", agent_id, audit_params)
 
 
 def _unbind_agent_prompt(agent_id: str) -> None:

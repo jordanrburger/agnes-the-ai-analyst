@@ -13,7 +13,13 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.api.agent_topics import require_posting_session
-from app.api.agents_admin import CreateAgentRequest, create_agent_profile
+from app.api.agents_admin import (
+    CreateAgentRequest,
+    agent_delete_fence,
+    create_agent_profile,
+    delete_agent_profile,
+    refuse_undeletable,
+)
 from app.api.agents_builder_shared import (
     _canonical_plugin_id,
     _classify_knowledge,
@@ -22,7 +28,7 @@ from app.api.agents_builder_shared import (
 from app.api.mcp_passthrough import _visible_passthrough_tools
 from app.api.mcp_policy import CallerAuthority, agent_principal_authority, caller_authority
 from app.auth.access import require_agent_profiles_enabled
-from app.auth.dependencies import _get_db, get_current_user
+from app.auth.dependencies import _get_db, get_current_user, require_human_credential, require_session_token
 from app.auth.session_principal import AgentPrincipal
 from app.chat.agent_conversations import new_thread_session_id, require_conversations_enabled
 from src.agent_chat_setup.names import generated_agent_name
@@ -33,7 +39,9 @@ from src.human_turn import HUMAN_CHAT_SURFACES, HumanTurnRefused, verified_human
 from src.repositories import (
     agent_action_policy_repo,
     agent_conversation_repo,
+    agent_runs_repo,
     agents_repo,
+    chat_message_repo,
     chat_session_repo,
     idempotency_repo,
     mcp_sources_repo,
@@ -85,6 +93,11 @@ class ConversationalAgentOut(BaseModel):
     url: str
     web_url: str | None = None
     created: bool
+
+
+class ConversationalAgentUndoOut(BaseModel):
+    agent_id: str
+    undone: bool
 
 
 def _err(code: str, status: int = 409) -> HTTPException:
@@ -370,3 +383,58 @@ def create_from_conversation(
             response.status_code = 200
             result["created"] = False
         return result
+
+
+def _undo_creation(
+    agent_id: str, owner: dict[str, Any], audit_params: dict[str, Any], source_agent_id: str | None = None
+) -> dict[str, Any]:
+    from app.api.agent_settings_changes import _agent_lock
+
+    agent = agents_repo().get_by_id(agent_id) if agent_id else None
+    if agent is None or agent.get("deleted_at") is not None or str(agent.get("owner_user_id")) != str(owner["id"]):
+        raise _err("agent_not_found", 404)
+    record = idempotency_repo().creation_record(str(owner["id"]), agent_id)
+    if record is None or (source_agent_id is not None and record["source_agent_id"] != source_agent_id):
+        raise _err("creation_not_undoable")
+    with agent_delete_fence(agent_id), _agent_lock(agent_id):
+        agent = agents_repo().get_by_id(agent_id)
+        if agent is None or agent.get("deleted_at") is not None:
+            raise _err("agent_not_found", 404)
+        sessions = chat_session_repo().list_agent_sessions(owner["email"], agent_id)
+        written = any(
+            message.role == "user"
+            for session in sessions
+            for message in chat_message_repo().list_recent_messages(session.id)
+        )
+        if written or agent_runs_repo().list_for_agent(agent_id, limit=1):
+            raise _err("agent_in_use")
+        refuse_undeletable(agent)
+        agents_repo().soft_delete(agent_id)
+    delete_agent_profile(agent, owner, {"undo_of": "agent.create", **audit_params}, soft_deleted=True)
+    return {"agent_id": agent_id, "undone": True}
+
+
+@router.post(
+    "/{agent_id}/undo", response_model=ConversationalAgentUndoOut, dependencies=[Depends(require_session_token)]
+)
+def undo_agent_creation(agent_id: str, user: dict = Depends(require_human_credential)) -> dict[str, Any]:
+    """Undo the creation of an agent made in chat, from the owner's browser, where the created-agent card offers it. The agent is deleted as `DELETE /api/v1/agents/{agent_id}` deletes it. It works for 24 hours after a creation made in chat by any of the owner's agents (`409 creation_not_undoable` otherwise), and only while the owner has not written to the new agent and it has not run (`409 agent_in_use`). Anyone but the owner gets `404 agent_not_found`."""
+    owner = users_repo().get_by_id(str(user["id"]))
+    if owner is None or owner.get("active") is False:
+        raise _err("agent_not_found", 404)
+    return _undo_creation(agent_id, owner, {"undone_via": "card"})
+
+
+@router.post("/{agent_id}/undo-in-chat", response_model=ConversationalAgentUndoOut)
+def undo_agent_creation_in_chat(
+    agent_id: str,
+    principal: tuple[str, str, str] = Depends(require_posting_session),
+) -> dict[str, Any]:
+    """Undo the creation of an agent from the owner's live chat, when the person takes it back in this turn: the agent is deleted as `DELETE /api/v1/agents/{agent_id}` deletes it. It works for 24 hours after the agent of this chat made it (`409 creation_not_undoable` for any other agent), and only while the owner has not written to the new agent and it has not run (`409 agent_in_use`). `403 not_your_agent` from a chat with an agent someone else owns; `403 human_turn_required` from a scheduled, triggered or delegated run; `404 agent_not_found` for an agent the person does not own."""
+    owner, witness = _human_owner(principal)
+    return _undo_creation(
+        agent_id,
+        owner,
+        {"undone_via": "chat", "session_id": principal[0], "via_agent_id": witness["agent_id"]},
+        source_agent_id=witness["agent_id"],
+    )

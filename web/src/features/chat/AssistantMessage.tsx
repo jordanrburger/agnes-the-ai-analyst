@@ -29,6 +29,7 @@ import { ScheduleProposalCard } from '../schedule-proposals/ScheduleProposalCard
 import type { ScheduleProposalsClient } from '../schedule-proposals/api'
 import { SettingsChangeCard } from '../settings-changes/SettingsChangeCard'
 import type { SettingsChangesClient } from '../settings-changes/api'
+import type { ConversationalAgentsClient } from '../conversational-agents/api'
 import { settingsChangeIdsOf, settingsChangeOf } from './settingsChangeResult'
 import { SecretOfferCard } from '../settings-changes/SecretOfferCard'
 import { secretCardOf } from '../settings-changes/secretCardResult'
@@ -79,6 +80,7 @@ export const AssistantMessage = ({
   artifactCards,
   scheduleProposals,
   settingsChanges,
+  conversationalAgents,
   chatConnections,
   fileChips,
   citations,
@@ -101,6 +103,7 @@ export const AssistantMessage = ({
   artifactCards: ArtifactCards | undefined
   scheduleProposals?: ScheduleProposalsClient
   settingsChanges?: SettingsChangesClient
+  conversationalAgents?: ConversationalAgentsClient
   chatConnections?: ChatConnectionsClient
   fileChips: FileChipsContext | undefined
   citations: Citations | undefined
@@ -267,7 +270,16 @@ export const AssistantMessage = ({
             })}
           {steps.flatMap((part) => {
             const agent = createdAgentOf(part)
-            return agent ? [<CreatedAgentLink key={part.tool_use_id} agent={agent} />] : []
+            return agent
+              ? [
+                  <CreatedAgentLink
+                    key={part.tool_use_id}
+                    agent={agent}
+                    client={conversationalAgents}
+                    madeAt={message.createdAt}
+                  />,
+                ]
+              : []
           })}
           {chatConnections &&
             steps.flatMap((part) => {

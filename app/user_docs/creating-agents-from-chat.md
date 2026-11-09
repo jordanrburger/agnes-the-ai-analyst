@@ -17,6 +17,11 @@ name, such as "Report Ranger". You can rename it later. The answer names the new
 with a link to its conversation, and the card below the answer opens the agent's page. A scheduled run, a delegated
 request or a shared conversation cannot create an agent.
 
+Changed your mind? **Undo** on the card, or asking the agent to take it back in
+the same chat, deletes the new agent. That works for 24 hours, and only while
+nobody has written to the new agent and it has not run; after that, delete it
+on the agent's page.
+
 ## The new agent sets itself up
 
 A new agent's conversation opens with its own questions: what it should do,
