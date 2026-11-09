@@ -4099,6 +4099,8 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Published Space reader: authored or generated homepages, cards, compact or list layout, "
             "optional breadcrumb navigation, HTML Pages, atomic curation and caller-filtered index reads. Requires artifact_knowledge_spaces. "
+            "It also lets an Editor read the stored HTML of any artifact (`agnes artifact read --html`, MCP "
+            '`artifact_read(representation="html")`); off, that read answers 404. '
             "Off preserves existing authored reading and stored content. Read on every request."
         ),
     ),

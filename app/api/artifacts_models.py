@@ -762,6 +762,10 @@ class ArtifactContentResponse(_Out):
         default=None,
         description="Set when the text is over artifacts.limits.max_link_rewrite_bytes and its links are not listed.",
     )
+    html_available: bool | None = Field(
+        default=None,
+        description="True when this version's HTML page can be read with representation=html instead.",
+    )
 
 
 class ArtifactErrorConnection(_Out):
