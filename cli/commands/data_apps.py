@@ -1284,7 +1284,7 @@ def delete_app(
     ),
     keep_tables: bool = typer.Option(False, "--keep-tables", hidden=True),
 ):
-    """Delete a data app with the code Agnes hosts for it and its sharing.
+    """Delete a data app permanently, live or in trash, with the code Agnes hosts for it and its sharing.
 
     The tables the app collected stay in the catalog unless you pass --delete-tables.
 
