@@ -53,8 +53,10 @@ from app.switches import switch_value
 from app.worker.kinds_session_topics import FIT_IDEMPOTENCY_KEY, last_degradation_from_jobs
 from src.ingest.embeddings import embedding_capability, embedding_model_name
 from src.llm_pricing import call_cost_usd
+from src.agent_runs import end_reason, public_end_detail
 from src.repositories import (
     RequiresPostgresBackend,
+    agent_runs_repo,
     jobs_repo,
     session_facet_embeddings_repo,
     session_facets_repo,
@@ -297,22 +299,37 @@ class PromptDisclosure(BaseModel):
     sentiments: list[str]
 
 
+class RunEnd(BaseModel):
+    trigger_kind: str
+    status: str
+    end_reason: str | None = None
+    error_code: str | None = None
+    compactions: int | None = None
+    finished_at: datetime | None = None
+    stop_reason: str | None = None
+    local_cause: str | None = None
+    api_error_status: int | None = None
+
+
 class FaithfulExtraction(BaseModel):
     state: Literal["faithful"]
     row: FacetRow
     transcript: str
     prompt_version: int
+    run_end: RunEnd | None = None
 
 
 class StaleExtraction(BaseModel):
     state: Literal["stale"]
     row: FacetRow
     current_prompt_version: int
+    run_end: RunEnd | None = None
 
 
 class GoneExtraction(BaseModel):
     state: Literal["gone"]
     row: FacetRow
+    run_end: RunEnd | None = None
 
 
 ExtractionDisclosure = FaithfulExtraction | StaleExtraction | GoneExtraction
@@ -1123,7 +1140,7 @@ def _locate_chat_record(thread_id: str) -> ConversationRecord | None:
     """
     from app.api.conversations_export import _export_denial_reason
     from app.worker.kinds_conversation_export import _repo_bundle
-    from app.worker.kinds_session_facets import record_from_conversation
+    from app.worker.kinds_session_facets import record_from_conversation, with_run_ends
     from src.conversation_export import ConversationExportRepoBundle, records_for_session_ids
     from src.observability.content_policy import content_export_mode, make_export_scrubber
 
@@ -1138,7 +1155,7 @@ def _locate_chat_record(thread_id: str) -> ConversationRecord | None:
     records = records_for_session_ids(bundle, [thread_id])
     if not records:
         return None
-    return record_from_conversation(records[0])
+    return with_run_ends([record_from_conversation(records[0])])[0]
 
 
 def _locate_record(source: str, thread_id: str) -> ConversationRecord | None:
@@ -1164,6 +1181,26 @@ def _build_extractor(cfg: dict) -> tuple[Any, str]:
     extractor = session_analysis_extractor(cfg.get("model"), "session_facets")
     model = extractor_model(extractor) or cfg.get("model") or "unknown"
     return extractor, model
+
+
+def _run_end(source: str, thread_id: str) -> dict | None:
+    if source != "chat" or not switch_value("session_analysis_run_end"):
+        return None
+    row = agent_runs_repo().latest_run_ends([thread_id]).get(thread_id)
+    if row is None:
+        return None
+    detail = public_end_detail(row["end_detail"]) or {}
+    return {
+        "trigger_kind": row["trigger_kind"],
+        "status": row["status"],
+        "end_reason": end_reason(row),
+        "error_code": row["error_code"],
+        "compactions": row["compactions"],
+        "finished_at": row["finished_at"],
+        "stop_reason": detail.get("stop_reason"),
+        "local_cause": detail.get("local_cause"),
+        "api_error_status": detail.get("api_error_status"),
+    }
 
 
 @router.get("/facets/{source}/{thread_id}/extraction", response_model=ExtractionDisclosure)
@@ -1199,19 +1236,21 @@ def extraction(
     if row is None:
         raise HTTPException(status_code=404, detail="no facets stored for this conversation")
 
+    run_end = _run_end(source, thread_id)
     record = _locate_record(source, thread_id)
     if record is None:
-        return {"state": "gone", "row": row}
+        return {"state": "gone", "row": row, "run_end": run_end}
     knowledge_signals = get_memory_config() is not None
     personal_signals = _personal_signals(source, knowledge_signals)
     current_version = facets_prompt_version(knowledge_signals=knowledge_signals, personal_signals=personal_signals)
     if row.get("prompt_version") != current_version:
-        return {"state": "stale", "row": row, "current_prompt_version": current_version}
+        return {"state": "stale", "row": row, "current_prompt_version": current_version, "run_end": run_end}
     transcript, _truncated = transcript_for_extraction(
         record, knowledge_signals=knowledge_signals, personal_signals=personal_signals
     )
     return {
         "state": "faithful",
+        "run_end": run_end,
         "row": row,
         "transcript": transcript,
         "prompt_version": current_version,

@@ -1619,6 +1619,21 @@ class AgentRunsPgRepository:
                 {"ref": trigger_ref, "after": after_started_at},
             ).scalar()
 
+    def latest_run_ends(self, session_ids: list[str]) -> dict[str, dict[str, Any]]:
+        wanted = [s for s in session_ids if s]
+        if not wanted:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT DISTINCT ON (session_id) session_id, trigger_kind, status, error_code, outcome_json, "
+                    "compactions, end_detail, finished_at FROM agent_runs WHERE session_id IN :ids "
+                    "ORDER BY session_id, started_at DESC NULLS LAST, id DESC"
+                ).bindparams(sa.bindparam("ids", expanding=True)),
+                {"ids": wanted},
+            ).mappings()
+            return {str(row["session_id"]): dict(row) for row in rows}
+
     def session_ids_for_trigger_kinds(self, session_ids: list[str], trigger_kinds: tuple[str, ...]) -> set[str]:
         """Which of these conversations were produced by an UNATTENDED run.
 

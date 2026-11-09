@@ -7700,6 +7700,20 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "run_end": {
+            "kind": "object",
+            "hint": (
+                "How a conversation's latest agent run ended, on its panel on /admin/session-analysis, "
+                "and a verdict rule that files a run recorded as stopped as a technical failure."
+            ),
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("session_analysis", "run_end", "enabled"), False),
+                    "hint": "Off by default. Applies to conversations extracted from now on, no restart.",
+                },
+            },
+        },
         "failure_issues": {
             "kind": "object",
             "hint": (

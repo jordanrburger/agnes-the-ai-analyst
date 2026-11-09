@@ -54,11 +54,12 @@ import logging
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import fields
+from dataclasses import fields, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.instance_config import get_memory_config, get_session_analysis_config
+from app.switches import switch_value
 from connectors.llm.exceptions import TRANSIENT_LLM_ERRORS
 from src.corporate_memory.capture import (
     CaptureStatus,
@@ -70,7 +71,8 @@ from src.corporate_memory.capture import (
 )
 from src.corporate_memory.llm_client import build_memory_extractor
 from src.observability.llm_context import current_llm_context, llm_context
-from src.repositories import chat_message_feedback_repo, export_watermarks_repo, session_facets_repo
+from src.agent_runs import end_reason
+from src.repositories import agent_runs_repo, chat_message_feedback_repo, export_watermarks_repo, session_facets_repo
 from src.repository_errors import RequiresPostgresBackend
 from src.session_analysis.extract import (
     FacetExtractionError,
@@ -450,6 +452,16 @@ def record_from_conversation(conv: dict) -> ConversationRecord:
     )
 
 
+def with_run_ends(records: list[ConversationRecord]) -> list[ConversationRecord]:
+    if not switch_value("session_analysis_run_end"):
+        return records
+    runs = agent_runs_repo().latest_run_ends([record.thread_id for record in records])
+    return [
+        replace(record, run_end_reason=end_reason(runs[record.thread_id])) if record.thread_id in runs else record
+        for record in records
+    ]
+
+
 def _personal_capture_on() -> bool:
     from src.corporate_memory.personal_capture import personal_capture_on
 
@@ -620,7 +632,7 @@ def run_session_facets(payload: dict) -> dict:
     last_key = raw_page[-1][1]
 
     page = [record_from_conversation(conv) for conv, _key in raw_page]
-    page = [r for r in page if r.thread_id and r.has_conversation]
+    page = with_run_ends([r for r in page if r.thread_id and r.has_conversation])
 
     # Taken from the SAME export record the verdict is computed from, never
     # re-queried afterwards — a later read could return feedback this record

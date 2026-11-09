@@ -76,6 +76,7 @@ SUCCESS_SIGNAL_SOURCES = (
     "explicit_feedback",
     "external_outcome",
     "recorded_error",
+    "run_end",
     "abrupt_termination",
     "long_engaged",
     "llm_verdict",
@@ -179,6 +180,7 @@ class ConversationRecord:
     user_id: str | None = None
     agent_id: str | None = None
     tool_error_count_by_name: dict[str, int] | None = None
+    run_end_reason: str | None = None
 
     @property
     def has_error(self) -> bool:

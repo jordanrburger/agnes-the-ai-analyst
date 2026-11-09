@@ -1202,6 +1202,12 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   file is analysed from the file alone. This stops new analysis only and erases
   nothing: to remove a session's analysis, mark it private or purge it. Turned back
   on, sessions that waited are analysed.
+  Turn on **Use how a run ended in the verdict** under Session analysis in
+  [Instance settings](/admin/server-config) to see **How the run ended** on a
+  conversation's panel. A run the platform recorded as stopped, for example by
+  a time or budget limit, then counts as a technical failure whatever the
+  model concluded. It costs no AI call and applies to conversations analysed
+  from then on; a thumbs up or down still decides first.
   `agnes admin session-analysis status` shows whether analysis is on, its
   model and schedule, and how many sessions are waiting, with how long the oldest
   has waited. A session waits once it has had no new event for 30 minutes. If

@@ -56399,6 +56399,7 @@ export interface components {
             /** Prompt Version */
             prompt_version: number;
             row: components["schemas"]["FacetRow"];
+            run_end?: components["schemas"]["RunEnd"] | null;
             /**
              * State
              * @constant
@@ -57814,6 +57815,7 @@ export interface components {
         /** GoneExtraction */
         GoneExtraction: {
             row: components["schemas"]["FacetRow"];
+            run_end?: components["schemas"]["RunEnd"] | null;
             /**
              * State
              * @constant
@@ -72803,6 +72805,27 @@ export interface components {
                 [key: string]: unknown;
             }[];
         };
+        /** RunEnd */
+        RunEnd: {
+            /** Api Error Status */
+            api_error_status?: number | null;
+            /** Compactions */
+            compactions?: number | null;
+            /** End Reason */
+            end_reason?: string | null;
+            /** Error Code */
+            error_code?: string | null;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Local Cause */
+            local_cause?: string | null;
+            /** Status */
+            status: string;
+            /** Stop Reason */
+            stop_reason?: string | null;
+            /** Trigger Kind */
+            trigger_kind: string;
+        };
         /**
          * RunFixOut
          * @description The next step for a failed or waiting run — see `src.agent_runs.fix_for`.
@@ -78566,6 +78589,7 @@ export interface components {
             /** Current Prompt Version */
             current_prompt_version: number;
             row: components["schemas"]["FacetRow"];
+            run_end?: components["schemas"]["RunEnd"] | null;
             /**
              * State
              * @constant

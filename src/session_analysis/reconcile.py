@@ -25,7 +25,7 @@ Two departures from the pattern this is ported from, both deliberate:
   person's thumb: a human who rated the answer is still the authority.
 
 The ladder: explicit feedback -> external outcome -> recorded error ->
-abrupt termination -> long engaged -> llm verdict.
+run end -> abrupt termination -> long engaged -> llm verdict.
 """
 
 from __future__ import annotations
@@ -65,6 +65,16 @@ _ERROR_TYPE_TO_FAILURE = {
     "context_overflow": "context_overflow",
     "auth_error": "technical_error",
     "tool_error": "tool_error",
+}
+
+_STOPPED_RUN_TO_FAILURE = {
+    "timed_out": "abrupt_termination",
+    "budget_exhausted": "rate_limit_error",
+    "max_turns": "abrupt_termination",
+    "context_exhausted": "context_overflow",
+    "error": "technical_error",
+    "interrupted": "abrupt_termination",
+    "output_truncated": "abrupt_termination",
 }
 
 
@@ -252,6 +262,11 @@ def reconcile(
             f"types={', '.join(record.error_types) or 'unspecified'})."
         )
         return _technical(failure_type, detail, "recorded_error")
+
+    stopped_as = _STOPPED_RUN_TO_FAILURE.get(record.run_end_reason or "")
+    if stopped_as:
+        detail = llm.failure_detail or f"The platform recorded that the run stopped: {record.run_end_reason}."
+        return _technical(stopped_as, detail, "run_end")
 
     # Rule 4 — died mid-flight after a tool call.
     if not deterministic.assistant_responded_after_last_tool:
