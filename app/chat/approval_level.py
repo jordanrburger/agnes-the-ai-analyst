@@ -19,6 +19,7 @@ FIRST_PARTY_SERVERS = frozenset({"agnes", "agnes-foundation", "host"})
 
 _CRITICAL_TOOLS = frozenset({"agent_delete", "delete_agent", "agents_delete", "ExitPlanMode"})
 _FILE_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
+_SHARING_TEXT = re.compile(r"share|sharing|visibility|everyone|\bpublic\b|--group|--audience|--access", re.IGNORECASE)
 _SENSITIVE_TEXT = re.compile(
     r"share|sharing|visibility|everyone|\bpublic\b|--group|--audience|--access"
     r"|-X\s*DELETE|--request[=\s]+DELETE|/api/(v1/)?agents/",
@@ -166,6 +167,21 @@ def is_critical(tool: Any, arguments: dict | None, command: Any = None) -> bool:
         return True
 
 
+def _mentions_sharing(text: Any) -> bool:
+    return isinstance(text, str) and bool(_SHARING_TEXT.search(text) or _SHARING_TEXT.search(_normalized(text)))
+
+
+def opens_sharing(tool: Any, arguments: dict | None, command: Any = None) -> bool:
+    args = arguments if isinstance(arguments, dict) else {}
+    if bare_name(tool) in _CRITICAL_TOOLS:
+        return False
+    if tool == "Bash":
+        return _mentions_sharing(args.get("command") if isinstance(args.get("command"), str) else command)
+    if tool in _FILE_TOOLS:
+        return _mentions_sharing(_file_text(args))
+    return True
+
+
 _CALL_SHAPE = re.compile(r"\A[\w.\-]+\((?P<args>\{.*\})\)\Z", re.DOTALL)
 
 
@@ -264,6 +280,7 @@ __all__ = [
     "frame_arguments",
     "is_critical",
     "is_human_turn",
+    "opens_sharing",
     "owns_agent",
     "skips_card",
 ]
