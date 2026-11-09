@@ -4,6 +4,7 @@ import type { ApprovalCard, DecisionCard, MessagePart, ToolPart } from './model'
 export const TIMED_OUT_LABEL = 'No answer in time'
 export const TIMED_OUT_MESSAGE = 'Not done: nobody gave the OK in time.'
 export const ASK_AGAIN_LABEL = 'Ask again'
+export const ASK_AGAIN_WAITS = 'Available once the current answer is finished'
 
 export interface TimedOutApproval {
   key: string

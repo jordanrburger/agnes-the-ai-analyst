@@ -1,6 +1,7 @@
 import { Button, ToolCallApproval } from '@keboola/design'
 import {
   ASK_AGAIN_LABEL,
+  ASK_AGAIN_WAITS,
   askAgainMessage,
   TIMED_OUT_LABEL,
   TIMED_OUT_MESSAGE,
@@ -28,6 +29,7 @@ export const TimedOutApprovalCard = ({
             variant="secondary"
             size="small"
             disabled={disabled}
+            disabledReason={disabled ? ASK_AGAIN_WAITS : undefined}
             onClick={() => onSend(askAgainMessage(title))}
           >
             {ASK_AGAIN_LABEL}
