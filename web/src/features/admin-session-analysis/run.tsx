@@ -3,7 +3,7 @@ import { ConfirmAction, Note, StateView } from '../../patterns'
 import { formatUsd } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
 import type { SessionAnalysisApi, Status } from './api'
-import { fmtN } from './format'
+import { fmtMoney, fmtN } from './format'
 
 function batchSize(status: Status | undefined): number {
   return (status?.max_conversations_per_run ?? 0) * (status?.corpora.length ?? 0)
@@ -11,7 +11,8 @@ function batchSize(status: Status | undefined): number {
 
 function scopeText(status: Status | undefined): string {
   const cap = status?.max_conversations_per_run
-  if (!status || !cap) return 'It analyzes conversations that are new or changed since the last run.'
+  if (!status || !cap)
+    return 'It analyzes conversations that are new or changed since the last run.'
   const each = status.corpora.length > 1 ? ' in each of chat and analyst' : ''
   return `It analyzes conversations that are new or changed since the last run, up to ${fmtN(cap)}${each}.`
 }
@@ -27,8 +28,7 @@ function RunCost({ client, status }: { client: SessionAnalysisApi; status: Statu
     return <Note tone="neutral">The cost cannot be estimated because this run has no limit.</Note>
   if (estimate.isPending) return <StateView state="loading" message="Estimating the cost…" />
   const perConversation = estimate.data?.per_conversation_usd
-  const most = estimate.data?.estimated_usd
-  if (!perConversation || !most)
+  if (!estimate.data?.model_priced || !perConversation)
     return (
       <Note tone="neutral">
         The cost could not be estimated. The run is still limited to{' '}
@@ -37,7 +37,7 @@ function RunCost({ client, status }: { client: SessionAnalysisApi; status: Statu
     )
   return (
     <Note tone="neutral">
-      {`At most about ${formatUsd(most)}, at about ${formatUsd(perConversation, 4)} for a typical conversation. A run with less to analyze costs less.`}
+      {`At most about ${fmtMoney(perConversation * conversations)}, at about ${formatUsd(perConversation, 4)} for a typical conversation. A run with less to analyze costs less.`}
     </Note>
   )
 }

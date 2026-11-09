@@ -38,7 +38,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.api.admin_session_taxonomy_health import hierarchy_enabled, refuse_unless_hierarchy
 from app.auth.access import require_admin
@@ -52,7 +52,7 @@ from app.instance_config import (
 from app.switches import switch_value
 from app.worker.kinds_session_topics import FIT_IDEMPOTENCY_KEY, last_degradation_from_jobs
 from src.ingest.embeddings import embedding_capability, embedding_model_name
-from src.llm_pricing import call_cost_usd
+from src.llm_pricing import call_cost_usd, known_model
 from src.repositories import (
     RequiresPostgresBackend,
     jobs_repo,
@@ -283,6 +283,9 @@ class RunResult(BaseModel):
 class BackfillEstimate(BaseModel):
     enabled: bool
     model: str
+    model_priced: bool = Field(
+        description="The model has a known price. Off, the figures use the costliest tier and can be far too high."
+    )
     per_conversation_usd: float
     analyzed_count: int
     estimated_usd: float | None
@@ -953,6 +956,7 @@ def backfill_estimate(
     return {
         "enabled": cfg is not None,
         "model": model,
+        "model_priced": known_model(model),
         "per_conversation_usd": round(per_conversation, 6),
         "analyzed_count": analyzed_count,
         "estimated_usd": estimated_usd,
