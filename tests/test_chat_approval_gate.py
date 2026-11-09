@@ -249,7 +249,7 @@ def test_timeout_denies(tmp_path):
 @pytest.mark.parametrize(
     ("reply", "ending"),
     [
-        (runner.TIMEOUT_REPLY_CARD, "try it again"),
+        (runner.TIMEOUT_REPLY_CARD, "without writing anything"),
         (runner.TIMEOUT_REPLY_SENTENCE, "one short plain sentence"),
     ],
 )

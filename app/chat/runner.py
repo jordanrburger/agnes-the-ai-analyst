@@ -1144,18 +1144,23 @@ TIMEOUT_REPLY_ENV = "AGNES_APPROVAL_TIMEOUT_REPLY"
 TIMEOUT_REPLY_CARD = "card"
 TIMEOUT_REPLY_SENTENCE = "sentence"
 
-_TIMEOUT_SENTENCE_ENDING = (
-    "End your turn now with one short plain sentence telling the person it was not done because "
-    "nobody approved it in time."
-)
+_TIMEOUT_REPLY_ENDINGS = {
+    TIMEOUT_REPLY_CARD: (
+        "End your turn now without writing anything: the person's chat already shows this request as "
+        "timed out, with a button to ask again."
+    ),
+    TIMEOUT_REPLY_SENTENCE: (
+        "End your turn now with one short plain sentence telling the person it was not done because "
+        "nobody approved it in time."
+    ),
+}
 
 
 def timeout_message(copy: _ApprovalCopy, reply: str) -> str:
     if not reply or not copy.timeout_retry:
         return copy.timeout
-    if reply == TIMEOUT_REPLY_CARD:
-        return copy.timeout_retry
-    return f"{copy.timeout_retry} {_TIMEOUT_SENTENCE_ENDING}"
+    ending = _TIMEOUT_REPLY_ENDINGS.get(reply, _TIMEOUT_REPLY_ENDINGS[TIMEOUT_REPLY_SENTENCE])
+    return f"{copy.timeout_retry} {ending}"
 
 
 def _timeout_hook_output(message: str, reply: str) -> dict:
